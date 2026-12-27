@@ -1120,6 +1120,7 @@ describe('the switch of the start page', () => {
       t.client.on(`GET /v1/orgs/${t.org}/deploy-attention`, () => ({
         items: [{ ...item, wg: t.wg }],
         next_before: null,
+        total: 1,
       }));
       start(t);
       expect(await screen.findByTestId(on ? 'home.netfree' : 'home.screen')).toBeInTheDocument();

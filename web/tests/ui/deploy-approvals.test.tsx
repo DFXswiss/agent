@@ -34,9 +34,18 @@ const item = (index: number) => {
   };
 };
 
-function show(count: number, answer?: () => Promise<unknown>) {
+function show(count: number, answer?: () => Promise<unknown>, total?: number) {
   const items = Array.from({ length: count }, (_, index) => item(index));
-  const client = { request: answer ?? (() => Promise.resolve({ items, next_before: null })) };
+  // the hub answers one page of the limit asked for, with the size of the whole list
+  const page = (_method: string, target: string) => {
+    const limit = Number(new URLSearchParams(target.split('?')[1]).get('limit'));
+    return Promise.resolve({
+      items: items.slice(0, limit),
+      next_before: items.length > limit ? 'cursor' : null,
+      total: Math.min(total ?? count, 10_001),
+    });
+  };
+  const client = { request: answer ?? page };
   const store = createStore();
   // a notice of a deploy request among other notices: the list reads its requests again on each new one
   putPage(store, [notification('n1'), notification('n2', { kind: 'deploy.attention' })], null);
@@ -64,6 +73,13 @@ describe('the open deploy requests of the user', () => {
     expect(all).toHaveAttribute('data-total', '12');
   });
 
+  it('names no number while the hub counts more than it names', async () => {
+    show(12, undefined, 20_000);
+    const all = await screen.findByTestId('home.deploys.show-all');
+    expect(all).toHaveTextContent(/^Show all$/);
+    expect(all).not.toHaveAttribute('data-total');
+  });
+
   it('needs no way to all of them while they fit', async () => {
     show(3);
     await waitFor(() => expect(screen.getAllByTestId('home.deploys.list.item')).toHaveLength(3));
@@ -82,7 +98,7 @@ describe('the open deploy requests of the user', () => {
     let answer: (value: unknown) => void = () => undefined;
     const { unmount } = show(0, () => new Promise((resolve) => (answer = resolve)));
     unmount();
-    answer({ items: [item(0)], next_before: null });
+    answer({ items: [item(0)], next_before: null, total: 1 });
     let late: (value: unknown) => void = () => undefined;
     const second = show(0, () => new Promise((_resolve, reject) => (late = reject)));
     second.unmount();

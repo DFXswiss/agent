@@ -71,39 +71,54 @@ describe('the records of open deploy requests', () => {
 
   it('follows the pages of the hub and leaves out a malformed row', async () => {
     const { context: ctx, paths } = context([
-      { items: [item(T1, R1), item(T1, 'x')], next_before: 'cursor1' },
-      { items: [item(T2, R2)], next_before: null },
+      { items: [item(T1, R1), item(T1, 'x')], next_before: 'cursor1', total: 3 },
+      { items: [item(T2, R2)], next_before: null, total: 4 },
     ]);
-    const found = await loadDeployApprovals(ctx, ORG);
-    expect(found.map((record) => record.request)).toEqual([R1, R2]);
+    const found = await loadDeployApprovals(ctx, ORG, false);
+    expect(found.records.map((record) => record.request)).toEqual([R1, R2]);
+    // the hub's count of its newest page, never a count of the rows
+    expect(found.total).toBe(4);
     expect(paths).toEqual([
       `/v1/orgs/${ORG}/deploy-attention?limit=50`,
       `/v1/orgs/${ORG}/deploy-attention?limit=50&before=cursor1`,
     ]);
   });
 
+  it('asks for one page of ten for an overview, with the total of the whole list', async () => {
+    const { context: ctx, paths } = context([{ items: [item(T1, R1)], next_before: 'cursor1', total: 10_000 }]);
+    const found = await loadDeployApprovals(ctx, ORG, true);
+    expect(found.records.map((record) => record.request)).toEqual([R1]);
+    expect(found.total).toBe(10_000);
+    expect(paths).toEqual([`/v1/orgs/${ORG}/deploy-attention?limit=10`]);
+    // past the bound of the hub's count: no number of the list
+    const { context: many } = context([{ items: [item(T1, R1)], next_before: 'cursor1', total: 10_001 }]);
+    expect((await loadDeployApprovals(many, ORG, true)).total).toBeNull();
+  });
+
   it('stops after DEPLOY_PAGES pages even while the hub names a next page', async () => {
     const pages = Array.from({ length: DEPLOY_PAGES + 1 }, (_, index) => ({
       items: [item(T1, R1)],
       next_before: `cursor${index + 1}`,
+      total: 300,
     }));
     const { context: ctx, paths } = context(pages);
-    const found = await loadDeployApprovals(ctx, ORG);
+    const found = await loadDeployApprovals(ctx, ORG, false);
     expect(paths).toHaveLength(DEPLOY_PAGES);
-    expect(found).toHaveLength(DEPLOY_PAGES);
+    expect(found.records).toHaveLength(DEPLOY_PAGES);
   });
 
   it('fails the read on an answer of another form, never answering an empty or partial list', async () => {
     for (const pages of [
       [{ other: true }],
       [null],
-      [{ items: 'x', next_before: null }],
-      [{ items: [], next_before: 3 }],
+      [{ items: 'x', next_before: null, total: 0 }],
+      [{ items: [], next_before: 3, total: 0 }],
+      [{ items: [], next_before: null }],
       // a later page of another form fails the whole read, never the rows found so far
-      [{ items: [item(T1, R1)], next_before: 'cursor1' }, { other: true }],
+      [{ items: [item(T1, R1)], next_before: 'cursor1', total: 2 }, { other: true }],
     ]) {
       const { context: ctx } = context(pages);
-      await expect(loadDeployApprovals(ctx, ORG)).rejects.toMatchObject({ code: 'unavailable' });
+      await expect(loadDeployApprovals(ctx, ORG, false)).rejects.toMatchObject({ code: 'unavailable' });
     }
   });
 });

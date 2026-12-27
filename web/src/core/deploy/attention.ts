@@ -5,7 +5,7 @@
 // `agent_hub.deploy.attention.list_mine`. The hub counts them in `needs_decision` and `needs_decision_mine` of the
 // organization's counters ("Waiting for me", rule E-58); the client counts nothing itself and shows each with the link
 // the hub names, the approval page `/deploy/<target>/<request ID>`. A row of another form is left out; an answer of
-// another form (no list of `items`, a `next_before` that is neither text nor null) fails the read.
+// another form (no list of `items`, a `next_before` that is neither text nor null, no `total`) fails the read.
 import { isUuid7 } from '../encoding/ids';
 import { isPlainObject } from '../encoding/json';
 import { HubError } from '../net/signedFetch';
@@ -24,9 +24,13 @@ export interface DeployApproval {
   readonly notAfter: number;
 }
 
-/** Records per page (the hub's default) and the most pages one read follows. */
+/** Records per page (the hub's default) and the most pages one read of the full list follows. */
 export const DEPLOY_PAGE = 50;
 export const DEPLOY_PAGES = 4;
+/** The records an overview reads: one page of the ten it shows (ADR-796). */
+export const DEPLOY_OVERVIEW = 10;
+/** The bound of the hub's count: a `total` above it says "more than that", which is no number of the list. */
+export const DEPLOY_TOTAL_MAX = 10_000;
 const REQUEST_RE = /^[0-9a-f]{64}$/;
 
 /** The path of the approval page of a request (ADR-849 section 7). */
@@ -47,12 +51,25 @@ export function deployApproval(row: unknown): DeployApproval | null {
   return { target, request, wg, link, since: sinceMs, notAfter: notAfterMs };
 }
 
-/** The signed-in person's records of the organization, longest waiting first (at most `DEPLOY_PAGES` pages). */
-export async function loadDeployApprovals(context: RequestsContext, org: string): Promise<DeployApproval[]> {
+/** The records read, and the size of the whole list as the hub counts it (null: past the bound of its count). */
+export interface DeployApprovals {
+  readonly records: readonly DeployApproval[];
+  readonly total: number | null;
+}
+
+/** The signed-in person's records of the organization, longest waiting first: the first `DEPLOY_OVERVIEW` for an
+ *  `overview`, else the full list (at most `DEPLOY_PAGES` pages). */
+export async function loadDeployApprovals(
+  context: RequestsContext,
+  org: string,
+  overview: boolean,
+): Promise<DeployApprovals> {
   const found: DeployApproval[] = [];
+  const limit = overview ? DEPLOY_OVERVIEW : DEPLOY_PAGE;
+  let total: number | null = null;
   let before: string | null = null;
-  for (let page = 0; page < DEPLOY_PAGES; page += 1) {
-    const query = new URLSearchParams({ limit: String(DEPLOY_PAGE), ...(before !== null && { before }) });
+  for (let page = 0; page < (overview ? 1 : DEPLOY_PAGES); page += 1) {
+    const query = new URLSearchParams({ limit: String(limit), ...(before !== null && { before }) });
     const answer = await context.client.request(
       'GET',
       `/v1/orgs/${encodeURIComponent(org)}/deploy-attention?${query.toString()}`,
@@ -60,6 +77,9 @@ export async function loadDeployApprovals(context: RequestsContext, org: string)
     // an answer of another form is a failed read, never an empty or partial list
     if (!isPlainObject(answer) || !Array.isArray(answer.items)) throw new HubError('unavailable', 200);
     if (answer.next_before !== null && typeof answer.next_before !== 'string') throw new HubError('unavailable', 200);
+    if (!Number.isSafeInteger(answer.total)) throw new HubError('unavailable', 200);
+    const counted = answer.total as number;
+    total = counted > DEPLOY_TOTAL_MAX ? null : counted;
     for (const row of answer.items) {
       const record = deployApproval(row);
       if (record !== null) found.push(record);
@@ -67,5 +87,5 @@ export async function loadDeployApprovals(context: RequestsContext, org: string)
     before = answer.next_before;
     if (before === null) break;
   }
-  return found;
+  return { records: found, total };
 }
