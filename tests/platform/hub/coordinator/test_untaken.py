@@ -1,0 +1,284 @@
+"""U-HUB-coordinator, a job no session takes (ADR-3370; `machine.retold`, `store.wake`, `agent_hub.coordinator.untaken`),
+against a real PostgreSQL."""
+
+from __future__ import annotations
+
+import time
+from datetime import datetime, timedelta
+from typing import Any
+from uuid import UUID
+
+import psycopg
+import pytest
+
+from agent_hub import features
+from agent_hub.coordinator import machine, store
+from agent_hub.crypto.ids import uuid7
+from agent_hub.db.pool import transaction
+from agent_hub.sessions.effects import Effects
+from agent_hub.stream.publish import MemoryPublisher
+from tests.platform.hub.conftest import HubDatabase
+from tests.platform.hub.contexts.test_core_pull_task import CoreOrg, core_org
+from tests.platform.hub.coordinator.test_coordinator import (
+    _driver,
+    _ended,
+    _helper,
+    _hinted,
+    _jobs,
+    _main_sessions,
+    _now,
+    _on,
+    _post,
+    _pull,
+    _session,
+    _state,
+    _sweep,
+)
+from tests.platform.hub.coordinator.test_coordinator_timing import BOUND_S, CALLS
+from tests.platform.hub.coordinator.test_hand_back import ELSEWHERE, KEY, _take_part
+from tests.platform.hub.operations.support import Ops
+from tests.platform.hub.quiet import quiet
+from tests.platform.hub.tasks.support import audit_rows
+
+__all__ = ["core_org"]
+HOUR = timedelta(minutes=61)
+"""Just past `machine.TAKE_WAIT`."""
+
+
+@pytest.fixture
+def switches() -> features.Switches | None:
+    """Every feature on (`tests/platform/feature_switches.py`)."""
+    return None
+
+
+def _ordered(ops: Ops) -> tuple[str, str, datetime]:
+    """A task whose idle session has an undelivered job, ordered at the returned time: `(task, session, time)`."""
+    task, session = _on(ops)
+    _pull(ops, task)
+    now = _now(ops)
+    _ended(ops, session, "idle", now)
+    _sweep(ops, now)
+    assert _state(ops, task).waiting
+    return task, session, now
+
+
+def _online(ops: Ops, at: datetime, *, both: bool = True) -> None:
+    """The device of the session is online at `at`, and with `both` the other one, else that one is away."""
+    ops.desk.online(ops.device, seen=at)
+    if both:
+        ops.desk.online(ops.scene.other_device, seen=at)
+    else:
+        ops.desk.offline(ops.scene.other_device)
+
+
+def _device(ops: Ops, session: str) -> str | None:
+    [(device,)] = ops.desk.rows("SELECT device_id::text FROM hub.session WHERE id = %s", session)
+    return None if device is None else str(device)
+
+
+def test_the_device_is_told_of_an_undelivered_job_at_growing_intervals(ops: Ops, published: MemoryPublisher) -> None:
+    """Red on the old state: the device was told once more, 15 minutes after the order, and never again."""
+    task, _session_id, now = _ordered(ops)
+    ops.desk.offline(ops.device)
+    ops.desk.offline(ops.scene.other_device)  # no device could take a new session: the job waits and is told again
+    told = []
+    for minute in range(1, 60 * 8, 2):
+        published.clear()
+        _sweep(ops, now + timedelta(minutes=minute))
+        if _hinted(published):
+            assert _hinted(published) == [str(ops.device.id)]
+            told.append(minute)
+    assert told == [17, 47, 107, 227, 347, 467]  # after 15, 45, 105 minutes, then every 120
+    assert len(_main_sessions(ops, task)) == 1
+    reasons = [row[3].get("reason") for row in audit_rows(ops.desk, "task.mode_driver")]
+    assert reasons.count("undelivered") == 1  # one row, however often the device is told
+
+
+def test_a_hub_that_was_down_tells_the_device_once() -> None:
+    now = datetime.fromisoformat("2026-12-27T12:00:00+00:00")
+    order = machine.Order(id=UUID(int=1), kind=machine.REVIEW_1, head="a" * 40, at=now)
+    assert machine.retold(order, now + machine.DELIVERY_BOUND) == order
+    late = machine.retold(order, now + timedelta(hours=8))
+    assert (late.overdue, late.told) == (True, 5)
+    assert machine.retold(late, now + timedelta(hours=8, minutes=1)) == late
+    assert machine.Order.of(late.json()) == late
+    assert not {"told", "starts"} & set(order.json())  # a job without either keeps its stored form
+
+
+@pytest.mark.parametrize("both", [True, False], ids=["another device", "the same device"])
+def test_a_resting_session_that_never_takes_its_job_is_replaced(ops: Ops, both: bool) -> None:
+    """Red on the old state: a session on a device that is online but never takes the job was never `gone`, so the
+    pull request rested without an end."""
+    task, session, now = _ordered(ops)
+    job = _state(ops, task).order
+    assert job is not None
+    early = now + timedelta(hours=1)
+    _online(ops, early, both=both)
+    _sweep(ops, early)
+    assert _main_sessions(ops, task) == [(session, "idle", None)]  # briefly away: the session stays
+    later = now + HOUR
+    _online(ops, later, both=both)
+    _sweep(ops, later)
+    old, new = _main_sessions(ops, task)
+    assert old[:2] == (session, "stopped")
+    assert ops.desk.rows("SELECT state_reason FROM hub.session WHERE id = %s", session) == [("stalled",)]
+    assert (new[1], new[2]) == ("requested", "platform_open_pull")
+    assert _device(ops, new[0]) == str(ops.scene.other_device.id if both else ops.device.id)
+    order = _state(ops, task).order
+    assert order is not None
+    assert (order.id, str(order.woken), order.starts) == (job.id, new[0], 0)
+    hub = [row[3].get("reason") for row in audit_rows(ops.desk, "task.mode_driver") if row[0] == "hub"]
+    assert hub[-1] == "session_ended"
+    # never two: the next pass starts nothing beside it, and the old session can no longer take the job
+    _sweep(ops, later + timedelta(minutes=1))
+    assert len(_main_sessions(ops, task)) == 2
+    assert _post(ops, str(job.id), session).status_code == 404
+
+
+def test_the_new_session_takes_the_job(ops: Ops) -> None:
+    task, _session_id, now = _ordered(ops)
+    later = now + HOUR
+    _online(ops, later, both=False)
+    _sweep(ops, later)
+    new = _main_sessions(ops, task)[-1][0]
+    _session(ops, new, "idle")
+    [job] = _jobs(ops)
+    assert job["session_id"] == new
+    assert _post(ops, job["id"], new).status_code == 200
+    assert not _state(ops, task).waiting
+
+
+@pytest.mark.parametrize("case", ["operation", "subagent", "quota", "credit", "held", "no_device", "delivered"])
+def test_a_session_with_a_reason_to_rest_stays(ops: Ops, case: str) -> None:
+    """Work below it, a deliberate pause, a session another writer holds and a workgroup without a free device keep the
+    session; its job stays ordered."""
+    task, session, now = _ordered(ops)
+    later = now + HOUR
+    _online(ops, later)
+    if case == "operation":
+        ops.desk.execute(
+            "INSERT INTO hub.operation (id, org_id, wg_id, task_id, session_id, device_id, actor_id, type, state,"
+            " created_at) SELECT %s, org_id, wg_id, task_id, id, device_id, owner_id, 'test.run', 'executing', %s"
+            " FROM hub.session WHERE id = %s",
+            *(str(uuid7()), now, session),
+        )
+    elif case == "subagent":
+        _helper(ops, session, now)
+    elif case == "quota":
+        ops.desk.execute("UPDATE hub.session SET state = 'suspended', wait_until = %s WHERE id = %s", later, session)
+    elif case == "credit":
+        ops.desk.execute(
+            "UPDATE hub.session SET state = 'suspended', state_reason = 'credit_exhausted' WHERE id = %s", session
+        )
+    elif case == "no_device":
+        ops.desk.offline(ops.device)
+        ops.desk.offline(ops.scene.other_device)
+    elif case == "delivered":
+        order = _state(ops, task).order
+        assert order is not None
+        assert _post(ops, str(order.id), session).status_code == 200
+    if case == "held":
+        with transaction(ops.hub.pool) as other:
+            other.execute("SELECT 1 FROM hub.session WHERE id = %s FOR NO KEY UPDATE", (session,))
+            _sweep(ops, later)
+    else:
+        _sweep(ops, later)
+    assert [row[0] for row in _main_sessions(ops, task)] == [session]
+    assert _main_sessions(ops, task)[0][1] in store.TURN_ENDED
+
+
+def test_a_quota_pause_whose_wait_is_over_holds_no_job(ops: Ops) -> None:
+    """The reason of the pause stays on the session after its wait was lifted (the watchdog's rule)."""
+    task, session, now = _ordered(ops)
+    ops.desk.execute(
+        "UPDATE hub.session SET state = 'suspended', state_reason = 'model_quota_exhausted' WHERE id = %s", session
+    )
+    later = now + HOUR
+    _online(ops, later)
+    _sweep(ops, later)
+    assert [row[1] for row in _main_sessions(ops, task)] == ["stopped", "requested"]
+
+
+def test_sessions_that_keep_ending_are_started_again_at_growing_intervals(ops: Ops) -> None:
+    """Red on the old state: one start per job, so the second end left the pull request alone."""
+    task, session, now = _ordered(ops)
+    _ended(ops, session, "failed", now)
+    at = now + timedelta(minutes=11)
+    _sweep(ops, at)
+    assert len(_main_sessions(ops, task)) == 2
+    for index, wait in enumerate((30, 60, 120, 120)):
+        newest = _main_sessions(ops, task)[-1][0]
+        _ended(ops, newest, "failed", at)
+        _sweep(ops, at + timedelta(minutes=wait, seconds=-1))
+        assert len(_main_sessions(ops, task)) == 2 + index
+        at += timedelta(minutes=wait, seconds=1)
+        _sweep(ops, at)
+        assert len(_main_sessions(ops, task)) == 3 + index
+        order = _state(ops, task).order
+        assert order is not None
+        assert (str(order.woken), order.starts) == (_main_sessions(ops, task)[-1][0], index + 1)
+    reasons = [row[3].get("reason") for row in audit_rows(ops.desk, "task.mode_driver")]
+    assert reasons.count("session_ended") == 5  # each start has its row
+
+
+def test_a_hand_back_no_session_takes_is_told_again_and_replaces_the_session(
+    ops: Ops, core_org: CoreOrg, published: MemoryPublisher
+) -> None:
+    """The same for the job `hand_back`. Red on the old state: told once more, then left."""
+    core_org(ops.scene.org)
+    task, session = _on(ops)
+    _take_part(ops, task, session, "pushed", ELSEWHERE)
+    now = _now(ops)
+    _ended(ops, session, "idle", now)
+    _sweep(ops, now)
+    _sweep(ops, now + timedelta(minutes=16))
+    published.clear()
+    _sweep(ops, now + timedelta(minutes=46))
+    assert _hinted(published) == [str(ops.device.id)]
+    assert _driver(ops, task)[store.OTHERS][KEY]["order"]["told"] == 1
+    later = now + HOUR
+    _online(ops, later)
+    _sweep(ops, later)
+    assert [row[1] for row in _main_sessions(ops, task)] == ["stopped", "requested"]
+    assert _driver(ops, task)[store.OTHERS][KEY]["order"]["woken"] == _main_sessions(ops, task)[-1][0]
+
+
+@pytest.mark.timing
+def test_the_pass_that_replaces_a_session_stays_below_100_ms(
+    ops: Ops, owner: psycopg.Connection[Any], migrated_db: HubDatabase
+) -> None:
+    """The whole decision with the end of the old session, the placement and the start (`store.step`), in every one of
+    `CALLS` calls (ADR-1191), beside 20,000 ended sessions of other tasks."""
+    task, session, now = _ordered(ops)
+    owner.execute(
+        "INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, device_id, depth, state, created_at)"
+        " SELECT gen_random_uuid(), gen_random_uuid(), org_id, wg_id, owner_id, device_id, 0, 'stopped', created_at"
+        " FROM hub.session, generate_series(1, 20000) WHERE id = %s",
+        (session,),
+    )
+    quiet(migrated_db, "hub.session", "hub.session_transition", "hub.task_mode")
+    later = now + HOUR
+    _online(ops, later)
+    [(state,)] = ops.desk.rows("SELECT driver_state::text FROM hub.task_mode WHERE task_id = %s", task)
+    online = ops.hub.app.state.hub.config.device_online_seconds
+    elsewhere, _elsewhere_session = ops.session()
+    spent = []
+    for _ in range(CALLS):
+        # the sessions of the call before move to another task, and a new one rests beside the same job
+        fresh = str(uuid7())
+        ops.desk.execute("UPDATE hub.session SET task_id = %s WHERE task_id = %s", elsewhere, task)
+        ops.desk.execute(
+            "INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, device_id, depth, state, created_at)"
+            " SELECT %s, id, org_id, wg_id, owner_id, %s, 0, 'idle', %s FROM hub.task WHERE id = %s",
+            *(fresh, str(ops.device.id), now, task),
+        )
+        _ended(ops, fresh, "idle", now)
+        ops.desk.execute("UPDATE hub.task_mode SET driver_state = %s::jsonb WHERE task_id = %s", state, task)
+        started = time.perf_counter()
+        with transaction(ops.hub.pool) as connection:
+            stepped = store.step(connection, UUID(task), later, None, online_seconds=online, effects=Effects())
+        spent.append(time.perf_counter() - started)
+        assert stepped is not None
+        assert [row[1] for row in _main_sessions(ops, task)] == ["stopped", "requested"]
+    print(f"\nstep (a session replaced): max {max(spent) * 1000:.1f} ms over {CALLS} calls")
+    assert max(spent) < BOUND_S

@@ -214,7 +214,9 @@ def test_an_unconfirmed_job_counts_its_result_or_becomes_overdue_once() -> None:
         True,
         True,
     )
-    assert step(older, overdue, timedelta(hours=3)) == overdue  # overdue once; the job stays the same
+    assert step(older, overdue, timedelta(minutes=45)) == overdue  # nothing new until the next telling (ADR-3370)
+    later = step(older, overdue, timedelta(hours=3)).order
+    assert later == replace(overdue.order, told=2)  # told again after 45 and 105 minutes; the job stays the same
     assert State.of(overdue.json(NOW)) == overdue
     woken = replace(overdue, order=replace(overdue.order, woken=UUID(int=9)))
     assert State.of(woken.json(NOW)) == woken
