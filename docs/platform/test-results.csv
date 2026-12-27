@@ -35,7 +35,7 @@ hub/autofix,2026-12-26T23:47:23Z,151.511,4,fail,2027-01-10T00:00:00Z
 
 hub/automation,2026-12-25T00:17:37Z,125.786,4,pass,
 
-hub/automerge,2026-12-27T12:14:49Z,603.633,4,pass,
+hub/automerge,2026-12-27T12:48:31Z,585.811,4,pass,
 
 hub/automerge: decided and handover reports,2026-12-25T02:23:28Z,126.377,4,pass,
 
@@ -49,7 +49,7 @@ hub/backup: restore,2026-12-27T12:02:12Z,1278.071,4,fail,2027-01-10T00:00:00Z
 
 hub/backup: split and memory,2026-12-27T00:14:46Z,460.051,4,pass,
 
-hub/basics,2026-12-27T11:12:03Z,278.734,4,fail,2027-01-10T00:00:00Z
+hub/basics,2026-12-27T12:51:53Z,431.175,2,fail,2027-01-10T00:00:00Z
 
 hub/billing and costs,2026-12-27T07:29:39Z,378.993,4,fail,2027-01-09T00:00:00Z
 
@@ -101,7 +101,7 @@ hub/crypto and db,2026-12-27T11:55:45Z,273.359,4,pass,
 
 hub/dates and events,2026-12-27T09:01:57Z,248.453,4,pass,
 
-hub/deploy and release,2026-12-27T11:11:47Z,1245.061,4,fail,2026-12-30T00:00:00Z
+hub/deploy and release,2026-12-27T12:57:00Z,1435.692,2,fail,2026-12-30T00:00:00Z
 
 hub/devices,2026-12-27T12:51:41Z,208.043,2,fail,2027-01-10T00:00:00Z
 
