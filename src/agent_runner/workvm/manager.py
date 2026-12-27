@@ -4472,9 +4472,7 @@ class WorkVms:
                 return False
         async with self._lock(vm.id):
             current = await records.get(self.deps.db, vm.id)
-            if current is None or current.state != "running":
-                return False
-            if unless_busy and await self._in_use(current, reason):
+            if current is None or current.state != "running" or (unless_busy and await self._in_use(current, reason)):
                 return False
             await records.update(self.deps.db, vm.id, state="stopping")
             if unless_busy and self.calls[vm.id]:

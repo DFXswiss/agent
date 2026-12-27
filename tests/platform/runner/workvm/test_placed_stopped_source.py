@@ -395,7 +395,7 @@ def test_a_call_cancelled_while_its_row_is_written_leaves_the_vm_stopped(
             return found
 
         with monkeypatch.context() as patched:
-            patched.setattr(manager_module.records, "update", written)
+            patched.setattr(records, "update", written)
             with pytest.raises(asyncio.CancelledError):
                 await vms.request(session(), {"cpus": 4})
         assert rows(world) == [KEPT]
@@ -580,7 +580,7 @@ def test_a_call_that_begins_during_an_idle_stop_keeps_the_vm(world: World, monke
                 vms.calls[workvm_id] = 1
             return await update(db, workvm_id, **changes)
 
-        monkeypatch.setattr(manager_module.records, "update", raced)
+        monkeypatch.setattr(records, "update", raced)
         world.now += timedelta(seconds=world.settings.idle_seconds + 1)
         assert not await vms.stop(vm, reason="idle")
         assert hub.told == []
