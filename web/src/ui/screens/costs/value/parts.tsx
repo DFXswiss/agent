@@ -351,14 +351,15 @@ export function useDays(): (days: number) => string {
 }
 
 /** The monthly price of a tier at the end of the period, with the number of other prices in force in it. */
-export function TierPrice({ row }: { readonly row: ValueTier }) {
+function TierPrice({ row }: { readonly row: ValueTier }) {
   const { t, locale } = useI18n();
   const money = useMoney();
   return (
-    <span className="flex flex-col" data-testid="value.tier.price">
+    // the note of the other prices beside the price: left of it in the table, so the prices stay in one column
+    <span className="inline-flex flex-wrap gap-x-2 md:flex-row-reverse" data-testid="value.tier.price">
       <span>{row.monthlyPriceMicroUsd === null ? t('value.price.none') : money(row.monthlyPriceMicroUsd)}</span>
       {row.priceChanges > 0 && (
-        <span className={QUIET} data-testid="value.tier.changes">
+        <span className="font-sans text-xs text-gray-600" data-testid="value.tier.changes">
           {row.priceChanges === 1
             ? t('value.price.changes.one')
             : t('value.price.changes.many', { count: formatNumber(row.priceChanges, locale) })}
@@ -368,9 +369,6 @@ export function TierPrice({ row }: { readonly row: ValueTier }) {
   );
 }
 
-/** The key of the address that opens the full list of one provider's plans on the assumptions page (`?plans=`). */
-export const PLANS_KEY = 'plans';
-
 /** `items` per provider in the order of the subscription pages (`PROGRAMS`), each item with its plan's provider; a
  *  provider without an item is left out. */
 export const byProvider = <T,>(items: readonly T[], tierOf: (item: T) => Tier) =>
@@ -379,60 +377,68 @@ export const byProvider = <T,>(items: readonly T[], tierOf: (item: T) => Tier) =
     items: items.filter((item) => PLANS[provider].includes(tierOf(item))),
   })).filter((group) => group.items.length > 0);
 
-/** The entries of one provider's plans under its name: the first ten (`children`), then "Show all {n}" to its full list
- *  once it has more (C3). Its test id ends with the provider, so every group is a list of its own. */
+/** The entries of one provider's plans under its name. Its test id ends with the provider, so every group is a list of
+ *  its own. */
 export function ProviderGroup({
   provider,
-  total,
-  allTo,
   testId,
   children,
 }: {
   readonly provider: Program;
-  readonly total: number;
-  /** The address of the assumptions page. */
-  readonly allTo: string;
   readonly testId: string;
   readonly children: ReactNode;
 }) {
   return (
     <div className="flex min-w-0 flex-col gap-2" data-testid={`${testId}.${provider}`} data-provider={provider}>
       <h3 className="text-sm font-semibold">{providerName(provider)}</h3>
-      <Overview
-        total={total}
-        allTo={allTo}
-        filters={{ [PLANS_KEY]: provider }}
-        testId={`${testId}.${provider}.overview`}
-      >
-        {children}
-      </Overview>
+      {children}
     </div>
   );
 }
 
-/** The tiers of the period, one table per provider: per tier the subscriptions, their active days, the monthly price
- *  (with the number of other prices in force in the period) and the cost with the hub's share; then the counted
- *  subscriptions without a tier. */
-export function Tiers({ answer, allTo }: { readonly answer: ValueAnswer; readonly allTo: string }) {
+/** A figure of a tier with its column's name before it below `md`, where the card table has no head row. */
+function Named({ name, children }: { readonly name: string; readonly children: ReactNode }) {
+  return (
+    <>
+      <span className="mr-1 font-sans md:hidden">{name}</span>
+      {children}
+    </>
+  );
+}
+
+/** The tiers of the period, one card table per provider with every plan of it: per tier the subscriptions, their active
+ *  days, the monthly price (with the number of other prices in force in the period) and the cost with the hub's share;
+ *  then the counted subscriptions without a tier. On a phone a tier is its name and one line of figures, which keeps
+ *  the page within its height with every plan of both providers priced (C2). */
+export function Tiers({ answer }: { readonly answer: ValueAnswer }) {
   const { t, locale } = useI18n();
   const money = useMoney();
   const days = useDays();
   const columns: Column<ValueTier>[] = [
-    { id: 'tier', header: t('value.col.tier'), cell: (row) => tierName(t, row.tier) },
+    { id: 'tier', header: t('value.col.tier'), kind: 'title', cell: (row) => tierName(t, row.tier) },
     {
       id: 'subscriptions',
       header: t('value.col.subscriptions'),
-      align: 'end',
-      cell: (row) => formatNumber(row.subscriptions, locale),
+      kind: 'num',
+      cell: (row) => <Named name={t('value.col.subscriptions')}>{formatNumber(row.subscriptions, locale)}</Named>,
     },
-    { id: 'days', header: t('value.col.days'), align: 'end', priority: 2, cell: (row) => days(row.activeDays) },
+    { id: 'days', header: t('value.col.days'), kind: 'num', priority: 2, cell: (row) => days(row.activeDays) },
     {
       id: 'price',
       header: t('value.col.price'),
-      align: 'end',
-      cell: (row) => <TierPrice row={row} />,
+      kind: 'num',
+      cell: (row) => (
+        <Named name={t('value.col.price')}>
+          <TierPrice row={row} />
+        </Named>
+      ),
     },
-    { id: 'cost', header: t('value.col.cost'), align: 'end', cell: (row) => money(row.costMicroUsd) },
+    {
+      id: 'cost',
+      header: t('value.col.cost'),
+      kind: 'num',
+      cell: (row) => <Named name={t('value.col.cost')}>{money(row.costMicroUsd)}</Named>,
+    },
     {
       id: 'share',
       header: t('value.col.share'),
@@ -462,11 +468,12 @@ export function Tiers({ answer, allTo }: { readonly answer: ValueAnswer; readonl
         </p>
       ) : (
         byProvider(answer.tiers, (row) => row.tier).map(({ provider, items }) => (
-          <ProviderGroup key={provider} provider={provider} total={items.length} allTo={allTo} testId="value.tiers">
+          <ProviderGroup key={provider} provider={provider} testId="value.tiers">
             <ResponsiveTable
               label={`${t('value.tiers.title')} · ${providerName(provider)}`}
               columns={columns}
               rows={items}
+              card
               getKey={(row) => row.tier}
               rowAttributes={(row) => ({ 'data-tier': row.tier })}
               testId={`value.tiers.table.${provider}`}

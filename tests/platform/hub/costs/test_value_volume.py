@@ -1,6 +1,6 @@
 """The token consumption of the volume data set (`scripts/hub_test_volume.py`, `Seeder.value`; ADR-1164, KOR-35): the
 AI value overview of the volume org lists tasks, people and models over the last 30 days, the counted subscriptions
-with their tiers, a price change and a tier without a price - and the seed's sizes reach past the lists' caps."""
+with their tiers and a price change of every tier - and the seed's sizes reach past the lists' caps."""
 
 from __future__ import annotations
 
@@ -9,7 +9,7 @@ from typing import Any
 
 import pytest
 
-from agent_hub.costs import read
+from agent_hub.costs import read, value
 from agent_hub.crypto.ids import uuid7
 from agent_hub.crypto.keys import Identity
 from tests.platform.hub.billing.support import Bill
@@ -22,7 +22,7 @@ COUNTS = {
     "value_tasks": 20,
     "value_hours": 3,
     "value_people": 2,
-    "value_subscriptions": 5,
+    "value_subscriptions": 6,
     "value_served": 2,
     "value_usage_days": 2,
     "value_usage_sessions": 6,
@@ -40,7 +40,7 @@ def test_the_seed_reaches_past_the_caps_of_the_lists() -> None:
     # the caps of the AI value lists are the cost monitoring's (ADR-1164 section 5)
     assert volume.COUNTS["value_tasks"] > read.TASKS_MAX  # `tasks_more` and `tasks_truncated` show
     assert volume.COUNTS["value_people"] > read.PEOPLE_OVERVIEW  # `people_more` shows
-    assert volume.COUNTS["value_subscriptions"] > len(volume.VALUE_TIERS)  # every tier, one without a price
+    assert volume.COUNTS["value_subscriptions"] > len(volume.VALUE_TIERS)  # every tier of the first program
     assert volume.COUNTS["value_tasks"] <= volume.COUNTS["tasks"] - 2 - volume.COUNTS["live_sessions"]
     assert volume.COUNTS["value_people"] <= volume.COUNTS["members"]
     assert volume.COUNTS["value_subscriptions"] <= volume.COUNTS["shared_subscriptions"]
@@ -154,22 +154,26 @@ def _check_overview(ai: Value, volume: Any, tasks: list[str], served: list[str])
     rates = dict(volume.VALUE_MODELS)
     for row in body["models"][:-1]:
         assert row["api_micro_usd"] == row["tokens"] * rates[row["model_id"]]
-    # the subscriptions: five with a tier, one without, and the served ones without a tier but the one of the second
+    # the subscriptions: six with a tier, one without, and the served ones without a tier but the one of the second
     # program; the priced tiers changed their price inside the span
     assert body["subscription"]["subscriptions"] == COUNTS["value_subscriptions"] + 1 + len(served)
-    assert body["subscription"]["priced_subscriptions"] == 5
+    assert body["subscription"]["priced_subscriptions"] == COUNTS["value_subscriptions"] + 1
     assert body["unassigned"]["subscriptions"] == len(served)
     counted_by = {row["subscription_id"]: row["counted_by"] for row in body["subscriptions"]}
     assert {record: counted_by[record] for record in served} == dict.fromkeys(served, "served")
     tiers = {row["tier"]: row for row in body["tiers"]}
-    assert list(tiers) == [*volume.VALUE_TIERS, volume.VALUE_PROGRAM_TIER]
+    # every tier of the hub has a price, so the pages are measured at their longest; the ones without a subscription
+    # cost nothing
+    assert list(tiers) == list(value.TIERS)
+    assert {tier for tier, _before, _inside in volume.VALUE_PRICES} == set(value.TIERS)
+    held = {*volume.VALUE_TIERS, volume.VALUE_PROGRAM_TIER}
     for tier, _before, inside in volume.VALUE_PRICES:
-        assert (tiers[tier]["subscriptions"], tiers[tier]["monthly_price_micro_usd"]) == (1, inside)
+        assert (tiers[tier]["subscriptions"], tiers[tier]["monthly_price_micro_usd"]) == (int(tier in held), inside)
         assert tiers[tier]["price_changes"] == 1
-        assert tiers[tier]["cost_micro_usd"] > 0
-    assert (tiers["team_premium"]["subscriptions"], tiers["team_premium"]["monthly_price_micro_usd"]) == (1, None)
+        assert (tiers[tier]["cost_micro_usd"] > 0) is (tier in held)
     assert body["subscription"]["cost_micro_usd"] == sum(row["cost_micro_usd"] for row in body["tiers"])
-    assert {"tiers_without_price", "subscriptions_without_tier"} <= set(body["assumptions"])
+    assert "subscriptions_without_tier" in body["assumptions"]
+    assert "tiers_without_price" not in body["assumptions"]
     created = sorted(row["created_at"] for row in body["subscriptions"] if row["tier"] is not None)
     assert created[0] < created[-1]
     assert body["factor"] is not None

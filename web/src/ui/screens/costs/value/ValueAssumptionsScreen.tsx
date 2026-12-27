@@ -5,24 +5,20 @@
 // (`PUT /v1/orgs/{org}/costs/value/settings`) - the page then reads the hub's answer again and shows only its figures,
 // none computed from the change - and every other member reads; the way to the counted subscriptions and their tiers
 // (an admin's); the assumptions that apply to the period as sentences, and, closed until asked for (C6), the
-// assumptions of the method. A provider with more than ten plans shows the first ten and "Show all {n}" to the full
-// list of its plans at the same address (`?plans=<provider>`, `ValuePlansPage`). Every figure is the hub's answer for
-// the period of the address.
+// assumptions of the method. The tables and the editor show every plan of a provider: none has more than ten (C3). The
+// page is mounted anew for another organization, so nothing typed or saved for one is shown or sent for the next. Every
+// figure is the hub's answer for the period of the address.
 import '../../../../core/i18n/lazy/value';
 import { Link, useParams } from 'react-router-dom';
-import { addressWith } from '../../../../core/calm/query';
-import { PROGRAMS } from '../../../../core/credentials/subscriptions';
 import { Disclosure } from '../../../calm/Disclosure';
 import { Info, InfoRow } from '../../../calm/Info';
-import { useQueryParam } from '../../../calm/useQuery';
 import { useI18n } from '../../../i18n';
 import { useOrgView } from '../../tasks/hooks';
 import { LINK, MAIN, PeriodBar, ReadState } from '../parts';
 import { useCostPeriod } from '../useCosts';
-import { Assumptions, methodAssumptions, PeriodAssumptions, PLANS_KEY, QUIET, Tiers, ValueInfo } from './parts';
+import { Assumptions, methodAssumptions, PeriodAssumptions, QUIET, Tiers, ValueInfo } from './parts';
 import { PriceEditor, usePriceForm } from './prices';
 import { useStoredSettings, useValueRead, useValueView, valuePath, viewSearch } from './useValue';
-import { ValuePlansPage } from './ValuePlansPage';
 
 /** The key of the address that holds the open price editor (`?prices=1`). */
 const PRICES_KEY = 'prices';
@@ -33,8 +29,13 @@ export function useOrgAdmin(org: string): boolean {
   return state !== null && userId !== null && state.isAdmin(userId);
 }
 
+/** The page keyed by its organization: a change of the organization in the address starts it anew. */
 export function ValueAssumptionsScreen() {
   const { org } = useParams() as { org: string };
+  return <OrgAssumptions key={org} org={org} />;
+}
+
+function OrgAssumptions({ org }: { readonly org: string }) {
   const { t } = useI18n();
   const period = useCostPeriod();
   const { view } = useValueView();
@@ -42,25 +43,8 @@ export function ValueAssumptionsScreen() {
   const admin = useOrgAdmin(org);
   const stored = useStoredSettings(org, admin);
   const form = usePriceForm(org, stored, read);
-  const [plans] = useQueryParam(PLANS_KEY);
-  const [prices] = useQueryParam(PRICES_KEY);
   const answer = read.answer;
   const search = viewSearch(period.search, view);
-  // this page with its period, its view and the open state of the prices, for the way to a full list and back
-  const here = addressWith(`${valuePath(org)}/assumptions${search}`, { [PRICES_KEY]: prices });
-  const provider = PROGRAMS.find((program) => program === plans);
-  if (provider !== undefined)
-    return (
-      <ValuePlansPage
-        provider={provider}
-        period={period}
-        read={read}
-        stored={stored}
-        admin={admin}
-        form={form}
-        back={here}
-      />
-    );
   const pricesInfo = (
     <Info topic={t('value.prices.title')} testId="value.prices.info">
       {t('value.prices.intro')}
@@ -85,7 +69,7 @@ export function ValueAssumptionsScreen() {
         <>
           <section className="flex min-w-0 flex-col gap-2" data-testid="value.assumptions.tiers">
             <h2 className="font-semibold">{t('value.tiers.title')}</h2>
-            <Tiers answer={answer} allTo={here} />
+            <Tiers answer={answer} />
             {answer.subscriptions !== null && (
               <Link
                 className={LINK}
@@ -105,7 +89,7 @@ export function ValueAssumptionsScreen() {
                 urlKey={PRICES_KEY}
                 testId="value.prices.edit"
               >
-                <PriceEditor form={form} allTo={here} />
+                <PriceEditor form={form} />
               </Disclosure>
             ) : (
               <>

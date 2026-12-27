@@ -157,8 +157,6 @@ export const LIST_IDS = [
   'value.people',
   'value.models',
   'value.subscriptions',
-  // every plan of one provider with its price and cost (`?plans=` of the assumptions page, ADR-796 C4)
-  'value.plans',
   // direct messages (ADR-1050): the full list of the conversations of an organization and of the messages of one
   'messages.conversations',
   'messages.thread',

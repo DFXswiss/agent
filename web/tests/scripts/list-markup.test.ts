@@ -588,8 +588,8 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
   'src/ui/screens/costs/value/prices.tsx': {
     count: 2,
     reason:
-      'one group of price fields per provider (the closed list of the agent programs, two), and in it the fields of its ' +
-      'first ten plans (closed lists of six and eight)',
+      'one group of price fields per provider (the closed list of the agent programs, two), and in it a field per ' +
+      'plan of it (closed lists of six and eight)',
   },
   'src/ui/screens/costs/value/ValueSubscriptionsScreen.tsx': {
     count: 1,

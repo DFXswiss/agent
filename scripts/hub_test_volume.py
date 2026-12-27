@@ -284,12 +284,21 @@ VALUE_PRICES = (
     ("max_5x", 90_000_000, 100_000_000),
     ("max_20x", 180_000_000, 200_000_000),
     ("team_standard", 25_000_000, 30_000_000),
+    ("team_premium", 110_000_000, 125_000_000),
+    ("enterprise", 110_000_000, 120_000_000),
+    ("openai_plus", 18_000_000, 20_000_000),
+    ("openai_pro_100", 90_000_000, 100_000_000),
     ("openai_pro_200", 180_000_000, 200_000_000),
+    ("openai_pro_500", 450_000_000, 500_000_000),
+    ("openai_business_standard", 25_000_000, 30_000_000),
+    ("openai_business_premium", 90_000_000, 100_000_000),
+    ("openai_enterprise", 110_000_000, 120_000_000),
+    ("openai_edu", 15_000_000, 18_000_000),
 )
-"""The monthly prices per tier in micro-USD: one from before the 30 days, one set inside them (a price change)."""
-VALUE_TIERS = ("pro", "max_5x", "max_20x", "team_standard", "team_premium")
-"""The tiers of the counted `claude_subscription` records, in turn; `team_premium` has no price (a tier without a
-price)."""
+"""The monthly prices per tier in micro-USD: one from before the 30 days, one set inside them (a price change):
+every tier of the hub, so the assumptions page is measured at its longest."""
+VALUE_TIERS = ("pro", "max_5x", "max_20x", "team_standard", "team_premium", "enterprise")
+"""The tiers of the counted `claude_subscription` records, in turn."""
 VALUE_PROGRAM_TIER = "openai_pro_200"
 """The tier of the counted `openai_subscription` record (`Seeder.value_usage`), one of `VALUE_PRICES`."""
 VALUE_SPAN_HOURS = 29 * 24
@@ -1248,8 +1257,8 @@ class Seeder:
         - the responsible person (`agent_hub.costs.attribution.responsible`): of every task but each
           `value_people + 1`-th the next of the first `value_people` of `people` as its assignee, else the founder;
         - the first `value_subscriptions` of `subscriptions` (counted by their use mirror) were created every three days
-          from 40 days ago on and get the tiers of `VALUE_TIERS` in turn, assigned by the founder; the tiers of
-          `VALUE_PRICES` have a price from before the 30 days and a newer one inside them."""
+          from 40 days ago on and get the tiers of `VALUE_TIERS` in turn, assigned by the founder; every tier of
+          `VALUE_PRICES` has a price from before the 30 days and a newer one inside them."""
         device = self.device.id if self.device is not None else None
         founder = org.founder.id
         top = now().replace(minute=0, second=0, microsecond=0)

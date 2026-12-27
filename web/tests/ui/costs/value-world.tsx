@@ -93,6 +93,15 @@ export interface Options {
   readonly orgName?: string;
 }
 
+/** Names the signed-in person as an admin of `org` in the organization's log (`useOrgView`). */
+export function makeAdmin(store: ReturnType<typeof createStore>, org: string): void {
+  const state = { isAdmin: (id: string) => id === ADA, principals: new Map(), invites: new Map() };
+  store.update('orgs', (orgs) => ({
+    ...orgs,
+    byId: { ...orgs.byId, [org]: { ...orgEntry(orgs, org), log: { state } as never } },
+  }));
+}
+
 /** Opens `path` with the fake hub `answer`; returns the router and the recorded requests. */
 export function open(path: string, answer: Answer, options: Options = {}) {
   const store = createStore();
@@ -124,12 +133,7 @@ export function open(path: string, answer: Answer, options: Options = {}) {
   );
   const role = options.role ?? 'member';
   if (role !== 'member') {
-    // the organization's log names the signed-in person as its admin (`useOrgView`)
-    const state = { isAdmin: (id: string) => id === ADA, principals: new Map(), invites: new Map() };
-    store.update('orgs', (orgs) => ({
-      ...orgs,
-      byId: { ...orgs.byId, [ORG]: { ...orgEntry(orgs, ORG), log: { state } as never } },
-    }));
+    makeAdmin(store, ORG);
     if (role === 'admin') store.update('me', (me) => ({ ...me, userId: ADA }));
   }
   const request = vi.fn(async (method: string, target: string, init?: { body?: unknown }) =>

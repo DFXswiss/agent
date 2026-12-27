@@ -5,19 +5,23 @@
 // course on request, the way to the assumptions and, while the cost monitoring is on, to its page of the same figure;
 // the full lists of tasks, people and models with the hub's orders, search, cut and empty lines; the assumptions page
 // with the tiers and the prices per tier an admin saves (and the page reads again) and a member reads, one list per
-// provider of at most ten plans with "Show all" to every plan of a provider that has more; the counted subscriptions,
-// named without any part of their ID, whose tier an admin chooses; loading, failure, refusal and the German texts.
+// provider with every plan of it; the counted subscriptions, named without any part of their ID, whose tier an admin
+// chooses; what was typed, saved or refused for one organization, which is none of the next; loading, failure, refusal
+// and the German texts.
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { PLANS, TIERS } from '../../../src/core/costs/value';
 import { HubError } from '../../../src/core/net/signedFetch';
+import { OVERVIEW_LIMIT } from '../../../src/ui/calm/Overview';
 import { infoTexts } from '../explained';
 import {
   ADA,
+  type Answer,
   answerOf,
   costMonitoring,
   fixtureOf,
   hub,
+  makeAdmin,
   open,
   ORG,
   paramsOf,
@@ -795,15 +799,14 @@ describe('the plans per provider', () => {
     within(screen.getByTestId(id))
       .getAllByTestId(item)
       .map((found) => found.dataset.tier);
-  /** One provider with all fourteen plans: more than a list of a calm page shows. */
-  const allOfOne = () => Object.assign(PLANS, { claude: [], openai: [...TIERS] });
-
-  afterEach(() => void Object.assign(PLANS, { claude: FIRST, openai: SECOND }));
+  it('are at most ten: with the eleventh comes the page of every plan with its own route, search and sort', () => {
+    for (const plans of Object.values(PLANS)) expect(plans.length).toBeLessThanOrEqual(OVERVIEW_LIMIT);
+  });
 
   it.each([
     { role: 'admin', name: 'both-programs.json' },
     { role: 'member', name: 'member-without-subscriptions.json' },
-  ] as const)('shows a $role all fourteen tiers, a table of at most ten per provider', async ({ role, name }) => {
+  ] as const)('shows a $role every one of the fourteen tiers, per provider under its name', async ({ role, name }) => {
     open(
       PAGE,
       hub(() => everyTier(name)),
@@ -819,8 +822,20 @@ describe('the plans per provider', () => {
     );
     expect(tiersIn('value.tiers.table.claude', 'value.tiers.table.claude.row')).toEqual(FIRST);
     expect(tiersIn('value.tiers.table.openai', 'value.tiers.table.openai.row')).toEqual(SECOND);
-    expect(screen.queryByTestId('value.tiers.claude.overview.show-all')).toBeNull();
-    expect(screen.queryByTestId('value.tiers.openai.overview.show-all')).toBeNull();
+  });
+
+  it.each([
+    { locale: 'en', names: ['Subscriptions', 'Monthly price', 'Cost'] },
+    { locale: 'de', names: ['Abos', 'Monatspreis', 'Kosten'] },
+  ] as const)('names the figures of a tier on a phone, which has no head row: $names', async ({ locale, names }) => {
+    open(
+      PAGE,
+      hub(() => everyTier('both-programs.json')),
+      { locale },
+    );
+    await waitFor(() => expect(screen.getByTestId('value.tiers')).toBeInTheDocument());
+    const [row] = screen.getAllByTestId('value.tiers.table.openai.row');
+    for (const name of names) expect(within(row!).getByText(name)).toHaveClass('md:hidden');
   });
 
   it('keeps the prices closed until an admin asks for them, then shows a field for each of the fourteen tiers', async () => {
@@ -839,7 +854,6 @@ describe('the plans per provider', () => {
     expect(within(screen.getByTestId('value.prices.openai')).getByRole('heading', { level: 3 })).toHaveTextContent(
       /^ChatGPT$/,
     );
-    expect(screen.queryByTestId('value.prices.openai.overview.show-all')).toBeNull();
     // what was typed stays while the editor is closed
     fireEvent.change(screen.getByTestId('value.prices.openai_edu'), { target: { value: '5' } });
     fireEvent.click(screen.getByTestId('value.prices.edit.toggle'));
@@ -847,101 +861,98 @@ describe('the plans per provider', () => {
     fireEvent.click(screen.getByTestId('value.prices.edit.toggle'));
     await waitFor(() => expect(screen.getByTestId('value.prices.openai_edu')).toHaveValue('5'));
   });
+});
 
-  it.each([
-    { locale: 'en', all: 'Show all 14' },
-    { locale: 'de', all: 'Alle 14 anzeigen' },
-  ] as const)('leads an admin from ten of more plans to every one of them: $all', async ({ locale, all }) => {
-    allOfOne();
-    const { calls, address } = open(
-      `${PAGE}?period=7d&prices=1`,
-      hub(() => ({ ...everyTier('both-programs.json'), tiers: everyTier('both-programs.json').tiers.slice(0, 11) })),
-      { role: 'admin', locale },
-    );
-    await waitFor(() => expect(screen.getByTestId('value.prices.form')).toBeInTheDocument());
-    expect(screen.queryByTestId('value.tiers.claude')).toBeNull();
-    expect(tiersIn('value.tiers.table.openai', 'value.tiers.table.openai.row')).toEqual(TIERS.slice(0, 10));
-    expect(screen.getByTestId('value.tiers.openai.overview.show-all')).toHaveAttribute('data-total', '11');
-    expect(tiersIn('value.prices.fields.openai', 'value.prices.tier')).toEqual(TIERS.slice(0, 10));
-    const link = screen.getByTestId('value.prices.openai.overview.show-all');
-    expect(link).toHaveTextContent(all);
-    // a price typed before the full list is opened is still there
-    fireEvent.change(screen.getByTestId('value.prices.pro'), { target: { value: '20' } });
-    fireEvent.click(link);
-    await waitFor(() => expect(screen.getAllByTestId('value.plan.row')).toHaveLength(14));
-    expect(address()).toBe(`${PAGE}?period=7d&prices=1&plans=openai`);
-    expect(screen.getByTestId('value.plans.page.title')).toHaveTextContent(/ · ChatGPT$/);
-    expect(tiersIn('value.plans.page.rows', 'value.prices.tier')).toEqual(TIERS);
-    expect(screen.getByTestId('value.prices.pro')).toHaveValue('20');
-    // the figures of the plans the period names, none for the three it does not
-    expect(screen.getAllByTestId('value.plan.facts')).toHaveLength(11);
-    expect(screen.getAllByTestId('value.tier.price')[0]).toHaveTextContent('200');
-    // the last plan, which the first ten do not show, is saved with the one typed before
+describe('a change of the organization on the same page', () => {
+  const OTHER = '01930000-0000-7000-8000-0000000000ee';
+  /** The fake hub `answer` for both organizations. */
+  const both =
+    (answer: Answer): Answer =>
+    (target, method, body) =>
+      answer(target.replace(OTHER, ORG), method, body);
+  /** Leads the open `page` to the same page of the other organization, of which the person is an admin as well. */
+  const change = async (page: ReturnType<typeof open>) => {
+    act(() => makeAdmin(page.store, OTHER));
+    await act(() => page.router.navigate(page.address().replace(ORG, OTHER)));
+    expect(page.address()).toContain(OTHER);
+  };
+  const saves = (page: ReturnType<typeof open>) =>
+    page.request.mock.calls.filter(([method]) => method === 'PUT').map(([, target, init]) => [target, init?.body]);
+  const settings = (org: string) => `/v1/orgs/${org}/costs/value/settings`;
+  const formShown = () => waitFor(() => expect(screen.getByTestId('value.prices.form')).toBeInTheDocument());
+
+  it('neither shows nor saves a price typed for the first one', async () => {
+    const page = open(`${VALUE}/assumptions?prices=1`, both(hub(() => answerOf())), { role: 'admin' });
+    await formShown();
+    fireEvent.change(screen.getByTestId('value.prices.pro'), { target: { value: '19' } });
+    expect(screen.getByTestId('value.prices.save')).toBeEnabled();
+    await change(page);
+    await formShown();
+    expect(screen.getByTestId('value.prices.pro')).toHaveValue('');
+    expect(screen.getByTestId('value.prices.save')).toBeDisabled();
     fireEvent.change(screen.getByTestId('value.prices.openai_edu'), { target: { value: '30' } });
     fireEvent.click(screen.getByTestId('value.prices.save'));
     await waitFor(() => expect(screen.getByTestId('value.prices.saved')).toBeInTheDocument());
-    expect(calls().find((call) => call.method === 'PUT')!.body).toEqual({
-      prices: [
-        { tier: 'pro', monthly_price_micro_usd: 20_000_000 },
-        { tier: 'openai_edu', monthly_price_micro_usd: 30_000_000 },
-      ],
-    });
-    expect(screen.getByTestId('value.plans.page.back')).toHaveAttribute('href', `${PAGE}?period=7d&prices=1`);
+    expect(saves(page)).toEqual([
+      [settings(OTHER), { prices: [{ tier: 'openai_edu', monthly_price_micro_usd: 30_000_000 }] }],
+    ]);
   });
 
-  it('leads a member from ten of more plans to every one of them, without a price field', async () => {
-    allOfOne();
-    open(
-      PAGE,
-      hub(() => everyTier('member-without-subscriptions.json')),
-    );
-    await waitFor(() => expect(screen.getByTestId('value.tiers')).toBeInTheDocument());
-    fireEvent.click(screen.getByTestId('value.tiers.openai.overview.show-all'));
-    await waitFor(() => expect(screen.getAllByTestId('value.plan.row')).toHaveLength(14));
-    expect(screen.getAllByTestId('value.plan.facts')).toHaveLength(14);
-    expect(screen.getByTestId('value.plans.page.rows')).toHaveTextContent('ChatGPT Edu');
-    expect(screen.queryByTestId('value.prices.form')).toBeNull();
-    expect(screen.queryByTestId('value.prices.tier')).toBeNull();
-    expect(screen.getByTestId('value.plans.page.back')).toHaveAttribute('href', PAGE);
+  it.each([
+    { outcome: 'saved', refused: false },
+    { outcome: 'failed', refused: true },
+  ])('does not show that the prices of the first one were $outcome', async ({ outcome, refused }) => {
+    const put = () => {
+      if (refused) throw new HubError('forbidden', 403);
+      return writtenOf(1, 0);
+    };
+    const page = open(`${VALUE}/assumptions?prices=1`, both(hub(() => answerOf(), put)), { role: 'admin' });
+    await formShown();
+    fireEvent.change(screen.getByTestId('value.prices.pro'), { target: { value: '19' } });
+    fireEvent.click(screen.getByTestId('value.prices.save'));
+    await waitFor(() => expect(screen.getByTestId(`value.prices.${outcome}`)).toBeInTheDocument());
+    await change(page);
+    await formShown();
+    expect(screen.queryByTestId(`value.prices.${outcome}`)).toBeNull();
+    expect(screen.getByTestId('value.prices.pro')).toHaveValue('');
   });
 
-  it('shows the full list of either provider by its address, and the page itself for an unknown one', async () => {
-    const answer = hub(() => fixtureOf('both-programs.json'));
-    for (const [provider, plans] of [
-      ['claude', FIRST],
-      ['openai', SECOND],
-    ] as const) {
-      open(`${PAGE}?plans=${provider}`, answer, { role: 'admin' });
-      await waitFor(() => expect(screen.getAllByTestId('value.prices.tier')).toHaveLength(plans.length));
-      expect(tiersIn('value.plans.page.rows', 'value.prices.tier')).toEqual(plans);
-      expect(screen.getAllByTestId('value.plan.facts')).toHaveLength(1);
-      expect(infoTexts('value.info')).toHaveLength(2);
-      cleanup();
-    }
-    open(`${PAGE}?plans=other`, answer, { role: 'admin' });
-    await waitFor(() => expect(screen.getByTestId('value.tiers')).toBeInTheDocument());
-    expect(screen.queryByTestId('value.plans.page')).toBeNull();
+  it('leaves the fields of the next one alone while a save of the first one is on its way and when it ends', async () => {
+    let release: (() => void) | null = null;
+    const put = () => new Promise((resolve) => (release = () => resolve(writtenOf(1, 0))));
+    const page = open(`${VALUE}/assumptions?prices=1`, both(hub(() => answerOf(), put)), { role: 'admin' });
+    await formShown();
+    fireEvent.change(screen.getByTestId('value.prices.pro'), { target: { value: '19' } });
+    fireEvent.click(screen.getByTestId('value.prices.save'));
+    await waitFor(() => expect(release).not.toBeNull());
+    await change(page);
+    await formShown();
+    fireEvent.change(screen.getByTestId('value.prices.max_5x'), { target: { value: '90' } });
+    const before = page.request.mock.calls.length;
+    await act(async () => release!());
+    expect(screen.queryByTestId('value.prices.saved')).toBeNull();
+    expect(screen.getByTestId('value.prices.max_5x')).toHaveValue('90');
+    expect(screen.getByTestId('value.prices.max_5x')).toBeEnabled();
+    expect(page.request.mock.calls).toHaveLength(before);
+    expect(saves(page).map(([target]) => target)).toEqual([settings(ORG)]);
   });
 
-  it('says on the full list while it reads and that the period names no plan of the provider', async () => {
-    open(`${PAGE}?plans=openai`, hub(pending));
-    expect(screen.getByTestId('value.loading')).toBeInTheDocument();
-    cleanup();
-    open(
-      `${PAGE}?plans=openai`,
-      hub(() => answerOf()),
-    );
-    await waitFor(() => expect(screen.getByTestId('value.plans.none')).toBeInTheDocument());
-    cleanup();
-    // an admin whose stored settings are still read: the plans by name, no field yet
-    open(
-      `${PAGE}?plans=openai`,
-      hub(() => answerOf(), undefined, pending),
-      { role: 'admin' },
-    );
-    await waitFor(() => expect(screen.getAllByTestId('value.plan.row')).toHaveLength(8));
-    expect(screen.getByTestId('value.settings.loading')).toBeInTheDocument();
-    expect(screen.queryByTestId('value.prices.tier')).toBeNull();
+  it.each([
+    { outcome: 'saved', refused: false },
+    { outcome: 'failed', refused: true },
+  ])('does not show that a tier of the first one was $outcome', async ({ outcome, refused }) => {
+    const put = () => {
+      if (refused) throw new HubError('forbidden', 403);
+      return writtenOf(0, 1);
+    };
+    const page = open(`${VALUE}/subscriptions`, both(hub(() => answerOf(), put)), { role: 'admin' });
+    await waitFor(() => expect(screen.getAllByTestId('value.subscription.tier')[1]).toBeEnabled());
+    fireEvent.change(screen.getAllByTestId('value.subscription.tier')[1]!, { target: { value: 'pro' } });
+    await waitFor(() => expect(screen.getByTestId(`value.subscriptions.${outcome}`)).toBeInTheDocument());
+    await change(page);
+    await waitFor(() => expect(screen.getAllByTestId('value.subscription.row')).toHaveLength(2));
+    expect(screen.queryByTestId(`value.subscriptions.${outcome}`)).toBeNull();
+    expect(saves(page).map(([target]) => target)).toEqual([settings(ORG)]);
   });
 });
 

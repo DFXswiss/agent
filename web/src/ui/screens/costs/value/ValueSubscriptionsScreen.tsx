@@ -89,8 +89,13 @@ function SubscriptionRow({ item }: RowProps<ValueSubscription>) {
   );
 }
 
+/** The page keyed by its organization: what was saved or refused for one is not shown for the next. */
 export function ValueSubscriptionsScreen() {
   const { org } = useParams() as { org: string };
+  return <OrgSubscriptions key={org} org={org} />;
+}
+
+function OrgSubscriptions({ org }: { readonly org: string }) {
   const { t } = useI18n();
   const { app } = useAppEnv();
   const reason = useReason();
