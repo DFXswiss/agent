@@ -16,6 +16,7 @@ import { HubError } from '../../src/core/net/signedFetch';
 import { orgWorld, type OrgWorld } from '../core/org/world';
 import { idOf } from '../core/log/world';
 import { auditRow, iso, T0 } from '../core/monitoring/fixtures';
+import { choices } from './lists/choose';
 import { mount, names } from './org-world';
 import { putTasks, type TaskRow } from '../../src/core/store/slices/tasks';
 import { taskRow } from '../core/tasks/world';
@@ -211,7 +212,13 @@ describe('audit view', () => {
     expect(sent.get('from')).toBe(iso(T0 + 6500));
     expect((screen.getByTestId('audit.filter.from') as HTMLInputElement).value).toBe(localInput(T0 + 6000));
     const field = (name: string) => screen.getByTestId(`audit.filter.${name}`);
-    // the action is a select of the known actions and groups; the further filters stand under "More filters"
+    // more than ten actions: the field is searched, and an empty search offers "all" first
+    const chooseAction = (value: string) => {
+      fireEvent.click(field('action'));
+      if (value !== '') fireEvent.change(field('action'), { target: { value } });
+      fireEvent.click(choices(field('action')).find((option) => option.dataset.value === value)!);
+    };
+    // the action is a choice of the known actions and groups; the further filters stand under "More filters"
     expect(screen.getByTestId('audit.filter.more')).toHaveAttribute('open');
     fireEvent.change(field('task'), { target: { value: 'nope' } });
     fireEvent.change(field('session'), { target: { value: 'nope' } });
@@ -219,7 +226,7 @@ describe('audit view', () => {
     expect(field('task')).toHaveAttribute('aria-invalid', 'true');
     fireEvent.submit(screen.getByTestId('audit.filters'));
     expect(router.state.location.search).toBe(`?from=${encodeURIComponent(iso(T0 + 6500))}`);
-    fireEvent.change(field('action'), { target: { value: 'operation' } });
+    chooseAction('operation');
     fireEvent.change(field('task'), { target: { value: TASK } });
     fireEvent.change(field('session'), { target: { value: SESSION } });
     fireEvent.change(field('actor'), { target: { value: w.others.ada.id } });
@@ -244,17 +251,17 @@ describe('audit view', () => {
     await act(async () => {
       await router.navigate(`/o/${w.org}/audit?action=log`);
     });
-    expect((field('action') as HTMLInputElement).value).toBe('log');
+    expect(field('action')).toHaveAttribute('data-value', 'log');
     expect((field('task') as HTMLInputElement).value).toBe('');
     // applying empty fields filters by nothing
-    fireEvent.change(field('action'), { target: { value: '' } });
+    chooseAction('');
     expect(router.state.location.search).toBe('');
     await act(async () => {
       await router.navigate(`/o/${w.org}/audit?action=log`);
     });
     fireEvent.click(field('reset'));
     expect(router.state.location.search).toBe('');
-    expect((field('action') as HTMLInputElement).value).toBe('');
+    expect(field('action')).toHaveAttribute('data-value', '');
   });
 
   it('pages, and shows the load, error and empty states', async () => {

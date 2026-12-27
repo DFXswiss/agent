@@ -397,10 +397,12 @@ describe('the ticket filters and their chips', () => {
     await waitFor(() => expect(options('assignee')).toEqual(['All', 'Nobody', 'Ada']));
     expect(options('topic')).toEqual(['All', 'No topic', 'Billing']);
     // without the hub's counts the situations of the open tasks carry no number
-    expect(options('overview')).toContain('Waiting for an answer');
+    const overview = screen.getByTestId('tickets.filter.overview');
+    fireEvent.click(overview);
+    expect(choices(overview).map((option) => option.textContent)).toContain('Waiting for an answer');
     expect(screen.queryByTestId('chips.chips')).toBeNull();
     expect(screen.getByTestId('filtered').textContent).toBe('false');
-    set('overview', 'answer');
+    choose(overview, 'Waiting for an answer');
     set('status', 'todo');
     set('urgency', 'high');
     set('assignee', t.me.id);
@@ -448,8 +450,12 @@ describe('the ticket filters and their chips', () => {
       const select = screen.getByTestId(`tickets.filter.${name}`);
       expect(select.classList).toContain('max-w-full');
       expect(select.classList).toContain('sm:max-w-[280px]');
-      expect(select.parentElement!.classList).toContain('max-w-full');
-      expect(select.parentElement!.classList).toContain('min-w-0');
+      // a searched field (more than ten options) stands in a box of its own, which is bounded as well
+      const own = select.tagName === 'SELECT' ? [] : [select.parentElement!.parentElement!];
+      for (const box of [...own, (own[0] ?? select).parentElement!]) {
+        expect(box.classList).toContain('max-w-full');
+        expect(box.classList).toContain('min-w-0');
+      }
     }
   });
 
