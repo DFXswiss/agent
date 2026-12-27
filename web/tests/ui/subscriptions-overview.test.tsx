@@ -716,7 +716,16 @@ describe("My subscriptions: the second agent program's own subscription", () => 
     const address = await sealedAddress(t.store, t.org, PROGRAM, TEAM_GPT);
     t.client.on(LIST, () => ({
       subscriptions: [item(1, { reading: read() })],
-      shared: [{ id: PROGRAM, owner_id: t.org, via: { pool: false, orgs: [t.org] }, reading: null, address }],
+      shared: [
+        {
+          id: PROGRAM,
+          provider: 'openai',
+          owner_id: t.org,
+          via: { pool: false, orgs: [t.org] },
+          reading: null,
+          address,
+        },
+      ],
     }));
     await serve(t, 1, 'Seat');
     const first = sub(id(1), { measured_at: iso(FRESH), state: 'usable', figure: figure(63, true, NOW + 2 * H) });

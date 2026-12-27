@@ -304,7 +304,8 @@ def test_the_use_of_another_organization_and_outside_the_workspace_stays_hidden(
 
 def test_every_entry_names_the_provider_also_of_a_record_the_caller_cannot_open(meter: Meter) -> None:
     """ADR-1882 as amended on 2026-12-27: `provider` is the family of the record's kind, also of another owner's record
-    outside the workspace (`FOREIGN`), which `GET /v1/subscriptions/{id}` answers the caller with `404`."""
+    outside the workspace (`FOREIGN`), which `GET /v1/subscriptions/{id}` answers the caller with `404`. The hub itself
+    keeps no use of a record of the second program yet (`outbox._UPSERT`), so the rows are written here."""
     writer, reader = meter.scene.writer, meter.scene.reader
     records = {
         _record(meter, reader, primary=True): "claude",
@@ -586,13 +587,11 @@ def test_an_entry_of_nobody(meter: Meter) -> None:
     record = _record(meter, writer, primary=False)
     now = meter.hub.clock()
     with meter.hub.pool.connection() as connection:
-        entry = usage.subscription_usage(
+        [entry] = usage.subscription_usage(
             connection,
-            record=UUID(record),
-            owner=UUID(writer.id),
-            primary=False,
-            provider="claude",
-            span=usage.Span(now - timedelta(hours=1), now, {"used_percent": 1.0, "resets_at": "", "fetched_at": ""}),
+            [usage.Wanted(UUID(record), UUID(writer.id), False, "claude")],
+            [usage.Span(now - timedelta(hours=1), now, {"used_percent": 1.0, "resets_at": "", "fetched_at": ""})],
             caller=UUID(writer.id),
         )
+        assert usage.subscription_usage(connection, [], [], caller=UUID(writer.id)) == []
     assert (entry["people"], entry["total"]) == ([], dict.fromkeys((*FIGURES, "tokens", "sessions"), 0))

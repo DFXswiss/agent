@@ -700,6 +700,7 @@ def test_a_reason_the_tool_does_not_know_is_named_as_the_hub_names_it() -> None:
     section: Json = {
         "category": "workspace",
         "subscriptions": [],
+        "groups": [],
         "counted": 0,
         "usable": 0,
         "headline": None,
@@ -864,6 +865,7 @@ def test_a_line_without_a_figure_or_a_time_it_is_free_again() -> None:
     section: Json = {
         "category": "workspace",
         "subscriptions": [],
+        "groups": [],
         "counted": 0,
         "usable": 0,
         "headline": None,

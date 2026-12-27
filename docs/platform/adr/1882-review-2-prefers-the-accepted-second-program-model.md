@@ -831,6 +831,7 @@ A list that holds subscriptions of both programs must say which entry is which; 
    New are the own rows of `GET /v1/me/subscriptions`, `GET /v1/me/subscriptions/usage`, both lists of `GET /v1/orgs/{org}/subscriptions` and `GET /v1/device/subscriptions` ([SUB-PROVIDER](../../../contracts/changes/SUB-PROVIDER.md)).
    The provider is derived from the kind of the row the hub reads anyway, so no route has a further statement or a lookup per entry.
    It is named for another owner's subscription too; nothing else of the record is.
+   The use is kept for records of the first program only (`agent_hub.subscriptions.outbox`), so the usage route names `claude` in every entry until the use of the second program is kept per subscription as well.
 3. **The agent tool.**
    `subscriptions list` and `subscriptions org` name `provider` per entry and `providers`, the count per provider of exactly the entries listed beside it.
    The counts of `summary` are those of the page's categories, which hold more than one of these lists; the answer says so in `summary_counts`, and a line names its count per provider when it has several.
