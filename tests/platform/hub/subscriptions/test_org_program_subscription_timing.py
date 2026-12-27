@@ -25,10 +25,11 @@ central certificate the operator stored (`POST /v1/platform/central`,
 among the others, and nothing of the record's routes asks for it. The rotation of the organization's key (`POST
 /v1/orgs/{org}/credentials/rotations/{id}/records` and `.../finish`) is measured with the organization's record of the
 second program and its 200 subscriptions sealed again, over the key holders of the volume (each part and each end a
-single request), and in one request (`.../credentials/rotate`) with the most records that takes. Every route is also taken from the hub's own figures (`agent_hub.http.timing`, the measure of
-ADR-1191 section 2), with the longest statement of its requests; the bound holds for both figures of every route. The
-release of the record by the one rule of the organization's subscriptions (`access.org_released`,
-`access.released_owners`: `eligible_owners` at the volume) is measured on its own, without any relay."""
+single request), and in one request (`.../credentials/rotate`) with the most records that takes. Every route is also
+taken from the hub's own figures (`agent_hub.http.timing`, the measure of ADR-1191 section 2), with the longest
+statement of its requests; the bound holds for both figures of every route. The release of the record by the one rule
+of the organization's subscriptions (`access.org_released`, `access.released_owners`: `eligible_owners` at the volume)
+is measured on its own, without any relay."""
 
 from __future__ import annotations
 
@@ -238,33 +239,37 @@ def _sealed_again(
 
 
 def _rotations(
-    studio: Studio, owner: Any, recipients: list[Actor], record_id: str, version: int, subscriptions: list[str]
+    studio: Studio, recipients: list[Actor], record_id: str, version: int, subscriptions: list[str]
 ) -> dict[str, float]:
     """The slowest requests of `ROTATIONS` rotations of the organization's key by its admin, each sealing the
     organization's record of the second program (stored at `version`) and its subscriptions (`_seed`, stored at
     version 1) again under the next epoch, with a wrap for every reader; the records are sealed outside the measure,
-    and come in parts (`slowest_in_parts`): each part and each end is measured on its own. Then as many rotations in one
-    request with `MAX_ROTATED` records, the subscriptions beyond them removed outside the measure."""
+    and come in parts (`slowest_in_parts`): each part and each end is measured on its own."""
     worst = (0.0, 0.0)
     for step in range(1, 1 + ROTATIONS):
         sealed = _sealed_again(studio, record_id, version, subscriptions, step)
         part, end = slowest_in_parts(studio, 1 + step, sealed, recipients, slowest_once)
         worst = max(worst[0], part), max(worst[1], end)
-    left = subscriptions[: orgowned.MAX_ROTATED - 1]
-    owner.execute("DELETE FROM hub.credential WHERE id = ANY(%s::uuid[])", (subscriptions[len(left) :],))
-    at_once = 0.0
-    for step in range(1 + ROTATIONS, 1 + 2 * ROTATIONS):
-        sealed = _sealed_again(studio, record_id, version, left, step)
-        assert len(sealed) == orgowned.MAX_ROTATED
-        at_once = max(
-            at_once,
-            slowest_once(lambda e=1 + step, r=sealed: status(_key_epoch(studio, e, recipients, r), 200)),
-        )
     base = "POST /v1/orgs/{org}/credentials/rotations/{id}"
-    return {f"POST /v1/orgs/{{org}}/credentials/rotate ({orgowned.MAX_ROTATED} records)": at_once} | {
+    return {
         f"{base}/{name} (the program's record and 200 subscriptions)": seconds
         for name, seconds in zip(("records", "finish"), worst, strict=True)
     }
+
+
+def _rotations_at_once(
+    studio: Studio, owner: Any, recipients: list[Actor], record_id: str, subscriptions: list[str]
+) -> dict[str, float]:
+    """The slowest of `ROTATIONS` rotations after those of `_rotations`, each one request with the most records it takes
+    (`MAX_ROTATED`); the subscriptions beyond them are removed outside the measure."""
+    left = subscriptions[: orgowned.MAX_ROTATED - 1]
+    owner.execute("DELETE FROM hub.credential WHERE id = ANY(%s::uuid[])", (subscriptions[len(left) :],))
+    worst = 0.0
+    for step in range(1 + ROTATIONS, 1 + 2 * ROTATIONS):
+        sealed = _sealed_again(studio, record_id, 1 + TRIES, left, step)
+        assert len(sealed) == orgowned.MAX_ROTATED
+        worst = max(worst, slowest_once(lambda e=1 + step, r=sealed: status(_key_epoch(studio, e, recipients, r), 200)))
+    return {f"POST /v1/orgs/{{org}}/credentials/rotate ({orgowned.MAX_ROTATED} records)": worst}
 
 
 HOLD = 0.02
@@ -525,7 +530,8 @@ def test_the_calls_of_the_organizations_subscription_of_the_second_program_answe
         )
     figures["PUT /v1/device/credentials/{org}/openai_subscription (a login's answer)"] = worst
     figures.update(_statements(studio, device, monkeypatch))
-    figures.update(_rotations(studio, owner, recipients, record_id, 1 + TRIES, subscriptions))
+    figures.update(_rotations(studio, recipients, record_id, 1 + TRIES, subscriptions))
+    figures.update(_rotations_at_once(studio, owner, recipients, record_id, subscriptions))
     figures.update(_transfer(studio, owner, record_id, 1 + 2 * ROTATIONS))
     figures.update(_at_hub(at_hub))
     report(figures)
