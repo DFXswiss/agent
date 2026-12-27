@@ -1471,7 +1471,7 @@ For `main` a rule only adds one: with `--base main --merge-after release_gate` a
 
 ```sh
 agent-platform repo merge-rule list --org <org_id>                   # the rules and the repositories a rule may name
-agent-platform repo merge-rule set --org <org_id> --repo <owner/name> --merge-after review1|both   # org admins; --base (develop), --pulls all|admins
+agent-platform repo merge-rule set --org <org_id> --repo <owner/name> --merge-after review1|both   # org admins; --base (develop), --pulls all|admins, --repair-ignores on|off
 ```
 
 **Measuring runs** (ADR-2852): a run renews every row of a repository's lists of test runs and response times at one commit of develop.

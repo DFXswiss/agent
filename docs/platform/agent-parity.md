@@ -1515,7 +1515,7 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - State: done
 - Action: merge-rules
   - Screen: screens/merge-rules (when the hub merges, per repository and target branch: the first stored rules and their full list; an admin sets one, a member reads them; ADR-1153, amendment of 2026-12-26)
-  - Command: `repo merge-rule list --org`, `repo merge-rule set --org --repo --base --merge-after --pulls`
+  - Command: `repo merge-rule list --org`, `repo merge-rule set --org --repo --base --merge-after --pulls --repair-ignores`
   - State: done
 - Action: measuring-runs
   - Screen: screens/repos (`/o/:org/repos/measuring` and its list page `/runs/all`: the runs of develop per repository with their state, counts and pull request, the start for one repository or all, the stop and the task and free share of the VMs, all three for org admins; ADR-2852)

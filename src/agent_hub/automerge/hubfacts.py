@@ -59,6 +59,10 @@ the device's rules (`agent_hub.automerge.rules`, each with a parity test against
   GitHub does not report as clean adds the fact `review_hold` (`agent_hub.automerge.release_hold`) when only the
   missing approving review holds it, which a merge request of origin `release` waits for; auto-merge's decision does
   not read it.
+- **Ignored test rows** (ADR-3374): where the merge rule of the repository and the base asks for it
+  (`mergerules.repair_ignores`), the build of a pull request that ignores a row of the list of test runs longer than its
+  base does judges the time and the task its entry names
+  (`agent_hub.automerge.ignores`); what does not hold is a failed check of the head.
 - **Visual carry by records** (docs/platform/pull-request-records.md, the kind `visual_review`): while the switch
   `records_decide` is on, `build_due` reads the visual review records of the due heads in one statement and the build
   of a head that has some adds the fact `visual_carried` (`agent_hub.automerge.visual_carry`), which the review
@@ -161,6 +165,7 @@ from agent_hub.automerge import (
     declared,
     heldchecks,
     holds,
+    ignores,
     mergerules,
     mirrored,
     release_hold,
@@ -2603,9 +2608,10 @@ def _remember(
     context: Any, read: AppRead, job: _Job, built: Built | None, asks: Collection[Ask], *, finished: bool
 ) -> None:
     """Remember what the kept build was built from, or that nothing is known of it (`unchanged`); `built` None for one
-    that failed or in which a read did."""
+    that failed or in which a read did. One that judged ignored rows is never remembered: a task they name may close
+    (`ignores`)."""
     seen = None
-    if built is not None and not _unread(built):
+    if built is not None and not _unread(built) and not ignores.judged(built):
         seen = _seen(context, read, job, built, asks, finished=finished)
     unchanged.UNCHANGED.keep((job.pull.repo_id, job.pull.number), seen)
 
@@ -2676,6 +2682,9 @@ async def _build_one(context: Any, read: AppRead, org_of: Mapping[UUID, UUID], s
             triage=pull.coordinated,
             fell_back=job.fell_back,
             **_named(classes=classes),
+        )
+        built = await ignores.with_ignores(
+            context, read, pull.full_name, pull.number, built, org_id=job.org_id, repo_id=pull.repo_id, now=job.at
         )
         if pull.conflicted:  # ADR-1469: the files of both sides, only while the switch is on (`due`)
             built = await basemerge.with_overlap(read, pull.full_name, built)
