@@ -103,10 +103,25 @@ SEVERAL_BY_HEAD: LiteralString = (
 organization)."""
 
 
+_BOUND = [False]
+"""Whether this process keeps pull requests outside the core repositories (`bind`)."""
+
+
 def on(switches: Any) -> bool:
     """The hub keeps pull requests outside the core repositories (`pull_records` and `pull_records_all_repositories`
     on)."""
     return bool(switches.enabled(PULL_RECORDS) and switches.enabled(PULL_RECORDS_ALL_REPOSITORIES))
+
+
+def bind(switches: Any) -> None:
+    """Keep `on` for the parts that have no switches of their own at hand (`agent_hub.attention.pulls`), set at the
+    hub's start (`agent_hub.app`)."""
+    _BOUND[0] = on(switches)
+
+
+def kept() -> bool:
+    """Whether the hub keeps pull requests outside the core repositories (`bind`); no statement."""
+    return _BOUND[0]
 
 
 def listed(connection: Any, org: UUID, full_name: str) -> bool | None:

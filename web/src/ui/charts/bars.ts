@@ -78,13 +78,26 @@ export function barKey(key: string, current: number | null, count: number): numb
 
 /** The bars of a sparkline of `values` in a box of `width` × `height` with the top `max`, as one SVG path (one closed
  *  rectangle per value, side by side over the whole width; a value of 0 or null has none) – one element whatever the
- *  number of bars, so 90 days of hours are no list of 2161 elements. */
-export function sparkBars(values: readonly (number | null)[], max: number, width: number, height: number): string {
+ *  number of bars, so 90 days of hours are no list of 2161 elements. `place`: where the bar of an index begins and ends
+ *  on a time axis shared with the chart above (`axisPlace`); a bar beside that axis has none. */
+export function sparkBars(
+  values: readonly (number | null)[],
+  max: number,
+  width: number,
+  height: number,
+  place?: (index: number) => readonly [number, number],
+): string {
   const step = width / Math.max(values.length, 1);
   const bars = values.flatMap((value, index) => {
     if (value === null || value <= 0) return [];
+    const [left, right] = place?.(index) ?? [index * step, (index + 1) * step];
+    if (right <= left) return [];
     const top = (height - (value / max) * height).toFixed(1);
-    return [`M${(index * step).toFixed(1)} ${height} V${top} H${((index + 1) * step).toFixed(1)} V${height} Z`];
+    return [`M${left.toFixed(1)} ${height} V${top} H${right.toFixed(1)} V${height} Z`];
   });
   return bars.join(' ');
 }
+
+/** The x of a time (unix seconds) on the axis `span` in a box of `width`, a time beside the axis at its end. */
+export const axisPlace = (seconds: number, [from, to]: readonly [number, number], width: number): number =>
+  Math.min(Math.max(((seconds - from) / (to - from)) * width, 0), width);

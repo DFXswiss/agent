@@ -177,6 +177,27 @@
       "properties": {
         "name": {
           "type": "string",
+          "const": "get_reference"
+        },
+        "arguments": {
+          "$ref": "objects.json#/$defs/input_get_reference"
+        },
+        "_meta": {
+          "type": "object",
+          "additionalProperties": {}
+        }
+      },
+      "required": [
+        "name",
+        "arguments"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
           "const": "read_skill"
         },
         "arguments": {

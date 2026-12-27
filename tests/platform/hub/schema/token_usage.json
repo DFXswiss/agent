@@ -15,12 +15,18 @@
   ],
   "primary_key": ["slot", "session_id", "user_id", "access", "model_id"],
   "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
+  "triggers": [
+    ["token_usage_late", "A", ["row", "insert", "update"], "token_usage_late"]
+  ],
   "notes": {
     "columns": [
       "the tokens per session, slot, person and access kind (ADR-896 section 8, migration 20261212095519_token_usage)"
     ],
     "primary_key": [
       "ADR-896 section 8"
+    ],
+    "triggers": [
+      "what is added to an hour in the day sums, for every writer (ADR-2880, migration 20261226115432_usage_day)"
     ]
   }
 }

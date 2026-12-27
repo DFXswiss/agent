@@ -10,7 +10,8 @@ to exactly the order it wrote (`order`, the digest of the file, or once it start
 refused the order just before. What it asked last lies beside the order (`asked.json`) and stays there, so a runner that
 restarted meanwhile still knows whose result it finds; without that file it reports the request the service names
 itself. That the service could not read the order counts only when it said so after the runner wrote this order. The
-time of the file says when the hub named the order last: the service leaves one the hub does not confirm any more. A
+time of the file says when the hub named the order last: the service leaves one the hub does not confirm any more. The
+order is taken away before a failure is reported (`withdraw`), so no service starts what the hub calls failed. A
 device without the service reports `service_missing`, so the rollout stops with that reason instead of waiting. A hub
 that does not answer changes nothing.
 """
@@ -44,7 +45,7 @@ ASKED = Path("release/asked.json")
 """The order the runner wrote last (`Asked`), kept over its restart and after the order itself is gone."""
 MISSING = {"state": "failed", "reason": "service_missing", "exit": None, "runner": None}
 NOT_READY = {**MISSING, "reason": "service_not_ready"}
-"""The service cannot trust or read its own files (`not-ready` beside them)."""
+"""The service could not trust or read its own files for some minutes (`self_update.READY`, `not-ready` beside them)."""
 MAX_RESULT = 262_144
 UNREADABLE = hashlib.sha256(b"").hexdigest()
 """The `order` of a result about an order the service could not read (`self_update.confirmed`)."""
@@ -127,11 +128,27 @@ def said(service: Path, asked: Asked) -> Mapping[str, Any] | None:
     return None
 
 
+def not_ready(service: Path) -> bool:
+    """Whether the service says that it is not ready."""
+    try:
+        return (service / "not-ready").exists()
+    except OSError:
+        return False
+
+
 def result(service: Path, asked: Asked) -> Mapping[str, Any] | None:
     """What to report of the order the hub names: None while there is nothing to say yet."""
     if not (service / "config.json").exists():
         return MISSING
-    return said(service, asked) or (NOT_READY if (service / "not-ready").exists() else None)
+    return said(service, asked) or (NOT_READY if not_ready(service) else None)
+
+
+def withdraw(order: Path, service: Path, asked: Asked) -> Mapping[str, Any] | None:
+    """Take the order away before a failure is reported, which ends the update at the hub for good, and look once more:
+    the service starts only an order that still lies there after it wrote `started`, so it either started before, and
+    that is reported, or never does. When the failure passed meanwhile, the next round writes the order again."""
+    keep(order, None)
+    return result(service, asked)
 
 
 def left(service: Path, asked: Asked | None) -> tuple[str, Mapping[str, Any]] | None:
@@ -188,6 +205,8 @@ async def deliver(context: Any, courier: Courier) -> float:
         courier.asked = asked
     await asyncio.to_thread(keep, order, content)
     found = await asyncio.to_thread(result, courier.service, asked)
+    if found is not None and found["state"] == "failed":
+        found = await asyncio.to_thread(withdraw, order, courier.service, asked)
     if found is not None:
         await post(context, courier, sync.client, request, found)
     return OPEN_S
