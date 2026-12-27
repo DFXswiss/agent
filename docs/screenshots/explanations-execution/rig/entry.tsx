@@ -9,6 +9,8 @@ import { putEvents } from '@web/core/store/slices/events';
 import { putOperations } from '@web/core/store/slices/operations';
 import { putSession, putTasks } from '@web/core/store/slices/tasks';
 import { Composer } from '@web/ui/composer/Composer';
+import { HomeScreen } from '@web/ui/screens/home/HomeScreen';
+import { OverviewScreen } from '@web/ui/screens/tasks/OverviewScreen';
 import { SessionScreen } from '@web/ui/screens/session/SessionScreen';
 import { TaskScreen } from '@web/ui/screens/task/TaskScreen';
 import { TaskListScreen } from '@web/ui/screens/tasks/TaskListScreen';
@@ -24,6 +26,8 @@ import { MODELS } from '@tests/core/tasks/models-fixtures';
 import { servedHold } from '@tests/core/urgency/served';
 import { mixedChecks, pointsWith, treeAnswer } from '@tests/core/merges/tree-answers';
 import { company, COMPANY, own, OWN, sealed, world as identityWorld } from '@tests/core/github/identity-hub';
+import { approvalAuthenticator } from '@tests/core/deploy/world';
+import { consumptionBody } from '@tests/core/consumption/world';
 import * as rec from '@tests/core/records/fixtures';
 import { MAIN, mount, TASK, verified } from '@tests/ui/chat-world';
 import { mount as orgMount, names } from '@tests/ui/org-world';
@@ -51,7 +55,7 @@ const PROGRAM = (program: string, family: string, access: string, held: string |
 const AGENTS = { devices: [{}], agent_default: { agent_program: 'claude-code', provider_family: 'claude', access_kind: 'subscription', model_id: null, set_by: '0193002d-0000-7000-8000-000000000001', set_at: '2026-12-12T10:00:00.000Z' }, agent_combinations: [PROGRAM('claude-code', 'claude', 'subscription', null), PROGRAM('codex-app-server', 'openai', 'api_key', 'owner_decision')] };
 
 /** A task page: `task` replaces fields of the row, `answer` adds to the hub's answer. */
-async function taskPage(task: object, answer: object = {}) {
+async function taskPage(task: object, answer: object = {}, tab = 'details', before?: (t: TaskWorld) => void) {
   const t = await taskWorld();
   named(t);
   on(t, { task_handling: true, multi_agent: true, task_todos: true, urgency_quota_pause: true });
@@ -62,7 +66,8 @@ async function taskPage(task: object, answer: object = {}) {
   rec.putTodoText(t, rec.TODO1, 'Den Test der leeren Eingabe ergänzen');
   t.client.on(`GET /v1/tasks/${TASK}/todos`, () => rec.todosAnswer([rec.todoRow(rec.TODO1, 1)], 1));
   t.client.on(`GET /v1/tasks/${TASK}`, () => ({ task: row, sessions: [sessionRow(t, { state: 'suspended', first_working_at: '2026-11-21T12:00:05.000Z' })], ...answer }));
-  mount(t, [{ path: '/o/:org/t/:task', element: <TaskScreen /> }], `/o/${t.org}/t/${TASK}?tab=details`, 'de', undefined, undefined, { userId: t.me.id, client: t.client as never });
+  before?.(t);
+  mount(t, [{ path: '/o/:org/t/:task', element: <TaskScreen /> }], `/o/${t.org}/t/${TASK}?tab=${tab}`, 'de', undefined, undefined, { userId: t.me.id, client: t.client as never });
   return t;
 }
 /** The page of a session with its running work VM. */
@@ -88,7 +93,85 @@ async function deploy(keys: number, sub = '') {
   return made.t;
 }
 
+/** A session's page with the measured figures of its work VM (ADR-3022), or with none measured. */
+async function measuredSession(measured: boolean) {
+  const t = await taskWorld();
+  named(t);
+  const row = taskRow(t, { state: 'working' });
+  const session = sessionRow(t, { state: 'working', first_working_at: '2026-11-21T12:00:05.000Z' });
+  act(() => { putTasks(t.store, [row] as never); putSession(t.store, session as never, [], Date.now()); });
+  t.client.on(`GET /v1/tasks/${TASK}`, () => ({ task: row, sessions: [session] }));
+  t.client.on(`GET /v1/sessions/${MAIN}`, () => ({ session, transitions: [] }));
+  t.client.on(`GET /v1/tasks/${TASK}/operations`, () => ({ operations: [], next_before: null }));
+  const body = consumptionBody(TASK) as any;
+  const vm = { ...body.workvms[0], session_id: MAIN, measured_ms: 1_260_000, last_at: new Date(Date.now() - 120_000).toISOString(), cpu: { core_seconds: 640, mean_cores: 0.5, peak_cores: 1, measured_seconds: 1260 }, memory: { mean_bytes: 700e6, peak_bytes: 1_610_612_736, gib_hours: 0.25, measured_seconds: 1260 } };
+  t.client.on(`GET /v1/tasks/${TASK}/consumption`, () => (measured ? { ...body, workvms: [vm] } : { ...body, workvms: [], total: { ...body.total, workvms: 0, workvm_measured_ms: 0 } }));
+  mount(t, [{ path: '/o/:org/s/:session', element: <SessionScreen /> }], `/o/${t.org}/s/${MAIN}`, 'de', undefined, undefined, { userId: t.me.id, client: t.client as never });
+  return t;
+}
+const RUN = '0190f000-0000-7000-8000-00000000e001';
+/** The platform's own checks of one head: every kind of row the tab shows. */
+function ciRun(t: TaskWorld) {
+  const check = (name: string, state: string, extra: object = {}) => {
+    const e = verified(t, 'ci.check', { repo: 'example-org/example-repo', number: 7, sha: 'a'.repeat(40), check: name, state, reason: null, check_id: null, job_id: null, queued_at: '2026-11-21T12:00:00.000Z', started_at: null, ended_at: null, duration_ms: null, exit_code: null, summary: null, log: null, ...extra }) as any;
+    e.header.ref = RUN;
+    return e;
+  };
+  const ran = { started_at: '2026-11-21T12:00:20.000Z', ended_at: '2026-11-21T12:02:25.000Z', duration_ms: 125_000 };
+  const events = [
+    check('lint', 'passed', { ...ran, exit_code: 0, check_id: 'ck-0123456789aa', job_id: 'j-0123456789aa' }),
+    check('unit', 'failed', { ...ran, exit_code: 1, summary: { passed: 12, failed: 3, skipped: null, errors: null }, check_id: 'ck-0123456789ab', job_id: 'j-0123456789ab', tail: 'FAILED tests/test_example.py::test_empty_input\n3 failed, 12 passed' }),
+    check('build', 'error', { ...ran, reason: 'vm_lost' }),
+    check('types', 'running', { started_at: '2026-11-21T12:00:20.000Z' }),
+    check('integration', 'held'),
+  ];
+  t.client.on(`GET /v1/scopes/${t.wg}/events`, () => ({ events: [], next_after: null, next_before: null, head: 0 }));
+  putEvents(t.store, t.wg, events);
+}
+
 const SCENES: Record<string, () => Promise<any>> = {
+  async 'pull-list'() {
+    const f = await fx(() => import('@tests/ui/task-glance.test'));
+    const { t } = await f.glancePage({ all: true, locale: 'de', glance: (w: any, row: any) => f.base(w, row, { pulls: f.PULLS, pulls_total: f.PULLS.length }) });
+    return t;
+  },
+  'task-ci': () => taskPage({}, {}, 'ci', ciRun),
+  async capture() {
+    const f = await fx(() => import('@tests/ui/analysis.test'));
+    const h = await fx(() => import('@tests/ui/task-handling.test'));
+    const t = await f.world();
+    named(t);
+    on(t, { task_handling: true });
+    t.client.on(`GET /v1/orgs/${t.org}/task-handling`, () => h.setting());
+    t.client.on('GET /v1/me/github-identities', () => ({ identities: [], defaults: [] }));
+    mount(t, [{ path: '/o/:org/tasks', element: <OverviewScreen /> }], `/o/${t.org}/tasks?capture=1`, 'de', undefined, undefined, { userId: t.me.id, client: t.client as never });
+    return t;
+  },
+  async home() {
+    const f = await fx(() => import('@tests/ui/analysis.test'));
+    const h = await fx(() => import('@tests/ui/task-handling.test'));
+    const t = await f.world();
+    named(t);
+    on(t, { task_handling: true, multi_agent: true });
+    t.client.on('GET /v1/modes', () => MODES);
+    t.client.on(`GET /v1/orgs/${t.org}/models`, () => MODELS);
+    t.client.on(`GET /v1/orgs/${t.org}/task-handling`, () => h.setting());
+    t.client.on(`GET /v1/workgroups/${t.wg}`, () => AGENTS);
+    mount(t, [{ path: '/o/:org', element: <HomeScreen /> }], `/o/${t.org}?new=1`, 'de', undefined, undefined, { userId: t.me.id, client: t.client as never });
+    return t;
+  },
+  'release-keys': () => SCENES.release!(),
+  'keys-first': () => deploy(0),
+  'keys-second': () => deploy(1),
+  async 'keys-further'() {
+    const t = await SCENES.release!();
+    const auth = await approvalAuthenticator('agent.dfx.swiss', 'https://agent.dfx.swiss');
+    const key = await auth.add(new Uint8Array([1, 7]));
+    t.client.on('GET /v1/me/approval-passkeys', () => ({ rp_id: 'agent.dfx.swiss', approval_passkeys: [{ credential_id: key.id, public_key: key.point, created_at: '2026-11-19T08:00:00.000Z' }] }));
+    return t;
+  },
+  'session-measured': () => measuredSession(true),
+  'session-none': () => measuredSession(false),
   async tasks() {
     const f = await fx(() => import('@tests/ui/analysis.test'));
     const t = await f.world({ member: true });

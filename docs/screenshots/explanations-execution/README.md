@@ -13,6 +13,24 @@ This branch is never merged.
 The data comes from the in-memory world of the UI tests, no hub was running.
 For every opened symbol the run pressed Escape and saw the text close while the page stayed, and no page was wider than its window.
 
+## Second round
+
+30 sheets at head `5e4775cf1a90d391cc603f27b241a99f2f97279c`, named `<page>-<width>.png`: phone 390 x 844, tablet 820 x 1180, desktop 1440 x 900.
+Each sheet holds four pictures: light closed, light open, dark closed, dark open.
+Where a page here and one of the first round show the same thing, the sheet is the newer state.
+
+- `pull-list`: the list of a task's pull requests.
+- `task-ci`: the tab "CI" of a task, closed only, because its one explanation was deleted.
+- `capture`: the form "Capture task" with the symbol of the choice how the task is handled.
+- `home`: the home page with the symbol of "Optimize processes"; the subscriptions there could not be loaded, because the in-memory world does not answer that read.
+- `release-keys`, `keys-further`: the dialog of the approval keys of a release, without a key and with one.
+- `keys-first`, `keys-second`: the approval keys on the page of a deploy request, first and second step; the keys are made in the browser for the picture.
+- `session-measured`, `session-none`: a session whose work VM has measured figures, and one without a measured work VM.
+
+They are made as below with `node shots2.mjs all` in place of `shots.mjs`, then `node sheets.mjs <directory>` for the sheets.
+
+## How they are made
+
 `rig/` holds the files that made the pictures:
 
 1. In `web/` of a checkout of the head: `npm ci`.
