@@ -198,8 +198,9 @@ stays. Nothing changes when a write came during the retry."""
 RETRY_BATCH = 20
 """The most tasks one pass of the worker or the job continues for an owner (`continue_later`), as `CATCH_UP_BATCH` and
 `agent_hub.sessions.jobs.BATCH`: a pass reads at most `RETRY_BATCH + 1` of the owner's due tasks from the mark's
-cursor, so neither its read nor its statements grow with the owner's due or refused tasks, and the scheduler's one
-thread runs the placements and other work queued meanwhile before the owner's next pass."""
+cursor, so neither its read nor its statements grow with the owner's due or refused tasks, and the scheduler's thread
+for work that writes audit rows runs what was queued there meanwhile before the owner's next pass; the placements have
+a thread of their own (`agent_hub.scheduler.signals`, ADR-2964)."""
 RAISED_MAX = 20
 """The most tasks that raised a mark collects before its walk stops and waits for its back-off: a retry reads and
 continues at most these (and the few an overlapping pass added), however many of the owner's attempts fail."""
