@@ -72,9 +72,11 @@ them.
 **A write that leaves the login alone** (`same_login: true`, PR-3381, ADR-1882 as amended on 2026-12-27). The owner's
 own `openai_subscription` is renamed and annotated through this route, and the hub cannot open the record to see that
 only the owner's words changed. So the owner's client says so, as it states the mirror of a sealed use: such a write
-ends no used-up mark, no block and no stored address and is no occasion to decide the access of sessions again, as
-`PUT /v1/subscriptions/{id}`. A false statement keeps only limits of the writer's own subscription. Any other kind with
-it, and a write without a stored version to keep (`expected_version` 0), is `400 params_invalid`.
+ends no used-up mark, no block and no stored address and is no occasion to decide the access of sessions again.
+`PUT /v1/subscriptions/{id}` does decide again after every write, because the record's sealed use may have changed; the
+own login of the second program lends nobody anything. A false statement keeps only limits of the writer's own
+subscription. Any other kind with it, and a write without a stored version to keep (`expected_version` 0), is
+`400 params_invalid`.
 
 A `telegram_bot` write names the bot's plaintext ID (`bot_id`; required for this kind, `400 request_invalid` with
 pointer `/bot_id` for every other kind or when missing), mirrored in `hub.telegram_bot_use` in the record's
