@@ -150,6 +150,8 @@ def subscription_state(
     outage) -, and then the release is unknown (`now`, shown as none) whatever the others reset."""
     counted = FABLE if fable else family
     used_up = [window for window in windows if _counted(window["window"], counted) and window["used_percent"] >= FULL]
+    if not used_up and not limited:
+        return None
     if any(window["resets_at"] is None for window in used_up):
         # it blocks for an unknown time: a later reset of another used-up window is no release
         return now

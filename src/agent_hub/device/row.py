@@ -8,8 +8,12 @@ keeps it for the rest of the request (`kept`); the readers of these columns (`fe
 (`kept_for`) and read the table themselves otherwise, as before.
 
 The device state is one repeatable-read transaction that writes no row of `hub.device` (`agent_hub.device.routes`), so
-every read of the row in it gives what `read` gave: keeping it changes no answer. Outside a `kept` block nothing is
-kept, so no other route is touched.
+every read of the row in it gives what `read` gave: keeping it changes no answer.
+
+The registration of a `subagent.request` keeps the row of the parent's device as well (V33 of the inventory,
+`agent_hub.operations.register._register`): the features and the runner version it decides with come from one read at
+its start, so all its decisions see the same row, where a device's report between two reads could split them. It
+writes no row of `hub.device` either. Outside a `kept` block nothing is kept, so no other route is touched.
 """
 
 from __future__ import annotations

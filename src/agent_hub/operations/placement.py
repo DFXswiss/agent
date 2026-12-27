@@ -145,6 +145,7 @@ from uuid import UUID
 import psycopg
 
 from agent_hub.capacity import room as capacity_room
+from agent_hub.config import DEFAULT_DEVICE_ONLINE_SECONDS
 from agent_hub.device import runner_version
 from agent_hub.device.features import (
     CAPACITY_MOVE,
@@ -153,7 +154,7 @@ from agent_hub.device.features import (
     announced,
     outdated_devices,
 )
-from agent_hub.scheduler import load, occupancy
+from agent_hub.scheduler import diskroom, health, load, occupancy
 from agent_hub.scheduler.core import (
     CAPACITY_EXHAUSTED,
     DEVICE_OUTDATED,
@@ -208,6 +209,21 @@ def booked_many(connection: Connection, device_ids: list[str]) -> dict[str, int]
     return {str(row[0]): int(row[1]) * CHILD_MIB for row in rows}
 
 
+def rehearse(connection: Connection, unknown: UUID, now: datetime) -> None:
+    """The reads of `device_for` planned ahead for a task, workgroup and device nobody has
+    (`agent_hub.operations.rehearsal`)."""
+    from agent_hub.agents import orchestrator  # noqa: PLC0415 - as in `agent_hub.scheduler.load.preference`
+
+    devices = [str(unknown)]
+    _bound(connection, TaskRow(unknown, unknown, unknown, unknown, "idle", None))
+    load.candidates(connection, unknown, now, DEFAULT_DEVICE_ONLINE_SECONDS, reserved_now=False)
+    health.failures(connection, now, devices)
+    orchestrator.parked_device(connection, unknown, unknown, now)
+    occupancy.counts(connection, devices, locked=False)
+    diskroom.reservations(connection, devices, now)
+    capacity_room.booked_many(connection, devices, now)
+
+
 def room(connection: Connection, item: Candidate, now: datetime) -> bool:
     """The eligible candidate's device has room for one more child beyond everything booked on it (module
     docstring); one candidate of `with_room`."""
@@ -240,11 +256,13 @@ def _bound(connection: Connection, task: TaskRow) -> bool:
     return bool(row is not None and (row[0] or row[1]))
 
 
-def outdated_parent(connection: Connection, task: TaskRow, parent_device: UUID) -> bool:
+def outdated_parent(connection: Connection, task: TaskRow, parent_device: UUID, model: bool | None = None) -> bool:
     """The task's model is chosen and the parent's device has not announced `task.model` (module docstring): a subagent
     of such a parent is refused - an older runner would run the access default instead of the model, and it cannot
-    take part in a child placed on another device."""
-    return load.task_model(connection, task.id) and not announced(connection, parent_device, TASK_MODEL)
+    take part in a child placed on another device. `model`: whether the task's model is chosen, for a caller that read
+    it already (`load.task_model`)."""
+    chosen = load.task_model(connection, task.id) if model is None else model
+    return chosen and not announced(connection, parent_device, TASK_MODEL)
 
 
 def outdated_for_setting(connection: Connection, device: UUID) -> bool:
@@ -313,7 +331,8 @@ def _by_order(
     needs: str | None,
 ) -> UUID | Waits | None:
     """`device_for` while the switch `child_anywhere` is on (module docstring, rule E-92)."""
-    outdated = outdated_parent(connection, task, parent_device)
+    model = load.task_model(connection, task.id)  # one read for the parent's device and the candidates (ADR-1191)
+    outdated = outdated_parent(connection, task, parent_device, model)
     if outdated or (setting and outdated_for_setting(connection, parent_device)):
         return None
     # KONZEPT E-89: a parent device below the minimum runner version takes no child (it is no eligible candidate)
@@ -339,7 +358,7 @@ def _by_order(
     found = load.for_model(
         connection,
         load.inputs(connection, task.wg_id, now, online_seconds, owner=task.owner_id, task=task.id, reserved_now=False),
-        load.task_model(connection, task.id),
+        model,
     )
     candidates = _for_setting(connection, found.candidates) if setting else found.candidates
     candidates = load.with_runtime(connection, candidates, runtime)  # the child's own program (ADR-1882)

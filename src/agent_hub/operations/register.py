@@ -264,6 +264,7 @@ from agent_hub.central import store as central
 from agent_hub.config import DEFAULT_DEVICE_ONLINE_SECONDS, DEFAULT_SUBAGENT_LIMITS, SubagentLimits
 from agent_hub.crypto.encoding import b64u_decode
 from agent_hub.device import decisions
+from agent_hub.device import row as device_row
 from agent_hub.device.features import (
     MAC_REFUSAL,
     MODEL_ACCESS_ORDER,
@@ -298,6 +299,7 @@ from agent_hub.operations import (
     placement,
     pullpage,
     readying,
+    rehearsal,
     release_records,
     releases,
     remote,
@@ -1329,7 +1331,7 @@ def _combination_refusal(connection: Connection, request: RegistrationRequest, t
     known = settings.access()
     if request.type != SUBAGENT_REQUEST or known is None:
         return None
-    held = pinning.effective(pinning.of_task(connection, task.id), known.features).combination
+    held = pinning.effective(_pin(connection, task), known.features).combination
     # ADR-1882: a review subagent of the accepted second program for a first-program task has its own combination
     reviewed = _review_decision(connection, request, task, held, known.features)
     if isinstance(reviewed, review_child.Refused | combinations.Combination):
@@ -1417,7 +1419,7 @@ def _review_fallback(
     known = settings.access()
     if request.type != SUBAGENT_REQUEST or known is None:
         return request
-    held = pinning.effective(pinning.of_task(connection, task.id), known.features).combination
+    held = pinning.effective(_pin(connection, task), known.features).combination
     found = _review_decision(connection, request, task, held, known.features, now=now)
     if isinstance(found, combinations.Combination):
         device = _place(connection, task, parent, request, now=now, reviewer=found)
@@ -1447,10 +1449,27 @@ _PLACED: ContextVar[dict[str, UUID | placement.Waits] | None] = ContextVar("plac
 operation: `_child_placement` reuses it, so a reviewer is placed once per registration."""
 
 
+_PINS: ContextVar[dict[UUID, combinations.Combination | None] | None] = ContextVar("pins", default=None)
+"""The pin of the task of the registration under way, by task (`_pin`): read once, since a pin is written with
+its task and never changed (`pinning.store`)."""
+
+
+def _pin(connection: Connection, task: TaskRow) -> combinations.Combination | None:
+    """The combination the locked task is pinned to (`pinning.of_task`), read once per registration (`_PINS`)."""
+    kept = _PINS.get()
+    if kept is None:
+        return pinning.of_task(connection, task.id)
+    if task.id not in kept:
+        kept[task.id] = pinning.of_task(connection, task.id)
+    return kept[task.id]
+
+
 def _fresh_review() -> None:
-    """Start a registration with no review-child decision (`_REVIEWED`) and no placed reviewer (`_PLACED`)."""
+    """Start a registration with no review-child decision (`_REVIEWED`), no placed reviewer (`_PLACED`) and no pin read
+    (`_PINS`)."""
     _REVIEWED.set({})
     _PLACED.set({})
+    _PINS.set({})
 
 
 def _placed() -> dict[str, UUID | placement.Waits]:
@@ -1631,7 +1650,7 @@ def _review_child(
     if kept is not None and request.operation_id in kept:
         found = kept[request.operation_id]  # decided already: the task's pin is not read for it again (ADR-1191)
     else:
-        held = pinning.effective(pinning.of_task(connection, task.id), known.features).combination
+        held = pinning.effective(_pin(connection, task), known.features).combination
         found = _review_decision(connection, request, task, held, known.features)
     return found if isinstance(found, combinations.Combination) else None
 
@@ -2221,8 +2240,11 @@ def register(
     The statements of a `subagent.request` go out in pipeline mode, as those of `tasks.completion.report`: a write or
     a lock whose answer the registration does not read costs no wait of its own (ADR-1191: it runs about a hundred
     statements). Only this type: the work of others reads `rowcount` right after a write (`readying.record`, the Mac
-    booking), which a pipeline knows only once the answer is fetched."""
+    booking), which a pipeline knows only once the answer is fetched. Its reads keep one plan per statement, prepared
+    before the connection was lent (`agent_hub.operations.rehearsal`)."""
     with connection.pipeline() if request.type == SUBAGENT_REQUEST else nullcontext():
+        if request.type == SUBAGENT_REQUEST:
+            connection.execute(rehearsal.KEEP_PLANS)
         return _register(
             connection,
             device,
@@ -2300,11 +2322,13 @@ def _register(
     add_transition(connection, operation, "received", None, at=requested_at, by_id=device)
     task, responsible = _held_tasks(connection, request, session, switches=switches)
     # ADR-631: the mark is read again under AUDIT_LOCK and the task lock, so no operation slips past a release request
+    # (sent before it, so that within the pipeline both wait once: the session's state and the device's row)
+    state_sent = connection.execute("SELECT state FROM hub.session WHERE id = %s", (request.session_id,))
+    device_sent = device_row.sent(connection, device) if request.type == SUBAGENT_REQUEST else None
     marks.refuse_operation(connection, task.id)
-    state_row = cast(
-        tuple[str],
-        connection.execute("SELECT state FROM hub.session WHERE id = %s", (request.session_id,)).fetchone(),
-    )
+    state_row = cast(tuple[str], state_sent.fetchone())
+    # one read of the parent's device for a child: its features and runner version (H3e, the answer, the placement)
+    parent_row = None if device_sent is None else device_sent()
     parent = Parent(id=UUID(request.session_id), device_id=device, vm_id=session.vm_id, depth=session.depth)
     # H4c (ADR-1259, ADR-1191): one lookup per registration, reused for the refusal and the answer
     dispatched = dispatch.decide(
@@ -2312,12 +2336,12 @@ def _register(
     )
     # ADR-2778: one read of the entry, reused for the refusal and the assignment - its target may close in between
     entry = repairs.read(connection, request.task_capture, task)
-    # one statement for every feature flag and the runner version (H3e and the answer)
     # ADR-1882 amendment of 2026-12-23: a reviewer whose preferred model cannot be used for the task runs the base's
     # `review2_model`; every check below judges the request on that model
-    announced_now, request, readied, recorded = _device_facts(
-        connection, request, task, parent, now=now, switches=switches, responsible=responsible
-    )
+    with device_row.kept(parent_row):
+        announced_now, request, readied, recorded = _device_facts(
+            connection, request, task, parent, now=now, switches=switches, responsible=responsible
+        )
     state, error_code, held, by_record = _decide(
         connection,
         request,
@@ -2339,9 +2363,10 @@ def _register(
     state, error_code, booking, mac_refused = _mac_decision(
         connection, request, task, device, decision=(state, error_code), switches=switches, now=now
     )
-    state, error_code, device_of_child = _child_placement(
-        connection, request, task, parent, (state, error_code), now=now
-    )
+    with device_row.kept(parent_row):
+        state, error_code, device_of_child = _child_placement(
+            connection, request, task, parent, (state, error_code), now=now
+        )
     state, error_code, executor = _write_decision(
         connection,
         operation,

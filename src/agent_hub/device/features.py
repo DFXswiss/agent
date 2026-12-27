@@ -481,6 +481,9 @@ def features_and_version(connection: Connection, device_id: object) -> tuple[fro
     same one statement (a probe of the primary key): a route that refuses gate work to a runner below
     `agent_hub.automerge.rules.policy.GATE_WORK_MINIMUM` reads the version with the features it reads anyway, so it
     gains no statement (ADR-1191, ADR-1932 amendment of 2026-12-22 point 3)."""
+    kept = device_row.kept_for(device_id)
+    if kept is not None:
+        return kept.features, kept.runner_version
     row = connection.execute(FEATURES_AND_VERSION, (device_id,)).fetchone()
     if row is None:
         return frozenset(), None  # no such device: no feature, an unknown version
