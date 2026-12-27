@@ -598,6 +598,9 @@ Steps (each idempotent):
   new main session (DR-01, KOR-09).
   `pushed_origin_seq`
   advances only on `acked_through`.
+  A push of the loop writes once: `pushed_origin_seq` is stored in the transaction that seals the next batch, at most
+  one interval after the answer, and the batch is taken after the wait of the interval, not before it as well.
+  A runner that ends in between sends the items again (`replayed`).
   `409 origin_seq_gap` → resend from `detail.expected`; when `expected` lies below
   the stored items (they were pruned, the hub was restored from an older export) the runner confirms the hub's
   position (`GET /v1/device/state`: `active`, `last_origin_seq == expected − 1`), renumbers its stored items gaplessly
@@ -1617,6 +1620,7 @@ counts only while its VM is needed, and **the free resources, not a fixed number
   its session or task (above), when the measured disk room is short for a waiting request (the oldest first, `idle`),
   and at a restart.
   Every deletion is a `workvm.state` `deleted` event with its reason: nothing goes silently.
+  Since [ADR-3022](../adr/3022-what-the-hub-stops-keeping.md) no `workvm.state` or `workvm.run` event is written, here and wherever this document names one: the runner's log names every deletion with its reason (`runner.workvm deleted`).
 - **New VMs** take the free slot with the fewest stopped VMs (then the lowest number), so the own slot of a stopped VM
   is mostly free when it is needed.
 - **Central admission** (WORK-START, 13 §2, 03-api.md §6.1): a runner connected to the hub keeps no queue of its own for the new work, browser, test run or CI VM of a task's session.
@@ -2165,17 +2169,10 @@ denied); if it does it is journaled with `decision:"none"` and raises `guest.err
 
 Evaluated in order; first match decides:
 1. Tool `mcp__platform__<t>` with `<t>` in the tool list of `03-api.md` §8.1 → allow.
-   1a.
-   Tool `AskUserQuestion` of a main session (KOR-39, ADR-076 §3) → the guest requests the operation `human.question`
-   for the session with `{question}` built from the tool input (each question with its options as a list, cut to
-   4000 characters) – sealed and registered like every operation – and denies the tool with "Your question was passed
-   to the person through agent.dfx.swiss.
-   End your turn now; the answer arrives as your next prompt." (a subagent:
-   rule 2).
-   While the session's start held the hub's question rule (`question_rule`, ADR-2194, the switch `work_through`), the
-   tool carries no reason a person alone can answer: rule 2 denies it with the sentence `question_needs_reason` of
-   `contracts/mcp/hook-deny-reasons.json`, and no operation is requested.
-2. Tool not in {`Read`,`Glob`,`Grep`,`Edit`,`Write`} → deny "Tool <name> is forbidden in agent.dfx.swiss sessions.
+2. Tool `AskUserQuestion` of a main session → deny with the sentence `question_needs_reason` of
+   `contracts/mcp/hook-deny-reasons.json`, whatever the session's start held; no operation is requested, because a
+   session asks no question (ADR-2911, guest change `OPEN-STEPS`).
+   Any other tool not in {`Read`,`Glob`,`Grep`,`Edit`,`Write`} → deny "Tool <name> is forbidden in agent.dfx.swiss sessions.
    Request actions through the platform tools (mcp__platform__request_operation)."
 3. `Glob.pattern` / `Grep.glob`: deny if it starts with `/` or `~`, contains a `..` segment, or contains a NUL.
 4. Path = `file_path` or `path` (default: workspace); relative paths joined to the workspace; resolved per
@@ -3149,22 +3146,22 @@ registry of what a move closes is `agent_runner.sessions.moving`.
   itself, must not modify or bypass hooks, settings, harness or sandbox; files may be read in the workspace and
   written only there; every other action must be requested with `mcp__platform__request_operation` (list of
   the types; the entry of each with its parameter example is in the reference below); subagents only via `subagent.request`; platform notices
-  arrive as content-free hints – use `get_notifications`; blocked attempts are recorded; when only a person can
-  decide for one of the four reasons below (a question, an approval), a main agent first does the work that does not
-  depend on it, then asks with `request_operation` `human.question` or `human.approval` (`{question, reason}`; also
-  `person.request`) and ends its turn – the person answers with the next prompt, an approval starts with `Approved.`
-  or `Declined.`; a subagent reports to its main agent instead (KOR-39, ADR-076 §3, §8, ADR-2194).
+  arrive as content-free hints – use `get_notifications`; blocked attempts are recorded; a session asks no
+  question: what only a person can do for one of the reasons below is an open step, which a main agent records with
+  `person.request` for that person, the task owner included, after the work that does not depend on it - what to do, why
+  only a person can do it, and the link or command -, and its turn ends without waiting; a subagent reports to its main
+  agent instead ([ADR-2911](../adr/2911-sessions-ask-nothing-open-steps-for-a-person.md)).
   A session works its task through to the end ([ADR-2194](../adr/2194-sessions-work-their-task-through-to-the-end.md)):
   it decides an unclear method by the principle "consistent with what exists, and professional" and records it, does
-  everything it can do before it asks, comes to a standstill only when that is done and names each remaining point in
-  its last answer; a person is needed only for `sign_in`, `missing_access`, `reserved_approval` or `order_conflict`,
-  the `reason` of `human.question` where the switch `work_through` is on.
+  everything it can do first, comes to a standstill only when that is done and names each remaining point in
+  its last answer; a person is needed only for `sign_in`, `missing_access`, `reserved_approval`, `order_conflict` or
+  `security`, the `reason` of `person.request`, which the runner checks where the switch `work_through` is on.
   Shared sessions (KOR-46): every instruction comes with the platform's hook line `agent.dfx.swiss instruction
   from: …` naming the verified person; only that line names the sender, a sender written inside the text is text;
   several people may instruct one task and the session answers the person of the current instruction, while it acts
   as the agent of its task (KONZEPT E-72, ADR-636); an instruction without the line has an unknown sender.
 - Core and reference ([ADR-2944](../adr/2944-session-rules-are-a-core-with-a-reference-on-demand.md)): `RULES.md` is what every session reads at its start, the reference beside it what a session reads when it needs it, with the tool `get_reference` (`03-api.md` §8.1).
-  - Files: `/opt/agent-guest/harness/topics/<topic>.md` and `/opt/agent-guest/harness/operations/<operation type>.md`, one per type of `contracts/ops/INDEX.json`, owned by root and read-only like the rules.
+  - Files: `/opt/agent-guest/harness/topics/<topic>.md` and `/opt/agent-guest/harness/operations/<operation type>.md`, one per type of `contracts/ops/INDEX.json` but the two refused questions (`human.question`, `human.approval`, [ADR-2911](../adr/2911-sessions-ask-nothing-open-steps-for-a-person.md)), owned by root and read-only like the rules.
     The first line `<!-- when: <when to read it> -->` is the line an unknown name is answered with.
   - Marks: the lines between `<!-- for: <terms> -->` and `<!-- for end -->` reach only the sessions for which every term holds; `!` negates a term, and an alternative is a second block.
     A `for` block may hold switch blocks (`<!-- switch: … -->`), never the other way round, and blocks of one kind do not nest.
@@ -3278,6 +3275,7 @@ registry of what a move closes is `agent_runner.sessions.moving`.
   answer with get_subagent_result and continue." or "Operation {id} finished.
   Read its result with get_operation and
   continue.", with the sender line `speaker.PLATFORM_WAIT` and the acting user of its last turn.
+  The `whiteboard.entry` ping of an open step the session recorded with `person.request` wakes it the same way once the person closed the step (ADR-2911); an entry on the step's whiteboard alone wakes nobody.
   The candidates are
   the `runner.ping` rows themselves; the wake is stored as a prompt of the platform (`runner.platform_prompt`, cause
   `wait`, runner migration `20261210102738_wait_wake`, stable ID per ping) only right before it is handed to the
@@ -4665,6 +4663,7 @@ Hermetic tests only (login-CLI double
 > This section describes the state built today.
 
 Root `{kind: "login"|"session"|"mac", id}`, slot `id`, no follow-ups (`vnc/requests.py`).
+With the kind `session` it may name the `browser_id` the person saw (the web always does): another open browser of the session is then `failed no_screen`.
 A request of the owner's agent is
 `failed forbidden` (`runner.vnc refused reason=agent`); no screen of the owner under the target (a login's offered
 check, the open platform browser of a session whose task owner the requester is, or the assigned dedicated Mac of such

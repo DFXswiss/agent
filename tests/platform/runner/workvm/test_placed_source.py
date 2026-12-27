@@ -179,7 +179,9 @@ def move_browser_vm(world: World) -> None:
 
 
 def events(world: World) -> list[tuple[str, str | None]]:
-    return [(body["state"], body["reason"]) for _, kind, body in world.events if kind == "workvm.state"]
+    """What happened to the VMs, from the log; no event of the runner names a work VM (ADR-3022)."""
+    assert not [kind for _, kind, _ in world.events if kind.startswith("workvm.")]
+    return world.vm_states()
 
 
 def opened(sealed: bytes | None, workvm_id: str, placement: str) -> bytes:
@@ -271,45 +273,38 @@ def test_a_grant_to_this_device_after_a_placement_starts_the_vm_here(world: Worl
 
 
 def test_a_grant_to_this_device_forgets_the_placed_vm(world: World) -> None:
-    """The VM that starts here has an ID of its own: neither the request time nor the allocation of the one that never
-    started stays behind."""
+    """The VM that starts here has an ID of its own: the allocation of the one that never started does not stay."""
 
     async def body(vms: WorkVms) -> None:
         wire(world, vms, HubSide(answer("placed"), "waiting", "grant"))
         vm = await vms.obtain(session(), scope="run", cpus=4)
         assert vm.remote_placement is None
-        assert (set(vms.requested), set(vms.allocated)) == ({vm.id}, {vm.id})
+        assert set(vms.allocated) == {vm.id}
 
     world.run(body)
 
 
-def test_an_implicit_start_granted_to_this_device_keeps_the_time_of_its_call(
-    world: World, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """An implicit start keeps its VM's ID wherever the VM starts, and its events name the time of the call."""
+def test_an_implicit_start_granted_to_this_device_keeps_its_id(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    """An implicit start keeps its VM's ID wherever the VM starts."""
 
     async def body(vms: WorkVms) -> None:
-        wire(world, vms, HubSide(answer("placed"), "waiting", "grant"))
-        real_check = vms.check_new
+        placed = wire(world, vms, HubSide(answer("placed"), "waiting", "grant"))
+        real_moved, given_up = placed.moved_here, []
 
-        async def slow_check(*args: Any, **named: Any) -> Any:
-            world.now += timedelta(seconds=5)
-            return await real_check(*args, **named)
+        async def moved(manager: WorkVms, waiter: Any) -> None:
+            given_up.append(waiter.workvm_id)
+            await real_moved(manager, waiter)
 
-        monkeypatch.setattr(vms, "check_new", slow_check)
+        monkeypatch.setattr(placed, "moved_here", moved)
         arguments = {"cpus": 4, "command": "true", "sync": "none", "wait_seconds": 0}
         await vms.call(None, session(), "workvm_exec", arguments)
         while vms.starting:
             await asyncio.sleep(0.01)
         [vm] = await records.live(vms.deps.db)
         assert (vm.implicit, vm.state) == (True, "running")
+        assert given_up == [vm.id]
 
     world.run(body)
-    states = [body for _, kind, body in world.events if kind == "workvm.state"]
-    times = {body["state"]: body["requested_at"] for body in states}
-    assert {"starting", "created"} <= set(times)
-    assert len({body["workvm_id"] for body in states}) == 1
-    assert set(times.values()) == {next(body["started_at"] for body in states if body["state"] == "starting")}
 
 
 @pytest.mark.parametrize("known", [True, False], ids=["switch-off", "standalone"])
@@ -358,7 +353,6 @@ def test_an_ended_or_malformed_placement_ends_the_start(world: World, bad: dict[
             await vms.request(session(), {"cpus": 4})
         assert (caught.value.code, caught.value.retryable) == ("workvm_unavailable", True)
         assert caught.value.retry_after == manager_module.ASK_AGAIN_S
-        assert not vms.requested
         return hub
 
     hub = world.run(lambda vms: body(vms, ()))  # before any record: nothing to end
@@ -366,7 +360,7 @@ def test_an_ended_or_malformed_placement_ends_the_start(world: World, bad: dict[
     hub = world.run(lambda vms: body(vms, (answer("placed"),)))  # its record ends with its placement
     assert hub.cancelled == [(PLACEMENT, "stopped")]
     assert rows(world) == [("deleted", "failed", PLACEMENT, False)]
-    assert not {"created", "deleted"} & {state for state, _ in events(world)}
+    assert "created" not in {state for state, _ in events(world)}
 
 
 def test_a_start_whose_target_never_reports_ends_with_the_time_of_the_queue(world: World) -> None:
@@ -450,7 +444,6 @@ def test_a_second_vm_of_the_scope_ends_the_placement(world: World) -> None:
         with pytest.raises(OperationFailed) as caught:
             await vms.request(session(), {"cpus": 4})
         assert (caught.value.code, caught.value.retryable) == ("timeout", True)
-        assert not vms.requested
         return hub
 
     assert world.run(body).cancelled == [(PLACEMENT, "stopped")]
@@ -807,8 +800,7 @@ def test_an_idle_placed_vm_ends_and_one_with_a_job_does_not(world: World) -> Non
 
     assert world.run(body).cancelled == [(PLACEMENT, "stopped")]
     assert rows(world) == [("deleted", "idle", PLACEMENT, False)]
-    ended = [body for _, kind, body in world.events if kind == "workvm.run" and body["state"] == "exited"]
-    assert len(ended) == 1  # recorded before its VM went
+    assert not [line for line in world.logs if " job_lost " in line]  # recorded before its VM went
 
 
 def test_a_placed_vm_used_since_the_pass_looked_does_not_end_idle(

@@ -2,8 +2,25 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/org-billing.request.json",
   "title": "GET /v1/orgs/{org}/billing request",
-  "description": "query parameters",
+  "description": "Query parameters, all optional (12-billing.md section 6, contracts/changes/LISTS-BILLING.md): without one of them the whole answer; limit alone: at most limit rows (1 to 200) of every list beside the totals; part: one page of that list alone, limit rows (default 50) after the cursor before of the previous page. before needs part.",
   "type": "object",
-  "properties": {},
+  "properties": {
+    "part": {
+      "type": "string",
+      "enum": [
+        "credits",
+        "days",
+        "workgroups",
+        "people",
+        "token_prices"
+      ]
+    },
+    "before": {
+      "$ref": "../common.json#/$defs/q_before"
+    },
+    "limit": {
+      "$ref": "../common.json#/$defs/q_limit_list"
+    }
+  },
   "additionalProperties": false
 }

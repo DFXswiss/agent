@@ -465,7 +465,7 @@
         },
         "work_through": {
           "type": "boolean",
-          "description": "ADR-2194, the owner's order of 2026-12-23: sessions work their task through to the end - the device state names the question rule question_rule, so human.question, human.approval and person.request of a main session need a reason a person alone can give (sign_in, missing_access, reserved_approval, order_conflict) and AskUserQuestion is refused with the same text, and the hub continues an early stop of a main session - the route GET /v1/device/early-stop-rule, the device-state fields question_rule and early_stop_rule_version, the job earlystop.decide and the notice kind early_stop are behind it; absent from a hub older than the feature, which a client reads as off"
+          "description": "ADR-2194, the owner's order of 2026-12-23: sessions work their task through to the end - the device state names the question rule question_rule, so a person.request of a main session needs a reason of what only a person can do (sign_in, missing_access, reserved_approval, order_conflict, security; human.question, human.approval and AskUserQuestion are refused whatever the switch, ADR-2911), and the hub continues an early stop of a main session - the route GET /v1/device/early-stop-rule, the device-state fields question_rule and early_stop_rule_version, the job earlystop.decide and the notice kind early_stop are behind it; absent from a hub older than the feature, which a client reads as off"
         },
         "github_mirror_checks_model": {
           "type": "boolean",
