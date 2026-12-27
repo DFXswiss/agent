@@ -123,6 +123,11 @@ def place(identity: Identity) -> tuple[int, int]:
     return ordered.newest(identity.updated_at, identity.id)
 
 
+def placed(identity: Identity) -> tuple[int, int, int]:
+    """`place` in the form of a chosen list (`agent_hub.subscriptions.choice.PLACE`)."""
+    return (0, *place(identity))
+
+
 PLACE = (int, int)
 """The types of `place`, for the cursor of a page."""
 

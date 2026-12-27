@@ -98,6 +98,10 @@ def test_only_the_subscriptions_the_callers_sessions_may_use_are_listed(meter: M
         # the operator's pool stays without owner (ADR-754)
         pooled: ({"pool": True, "orgs": []}, None),
     }
+    page = {"part": "shared", "via": "pool"}
+    through = writer.browser.get("/v1/me/subscriptions", params=page).json()
+    assert ([row["id"] for row in through["shared"]], through["total"]) == ([pooled], 1)
+    assert through["groups"] == [{"via": org, "total": 2}, {"via": "pool", "total": 1}]
     # the owner lists it among the own subscriptions only
     assert pooled not in {row["id"] for row in _shared(admin)}
 
@@ -624,3 +628,12 @@ def test_the_shared_subscriptions_are_read_by_pages(meter: Meter) -> None:
         assert walk(writer.browser, path, "shared", limit=limit, part="shared") == (listed, {3})
     cut = writer.browser.get(path, params={"limit": "2"}).json()
     assert (cut["shared"], cut["shared_total"], cut["subscriptions_total"]) == (listed[:2], 3, 0)
+    org = meter.desk.org
+    groups = [{"via": org, "total": 3}]
+    assert cut["groups"] == groups
+    for asked, rows in (({"via": org, "provider": "claude"}, listed), ({"via": "pool"}, []), ({"via": new_id()}, [])):
+        found = writer.browser.get(path, params={"part": "shared", **asked}).json()
+        # the groups say what is there, whatever `via` leaves
+        assert (found["shared"], found["total"], found["groups"]) == (rows, len(rows), groups)
+    other = writer.browser.get(path, params={"part": "shared", "provider": "openai"}).json()
+    assert (other["shared"], other["total"], other["groups"]) == ([], 0, [])

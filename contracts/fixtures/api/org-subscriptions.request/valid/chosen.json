@@ -1,0 +1,7 @@
+{
+  "part": "subscriptions",
+  "need": "1",
+  "sort": "waiting",
+  "records": "sealed",
+  "limit": "10"
+}

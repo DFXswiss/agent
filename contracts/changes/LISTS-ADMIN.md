@@ -16,8 +16,8 @@ A request without the new parameters gets the answer of before; only the monitor
 - `api/org-access.response.json`: `total`, the members, on a page (`after`, `limit` or `members`).
 - `api/org-support.request.json`: optional `limit`, `part` (`releases`, `people`), `before` and, with `releases`, `wg`; the response: `releases_total` and `people_total`, or the page of the part, the releases latest grant first and the people by name.
 - `api/org-quotas.request.json`: optional `limit`, `part` (`subscriptions`) and `before`; the response: `own.windows_total` and `operator.subscriptions_total`, or the page of the part.
-- `api/org-subscriptions.request.json`: optional `limit`, `part` (`subscriptions`, `program_records`) and `before`; the response: `subscriptions_total` and `program_records_total`, or the page of the part.
-- `api/subscriptions-list.request.json`: optional `limit`, `part` (`subscriptions`, `shared`) and `before`; the response: `subscriptions_total` and `shared_total`, or the page of the part.
+- `api/org-subscriptions.request.json`: optional `limit`, `part` (`subscriptions`, `program_records`), `before`, `need`, `state` and `sort` (`attention`, `waiting`); the response: `subscriptions_total` and `program_records_total`, or the page of the part, with `records=sealed` the `records` and `addresses` of its rows.
+- `api/subscriptions-list.request.json`: optional `limit`, `part` (`subscriptions`, `shared`), `before`, `provider`, `need`, `state`, `sort` (`attention`, `created`) and `via`; the response: `subscriptions_total`, `shared_total` and `groups`, or the page of the part, with the `own_addresses` of its rows or with `groups`.
 - `api/subscriptions-usage.request.json`: optional `limit`, `part` (`subscriptions`, `people`) and `before`; the response: `subscriptions_total`, `people_count` of a subscription, `by_session_count` of a person in it and `subscriptions_count` of a person, or the page of the part.
 - `api/subscriptions-summary.request.json`: optional `limit`, `sort` (`least_free`, `usable_again`) and, with `variant`, `before`; the response: `subscriptions_total` and `next_before` of a variant and `orgs_total` of the urgency holds.
 - `api/subscription-limits.request.json`: optional `limit`; the response: with it `total`.
@@ -35,6 +35,9 @@ A request without the new parameters gets the answer of before; only the monitor
 - A name the clients seal is unknown to the hub, so no list is ordered or searched by it; only the names of the support people are the hub's own.
 - `least_free` and `usable_again` read the limits of now: a subscription can change its place between two pages.
 - The lists inside a row of the usage end at `limit`, and their numbers say how many there are; they have no pages of their own.
+
+- `need`, `state`, `sort`, `provider` and `via` go with `limit` or `part` only, and a total counts the rows they leave.
+- A page of subscriptions by `attention` or `waiting` follows the need of now: a row can change its place between two pages.
 
 ## Compatibility
 - An older client works with a newer hub: it sends none of the parameters and ignores the new fields.

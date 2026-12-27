@@ -243,7 +243,7 @@
     },
     {
       "type": "object",
-      "description": "one page of the part subscriptions, without the other lists and figures",
+      "description": "one page of the part subscriptions, without the other lists and figures; with records=sealed the sealed records of the first program and the addresses of its rows",
       "properties": {
         "subscriptions": {},
         "part": {
@@ -251,7 +251,9 @@
           "const": "subscriptions"
         },
         "next_before": {},
-        "total": {}
+        "total": {},
+        "records": {},
+        "addresses": {}
       },
       "required": [
         "part",
@@ -263,7 +265,7 @@
     },
     {
       "type": "object",
-      "description": "one page of the part program_records, without the other lists and figures",
+      "description": "one page of the part program_records, without the other lists and figures; with records=sealed the sealed records of the first program and the addresses of its rows",
       "properties": {
         "program_records": {},
         "part": {
@@ -271,7 +273,9 @@
           "const": "program_records"
         },
         "next_before": {},
-        "total": {}
+        "total": {},
+        "records": {},
+        "addresses": {}
       },
       "required": [
         "part",

@@ -86,6 +86,7 @@ may be placed on is shown (ADR-788 section 2 l; the page windows the list).
 
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence, Set
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
@@ -784,6 +785,29 @@ def shared_rows(
     return {"shared": _shared_rows(connection, caller, now, usable_by(connection, caller, platform), brief=brief)}
 
 
+FAMILIES = ("claude", "openrouter", "openai", "google")
+"""The values of `provider`: every provider family of the contract (ADR-1027)."""
+POOL = "pool"
+"""The value of `via` for the operator's pool."""
+
+
+@dataclass(frozen=True)
+class Usable:
+    """What `shared` names: the subscriptions of one provider family, and those usable through one organization (its ID)
+    or through the operator's pool (`POOL`)."""
+
+    provider: str | None = None
+    via: str | None = None
+
+
+ANY_USABLE = Usable()
+
+
+def _through(shared: Shared) -> list[str]:
+    """The groups a subscription is in: every organization that names it, and the pool."""
+    return [*shared.orgs, *([POOL] if shared.pool else [])]
+
+
 def shared_page(
     connection: Connection,
     caller: UUID,
@@ -792,13 +816,23 @@ def shared_page(
     wanted: ordered.Wanted,
     *,
     brief: bool = False,
-) -> ordered.Page[dict[str, Any]]:
-    """One page of `shared` by ID (`limit`, or `part=shared`): only its rows are read, whatever the number of the
-    subscriptions the caller's sessions may use."""
-    usable = usable_by(connection, caller, platform)
-    page = ordered.page(usable, lambda shared: (str(shared.id),), (str,), before=wanted.before, limit=wanted.limit)
+    which: Usable = ANY_USABLE,
+) -> tuple[ordered.Page[dict[str, Any]], list[dict[str, Any]]]:
+    """One page of `shared` by ID (`limit`, or `part=shared`) and `groups`: only the page's rows are read, whatever the
+    number of the subscriptions the caller's sessions may use. `groups` counts the subscriptions of the asked provider
+    per organization and for the pool, by the ID and the pool last, whatever `via` says; one usable through several
+    counts in each."""
+    usable = [
+        shared
+        for shared in usable_by(connection, caller, platform)
+        if which.provider in (None, shared.family or PROVIDER)
+    ]
+    counted = Counter(group for shared in usable for group in _through(shared))
+    groups = [{"via": via, "total": counted[via]} for via in sorted(counted, key=lambda via: (via == POOL, via))]
+    listed = usable if which.via is None else [shared for shared in usable if which.via in _through(shared)]
+    page = ordered.page(listed, lambda shared: (str(shared.id),), (str,), before=wanted.before, limit=wanted.limit)
     rows = _shared_rows(connection, caller, now, page.rows, brief=brief)
-    return ordered.Page(rows, page.next_before, page.total)
+    return ordered.Page(rows, page.next_before, page.total), groups
 
 
 def _shared_rows(

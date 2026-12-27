@@ -22,9 +22,40 @@
       "minItems": 0,
       "maxItems": 5000
     },
+    "groups": {
+      "type": "array",
+      "description": "only with `limit` or `part=shared`: how many subscriptions of `shared` (of the asked `provider`, whatever `via` says) are usable through each organization, by its ID, and through the operator's pool, last; one usable through several counts in each; exact",
+      "items": {
+        "type": "object",
+        "properties": {
+          "via": {
+            "anyOf": [
+              {
+                "$ref": "../common.json#/$defs/uuid"
+              },
+              {
+                "type": "string",
+                "const": "pool"
+              }
+            ]
+          },
+          "total": {
+            "type": "integer",
+            "minimum": 1
+          }
+        },
+        "required": [
+          "via",
+          "total"
+        ],
+        "additionalProperties": false
+      },
+      "minItems": 0,
+      "maxItems": 5001
+    },
     "own_addresses": {
       "type": "array",
-      "description": "ADR-1892 section 6c: every subscription record of the caller, also the primary one and the login of the second agent program, with its addresses sealed for the members of the caller's organizations and the organizations where one is due (missing, cleared by a login with a new account, or under an older epoch), which the caller's client writes with PUT /v1/subscriptions/{id}/addresses; empty without an organization; absent from an older hub",
+      "description": "ADR-1892 section 6c: every subscription record of the caller, also the primary one and the login of the second agent program, with its addresses sealed for the members of the caller's organizations and the organizations where one is due (missing, cleared by a login with a new account, or under an older epoch), which the caller's client writes with PUT /v1/subscriptions/{id}/addresses; empty without an organization; absent from an older hub; on a page of `part=subscriptions` the records of its rows alone",
       "items": {
         "$ref": "objects.json#/$defs/own_subscription_address"
       },
@@ -69,7 +100,8 @@
         "shared": {},
         "own_addresses": {},
         "subscriptions_total": {},
-        "shared_total": {}
+        "shared_total": {},
+        "groups": {}
       },
       "required": [
         "subscriptions"
@@ -86,13 +118,15 @@
           "const": "subscriptions"
         },
         "next_before": {},
-        "total": {}
+        "total": {},
+        "own_addresses": {}
       },
       "required": [
         "part",
         "subscriptions",
         "next_before",
-        "total"
+        "total",
+        "own_addresses"
       ],
       "additionalProperties": false
     },
@@ -106,13 +140,15 @@
           "const": "shared"
         },
         "next_before": {},
-        "total": {}
+        "total": {},
+        "groups": {}
       },
       "required": [
         "part",
         "shared",
         "next_before",
-        "total"
+        "total",
+        "groups"
       ],
       "additionalProperties": false
     }
