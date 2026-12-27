@@ -67,7 +67,7 @@ Amended by #3305 (2026-12-27): the figures are ordered and fetched (point 9), ev
    40 people over 90 days are 86,400 figures; reading, adding and writing them one by one held the hub's process so long that six requests at once took up to 170 ms while no statement took over 57 ms.
    So the database writes the 24 figures of a person's day as text and hands over all days of a person in one row with their sum; the hub reads only the days as numbers that the span cuts or that a single hour is added to (`usagedays.Line`).
    Both answers are made off the event loop.
-9. **The figures are ordered, and their answer is fetched** (#3305, [SUB-HOURS-ORDER](../../../contracts/changes/SUB-HOURS-ORDER.md)), as [ADR-2721](2721-read-the-course-from-prepared-rows-only.md) point 10 does it for the summary.
+9. **The figures are ordered, and their answer is fetched** (#3305, `contracts/changes/SUB-HOURS-ORDER.md`), as [ADR-2721](2721-read-the-course-from-prepared-rows-only.md) point 10 does it for the summary.
    An answer over 90 days costs the hub's process and the database about 10 ms of processor time for the workspace, so ten made inside their requests at once wait for each other past 100 ms on one core, although no single one is slow.
    So a request reads no figure: it leaves an order in the same place (`agent_hub.subscriptions.orders`), under the same limits and for the same thread, and answers at once with `order {id, state}` and null figures.
    The client asks again with that ID until the figures are there.
