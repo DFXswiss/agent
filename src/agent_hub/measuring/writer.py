@@ -1,0 +1,166 @@
+"""The commit and the pull request of a measuring run at GitHub (ADR-2852), through the hub's one provider of DFX
+Agent's App (ADR-1759): its role `coordinator` and its operation `measuring.results`, which can write nothing else
+(`agent_hub.dfx_app.results`).
+
+There is one branch per repository (`BRANCH`) and at most one open pull request of it (`Repository.standing`). `write`
+carries the changed rows into the lists of the newest head of develop (`rows.carry`), writes one commit and moves the
+branch to it, never by force. The files of the commit are develop's but for the changed rows, and it follows the branch,
+when there is one, and develop: so it merges develop without a conflict, and nothing but the rows is ever in the pull
+request, whatever the branch held.
+
+The commit names no author, so GitHub makes it the App's and signs it; one GitHub did not verify never reaches the
+branch. Every step reads before it writes, so a pass that broke off is taken up by the next one: a commit without its
+branch is unreachable, a branch that has the wanted files already gets no second commit, and a branch without its pull
+request gets it.
+"""
+
+from __future__ import annotations
+
+import base64
+import binascii
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass
+from typing import Any, Protocol
+
+from agent_hub.coordinator.writes import Coordination
+from agent_hub.dfx_app import shared
+from agent_hub.dfx_app.provider import DfxAppError
+from agent_hub.dfx_app.results import BASE, BRANCH
+from agent_hub.measuring.rows import carry
+from agent_hub.measuring.store import Change
+
+ROLE, OPERATION = "coordinator", "measuring.results"
+NOTHING_CHANGED = "nothing_changed"
+"""The code of a run whose rows all stand on develop already: there is nothing to propose."""
+
+
+class NotWritten(Exception):
+    """The commit or the pull request was not written; `code` says which step failed and how."""
+
+    def __init__(self, code: str) -> None:
+        super().__init__(code)
+        self.code = code
+
+
+class Client(Protocol):
+    """The scoped client of the provider (`agent_hub.dfx_app.provider.ScopedClient`)."""
+
+    def request(
+        self, method: str, path: str, *, json: Any = None, params: Mapping[str, str | int] | None = None
+    ) -> Any: ...
+
+
+@dataclass(frozen=True)
+class Standing:
+    """What GitHub has before the write: the head of develop, that of the branch and the open pull request."""
+
+    base: str
+    branch: str | None
+    number: int | None
+
+
+@dataclass(frozen=True)
+class Written:
+    """What GitHub has now: the commit and the pull request."""
+
+    commit: str
+    number: int
+
+
+Text = Callable[[Mapping[str, tuple[str, ...]]], tuple[str, str]]
+"""Makes the title and the text of the pull request from the rows of each file that are newer on develop."""
+
+
+@dataclass(frozen=True)
+class Repository:
+    client: Client
+    name: str
+
+    def _ask(self, step: str, method: str, path: str, *, missing: bool = False, **sent: Any) -> Any:
+        """GitHub's answer; None for a `404` where `missing` allows one."""
+        answer = self.client.request(method, f"/repos/{self.name}/{path}", **sent)
+        if missing and answer.status == 404:
+            return None
+        if answer.status not in (200, 201) or not isinstance(answer.data, (dict, list)):
+            raise NotWritten(f"{step}_http_{answer.status}")
+        return answer.data
+
+    def _head(self, branch: str) -> str | None:
+        found = self._ask("head", "GET", f"git/ref/heads/{branch}", missing=True)
+        return None if found is None else str(found["object"]["sha"])
+
+    def _tree(self, commit: str) -> str:
+        return str(self._ask("commit", "GET", f"git/commits/{commit}")["tree"]["sha"])
+
+    def _text(self, path: str, ref: str) -> str:
+        blob = self._ask("list", "GET", f"contents/{path}", params={"ref": ref})["sha"]
+        found = self._ask("list", "GET", f"git/blobs/{blob}")
+        try:
+            return base64.b64decode(found["content"]).decode()
+        except (binascii.Error, UnicodeDecodeError) as error:
+            raise NotWritten("list_unreadable") from error
+
+    def standing(self) -> Standing:
+        base = self._head(BASE)
+        if base is None:
+            raise NotWritten("no_develop")
+        head = f"{self.name.partition('/')[0]}:{BRANCH}"
+        found = self._ask("pull", "GET", "pulls", params={"state": "open", "head": head, "base": BASE})
+        return Standing(base, self._head(BRANCH), int(found[0]["number"]) if found else None)
+
+    def write(self, standing: Standing, changes: Mapping[str, Sequence[Change]], message: str, text: Text) -> Written:
+        """Write the commit and the pull request with the changed lines of each file (module docstring)."""
+        files, newer = [], {}
+        for path, lines in changes.items():
+            carried = carry(self._text(path, standing.base), lines)
+            newer[path] = carried.newer
+            files.append({"path": path, "mode": "100644", "type": "blob", "content": carried.text})
+        if all(len(newer[path]) == len(lines) for path, lines in changes.items()):
+            raise NotWritten(NOTHING_CHANGED)
+        tree = str(self._ask("tree", "POST", "git/trees", json={"base_tree": standing.base, "tree": files})["sha"])
+        commit = self._commit(standing, tree, message)
+        title, body = text(newer)
+        said = {"title": title, "body": body}
+        if standing.number is not None:
+            self._ask("pull", "PATCH", f"pulls/{standing.number}", json=said)
+            return Written(commit, standing.number)
+        opened = self._ask("pull", "POST", "pulls", json={**said, "head": BRANCH, "base": BASE, "draft": False})
+        return Written(commit, int(opened["number"]))
+
+    def _commit(self, standing: Standing, tree: str, message: str) -> str:
+        """The commit with these files at the head of the branch, written unless it stands there."""
+        if standing.branch is not None and self._tree(standing.branch) == tree:
+            return standing.branch
+        parents = [standing.base] if standing.branch is None else [standing.branch, standing.base]
+        body = {"message": message, "tree": tree, "parents": parents}
+        made = self._ask("commit", "POST", "git/commits", json=body)
+        if made.get("verification", {}).get("verified") is not True:
+            raise NotWritten("commit_unverified")
+        commit = str(made["sha"])
+        if standing.branch is None:
+            self._ask("branch", "POST", "git/refs", json={"ref": f"refs/heads/{BRANCH}", "sha": commit})
+        else:
+            self._ask("branch", "PATCH", f"git/refs/heads/{BRANCH}", json={"sha": commit, "force": False})
+        return commit
+
+
+class ResultWriter(Coordination):
+    """The coordination executor's writer (`Coordination`) for the repositories of measuring runs."""
+
+    def repository(self, org: str, name: str) -> Repository:
+        """The repository for the organization `org`; `NotWritten` while the hub may not write there."""
+        provider = self._source()
+        if provider is None:
+            raise NotWritten(shared.refusal())
+        if not self.known():
+            raise NotWritten("scope_unknown")
+        if not self.permits(org, name):
+            raise NotWritten("not_permitted")
+        try:
+            return Repository(provider.role(ROLE).client(OPERATION, name, tenant=org), name)
+        except DfxAppError as error:
+            raise NotWritten(error.code) from error
+
+
+WRITER: list[Any] = [ResultWriter()]
+"""The job's writer (tests set a double)."""

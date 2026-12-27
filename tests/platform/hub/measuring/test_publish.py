@@ -1,0 +1,249 @@
+"""The end of a measuring run (`agent_hub.measuring.publish`): its rows become one commit and one pull request, at a
+stand-in for GitHub (`support.GitHub`), with a real PostgreSQL."""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+from datetime import UTC, date, datetime, timedelta
+from types import SimpleNamespace
+from typing import Any
+from uuid import UUID
+
+import psycopg
+import pytest
+
+from agent_hub.crypto.ids import uuid7
+from agent_hub.dfx_app.results import BRANCH
+from agent_hub.measuring import publish, rules, store, writer
+from tests.platform.hub.measuring.support import CORE, TESTS, TIMES, GitHub
+
+NOW = datetime(2026, 12, 27, 1, 0, tzinfo=UTC)
+ORG, PERSON, DEVICE, SESSION = (UUID(uuid7()) for _ in range(4))
+TEST, TIME = "test-results", "response-times"
+AT, OLD = "2026-12-27T01:00:00Z", "2026-12-20T01:00:00Z"
+RUNS = "test,last_run,duration_seconds,cpu_cores,result,ignored_until\n"
+ENDPOINTS = "endpoint,duration_ms,measured_at,ignored_until\n"
+
+
+def ran(name: str, at: str, result: str) -> str:
+    return f"{name},{at},1.5,2,{result},"
+
+
+def took(name: str, at: str, milliseconds: str) -> str:
+    return f"{name},{milliseconds},{at},"
+
+
+def files(**results: str) -> dict[str, str]:
+    """Develop's two lists, with the result of each test run and three endpoints."""
+    tests = "".join(ran(name, OLD, result) + "\n" for name, result in results.items())
+    times = "".join(
+        took(name, OLD, ms) + "\n" for name, ms in (("GET /a", "10.0"), ("GET /b", "20.0"), ("GET /p", "164.0"))
+    )
+    return {TESTS: RUNS + tests, TIMES: ENDPOINTS + times}
+
+
+class Scene:
+    def __init__(self, connection: psycopg.Connection[Any], pool: Any, github: GitHub) -> None:
+        self.connection, self.github, self.now = connection, github, NOW
+        self.repo = UUID(uuid7())
+        self.context = SimpleNamespace(pool=pool, clock=lambda: self.now)
+        connection.execute(
+            "INSERT INTO hub.core_repo (id, org_id, full_name, listed_at) VALUES (%s, %s, %s, %s)",
+            (self.repo, ORG, CORE, NOW),
+        )
+        connection.execute(
+            "INSERT INTO hub.core_list_row (org_id, repo_id, branch, list, entry, state, at, duration)"
+            " VALUES (%s, %s, 'develop', %s, 'GET /p', 'run', %s, 164)",
+            (ORG, self.repo, TIME, NOW),
+        )
+
+    def run(self, *results: tuple[store.Report, str | None, str | None], open_rows: Sequence[str] = ()) -> UUID:
+        """A run with these results, each with the line it changed in its list, up to the wait for its pull request;
+        `open_rows` are test runs its VM did not finish."""
+        self.now += timedelta(hours=1)
+        rows = [(report.list, report.entry) for report, _was, _becomes in results]
+        cause: dict[str, Any] = {"night": date(2026, 12, 27)} if self.now.hour == 2 else {"person": PERSON}
+        begun = store.start(
+            self.connection,
+            org_id=ORG,
+            repo_id=self.repo,
+            head="a" * 40,
+            lists=["d" * 40, "e" * 40],
+            now=self.now,
+            **cause,
+        )
+        planned = store.Planned(rules.TEST, 2, 9, (*rows, *((TEST, entry) for entry in open_rows)))
+        assert store.planned(self.connection, begun.run_id, [planned], self.now)
+        assert store.finished(self.connection, self._vm(), [report for report, _was, _becomes in results], self.now)
+        store.settle(self.connection, self.now)
+        changes = [
+            store.Change(report.list, report.entry, was, becomes)
+            for report, was, becomes in results
+            if was is not None and becomes is not None
+        ]
+        assert store.finished(self.connection, self._vm(), [], self.now, changes)
+        store.settle(self.connection, self.now)
+        return begun.run_id
+
+    def _vm(self) -> store.Placement:
+        [job] = store.waiting(self.connection, 5)
+        placed = store.place(self.connection, job.id, DEVICE, self.now, SESSION)
+        assert placed is not None
+        assert store.claim(self.connection, placed, UUID(uuid7()), self.now) == "first"
+        return placed
+
+    def publish(self) -> int:
+        return publish.publish_waiting(self.context)
+
+    def state(self, run: UUID) -> Any:
+        return self.connection.execute(
+            "SELECT state, reason, number, commit_sha FROM hub.measuring_run WHERE id = %s", (run,)
+        ).fetchone()
+
+    def body(self) -> list[str]:
+        [pull] = self.github.pulls
+        return str(pull["body"]).split("\n")
+
+
+@pytest.fixture
+def scene(writer: psycopg.Connection[Any], hub_pool: Any, monkeypatch: pytest.MonkeyPatch) -> Scene:
+    github = GitHub(files(red="pass", green="fail", open="pass"))
+    monkeypatch.setattr("agent_hub.measuring.writer.WRITER", [github])
+    return Scene(writer, hub_pool, github)
+
+
+def result(name: str, verdict: str, was: str) -> tuple[store.Report, str, str]:
+    return store.Report(TEST, name, "a line", verdict), ran(name, OLD, was), ran(name, AT, verdict)
+
+
+def duration(name: str, was: str, now: str, verdict: str) -> tuple[store.Report, str, str]:
+    return store.Report(TIME, name, "a line", verdict, float(now)), took(name, OLD, was), took(name, AT, now)
+
+
+KEPT = (store.Report(TIME, "GET /p", "a line", "pass", 12.0), None, None)
+
+
+def test_a_run_ends_with_its_pull_request(scene: Scene) -> None:
+    run = scene.run(
+        result("red", "fail", "pass"),
+        result("green", "pass", "fail"),
+        duration("GET /a", "10.0", "11.0", "pass"),
+        duration("GET /b", "20.0", "130.0", "fail"),
+        KEPT,
+        open_rows=["open"],
+    )
+    assert scene.publish() == 1
+    assert scene.state(run) == ("done", None, 7, scene.github.refs[BRANCH])
+    assert scene.github.branch().files == {
+        TESTS: RUNS + "\n".join([ran("red", AT, "fail"), ran("green", AT, "pass"), ran("open", OLD, "pass"), ""]),
+        TIMES: ENDPOINTS
+        + "\n".join([took("GET /a", AT, "11.0"), took("GET /b", AT, "130.0"), took("GET /p", OLD, "164.0"), ""]),
+    }
+    assert scene.github.pulls[0]["title"] == "aaaaaaaa - Nightly measuring run of develop of 2026-12-27"
+    body = scene.body()
+    for line in (
+        "- Test runs: 1 green, 1 red",
+        "- Endpoints and pages: 1 within 100 ms, 1 over 100 ms",
+        "**From good to bad: 2**",
+        "| `GET /b` | 130.0 ms |",
+        "**Production value kept: 1**",
+        "| `GET /p` | production 164.0 ms, test VM 12.0 ms |",
+        "**Not finished: 1**",
+        "| `open` |",
+    ):
+        assert line in body
+    assert scene.publish() == 0  # it has ended
+
+
+def test_the_next_run_updates_the_same_pull_request_and_keeps_what_it_did_not_finish(scene: Scene) -> None:
+    scene.run(result("red", "fail", "pass"), result("green", "pass", "fail"))
+    assert scene.publish() == 1
+    second = scene.run(result("red", "pass", "pass"), open_rows=["green"])
+    assert scene.publish() == 1
+    assert scene.state(second)[2] == 7
+    lines = scene.github.branch().files[TESTS].split("\n")
+    assert lines[1:3] == [ran("red", AT, "pass"), ran("green", AT, "pass")]
+    assert "- Rows of earlier runs in this pull request that this run did not renew: 1" in scene.body()
+
+
+def test_after_a_merge_the_next_run_opens_its_own_pull_request(scene: Scene) -> None:
+    scene.run(result("red", "fail", "pass"))
+    assert scene.publish() == 1
+    scene.github.develop(scene.github.branch().files)
+    scene.github.pulls[0]["state"] = "closed"
+    run = scene.run(
+        (
+            store.Report(TEST, "red", "a line", "pass"),
+            ran("red", AT, "fail"),
+            ran("red", "2026-12-28T01:00:00Z", "pass"),
+        )
+    )
+    assert scene.publish() == 1
+    assert (scene.state(run)[2], len(scene.github.pulls)) == (8, 2)
+
+
+def test_a_failed_pass_is_repeated_and_a_run_that_cannot_be_written_ends(scene: Scene) -> None:
+    run = scene.run(result("red", "fail", "pass"))
+    scene.github.refused["POST pulls"] = 502
+    assert scene.publish() == 0
+    assert scene.state(run)[0] == "publishing"
+    scene.github.verified = False
+    scene.github.refs.pop(BRANCH)
+    scene.now += publish.GIVE_UP - timedelta(seconds=1)
+    assert scene.publish() == 0
+    scene.now += timedelta(seconds=1)
+    assert scene.publish() == 1
+    assert scene.state(run) == ("failed", "github_commit_unverified", None, None)
+
+
+def test_an_unexpected_failure_of_one_run_ends_only_that_one(scene: Scene, monkeypatch: pytest.MonkeyPatch) -> None:
+    run = scene.run(result("red", "fail", "pass"))
+
+    def fails(*_args: Any) -> Any:
+        raise RuntimeError("invented")
+
+    monkeypatch.setattr(scene.github, "repository", fails)
+    scene.now += publish.GIVE_UP
+    assert scene.publish() == 1
+    assert scene.state(run)[:2] == ("failed", "github_failed")
+
+
+def test_a_run_that_changed_nothing_opens_no_pull_request(scene: Scene) -> None:
+    run = scene.run(KEPT)
+    assert scene.publish() == 1
+    assert scene.state(run) == ("failed", writer.NOTHING_CHANGED, None, None)
+    assert scene.github.pulls == []
+
+
+def test_a_repository_the_hub_knows_by_its_alias_alone_is_named(scene: Scene) -> None:
+    run = scene.run(result("red", "fail", "pass"))
+    scene.connection.execute(
+        "UPDATE hub.core_repo SET full_name = NULL, alias = 'back', read_error = 'alias_unmapped' WHERE id = %s",
+        (scene.repo,),
+    )
+    scene.now += publish.GIVE_UP
+    assert scene.publish() == 1
+    assert scene.state(run)[:2] == ("failed", "github_repository_unknown")
+
+
+def test_a_line_the_hub_cannot_read_is_never_called_worse() -> None:
+    assert publish.parsed(TEST, "one\ntwo") is None
+    assert publish.parsed(TEST, '"open') is None
+    run = publish.Run(UUID(uuid7()), ORG, ORG, CORE, "a" * 40, False, NOW, NOW)
+    rows = [
+        (TEST, "x", "fail", None, '"open', '"open', True, None),
+        (TIME, "y", "fail", 130.0, '"open', '"open', True, None),
+    ]
+    said = publish.facts(run, rows, 0)
+    assert ([row.entry for row in said.red], [row.value for row in said.slow]) == (["x"], ["130.0 ms"])
+    assert not said.worse
+
+
+def test_the_largest_night_is_written_within_the_bound_of_a_statement(scene: Scene) -> None:
+    """All the rows the run may enter in one VM; a statement over 100 ms fails every hub test."""
+    names = [f"run {number}" for number in range(rules.MAX_ROWS)]
+    scene.github.develop(files(**dict.fromkeys(names, "pass")))
+    run = scene.run(*(result(name, "pass", "pass") for name in names))
+    assert scene.publish() == 1
+    assert scene.state(run)[0] == "done"
+    assert f"- Test runs: {rules.MAX_ROWS} green, 0 red" in scene.body()

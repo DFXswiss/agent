@@ -1,0 +1,131 @@
+"""The commit and the pull request of a measuring run (`agent_hub.measuring.writer`) at a stand-in for GitHub."""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+
+import pytest
+
+from agent_hub.dfx_app.results import BRANCH
+from agent_hub.measuring import writer
+from agent_hub.measuring.store import Change
+from tests.platform.hub.measuring.support import CORE, TESTS, TIMES, GitHub
+
+RUNS = "test,result\na,fail\nb,pass\n"
+FILES = {TESTS: RUNS, TIMES: "endpoint\nx\n", "README.md": "of develop"}
+A = Change("test-results", "a", "a,fail", "a,pass")
+B = Change("test-results", "b", "b,pass", "b,fail")
+
+
+def text(newer: Mapping[str, tuple[str, ...]]) -> tuple[str, str]:
+    return "a title", f"newer: {sorted(entry for entries in newer.values() for entry in entries)}"
+
+
+def write(github: GitHub, *changes: Change) -> writer.Written:
+    repository = github.repository("org", CORE)
+    return repository.write(repository.standing(), {TESTS: changes}, "Enter the results.", text)
+
+
+def refusal(github: GitHub, *changes: Change) -> str:
+    with pytest.raises(writer.NotWritten) as raised:
+        write(github, *changes)
+    return raised.value.code
+
+
+def test_the_first_run_writes_one_commit_on_develop_and_opens_the_pull_request() -> None:
+    github = GitHub(FILES)
+    written = write(github, A)
+    assert written == writer.Written(github.refs[BRANCH], 7)
+    assert github.branch().files == {**FILES, TESTS: "test,result\na,pass\nb,pass\n"}
+    assert github.branch().parents == (github.refs["develop"],)
+    [pull] = github.pulls
+    assert (pull["title"], pull["body"], pull["draft"]) == ("a title", "newer: []", False)
+
+
+def test_the_next_run_brings_the_same_pull_request_up_to_date_with_develop_and_never_by_force() -> None:
+    github = GitHub(FILES)
+    first = write(github, A).commit
+    moved = github.develop({**FILES, TESTS: RUNS + "c,pass\n", "README.md": "moved on"})
+    written = write(github, A, B)
+    assert (written.number, len(github.pulls)) == (7, 1)
+    assert github.branch().parents == (first, moved)
+    assert github.branch().files == {**FILES, TESTS: "test,result\na,pass\nb,fail\nc,pass\n", "README.md": "moved on"}
+
+
+def test_a_row_renewed_on_develop_meanwhile_stays_and_is_named() -> None:
+    github = GitHub({**FILES, TESTS: "test,result\na,pass by hand\nb,pass\n"})
+    write(github, A, B)
+    assert github.branch().files[TESTS] == "test,result\na,pass by hand\nb,fail\n"
+    assert github.pulls[0]["body"] == "newer: ['a']"
+
+
+def test_whatever_somebody_put_on_the_branch_never_reaches_the_pull_request() -> None:
+    github = GitHub(FILES)
+    write(github, A)
+    github.refs[BRANCH] = github._commit({**FILES, "evil.py": "code"}, (github.refs[BRANCH],), "not of the hub")
+    write(github, A)
+    assert github.branch().files == {**FILES, TESTS: "test,result\na,pass\nb,pass\n"}
+
+
+@pytest.mark.parametrize("step", ["POST git/trees", "POST git/commits", "POST git/refs", "POST pulls"])
+def test_a_pass_that_broke_off_is_taken_up_without_a_second_commit_or_pull_request(step: str) -> None:
+    github = GitHub(FILES)
+    github.refused[step] = 502
+    assert refusal(github, A).endswith("_http_502")
+    written = write(github, A)
+    assert (written.commit, len(github.pulls)) == (github.refs[BRANCH], 1)
+    assert github.writes.count("POST git/refs") == 1
+    assert github.branch().parents == (github.refs["develop"],)
+
+
+def test_a_commit_github_did_not_verify_never_reaches_the_branch() -> None:
+    github = GitHub(FILES, verified=False)
+    assert refusal(github, A) == "commit_unverified"
+    assert (BRANCH in github.refs, github.pulls) == (False, [])
+
+
+def test_a_run_whose_rows_are_all_newer_on_develop_writes_nothing() -> None:
+    github = GitHub({**FILES, TESTS: "test,result\na,pass by hand\n"})
+    assert refusal(github, A) == writer.NOTHING_CHANGED
+    assert github.writes == []
+
+
+def test_a_repository_without_develop_or_with_an_unreadable_answer_is_named() -> None:
+    github = GitHub(FILES)
+    del github.refs["develop"]
+    assert refusal(github, A) == "no_develop"
+    github = GitHub(FILES)
+    github.refused["GET pulls"] = 403
+    assert refusal(github, A) == "pull_http_403"
+
+
+class Scope:
+    def __init__(self, *, known: bool = True, permits: bool = True) -> None:
+        self.known = known
+        self._permits = permits
+
+    def permits(self, _org: str, _repo: str) -> bool:
+        return self._permits
+
+
+@pytest.mark.parametrize(
+    ("scope", "code"),
+    [
+        (None, "scope_unknown"),
+        (Scope(known=False), "scope_unknown"),
+        (Scope(permits=False), "not_permitted"),
+    ],
+)
+def test_the_hub_writes_only_where_the_installation_reaches(scope: Scope | None, code: str) -> None:
+    held = writer.ResultWriter(source=lambda: object(), scope=lambda: scope)  # type: ignore[arg-type, return-value]
+    with pytest.raises(writer.NotWritten) as raised:
+        held.repository("org", CORE)
+    assert raised.value.code == code
+
+
+def test_without_the_apps_credentials_nothing_is_written() -> None:
+    """As on development and staging: no real credential goes there (ADR-1759 section 0)."""
+    held = writer.ResultWriter(source=lambda: None, scope=lambda: None)
+    with pytest.raises(writer.NotWritten) as raised:
+        held.repository("org", CORE)
+    assert raised.value.code

@@ -2538,6 +2538,9 @@ An administrator names the task and the share of every device's VM memory that s
    A VM it refused costs nothing and waits for another device; one the platform lost keeps its finished rows and is repeated once for the others.
    A device ends the VM of a job its state lists no more.
 4. **Bounds**, all the hub's: a placed VM not started within 15 minutes is given back; a started one is lost when its device is offline for 15 minutes or gave no end within 2 hours; a VM without a device within 12 hours stays not finished.
+5. **Pull request**: the hub's job `measuring.publish` (every 30 s, `agent_hub.measuring.publish`) writes the commit and the pull request of a run whose results are entered, or brings the open one of an earlier run up to date.
+   Its light checks start by the hub's dispatch without a review (`agent_hub.prflow.measured`); a person merges it.
+   A run that could not write it for six hours after its last VM fails with the reason.
 
 ### 18.2 Release `develop` → `main`
 - **The release pull request opens by itself** (stage R4, decided 2026-12-06 by the owner's order, in translation:
