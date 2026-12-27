@@ -796,6 +796,17 @@ function Landing({ fleet, names }: { readonly fleet: Fleet; readonly names: Know
   // Reset where the prototype shows it: while a filter or an order is chosen
   const filtered = state !== null || search !== '' || kind !== '' || sort !== null;
   const states = counts.states;
+  // the number of "Show all": the hub's devices while no search, state or kind narrows them (an order alone changes no
+  // count); with one, the matches only where the page knows them exactly - it holds every device of the hub, or the
+  // state alone is chosen and the hub counts that state - and else no number, never the count of the cut list
+  const narrowed = state !== null || search.trim() !== '' || kind !== '';
+  const matches = !narrowed
+    ? null
+    : fleet.devices_truncated !== true
+      ? rows.length
+      : search.trim() === '' && kind === '' && state !== null
+        ? (states?.[state] ?? null)
+        : null;
   return (
     <>
       <Truncated fleet={fleet} />
@@ -1003,7 +1014,11 @@ function Landing({ fleet, names }: { readonly fleet: Fleet; readonly names: Know
               to={showAllAddress({ search, state, kind, sort })}
               data-testid="platform-fleet.show-all"
             >
-              {t('platform-fleet.show-all', { count: units.number(counts.devices) })}
+              {!narrowed
+                ? t('platform-fleet.show-all', { count: units.number(counts.devices) })
+                : matches === null
+                  ? t('platform-fleet.show-all.matches.uncounted')
+                  : t('platform-fleet.show-all.matches', { count: units.number(matches) })}
             </Link>
           </div>
         )}

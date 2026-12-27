@@ -333,7 +333,7 @@
         },
         "fleet_device_hardware": {
           "type": "boolean",
-          "description": "contracts/changes/FLEET-HARDWARE.md: the table of the platform overview shows the physical RAM in use, the disk with its free space and the disk sums of the total row; no route of the hub is behind it; absent from a hub older than the feature, which a client reads as off"
+          "description": "contracts/changes/FLEET-HARDWARE.md: on in every environment (dev, stg, prd, local); the fleet page no longer reads it and shows the physical RAM, the free disk and the disk sums whatever the switch, and the hub serves them whatever it (06-web.md section 7.6); no route of the hub is behind it; absent from a hub older than the feature, which a client reads as off"
         },
         "warm_vm_pool": {
           "type": "boolean",

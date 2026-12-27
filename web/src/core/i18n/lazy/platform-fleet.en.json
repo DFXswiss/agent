@@ -251,6 +251,8 @@
   "filter.none": "No device matches the filters.",
   "sort.hub": "Newest first",
   "show-all": "Show all {count}",
+  "show-all.matches": "Show all {count} matches",
+  "show-all.matches.uncounted": "Show all matches",
   "landing.sort.name": "Name",
   "landing.sort.state": "State",
   "landing.sort.active": "Active work",

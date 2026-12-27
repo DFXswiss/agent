@@ -251,6 +251,8 @@
   "filter.none": "Kein Gerät passt zu den Filtern.",
   "sort.hub": "Neueste zuerst",
   "show-all": "Alle {count} anzeigen",
+  "show-all.matches": "Alle {count} Treffer anzeigen",
+  "show-all.matches.uncounted": "Alle Treffer anzeigen",
   "landing.sort.name": "Name",
   "landing.sort.state": "Zustand",
   "landing.sort.active": "Aktive Arbeit",

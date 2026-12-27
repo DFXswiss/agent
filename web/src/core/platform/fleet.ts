@@ -269,9 +269,6 @@ export interface HardwareTotal {
   readonly disk_devices: number | null;
 }
 
-/** The feature switch of the real RAM and disk in the device table (`GET /v1/config`, `features`; FLEET-HARDWARE). */
-export const FLEET_DEVICE_HARDWARE = 'fleet_device_hardware';
-
 export interface Fleet {
   readonly devices: readonly FleetDevice[];
   readonly vms: readonly FleetVm[];

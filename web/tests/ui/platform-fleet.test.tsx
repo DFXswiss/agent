@@ -862,6 +862,88 @@ describe('platform overview: the landing page', () => {
     expect(screen.getByTestId('platform-fleet.show-all')).toHaveAttribute('href', '/platform/fleet/all?sort=vms');
   });
 
+  // while a search, a state or a kind narrows the rows, "Show all" names the matches where the page knows them exactly
+  // - it holds every device of the hub, or the state alone is chosen and the hub counts that state - and else no number
+  it.each([
+    {
+      locale: 'en',
+      truncated: false,
+      all: 'Show all 12',
+      state: 'Show all 11 matches',
+      narrowed: 'Show all 10 matches',
+      searched: 'Show all 12 matches',
+    },
+    {
+      locale: 'de',
+      truncated: false,
+      all: 'Alle 12 anzeigen',
+      state: 'Alle 11 Treffer anzeigen',
+      narrowed: 'Alle 10 Treffer anzeigen',
+      searched: 'Alle 12 Treffer anzeigen',
+    },
+    {
+      locale: 'en',
+      truncated: true,
+      all: 'Show all 12,000',
+      state: 'Show all 11,000 matches',
+      narrowed: 'Show all matches',
+      searched: 'Show all matches',
+    },
+    {
+      locale: 'de',
+      truncated: true,
+      all: 'Alle 12.000 anzeigen',
+      state: 'Alle 11.000 Treffer anzeigen',
+      narrowed: 'Alle Treffer anzeigen',
+      searched: 'Alle Treffer anzeigen',
+    },
+  ] as const)(
+    'names the filtered count of "Show all" where it is exact, else none ($locale, cut list $truncated)',
+    async ({ locale, truncated, all, state, narrowed, searched }) => {
+      const w = await adminWorld();
+      const many = Array.from({ length: 12 }, (_, index) =>
+        deviceJson({
+          device_id: `01930014-0000-7000-8000-0000000001${String(index).padStart(2, '0')}`,
+          name_hint: `Device ${String(index).padStart(2, '0')}`,
+          online: index !== 3,
+          kind: index === 5 ? 'org' : 'platform',
+          ...(index === 3 && { status: statusJson('offline', ['offline']) }),
+        }),
+      );
+      w.client.on(GET, () => ({
+        devices: many,
+        vms: [],
+        orgs: [],
+        summary: truncated
+          ? {
+              ...EMPTY_SUMMARY,
+              devices: 12_000,
+              online: 11_000,
+              states: { offline: 900, paused: 60, restricted: 40, online: 11_000 },
+            }
+          : { ...EMPTY_SUMMARY, devices: 12, online: 11, states: { offline: 1, paused: 0, restricted: 0, online: 11 } },
+        ...(truncated && { devices_truncated: true }),
+      }));
+      mount(w, at, '/platform/fleet', {}, locale);
+      await waitFor(() => expect(devices()).toHaveLength(10));
+      const link = () => screen.getByTestId('platform-fleet.show-all').textContent;
+      expect(link()).toBe(all);
+      // an order alone changes no count
+      fireEvent.change(screen.getByTestId('platform-fleet.filter.sort'), { target: { value: 'name' } });
+      expect(link()).toBe(all);
+      // the state alone: the hub counts it, whether or not it cut the list
+      fireEvent.change(screen.getByTestId('platform-fleet.filter.state'), { target: { value: 'online' } });
+      expect(link()).toBe(state);
+      // a kind as well: exact only while the page holds every device (ten online platform devices of the twelve)
+      fireEvent.change(screen.getByTestId('platform-fleet.filter.kind'), { target: { value: 'platform' } });
+      expect(link()).toBe(narrowed);
+      // a search alone the same: every device matches it, twelve exactly while the page holds them all
+      fireEvent.click(screen.getByTestId('platform-fleet.filter.reset'));
+      fireEvent.change(screen.getByTestId('platform-fleet.filter.search'), { target: { value: 'device' } });
+      expect(link()).toBe(searched);
+    },
+  );
+
   it('says that the hub listed only the newest device', async () => {
     const w = await adminWorld();
     w.client.on(GET, () => ({
