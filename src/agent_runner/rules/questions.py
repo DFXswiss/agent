@@ -1,9 +1,10 @@
-"""No session asks a question, and the hub's question rule on the device (ADR-2911, the successor of ADR-2194; the
-switch `work_through`; rule E-76, ADR-820).
+"""No session turns to a person, and the hub's question rule on the device (ADR-2911 as amended by #3282, the successor
+of ADR-2194; the switch `work_through`; rule E-76, ADR-820).
 
-Sessions work their task through to the end and record what only a person can do as an open step (`person.request`).
-The hub names the closed list of reasons of such a step in the device state (`question_rule`,
-`agent_hub.sessions.question_rule`); the runner applies it and has none of its own:
+Sessions work their task through to the end and hand nothing to a person: `check` refuses every request that does,
+whatever the hub's rule says. The rest of this module hands the rule of the device state (`question_rule`,
+`agent_hub.sessions.question_rule`) to the guests that still read it and keeps the record of it; no check of this runner
+reads that record any more:
 
 - the rule with the start of every main session whose guest has the change `WORK-THROUGH` (`amend`, also a resumed
   session, whose guest keeps the rule of its newest start): a guest before the change `OPEN-STEPS` refuses
@@ -31,24 +32,19 @@ The hub names the closed list of reasons of such a step in the device state (`qu
   `WORK-THROUGH`, which names neither, the newest attempt's rule becomes the record: a start it refused, or a retry with
   the same rule, never changes what the guest holds, but a retry with another rule can, in both directions (the honest
   limit of ADR-2194). It survives a restart of the daemon;
-- the pre-check of `human.question`, `human.approval` and `person.request` (`check`, registered in
-  `op_prechecks.py`). A question of a main session is refused with `question_needs_reason` and the guest's sentence
-  (`agent_guest.questions.REFUSED`) always, whatever the session's start handed: a session asks no question (ADR-2911).
-  A `person.request`, the open step of a person, is refused with the same code and `NEEDS_REASON` when the newest start
-  handed its guest the rule and its `reason` is none of the reasons that start carried. Both are registered `rejected`
-  at the hub like every local refusal, so the refusals are counted per type, state and error code
-  (`list_workgroup_operations` with `group_by` `type`, the audit `operation.rejected`).
+- the pre-check of `human.question`, `human.approval` and `person.request` (`check`, registered in `op_prechecks.py`):
+  each of a main session is refused with `question_needs_reason` and the guest's sentence
+  (`agent_guest.questions.REFUSED`) always, whatever it names and whatever the session's start handed. It is
+  registered `rejected` at the hub like every local refusal, so the refusals are counted per type, state and error
+  code (`list_workgroup_operations` with `group_by` `type`, the audit `operation.rejected`).
 
-After an acknowledgement that matches no outstanding attempt, for example for a start an older runner prepared, the
-previous record stays until the next start: with a rule the reason of a `person.request` is checked, without one (or
-without a record) it is not. An older guest whose start held no rule still passes `AskUserQuestion` on as a
-`human.question` and tells its session so; that operation is refused here like every question.
+An older guest whose start held no rule still passes `AskUserQuestion` on as a `human.question` and tells its session
+so; that operation is refused here like every question.
 
-Without the field (an older hub, which has no such decision) or with null (the switch off) nothing is handed and the
-reason of a `person.request` is not checked, but it is not dropped either: the task it captures ends its description
-with it (`agent_runner.operations.register.described`), whatever the switch says. A value in another form is no silent
-default: the start hands no rule, records none, and the runner logs it (`runner.rules question_rule_unusable`, as for
-the early-stop rule) with every start it concerns, so the hub's defect stays visible on the device.
+Without the field (an older hub, which has no such decision) or with null (the switch off) nothing is handed. A value in
+another form is no silent default: the start hands no rule, records none, and the runner logs it (`runner.rules
+question_rule_unusable`, as for the early-stop rule) with every start it concerns, so the hub's defect stays visible on
+the device.
 
 A subagent is never checked here: the hub denies its `human.question`, `human.approval` and `person.request` with
 `rights_denied` (check H4, ADR-076 section 3, HOT-53), whatever the switch, and that answer stays the one it gets.
@@ -71,9 +67,8 @@ from agent_runner.subagents.guest_features import QUESTION_ACCEPTED, QUESTION_AT
 FIELD = "question_rule"
 """The field of the device state that names the hub's rule."""
 QUESTIONS = ("human.question", "human.approval")
-"""The operation types that ask a person: refused for every session (ADR-2911)."""
 TYPES = (*QUESTIONS, "person.request")
-"""The operation types the pre-check gates: a question always, `person.request` by the reasons of the hub's rule."""
+"""The operation types that turn to a person, each refused for every session (ADR-2911 as amended by #3282)."""
 UNUSABLE = "runner.rules question_rule_unusable reason=form"
 """The log line of a start for which the device state named a rule out of form (module docstring)."""
 _PENDING = (
@@ -260,15 +255,8 @@ async def amend(context: Any, session: LocalSession, request: dict[str, Any]) ->
 
 
 async def check(request: PrecheckRequest) -> PrecheckResult:
-    """The pre-check of `human.question`, `human.approval` and `person.request` (module docstring): a question is
-    refused whatever it names, an open step against the reasons the session's newest start handed its guest, nothing
-    when it handed none."""
-    session = request.session
-    if session.depth != 0:
-        return PrecheckResult()
-    if request.operation.type in QUESTIONS:
-        raise CheckFailed(guest_rule.CODE, message=guest_rule.REFUSED)
-    reasons = await carried(request.context.pool, session.id)
-    if reasons is not None and request.params.get("reason") not in reasons:
-        raise CheckFailed(guest_rule.CODE, message=guest_rule.NEEDS_REASON)
-    return PrecheckResult()
+    """The pre-check of `human.question`, `human.approval` and `person.request` of a main session: refused whatever
+    they name (module docstring)."""
+    if request.session.depth != 0:
+        return PrecheckResult()  # the hub denies a subagent's (check H4)
+    raise CheckFailed(guest_rule.CODE, message=guest_rule.REFUSED)

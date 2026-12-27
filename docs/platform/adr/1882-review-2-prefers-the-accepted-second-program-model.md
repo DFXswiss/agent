@@ -305,9 +305,8 @@ This amendment follows that rule for the organization's record of the second pro
    The fallback is no downgrade in the sense of decision 9: the model and the family stay, only the record changes, as a first-program session moves between its owner's own subscription and the organization's (ADR-818).
    The order is the organization's subscription (`source` `shared` with the record's ID), so the limits a session observes on it are kept under the record's ID (`limits.ACCESS_KEY`) and the marks of its reading under the organization's family key (`limits.own_key` with the organization).
    A reading of the organization's family key is applied to the record's key as well (`models.outbox.quota_read`): it ends a block of the record's current version and decides again for the record's sessions, as for every record of the organization.
-   Such a session is no session of the first program's subscriptions of the organization: the hold by urgency never holds it by their figure (`access._subject` names no source for a session pinned to a further family).
-   Its row of the decision log names no source (`access._logged_source`), so it is no moment they served again (`notifications.rules._SERVED`, the partial index `access_decision_served`) and ends no outage of them.
-   The log row keeps the record's ID in `chosen`; the current order keeps `shared`, which the runner reads; no schema or index changes.
+   Such a session is held by urgency like one of the first program, by the figure of the second program's subscriptions of the organization ([ADR-1148](1148-pause-tasks-by-urgency-when-free-subscription-quota-is-low.md), amendment of 2026-12-27).
+   Its row of the decision log names the source `shared` and the record's ID in `chosen`, so it is a moment the organization's subscriptions served (`notifications.rules._SERVED`, the partial index `access_decision_served`) and ends an outage, which counts the subscriptions of both programs ([ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) section 6).
 4. **The runner and the central executor.**
    Only the relay form (05-runner.md section 10.2a) carries such an order out: the session's runner opens nothing and provisions the relay form with the label `subscription` (`model.ordered._relay`, `label_of`),
    and the central executor opens the record like the organization's first-program subscriptions (`relay.resolver.ExecutorResolver._organization`): only while it holds `OCK` and only with exactly the ordered ID, else `unreadable`, never another record and never the owner's own.
@@ -858,7 +857,10 @@ A list that holds subscriptions of both programs must say which entry is which; 
    So does the section "Model access of the organization" per subscription of the operator.
    So do the rows of the organizations' waiting subscriptions (`/subscriptions/orgs`), also one listed only because its address could not be stored: the web takes the provider from the `kind` that `addresses` names for the record, and guesses none for a kind it does not know.
    So do the subscriptions that need their owner in the list "Needs a decision" of the home page, and the rows of the progress of "Add several subscriptions".
-5. **The subscriptions a login or a move could not be compared with** name it too, in `not_compared` of the agent tool and in the note of the web: only the second program's are compared.
+5. **No default provider** (added on 2026-12-27).
+   Every subscription of another owner a caller's sessions may use names the kind of its record inside the hub (`shared.Shared.kind`), and each list derives the provider from it.
+   Before, one of the first program named none, and each reader filled it in.
+6. **The subscriptions a login or a move could not be compared with** name it too, in `not_compared` of the agent tool and in the note of the web: only the second program's are compared.
 
 ### Not built
 
