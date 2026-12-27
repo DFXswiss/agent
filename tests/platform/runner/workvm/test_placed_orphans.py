@@ -7,19 +7,21 @@ The kit and `HubSide` are those of `test_placed_source.py`, on a real runner sto
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+import asyncio
+from collections.abc import Callable, Coroutine, Mapping
 from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
+from agent_runner.errors import RunnerError
 from agent_runner.operations.extensions import OperationFailed
 from agent_runner.sync import runtime as sync_runtime
 from agent_runner.sync.http import HubRefusal
 from agent_runner.workvm import records, service
 from agent_runner.workvm.manager import WorkVms
 
-from .kit import SESSION, World, session
+from .kit import SESSION, TASK, World, session
 from .test_placed_source import OTHER, HubSide, answer, live_session, recorded, rows, wire, world
 from .test_remote_calls_stream import PLACEMENT
 
@@ -106,14 +108,19 @@ def test_the_first_reason_of_an_end_stays(world: World) -> None:
     world.run(body)
 
 
-@pytest.mark.parametrize(
+by_scope = pytest.mark.parametrize(
     ("scope", "cancelled", "left"),
     [
         ("run", [(PLACEMENT, "stopped")], ("deleted", "failed", PLACEMENT, False)),
         ("browser", [(PLACEMENT, "stopped")], ("deleted", "failed", PLACEMENT, False)),
         ("session", [], ("running", None, PLACEMENT, True)),
     ],
+    ids=["run", "browser", "session"],
 )
+"""Only the start knew a run's or a browser's VM; a session's VM stays for its next call or the idle end."""
+
+
+@by_scope
 def test_a_start_given_up_with_its_vm_running_ends_a_vm_only_it_knew(
     world: World, monkeypatch: pytest.MonkeyPatch, scope: str, cancelled: list[Any], left: tuple[Any, ...]
 ) -> None:
@@ -134,6 +141,120 @@ def test_a_start_given_up_with_its_vm_running_ends_a_vm_only_it_knew(
 
     assert world.run(body).cancelled == cancelled
     assert rows(world) == [left]
+
+
+class Closing(HubSide):
+    """`HubSide` whose close of a ticket runs `on_close` first: by then the hub has said that the VM runs."""
+
+    def __init__(self, on_close: Callable[[], Coroutine[Any, Any, None]]) -> None:
+        super().__init__(answer("placed"), answer("running"))
+        self.on_close = on_close
+
+    async def start(self, body: Mapping[str, Any]) -> Any:
+        if body["action"] == "close":
+            await self.on_close()
+        return await super().start(body)
+
+
+async def _cancelled_at(vms: WorkVms, entered: asyncio.Event, scope: str) -> None:
+    """The start is cancelled once `entered` is set, while its VM runs and its caller does not have it yet."""
+    pending = asyncio.create_task(vms.obtain(session(), scope=scope, cpus=4))
+    await entered.wait()
+    assert [vm.state for vm in await records.placed(vms.deps.db)] == ["running"]
+    pending.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await pending
+
+
+@by_scope
+def test_a_start_cancelled_while_its_ticket_closes_ends_a_vm_only_it_knew(
+    world: World, scope: str, cancelled: list[Any], left: tuple[Any, ...]
+) -> None:
+    async def body(vms: WorkVms) -> HubSide:
+        entered = asyncio.Event()
+
+        async def hang() -> None:
+            entered.set()
+            await asyncio.Event().wait()
+
+        hub = Closing(hang)
+        wire(world, vms, hub)
+        await _cancelled_at(vms, entered, scope)
+        return hub
+
+    assert world.run(body).cancelled == cancelled
+    assert rows(world) == [left]
+
+
+@by_scope
+def test_a_start_withdrawn_once_its_vm_runs_ends_a_vm_only_it_knew(
+    world: World, scope: str, cancelled: list[Any], left: tuple[Any, ...]
+) -> None:
+    """The session leaves this device while the ticket closes."""
+
+    async def body(vms: WorkVms) -> HubSide:
+        async def leaves() -> None:
+            vms.deps.moves.leaving[SESSION] = TASK
+
+        hub = Closing(leaves)
+        wire(world, vms, hub)
+        with pytest.raises(OperationFailed) as caught:
+            await vms.obtain(session(), scope=scope, cpus=4)
+        assert caught.value.code == "device_short"
+        return hub
+
+    assert world.run(body).cancelled == cancelled
+    assert rows(world) == [left]
+
+
+@by_scope
+def test_a_start_cancelled_while_its_volume_opens_ends_a_vm_only_it_knew(
+    world: World, monkeypatch: pytest.MonkeyPatch, scope: str, cancelled: list[Any], left: tuple[Any, ...]
+) -> None:
+    async def body(vms: WorkVms) -> HubSide:
+        hub = HubSide(answer("placed"), answer("running"))
+        wire(world, vms, hub)
+        entered = asyncio.Event()
+
+        async def hang(*_args: Any) -> None:
+            entered.set()
+            await asyncio.Event().wait()
+
+        monkeypatch.setattr(vms, "open_volume", hang)
+        await _cancelled_at(vms, entered, scope)
+        return hub
+
+    assert world.run(body).cancelled == cancelled
+    assert rows(world) == [left]
+
+
+def test_the_pass_ends_a_vm_only_its_start_knew_when_that_start_could_not(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The store fails at the end of the withdrawn start: the VM runs on, and the next pass ends it."""
+
+    async def body(vms: WorkVms) -> HubSide:
+        async def leaves() -> None:
+            vms.deps.moves.leaving[SESSION] = TASK
+
+        async def broken(*_args: Any, **_options: Any) -> bool:
+            raise RunnerError("store_unavailable")
+
+        hub = Closing(leaves)
+        placed = wire(world, vms, hub)
+        with monkeypatch.context() as failing:
+            failing.setattr(vms, "delete", broken)
+            with pytest.raises(OperationFailed):
+                await vms.obtain(session(), scope="run", cpus=4)
+        [vm] = await records.placed(vms.deps.db)
+        assert (vm.state, hub.cancelled) == ("running", [])
+        vms.runs_reconciled = True
+        assert await placed.settle(vms) == [vm.id]
+        return hub
+
+    assert world.run(body).cancelled == [(PLACEMENT, "restart")]
+    assert any(line.startswith("runner.workvm placed_abandon_failed") for line in world.logs)
+    assert rows(world) == [("deleted", "restart", PLACEMENT, False)]
 
 
 def test_the_device_lists_every_placement_it_holds_once_a_round(world: World) -> None:

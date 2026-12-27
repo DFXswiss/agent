@@ -152,7 +152,7 @@ import tempfile
 import time
 import unicodedata
 from collections import Counter
-from collections.abc import Awaitable, Callable, Collection, Coroutine, Iterator, Mapping, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Collection, Coroutine, Iterator, Mapping, Sequence
 from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
@@ -2073,12 +2073,25 @@ class WorkVms:
             kind=kind,
             hub_placed=hub_placed,
         )
-        try:
-            await self.open_volume(vm, session.task_id)
-        except WorkVmError:  # nothing of the task is in it yet: torn down like a failed start, a closed refusal
-            await self.delete(vm, reason="failed")
-            raise OperationFailed("workvm_unavailable", message=VOLUME_FAILED, cause="volume_failed") from None
+        async with self._handed_over(vm):
+            try:
+                await self.open_volume(vm, session.task_id)
+            except WorkVmError:  # nothing of the task is in it yet: torn down like a failed start, a closed refusal
+                await self.delete(vm, reason="failed")
+                raise OperationFailed("workvm_unavailable", message=VOLUME_FAILED, cause="volume_failed") from None
         return vm
+
+    @contextlib.asynccontextmanager
+    async def _handed_over(self, vm: WorkVm) -> AsyncIterator[None]:
+        """The steps between the hub's word that a placed VM runs and its caller: one that fails, is cancelled or is
+        withdrawn there ends the VM on the other device when only this start knew it (`PlacedSource.end_unowned`), also
+        when its caller is cancelled once more. Every VM of this device stays as it is."""
+        try:
+            yield
+        except BaseException:
+            if vm.remote_placement is not None and self.deps.placed is not None:
+                await self._end_placed(vm.id, self.deps.placed.end_unowned(self, vm))
+            raise
 
     async def open_volume(self, vm: WorkVm, task_id: str) -> None:
         """Open the task volume of the VM before the task writes there (ADR-776 section 4, `workvm-job crypt`): the
@@ -2258,17 +2271,18 @@ class WorkVms:
         phases = {"queue": time.monotonic() - queued}
         if waiter.boot_seconds is not None:  # placed: its target booted it before the hub said that it runs
             phases = {"queue": max(0.0, phases["queue"] - waiter.boot_seconds), "boot": waiter.boot_seconds}
-        try:
-            if vm.state == "starting":
-                vm = await self._boot(vm, phases)
-        except BaseException as error:  # a long wait whose start then failed is reported as well
-            if phases["queue"] > SLOW_QUEUE_SECONDS:
-                self._slow_start(vm.id, phases["queue"], waiter.reason, _outcome(error))
-            raise
-        finally:
-            await self._leave(waiter)
-        self._measured(vm, phases, waiter.reason)
-        self._withdrawn_meanwhile(waiter)
+        async with self._handed_over(vm):
+            try:
+                if vm.state == "starting":
+                    vm = await self._boot(vm, phases)
+            except BaseException as error:  # a long wait whose start then failed is reported as well
+                if phases["queue"] > SLOW_QUEUE_SECONDS:
+                    self._slow_start(vm.id, phases["queue"], waiter.reason, _outcome(error))
+                raise
+            finally:
+                await self._leave(waiter)
+            self._measured(vm, phases, waiter.reason)
+            self._withdrawn_meanwhile(waiter)
         return vm
 
     def _measured(self, vm: WorkVm, phases: Mapping[str, float], held_back: str | None = None) -> None:
@@ -2418,16 +2432,17 @@ class WorkVms:
 
     async def _abandon_placed(self, waiter: Waiter) -> None:
         """A start that ends without its VM ends its placement on the other device as well, also when its caller is
-        cancelled meanwhile (`placed_source.PlacedSource.abandon`)."""
+        cancelled meanwhile (`placed_source.PlacedSource.abandon`). Once it is granted `_handed_over` does."""
         if waiter.granted or waiter.placement is None or self.deps.placed is None:
             return
-        abandoned = asyncio.create_task(
-            self.deps.placed.abandon(self, waiter), name=f"{TEARDOWN}{waiter.workvm_id or waiter.ticket}"
-        )
+        await self._end_placed(waiter.workvm_id or waiter.ticket, self.deps.placed.abandon(self, waiter))
+
+    async def _end_placed(self, name: str, ending: Coroutine[Any, Any, None]) -> None:
+        """Run `ending` of a placed VM (or of the ticket `name`) to its end, also when the caller is cancelled."""
         try:
-            await _to_the_end(abandoned)
+            await _to_the_end(asyncio.create_task(ending, name=f"{TEARDOWN}{name}"))
         except Exception as error:  # the pass of the placed VMs ends what is left
-            self.deps.log(f"runner.workvm placed_abandon_failed workvm_id={waiter.workvm_id} {self._unexpected(error)}")
+            self.deps.log(f"runner.workvm placed_abandon_failed workvm_id={name} {self._unexpected(error)}")
 
     async def _queued(self, waiter: Waiter, attempt: Callable[[], Awaitable[WorkVm | None]], memory_mib: int) -> WorkVm:
         """Hub admission for connected runners. A transport failure never selects standalone mode."""

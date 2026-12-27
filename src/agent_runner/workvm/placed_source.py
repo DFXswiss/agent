@@ -310,8 +310,7 @@ class PlacedSource:
 
     async def abandon(self, vms: WorkVms, waiter: Waiter) -> None:
         """The start ended without its VM (time-out, refusal, cancellation, a move): the placement ends, also one that
-        started in this moment. A VM that runs already is its session's and stays, for the next call or the idle end -
-        but not one of `OWNED_SCOPES`: only this start knew it, so nobody would ever end it."""
+        started in this moment (`end_unowned`)."""
         workvm_id = str(waiter.workvm_id)
         async with vms.vm_lock(workvm_id):
             row = await records.get(self.db, workvm_id)
@@ -322,8 +321,16 @@ class PlacedSource:
                 await vms._remove(row, reason="failed")
                 vms.allocated.pop(row.id, None)
                 return
-        if row.state == RUNNING and row.scope in OWNED_SCOPES:
-            await vms.delete(row, reason="failed")  # it takes the lock itself
+        if row.state == RUNNING:
+            await self.end_unowned(vms, row)  # it takes the lock itself
+
+    async def end_unowned(self, vms: WorkVms, vm: WorkVm) -> None:
+        """The start of the running VM ended before its caller had it. A session's or task's VM stays, for the next call
+        or the idle end; only this start knew one of `OWNED_SCOPES`, so it ends. It is no VM of this daemon any more
+        (`known`), so the pass ends it when this deletion fails."""
+        if vm.scope in OWNED_SCOPES:
+            self.known.discard(vm.id)
+            await vms.delete(vm, reason="failed")
 
     # -- the end -----------------------------------------------------------------------------------------------
 
