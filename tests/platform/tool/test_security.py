@@ -236,6 +236,86 @@ def test_platform_fleet(tool: Tool, hub: HubFake, account: User) -> None:
     assert tool.run("platform", "fleet")[1]["reason"] == "response_invalid"
 
 
+FLEET_ROUTE = ("GET", "/v1/platform/fleet")
+FLEET_SUMMARY = {"devices": 0, "online": 0, "vms": 0, "memory_alarms": 0}
+
+
+def fleet_answers(hub: HubFake, *answers: tuple[Any, ...]) -> list[int]:
+    """The hub answers `GET /v1/platform/fleet` with `answers` in turn, the last one again and again; the reads it got,
+    one entry each."""
+    reads: list[int] = []
+
+    def answer(body: Any, request: Any) -> tuple[Any, ...]:
+        reads.append(1)
+        return answers[min(len(reads), len(answers)) - 1]
+
+    hub.hooks[FLEET_ROUTE] = answer
+    return reads
+
+
+def stand(built_at: str, outdated: bool) -> tuple[int, dict[str, Any]]:
+    """A `200` of the platform overview built for `built_at`, `outdated` or not."""
+    lists: dict[str, Any] = {"devices": [], "vms": [], "orgs": []}
+    return 200, {**lists, "summary": FLEET_SUMMARY, "built_at": built_at, "outdated": outdated}
+
+
+UNAVAILABLE = (503, {"error": "unavailable"}, {"Retry-After": "1"})
+"""The hub's answer while it holds no answer yet (`agent_hub.platform.fleet_store`)."""
+
+
+def test_platform_fleet_carries_the_time_of_the_answer_and_reads_again_while_it_is_outdated(
+    tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`platform fleet` prints `built_at` and `outdated` as the hub sends them; while the answer is `outdated` it reads
+    again after `FLEET_PAUSE_S`, at most `FLEET_REREADS` times, then prints the last answer with its `outdated`."""
+    assert (security.FLEET_PAUSE_S, security.FLEET_REREADS) == (1.0, 5)
+    monkeypatch.setattr(security, "FLEET_PAUSE_S", 0.01)
+    old, new = "2026-12-26T10:00:00.000Z", "2026-12-26T10:07:00.000Z"
+    reads = fleet_answers(hub, stand(old, True), stand(old, True), stand(new, False))
+    code, shown = tool.run("platform", "fleet")
+    assert code == 0, shown
+    assert (shown["built_at"], shown["outdated"], len(reads)) == (new, False, 3)
+    reads = fleet_answers(hub, stand(old, True))
+    shown = tool.run("platform", "fleet")[1]
+    assert (shown["built_at"], shown["outdated"], len(reads)) == (old, True, 1 + security.FLEET_REREADS)
+    reads = fleet_answers(hub, stand(new, False))
+    assert (tool.run("platform", "fleet")[1]["outdated"], len(reads)) == (False, 1)  # a current answer: one read
+
+
+def test_platform_fleet_reads_again_while_the_hub_holds_no_answer_yet(
+    tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The hub's `503 unavailable` with `Retry-After` (no answer stored yet, the read asked for the first build): the
+    tool reads again after `FLEET_PAUSE_S`, at most `FLEET_REREADS` times, and then fails with the hub's refusal; a
+    `503` without `Retry-After` and every other refusal fail at once."""
+    monkeypatch.setattr(security, "FLEET_PAUSE_S", 0.01)
+    built_at = "2026-12-26T10:00:00.000Z"
+    reads = fleet_answers(hub, UNAVAILABLE, stand(built_at, False))
+    shown = tool.run("platform", "fleet")[1]
+    assert (shown["built_at"], shown["outdated"], len(reads)) == (built_at, False, 2)
+    reads = fleet_answers(hub, UNAVAILABLE)
+    shown = tool.run("platform", "fleet")[1]
+    assert (shown["hub_error"], shown["status"], shown["retry_after"]) == ("unavailable", 503, 1)
+    assert len(reads) == 1 + security.FLEET_REREADS
+    reads = fleet_answers(hub, (503, {"error": "unavailable"}))
+    assert (tool.run("platform", "fleet")[1]["hub_error"], len(reads)) == ("unavailable", 1)
+    reads = fleet_answers(hub, (500, {"error": "unavailable"}, {"Retry-After": "1"}))
+    assert (tool.run("platform", "fleet")[1]["hub_error"], len(reads)) == ("unavailable", 1)
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [{"built_at": 5}, {"built_at": "2026-12-26"}, {"outdated": "yes"}, {"outdated": None}],
+    ids=["time-not-text", "time-not-the-format", "outdated-not-a-flag", "outdated-null"],
+)
+def test_platform_fleet_refuses_a_time_or_flag_of_another_type(
+    tool: Tool, hub: HubFake, account: User, fields: dict[str, Any]
+) -> None:
+    answer = {"devices": [], "vms": [], "orgs": [], "summary": FLEET_SUMMARY, **fields}
+    hub.hooks[FLEET_ROUTE] = lambda body, request: (200, answer)
+    assert tool.run("platform", "fleet")[1]["reason"] == "response_invalid"
+
+
 def test_platform_fleet_prints_the_figures_of_the_shared_fixture(tool: Tool, hub: HubFake, account: User) -> None:
     """M6 (`contracts/fixtures/api/platform-fleet.response/valid/figures.json`, which the hub tests produce and the
     web client renders): the tool prints the hub's group of every VM, the counts per group, the CPU share and the
