@@ -21,16 +21,17 @@ import type { SubscriptionRow } from '../../../core/subscriptions/subscriptions'
 import { byFullest, byShare, byTokens, isUsed } from '../../../core/subscriptions/usage-view';
 import type { FilterDef } from '../../calm/FilterBar';
 import { FullListPage, type SortDef } from '../../calm/FullListPage';
+import { InfoRow } from '../../calm/Info';
 import { useNow } from '../../countdown/useNow';
 import { useStore } from '../../hooks/useStore';
 import { useAppEnv } from '../../shell/context';
 import { loginTarget } from '../../shell/guard';
 import { SubscriptionsLoadState } from '../../subscriptions/LoadState';
 import { TICK_MS, useTexts } from '../../subscriptions/texts';
-import { UnitNote, UsageHeader, UsageOverview } from '../../subscriptions/UsageOverview';
+import { UsageHeader, UsageOverview } from '../../subscriptions/UsageOverview';
 import {
   PeriodSwitch,
-  UsageExplain,
+  UsageInfo,
   type UsageItem,
   usageAttributes,
   usageItems,
@@ -89,16 +90,28 @@ export function SubscriptionUsageScreen() {
   );
 }
 
-/** A sub-page while the user's subscriptions are read (or could not be): the way back, its heading and that state. */
-function Waiting({ title, subs }: { readonly title: string; readonly subs: SubscriptionsState }) {
+/** A sub-page while the user's subscriptions are read (or could not be): the way back, its heading with the (i) of the
+ *  page (`people`: the one of the list of the people) and that state. */
+function Waiting({
+  title,
+  subs,
+  people = false,
+}: {
+  readonly title: string;
+  readonly subs: SubscriptionsState;
+  readonly people?: boolean;
+}) {
   const { t } = useTexts();
+  const { period } = useUsagePeriod();
   return (
     <main className={MAIN} data-testid="subscriptions.usage.waiting">
       <Link className={BACK} to="/subscriptions/usage" data-testid="subscriptions.usage.up">
         <span aria-hidden="true">←</span>
         {t('subusage.title')}
       </Link>
-      <h1 className="text-[26px] leading-8 font-bold tracking-tight">{title}</h1>
+      <InfoRow info={<UsageInfo topic={title} range={period === 'range'} people={people} />}>
+        <h1 className="text-[26px] leading-8 font-bold tracking-tight">{title}</h1>
+      </InfoRow>
       <SubscriptionsLoadState rows={subs.rows} error={subs.error} reload={subs.reload} />
     </main>
   );
@@ -137,6 +150,7 @@ function UsagePeople({ rows }: { readonly rows: readonly SubscriptionRow[] }) {
   return (
     <FullListPage<PersonOverallItem>
       title={t('subusage.people.title')}
+      info={<UsageInfo topic={t('subusage.people.title')} range={range} people />}
       back={{ to: `/subscriptions/usage${state.query}`, label: t('subusage.title') }}
       listId="subscriptions.usage.persons"
       items={items}
@@ -148,13 +162,7 @@ function UsagePeople({ rows }: { readonly rows: readonly SubscriptionRow[] }) {
       localSearch
       sorts={sorts}
       ready={answer !== null}
-      intro={
-        <>
-          <PeriodSwitch state={state} invalid={usage.invalid} />
-          <UnitNote range={range} />
-          <UsageExplain range={range} />
-        </>
-      }
+      intro={<PeriodSwitch state={state} invalid={usage.invalid} />}
       empty={
         answer === null ? (
           <UsageStatus usage={usage} />
@@ -173,7 +181,7 @@ export function SubscriptionUsagePeopleScreen() {
   const { t } = useTexts();
   const { locked, subs } = useUsagePage();
   if (locked !== null) return <Navigate to={locked} replace />;
-  if (subs.rows === null) return <Waiting title={t('subusage.people.title')} subs={subs} />;
+  if (subs.rows === null) return <Waiting title={t('subusage.people.title')} subs={subs} people />;
   return <UsagePeople rows={subs.rows} />;
 }
 
@@ -221,6 +229,7 @@ function UsageAll({ rows, now }: { readonly rows: readonly SubscriptionRow[]; re
   return (
     <FullListPage<UsageItem>
       title={t('subusage.all.title')}
+      info={<UsageInfo topic={t('subusage.all.title')} range={state.period === 'range'} />}
       back={{ to: `/subscriptions/usage${state.query}`, label: t('subusage.title') }}
       listId="subscriptions.usage"
       items={items}
@@ -234,12 +243,7 @@ function UsageAll({ rows, now }: { readonly rows: readonly SubscriptionRow[]; re
       filters={filters}
       matches={matchesUsage}
       ready={list !== null}
-      intro={
-        <>
-          <PeriodSwitch state={state} invalid={usage.invalid} />
-          <UsageExplain range={state.period === 'range'} />
-        </>
-      }
+      intro={<PeriodSwitch state={state} invalid={usage.invalid} />}
       empty={
         list === null ? (
           <UsageStatus usage={usage} />
@@ -293,9 +297,11 @@ function UsageDetail({
     ],
     [t, locale],
   );
+  const title = found === null ? t('subusage.detail.title') : names.title(found);
   return (
     <FullListPage<PersonItem>
-      title={found === null ? t('subusage.detail.title') : names.title(found)}
+      title={title}
+      info={<UsageInfo topic={title} range={state.period === 'range'} />}
       back={{ to: `/subscriptions/usage${state.query}`, label: t('subusage.title') }}
       listId="subscriptions.usage.people"
       items={items}
@@ -313,7 +319,6 @@ function UsageDetail({
           {found !== null && (
             <UsageFacts usage={found} name={names.title(found)} shared={names.shared(found)} now={now} />
           )}
-          <UsageExplain range={state.period === 'range'} />
         </>
       }
       empty={
