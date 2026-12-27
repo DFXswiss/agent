@@ -442,7 +442,8 @@ def _instructions(body: dict[str, Any]) -> bool:
 
 
 PROGRAM_SUBSCRIPTION_FIELDS = frozenset(
-    {"token", "refresh_token", "account_id", "expires_at", "kind", "relogin", "name", "note", "email", "use"}
+    {"token", "refresh_token", "account_id", "expires_at", "kind", "relogin", "name", "note", "email"}
+    | {"use", "mailbox"}
 )
 PROGRAM_RELOGIN = ("renewal_refused", "logged_out")
 MAX_ORGS = 50
@@ -471,7 +472,8 @@ def valid_program_subscription(body: dict[str, Any]) -> bool:
     with its expiry when the login names one, or the program's device-code login (`kind` `oauth_login` with the
     refresh token and the account), and `relogin` once a renewal was refused or an admin logged it out (no token then);
     `name`, `note` and `email` are its owner's own words for it (ADR-1882, amendment of 2026-12-24), `use` which
-    sessions besides the owner's own may use it (amendment of 2026-12-27)."""
+    sessions besides the owner's own may use it (amendment of 2026-12-27), `mailbox` its own mailbox (as in
+    `claude_subscription`, ADR-100 section 1)."""
 
     def fits(name: str, check: Callable[[object], bool]) -> bool:
         return name not in body or check(body[name])
@@ -492,6 +494,7 @@ def valid_program_subscription(body: dict[str, Any]) -> bool:
         and fits("note", lambda value: words(value, 500))
         and fits("email", is_email)
         and fits("use", valid_use)
+        and fits("mailbox", lambda value: isinstance(value, dict) and valid_mailbox(value))
     )
 
 
