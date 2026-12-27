@@ -78,10 +78,11 @@ LOCKED` with the state and placements read; a build a report holds or changed me
    `DEVICE_BUILDS` live builds and has room for the build's size in its own class - judged as a placed test run's target
    is (ADR-1776), never by the workgroup's session VM: the class offers the size, the disk of its clone fits the
    measured figures less every promise of disk not yet measured (the hub's reservations, the live image builds
-   not started yet or started since the measurement among them, those placed before it in the same pass included, judged against the same disk
-   figures; a device without measured disk figures takes none), its RAM by the class table beside the live builds' RAM,
-   and a free slot (`agent_hub.centralbuilds.store.ranked_device` with `sized`), and beside every start the hub promised
-   there that its report does not show yet: no other open grant unless the device may hold several (`starts._offering`,
+   not started yet or started since the measurement among them, those placed before it in the same pass included,
+   judged against the same disk figures; a device without measured disk figures takes none), its RAM by the class
+   table beside the live builds' RAM, and a free slot (`agent_hub.centralbuilds.store.ranked_device` with
+   `sized`), and beside every start the hub promised there that its report does not show yet: no other
+   open grant unless the device may hold several (`starts._offering`,
    "Several grants per device"), and its reported RAM covers the VM beside everything booked on it, the open grants
    included (`_booking`, `agent_hub.capacity.room.has_room`); the placed build records the disk and the RAM it was
    admitted on (`disk_mib`, `memory_mib`), which every admission of RAM counts until its report shows the build VM -,
