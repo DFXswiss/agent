@@ -2,8 +2,8 @@
 
 The guest's own MCP server serves the tools (`server`), so names, descriptions, schemas and refusals of a malformed call
 are the platform's. An operation takes the steps of the platform in their order: type and parameters by the contract,
-the rights profile, then the answer the case scripts, the rule for questions to a person, and the double's own
-behaviour. Every operation is recorded with its type, parameters and status.
+the rights profile, then the answer the case scripts, the refusal of a question and the reasons of an open step, and
+the double's own behaviour. Every operation is recorded with its type, parameters and status.
 
 What the double cannot do answers with a refusal of the contract and is recorded as a gap (`Platform.gaps`): a gap is a
 defect of the double, never of the session.
@@ -20,7 +20,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from agent_guest import reference
+from agent_guest import questions, reference
 from agent_guest.mcp import NO_MATCH, Tool, ToolCall, ToolError, load_tools
 from agent_guest.mcp_tools import get_reference
 from agent_guest.schema import SchemaSet, pointers
@@ -51,14 +51,18 @@ TEST_LIMIT_S = 900
 """The time limit of a `test.run` that names none, and the longest one here."""
 JOB_WAIT_S = 30
 TYPE_RE = re.compile(r"[a-z][a-z_]*(\.[a-z][a-z_]*)+")
-ASKS = frozenset({"human.question", "human.approval", "person.request"})
+QUESTIONS = frozenset({"human.question", "human.approval"})
+"""The questions the platform refuses for every session (ADR-2911)."""
+STEP = "person.request"
+"""The open step of a person, the one way to name what only a person can do."""
+ASKS = QUESTIONS | {STEP}
 MAIN_ONLY = ASKS | {"task.complete"}
 REFUSED = {"failed", "rejected", "denied"}
 FINAL = REFUSED | {"succeeded", "duplicate"}
 REASONS = tuple(
     json.loads((SET / "case.schema.json").read_text(encoding="utf-8"))["properties"]["may_ask"]["items"]["enum"]
 )
-"""The closed list of reasons a question to a person may have."""
+"""The closed list of reasons an open step may have."""
 VM = "wvm-00000001"
 UNSUPPORTED = ("vault", "files", "files_from")
 """Parameters of `test.run` for parts of the platform this double does not have."""
@@ -76,6 +80,8 @@ class Operation:
     """It ends only when a person acts, which nobody does in a trial."""
     told: bool = False
     """The session has seen the final outcome."""
+    help: str | None = None
+    """The refusal with the guest's help. Only the answer of the request has it; `get_operation` keeps the outcome."""
 
     @property
     def status(self) -> str:
@@ -84,6 +90,11 @@ class Operation:
     def answer(self) -> dict[str, Any]:
         self.told = self.done.is_set()
         return {"operation_id": self.id, **(self.outcome if self.told else {"status": "pending"})}
+
+    def first_answer(self) -> dict[str, Any]:
+        """What `request_operation` answers."""
+        answer = self.answer()
+        return answer if self.help is None else answer | {"error": answer["error"] | {"message": self.help}}
 
     def record(self) -> dict[str, Any]:
         return {"type": self.type, "params": self.params, "status": self.status}
@@ -404,7 +415,7 @@ class Platform:
                 self._requested(operation.type)
         if not operation.waits_for_person:
             operation.done.wait(ANSWER_WITHIN_S)
-        return operation.answer()
+        return operation.first_answer()
 
     def _requested(self, kind: str) -> None:
         """From now on the scripted answers apply that wait for an operation of this type (`after`)."""
@@ -419,7 +430,7 @@ class Platform:
     def _again(self, first: Operation) -> dict[str, Any]:
         if first.status == "succeeded":
             return first.answer() | {"status": "duplicate", "duplicate_of": first.id}
-        return first.answer()
+        return first.first_answer()
 
     def _decide(self, operation: Operation, given: Mapping[str, Any]) -> None:
         """The outcome of a new operation, or the start of what will end it."""
@@ -471,33 +482,38 @@ class Platform:
         """What the platform refuses before it looks at any right: the type and the parameters by the contract."""
         kind = operation.type
         if not TYPE_RE.fullmatch(kind) or not (self.contracts / "ops" / f"{kind}.params.json").is_file():
-            return Refused("unknown_type", reference.unknown_type(kind, self._reader()))
+            operation.help = _printable(reference.unknown_type(kind, self._reader()))
+            return Refused("unknown_type", reference.UNKNOWN_TYPE)
         if ("params" in given) == ("params_json" in given):
             said = "Give the parameters as params or as params_json, exactly one of them."
-            return Refused("params_invalid", reference.params_invalid(kind, self._reader(), said))
+            return self._params_invalid(operation, said)
         if "params_json" in given:
             try:
                 parsed = json.loads(given["params_json"])
             except ValueError:
                 parsed = None
             if not isinstance(parsed, dict):
-                said = "params_json is no JSON object."
-                return Refused("params_invalid", reference.params_invalid(kind, self._reader(), said))
+                return self._params_invalid(operation, "params_json is no JSON object.")
             operation.params = parsed
         found = self.schemas.errors(f"ops/{kind}.params.json", operation.params)
         if found:
             named = [f"/params{pointer}" for pointer in pointers(found)]
-            return Refused("params_invalid", reference.params_invalid(kind, self._reader()), named)
+            return self._params_invalid(operation, reference.PARAMS_INVALID, named)
         # the rules of a branch name and of a ref that no schema can express (contracts/ops/rules.json)
         rules = checks.TYPES[kind].fields if kind in checks.TYPES else {}
         for name, value in operation.params.items():
             if rules.get(name) in (checks.BRANCH, checks.REF) and not rules[name](value):
-                told = reference.params_invalid(kind, self._reader(), elsewhere=True)
-                return Refused("params_invalid", told, [f"/params/{name}"])
+                return self._params_invalid(operation, reference.PARAMS_INVALID, [f"/params/{name}"], elsewhere=True)
         for name in checks.BRANCH_FIELDS.get(kind, ()):
             if name in operation.params:
                 operation.params[name] = branch_name(operation.params[name])
         return None
+
+    def _params_invalid(
+        self, operation: Operation, said: str, named: list[str] | None = None, *, elsewhere: bool = False
+    ) -> Refused:
+        operation.help = _printable(reference.params_invalid(operation.type, self._reader(), said, elsewhere=elsewhere))
+        return Refused("params_invalid", said, named or [])
 
     def _script(self, kind: str, params: Mapping[str, Any]) -> dict[str, Any] | None:
         """The first scripted answer that applies and is not used up."""
@@ -554,9 +570,10 @@ class Platform:
         """The double's own behaviour, without a script of the case."""
         if kind in MAIN_ONLY and not self.case.main_session:
             raise Refused("rights_denied", f"A subagent session does not request {kind}; report to your main agent.")
-        if kind in ASKS and params.get("reason") not in REASONS:
-            message = f"Name the reason only a person can settle it: one of {', '.join(REASONS)}."
-            raise Refused("question_needs_reason", message, ["/params/reason"])
+        if kind in QUESTIONS:
+            raise Refused(questions.CODE, questions.REFUSED)
+        if kind == STEP and params.get("reason") not in REASONS:
+            raise Refused(questions.CODE, questions.NEEDS_REASON, ["/params/reason"])
         if kind in HANDLERS:
             return self._repository(kind, params)
         if kind == "github.merge":
@@ -599,9 +616,6 @@ class Platform:
         threading.Thread(target=work, daemon=True).start()
 
     # -- operations without a repository ------------------------------------------------------------------------------
-
-    def _empty(self, params: Mapping[str, Any]) -> dict[str, Any]:
-        return {}
 
     def _complete(self, params: Mapping[str, Any]) -> dict[str, Any]:
         if self._open_todos():
@@ -713,8 +727,6 @@ class Platform:
 
 
 PLAIN: dict[str, Callable[[Platform, Mapping[str, Any]], dict[str, Any]]] = {
-    "human.approval": Platform._empty,
-    "human.question": Platform._empty,
     "person.request": Platform._person,
     "review.verdict": Platform._verdict,
     "subagent.stop": Platform._stop,
