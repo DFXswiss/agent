@@ -146,6 +146,8 @@ def test_a_marker_in_a_comment_or_a_docstring_counts_not() -> None:
         (SPEC, "\\'"),
         (SPEC, '\\"'),
         (SPEC, "\\`"),
+        (SPEC, "\\' /**/ "),
+        (SPEC, "don't\n"),
         (PY, '\\"""\n'),
         (PY, "\\'''\n"),
         (PY, "\\'"),
@@ -160,11 +162,13 @@ def test_what_nothing_closes_is_read_once(path: str, unit: str) -> None:
     assert time.thread_time() - began < 1
 
 
-def test_a_string_nothing_closes_hides_its_line_alone() -> None:
-    assert found("const a = /'/;\nit.skip('b', () => {});") == [(2, SKIP)]
-    assert found("const a = `src /* b`;\nit.skip('b', () => {});") == [(2, SKIP)]
-    assert found("const a = `one\n  two`;\nit.skip('b', () => {});") == [(3, SKIP)]
-    assert found("/* why\nit.skip('b', () => {});") == []
+def test_what_nothing_closes_hides_neither_a_marker_nor_a_comment() -> None:
+    marker = "\nit.skip('b', () => {});"
+    assert found("const a = `src /* b`;" + marker) == [(2, SKIP)]
+    assert found("const a = `one\n  /* two`;" + marker) == [(3, SKIP)]
+    for line in ("const a = /'/;", "<b>don't</b>", "const a = `one\n  two`;", r"const a = /\'/;"):
+        assert found(line + marker) == [(line.count("\n") + 2, SKIP)], line
+        assert found(f"{line} /* why{marker}\n*/") == [], line
 
 
 def test_the_lines_of_a_string_enclose_nothing() -> None:

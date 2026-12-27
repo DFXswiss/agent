@@ -284,7 +284,7 @@ _STATES = ("failed", "running", "unread", "waiting", "current")
 
 
 def _list_cell(item: Mapping[str, Any], problem: str | None, read_at: str | None) -> Cell:
-    """The ignored rows of a list on `develop`."""
+    """The ignored rows of a list on `develop`; `read_at` is the last good read of the repository (`_last_good`)."""
     state, counts = item["state"], item["counts"]
     if state in ("none", "gone"):
         return {"state": "none", "count": None, "read_at": None}
@@ -295,9 +295,16 @@ def _list_cell(item: Mapping[str, Any], problem: str | None, read_at: str | None
     else:
         shown = "waiting" if state == "waiting" or problem is not None else "current"
     count = None if counts is None else counts["ignored"]
-    # a failed read moves the repository's `read_at` too (`store.set_read_error`); the list's own times stay
-    at = item["written_at"] if state != "current" else item["seen_at"] if shown == "failed" else read_at
+    # `seen_at` is when GitHub first named this file, so a later good read confirmed it
+    at = item["written_at"] if state != "current" else max(filter(None, (item["seen_at"], read_at)), default=None)
     return {"state": shown, "count": count, "read_at": None if counts is None else at}
+
+
+def _last_good(row: Sequence[Any]) -> str | None:
+    """When GitHub last answered for a repository of `REPOS`, as far as the hub knows. A read error moves `read_at` to
+    its own time (`store.set_read_error`); the start of the last complete reconciliation stays. Any other failure leaves
+    `read_at` as it was (`store.set_read_failure`)."""
+    return _time(row[3] if row[4] is None else row[6])
 
 
 def _skip_cell(row: Sequence[Any] | None, now: datetime) -> Cell:
@@ -329,12 +336,14 @@ def _joined(cells: Sequence[Cell]) -> Cell:
     }
 
 
-def _table(repos: Sequence[Mapping[str, Any]], markers: Mapping[str, Cell]) -> list[dict[str, Any]]:
-    """The table of the ignored (module docstring)."""
+def _table(
+    repos: Sequence[Mapping[str, Any]], good: Mapping[str, str | None], markers: Mapping[str, Cell]
+) -> list[dict[str, Any]]:
+    """The table of the ignored (module docstring); `good` is the last good read of each repository, by its name."""
     rows = []
     for repo in repos:
         held = repo["lists"]["develop"]
-        times, runs = (_list_cell(held[name], repo["problem"], repo["read_at"]) for name in (TIMES, TESTS))
+        times, runs = (_list_cell(held[name], repo["problem"], good[repo["repo"]]) for name in (TIMES, TESTS))
         found = markers[repo["repo"]]
         tests = {**_joined((runs, found)), "runs": runs["count"], "markers": found["count"]}
         rows.append({"repo": repo["repo"], "measurements": times, "tests": tests})
@@ -567,13 +576,14 @@ def overview(
     repos = [_repo(row, lists[row[0]], heads, now) for row in rows]
     readable = pull_overview.readable(connection, org, user)
     totals, missing = _totals(repos)
+    good = {row[1]: _last_good(row) for row in rows}
     return {
         "owner": owner,
         "now": format_time(now),
         "totals": totals,
         "missing": {"repos": int(rows[0][10]), **missing},
         "ignored": [_entry(row, readable) for row in connection.execute(IGNORED, params).fetchall()],
-        "ignored_by_repo": _table(repos, _markers(connection, rows, params)),
+        "ignored_by_repo": _table(repos, good, _markers(connection, rows, params)),
         "repos": repos,
     }
 

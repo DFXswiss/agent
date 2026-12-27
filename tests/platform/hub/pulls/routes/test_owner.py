@@ -709,8 +709,13 @@ def test_the_table_says_how_the_read_of_a_list_stands(
     [
         ({}, {}, 0),  # GitHub named this file again when it was asked last
         ({}, {"read_at": -1}, -1),
-        ({}, {"read_error": "not_installed"}, -5),  # the failed read moved the time of the repository
-        ({}, {"read_failure": "forbidden", "read_failure_at": 0}, -5),
+        # the read error moved the time of the repository, not the one of its last complete reconciliation
+        ({}, {"read_error": "not_installed", "reconciled_at": -2}, -2),
+        ({"seen_at": -1}, {"read_error": "not_installed", "reconciled_at": -2}, -1),
+        ({}, {"read_error": "not_installed", "reconciled_at": None}, -5),
+        # another failure leaves the time of the last good read, which confirmed a file GitHub named long before
+        ({}, {"read_failure": "forbidden", "read_failure_at": 0, "read_at": -1}, -1),
+        ({}, {"read_error": "forbidden", "read_failure": "timeout", "read_failure_at": 0, "reconciled_at": -2}, -2),
         ({"seen_sha": SHA_B}, {}, -7),
         ({"failed_at": 0}, {}, -7),
     ],
@@ -720,7 +725,7 @@ def test_a_number_never_has_the_time_of_a_read_that_failed(
     desk: Desk, seed: Seed, values: Json, facts: Json, read: int
 ) -> None:
     def times(found: Json) -> Json:
-        return {name: seed.now + value * HOUR if name.endswith("_at") else value for name, value in found.items()}
+        return {name: seed.now + value * HOUR if isinstance(value, int) else value for name, value in found.items()}
 
     held(seed, repo(seed, **times(facts)), lists.TIMES, **times({"seen_at": -5, "written_at": -7, **values}))
     [row] = get(desk)["ignored_by_repo"]

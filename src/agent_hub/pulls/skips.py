@@ -84,9 +84,9 @@ _PYTHON = re.compile(
 _GUARD = re.compile(rb"[ \t}]*(?:if|elif|else|case|switch|catch|except)\b")
 _CLOSER = re.compile(rb"[ \t]*[)\]}]")
 """A line that ends what a line of the same indent above it began, as the last one of a condition over several lines."""
-_STRING = rb"'[^'\\\n]*+(?:\\.[^'\\\n]*+)*+'?" + rb'|"[^"\\\n]*+(?:\\.[^"\\\n]*+)*+"?'
+_STRING = rb"(?:\\.)++|'[^'\\\n]*+(?:\\.[^'\\\n]*+)*+'" + rb'|"[^"\\\n]*+(?:\\.[^"\\\n]*+)*+"'
 _SCRIPT_ASIDE = re.compile(
-    _STRING + rb"|`[^`\\\n]*+(?:\\.[^`\\\n]*+)*+`?|//[^\n]*+|(?<!\S)/\*[^*]*+(?:\*(?!/)[^*]*+)*+(?:\*/)?", re.DOTALL
+    _STRING + rb"|`[^`\\\n]*+(?:\\.[^`\\\n]*+)*+`|//[^\n]*+|(?<!\S)/\*[^*]*+(?:\*(?!/)[^*]*+)*+(?:\*/)?", re.DOTALL
 )
 _PYTHON_ASIDE = re.compile(
     rb"'''[^'\\]*+(?:(?:\\.|'(?!''))[^'\\]*+)*+(?:''')?|"
@@ -96,8 +96,13 @@ _PYTHON_ASIDE = re.compile(
     re.DOTALL,
 )
 """The comments and strings of a language. A string on one line stays; it is matched so that nothing in it looks like a
-comment. What nothing closes ends with its line or with the file, and no part is read twice (`*+`), so the time grows
-with the size of the file alone: a search holds every other thread of the hub (E-87)."""
+comment. A quote its line does not close opens nothing: an apostrophe in a text or a regular expression, an end of a
+template literal over several lines. A `/*` nothing closes is no comment either (`_blank`); one in such a template that
+a later `*/` closes is still taken for a comment.
+
+A search holds every other thread of the hub (E-87), so these patterns never go back (`*+`): a line is read at most once
+more for each kind of quote, because an escaped quote opens nothing. `_PYTHON` has no such bound: its time grows with
+the square of a run of blanks after `pytestmark =`."""
 _BLANK, _CONTINUED = (bytes(byte if byte == 10 else fill for byte in range(256)) for fill in (32, 0))
 """Every byte but a line's end as a space, or as NUL."""
 _LANGUAGES: Mapping[str, tuple[re.Pattern[bytes], re.Pattern[bytes]]] = {
@@ -141,6 +146,8 @@ def _indent(line: bytes) -> int:
 
 def _blank(match: re.Match[bytes]) -> bytes:
     token = match[0]
+    if token[:2] == b"/*" and not token.endswith(b"*/"):
+        return token
     if token[:1] in b"/#":
         return token.translate(_BLANK)
     return token.translate(_CONTINUED) if token[:3] in (b"'''", b'"""') else token
