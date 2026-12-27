@@ -125,7 +125,8 @@ LAUNCHCTL = "/bin/launchctl"
 RUNNER = "swiss.dfx.agent-runner"
 RUNNER_PLIST = Path("/Library/LaunchDaemons/swiss.dfx.agent-runner.plist")
 SWITCH_PENDING = ".switch-pending"
-"""Beside `current`: a switch moved it and neither ended nor went back (`runner_update.py`)."""
+"""Beside `current`: a switch moved it and neither ended nor went back, or the runner was stopped for a work VM
+installation that did not end well (`runner_update.py` `stop_idle`)."""
 UNCHANGED = 1
 """`runner_update.py` ends so when it changed nothing (`EXIT_RED`)."""
 BROKEN = 3
@@ -843,7 +844,8 @@ def start_runner(place: Place, config: Config) -> None:
     or broke off (`BROKEN`) left it stopped. It looks
     `START_TRIES` times, because launchd may end a daemon it was told to stop only now; one that does not answer says
     nothing, so the start is tried: launchd refuses it for a loaded daemon. Not while a switch is unfinished
-    (`SWITCH_PENDING`, also when that cannot be read): its store may be half moved, so a person looks first. Not while
+    (`SWITCH_PENDING`, also when that cannot be read): its store may be half moved, or a work VM may
+    run that a runner would end, so a person looks first. Not while
     a release command runs (`release_lock`), which may have stopped the runner to copy the store; it need not start it
     again. `Place.owed` stays and the next run of the service looks again until the last look settled it: it had the
     lock and found an unfinished switch, a loaded runner or one that let itself be started."""

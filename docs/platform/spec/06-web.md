@@ -272,6 +272,9 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
 - Route: `/o/:org/w/:wg/pulls/obligations`
   - Screen: the merged pull requests of the workgroup whose reviews or fixes are pending, with search (§5.6, ADR-1153 decision 8)
   - Right: wg:read (fix: wg:write)
+- Route: `/o/:org/w/:wg/pulls/release-keys`
+  - Screen: every key the person can approve a production release with, the sign-in passkeys first, each with its kind, fingerprint and allowed-signers line, with search (§5.6, ADR-1821 section 2); "Use key {n} for approvals" chooses the key the approval pages offer first
+  - Right: wg:read (the keys are the person's own, `GET /v1/me/approval-passkeys`)
 - Route: `/o/:org/pulls/all`, `/o/:org/pulls/people` and `/o/:org/pulls/obligations`
   - Screen: none: the default workgroup's addresses of before are replaced by the same page of the default workgroup (`/o/:org/w/:wg/pulls/all`, `/people`, `/obligations`), query and fragment kept (ADR-1516 section 6)
   - One page: while the feature `pulls_one_page` is on, the landing page `/o/:org/w/:wg/pulls` leads to `/o/:org/pulls?wg=<wg>` instead, query kept, and takes the defaults of the one page (ADR-1516 section 9)
@@ -835,8 +838,12 @@ It shows, in this order, and nothing else:
 6. one quiet line (`home.links`): the link "Situations" (`home.situations`) to the sub-page `/o/:org/situation`, and the line of the milestones (`home.milestones`) while one is open.
 
 Between 3 and 4 stand the reader's open steps (`home.steps.card`, `OpenSteps.tsx`, [ADR-2911](../adr/2911-sessions-ask-nothing-open-steps-for-a-person.md)) while there is one: what only they can do, across every organization, in the hub's order of `GET /v1/me/open-steps` (the most urgent and within it the longest waiting first).
-At most ten rows are shown, each with the title as the link to its task, the urgency, the organization and since when it waits, and only these ten are read; with more, "Show all {n}" names the hub's `total` and leads to `/o/:org/situation?show=steps` (`home.steps.page`), which brings the hub's next page while scrolling (section 12.4).
-The list is read again on a new `task.attention` notification, when the hub's number of tasks that wait for a person changes and after a reconnect; a failed read keeps the rows of the last good one.
+At most eight rows are shown, each with the title as the link to its task, the urgency, the organization and since when it waits, and only these eight are read.
+Measured on 2026-12-27: with ten rows the page without its charts is 1460 px high on the desktop size, with `start_net_free` on 1484 px, above the 1385 px of C2; eight rows take 117 px less.
+With more, "Show all {n}" names the hub's `total` and leads to `/o/:org/situation?show=steps` (`home.steps.page`), which brings the hub's next page while scrolling (section 12.4).
+That page has a search over the titles of the loaded steps and the orders "Most urgent first" (the hub's) and "Title".
+The list is read again on a new `task.attention` notification, when the hub's number of tasks that wait for a person changes and after a reconnect.
+A failed read, also the first one, says so at both places with "Reload" (`home.steps.failed`) and keeps the rows of the last good one, so a failure never looks like "nothing waits".
 
 The page's opening summary is the five tiles of the organization card, five figures (C14).
 A tile is the switch of its list in the card (`home.org-card.result`): the hub's filter `work_state` of the state, for "Finished today" its filter `done_today`, the rows of the card table of the task list.
@@ -1620,8 +1627,8 @@ with its suggestions open (at the top of the situation view, §4.0; with tasks t
   the one list of the hub, `GET /v1/orgs/{org}/models` (`core/tasks/models.ts`; the client holds no list of models of
   its own).
   The first entry sends no `model_id`: while the feature `task_handling` is off it is "Default (settings)" /
-  "Standard (Einstellungen)", the person's default of §8.2; while it is on it is "Default" / "Standard", and a line
-  below the select names what the hub applies to what is sent without a chosen model: no agent combination sent - the
+  "Standard (Einstellungen)", the person's default of §8.2; while it is on it is "Default" / "Standard", and the (i)
+  beside the select names what the hub applies to what is sent without a chosen model: no agent combination sent - the
   model of the workgroup's default agent (only while `multi_agent` is on, ADR-1027), else the organization's model of
   the task's handling (§8.6, ADR-1012 §4 and §7), else the person's default of §8.2; an orchestrator task whose
   workgroup default is another program, or a combination sent of the first program's families - the organization's
@@ -2432,8 +2439,11 @@ after a reconnect; without a switch, or when the task cannot be read, nothing is
 Beside it the task page shows the hold of the urgency rule ([ADR-1148](../adr/1148-pause-tasks-by-urgency-when-free-subscription-quota-is-low.md) §7; `urgency_hold` of `GET /v1/tasks/{task}`, read at the same moments, on a change of the task's urgency or record and on a `session` frame of its main session) in one line (`ui/screens/task/UrgencyHoldLine.tsx`, catalog `model`, keys `urgency.hold*`):
 "Paused by its urgency “Normal”: the organization's free subscription quota is 4.5% (as of 14:05); the threshold of this urgency is 6%." /
 "Pausiert wegen der Dringlichkeit „Normal“: Das freie Abo-Kontingent der Organisation liegt bei 4,5 % (Stand 14:05); die Schwelle dieser Dringlichkeit ist 6 %."
-A second sentence follows on the same line: "It continues by itself once the figure is at 6% or above and the pause has lasted at least 15 minutes; a higher urgency lifts the pause at once when the figure reaches its threshold, and “Urgent” always does." /
-"Die Aufgabe geht von selbst weiter, sobald der Wert bei 6 % oder darüber liegt und die Pause mindestens 15 Minuten gedauert hat; eine höhere Dringlichkeit hebt die Pause sofort auf, wenn der Wert ihre Schwelle erreicht, „Dringend“ immer."
+A second sentence follows on the same line: "It continues by itself." / "Die Aufgabe geht von selbst weiter."
+Behind the (i) beside the line stands the rule: "The task continues once the figure is at 6% or above and the pause has lasted at least 15 minutes.
+A higher urgency lifts the pause at once when the figure reaches its threshold; “Urgent” always does." /
+"Die Aufgabe geht weiter, sobald der Wert bei 6 % oder darüber liegt und die Pause mindestens 15 Minuten gedauert hat.
+Eine höhere Dringlichkeit hebt die Pause sofort auf, wenn der Wert ihre Schwelle erreicht; „Dringend“ immer."
 The hub sends that `session` frame with every hold that begins or ends: it is the moment for a hold the attention record does not show, under an open question (shown above the hold before and after) or for a session held while idle (it stays `suspended`); as the frame's row and newest transition stay the same, the store counts the frames per session (`sessionFrames`).
 The urgency is the word of the ticket field, the figure is the hub's `figure.free_percent` with the time of `figure.measured_at`, and the threshold is the hub's, each formatted by locale.
 The hub's urgency and threshold are the task's current ones, the threshold that decides the release, also after the urgency was lowered or raised during the hold; the line never says that the figure is below the threshold, because a hold stands for its minimum time also at the threshold or above.
@@ -2730,7 +2740,7 @@ The task list links here
   `todos.sealed`, `todos.left`, `todos.origin`, `todos.origin.pull`, `todos.origin.number`, `todos.state`,
   `todos.done_by`, `todos.at`, `todos.actions`,
   `todos.done`, `todos.drop`, `todos.overview` (`.show-all`, `.remainder`), `todos.add` (`.text`, `.submit`, `.error`),
-  `todos.no_write`, `todos.done.dialog`, `todos.done.text`, `todos.done.pull`, `todos.done.note`, `todos.drop.dialog`,
+  `todos.no_write`, `todos.done.dialog`, `todos.done.text`, `todos.done.pull`, `todos.done.info`, `todos.drop.dialog`,
   `todos.drop.question`, `todos.reopen`, `todos.reopen.dialog`, `todos.reopen.question`; on the sub-page `task.todos.page` (`.back`, `.title`, `.intro`, `.count`, `.sort`, `.rows`,
   `.none`, `.empty`, `.failed`, `.more-failed`, `.loading`, `.error`).
 - **People** (tab `people`, `ui/task-tabs/participants/`): the people of the task from what the page holds - who
@@ -2738,7 +2748,7 @@ The task list links here
   per person (rule E-58: the hub sends none); the consumption per person is the tab "Costs".
 - **Model** (`task.model`, [ADR-641](../adr/641-choose-the-model-of-every-task.md) §§1, 3, 7): the model chosen for the
   task (`task_row.model_id`; when none is chosen the default entry of §4.1 - with `task_handling` on "Default"; the
-  picker names below its default entry what it runs on, never a sentence under the card's value: for a to-do the organization's model of its handling, which its first agent takes, for a task whose agent has
+  (i) beside the select names what it runs on, never a sentence under the card's value: for a to-do the organization's model of its handling, which its first agent takes, for a task whose agent has
   started the person's default, since a role model is stored only with a new task, a to-do's first agent or a change
   of the role, ADR-1012 §4; for a task pinned to another program the default model of that agent program), for the
   task's owner with its reason when no
@@ -3662,6 +3672,13 @@ Every frame `pulls` of the org reads the pages again; the pages compute no figur
   The rows stand in the order "needs action first": a kept conflict, then past the bound, a stopped auto-merge, a link without a known state, the clean ones and the ended ones, the hub's order (newest first) within each; the order reads only the hub's fields, so it never moves while the rows read their state.
   "Merged, reviews or fixes pending" stands below the list and leads to the sub-page `.../pulls/obligations` (ADR-1153 decision 8): a merged pull request is no open one, so the open list never holds it, and that sub-page reads the hub's own list of the links whose merge obligation is open (`GET …/pr-links?state=obligation`).
   That sub-page shows each row with its words "Merged, review pending" or "Merged, fix pending" and a search over `owner/name#n`; further pages come while scrolling.
+  The approval keys of a production release stand in the dialog of the card "Production release" and in the release pull request (ADR-1821 section 2): "Details for an operator" shows the first ten, the sign-in passkeys first; these pages and the approval page of a deploy request read no more than ten (`limit=10`) and take the number of all from the hub's `total`.
+  With more than ten keys, "Show all {n}" leads to the sub-page `.../pulls/release-keys` (`ReleaseKeysScreen`, list `release.keys`, C3/C4) with every key and a search over number and fingerprint.
+  The hub stores no fingerprint, so the browser computes and searches it and needs every key: the page reads them one page of 100 after the other, the exception of §12.4 for a list the hub cannot search; one page holds the keys of nearly every person.
+  What an operator does with a line stands behind the (i) of "Details for an operator" and of that sub-page's heading (C15).
+  Its quiet button "Use key {n} for approvals" on each row chooses that key: the release section and the approval page of a deploy request then read with `first=<credential ID>` and offer it before the others, so a key beyond the first ten approves as well.
+  The choice and the key's number in the full list are kept in the memory of the tab only and end with a reload or the sign-out (`core/store/slices/approvalKey.ts`); the way back leads to the page the person came from when the link carried it.
+  On the approval page of a deploy request the same link leads to that page's own sub-page `/deploy/:target/:request/keys`, which shows the allowed-signers line of every key as well and signs with any of them; a key that signs there is the chosen one from then on.
   "Who worked on a pull request?" stands below the list, closed until asked for (C6).
   While the workgroup is being unlocked for the user (ADR-058 §2) both pages show that line in place of the list and offer no "Link a pull request", because a link is sealed with the key of the current epoch.
   The full list `.../pulls/all` is the sub-page shell (`FullListPage`) with the same rows, a search over `owner/name#n`, four filters and three orders; further pages come while scrolling.
@@ -4647,9 +4664,9 @@ German addresses the person as "du" and says "Session".
   A stored model that is not in that list (set with the agent tool, or
   kept by the hub after a change of the preference) is shown as it is, as one more option, because the hub holds and
   runs it; choosing "Like the main agent" clears it.
-  One helper line below it: "Applies to every subagent for which the
+  Behind the (i) of its label: "Applies to every subagent for which the
   main agent names no model of its own at the start."
-  (The hub does not use it on a task handled by an orchestrator session, ADR-1032 §2; the line does not say so while
+  (The hub does not use it on a task handled by an orchestrator session, ADR-1032 §2; the text does not say so while
   that owner decision is open.)
   Saved with the same button and the same message; the request
   names `subagent_model_id` only when the person changed it (`null` for "Like the main agent"), so a hub of an older
@@ -7075,7 +7092,7 @@ rows at the other end are dropped, so the number of rows in the document stays b
 When the window reaches the loaded end and the hub has more, the list reads the hub's next page by its cursor, one page
 at a time and only while the person scrolls on, never all pages in a loop.
 The hub does the filter, the order or the grouping wherever it can.
-The one exception is a list page whose content is sealed or whose order the hub does not have: it needs every row, so the
+The one exception is a list page whose content is sealed or whose order or searched text the hub does not have: it needs every row, so the
 list then reads the further pages by itself, one request at a time, and says how many it has read.
 A search in sealed texts goes on by itself while scrolling, in bounded steps, and says how far it has searched (§5.1a).
 This is the one way for the whole client: there are no numbered pages and no control such as "4 812 more entries – show",

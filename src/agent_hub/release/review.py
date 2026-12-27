@@ -1,11 +1,11 @@
 """The GitHub approval a release approval orders (ADR-1821 section 7): the hub's side of the device request
 `github.release_review`.
 
-GitHub's ruleset of `main` asks for one approving review. The person who approves a release with their approval passkey
-gives it with the same act: the browser seals a request to the central executor (ADR-538) and hands it in with the
-approval (`POST /v1/workgroups/{wg}/release-approvals`, `review`). The hub never sees the review's content and never
-holds the person's GitHub token; the central executor checks everything itself and submits the review through the
-person's own connected account (`agent_runner.github.release_review`). No other device takes the request, neither of the
+GitHub's ruleset of `main` asks for one approving review. The person who approves a release with their passkey gives it
+with the same act: the browser seals a request to the central executor (ADR-538) and hands it in with the approval
+(`POST /v1/workgroups/{wg}/release-approvals`, `review`). The hub never sees the review's content and never holds the
+person's GitHub token; the central executor checks everything itself and submits the review through the person's own
+connected account (`agent_runner.github.release_review`). No other device takes the request, neither of the
 platform nor of an organization (`requests.store.CENTRAL_ONLY`).
 
 - `release`: stores the request and thereby releases it to the executor, in the transaction in which the approval was
