@@ -2,7 +2,7 @@
 
 REST only, never the `git` binary; the one exception is `graphql` (HOT-30: GitHub changes a pull request's draft
 state only through GraphQL), which posts to GitHub's GraphQL endpoint with the same headers, and `upload_pack` (HOT-58:
-one Git fetch over smart HTTP for `github.bundle`, still without the `git` binary). Every API request
+Git's smart HTTP protocol, still without the `git` binary; with `receive_pack` for a push). Every API request
 carries `Accept: application/vnd.github+json`, `X-GitHub-Api-Version: 2022-11-28` and, with a token,
 `Authorization: Bearer <token>`; the timeout is 30 s; redirects
 are never followed, except by `download` (tarballs, RUN-10), which follows exactly one redirect to the codeload host of
@@ -82,8 +82,8 @@ from urllib.parse import parse_qsl, urlencode, urlsplit
 import httpx
 
 from agent_runner import bulkio, hub_binding
-from agent_runner.github import quota, ready_shapes, vendor_names
-from agent_runner.httpshare import tls_context
+from agent_runner.github import gitobj, objects, quota, ready_shapes, vendor_names
+from agent_runner.httpshare import AsyncClient, tls_context
 
 TOKEN_RE = re.compile(r"^[!-~]{1,4096}$")
 """A GitHub token as stored and sent: printable ASCII without spaces, at most 4096 characters."""
@@ -92,7 +92,7 @@ ACCEPT = "application/vnd.github+json"
 API_VERSION = "2022-11-28"
 USER_AGENT = "agent-runner"
 GIT_USER_AGENT = "git/agent-runner"
-"""The user agent of a Git fetch (`upload_pack`): GitHub speaks protocol version 2 with Git clients."""
+"""The user agent of the Git requests (`_git`): GitHub speaks protocol version 2 with Git clients."""
 TIMEOUT_S = 30.0
 UPLOAD_PACK_TIMEOUT_S = 300.0
 MAX_REFUSAL_BYTES = 64 * 1024
@@ -103,6 +103,8 @@ LARGE_ANSWER_BYTES = 1024 * 1024
 """A kept answer of an object named by its SHA of at least this many bytes - the size of one piece of the pool's file
 work (`bulkio.PIECE_BYTES`) - is parsed in the `bulkio` pool (`request`): the recursive tree listing of a whole
 repository (about 9 MB for 36 000 entries). Ordinary answers of a few KiB are parsed in place, without the pool."""
+PACK_INLINE_BYTES = 64 * 1024
+"""An answer of fewer bytes is compressed for the cache in place (under 1 ms), a larger one in the `bulkio` pool."""
 RATE_WAIT_MAX_S = 60.0
 DEFAULT_RETRY_AFTER_S = quota.DEFAULT_WAIT_S
 RETRY_AFTER_MAX_S = 3600.0
@@ -590,7 +592,7 @@ class GitHubClient:
         self.wall = wall
         self.sleep = sleep
         self.gate = gate
-        self._client = httpx.AsyncClient(
+        self._client = AsyncClient(
             transport=transport,
             follow_redirects=False,
             timeout=timeout,
@@ -613,19 +615,40 @@ class GitHubClient:
         if self._token is not None:
             self._read_token, self._token_key = token, cache_key
 
-    def kept(self, path: str, params: Mapping[str, str | int]) -> bytes | None:
+    async def kept(self, path: str, params: Mapping[str, str | int]) -> bytes | None:
         """The kept answer of a `GET` of an object named by its SHA (`quota.immutable`; `path` below the API URL), as
         GitHub sent it (not parsed), without a request and without counting one; None when this client keeps none."""
         key, fixed = self._cache_key("GET", self.api_url + path, params)
         found = self.cache.get(key) if key is not None and fixed else None
-        return None if found is None or found.etag is not None else found.raw
+        if found is None or found.etag is not None:
+            return None
+        if found.length < LARGE_ANSWER_BYTES:
+            return found.body
+        return await bulkio.run(lambda: found.body)
 
-    def keep(self, path: str, params: Mapping[str, str | int], raw: bytes) -> None:
+    def holds(self, path: str, params: Mapping[str, str | int]) -> bool:
+        """Whether this client keeps that answer (`kept`), without unpacking it."""
+        key, fixed = self._cache_key("GET", self.api_url + path, params)
+        found = self.cache.get(key) if key is not None and fixed else None
+        return found is not None and found.etag is None
+
+    async def keep(self, path: str, params: Mapping[str, str | int], raw: bytes) -> None:
         """Keep `raw` as the answer of a `GET` of an object named by its SHA (`quota.immutable`; `path` below the API
         URL), which never changes: `request` gives it to this client's later reads without a request (`cached`)."""
         key, fixed = self._cache_key("GET", self.api_url + path, params)
         if key is not None and fixed:
-            self.cache.put(key, quota.Cached(200, raw, (), None, at=self.wall()))
+            self.cache.put(key, await _packed(quota.Cached(200, raw, (), None, at=self.wall())))
+
+    def saw_commit(self, repo: str, sha: object) -> None:
+        """Remember a commit of `repo` that an answer other than a REST answer of GitHub names (`_saw`): the state the
+        hub keeps of a pull request, a GraphQL answer."""
+        if isinstance(sha, str) and gitobj.OID_RE.fullmatch(sha) is not None:
+            self.cache.saw_commit(repo, sha)
+
+    def knows_commit(self, repo: str, sha: str) -> bool:
+        """Whether GitHub named the full SHA `sha` as a commit of `repo` to this daemon before
+        (`quota.ResponseCache.commits`)."""
+        return self.cache.knows_commit(repo, sha)
 
     async def aclose(self) -> None:
         self._token = self._read_token = None
@@ -828,10 +851,10 @@ class GitHubClient:
         cached = None if key is None else self.cache.get(key)
         if cached is not None and cached.etag is None:
             self.count(resource, endpoint, "cached")
-            if len(cached.raw) < LARGE_ANSWER_BYTES:
+            if cached.body_bytes < LARGE_ANSWER_BYTES:
                 return _from_cache(cached)
-            # the recursive tree listing of a whole repository (`commit.own_listing`): parsed in the `bulkio` pool,
-            # never in the event loop's thread
+            # the recursive tree listing of a whole repository (`commit.own_listing`): unpacked and parsed in the
+            # `bulkio` pool, never in the event loop's thread
             return await bulkio.run(_from_cache, cached)
         kept = None if cached is None else self._fresh(method, relative, repo, endpoint, cached)
         if kept is not None:
@@ -881,6 +904,12 @@ class GitHubClient:
             self.flights.land(flight, future, answer)
         return response
 
+    def _saw(self, relative: str, data: object) -> None:
+        """Remember the commits an answer of GitHub names (`objects.commits_named`)."""
+        repo, commits = objects.commits_named(relative, data)
+        for sha in commits:
+            self.cache.saw_commit(repo, sha)
+
     async def _asked(self, ask: _Ask) -> tuple[GitHubResponse, quota.Cached | None]:
         """`_ask`, with the request named in a failure it raises (`GitHubError.call`, its endpoint)."""
         try:
@@ -920,6 +949,7 @@ class GitHubClient:
             self.gate.budget(resource).spend(*quota.CALLER.get(), lane=lane)
             if 200 <= status < 300:
                 data = _parse(raw)
+                self._saw(self._relative(target), data)
                 etag = answer_headers.get("etag")
                 entry = quota.Cached(
                     status,
@@ -933,7 +963,7 @@ class GitHubClient:
                     touched=ask.touched,
                 )
                 if key is not None and (fixed or etag):
-                    self.cache.put(key, entry)
+                    self.cache.put(key, await _packed(entry) if fixed else entry)
                 return GitHubResponse(status, data, answer_headers), entry
             # once more after the gate's wait (`_gate_wait`, which a query with a REST fallback does not wait); a write
             # passes the gate unheld, so it waits for GitHub's reset here: GitHub refused it, no repeat comes before
@@ -949,7 +979,10 @@ class GitHubClient:
             refused = self._refusal(status, answer_headers, data, exhausted)
             if refused.kind == "rate_limited" and _held():  # GitHub's own refusal holds as the scheduler's would
                 self.gate.budget(resource).waited(lane, refused.retry_after or 0.0)
-            raise refused
+            try:
+                raise refused
+            finally:  # its traceback holds this frame: the name would keep both bodies in a cycle (`httpshare`)
+                del refused
 
     async def graphql(self, query: str, variables: Mapping[str, object]) -> dict[str, Any]:
         """One GraphQL request (`graphql_url`, the same headers and refusals as `request`) and its `data`. GitHub
@@ -1054,7 +1087,7 @@ class GitHubClient:
         try:
             response = await self._client.send(request, stream=True)
             try:
-                self.meter.count(self._endpoint("GET", self.api_url + path), "counted")
+                self.count("core", self._endpoint("GET", self.api_url + path), "counted")
                 exhausted = self._note_limit(response.headers)  # first: the request counts in the window it names
                 self.gate.budget("core").spend(*quota.CALLER.get(), lane=lane)
                 self._owned(quota.owner_of(self._relative(str(request.url)), b""))
@@ -1069,7 +1102,10 @@ class GitHubClient:
                 refused = self._refusal(response.status_code, response.headers, _safe(raw[:MAX_BODY_BYTES]), exhausted)
                 if refused.kind == "rate_limited":
                     self.gate.budget("core").waited(lane, refused.retry_after or 0.0)
-                raise refused
+                try:
+                    raise refused
+                finally:  # no cycle (`_ask`)
+                    del refused
             finally:
                 await response.aclose()
         except httpx.HTTPError as error:
@@ -1113,7 +1149,10 @@ class GitHubClient:
                     )
                     if refused.kind == "rate_limited":
                         self.gate.budget("core").waited(lane, refused.retry_after or 0.0)
-                    raise refused
+                    try:
+                        raise refused
+                    finally:  # no cycle (`_ask`)
+                        del refused
                 total = 0
                 async for chunk in response.aiter_bytes():
                     total += len(chunk)
@@ -1130,29 +1169,63 @@ class GitHubClient:
             raise GitHubError("unreachable", retryable=True, cause=type(error).__name__) from None
 
     async def upload_pack(self, repo: str, body: bytes, write: Callable[[bytes], Awaitable[None] | None]) -> int:
-        """A Git fetch (smart HTTP, protocol version 2, HOT-58): `POST <web>/<repo>.git/git-upload-pack` with `body`
-        (`gitwire.fetch_request`), the answer streamed into `write`; the number of bytes. The token goes as HTTP Basic
-        credential (`x-access-token`, the form Git over HTTPS takes for every token kind) to the configured web host
-        only; a redirect is never followed (`invalid_response`), refusals are classified as API answers (a `401` or
-        `404`: the token does not reach the repository). Git traffic does not count against the REST quota; the meter
-        counts it as `POST git-upload-pack`. The timeout is `UPLOAD_PACK_TIMEOUT_S`: GitHub may compute the pack of a
-        large repository for a while before the first byte."""
+        """A Git fetch (smart HTTP, protocol version 2, HOT-58) or a listing of refs: `POST
+        <web>/<repo>.git/git-upload-pack` with `body` (`gitwire.fetch_request`, `gitwire.refs_request`), the answer
+        streamed into `write`; the number of bytes (`_git`)."""
         headers = {
             "Content-Type": "application/x-git-upload-pack-request",
             "Accept": "application/x-git-upload-pack-result",
             "Git-Protocol": "version=2",
-            "User-Agent": GIT_USER_AGENT,
         }
+        return await self._git("POST git-upload-pack", f"{repo}.git/git-upload-pack", headers, body, write)
+
+    async def receive_pack_refs(self, repo: str, write: Callable[[bytes], Awaitable[None] | None]) -> int:
+        """What GitHub offers to a push: `GET <web>/<repo>.git/info/refs?service=git-receive-pack`, the request Git's
+        HTTP protocol asks for before a push, streamed into `write` (`gitsend.Offer`; `_git`)."""
+        path = f"{repo}.git/info/refs?service=git-receive-pack"
+        return await self._git("GET info/refs", path, {"Accept": "*/*"}, None, write)
+
+    async def receive_pack(self, repo: str, body: bytes, write: Callable[[bytes], Awaitable[None] | None]) -> int:
+        """A Git push (smart HTTP): `POST <web>/<repo>.git/git-receive-pack` with `body` (`gitsend.request`), the
+        report streamed into `write` (`_git`). It is a write to the repository: its fresh answers end at both ends and
+        the step's further requests are writes, as after a write over REST (`request`)."""
+        headers = {
+            "Content-Type": "application/x-git-receive-pack-request",
+            "Accept": "application/x-git-receive-pack-result",
+        }
+        named = f"/repos/{repo}"
+        self.cache.written(quota.repo_of(named), f"{named}/git/refs")
+        quota.wrote()
+        try:
+            return await self._git("POST git-receive-pack", f"{repo}.git/git-receive-pack", headers, body, write)
+        finally:
+            self.cache.written(quota.repo_of(named), f"{named}/git/refs")
+
+    async def _git(
+        self,
+        label: str,
+        path: str,
+        headers: Mapping[str, str],
+        body: bytes | None,
+        write: Callable[[bytes], Awaitable[None] | None],
+    ) -> int:
+        """One request of Git's smart HTTP protocol, its answer streamed into `write`; the number of bytes. The token
+        goes as HTTP Basic credential (`x-access-token`, the form Git over HTTPS takes for every token kind) to the
+        configured web host only; a redirect is never followed (`invalid_response`), refusals are classified as API
+        answers (a `401` or `404`: the token does not reach the repository). Git traffic does not count against the REST
+        quota; the meter counts it under `label`. The timeout is `UPLOAD_PACK_TIMEOUT_S`: GitHub may compute the pack of
+        a large repository for a while before the first byte."""
+        sent = {**headers, "User-Agent": GIT_USER_AGENT}
         if self._token is not None:
             secret = base64.b64encode(f"x-access-token:{self._token}".encode()).decode()
-            headers["Authorization"] = f"Basic {secret}"
-        url = f"{self.web_url}/{repo}.git/git-upload-pack"
-        request = self._client.build_request("POST", url, headers=headers, content=body, timeout=UPLOAD_PACK_TIMEOUT_S)
+            sent["Authorization"] = f"Basic {secret}"
+        method, url = label.split(" ", 1)[0], f"{self.web_url}/{path}"
+        request = self._client.build_request(method, url, headers=sent, content=body, timeout=UPLOAD_PACK_TIMEOUT_S)
         try:
             response = await self._client.send(request, stream=True)
             try:
-                self.meter.count("POST git-upload-pack", "counted")
-                self._owned(repo.split("/", 1)[0].lower())  # the Git fetch by its owner's hook (ADR-2032 S0)
+                self.meter.count(label, "counted")
+                self._owned(path.split("/", 1)[0].lower())  # the Git request by its owner's hook (ADR-2032 S0)
                 if response.status_code in REDIRECTS:
                     raise GitHubError("invalid_response", status=response.status_code)
                 if not 200 <= response.status_code < 300:
@@ -1177,7 +1250,14 @@ class GitHubClient:
 
 
 def _from_cache(cached: quota.Cached) -> GitHubResponse:
-    return GitHubResponse(cached.status, _parse(cached.raw), httpx.Headers(list(cached.headers)))
+    return GitHubResponse(cached.status, _parse(cached.body), httpx.Headers(list(cached.headers)))
+
+
+async def _packed(entry: quota.Cached) -> quota.Cached:
+    """`quota.pack`, for a large answer in the `bulkio` pool."""
+    if len(entry.raw) < PACK_INLINE_BYTES:
+        return quota.pack(entry)
+    return await bulkio.run(quota.pack, entry)
 
 
 def _safe(raw: bytes) -> object:

@@ -108,8 +108,8 @@ switch went off, or its caller no longer announces `work.placed`) is never answe
 on another device than its caller, a live placement or a size of another class (`_foreign`) makes it judged anew under
 the placement lock in the caller's class, its unstarted placement withdrawn (`work.withdraw`: the target deletes the
 VM); a close ends that placement too (`_close`), and a closed ticket whose VM started on a placement answers it. The
-placement's reports and its cancel stay served (`agent_hub.workplace.routes`), so a VM that runs keeps running until
-its source releases it.
+placement's reports and its cancel stay served (`agent_hub.workplace.routes`); a VM that runs is ended by its source or,
+once the switch is off, by the job `workplace.switched_off` (`agent_hub.workplace.jobs`).
 """
 
 from __future__ import annotations
@@ -129,8 +129,7 @@ from agent_hub.errors import HubError, busy
 from agent_hub.features import PLACED_TEST_RUNS, Switches
 from agent_hub.runplace import store as runplace
 from agent_hub.scheduler import load, occupancy
-from agent_hub.scheduler.core import Candidate, Capacity, judge, order
-from agent_hub.scheduler.health import FAILING_THRESHOLD
+from agent_hub.scheduler.core import Candidate, Capacity, judge, order, passed_over
 from agent_hub.sessions import work_cap
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import TaskRow
@@ -648,8 +647,9 @@ def _admit_run(
 def _run_ranked(candidates: list[Candidate], now: datetime) -> list[Candidate]:
     """The targets of a placed run in the order of a decision (ADR-1452, `scheduler.core.order`), from the devices that
     hold the test VM's disk and CPU and offer its size (`_admit_run`): online, at the minimum runner version,
-    not an unpaid platform device, with a fresh load score, and without repeated start failures while another one
-    has none (point 8 of `scheduler.core`). Never the points of a new session - its room, a class that offers its size
+    not an unpaid platform device, with a fresh load score, and without repeated start failures or a delayed runner
+    while another one has neither (points 8 and 9 of `scheduler.core`, `passed_over`). Never the points of a new
+    session - its room, a class that offers its size
     (`load.candidates` with `run`), its workgroup's refusal, its subscription, model or keys - which a test VM does not
     need (ADR-1774 section 1)."""
     rows = [
@@ -657,9 +657,8 @@ def _run_ranked(candidates: list[Candidate], now: datetime) -> list[Candidate]:
         for item in candidates
         if item.online and not item.below_minimum and not item.unpaid and item.load is not None and item.load.fresh(now)
     ]
-    failing = {row[1].device_id for row in rows if row[1].start_failures >= FAILING_THRESHOLD}
-    if failing and len(failing) < len(rows):
-        rows = [row for row in rows if row[1].device_id not in failing]
+    left = passed_over(row[1] for row in rows)
+    rows = [row for row in rows if row[1].device_id not in left]
     weights = occupancy.weights({row[1].device_id: row[1].cores for row in rows})
     return [item for _score, item, _fit in order(rows, weights, strain=False)]
 
@@ -1024,26 +1023,34 @@ def _foreign(
     return req.kind == "work" and ((target is not None and target != device) or live_placement or memory != need)
 
 
+PLACED_SQL = "SELECT 1 FROM hub.work_placement WHERE work_start=%s LIMIT 1"
+"""Whether the hub ever placed the ticket (`_unoffered_placed`; one probe of `work_placement_ticket`)."""
+
+
 def _unoffered_placed(
     db: room.Connection, device: UUID, req: Request, now: datetime, key: tuple[Any, ...]
 ) -> dict[str, Any] | None:
     """A ticket of the kind `work` whose size the caller's class does not offer, on the judged path of today's answers
-    (`dispatch`): when it has a live placement the hub made while `work_vm_anywhere` was on, it is settled, not refused
-    - its unstarted placement is withdrawn (`work.withdraw`: its target deletes the VM), its grant goes back and the
-    ticket ends with the final answer `impossible` (reason `disk`), since no device of its session may hold that size
-    without the switch. None for every other ticket: its size is `request_invalid` as before. The live placement alone
-    decides: every end of a placement clears the ticket's target in the same transaction (`work.close`, `withdraw`,
-    `settle`, `report`, `cancel`, `ACCEPTED`), so a grant on another device without a live placement does not occur.
+    (`dispatch`): when the hub placed it while `work_vm_anywhere` was on, it is settled, not refused - its unstarted
+    placement is withdrawn (`work.withdraw`: its target deletes the VM), its grant goes back and the ticket ends with
+    the final answer `impossible` (reason `disk`), since no device of its session may hold that size without the switch.
+    None for every other ticket, and for a poll of another size than the ticket's: `request_invalid` as before.
+    The evidence that the hub placed it is any placement of the ticket (`PLACED_SQL`), live or ended: the job
+    `workplace.switched_off` ends the unstarted placement of a silent source and leaves its ticket open, and a refusal
+    or a lapsed lease ends one as well, so the source's late poll finds only the ended row, which the hub keeps (E-66).
     The caller holds the task's and the session's rows; this takes the ticket's (`TICKET_SQL`)."""
     if req.kind != "work":
         return None
     row = db.execute(TICKET_SQL, key).fetchone()
     if row is None:
         return None
-    seq, *_rest, closed, _expires, _retry, _created, _yielding, live_placement = row
-    if closed is not None or not live_placement:
+    seq, cpus, *_rest, closed, _expires, _retry, _created, _yielding, live_placement = row
+    if closed is not None or cpus != req.cpus:
         return None
-    work.withdraw(db, seq, now)
+    if live_placement:
+        work.withdraw(db, seq, now)
+    elif db.execute(PLACED_SQL, (seq,)).fetchone() is None:
+        return None
     db.execute("UPDATE hub.work_start SET target=NULL,granted_at=NULL WHERE seq=%s", (seq,))
     answer = impossible(source_max(db, device), work.sizes(req.cpus)[1], req.cpus)
     return _end(db, seq, DISK, answer, now)

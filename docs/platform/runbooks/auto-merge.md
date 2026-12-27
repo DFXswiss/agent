@@ -11,6 +11,8 @@ Every other link whose conditions all hold waits with the reason why and is deci
 Since ADR-695 §10 point 9 (2026-12-22, #2083) the hub also decides a link whose pull request its own records show finished without a report: right after a facts build that finds it finished, and in its job `automerge.hub_decide` every few seconds (`agent_hub.automerge.hubdecide`).
 It keeps such a decision only when it handed an attempt to the executor; the wait reasons, the Ready of a draft (until WP-29b, #1939), the start of the light checks and the notices to the task stay with the device's report.
 Its audit rows `pr.auto_merge` name the actor `hub`.
+Since ADR-2939 (2026-12-26) the job `pulls.ready` builds the facts a merge waits for as soon as a delivery or a review record changed the pull request, and decides it right after the build.
+The jobs `prflow.ready` and `merging.execute` then begin at once, so the merge starts within 5 seconds after its last condition; the log line `pulls.ready built=…` names the builds of a pass.
 `executor_unavailable`: the hub hands nothing over or the writer cannot write for the organization (also while the provider is not ready: no key yet, a failed delivery, a refusal).
 `out_of_scope`: the repository is outside the organization's authorized scope.
 `constraints_unjudged`: the workgroup has no kept constraints, stale or disputed ones, or constraints that ask for passed verdicts or separate duties.
@@ -276,8 +278,8 @@ every pull request a person set `off`.
   - Meaning: no Review 1 comment the guard counts names the head, or it reports a defect
   - Remedy: the task's session posts Review 1 for exactly this head
 - Shown: `migrations`
-  - Meaning: `agent/migrations` is red or pending, or missing on a head that changes a migration file
-  - Remedy: the CI controller posts the status; fix the finding it names
+  - Meaning: the migrations of the head do not fit the tip of the base by the hub's own judgement, `agent/migrations` is red or pending, or the hub could not read or judge them yet
+  - Remedy: take the base into the branch and run `python3 scripts/check_migrations.py`, which names what the loader refuses: a number or ID twice, a gap, a wrong name or requirement; when it says `ok`, the branch edits, renames or removes a migration of the base, so restore that file byte for byte from the base; a judgement that could not read comes again with the next build of the facts
 - Shown: `pr_text`
   - Meaning: the title or text breaks CONTRIBUTING.md "Pull request text"
   - Remedy: the task's session fixes it with `github.update_pull_request`

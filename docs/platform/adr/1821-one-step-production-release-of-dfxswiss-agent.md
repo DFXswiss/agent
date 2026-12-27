@@ -465,10 +465,22 @@ There is no feature switch.
   - the text is a release text of section 3, issued in the past (a device clock up to five minutes behind is accepted), and the present lies before its `not-after`; both are checked again right before the installation, so an approval that runs out during the download starts nothing;
   - at least one approval verifies over exactly this text, in the form and the namespace of section 4, with the person present and verified, by a key the operators named; any other signature neither helps nor harms;
   - the commit GitHub serves is the merge of exactly the approved base and head, with exactly the approved tree;
-  - the commit contains the release installed now, and the last one this service started to install, however that ended: an old approval never brings an older release back.
+  - the commit contains the release installed now, and the last one this service or an operator's release command started to install, however that ended: an old approval never brings an older release back.
+    The release command notes that commit in a root-owned file beside the service's configuration before it switches; an operator who installs an older release by hand lowers this note.
+    The update reads the note once more under the lock of the release command, right before its switch.
 - **A refusal changes nothing.**
   The first check that fails ends the order with its reason, the hub stores it, the command prints it in one sentence, and the rollout stops at that device.
   The other devices stay as they are.
+- **What passes ends no order.**
+  A failed fetch, a check command that hung, was ended or could not tell, a clock before the approval, a fault of a file and an update whose process could not start say nothing of the order.
+  Before the update began, the service then looks again every minute, for six minutes in all (`waiting.json` beside its configuration), and only after that the order ends with the reason, before the hub gives it up.
+  All commands of one round of checks share three minutes, and the six minutes are counted by a clock a corrected time does not move.
+  While another release run holds the device's lock, the update waits for it, tries 20 times a minute apart and then ends as `busy`.
+  A service that is not ready says so only once that held for three minutes, and takes it back as soon as it can read its files.
+- **What changed meanwhile counts.**
+  Right before the update the service reads the order, the time and its own configuration again: when the hub gave the order up, or a release command changed the keys or noted another release, nothing starts and the next run checks anew.
+  An update that waited for another release run goes through every check again before each further try, so an approval that ran out, a key taken off the list or a newer release ends it there.
+  The runner takes the order away before it reports a failure, and the service looks at the order once more after it wrote `started`: the hub never calls an order failed that the device still starts.
 - **What it runs.**
   Exactly one command: `runner_update.py` of the proven commit with `all --commit <commit> --exact`: the runner ends on this commit, also when the release changes nothing it loads.
   No field of the order becomes an argument, a path or an address, except that commit after its proof.
@@ -476,24 +488,44 @@ There is no feature switch.
 - **What runs as root.**
   Only files root fetched itself.
   The work VM part of the host (`workvm install`) runs from the service's own clone of the proven commit, in a directory of root's, with the service's Python and without the packages of the release's environment, which belongs to the runner account (`workvm_source` when it cannot be read).
+  Every update installs that part, because only the runner account's plan could say that nothing changed.
+  A changed number of slots ends no running VM.
+  With fewer slots, or one the boundary blocks, the update refuses with `workvm_slots_busy` before its switch while a VM runs, asks again after the drain, and the part itself refuses the same way when a VM still runs in a slot that would go.
+  When the runner already runs the release it is not restarted and would not know the boundary of another number of slots, so the update refuses that with `workvm_slots_changed`, whether a VM runs or not.
+  Every slot the installed wrapper names and every account the boundary blocks must answer with its UID, because a lookup that fails looks like a missing account; else the update refuses with `workvm_slots_busy` and `unknown`.
+  More slots than are installed it never adds, because the runner it just started counts only the installed ones; an operator adds them with `workvm install`.
+  The version of Claude Code and the checksum of the service's own script come from the same clone.
   The release command, which an operator runs, takes it from the release's directory as before.
 - **The result.**
   The service writes `started`, then `done` or `failed`, bound to the digest of the order and, once it started, to the request; the runner posts it to `POST /v1/device/release-update/report`.
+  It does so also when the hub names no order any more, because the service may have started or refused it just before.
+  The runner keeps the digest and the request of the order it wrote last in a file, so a restart loses no result.
+  An order the service cannot read has no digest: the runner reports `order_unreadable` only when the service said so after the runner wrote this order, and never once the service started the same request.
   `done` is the device's claim: the command answers 0 only when the device is also connected and its runner names exactly the ordered commit.
   What the device reports about its runner is kept, but decides nothing.
   An order the device does not start within 15 minutes fails as `not_started`, and so does the rollout.
   The hub names it for 13 minutes, and the service starts only an order the runner confirmed with the hub within the last minute, so none starts after it failed.
   An update that does not report its end within 70 minutes after its start fails as `not_ended`: its state is unknown, and the rollout stops.
-  A run that was cut off ends as `interrupted` and is never resumed.
+  A report after one of these limits ends the update by the limit, also when the command did not ask since.
+  A run that was cut off ends as `interrupted` and is never resumed; while its update still goes on without the service, which the lock shows, it is not called ended.
+  The service ends an update that still runs after two hours with every process it started (`update_timeout`), so it takes the next order.
+  An update that did not reach its switch within an hour begins none (`switch_too_late`), and every command of a switch and its way back ends within a minute, the drain within six, so the switch itself starts the old runner again when one hangs.
+  A launchd that does not answer counts neither as a stopped nor as a running runner: the store is not touched, and before the switch the start of the old runner is tried.
+  Should that end, or an update that broke off (exit 3) or that a signal ended, still meet a stopped runner, the service starts it, except while a switch is unfinished (`.switch-pending`): the store may then be half moved, and a person looks first.
+  It does so only while it holds the device's release lock, so it never starts the runner while a release command copies the store.
+  While another run holds that lock, or the look got no answer or the start failed, the service keeps the look open (the file `runner-owed` beside its configuration) and repeats it every minute, also after it ended itself during the update.
 - **The first device.**
   The first device of the rollout updates, runs the canary task of section 13 and only then the next device is ordered.
 - **Installed once by an operator.**
   A device gets the service with the first release command that names the approval keys (`RELEASE_APPROVERS`, [platform-release.md](../runbooks/platform-release.md) section 2.4); a device without it answers `service_missing`, and one whose service cannot read or trust its own files `service_not_ready`.
   Every later release keeps the script current; whom a device trusts changes only with an operator's release command, never with a release the service installs.
+  A release command that names no keys keeps the list only from a configuration the service itself would trust (`update_config_untrusted`).
 - **Speed.**
   Both routes read or write rows by their key, wait for no lock of the audit log and answer within 100 ms.
 - **Limits, stated plainly:**
-  - the update runs as root and starts programs of the runner's environment, as the operator's command always did; the service adds no new reach, it only starts the same script without a person;
+  - the update runs as root and starts programs of the runner's environment as the runner account, as the operator's command always did; the service adds no new reach, it only starts the same script without a person;
+  - what the runner account says about itself (which Claude Code it finds, whether it has a login browser) still decides whether the approved version is installed there;
+  - the environment of the runner's release names the Python of the service's LaunchDaemon, which root takes only when nobody but root or the administrator can change it;
   - a changed LaunchDaemon of the service counts from the next start of the Mac, because the service cannot replace the process it runs in;
   - an operator who takes a device over in the minute after it fetched its order may still see that update run;
   - the exception covers the runner's own software alone: no build, test or session runs on macOS because of it, and the CI controller of one device is not part of it.

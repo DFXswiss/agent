@@ -16,6 +16,12 @@
     "next_before": {
       "$ref": "../common.json#/$defs/next_before"
     },
+    "total": {
+      "description": "the logs of the task over all pages, live and voided, the same on every page; counted up to 10001: 10001 means more than 10000; absent from a hub before #2825",
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 10001
+    },
     "time": {
       "$ref": "objects.json#/$defs/task_time"
     }

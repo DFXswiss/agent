@@ -291,7 +291,7 @@ PROTECTED_PATHS = (
 trusted configuration (with everything else below `.github/`), the hub's decision and the device's facts and merge with
 what they read (the watch, the keys, the approval policy, the merge's checks, the merge criteria), the hub's merge
 assessment of ADR-1658 (`agent_hub.mergepolicy`), their records, contracts, documents and the agent's command.
-Globs as the device matches them (`agent_runner.github.automerge.matches`; at most 64, the contract's
+Globs as the hub matches them (`agent_hub.automerge.rules.paths.matches`; at most 64, the contract's
 `protected_paths`)."""
 DISPATCH_WORKFLOW = "ci-after-review-1.yml"
 """The CI gate of ADR-902 the device starts for a head without light checks (`dispatch`): it checks the Review 1
@@ -900,7 +900,15 @@ def _facts(
     (`agent_hub.prflow.plan.record_dispatch`)."""
     state = replace(decision.state or State(WAITING), classed=link.by_class)
     if facts is None:
-        reason, detail = cast(tuple[str, dict[str, Any]], unread)  # `decide` reads it for every report without facts
+        reason, found = cast(tuple[str, dict[str, Any]], unread)  # `decide` reads it for every report without facts
+        if reason not in READ_REASONS:
+            # a condition the reader's own row names (`reads.missing`): shown until the facts are fresh, which decide
+            # and tell it; audited here once it changed, since the facts audit only what differs from the shown reason
+            if not (state.state == WAITING and state.reason == reason):
+                decision.events.append((WAITING_EVENT, None, reason, None))
+            decision.state = replace(state, state=WAITING, reason=reason, detail=None, class_reason=None)
+            return
+        detail = found
         if not (state.state == WAITING and state.reason == reason and state.detail == detail):
             # why the hub has no facts: audited with its detail whenever it changed, not on every report alike
             decision.events.append((WAITING_EVENT, None, reason, None))
@@ -1712,7 +1720,8 @@ def _decided(
     facts = None if found is None else hubfacts.facts_of(found, link.conditions, records=records)
     unread = None
     if facts is None:
-        unread = reads.reason_of(prefetched.reads.get(key, reads.NOT_TIED))
+        read = prefetched.reads.get(key, reads.NOT_TIED)
+        unread = reads.reason_of(read, ordered=link.merge_order is not None)
     _facts(decision, link, facts, now, unread, records=records)
     if decision.ordered is not None:
         # an attempt goes only to the hub's merge executor, never to a device (WP-29a, RG-04); `_facts` orders only on

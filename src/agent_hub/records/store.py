@@ -113,9 +113,9 @@ Review records (switch `pull_records`; while `records_decide` is off the review 
   activation": one hard switch, no comparison phase). The columns `core_pull.record_agreed` and `record_differed` of
   migration `20261223190000_pull_record_agreement` are retired: no code writes or reads them, and they keep their
   values.
-- `release_recorded`: whether a release record of a type exists at a head, one probe of `pull_record_release` (the
-  release record of `agent_hub.operations.release_records`; `insert_record` stores it with `INSERT_RELEASE`, `conflict`
-  with the reason `release_recorded` for a second one of the type and head).
+- A release record (`agent_hub.operations.release_records`) is the result of a review a person started; `insert_record`
+  stores it with `INSERT_RELEASE`, `conflict` with the reason `release_recorded` for a second one of the type, head and
+  task (`pull_record_release`).
 
 Pull requests outside the core repositories (switch `pull_records_all_repositories`, migration
 `20261223213000_pull_record_pull`)
@@ -199,11 +199,11 @@ INSERT_LOCAL_CI: LiteralString = (
 )
 """A local CI record; nothing for a second record of the same session and run at the head (`pull_record_local_ci`)."""
 INSERT_RELEASE: LiteralString = (
-    _INSERT_RECORD + " ON CONFLICT (repo_id, number, head_sha, release_type) WHERE kind = 'release' DO NOTHING"
-    " RETURNING id"
+    _INSERT_RECORD + " ON CONFLICT (repo_id, number, head_sha, release_type, task_id) WHERE kind = 'release'"
+    " DO NOTHING RETURNING id"
 )
-"""A release record; nothing for a second release record of the type and head (`pull_record_release`, migration
-`20261223201500_pull_record_release`)."""
+"""A release record; nothing for a second release record of the type, head and task (`pull_record_release`, migration
+`20261226105959_release_review_run`)."""
 INSERT_VISUAL: LiteralString = _INSERT_RECORD + " RETURNING id"
 """A visual review record; any number of them stand at a head, the newest of a reviewed head decides (no conflict
 clause, so no duplicate rule)."""
@@ -258,7 +258,8 @@ REPO_ORG: LiteralString = "SELECT org_id FROM hub.core_repo WHERE id = %s"
 """The organization of a repository (primary key), compared by the caller, also before a range of its pull request is
 read (every record and to-do of a pull request references its repository)."""
 NEXT_POSITION: LiteralString = "SELECT COALESCE(max(position), 0) FROM hub.task_todo_item WHERE task_id = %s"
-"""The task's highest position, read after its row is held (`task_todo_item_position`, one probe at its end)."""
+"""The task's highest position (`task_todo_item_position`, one probe at its end): read by a write after the task's row
+is held, and by the task's list as its total (`todos_total`)."""
 TODO_OF: LiteralString = "SELECT task_id, org_id FROM hub.task_todo_item WHERE id = %s"
 """The task and organization of a to-do, by its key alone (primary key); the caller compares them."""
 LOCK_PULL: LiteralString = "SELECT org_id FROM hub.core_pull WHERE repo_id = %s AND number = %s FOR NO KEY UPDATE"
@@ -408,13 +409,7 @@ HEAD_RECORDS: LiteralString = (
 )
 """The review record of each run, the release record of each type and the newest record of every other kind at a
 head: at most eight rows, each the first of a range of `pull_record_head` (a review range holds at most its two runs,
-a release range at most its two types)."""
-RELEASE_RECORDED: LiteralString = (
-    "SELECT 1 FROM hub.pull_record WHERE repo_id = %s AND number = %s AND head_sha = %s AND release_type = %s"
-    " AND kind = 'release'"
-)
-"""The release record of a type at a head, if any (`pull_record_release`, one probe): the check of a new release
-record (`agent_hub.operations.release_records`)."""
+a release range the reviews of its two types)."""
 HEAD_RECORDS_OUTSIDE: LiteralString = (
     "SELECT r.* FROM unnest(%(kinds)s::text[], %(runs)s::smallint[], %(types)s::text[]) AS k(kind, run, type)"
     " CROSS JOIN LATERAL (SELECT " + READ_COLUMNS + " FROM hub.pull_record p WHERE p.pull_id = %(repo)s"
@@ -1702,26 +1697,29 @@ def review_recorded(connection: Any, repo: UUID, number: int, head: str, run: in
     return None if row is None else (int(row[0]), int(row[1]), tuple(row[2]))
 
 
-def release_recorded(connection: Any, repo: UUID, number: int, head: str, release_type: str) -> bool:
-    """Whether a release record of `release_type` exists at `head` of a pull request (`RELEASE_RECORDED`)."""
-    return connection.execute(RELEASE_RECORDED, (repo, number, head, release_type)).fetchone() is not None
-
-
 def review_recorded_outside(connection: Any, pull: UUID, head: str, run: int) -> ReviewFacts | None:
     """`review_recorded` of a pull request outside the core repositories, by its row (`REVIEW_RECORDED_OUTSIDE`)."""
     row = connection.execute(REVIEW_RECORDED_OUTSIDE, (pull, head, run)).fetchone()
     return None if row is None else (int(row[0]), int(row[1]), tuple(row[2]))
 
 
-def todos_of_task(connection: Any, org: UUID, task: UUID, after: int = 0) -> Page:
-    """A page of the to-dos of a task of the organization by position, each with the run of its review record
-    (`Todo.run`); `after` is the `next` of the page before (a position). A task of another organization is an empty
-    page, read by its key alone."""
+def todos_of_task(connection: Any, org: UUID, task: UUID, after: int = 0, limit: int = lists.PAGE) -> Page:
+    """A page of at most `limit` to-dos of a task of the organization by position, each with the run of its review
+    record (`Todo.run`); `after` is the `next` of the page before (a position). A task of another organization is an
+    empty page, read by its key alone."""
     if not _owns(connection, TASK_ORG, task, org):
         return Page([])
-    rows = connection.execute(TODOS_OF_TASK, (task, org, after, lists.PAGE + 1)).fetchall()
-    found = [_todo(row) for row in rows[: lists.PAGE]]
-    return Page(found, found[-1].position if len(rows) > lists.PAGE else None)
+    rows = connection.execute(TODOS_OF_TASK, (task, org, after, limit + 1)).fetchall()
+    found = [_todo(row) for row in rows[:limit]]
+    return Page(found, found[-1].position if len(rows) > limit else None)
+
+
+def todos_total(connection: Any, task: UUID) -> int:
+    """The number of to-dos `todos_of_task` lists over all its pages - open, done and dropped ones alike -: the task's
+    highest position (`NEXT_POSITION`, one probe of `task_todo_item_position`), not a count over the rows. It is exact:
+    every insert takes the next positions from 1 while it holds the task's row, a position is unique in its task, and
+    no to-do is ever deleted (the hub's roles hold no DELETE on the table). The caller read the task's right."""
+    return int(connection.execute(NEXT_POSITION, (task,)).fetchone()[0])
 
 
 def todos_of_pull(

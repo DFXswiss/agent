@@ -47,9 +47,10 @@ the condition's reason.
   whatever their conclusion), for a run without a check suite the cancellers' skipped `nothing to run` job, and the
   unexpanded matrix placeholder (`agent_hub.automerge.rules.checks.documented_skip`); workflow runs that do not read
   are `failure`.
-- `migrations`: `success` and `undeclared` (a repository without `.agent/migrations.json`) pass; a `missing` status
-  passes only when the head changes no file of a migration series (`migration_files` exactly `False`; the attempt runs
-  the migration check against the base's tip right before the merge call anyway).
+- `migrations`: `success` and `undeclared` (a repository without `.agent/migrations.json`) pass. The hub judges the
+  migrations of the head against the base's tip itself (`rules.migrations.state`), so `success` needs no status of a
+  device; `missing` - no status and no judgement - passes only when the head changes no file of a migration series
+  (`migration_files` exactly `False`).
 - `pr_text`: the title and text keep CONTRIBUTING.md "Pull request text" (`wording` exactly `True`; the device folds a
   broken text into `criteria` as well, so a device that does not report `wording` still never passes).
 - `merge_method`: `method_of` finds a method GitHub allows on the base (`merge_methods`); none, or a device that did not
@@ -233,6 +234,9 @@ class Facts:
     from_admin: bool = False
     """An admin's task created the pull request (`agent_hub.automerge.admins`), read by the same statement; false
     wherever nobody read it."""
+    summary_both: bool = True
+    """The text has every summary block its repository requires (`hubfacts.SUMMARY_BOTH`); Ready alone asks it
+    (`ready_wanted`), no condition of a merge does."""
 
 
 def classed(facts: Facts) -> bool:
@@ -418,7 +422,10 @@ def ready_wanted(facts: Facts, conditions: Conditions, now: datetime, missing: s
     no person holds it (`draft_hold` `none`), Review 1 of the head is clean, no check failed but the verdicts on A38
     (`red_checks` exactly `False`), and every condition outside `READY_WAITS` holds - Review 2, no fork, no release, an
     allowed base, no change requested, the text, no protected path, a merge method. Where Review 2 follows the merge
-    (`Conditions.review2_after`) the checks passed as well."""
+    (`Conditions.review2_after`) the checks passed as well. A text without a required summary block waits
+    (`Facts.summary_both`), though no merge waits for it."""
+    if facts.summary_both is not True:
+        return False
     if missing != "draft" or facts.draft_hold != "none" or facts.review1 != "clean" or facts.red_checks is not False:
         return False
     if conditions.review2_after is True and facts.checks != "success":

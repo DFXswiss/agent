@@ -775,6 +775,10 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         # ended once, never deleted; the job `release.facts` overwrites the branch head it read, whose read time alone
         # keeps nothing
         "release_canary": (Kept(WG, ("task_id",), bumped=("read_at", "error_at")),),
+        # a review of a release a person started (20261226105959_release_review_run): it gets its result or its end
+        # once, then the time its result was written on GitHub (20261226121000_release_review_posted) or, when it was
+        # replaced, the closing of its task, never deleted
+        "release_review_run": (Kept(WG, ("task_id",)),),
         # the update of a runner device in a rollout (ADR-1821 section 14, 20261225105448_release_update): ordered once,
         # ended once, never deleted
         "release_update": (Kept(WG, ("release_id", "device_id")),),
@@ -786,6 +790,8 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         "measuring_run": (Kept(ORG, ("id",)),),
         "measuring_job": (Kept(ORG, ("id",)),),
         "measuring_row": (Kept(ORG, ("run_id", "list", "entry")),),
+        # 20261226190000_measuring_placements: the setting is overwritten by an admin's next change
+        "measuring_setting": (Kept(ORG, ("org_id",)),),
         # the merge constraints the hub keeps of a workgroup (ADR-1316 D-7, 20261219132049_wg_merge_constraints): one
         # row per workgroup, overwritten by the next publication, never deleted
         "wg_merge_constraints": (Kept(WG, ("wg_id",)),),
@@ -1138,6 +1144,12 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "3c",
             "the changes of the open sessions' numbers the triggers of hub.session insert, deleted when the job"
             " monitoring.session_counts folds them into session_open_count; every session is in hub.session",
+        ),
+        "fleet_answer": (
+            "3c",
+            "one row, the newest answer of GET /v1/platform/fleet the hub built, replaced by the next build"
+            " (platform.fleet_store, 20261226085904_fleet_answer); derived from the tables it reads, which keep their"
+            " own history",
         ),
         "metric_latest": (
             "3c",
