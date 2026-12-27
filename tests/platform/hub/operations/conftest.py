@@ -94,14 +94,17 @@ def placed(monkeypatch: pytest.MonkeyPatch) -> Any:
     monkeypatch.setattr(
         placement, "with_room", lambda _connection, items, _now: [item for item in items if not item.capacity.low]
     )
-    # the scene's candidates are the workgroup's devices: another one with `capacity.move` lets a child wait (the task
-    # is pinned to no program), and the task is below its bound of sessions that have not ended and the parent's device
-    # below its bound of waiting first children
+    # the scene's candidates are the workgroup's devices: another one with `capacity.move` that runs the child's own
+    # program lets a child wait (the task is pinned to no program), and the task is below its bound of sessions that
+    # have not ended and the parent's device below its bound of waiting first children
     monkeypatch.setattr(
         placement,
         "other_mover",
-        lambda _connection, _wg, parent, _task=None: any(
-            item.device_id != str(parent) and item.device_id not in older for item in found
+        lambda _connection, _wg, parent, _task=None, *, runtime=None, needs=None: any(
+            item.device_id != str(parent)
+            and item.device_id not in older
+            and (runtime is None or item.device_id in running)
+            for item in found
         ),
     )
     monkeypatch.setattr(placement, "task_full", lambda *_args: False)

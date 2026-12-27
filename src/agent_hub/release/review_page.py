@@ -27,7 +27,7 @@ forbidden`, `no_grant`), the pull request is open and known to be the repository
 request names the present head (`stale_head`) and the base, the range and the earlier review `view` answers now
 (`stale_base`), no review of the type runs or passed at the head (`exists`), and the hub takes release records
 (`records_off`: without them the session could only post its text). An unfinished review is ended in the same
-transaction, so it takes no result any more; its task is closed right after the answer (`review_close`, ADR-1191).
+transaction, so it takes no result any more; its row is marked, and a job closes its task (`review_close`, ADR-1191).
 Who may ask at all - a person, never an agent - is the caller's check (`agent_hub.tasks.service`).
 
 **Lock order** as everywhere: the global audit lock, the pull request's row, the reviews. All starts hold the audit
@@ -54,7 +54,7 @@ from agent_hub.merging import grants
 from agent_hub.orgs import rights
 from agent_hub.pulls import frames
 from agent_hub.records import kinds
-from agent_hub.release import review_close, review_runs
+from agent_hub.release import review_runs
 from agent_hub.release.review_runs import ENDED, FAILED, PASSED, RUNNING, Run
 from agent_hub.sessions.derive import CLOSED, SUSPENDED
 from agent_hub.sessions.derive import FAILED as SESSION_FAILED
@@ -349,8 +349,6 @@ def start(
         closing = review.why != TASK_CLOSED
         if connection.execute(_END, (review.why, closing, now, old.task)).rowcount != 1:
             raise _refuse("exists")
-        if closing:
-            review_close.mark(effects)
         ended = Run(old.task, org, old.wg, pull.repo, pull.full_name, pull.number, asked.type, BASE, old.head, ENDED)
         audits.append(review_runs.audit_row(ended, ENDED, now, user=user, reason=review.why))
     params = {
