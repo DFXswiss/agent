@@ -155,7 +155,8 @@ export function DeviceCharts({ device }: { readonly device: string }) {
           id="platform-fleet-device"
           title={t('platform-fleet.charts.device')}
           data={chart.data}
-          labels={DEVICE_LINES.map((line) => t(`platform-fleet.resource.${line}`))}
+          // the names of the legend start with a capital ("Memory"); `resource.*` stays lower case for "Bound by memory"
+          labels={DEVICE_LINES.map((line) => t(`platform-fleet.charts.line.${line}`))}
           format={(value) => formatPercent(value / TOP, locale)}
           yMax={TOP}
           axis={{ span: chart.span }}

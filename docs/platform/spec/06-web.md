@@ -4433,7 +4433,7 @@ all still shown, in these places:
   No second label stands beside it: what made the state - offline, paused, low capacity, the runner below the minimum version, failing starts, a device state other than active, not reachable by its newest sample - are the hub's `status.reasons`.
   The reasons are the hint of the label in words, each with since when where the hub names it (its title, read by a screen reader after the label); the page of one device lists them.
   A low capacity names what is short in the words of the capacity badge of the devices pages, from the hub's `capacity_reasons` and `capacity.vms_queued`.
-  For example "Capacity low: memory and VM places · All VM places promised · VM starts queued: 3" ("Kapazität knapp: Arbeitsspeicher und VM-Plätze · Alle VM-Plätze zugesagt · VM-Starts in der Warteschlange: 3").
+  For example "Capacity low: memory · All memory for VMs promised · VM starts queued: 3" ("Kapazität knapp: Arbeitsspeicher · Arbeitsspeicher für VMs ganz zugesagt · VM-Starts in der Warteschlange: 3").
   An older hub without `capacity_reasons` reads "Little room left for new VMs".
   Failing starts name the hub's `start_failures`: their count, the window they were counted in and what that means for the placement, in the words of the devices pages.
   For example "Its VMs fail to start: 4 failed starts in the last 30 minutes – gets no new sessions while another device can take them".
@@ -4447,7 +4447,9 @@ all still shown, in these places:
   The i symbol beside the head of the column says in one sentence what the figure is (C15).
   A load whose measurement is not fresh (`load_use.fresh` false) or of a device that is not online is greyed with the words "(last report)", never shown as current; a device without `load_use` shows a dash.
   The rows show no CPU, RAM, disk, cores or installed sizes: these stand on the page of one device.
-  The page keeps the switch `fleet_device_hardware` of the hub out of its rows: neither the overview nor the full list depends on it.
+  The switch `fleet_device_hardware` stays in the hub's `agent_hub/features.json`, on in every environment (dev, stg, prd, local), and `GET /v1/config` still names it.
+  The fleet page no longer reads it: the rows, the full list, the page of one device and the hardware sums in the i symbol show the hub's values whatever the switch.
+  The hub serves the physical RAM of the sample, `disk_free_bytes` and the disk sums of `hardware_total` whatever the switch as well (`agent_hub/platform/fleet.py`).
   Each row also shows its active work, the hub's `active` as "n sessions" and "n active VMs", and a dash where the hub sent none.
   Below the number of its VMs a row names the groups that hold any in words, for example "1 agent VM · 4 reserve VMs · 2 stopped"; a device without VMs reads "0".
   A pool, stopped, set-aside or stale VM counts in the inventory only, never as active work: what is active the hub decides (`03-api.md` §4.11).
@@ -4482,8 +4484,13 @@ all still shown, in these places:
   An older address with the filter `online` of the list before the one state (`?online=online`, `offline` or `paused`) opens with the filter of the same state, and the old key leaves the address.
   The search also finds the hardware name and the ID of a device (pasted from its copy control).
 - **One device** `/platform/fleet/:device`: below its name its one state, then the region "Load and resources", the charts, its values and its VMs in the seven groups.
+  Below the name, apart from the state, it says "Differs from the other devices" with the features, as in its row (rule E-78); that is no state.
   The region "Load and resources" lists the reasons of the state in words, each with since when, and shows the load with the resource that binds and the time of its measurement.
   Beside the load it shows CPU as cores used of the CPUs present, memory and disk as used of present, each with the hub's share, and the time of the measurement.
+  Where the sample has no CPU, the CPU is the hub's load measurement (`load.cpu_pct`): "17% of the whole device, from its load measurement" with the time of that measurement, greyed with "(last report)" while `load.fresh` is false or the device is offline.
+  Below the disk stands its free space from the same sample (`disk_free_bytes`, "90 GiB free").
+  "Reachability" is a value of the sample, not a second state: "Reachable", or "Unreachable" in red while current, each with the time of the sample; "Not known" without a sample; an old report is greyed with "(last report)" and no longer red.
+  The reason `not_reachable` of the state stays.
   It also shows the hardware: the hardware model, the logical CPU cores (`capacity.cpus`), the installed memory (`capacity.memory_total_mib`) and the size of the VM volume (`disk_limit_bytes` of the newest sample); a value the device did not report is a dash.
   A value of a sample past its `stale_at`, or of a device that is offline, is greyed with the words "(last report)"; a missing load reads "Not known".
   The charts follow in a disclosure "Load and resources over time", closed by default: `GET /v1/platform/fleet/{device}/series?range=` as one chart of its load, CPU, memory and disk in percent per step, with the same range switch as the landing page.

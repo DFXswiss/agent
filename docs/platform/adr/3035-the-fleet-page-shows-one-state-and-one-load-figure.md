@@ -64,6 +64,13 @@ It builds on [ADR-2928](2928-a-device-takes-work-by-what-its-disk-really-holds.m
 5. **Charts of a device.**
    `GET /v1/platform/fleet/{device}/series?range=` answers per step the device's CPU, RAM, disk and load in percent; disk is the share of its container that is not free for a new VM.
    On the device's page they stay in a disclosure closed by default (C6).
+   The legend of its chart names its lines "Load", "CPU", "Memory" and "Disk" ("Auslastung", "CPU", "Arbeitsspeicher", "Speicherplatz"); the lower-case resource words stay for the hint "Bound by memory".
+   Above the chart the page keeps what the page of a device showed before the one state, as values and not as a second state:
+   - "Features differ" below the name, apart from the state (rule E-78);
+   - CPU from the hub's load measurement (`load.cpu_pct`, "17% of the whole device, from its load measurement") with the time of that measurement where the sample has no CPU, greyed with "(last report)" while `load.fresh` is false or the device is offline;
+   - the free disk of the sample below the disk (`disk_free_bytes`, "90 GiB free");
+   - the reachability of the sample: "Reachable", or "Unreachable" in red while current, each with the time of the sample, "Not known" without a sample, greyed with "(last report)" and no longer red once old.
+   The state's reason `not_reachable` stays; the value only says what the newest sample reported.
 6. **Background work.**
    A background job (`monitoring.fleet_steps`, every 300 seconds) writes the steps of 300, 1800, 7200 and 21600 seconds into `hub.fleet_device_step` and `hub.fleet_platform_step` from the load history and the rollups.
    A bounded back-fill reaches back one longest step per pass, at most 90 days, and never before the oldest measurement.

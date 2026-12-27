@@ -18,4 +18,6 @@ Additive change (ADR-027 section 3).
 - A step is `computed: true` when it starts before `computed_through` and not before the oldest step the pass's back-fill reached; any other step is `computed: false`, with null figures and 0 counts, also one before the oldest measurement or the rollups' 90 days, where the back-fill stops.
 - The ranges are those of the capacity charts (`1h`, `5h`, `24h`, `7d`, `30d`, `90d`); the central executors' hosts, also one removed since, are no devices of either series.
 - `audit/read.platform.fleet_series.json`, `audit/read.platform.fleet_device_series.json`, `enums/audit-actions.json`: the two read actions.
+- `api/org-devices.response.json` and `api/platform-fleet.response.json` (`devices[]`): `host_name` only on a platform device, as DEVICE-HOST-NAME.md (ADR-3033) says; an `anyOf` of the device names the two cases, a platform device or a device without `host_name`, so an organization's own device with `host_name` is invalid (fixtures `invalid/host-name-of-an-org-device.json`).
+  The hub already sends it so; nothing changes for a client.
 - Operational data only: states, reason codes, times, percentages and counts.

@@ -912,7 +912,10 @@ describe('platform overview: one device', () => {
     expect(within(studio).getAllByTestId('platform-fleet.device.status.label')).toHaveLength(1);
     expect(within(studio).getByTestId('platform-fleet.device.status.label')).toHaveTextContent(/^Online$/);
     expect(screen.queryByTestId('platform-fleet.device.reasons')).toBeNull();
-    expect(within(studio).queryByTestId('platform-fleet.device.reachable')).toBeNull();
+    // the reachability is a value of its sample with the time of the sample, no second state
+    expect(within(studio).getByTestId('platform-fleet.device.reachable.value')).toHaveTextContent(/^Reachable$/);
+    expect(within(studio).getByTestId('platform-fleet.device.reachable.at')).toHaveTextContent(/^measured .+$/);
+    expect(within(studio).getAllByTestId('platform-fleet.device.status.label')).toHaveLength(1);
     expect(within(studio).getByTestId('platform-fleet.device.version')).toHaveTextContent('0.1.0');
     expect(within(studio).getByTestId('platform-fleet.device.uptime')).toHaveTextContent('1 h');
     // the load and the three resources with their absolute values, the time of the measurement and the hardware
@@ -1408,9 +1411,11 @@ describe('platform overview: one device', () => {
     expect(within(reasons).getAllByRole('listitem')[2]).toHaveTextContent(
       /^Its device state is not active: Waiting for certification$/,
     );
-    for (const gone of ['state', 'online', 'reachable', 'capacity-low']) {
+    for (const gone of ['state', 'online', 'capacity-low']) {
       expect(within(other).queryByTestId(`platform-fleet.device.${gone}`)).toBeNull();
     }
+    // without a sample its reachability is not known, never reachable or unreachable
+    expect(within(other).getByTestId('platform-fleet.device.reachable')).toHaveTextContent(/^ReachabilityNot known$/);
     // no load figure and no sample: not known and dashes, never a figure of the page's own
     expect(within(other).getByTestId('platform-fleet.device.load')).toHaveTextContent(/^LoadNot known$/);
     expect(within(other).getByTestId('platform-fleet.device.measured')).toHaveTextContent(/^MeasuredNot known$/);
@@ -1426,6 +1431,89 @@ describe('platform overview: one device', () => {
       Array.from({ length: 7 }, () => 'false'),
     );
     expect(screen.getByTestId('platform-fleet.device.screen').textContent).not.toMatch(UUID);
+  });
+
+  it('shows the CPU of the load measurement where the sample has none, the free disk and the features that differ', async () => {
+    const now = new Date().toISOString();
+    const old = new Date(Date.now() - 3_600_000).toISOString();
+    // the hub's load measurement of the device (`load`, E-71): 17 % of its CPU
+    const load = (measured_at: string, fresh: boolean) => ({
+      score_pct: 40,
+      cpu_pct: 17,
+      memory_pct: 40,
+      measured_at,
+      fresh,
+    });
+    const page = async (extra: Record<string, unknown>, locale = 'en') => {
+      cleanup();
+      const w = await orgWorld();
+      role(w, 'operator');
+      w.client.on(GET, () => ({
+        devices: [deviceJson({ org_ids: [], ...extra })],
+        vms: [],
+        orgs: [],
+        summary: { ...EMPTY_SUMMARY, devices: 1, online: 1 },
+      }));
+      mount(w, at, `/platform/fleet/${DEVICE}`, {}, locale);
+      return screen.findByTestId('platform-fleet.device');
+    };
+    const noCpu = (ts: string) => sample(ts, { cpu_ratio: null });
+    // a current sample without CPU and a fresh load measurement: its CPU with the time of that measurement, current
+    let device = await page({
+      latest: noCpu(now),
+      cpu_share: null,
+      load: load(now, true),
+      disk_free_bytes: 90 * GIB,
+      feature_difference: { extra: ['ci.checks'], missing: ['vnc'] },
+    });
+    const cpu = () => within(device).getByTestId('platform-fleet.device.cpu');
+    expect(within(cpu()).getByTestId('platform-fleet.device.cpu.load')).toHaveTextContent(
+      /^17% of the whole device, from its load measurementmeasured .+$/,
+    );
+    expect(within(cpu()).getByTestId('platform-fleet.host-value')).toHaveAttribute('data-stale', 'false');
+    // the free disk of the same sample below the disk
+    const disk = within(device).getByTestId('platform-fleet.device.disk');
+    expect(within(disk).getByTestId('platform-fleet.device.disk.free')).toHaveTextContent(/^90 GiB free$/);
+    expect(disk).toHaveTextContent(/^Disk10 GiB of 100 GiB \(10%\)90 GiB free$/);
+    // the features that differ below the name, apart from the one state (rule E-78)
+    const differs = within(device).getByTestId('platform-fleet.device.features-differ');
+    expect(differs).toHaveTextContent(/^Differs from the other devicesonly here: ci\.checks · missing here: vnc$/);
+    expect(within(device).getByTestId('platform-fleet.device.status')).not.toContainElement(differs);
+    expect(within(device).getAllByTestId('platform-fleet.device.status.label')).toHaveLength(1);
+    // a load measurement that is no longer fresh: greyed with "(last report)"
+    device = await page({ latest: noCpu(now), cpu_share: null, load: load(old, false) });
+    expect(cpu()).toHaveTextContent(
+      /^CPU17% of the whole device, from its load measurementmeasured .+\(last report\)$/,
+    );
+    expect(within(cpu()).getByTestId('platform-fleet.host-value')).toHaveAttribute('data-stale', 'true');
+    // of an offline device as well, though the measurement was fresh
+    device = await page({
+      online: false,
+      latest: noCpu(now),
+      cpu_share: null,
+      load: load(now, true),
+      status: statusJson('offline', ['offline']),
+    });
+    expect(within(cpu()).getByTestId('platform-fleet.host-value')).toHaveAttribute('data-stale', 'true');
+    // a sample with CPU: the cores of the sample, never the load measurement's figure
+    device = await page({ latest: sample(now), load: load(now, true) });
+    expect(cpu()).toHaveTextContent(/^CPU1\.5 of 24 cores \(6\.3%\)$/);
+    expect(within(device).queryByTestId('platform-fleet.device.cpu.load')).toBeNull();
+    // neither: a dash as before
+    device = await page({ latest: noCpu(now), cpu_share: null, load: null });
+    expect(cpu()).toHaveTextContent(/^CPU– of 24 cores$/);
+    // in German
+    device = await page(
+      { latest: noCpu(now), cpu_share: null, load: load(now, true), disk_free_bytes: 90 * GIB },
+      'de',
+    );
+    expect(within(device).getByTestId('platform-fleet.device.cpu.load')).toHaveTextContent(
+      /^17\s?% des ganzen Geräts, aus seiner Auslastungsmessunggemessen .+$/,
+    );
+    expect(within(device).getByTestId('platform-fleet.device.disk.free')).toHaveTextContent(/^90 GiB frei$/);
+    expect(within(device).getByTestId('platform-fleet.device.reachable')).toHaveTextContent(
+      /^ErreichbarkeitErreichbar/,
+    );
   });
 
   it('shows a device without its cores that the hub cannot reach, and a reason it does not know, in words', async () => {
@@ -1456,8 +1544,13 @@ describe('platform overview: one device', () => {
         .getAllByRole('listitem')
         .map((item) => item.textContent),
     ).toEqual(['Its newest report says it cannot be reached', 'Another reason']);
-    expect(screen.getByTestId('platform-fleet.device.screen').textContent).not.toMatch(/quarantined|unreachable/);
-    expect(within(device).queryByTestId('platform-fleet.device.reachable')).toBeNull();
+    expect(screen.getByTestId('platform-fleet.device.screen').textContent).not.toMatch(/quarantined/);
+    // the current sample says it is unreachable: a value in red with the time of the sample, beside the reason
+    const reachable = within(device).getByTestId('platform-fleet.device.reachable');
+    expect(within(reachable).getByTestId('platform-fleet.device.reachable.value')).toHaveTextContent(/^Unreachable$/);
+    expect(within(reachable).getByTestId('platform-fleet.host-value')).toHaveAttribute('data-stale', 'false');
+    expect(within(reachable).getByTestId('platform-fleet.host-value')).toHaveClass('text-red-800');
+    expect(within(device).getAllByTestId('platform-fleet.device.status.label')).toHaveLength(1);
     expect(within(device).getByTestId('platform-fleet.device.orgs')).toHaveTextContent('None');
     // no cores reported: the total is none and there is no share
     expect(within(device).getByTestId('platform-fleet.device.cpu')).toHaveTextContent(/^CPU1\.5 of – cores$/);
@@ -3397,6 +3490,11 @@ describe('platform overview: device monitoring judges the physical host only (08
         'true',
       );
     }
+    // its reachability is the value of the old sample: greyed as the last report and no longer red
+    const reach = within(device).getByTestId('platform-fleet.device.reachable');
+    expect(reach).toHaveTextContent(/^ReachabilityUnreachablemeasured .+\(last report\)$/);
+    expect(within(reach).getByTestId('platform-fleet.host-value')).toHaveAttribute('data-stale', 'true');
+    expect(within(reach).getByTestId('platform-fleet.host-value')).not.toHaveClass('text-red-800');
     // the runner reports no free disk: no line for it, the disk of the sample stands
     expect(within(device).queryByTestId('platform-fleet.device.disk-free')).toBeNull();
     expect(within(device).getByTestId('platform-fleet.device.pressure')).toHaveTextContent(/Not measured$/);

@@ -160,6 +160,61 @@
           "load",
           "assigned_wgs"
         ],
+        "anyOf": [
+          {
+            "description": "a platform device: it may carry its host name (`host_name`, ADR-3033); the properties above check every value",
+            "properties": {
+              "device_id": {},
+              "kind": {
+                "const": "platform"
+              },
+              "state": {},
+              "online": {},
+              "last_seen_at": {},
+              "agent_version": {},
+              "capacity": {},
+              "capacity_low": {},
+              "capacity_reasons": {},
+              "memory_use": {},
+              "load": {},
+              "assigned_wgs": {},
+              "assigned_org": {},
+              "serves": {},
+              "vms": {},
+              "name_hint": {},
+              "host_name": {},
+              "retired": {},
+              "runner_version": {},
+              "start_failures": {}
+            },
+            "additionalProperties": false
+          },
+          {
+            "description": "any device without `host_name`: an organization's own device never carries one (ADR-3033)",
+            "properties": {
+              "device_id": {},
+              "kind": {},
+              "state": {},
+              "online": {},
+              "last_seen_at": {},
+              "agent_version": {},
+              "capacity": {},
+              "capacity_low": {},
+              "capacity_reasons": {},
+              "memory_use": {},
+              "load": {},
+              "assigned_wgs": {},
+              "assigned_org": {},
+              "serves": {},
+              "vms": {},
+              "name_hint": {},
+              "retired": {},
+              "runner_version": {},
+              "start_failures": {}
+            },
+            "additionalProperties": false
+          }
+        ],
         "additionalProperties": false
       },
       "minItems": 0,

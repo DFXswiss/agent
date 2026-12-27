@@ -178,20 +178,23 @@ export function StateReasons({
 
 /** A value of the host that may no longer be current (08-monitoring.md section 1.2, "Missing data"): greyed with the
  *  words "last report" while the device is offline or, for a value of its sample (`sampled`), while the sample is past
- *  the hub's `stale_at` (§6) – never an older value shown as current. Nothing is added to a value the device never
- *  reported (`shown` false: a dash stays a dash). */
+ *  the hub's `stale_at` (§6), or while a value of another measurement says it is no longer current (`stale`: the CPU of
+ *  the load measurement while `load.fresh` is false) – never an older value shown as current. Nothing is added to a
+ *  value the device never reported (`shown` false: a dash stays a dash). */
 export function HostValue(props: {
   readonly device: FleetDevice;
   readonly shown: boolean;
   readonly sampled?: boolean;
+  /** The value is of a measurement that is no longer current (its own freshness, not the sample's). */
+  readonly stale?: boolean;
   /** The colour of the value while it is current (a red notice); greyed like every value once it is old. */
   readonly current?: string;
   readonly children: ReactNode;
 }) {
-  const { device, shown, sampled = true, current = '', children } = props;
+  const { device, shown, sampled = true, stale = false, current = '', children } = props;
   const { t } = useI18n();
   const now = useSecond();
-  const old = shown && (!device.online || (sampled && freshness(device, now).stale));
+  const old = shown && (!device.online || stale || (sampled && freshness(device, now).stale));
   return (
     <span
       // greyed like the stale values of the monitoring pages: the text colour and a grey bar fill, no opacity, so the

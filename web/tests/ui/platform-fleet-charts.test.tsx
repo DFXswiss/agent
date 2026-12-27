@@ -279,7 +279,9 @@ describe('the charts of one device', () => {
     expect([chart.dataset.height, chart.dataset.legend]).toEqual(['', '']);
     expect(screen.getByTestId('monitoring.chart')).toHaveClass('p-4', 'gap-2');
     expect(w.client.of(DEVICE_SERIES).at(-1)!.target).toBe(`/v1/platform/fleet/${DEVICE}/series?range=24h`);
-    expect(JSON.parse(chart.dataset.labels!)).toEqual(['Load', 'CPU', 'memory', 'disk']);
+    // the legend names each line with a capital; the hint "Bound by memory" keeps the resource in lower case
+    expect(JSON.parse(chart.dataset.labels!)).toEqual(['Load', 'CPU', 'Memory', 'Disk']);
+    expect(screen.getByTestId('platform-fleet.device.load.hint')).toHaveTextContent(/^Bound by memory, measured /);
     expect(JSON.parse(chart.dataset.values!)).toEqual([
       [60, null],
       [10, null],

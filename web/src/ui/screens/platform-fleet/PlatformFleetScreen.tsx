@@ -1834,6 +1834,9 @@ function DeviceDetail({
           <StateOf status={device.status} device={device} testId="platform-fleet.device.status" />
           <Age item={device} testId="platform-fleet.device.age" />
         </div>
+        {/* rule E-78: the features by which this runner device differs describe the device and are no state, so they
+            stand below its name, apart from its one state, as in its row */}
+        <FeaturesDiffer difference={device.feature_difference} testId="platform-fleet.device.features-differ" />
         {/* the details the overview leaves out: the reasons of the state, the load with what binds, CPU, memory and
             disk with their values and the time of the measurement, the hardware sizes, and their course over time */}
         <DeviceResources device={device} />
