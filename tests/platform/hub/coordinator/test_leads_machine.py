@@ -303,6 +303,11 @@ def test_one_conflict_is_ordered_once() -> None:
     unknown = step(led(mergeable="unknown"), given, MINUTE)
     assert (unknown.order, unknown.step, unknown.wait_reason) == (given.order, "conflict", "fix_running")
     assert step(conflict, unknown, 2 * MINUTE).order == given.order
+    # GitHub answered `clean` for the same head in between: the conflict is over, so its job holds no review back
+    cleared = step(led(mergeable="unknown", merge_last="clean"), given, 2 * MINUTE)
+    assert order_of(cleared).kind == "quick_checks"
+    repairing = step(led(mergeable="unknown", merge_last="clean", fix_open=True), given, 2 * MINUTE)
+    assert (repairing.order, repairing.wait_reason) == (given.order, "fix_running")
     # no new head: the person is asked, and the conflict stays ordered
     asked = delivered(step(conflict, given, machine.FIX_WAIT + MINUTE))
     assert (order_of(asked).reason, asked.conflict_given) == ("no_push", True)

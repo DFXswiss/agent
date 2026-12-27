@@ -1359,7 +1359,7 @@ def _head(facts: Facts, state: State, now: datetime, make_id: MakeId) -> State:
         state = _waiting(state, NO_WHY)  # the head's count named a change after all: the head's steps decide
     if facts.mergeable == "conflict":
         return _conflict(facts, state, now, make_id)
-    if facts.leads and facts.mergeable == UNKNOWN and _fixing(state, CONFLICT):
+    if facts.leads and facts.mergeable == UNKNOWN and _conflict_stands(facts, state):
         # a merge state GitHub computes again ends no conflict: its job stays the head's, so it is never given twice
         return _waited(state, now, FIX_WAIT, NO_PUSH, make_id)
     state = _needless(facts, _settled(state, now))
@@ -1622,6 +1622,12 @@ def _merge_open(facts: Facts) -> bool:
     return facts.merge_last == CLEAN or (facts.merge_last is None and facts.unreadable)
 
 
+def _conflict_stands(facts: Facts, state: State) -> bool:
+    """The conflict job of the head was given and nothing the hub holds says that the conflict is over: a last answer
+    `clean` for exactly this head, given after it while the session's turn ran, ends the job's wait (`FIX_WAIT`)."""
+    return _fixing(state, CONFLICT) and (facts.fix_open or facts.merge_last != CLEAN)
+
+
 def _merge_unknown(facts: Facts, state: State, now: datetime, make_id: MakeId) -> State | None:
     """Point 4a: the state while the hub holds no merge state of the head to order a review on; None: the review is
     ordered. The machine waits with the reason `merge_unknown` for at most `MERGE_WAIT` from the start of that wait
@@ -1631,7 +1637,7 @@ def _merge_unknown(facts: Facts, state: State, now: datetime, make_id: MakeId) -
     Without any answer the review is ordered: a head that got a job already waited for one before."""
     if facts.mergeable == CLEAN:
         return None
-    if _fixing(state, CONFLICT):
+    if _conflict_stands(facts, state):
         return _waited(state, now, FIX_WAIT, NO_PUSH, make_id)  # the base merge of the head was given already
     if _merge_open(facts):
         return None

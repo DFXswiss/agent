@@ -73,7 +73,7 @@ from __future__ import annotations
 
 import logging
 from bisect import bisect_right
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime
 from functools import partial
@@ -231,7 +231,12 @@ _PULLS = (
     " f.head_sha, f.facts, f.failure, f.built_at, f.source_read_at, p.changed_at, r.reader, r.read_error,"
     " r.read_failure, p.head, p.base, p.changed_files, p.changed_files_head,"
     # what the machine decides on without a fresh read of GitHub (machine docstring, point 4a)
-    " coalesce(p.mergeable_head_sha = p.head_sha, false), p.ci FROM hub.core_pull_task ct"
+    " coalesce(p.mergeable_head_sha = p.head_sha, false),"
+    # the statuses and the workflows of the check runs of the head, which GitHub's deliveries bring (`light_absent`)
+    " ARRAY(SELECT CASE c.kind WHEN 'status' THEN c.name ELSE c.workflow END FROM hub.core_check c"
+    " WHERE c.repo_id = p.repo_id AND c.head_sha = p.head_sha"
+    " AND (c.kind = 'status' OR (c.kind = 'check_run' AND c.conclusion IS DISTINCT FROM 'skipped')))"
+    " FROM hub.core_pull_task ct"
     " JOIN hub.core_pull p ON p.repo_id = ct.repo_id AND p.number = ct.number JOIN hub.core_repo r ON r.id = p.repo_id"
     " LEFT JOIN hub.core_pull_facts f ON f.repo_id = p.repo_id AND f.number = p.number"
     " WHERE ct.task_id = %s AND "
@@ -891,31 +896,41 @@ def _facts_of(
         **({} if work is None else _led(connection, work, pull, kept if ci == "failure" else None, merge)),
     )
     first = found.review1
-    if found.leads and light_absent(repo, pull[27], kept, unreadable, None if first is None else first.at):
+    if found.leads and light_absent(repo, pull[27], kept, built, None if first is None else first.at):
         found = replace(found, light_absent=True)
     return found, device
 
 
 def light_absent(
-    repo: str, rollup: str | None, kept: dict[str, Any] | None, unreadable: bool, reviewed_at: datetime | None = None
+    repo: str,
+    runs: Sequence[str],
+    kept: dict[str, Any] | None,
+    built: dict[str, Any] | None,
+    reviewed_at: datetime | None = None,
 ) -> bool:
-    """The hub knows that no light check of the head has a run (`machine.Facts.light_absent`). Where the platform's CI
-    controller runs them (`light.platform_runs`), the head has no check at all (`rollup`, `hub.core_pull.ci`), read
-    while the reader reads; elsewhere the usable facts of the head name a required workflow without a run
-    (`light_missing`) and their build could read the runs (`hubfacts.LIGHT_UNREAD`). There the hub starts none for the
-    head of a fork or a draft a person holds (`agent_hub.prflow.start`), so none is owed; a Review 1 of the head newer
-    than the hold (`reviewed_at`) ends it, as at the start."""
+    """The hub knows that no light check of the head has a run (`machine.Facts.light_absent`). `runs` are the statuses
+    and the workflows of the check runs of the head, which GitHub's deliveries bring also while the reader is throttled.
+    Where the platform's CI controller runs the light checks (`light.platform_runs`), their aggregate `light.STATUS` is
+    missing among them, whatever else lies on the head. Elsewhere the usable facts of the head (`kept`) say whether a
+    required workflow has no run (`light_missing`), unless their build could not read them (`hubfacts.LIGHT_UNREAD`);
+    without such an answer none of the light workflows the hub knows (`light.runs_of`) is among them. There the hub
+    starts none for the head of a fork or a draft a person holds (`agent_hub.prflow.start`), so none is owed - as the
+    newest facts of the pull request say (`built`, also those of an earlier head; without any it is not known); a
+    Review 1 of the head newer than the hold (`reviewed_at`) ends it, as at the start."""
     from agent_hub.automerge.rules import draft_hold  # noqa: PLC0415 - the rules read the GitHub app's errors
 
     if light.platform_runs(repo):
-        return rollup == "none" and not unreadable
-    if kept is None or kept.get("fork") is True:
+        return light.STATUS not in runs
+    if built is None or built.get("fork") is True:
         return False
-    if kept.get("draft_hold", "none") != "none":
-        since = kept.get("draft_held_at")
-        if kept["draft_hold"] != "held" or not isinstance(since, str) or not draft_hold.released(since, reviewed_at):
+    if built.get("draft_hold", "none") != "none":
+        since = built.get("draft_held_at")
+        if built["draft_hold"] != "held" or not isinstance(since, str) or not draft_hold.released(since, reviewed_at):
             return False
-    return kept.get("light_missing") is True and kept.get(hubfacts.LIGHT_UNREAD) is not True
+    if kept is not None and "light_missing" in kept and kept.get(hubfacts.LIGHT_UNREAD) is not True:
+        return kept["light_missing"] is True
+    known = light.runs_of(repo)
+    return bool(known) and frozenset(known).isdisjoint(runs)
 
 
 def _led(connection: Connection, work: Work, pull: Any, red: dict[str, Any] | None, merge: str) -> dict[str, Any]:

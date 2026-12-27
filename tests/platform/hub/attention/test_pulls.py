@@ -13,9 +13,10 @@ import pytest
 from psycopg.types.json import Jsonb
 
 from agent_hub.attention import jobs, pulls
-from agent_hub.attention.derive import MERGE, PULL_LACKS
+from agent_hub.attention.derive import MERGE, PULL_LACKS, PULL_LATE
 from agent_hub.attention.pulls import Pull, furthest, lack
 from agent_hub.automerge import selfmerge
+from agent_hub.coordinator import machine
 from agent_hub.crypto.ids import uuid7
 from agent_hub.stream.publish import MemoryPublisher
 from tests.platform.hub.attention.support import Situation, attention_frames
@@ -38,7 +39,8 @@ def _codes(*codes: str) -> dict[str, Any]:
     [
         ({"kept": False}, "pull_unread"),
         # a review or light checks the hub did not start: its own error before everything else
-        ({"late": True, "draft": True, "conflict": True}, "pull_not_started"),
+        ({"late": "light_missing", "draft": True, "conflict": True}, "pull_late_light_missing"),
+        ({"late": "a_newer_cause"}, "pull_late_silent"),
         # a draft first, then a conflict, then a failed check, whatever else holds
         ({"draft": True, "conflict": True, "ci": "failure", **CLEAN}, "pull_draft"),
         ({"conflict": True, "ci": "failure", **CLEAN}, "pull_conflict"),
@@ -101,7 +103,12 @@ def test_the_task_names_the_pull_request_furthest_from_its_merge() -> None:
     for code in PULL_LACKS:
         assert furthest(["merge", code]) == code
     assert furthest(["pull_checks_running", "pull_review_missing", "pull_hub_merge"]) == "pull_review_missing"
-    assert furthest(reversed(PULL_LACKS)) == "pull_not_started"
+    assert furthest(reversed(PULL_LACKS)) == "pull_late_silent"
+
+
+def test_every_cause_of_a_late_start_has_its_reason() -> None:
+    assert {lack(Pull(late=cause)) for cause in machine.LATE_CAUSES} == set(PULL_LATE)
+    assert {f"pull_late_{cause}" for cause in machine.LATE_CAUSES} == set(PULL_LATE)
 
 
 class Pulls:
@@ -289,11 +296,11 @@ def test_a_review_the_hub_did_not_start_is_named(kept: Pulls) -> None:
         kept.situation.hub.clock(),
         Jsonb(late),
     )
-    assert kept.kind() == ("done", "pull_not_started")
+    assert kept.kind() == ("done", "pull_late_merge_unknown")
     for state, named in (
         ({**late, "late": None}, "pull_draft"),
         ({**late, "head": OLD_HEAD}, "pull_draft"),
-        ({"repo": REPO, "number": 2, "head": HEAD, "others": {f"{REPO}#1": late}}, "pull_not_started"),
+        ({"repo": REPO, "number": 2, "head": HEAD, "others": {f"{REPO}#1": late}}, "pull_late_merge_unknown"),
     ):
         kept.desk.execute("UPDATE hub.task_mode SET driver_state = %s WHERE task_id = %s", Jsonb(state), kept.task)
         assert kept.kind() == ("done", named)

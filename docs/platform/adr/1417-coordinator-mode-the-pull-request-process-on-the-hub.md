@@ -587,6 +587,7 @@ At 20:24:19 seventeen pull requests stood at `merge_unknown` and five at `change
 - **A review is ordered from what the hub holds.**
   `store.facts` keeps the last answer for the head beside the state (`Facts.merge_last`), and an unknown merge state holds a review only when that last answer was a conflict, or while the hub resolves a conflict of the head.
   Then the wait and the base merge after `MERGE_WAIT` stay as they were.
+  A conflict job given for the head holds its review no longer once a later answer for the same head was clean (`machine._conflict_stands`).
   A review of a head that turns out to conflict costs one review run; a review that waits for a throttled read stands still for up to an hour.
 - **A throttled reader is no reason to wait for a first answer.**
   A head without any answer waits while the reader works, for at most `MERGE_WAIT`, and is then reviewed.
@@ -596,7 +597,8 @@ At 20:24:19 seventeen pull requests stood at `merge_unknown` and five at `change
   A finished head that has no review job, or no run of its light checks after its clean Review 1, for `LATE_AFTER` is late (`machine._lateness`, `State.late`).
   The hub starts no light checks for the head of a fork or for a draft a person holds until a newer Review 1 of the head ends the hold, so none is late there (`store.light_absent`).
   `LATE_AFTER` is the delivery bound of 15 minutes (`DELIVERY_BOUND`): every wait the machine takes on purpose before a start (`MERGE_WAIT`, `LIGHT_WAIT`, `CARRY_WAIT`) ends by then, so a longer one is a defect and never a plan.
-  The hub logs it as an error, writes one audit row `task.mode_driver` with the reason `review_late` or `light_late`, names the cause in the merge conditions of the pull request (`driver_late_<cause>`) and lists the pull request on the task's attention as `pull_not_started`.
+  The hub logs it as an error, writes one audit row `task.mode_driver` with the reason `review_late` or `light_late`, names the cause in the merge conditions of the pull request (`driver_late_<cause>`) and lists the pull request on the task's attention with the same cause (`pull_late_<cause>`).
+  Whether the light checks of a head started is decided from the check runs and statuses GitHub delivers to the hub (`hub.core_check`), so a throttled reader or another status on the head does not hide that they are missing.
 - **Review 2 and the light checks.**
   Review 2 took the same wait on the merge state and is repaired with it.
   The hub plans the light checks of DFXswiss/agent and DFXswiss/app from its stored rows, without a read of GitHub.

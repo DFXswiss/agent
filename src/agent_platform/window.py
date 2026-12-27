@@ -879,7 +879,12 @@ STATES = {
 WORKS = "The session works."
 WAITS = "The session waits for an answer of a person (in its window, the browser or `agent-platform task answer`)."
 PULL_LACKS = {
-    "pull_not_started": "the hub did not start the review or the light checks of its pull request in time",
+    "pull_late_silent": "the hub is late with the review of its pull request and names no reason",
+    "pull_late_change_unread": "the hub is late with the review of its pull request: it did not read the change",
+    "pull_late_merge_unknown": "the hub is late with the review of its pull request: the merge state is unknown",
+    "pull_late_carry_pending": "the hub is late with the review of its pull request: earlier reviews are not judged",
+    "pull_late_light_missing": "the hub is late with the light checks of its pull request",
+    "pull_late_review2_unread": "the hub is late with the evaluation of Review 2 of its pull request",
     "pull_draft": "its pull request is still a draft",
     "pull_conflict": "its pull request has a merge conflict",
     "pull_checks_red": "checks of its pull request failed",

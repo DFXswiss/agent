@@ -112,8 +112,18 @@ from uuid import UUID
 
 NEEDS_DECISION, BLOCKED, WORKING, DONE = "needs_decision", "blocked", "working", "done"
 ASCENDING, DESCENDING = "since_asc", "since_desc"
+PULL_LATE = (
+    "pull_late_silent",
+    "pull_late_change_unread",
+    "pull_late_merge_unknown",
+    "pull_late_carry_pending",
+    "pull_late_light_missing",
+    "pull_late_review2_unread",
+)
+"""The hub did not start the review or the light checks of a pull request in time: one reason per cause of
+`agent_hub.coordinator.machine.LATE_CAUSES`, in the order of the steps to the merge."""
 PULL_LACKS = (
-    "pull_not_started",
+    *PULL_LATE,
     "pull_draft",
     "pull_conflict",
     "pull_checks_red",
