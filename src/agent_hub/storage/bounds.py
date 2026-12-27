@@ -1253,6 +1253,11 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "record",
             "one row per identity, resource, hour, caller, endpoint and outcome reported (ADR-1914, E-66)",
         ),
+        "core_pull_build_hour": (
+            "record",
+            "one row per hour, job, trigger, proof of the mirror and outcome of the builds of merge facts, all fixed"
+            " words, kept (ADR-2939, E-66)",
+        ),
         "github_task_hour": (
             "record",
             "one row per identity, resource, hour and task with counted GitHub requests (ADR-1914, E-66)",

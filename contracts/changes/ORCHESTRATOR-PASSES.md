@@ -25,6 +25,8 @@ A pass is one platform prompt to the session of the user's hosted orchestrator, 
 - A suspended session whose VM lost the orchestrator tool gets no pass until something else resumes it; the state then names `claim_missing`, and its events stay open.
 - What keeps the session from a turn (used-up credit, the model quota, the urgency rule) keeps an ordered pass back too.
 - The events of a pass may be named twice, when its delivery report is lost and the pass is cancelled before the session rests; none is lost.
+- A session that goes on with a pass after a pause for the model quota first runs `mission claim take`: it takes a free claim, and the session ends the pass without a further write when another orchestrator holds the claim.
+- That is a rule of the prompt and of the session's topic; the hub does not enforce it (ADR-2807 section 6).
 - A session that ended is placed again for it as for a monitor notice (`monitor.orchestrator`), at most 3 times an hour, never after a person stopped it.
 
 ## Routes (`user`)
