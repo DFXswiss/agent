@@ -5,9 +5,9 @@ Both the first and the second program run every session type. Two of them need m
 runtime (`agent_hub.agents.combinations.RUNTIME_FEATURES`), which an older runner lacks:
 
 - a **window** of the agent tool (KONZEPT E-56): a main session of a task without any prompt, which waits in its
-  terminal for the person. The second program has its terminal since the guest change `CHANGE`, so the entry of such a session in
-  the device state names it as `guest_change` (`FIELDS` of `agent_hub.agents.session_decisions`): the runner starts the
-  session only in a VM whose guest holds the change and fails the start visibly otherwise;
+  terminal for the person. The second program has its terminal since the guest change `CHANGE`, so the entry of such a
+  session in the device state names it as `guest_change` (`FIELDS` of `agent_hub.agents.session_decisions`): the runner
+  starts the session only in a VM whose guest holds the change and fails the start visibly otherwise;
 - the **hosted orchestrator**: its runner opens the record of the second program of an organization of its owner.
 
 `agent_hub.scheduler.load.with_type` therefore places such a session only on a device that announced

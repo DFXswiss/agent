@@ -155,8 +155,8 @@ def test_a_hub_of_the_bound_of_56_cuts_only_the_last_three_tokens_of_the_largest
     """Mixed versions of ADR-1106: a hub still on the bound of 56 (released after or rolled back behind the runners)
     keeps every token of a fully configured central executor but the last three sorted ones, `wait.self_pull`
     (ADR-1191), since `loki.pending`, `vnc`, since `ci.measuring` (ADR-2852), and `vm.cpus`, since `program.sessions`
-    (ADR-544): until it is updated it sends that device every hint, as to an older runner, and offers no screen of a login and no size of
-    a VM there; the bound of this hub leaves room for one more."""
+    (ADR-544): until it is updated it sends that device every hint, as to an older runner, and offers no screen of a
+    login and no size of a VM there; the bound of this hub leaves room for one more."""
     assert len(FULL) == BEFORE_MAC_REFUSAL_MAX + 3 == features.MAX_FEATURES - 1
     monkeypatch.setattr(features, "MAX_FEATURES", BEFORE_MAC_REFUSAL_MAX)
     assert features.parse_features(",".join(FULL)) == tuple(sorted(FULL))[:-3]
