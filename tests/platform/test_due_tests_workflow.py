@@ -123,6 +123,19 @@ def test_the_databases_are_the_ones_of_the_suite(suite: str) -> None:
     assert {need for need in needs if need.isupper()} <= set(JOB["env"])
 
 
+def test_a_vm_of_a_measuring_run_has_the_same_environment() -> None:
+    """`scripts/measuring_setup.sh` prepares the same runs without this workflow (ADR-2852)."""
+    setup = (ROOT / "scripts/measuring_setup.sh").read_text("utf-8")
+    given = set(re.findall(r"^ *echo \"export (\w+)=", setup, re.MULTILINE))
+    assert set(JOB["env"]) <= given
+    assert "PYTHONPATH=deploy/monitoring" in setup
+    assert JOB["env"]["PYTHONPATH"] == "deploy/monitoring"
+    assert "refs/remotes/origin/develop" in setup
+    assert "useradd --create-home --shell /bin/bash --groups docker measuring" in setup
+    lists = json.loads((ROOT / ".agent/measuring.json").read_text("utf-8"))["lists"]
+    assert "runuser -u measuring -- python3" in lists["test-results"]["run"]  # no root, as here
+
+
 def test_its_actions_are_the_pinned_ones_of_the_other_workflows() -> None:
     known = {
         step.get("uses")

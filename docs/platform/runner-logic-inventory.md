@@ -3724,6 +3724,7 @@ covers that.
   - Decides: the central model relay and the operator's central secrets run only in a central executor (`RELAY_URL`, `RELAY_LISTEN`; ADR-538 section 1: a principal of the platform, never a runner device): it issues and ends grants as the hub lists the sessions, serves the hub's current order, takes the newest version of a secret and reports one quota reading per access per `WINDOW_S`.
     No runner device runs it.
     It holds a placed test run to the models and the token limit the hub bound to it, with at most `PARALLEL` requests at once and a grant that ends with the run and after `LIFETIME` (ADR-2970).
+    What the hub's list withdraws from a run leaves the relay first in each pass (`Runs.withdrawn`), and a request whose usage stays unknown uses up the run's limit (`Call.unread`).
     The address of its archive channel (`ARCHIVE_URL`, ADR-538 section 4b point 3) is a setting of a central executor as well, which it only reports to the hub (`central/channel.py`).
   - Package: -
 - ID: MQ-55
@@ -4753,6 +4754,7 @@ covers that.
     Placed runs exist only while the hub's switch `placed_test_runs` is on (`src/agent_hub/features.json`).
     Also how long a sender waits for its receiver's next credit, how much credit its end grants, how many whole records it holds for its reader, the size of one fragment on its socket, and how often a report to a hub that is away is tried again.
     `modelaccess.py` `POLL_SECONDS` and `WAIT_SECONDS`: how often a target asks for the relay grant of its run and how long at most before the run ends without its command (ADR-2970).
+    When the hub refuses the key because the attempt is bound to another one, the target gives the attempt back (`KEY_TAKEN`), and the hub decides where the run goes next.
     That count, `target.REPORT_TRIES`, is a transport retry of ADR-820 section 3 that the guard's word list does not name, so neither allow-list carries it; it bounds only `alive`, `refused` and `ended`, while `accepted` and `started`, which decide whether an attempt goes on, are asked until the hub answers (`target.UNTIL_ANSWERED`), so the hub's lease decides.
     Where the run goes, whether it may start, how long an attempt may wait for its workspace, how often a run is tried, when an attempt is lost and until when a result stays open the hub decides (ADR-1776 sections 2, 3 and 6).
     A target waits for a workspace while the hub keeps the attempt and keeps a sealed result until the hub's `keep_until`; a source offers the workspace whenever the hub answers that the attempt waits for it.
@@ -5304,9 +5306,9 @@ covers that.
 - Module: `src/agent_runner/ci/links.py`
   - Items: MQ-04
 - Module: `src/agent_runner/ci/measuring.py`
-  - Items: none - starts and reports the VMs of the measuring runs the hub placed on this device (ADR-2852); the hub decides them
+  - Items: none - runs the VM of a measuring run the hub placed here and reports its end (ADR-2852); what, where and whether it comes back are the hub's; `RETRY_S` is transport (`not-decisions.json`)
 - Module: `src/agent_runner/ci/measuring_program.py`
-  - Items: none - the program inside such a VM: runs the repository's own commands and passes their lines on; runs in the VM, not in the runner
+  - Items: none - what that VM runs: the commands of the repository's `.agent/measuring.json`, whose patterns say what a result is (format); it leaves out a value another load on the device disturbed, which only the VM can see (physics); `RESERVE_S` is transport
 - Module: `src/agent_runner/ci/migrations.py`
   - Items: MQ-14
 - Module: `src/agent_runner/ci/placed.py`
