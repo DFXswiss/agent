@@ -84,8 +84,9 @@ def test_the_brief_waits_end_with_the_lock_that_was_held(
 ) -> None:
     mine, other = pair
     assert chain.BRIEF_WAIT_MS < 100
+    assert occupancy.TRY_WAIT_MS < chain.BRIEF_WAIT_MS
     monkeypatch.setattr(chain, "BRIEF_WAIT_MS", 20)
-    monkeypatch.setattr(occupancy, "BRIEF_WAIT_MS", 20)
+    monkeypatch.setattr(occupancy, "TRY_WAIT_MS", 20)
     occupancy.lock(other)
     with pytest.raises(AuditHeld):
         chain.brief_audit_lock(mine)

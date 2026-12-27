@@ -65,7 +65,7 @@ def _held(caplog: pytest.LogCaptureFixture) -> list[str]:
 
 def _short_wait(monkeypatch: pytest.MonkeyPatch) -> None:
     """The bounded wait of a placement is 20 ms in this test, which meets it."""
-    monkeypatch.setattr(occupancy, "BRIEF_WAIT_MS", 20)
+    monkeypatch.setattr(occupancy, "TRY_WAIT_MS", 20)
     monkeypatch.setattr(chain, "BRIEF_WAIT_MS", 20)
 
 

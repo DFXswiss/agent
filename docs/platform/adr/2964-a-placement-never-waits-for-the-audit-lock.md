@@ -44,7 +44,7 @@ The second and the third kind run inside `audit.chain.without_audit_lock`: the f
 ### 2. No circle
 
 A transaction of the first kind may wait for the placement lock while it holds rows and the audit lock.
-The placement of a waiting session never answers with a wait of its own: the rows are only tried, and every other lock wait of its transaction ends after 80 ms (`BRIEF_WAIT_MS`, `lock_timeout`).
+The placement of a waiting session never answers with a wait of its own: the rows are only tried, and every other lock wait of its transaction ends after 50 ms (`occupancy.TRY_WAIT_MS`, `lock_timeout`).
 PostgreSQL looks for a deadlock after 1 s, so the placement gives way first and no other writer is ever chosen as the victim.
 At most one transaction of the first kind can wait for the placement lock at a time, since it holds the audit lock then; so a placement that waits in the queue gets its turn between two of them.
 
