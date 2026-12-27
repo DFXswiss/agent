@@ -1,0 +1,21 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/org-workflow-runs.request.json",
+  "title": "GET /v1/orgs/{org}/workflow-runs request",
+  "description": "Query of GET /v1/orgs/{org}/workflow-runs (contracts/changes/WORKFLOW-RUNS.md): repo <owner>/<name> and, to see only the runs of one branch, branch.",
+  "type": "object",
+  "properties": {
+    "repo": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}$"
+    },
+    "branch": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9._/-]{1,255}$"
+    }
+  },
+  "required": [
+    "repo"
+  ],
+  "additionalProperties": false
+}
