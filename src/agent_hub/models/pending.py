@@ -9,9 +9,6 @@ change and one row of `hub.access_pending` in the same transaction (`owner`, `ta
 `Effects`. After its commit the subscriber queues `drain` on the notification worker
 (`agent_hub.notifications.signals.queue`), which decides the open rows right after the answer:
 
-0. for the changed model of a task, one short transaction first ends the starts that wait on a device that does not run
-   a chosen model and creates their successors (`_end_outdated`, `agent_hub.models.choice.after_choice`, ADR-2431
-   decision 9); without such a start it reads one statement;
 1. one short transaction finds the sessions of a row (`asked`): the owner's or the task's live sessions, the session
    a device reported on, the live sessions without an access that a read access may serve (each looked at without a
    lock first, `access.changes`, as before), or the sessions of a stored or removed record - which also ends the
@@ -280,17 +277,6 @@ def retry_at(now: datetime, attempts: int) -> datetime:
     return now + timedelta(seconds=min(RETRY_SECONDS * 2 ** (attempts - 1), RETRY_MAX_SECONDS))
 
 
-def _end_outdated(connection: Connection, task_id: UUID, now: datetime) -> None:
-    """After a changed model of a task: end its starts on devices that do not run a chosen model and create their
-    successors (`agent_hub.models.choice.after_choice`), in one transaction; its effects go out after the commit, among
-    them the signal that has the scheduler's worker place the successors."""
-    from agent_hub.models import choice  # noqa: PLC0415 - the task model's module imports the sessions area
-
-    with connection.transaction():
-        effects = choice.after_choice(connection, task_id, now)
-    effects.flush()
-
-
 def decide(context: Any, connection: Connection, row: Pending, verified: access.Pass) -> list[UUID]:
     """Decide the sessions of one open row and close its version, or keep it open for its next try when a part
     failed (module docstring); the sessions decided."""
@@ -298,8 +284,6 @@ def decide(context: Any, connection: Connection, row: Pending, verified: access.
     done: list[UUID] = []
     failed = False
     try:
-        if row.occasion == TASK and row.trigger == access.MODEL:
-            _end_outdated(connection, UUID(row.subject), now)
         with connection.transaction():
             found = asked(connection, row, now, context.config, verified)
     except Exception as error:

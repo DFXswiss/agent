@@ -6,13 +6,12 @@
   (`agent_hub.models.allowed.check`; clearing always passes; a device without the feature `task.model` refuses
   nothing: the task's sessions go only to a device that announced it, `agent_hub.scheduler.load.with_model`),
   for a task pinned to a combination only a model of it (ADR-1027, `agent_hub.agents.pinning.check_model`,
-  `409 combination_fixed`), the audit row `task.model {model_id}` (none for an unchanged value),
+  `409 combination_fixed`), the audit row `task.model {model_id}` (none for an unchanged value), for a chosen model
+  every main session placed on a device without `task.model` whose start the hub has not seen begin ended and
+  continued by a successor placed for the model, and every such subagent ended without a successor
+  (`replace_outdated`),
   the `task` frame and the hint `reconcile {}` to the devices of the task's live sessions (the new model serves the
-  task's next session and its subagents that have no binding yet; a bound session keeps its model, ADR-791).
-  Right after the answer of a chosen model (`after_choice`, ADR-2431 decision 9) the notification worker ends
-  every main session placed on a device without `task.model` whose start the hub has not seen begin and creates its
-  successor, which the scheduler's worker places for the model, and ends every such subagent without a successor
-  (`replace_outdated`). The
+  task's next session and its subagents that have no binding yet; a bound session keeps its model, ADR-791). The
   pattern of `PUT /v1/tasks/{task}/github-identity` (`agent_hub.github.routes.set_task_identity`).
 - `org_models(connection, org, user, *, now, window, platform, catalog)`: `GET /v1/orgs/{org}/models` - the caller's
   default (`user_settings`), every model of the catalog in catalog order with its label, retirement day, limits and list
@@ -89,16 +88,17 @@ from agent_hub.errors import HubError
 from agent_hub.log.platform import PlatformState
 from agent_hub.models import access, limits, quotas
 from agent_hub.models.allowed import check_task as check
-from agent_hub.scheduler.core import AFTER_ANSWER, after_answer
+from agent_hub.scheduler import load
 from agent_hub.sessions import failover, rows, transitions
 from agent_hub.sessions.derive import FAILED, MODEL_OUTDATED
 from agent_hub.sessions.effects import Effects
-from agent_hub.sessions.taskstate import HUB, Actor, TaskRow, audit, lock_task, refresh_task
+from agent_hub.sessions.taskstate import HUB, Actor, TaskRow, audit, refresh_task
 from agent_hub.subscriptions import shared as shared_rule
 from agent_hub.subscriptions.accounts import duplicate_owners
 from agent_hub.subscriptions.shared import released_in
 from agent_hub.subscriptions.store import reading_of
 from agent_hub.tasks.service import task_for_write
+from agent_hub.usage import binding
 
 Connection = psycopg.Connection[Any]
 LOG = logging.getLogger("agent_hub.models.choice")
@@ -148,26 +148,18 @@ def set_task_model(
         connection.execute("UPDATE hub.task SET model_id = %s WHERE id = %s", (model_id, task.id))
     # also a role model the person keeps as their own is a change of the task: audited like a new choice
     audit(connection, Actor("user", user), "task.model", task, now, detail={"model_id": model_id})
+    if model_id is not None:
+        replace_outdated(connection, task, now, effects=effects)
     effects.org_frame(task.org_id, "task", cast(dict[str, Any], rows.task_json(connection, task.id)))
-    for (device,) in connection.execute(LIVE_DEVICES, (task.id, model_id is not None, TASK_MODEL)):
+    for (device,) in connection.execute(
+        "SELECT DISTINCT device_id FROM hub.session WHERE task_id = %s AND device_id IS NOT NULL"
+        " AND state NOT IN ('stopped', 'failed') ORDER BY device_id",
+        (task.id,),
+    ):
         effects.hint(device, "reconcile", {})
     return effects
 
 
-LIVE_DEVICES = (
-    "SELECT DISTINCT s.device_id FROM hub.session s JOIN hub.device d ON d.id = s.device_id"
-    " WHERE s.task_id = %s AND s.state NOT IN ('stopped', 'failed')"
-    " AND NOT (%s AND s.state = 'requested' AND NOT (%s = ANY(d.features))) ORDER BY s.device_id"
-)
-"""The devices of the task's live sessions; for a chosen model without the starts the hub ends right after the answer
-(`replace_outdated`), whose device gets its hint once they ended."""
-OUTDATED = (
-    "SELECT EXISTS (SELECT 1 FROM hub.task t JOIN hub.session s ON s.task_id = t.id"
-    " JOIN hub.device d ON d.id = s.device_id WHERE t.id = %s AND t.state <> 'closed' AND t.model_id IS NOT NULL"
-    " AND NOT t.model_by_role AND s.state = 'requested' AND NOT (%s = ANY(d.features)))"
-)
-"""Whether a person chose the task's model and a session of the open task still waits to start on a device that has not
-announced `task.model`."""
 OUTDATED_STARTS = (
     "SELECT s.id, s.device_id, s.triggered_by FROM hub.session s JOIN hub.device d ON d.id = s.device_id"
     " WHERE s.task_id = %s AND s.depth = 0 AND s.state = 'requested' AND NOT (%s = ANY(d.features))"
@@ -189,28 +181,8 @@ attempt (not in `agent_hub.sessions.recovery.CAUSES`) - its successor follows he
 WAS = "requested"
 
 
-def after_choice(connection: Connection, task_id: UUID, now: datetime) -> Effects:
-    """What a chosen model leaves for right after its answer (`agent_hub.models.pending`: the open row of the choice is
-    the durable mark, its trigger `access.MODEL`), in the caller's transaction; the effects. `OUTDATED` is read without
-    a lock first: once the choice is committed the scheduler places the task only on a device that runs the model, so
-    the starts it names only become fewer, and a choice that ends none takes neither the audit lock nor the task row.
-    It is read again under the lock, since the model may have been cleared meanwhile."""
-    effects = Effects()
-    if not _outdated(connection, task_id):
-        return effects
-    task = lock_task(connection, task_id)
-    if task is not None and _outdated(connection, task_id):
-        replace_outdated(connection, task, now, effects=effects)
-    return effects
-
-
-def _outdated(connection: Connection, task_id: UUID) -> bool:
-    row = cast(tuple[Any, ...], connection.execute(OUTDATED, (task_id, TASK_MODEL)).fetchone())
-    return bool(row[0])
-
-
 def replace_outdated(connection: Connection, task: TaskRow, now: datetime, *, effects: Effects) -> None:
-    """The task's model was just chosen (`after_choice`): a main session placed on a device without `task.model`
+    """The task's model was just chosen (module docstring): a main session placed on a device without `task.model`
     whose start the hub has not seen begin (`requested`) is ended by the hub - `failed` with its own reason
     `TAKEN_BACK` (`model_outdated`), which is no start failure of the device - and its device gets the hint
     `reconcile`, so it no longer finds the session in its desired state. Its successor
@@ -219,10 +191,8 @@ def replace_outdated(connection: Connection, task: TaskRow, now: datetime, *, ef
     the first prompt it takes, else for the person the ended start was for; when the ended start itself continued an
     earlier session - the successor of a session lost with its device, or an attempt of such a chain, `failover_of`
     set - it takes over that start's marks and continues the earlier session, so its device hands the interrupted
-    instruction over and restores from the checkpoint pinned for it) is created waiting without a device, its task
-    `scheduling` without a reason (`scheduler.core.AFTER_ANSWER`, ADR-2431): no placement is decided here, and the
-    scheduler's worker places it right after the commit for the task's model (`agent_hub.scheduler.reschedule`): on a
-    device that runs it, else it waits `device_outdated`. The session ID
+    instruction over and restores from the checkpoint pinned for it) is placed by the scheduler for the task's
+    model (`load.decide` with `model`): on a device that runs it, else it waits `device_outdated`. The session ID
     never goes to a second device. The device may already have begun the start it was sent (`session.start`) before
     the hub sees it leave `requested`: that start may still run there briefly on the access default until the device
     reconciles; its later reports are refused (the session ended). A session that started keeps running on the model
@@ -259,13 +229,23 @@ def replace_outdated(connection: Connection, task: TaskRow, now: datetime, *, ef
         )
         effects.hint(device, "reconcile", {})
         LOG.warning("session_taken_back session_id=%s device_id=%s reason=task_model", session_id, device)
+        decision = load.decide(
+            connection,
+            task.wg_id,
+            now,
+            binding.online_window(),
+            pin=load.task_pin(connection, task.id),
+            owner=task.owner_id,
+            task=task.id,
+            model=True,
+        )
         found = failover.successor(
             connection,
             task,
             session_id,
             was=WAS,
             triggered_by=triggered_by,
-            decision=AFTER_ANSWER,
+            decision=decision,
             now=now,
             effects=effects,
             reason=TAKEN_BACK,
@@ -275,8 +255,6 @@ def replace_outdated(connection: Connection, task: TaskRow, now: datetime, *, ef
         )
         if found is None:  # an interrupted start that takes no prompt: nothing follows until the next prompt
             refresh_task(connection, task, now, HUB, effects)
-        else:
-            after_answer(effects, task.wg_id)
 
 
 def _entry(kind: str, *, available: bool, reason: str | None = None, until: datetime | None = None) -> dict[str, Any]:

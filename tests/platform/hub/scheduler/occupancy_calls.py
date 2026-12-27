@@ -9,9 +9,8 @@ on, one live image build per device and 200,000 ended ones, and one `occupancy.I
   `load.refreshed`): inside the request with the switch `child_anywhere` off, on the scheduler's signal thread with it
   on (`agent_hub.placement.routes._put_task`), which the scene drains before each step and before its count.
 - `tests/platform/hub/scheduler/test_occupancy_task_model_timing.py`: `PUT /v1/tasks/{task}/model` (the inventory
-  entry V25), the task's main session waits to start on a device that runs no chosen model, so right after the answer
-  the notification worker takes it back (`agent_hub.models.choice.after_choice`, ADR-2431) and the scheduler's worker
-  places its successor; the scene drains both before each call and before its count.
+  entry V25), the task's main session waits to start on a device that runs no chosen model, so the choice takes it back
+  and places its successor (`agent_hub.models.choice.replace_outdated`, `load.decide`).
 - `tests/platform/hub/credentials/occupancy_logins.py`, run by `test_occupancy_my_login_timing.py`,
   `test_occupancy_my_login_on_timing.py`, `test_occupancy_device_login_timing.py` and
   `test_occupancy_device_login_on_timing.py` there (the switch off and on in files of their own, since each run builds

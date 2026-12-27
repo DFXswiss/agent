@@ -100,6 +100,7 @@ They read the session's own organization; for a session of P they also read the 
   The routes that run it inside the request (#2397, each named with its entry of the hub-call inventory):
   - `POST /v1/tasks` (`tasks.service._placed`, V7);
   - `POST /v1/tasks/{task}/prompts`: the new main session of a follow-up (`_follow_up_placement`), before the locks the room of a task waiting on a short device (`capacity.rebalance.prepare`, `room.plan`) and after the end of a session a move released (`prompts.task_move_plan`, `room.plan`), then the placement like that end (`prompts.moved_to`) (V6);
+  - `PUT /v1/tasks/{task}/model`: the successor of a start taken back from a device without `task.model` (`models.choice.replace_outdated`, V25);
   - `POST /v1/device/outbox` with a session transition: the attempt after a capacity refusal (`sessions.retry.start`), the successor of an interrupted session (`transitions._continue`) and the next session after an end (`prompts.carry_over`) (V2);
   - the same route before the locks: the room of a released session's end (`prompts.move_plan`) and of a turn's end with `move_after_turn` (`rebalance.prepare_after_turn`) (V2);
   - `POST /v1/device/work-start`: the plan of a move the admission weighs (`capacity.starts._move`, `room.plan`, V23);
@@ -107,7 +108,6 @@ They read the session's own organization; for a session of P they also read the 
   The routes whose sessions the scheduler's worker places right after the answer since #2431 (ADR-2431; the rule is judged on the worker, by the same `load.choose_reaching`, not in the request):
   - `PUT /v1/me/credentials/{kind}` and `PUT /v1/device/credentials/{owner}/{kind}` with a model credential of a user: the attempt of each of the owner's tasks that failed for want of model access, at most `model_retry.IN_REQUEST` (5; two since #3004) created in the request and the others by `model_retry.continue_later` (`sessions.model_retry`, V48, M54);
   - `POST /v1/device/pr-watch`: a session started for a conflict, at most `watch.STARTS_PER_REPORT` (1 since #3005, two since #2638, five before) per report (`contexts.watch._start`, V17);
-  - `PUT /v1/tasks/{task}/model` (since #3345): the successor of a start taken back from a device without `task.model` (`models.choice.replace_outdated`, V25);
   - `PUT /v1/tasks/{task}/placement`: the waiting sessions of the workgroup (the signal `sessions.waiting`, `scheduler.reschedule`, V-PR2431).
   The jobs that run it (no request path):
   - `scheduler.jobs.sweep` and `scheduler.signals.run` (`reschedule`), the scheduler's worker among them;
