@@ -349,4 +349,48 @@ describe('taking the screen over', () => {
     await act(async () => give({ pass: PASS, expires_in: 60 }));
     expect(followed).toEqual([]);
   });
+
+  it('says no refused pass of a card that was replaced while the pass was on its way', async () => {
+    const d = await desk();
+    const first = page(d.t);
+    start();
+    await waitFor(() => expect(d.requests).toHaveLength(1));
+    let refuse!: () => void;
+    d.t.client.on(
+      `POST /v1/vnc/${d.requests[0]}/passes`,
+      () => new Promise((_, reject) => (refuse = () => reject(new HubError('rate_limited', 429)))),
+    );
+    await d.answer(OFFER);
+    await waitFor(() => expect(d.passes()).toBe(1));
+    first.unmount();
+    page(d.t, false);
+    expect(await screen.findByTestId('browser.takeover.password')).toHaveTextContent('Ab3dEf7h');
+    await act(async () => refuse());
+    expect(screen.queryByTestId('browser.takeover.link.failed')).toBeNull();
+    expect(followed).toEqual([]);
+  });
+
+  it('follows a request that was sent after its page was left only on the next page of the browser', async () => {
+    const d = await desk();
+    const store = d.t.client.routes.get('POST /v1/device-requests')!;
+    let send!: () => void;
+    d.t.client.on(
+      'POST /v1/device-requests',
+      (body, target) => new Promise((resolve) => (send = () => resolve(store(body, target)))),
+    );
+    const first = page(d.t);
+    start();
+    await waitFor(() => expect(send).toBeDefined());
+    first.unmount();
+    await act(async () => send());
+    await waitFor(() => expect(d.requests).toHaveLength(1));
+    // the time the page would need to follow it
+    await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+    const reads = () => d.t.client.of(`GET /v1/device-requests/${d.requests[0]}`);
+    expect(reads()).toHaveLength(0);
+    page(d.t);
+    await waitFor(() => expect(reads().length).toBeGreaterThan(0));
+    await d.answer(OFFER);
+    expect(await screen.findByTestId('browser.takeover.password')).toHaveTextContent('Ab3dEf7h');
+  });
 });

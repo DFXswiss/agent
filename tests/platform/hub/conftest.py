@@ -963,12 +963,15 @@ def check_response_signature(response: httpx.Response, exchange: Exchange) -> No
 
 SUMMARY_PATH = "/v1/me/subscriptions/summary"
 """The route whose figures are made after the request (SUB-SUMMARY-ORDER, `agent_hub.subscriptions.orders`)."""
+USAGE_PATH = "/v1/me/subscriptions/usage"
+"""The route that makes the figures of a chosen span after the request (SUB-USAGE-ORDER)."""
 SUMMARY_WAIT_SECONDS = 60.0
 
 
 class SignedClient:
     """Requests of one key (or anonymous) through the hub's test client. A read of `SUMMARY_PATH` follows its order as
-    the clients do and returns the answer with the figures (or the refusal); with `one_answer` in the request's
+    the clients do and returns the answer with the figures (or the refusal), and one of `USAGE_PATH` without an order
+    is repeated while the hub asks for it (`429`), as the agent tool does; with `one_answer` in the request's
     `extensions` it returns the first answer. So a time taken around it is that of all its requests together, never less
     than the slowest of them."""
 
@@ -984,8 +987,14 @@ class SignedClient:
         if self.auth is not None:
             kwargs.setdefault("auth", self.auth)
         response: httpx.Response = self.base.request(method, url, **kwargs)
-        if method == "GET" and url == SUMMARY_PATH and not (kwargs.get("extensions") or {}).get("one_answer"):
-            until = time.monotonic() + SUMMARY_WAIT_SECONDS
+        if method != "GET" or (kwargs.get("extensions") or {}).get("one_answer"):
+            return response
+        until = time.monotonic() + SUMMARY_WAIT_SECONDS
+        while url.partition("?")[0] == USAGE_PATH and response.status_code == 429:
+            assert time.monotonic() < until, "the figures were not made in time"
+            time.sleep(0.005)
+            response = self.base.request(method, url, **kwargs)
+        if url == SUMMARY_PATH:
             while response.status_code == 200 and "order" in response.json():
                 assert time.monotonic() < until, "the figures were not made in time"
                 time.sleep(0.005)

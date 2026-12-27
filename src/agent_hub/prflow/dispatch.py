@@ -11,16 +11,17 @@ The job never touches `live.WRITER`: it has the operation of the dispatch alone,
 there, and `prflow.live` never takes a marked start (`live._PENDING`).
 
 Every `INTERVAL_SECONDS` while the switches `hub_pr_orchestration` and `records_decide` are on, one pass reads the
-marked intents recorded within `store.LIVE_WINDOW` without any row in `hub.core_pull_intent_run`, oldest first, in pages
-of `LIMIT` after the last one it read (`_PENDING`, on the partial index `core_pull_intent_start`), at most `PAGES`
-pages, as `prflow.live` reads its own. Off, it reads and writes nothing.
+marked intents recorded within `store.LIVE_WINDOW`, but for its last minute (below), without any row in
+`hub.core_pull_intent_run`, oldest first, in pages of `LIMIT` after the last one it read (`_PENDING`, on the partial
+index `core_pull_intent_start`), at most `PAGES` pages, as `prflow.live` reads its own. Off, it does nothing.
 
 Each intent is first held without any record while the hub cannot write it (`Dispatcher.held`): the shared provider of
 DFX Agent's App is missing or not ready (`no_provider`), it acts for another organization than the intent's
 (`other_org`: the hub writes only for the organization whose installation the provider holds), the merge executor's
 scope of the organization is not known yet or does not decide on the intent's repository (`scope_unknown`,
 `github_access.Scope.known`, `Scope.decides`), or the provider waits out a rate limit (`throttled`). A held intent is
-counted as `held:<code>` and logged, and tried again by every pass until `store.LIVE_WINDOW` ends; then it is lost.
+counted as `held:<code>` and logged, and tried again by every pass until the last minute of `store.LIVE_WINDOW`; then it
+is lost.
 
 **A lost start is planned again.** A start that surely never left the hub - held until the window ended, `stale`, or
 refused before its first request (`refused:unsent_<code>`: the rate guard held it, its token could not be had, no
@@ -28,7 +29,12 @@ connection was made, `ready_writer.refusal`) - is not carried out (`store.read_d
 under a key of its own while the head still wants it (`plan.standing_key`). Before, it counted as carried out; the start
 of #3218 of DFXswiss/agent on 2026-12-27, planned while the quota was used up, was so spent, and since that repository
 gets no recovery (`light.manual_retry`) the head stayed without light checks until a person started them. A start of
-which one request was sent, or that GitHub answered, is never repeated so: its recovery is `ci_recover`.
+which one request was sent, or that GitHub answered, is never repeated so: its recovery is `ci_recover`. Nor is one
+refused for a lasting reason before any request (`not_found`, `cross_tenant`): the next would be refused as well.
+The planner counts a start without a record as lost once `store.LIVE_WINDOW` passed since it was recorded. So this job
+claims nothing in the last minute of that window (`live.MARGIN`), as `prflow.live`, and judges each start by its own
+time (`run_pass`, `clock`), once more right before its claim is written (`live._claim`): neither a slow pass nor a slow
+check of one start sends a start whose successor is planned already.
 
 Every other intent goes through `live._one`, the claim of `prflow.live`: the advisory lock of its key, the check that no
 other process ran it, the revalidation against the reader's newest row and the assessment of exactly its head with the
@@ -49,7 +55,7 @@ happens in a request path (KONZEPT E-88, E-93): only this job calls, from the hu
 
 One start never ends the pass: a failed read of the hold or of the trusted workflows (`Dispatcher.held`, `trusted_of`)
 is counted as `read_failed` of that start (`READ_FAILED`) and logged with its reason, the start keeps no record and
-waits for a later pass within `store.LIVE_WINDOW`, and the pass goes on with the next one. Neither a held start nor a
+waits for a later pass, as a held one, and the pass goes on with the next one. Neither a held start nor a
 `read_failed` counts towards the `LIMIT` outcomes that end a pass, since neither claimed anything. A failure inside
 `live._one` stays its `error` and counts, as in `prflow.live`: after a committed claim the start may have been sent
 and is never run again, so such errors keep the pass within `LIMIT` dispatches. A pass that stops before the
@@ -282,11 +288,19 @@ def trusted_of(pool: Any, row: Sequence[Any]) -> tuple[str, tuple[str, ...]]:
         return trusted_in(connection, cast(UUID, row[1]), int(row[2]))
 
 
-def _one(pool: Any, row: Sequence[Any], now: datetime, dispatcher: Any, assessor: Assessor) -> str:
+def _one(
+    pool: Any,
+    row: Sequence[Any],
+    now: datetime,
+    dispatcher: Any,
+    assessor: Assessor,
+    *,
+    clock: Callable[[], datetime] | None = None,
+) -> str:
     """One pending intent: `held:<code>` without a record while the hub cannot write it, else the claim, the write and
-    its outcome of `prflow.live` (`live._one`) with the light workflows of the repository's trusted file
-    (`trusted_of`); `ignored` for a marked row that is no start of the light checks in the mode `live`, which the
-    planner never records."""
+    its outcome of `prflow.live` (`live._one`, whose `clock` gives the times of the claim's last check and of
+    the outcome) with the light workflows of the repository's trusted file (`trusted_of`); `ignored` for a marked row
+    that is no start of the light checks in the mode `live`, which the planner never records."""
     if row[4] not in RECORDS_WRITES or row[9] != store.LIVE:
         return "ignored"
     try:
@@ -300,7 +314,7 @@ def _one(pool: Any, row: Sequence[Any], now: datetime, dispatcher: Any, assessor
     held = _held(name, trusted, dispatcher)
     if held is not None:
         return f"held:{held}"
-    return live._one(pool, row, now, dispatcher.bound(trusted), assessor)
+    return live._one(pool, row, now, dispatcher.bound(trusted), assessor, clock=clock)
 
 
 def _held(name: str, trusted: tuple[str, ...], dispatcher: Any) -> str | None:
@@ -322,19 +336,30 @@ def _deciding(row: Sequence[Any]) -> Assessor:
     return FactsAssessor(records=True) if live.restarts(str(row[4]), row[6]) else StartAssessor()
 
 
-def run_pass(pool: Any, now: datetime, dispatcher: Any, assessor: Assessor | None = None) -> dict[str, int]:
+def run_pass(
+    pool: Any,
+    now: datetime,
+    dispatcher: Any,
+    assessor: Assessor | None = None,
+    *,
+    clock: Callable[[], datetime] | None = None,
+) -> dict[str, int]:
     """One pass (module docstring); the count of each outcome (`held:<code>`, `locked`, `deferred`, `stale`, `done`,
-    `refused:<code>`, `failed`, `error`, `read_failed`)."""
+    `refused:<code>`, `failed`, `error`, `read_failed`). `clock` gives each start its own time; None: `now` for all."""
     counted: dict[str, int] = {}
-    start = now - store.LIVE_WINDOW
-    # after the position the last pass stopped at, else the oldest; `_PENDING` reads nothing older than the window
+    start = now - store.LIVE_WINDOW + live.MARGIN
+    # after the position the last pass stopped at, else the oldest; `_PENDING` reads nothing at or before `start`
     after: tuple[Any, Any] = RESUME[0] or (start, UUID(int=0))
     handled = 0
     for _ in range(PAGES):
         with transaction(pool) as connection:
             rows = connection.execute(_PENDING, (start, after[0], after[1], LIMIT)).fetchall()
         for row in rows:
-            name = _one(pool, row, now, dispatcher, _deciding(row) if assessor is None else assessor)
+            at = now if clock is None else clock()
+            if at - row[7] >= store.LIVE_WINDOW - live.MARGIN:
+                continue  # its window ended while the pass ran: the planner records the next one
+            deciding = _deciding(row) if assessor is None else assessor
+            name = _one(pool, row, at, dispatcher, deciding, clock=clock)
             counted[name] = counted.get(name, 0) + 1
             handled += name not in (live.DEFERRED, "locked", READ_FAILED) and not name.startswith("held:")
         if len(rows) < LIMIT:
@@ -355,7 +380,7 @@ def sweep(context: Any) -> dict[str, int]:
     switches = context.config.features
     if not (switches.enabled(HUB_PR_ORCHESTRATION) and switches.enabled(RECORDS_DECIDE)):
         return {}
-    return run_pass(context.pool, context.clock(), DISPATCHER[0])
+    return run_pass(context.pool, context.clock(), DISPATCHER[0], clock=context.clock)
 
 
 JOBS = (Job("prflow.dispatch", INTERVAL_SECONDS, sweep),)

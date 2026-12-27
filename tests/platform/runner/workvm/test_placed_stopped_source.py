@@ -11,7 +11,7 @@ import asyncio
 from collections.abc import Mapping
 from datetime import datetime, timedelta
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, cast
 
 import pytest
 
@@ -19,7 +19,7 @@ from agent_runner.operations.extensions import OperationFailed
 from agent_runner.sync.http import HubRefusal
 from agent_runner.workvm import manager as manager_module
 from agent_runner.workvm import placed_source, records, remote
-from agent_runner.workvm.manager import NOT_THERE, WorkVms
+from agent_runner.workvm.manager import NOT_THERE, CallFailed, WorkVms
 
 from .kit import SESSION, START, World, session
 from .test_placed_source import ID, OTHER, HubSide, answer, recorded, rows, wire, world
@@ -267,6 +267,51 @@ def test_a_vm_whose_kept_disk_is_gone_is_replaced_by_a_new_one(world: World) -> 
 
     world.run(body)
     assert set(rows(world)) == {("deleted", "idle", PLACEMENT, False), ("running", None, OTHER, True)}
+
+
+@pytest.mark.parametrize("status", [400, 404])
+def test_a_resume_the_hub_knows_no_placement_for_gets_a_new_vm(world: World, status: int) -> None:
+    """The hub refuses the resume and the stop after it: it keeps no disk, so nothing is left to wait for."""
+
+    async def body(vms: WorkVms) -> None:
+        hub = Keeping(resume=[HubRefusal(status, "refused")] * 2)
+        placed = wire(world, vms, hub)
+        await vms.stop(await recorded(vms), reason="credit_exhausted")
+        hub.answers = [answer("placed", OTHER), answer("running", OTHER)]
+        made = await vms.request(session(), {"cpus": 4})
+        assert made["workvm_id"] != ID
+        assert (hub.told, placed.unheard) == (["stop", "resume", "resume"], set())
+
+    world.run(body)
+    assert set(rows(world)) == {("deleted", "failed", PLACEMENT, False), ("running", None, OTHER, True)}
+
+
+def test_a_call_is_told_the_end_of_its_placement_and_never_a_stop(world: World) -> None:
+    """The three questions to the hub about one placement (`_state`, `_standing`): of the pass over the stopped VM, of
+    the resume, and of a call without a stream. Stopped it did not end; once its target's runner restarted it did, and
+    the next command says so and ends the VM."""
+
+    async def body(vms: WorkVms) -> None:
+        hub = Keeping()
+        placed = wire(world, vms, hub)
+        placed.ask = hub.start
+        vm = await recorded(vms)
+        assert await vms.stop(vm, reason="credit_exhausted")
+        assert await placed.settle(vms) == []
+        ended = placed.shell(vm).ended
+        assert ended is not None
+        assert not await ended()
+        assert (placed.over, rows(world)) == ({}, [KEPT])
+        assert (await vms.request(session(), {"cpus": 4}))["workvm_id"] == ID
+        hub.standing = answer("ended", reason="restart")
+        vms.deps.shell_for = cast(Any, placed.shell)
+        with pytest.raises(CallFailed) as caught:
+            await vms.call(None, session(), "workvm_exec", RUN)
+        assert caught.value.message.startswith("The command did not run: the work VM ended on its device")
+        assert rows(world) == [("deleted", "failed", PLACEMENT, False)]
+        assert (hub.told, hub.cancelled) == (["stop", "resume"], [(PLACEMENT, "stopped")])
+
+    world.run(body)
 
 
 def test_a_vm_that_went_while_its_resume_waited_is_not_asked_for(world: World) -> None:

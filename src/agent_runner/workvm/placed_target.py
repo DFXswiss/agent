@@ -323,7 +323,7 @@ class PlacedTarget:
         self.begun.discard(placement)
         await self._taken_up()
         try:
-            there = await self._stopped(placement, ran=ran)
+            there = await self._stop_with_disk(placement, ran=ran)
         except Exception as error:
             self._failed(placement, error)
             there = True
@@ -336,7 +336,7 @@ class PlacedTarget:
             state = await self._report(placement, "refused", refused)
             self.log(f"runner.workvm placed_kept placement_id={placement} reason={refused} state={state}")
 
-    async def _stopped(self, placement: str, *, ran: bool) -> bool:
+    async def _stop_with_disk(self, placement: str, *, ran: bool) -> bool:
         """End the VM of the placement with its disk kept; False when it is no longer here. One that still runs or whose
         end is not confirmed is left to the next list. `ran`: it served until now, so its keep time begins now, also
         when it was idle and stopped before the hub said so."""

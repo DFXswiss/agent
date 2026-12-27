@@ -1,12 +1,13 @@
 # The heavy results check of the release pull request develop -> staging (ADR-2559): has every heavy test run passed
-# within the limit (`max_age_hours` of tests/platform/heavy-suites.json)? Voluntary and by hand only, for a person who
-# wants to know before the release into main; no merge waits for its status:
+# within the limit (`max_age_hours` of tests/platform/heavy-suites.json)? The push run of develop judges that by itself
+# (`platform-pr-check`, scripts/list_checks.py) and holds the release through its job `check`. This start by hand only
+# judges the same head once more, for a person who wants to know what time has changed since the push:
 # `gh workflow run platform-heavy-results-check.yml`, or Actions -> heavy results check -> Run workflow, branch develop.
 # No push, pull request, comment, schedule or other workflow starts it, and it starts no test: it reads
 # docs/platform/test-results.csv and the source of the tests at the head of that pull request.
 #
-# The result is the commit status `heavy results check` on that head, which no ruleset requires. The status belongs to
-# the commit, so a newer head has none and needs a new start. The limit holds at the moment of judging
+# The result is the commit status `heavy results check` on that head, the one the push run posted, which no ruleset
+# requires. It changes nothing on the job `check` of that run. The limit holds at the moment of judging
 # (ADR-2559 point 10). A green status names no time and nothing ends it, so whoever needs it later starts the check
 # again (ADR-2559 point 14). The run posts `pending` before it judges, so one that is killed or breaks leaves that,
 # never the green status of an earlier run.
@@ -14,7 +15,7 @@
 # The status alone is forgeable, as `release gate` is (the header of platform-release-gate.yml): every account that
 # can push a branch of this repository can add a workflow with `statuses: write`, or start this one from a branch
 # whose file lacks the first step, and post `heavy results check` with the source GitHub Actions. That opens nothing,
-# since no merge waits for this status (ADR-2559 point 20).
+# since the job `check` holds develop -> staging, not this status (ADR-2559 point 20).
 #
 # The script comes from the commit of this workflow file and reads the head as data: nothing of the head runs. For
 # staging -> main the release gate makes the same check by itself.

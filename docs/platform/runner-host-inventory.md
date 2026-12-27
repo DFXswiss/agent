@@ -2,8 +2,8 @@
 
 Status: working basis, 2026-12-22, read at `develop` 5c5a013; the states of the work packages and of the work elsewhere read again on 2026-12-23 at `develop` 614fd22 and on 2026-12-24 at `develop` 0081b9a, ML-15 and the switches at `develop` 6be630f; the state below, ML-06, ML-15, ML-18 and the switches read again on 2026-12-27 at `develop` 7d69364.
 Defect a of ML-15 read again on 2026-12-27 at `develop` 17e2d3b.
-ML-05 and ML-06 read again on 2026-12-27 at `develop` 8fada99.
-ML-15 read again on 2026-12-27 at `develop` 1dcddca, ML-17 at `develop` e486697.
+ML-05 and ML-06 read again on 2026-12-27 at `develop` 8fada99, ML-05 once more at `develop` 2ed0221.
+ML-15 read again on 2026-12-27 at `develop` 1dcddca, ML-17 at `develop` 2ed0221.
 Owner's rule [E-96](KONZEPT.md#e-96) (2026-12-22, [ADR-2020](adr/2020-a-runner-device-runs-only-a-minimal-vm-launcher-on-macos.md)): on the macOS of a runner device runs at most one very small program that starts, stops and deletes Lima VMs for the hub.
 All other agent logic runs on the hub wherever possible and inside a Lima VM where it must be on the device, never on macOS; the worst case of a failure is one blocked VM.
 This inventory lists everything the platform runs or changes on the macOS of a runner device today, read from the code: processes and daemons, databases, accounts, packet filter, sudo rules, volumes, files, periodic jobs, and every place where code on the host looks up a user or a group or starts a process.
@@ -326,14 +326,16 @@ State on 2026-12-24 (`develop` 0081b9a; #1894, #2160 and #2167 at `develop` f750
 - Merged: ML-01, ML-02, ML-03, ML-04, ML-14, ML-16, ML-17, ML-19, ML-20, ML-21, ML-22, the first part and step 1 of the second part of ML-05, the first and second parts of ML-06 with the follow-up #3176, defect b of ML-15 and the first five parts of ML-18 with #2806; ML-03, ML-05, ML-06, ML-17, ML-18, ML-19, ML-20 and ML-22 are behind switches, each named in its package.
   - Since 2026-12-24: the second part of ML-06 (#2885, `develop` 7d69364), the fourth and fifth parts of ML-18 (#2804, `develop` e5e2957; #2802, `develop` 1c0f509), #2806 (`develop` 5f8ed9c) and the follow-ups of ML-15 and ML-16 (#2651, `develop` 7a85da7).
   - On 2026-12-27: step 1 of the second part of ML-05 (#3200, `develop` 564d32f) and the follow-up of ML-06 (#3176, `develop` 84a4ebb).
+  - Later on 2026-12-27 (read at `develop` 2ed0221, so the line "Merged" above is short of them): steps 2 and 3 of the second part of ML-05 with their follow-ups (#3292, `develop` 1cbbd9c, and #3342, `develop` 0ae6144; #3348, `develop` 17e2d3b, and #3376, `develop` 37cefb8) and point (a) of ML-17 (#2965, `develop` 457deb2); see their packages.
 - Open in the placement step: the acceptance of ML-17, the rest of ML-18 (its package names it: the announcement of `work.placed`, the wiring of `spawn`, the places of a device socket for calls (#3341), the end-to-end test and its acceptance on `dev` with three devices) and the rest of ML-19 (its acceptance, its switch and its violations over 100 ms).
-- In work, an open draft of the task of ADR-2020: #3292, step 2 of the second part of ML-05 (the image executor on the archive channel).
+- In work, an open draft of the task of ADR-2020: #3292, step 2 of the second part of ML-05 (the image executor on the archive channel); merged since (`develop` 1cbbd9c, see above).
 - Closed without merge: #2902 (the session VM fetches a checkout itself), closed on 2026-12-27 as superseded by #3055 (`develop` 8699de4, the addendum of [ADR-370](adr/370-github-quota.md) "Git data travels over the Git protocol")
   - Its codeload link would add a counted GitHub request and a read of GitHub from inside the session VM ([E-93](KONZEPT.md#e-93)), and GitHub's archive is not the commit's tree.
 - Switches, as `src/agent_hub/features.json` holds them at `develop` 7d69364: `vm_launcher`, `central_images`, `guest_hub_link`, `ci_check_anywhere` and `placement_free_figure` on in `dev`, `stg`, `prd` and `local`; `child_anywhere` on in `dev`, `stg` and `prd`, off in `local`; `placed_test_runs` on in `local` only; `work_vm_anywhere` off everywhere.
   - Of the conditions #2588 (`develop` 80a273b) names as not met, those of `central_images` and `child_anywhere` are open points of ML-05 and ML-17.
-- Not started, no pull request: steps 3 to 5 of the second part of ML-05 and ML-07 to ML-13.
-  - The rest of ML-06 after its second part and #3176 has no merged code; whether another pull request of it exists is not verified.
+- Not started, no pull request: steps 4 and 5 of the second part of ML-05 (step 3 merged since, see above) and ML-07 to ML-13.
+  - The rest of ML-06 after its second part and #3176 has no merged code, and no open pull request builds it (the open pull requests read on 2026-12-27 at `develop` 90ac40e).
+    - What touches it since #3176 is #3355 (`develop` 7aee267), a repair of the runner tests that expect both forms of a VM's ID in the guest link answers; it builds no part of ML-06.
 - Closed without code of its own: defect a of ML-15, by ADR-2928 (#2928), read on 2026-12-27 at `develop` 17e2d3b (see its package).
   - Still open of ML-15: one to-do of the reviews of #2232 that #2651 named and left open, and the review to-dos of #2232 and #2651 not judged here (see its package).
 - What runs on macOS is unchanged: the launcher is built and signed (ML-04) but installed on no device until ML-08, so every item of the tables above still runs there, the runner daemon included.
@@ -371,9 +373,14 @@ State on 2026-12-24 (`develop` 0081b9a; #1894, #2160 and #2167 at `develop` f750
   - State: the first part, the hub's side, merged (#2231, `develop` 7e9a1ad), behind the switch `central_images` (its environments in `src/agent_hub/features.json`); #2579 (merged, `develop` f0ca32c) shortens the audit-lock span of its place pass (ADR-1191, [F-PR2579](hub-call-inventory/F-PR2579.md))
   - The second part is cut into five steps ([contracts/changes/ML-05.md](../../contracts/changes/ML-05.md), "Second part"); each step and what is open for it:
     - Step 1, the placed image builds in the device's desired state: merged (#3200, `develop` 564d32f); `GET /v1/device/state` carries `vm_images`, inert while no runner announces `vm.image_build` or `central.images` (`agent_runner/sync/ws.py`).
-    - Step 2, the image executor on the archive channel: merged (#3292), its review follow-up in #3342; the executor takes the kind `vm_image` for the entries of `vm_images.stores`, reports `stored` and `refused`, and serves `GET /archive/v1/images/<sha256>` to the launcher's signed fetch, dormant until an executor announces `central.images`, which comes with step 4.
+    - Step 2, the image executor on the archive channel: merged (#3292, `develop` 1cbbd9c), its review follow-up merged with #3342 (`develop` 0ae6144).
+    - Step 2, what it does: the executor takes the kind `vm_image` for the entries of `vm_images.stores`, reports `stored` and `refused`, and serves `GET /archive/v1/images/<sha256>` to the launcher's signed fetch, dormant until an executor announces `central.images`, which comes with step 4.
     - Step 2, open: the bounds of an upload come from the hub's entry, which no root signs, so an executor stores at most 64 GiB per entry and checks every byte against the reported digest.
-    - Step 3, the builder inside the build VM (the chroot mode of the provisioning, a compressed qcow2): in work (#3348, open draft); `images/provision/chroot-build.sh` with `agent_runner.vm.golden_chroot` runs the golden's own steps in a chroot of a build VM without KVM and leaves a compressed qcow2 with its SHA-256 and size, called by nothing until step 4.
+    - Step 3, the builder inside the build VM (the chroot mode of the provisioning, a compressed qcow2): merged (#3348, `develop` 17e2d3b) with its follow-up #3376 (`develop` 37cefb8), no switch ([contracts/changes/ML-05.md](../../contracts/changes/ML-05.md), "Step 3").
+    - Step 3, what it does: `images/provision/chroot-build.sh` with `agent_runner.vm.golden_chroot` runs the golden's own steps in a chroot of a build VM without KVM and leaves a compressed qcow2 with its SHA-256 and size, called by nothing until step 4.
+    - Step 3, the follow-up #3376: the result of `close` is read before the phase counts as done, and every failure of a phase (an exit code other than 0, a shell that times out or breaks, a result of `close` out of form or above the bound) announces `image.failed` with the phase and raises `golden_chroot_failed`.
+    - Step 3, also of #3376: `discard` never raises an `Exception`, so the build's own error stays the one raised.
+    - Step 3, since #3465: a `close` line nested too deep for the JSON decoder (`RecursionError`) counts as out of form and fails the same way.
     - Step 3, measured in a test VM without KVM (`tr-15e00faa5b92`, 4 cores): 145.4 s, a qcow2 of 1.49 GiB.
     - Step 3, open: `inspect`, the probes and `build.json` under the image's own kernel; the smoke that needs a booted guest (services, health, selftest, TUI, updates), so the parity with an image built the old way; the identity of the Lima default user in one image for every device; the build time in a build VM of a Mac.
     - Step 4, the device side in the loop of the central builds: not started; open are the root signature of an image order (unsigned today, `contracts/api/platform-image-builds.request.json`) and the delivery of the source commit into the build VM.
@@ -486,11 +493,13 @@ State on 2026-12-24 (`develop` 0081b9a; #1894, #2160 and #2167 at `develop` f750
   - State on 2026-12-24: the text of #2046 makes switching `child_anywhere` on wait for the acceptance of ADR-1774 section 6 on two devices
   - Open: #2588 (merged, `develop` 80a273b) changed the environments of `child_anywhere` and names that acceptance as not run
   - Left, first part: the acceptance of ADR-1774 section 6 on two devices; (b) the child of a test workgroup's shared task VM (ADR-112)
-  - Point (a), a runner feature that starts a hub-placed child from the request its device holds: closed by #2965 (merged, `develop` 457deb2) with the feature `subagent.beside` (ADR-2928, [contracts/changes/START-CONFIRMED.md](../../contracts/changes/START-CONFIRMED.md), ADR-1774 gap V5 (a)), not behind a switch
-    - The runner announces `subagent.beside` (`agent_runner/sync/ws.py`, `FEATURES`; `agent_hub/device/features.py` `SUBAGENT_BESIDE`)
-    - The hub's filter of a child placed later takes the parent's device like every other one once that runner announced it (`agent_hub/sessions/child_retry.py` `taking`), for a first child that waited and for the next attempt of a refused or withdrawn child alike
+  - Point (a), a runner feature that starts a hub-placed child from the request its device holds: closed by #2965 (merged, `develop` 457deb2) with the feature `subagent.beside` (ADR-2928, [contracts/changes/START-CONFIRMED.md](../../contracts/changes/START-CONFIRMED.md), ADR-1774 gap V5 (a))
+    - The device feature `subagent.beside` has no switch of its own: the runner announces it (`agent_runner/sync/ws.py`, `FEATURES`; `agent_hub/device/features.py` `SUBAGENT_BESIDE`)
+    - The hub's filter of a child placed later takes the parent's device like every other one once that runner announced it (`agent_hub/sessions/child_retry.py` `taking`, under `fitting`)
+    - For the next attempt of a refused or withdrawn child this works whatever the hub switch `child_anywhere` says: the sweep reads its candidates through `waiting_candidates` while the switch is on and through `candidates` while it is off, both with `fitting`
+    - A first child that waits since its registration exists only while `child_anywhere` is on: only `placement._by_order`, which `device_for` takes while the switch is on (`_beside_parent` while it is off, never `Waits`), makes one (`agent_hub/sessions/child_retry.py` module docstring, "Such a child is created only while the hub switch `child_anywhere` is on")
+    - While the switch is on, such a first child of its task's program also waits, instead of being denied, where only the parent's device of such a runner could ever take it (`_by_order`, beside `other_mover`), and the sweep places it there by the same `taking`
     - The hub lists such a child in the parent's device's own `sessions` with `child_prompts` and without `parent_elsewhere`; that runner starts it like a child of a parent elsewhere, from its own request, and follows it as a local child from its session row on (`agent_runner/subagents/remote.py`, "Beside its parent")
-    - A first child of its task's program also waits, instead of being denied, where only the parent's device of such a runner could ever take it (`agent_hub/operations/placement.py` `_by_order`, beside `other_mover`)
     - Not run: the acceptance on two devices; the hub places no child on its parent's device until that device's runner release announces the feature
     - #3402 built the same point with a feature of its own and, after #2965 merged, keeps none of that code
   - Left, second part: (c) a parent whose runner lacks `capacity.move`; (d) a review subagent of its own program never starts on its parent's device at its registration (#1988, stated as a rule by the amendment of 2026-12-21 of ADR-1882)
@@ -526,6 +535,10 @@ State on 2026-12-24 (`develop` 0081b9a; #1894, #2160 and #2167 at `develop` f750
   - Covered by, sixth part, no VM outlives its source: pull request #3319, inert until a device announces `work.placed` ([contracts/changes/ML-18-ORPHANED-PLACEMENTS.md](../../contracts/changes/ML-18-ORPHANED-PLACEMENTS.md))
     - `placed_source.py` keeps an end without a VM row until the hub took it (runner migration `20261227132219_workvm_placement_end`) and reports every minute the placements it holds
     - the hub ends a running placement two reports in a row do not name (`agent_hub/workplace/store.py` `held`, hub migration `20261227132217_work_placement_missing`)
+  - Covered by, a call without an answer: pull request #3460, without effect until a runner announces `work.placed`
+    - after a restart of the target's runner no call runs twice, and the source ends an open one with the hub's word on the placement (`PlacedShell`, `remote.Sent`)
+    - the tool error says once whether the command ran, did not run or may have run (`manager.CommandLost`), and the VM ends at once
+    - a device that becomes unready between its two looks asks the hub before it refuses (`WorkVms.obtain`)
   - Covered by, stop and resume of a placed VM, the runner: pull request #3469, after the hub's part #3455, inert until a device announces `work.placed` ([contracts/changes/ML-18-STOPPED-PLACEMENTS-RUNNER.md](../../contracts/changes/ML-18-STOPPED-PLACEMENTS-RUNNER.md))
     - `placed_source.py` has the hub stop a session's or task's VM and starts it again from its disk on the same target, or says why not
     - `placed_target.py` keeps the disk of a stopped placement, also over a restart of the daemon (runner migration `20261227194730_workvm_kept_placement`)
@@ -669,13 +682,13 @@ The packages above take up this work instead of repeating it.
 
 State of the pull requests read on 2026-12-23 at `develop` 614fd22 and on 2026-12-24 at `develop` 0081b9a, #1894, #1963, #2160, #2167, #2232, #2233 and #2579 at `develop` f75018a, #2233, #2234 and #2651 at `develop` 1f1aa14, #2579 at `develop` 003f945; a pull request named merged has its merge commit on develop, and the owner of an open one is the task whose session its title names.
 
-- The packages of this inventory merged since 2026-12-22: #2019 (ML-01), #2031 (ML-02), #2109 (ML-03), #2230, #2470 and #2564 (ML-04), #2231 and #2579 (ML-05), #2235, #2336 and #2885 (ML-06), #2058 (ML-14), #2232 and #2651 (ML-15), #2233 (ML-16), #2046 and #2466 (ML-17),
+- The packages of this inventory merged since 2026-12-22: #2019 (ML-01), #2031 (ML-02), #2109 (ML-03), #2230, #2470 and #2564 (ML-04), #2231, #2579, #3200, #3292, #3342, #3348 and #3376 (ML-05), #2235, #2336 and #2885 (ML-06), #2058 (ML-14), #2232 and #2651 (ML-15), #2233 (ML-16), #2046, #2466 and #2965 (ML-17),
   - #2097, #2142, #2172, #2236, #2804, #2802 and #2806 (ML-18), #1776 (ML-19), #2098 and #2171 (ML-20), #2059 (ML-21) and #2139 (ML-22); their packages name the commits.
 - ADR-1932 section 2 and section 3: the gates RG-01 to RG-04 leave the runner (WP-29); #1938 (WP-29a), #1939 (WP-29b) and #1967 (WP-29c) are merged; the minimum rises for VM operation only, which is all the launcher does.
 - runner-coordination-inventory.md P1 to P12: P3 (#1968, with its follow-up #2084), P9a (#1965) and P9b (#1970) are merged; P11a and P11b take the CI controller off the device, and #2009, which changed the controller meanwhile, is merged.
 - runner-logic-inventory.md WP-00 to WP-34: WP-00 (#1966) is merged.
 - ADR-1774: #1776 (merged) places every test run on the least loaded eligible device behind the switch `placed_test_runs` and streams its sealed workspace and result over the device sockets; it is ML-19, and what is left of it is named there.
-- ADR-1774 V5: #1845 placed a subagent's VM by the central order alone and let a child wait without a device; it was merged and then reverted on develop by #2036 (d5d3322), and #2046 (merged) brings it back behind the switch `child_anywhere`; ML-17 is #2046 with the acceptance and four open points.
+- ADR-1774 V5: #1845 placed a subagent's VM by the central order alone and let a child wait without a device; it was merged and then reverted on develop by #2036 (d5d3322), and #2046 (merged) brings it back behind the switch `child_anywhere`; ML-17 is #2046 with the acceptance and four open points (state of 2026-12-24); since then #2965 (merged, `develop` 457deb2) closed point (a) (see ML-17).
 - The device state's children (#1894, merged, `develop` 0a5f080, also the repair of the violation V1) go into ML-18.
 - Pull request #1865 (disk use of every VM) and #1849 (a hard lifetime of every test and CI VM) are merged; #1865 changes the runner's VM handling that ML-09 moves.
 
@@ -692,6 +705,11 @@ The dependencies of the packages, read on 2026-12-23 in their inventories and on
 - P9: P9a and P9b are merged; `P9.json` keeps the watch (`github_pr_watch`) and `github/pullbatch.py`, and nobody builds that rest.
 - P11b: not built (the CI job queue on the hub, WP-20); no open pull request builds it.
 - ADR-538 P4: built in parts on develop (among them #1371, #1384, #1412, #1418, #1462 and #1846, and the container mode of the logins #1860); no open pull request is titled for its rest.
+  - It is the package that takes the GitHub operations, the checkouts among them, off the runner devices (ADR-538 section 7 step 5); read on 2026-12-27 at `develop` 90ac40e.
+  - The central executor is active on the hub host since the owner's approval of 2026-12-21 (#1962, `develop` 58ac228, [central-executor.md](runbooks/central-executor.md) §2 and §13).
+  - Still no operation type runs there: the executor ends every operation handed to it as not executed (`agent_runner/central/execution.py:24`, `NOT_EXECUTED` at line 87).
+  - The session device's side is not wired: nothing calls it (`agent_runner/central/session.py:43`), and no runner announces `central.handover` (`agent_runner/sync/ws.py`, `CENTRAL_FEATURES`), so every GitHub operation still runs in the session device's runner.
+  - Left, as ADR-538 section 4b point 8 names it: the task owner from a source the executor trusts, the `operation.params` event, the wiring of the hand-over into the pipeline, and the archive channel of sessions for the workspace types.
 - ADR-538 section 4c (the image builds of the CI controller's loop, part of P4): built (#1396, #1397, #1419, #1449, #1461); ML-05 builds on it.
 - ADR-538 P5 (central platform key), P6 (strip) and P7 (sealed content, section 4a): not built; no open pull request builds them.
 - The violations of the hub call inventory that ADR-1776 section 8 repairs before `placed_test_runs` is widened:
