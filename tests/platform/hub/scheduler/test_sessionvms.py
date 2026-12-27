@@ -5,8 +5,11 @@ from __future__ import annotations
 
 from datetime import timedelta
 from typing import Any
+from uuid import UUID
 
+import psycopg
 import pytest
+from psycopg import sql
 
 from agent_hub.agents.combinations import CLAUDE_CODE
 from agent_hub.agents.combinations import CODEX as CODEX_PROGRAM
@@ -213,6 +216,46 @@ def test_a_full_vm_leaves_a_new_one_only_where_the_cpu_holds_it(desk: Desk) -> N
     assert "full(cpu need=4 free=0.80)" in refused.detail
     measure(desk, device, vm, 6000)
     assert decide(desk) == Placement(device.id, 2500)  # the join asks the device for no core
+
+
+def test_the_plan_for_all_values_reads_the_fresh_samples_by_their_index(
+    desk: Desk, owner: psycopg.Connection[Any]
+) -> None:
+    """A registration plans the read once for all values (`agent_hub.operations.rehearsal.KEEP_PLANS`): also then the
+    fresh samples come by `metric_latest_recent`, never with the whole table, which keeps the last sample of every
+    ended session."""
+    device = desk.scene.device
+    vm = vm_with(desk, device)
+    now = desk.hub.clock()
+    owner.execute(
+        "INSERT INTO hub.metric_latest (entity_kind, entity_id, ts, device_id, state, mem_used_bytes)"
+        " SELECT 'session', md5('ended-' || n)::uuid::text, %s - make_interval(mins => 5 + n * 7919 %% 20011),"
+        " %s, 'stopped', 1 FROM generate_series(1, 20000) n",
+        (now, device.id),
+    )
+    owner.execute("VACUUM ANALYZE hub.metric_latest")
+    values = {
+        "wg": UUID(desk.wg),
+        "device": None,
+        "fresh": now - sessionvms.FRESH,
+        "refused": now - sessionvms.REFUSED_FOR,
+        "await": now - sessionvms.AWAIT,
+    }
+    text = sessionvms.STATEMENT
+    for number, name in enumerate(values, start=1):
+        text = text.replace(f"%({name})s", f"${number}")
+    with desk.hub.pool.connection() as connection:
+        connection.execute("SET LOCAL plan_cache_mode = force_generic_plan")
+        connection.execute(f"PREPARE probe (uuid, uuid, timestamptz, timestamptz, timestamptz) AS {text}")
+        try:
+            run = sql.SQL("EXECUTE probe ({})").format(sql.SQL(", ").join(map(sql.Literal, values.values())))
+            plan = "\n".join(row[0] for row in connection.execute(sql.SQL("EXPLAIN (ANALYZE) ") + run))
+            found = [row[1] for row in connection.execute(run) if row[1] is not None]
+        finally:
+            connection.execute("DEALLOCATE probe")
+    assert found == [vm]
+    assert "metric_latest_recent" in plan, plan
+    assert "Seq Scan on metric_latest" not in plan, plan
 
 
 # --- which VM takes one ---

@@ -119,7 +119,7 @@ def _statement(fresh: str, sample: str) -> str:
 
 STATEMENT = _statement(
     " sampled AS MATERIALIZED (SELECT entity_id, mem_used_bytes FROM hub.metric_latest"
-    " WHERE entity_kind = 'session' AND ts > %(fresh)s),",
+    " WHERE entity_kind = 'session' AND ts > %(fresh)s AND ts <= 'infinity'),",
     " LEFT JOIN sampled m ON m.entity_id = s.id::text",
 )
 DEVICE_STATEMENT = _statement(
@@ -131,8 +131,10 @@ statement: `STATEMENT` of every device, `DEVICE_STATEMENT` of one (`device`). Th
 `session_vm_occupying` and `session_vm_suspended`, the refusals by `session_join_failed`, the pending sessions by
 `session_vm_pending`. The samples of the sessions of one device come by the primary key of `metric_latest`, those of
 every device from its fresh rows read once (`metric_latest_recent`): thousands of single probes by a text key took more
-than half of the statement. The runner names a session's VM with its transition to `vm_ready`, so only a session before
-that state has none."""
+than half of the statement. Their upper bound `infinity` excludes nothing: with a lower bound alone the plan for all
+values, which a registration takes (`agent_hub.operations.rehearsal.KEEP_PLANS`), expects a third of the table and may
+read it whole, as in `agent_hub.central.device_state.ROUTED`. The runner names a session's VM with its transition to
+`vm_ready`, so only a session before that state has none."""
 
 
 @dataclass(frozen=True)
