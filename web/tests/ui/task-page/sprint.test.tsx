@@ -267,6 +267,7 @@ describe('a change of the sprint and the points', () => {
     await act(async () => answer.resolve({ task: { ...row, sprint_id: S1, points: 8 } }));
     await waitFor(() => expect(screen.queryByTestId('task.sprint.pending')).toBeNull());
     expect(live).toHaveTextContent('now has Sprint 1 and Story points: 8 story points.');
+    expect(t.client.of(FIELDS)).toHaveLength(1);
   });
 
   it('takes points away while the sprints are still read', async () => {

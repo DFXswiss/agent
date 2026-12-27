@@ -37,9 +37,10 @@ def test_a_step_delivers_only_a_prompt_received_before_it() -> None:
     main = prompts.Main("s1", at(-1), 0, "idle", done_at=steps, since=at(-1))
     (routed,) = prompts.route([one, two, three], [main], "t")
     assert (routed.delivered, routed.pending) == ((one, two), (three,))
+    assert routed.steps == (at(6), at(3833))  # the step that delivered each of them
     # counted without times: the first n prompts, as before (the old rule took the third prompt as delivered)
     (counted,) = prompts.route([one, two, three], [prompts.Main("s1", at(-1), 3, "idle")], "t")
-    assert counted.pending == ()
+    assert (counted.pending, counted.steps) == ((), (None, None, None))
     # the hub's processes may record a step up to `STEP_SKEW` before the prompt it delivered
     assert prompts.delivered_count([one], (at(0) - prompts.STEP_SKEW,)) == 1
     assert prompts.delivered_count([one], (at(0) - prompts.STEP_SKEW - timedelta(microseconds=1),)) == 0

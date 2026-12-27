@@ -38,7 +38,7 @@ from agent_hub.device.features import (
 )
 from agent_hub.operations import placement, remote
 from agent_hub.operations.register import CHILD_VERSION_REFUSAL, DEVICE_WAITING_REFUSAL, TASK_LIVE_REFUSAL
-from agent_hub.scheduler import diskroom, jobs, load
+from agent_hub.scheduler import delivery, diskroom, jobs, load
 from agent_hub.scheduler import reschedule as scheduler_reschedule
 from agent_hub.scheduler import signals as scheduler_signals
 from agent_hub.scheduler.core import Candidate, Capacity
@@ -197,6 +197,35 @@ def test_a_child_leaves_a_strained_parent_device_that_is_not_short(ops: Ops) -> 
     _operation, answer = ops.decide(parent, SUBAGENT)
     assert answer.get("child_elsewhere") is True
     assert _device_of(ops, answer["child_session_id"]) == ops.scene.other_device.id
+
+
+@pytest.fixture
+def late() -> Iterator[Callable[[Ops, list[Actor]], None]]:
+    """Too many prompts wait on the devices: their runners are delayed (`agent_hub.scheduler.delivery`)."""
+
+    def mark(ops: Ops, devices: list[Actor]) -> None:
+        waits = delivery.Waits(delivery.DELAYED_THRESHOLD, 60.0)
+        delivery.STATE.keep(delivery.Measured(ops.hub.clock(), {device.id: waits for device in devices}))
+
+    delivery.STATE.keep(None)
+    yield mark
+    delivery.STATE.keep(None)
+
+
+@pytest.mark.parametrize("parent_too", [False, True])
+def test_a_strained_parent_device_keeps_the_child_while_the_only_other_one_is_delayed(
+    ops: Ops, late: Callable[[Ops, list[Actor]], None], parent_too: bool
+) -> None:
+    """Review 2 of #3095: a delayed device takes work last, also after a strained one. The strain of the parent's device
+    sent the child to the delayed one all the same; when both are delayed, the strain decides as before."""
+    _task, parent = ops.session()
+    other = ops.scene.other_device
+    _strained(ops, ops.device, queued=2)
+    _capacity(ops, other, children=3)
+    late(ops, [ops.device, other] if parent_too else [other])
+    _operation, answer = ops.decide(parent, SUBAGENT)
+    assert _device_of(ops, answer["child_session_id"]) == (other.id if parent_too else ops.device.id)
+    assert bool(answer.get("child_elsewhere")) is parent_too
 
 
 def test_the_least_strained_device_takes_the_child_whatever_the_scores(ops: Ops) -> None:
