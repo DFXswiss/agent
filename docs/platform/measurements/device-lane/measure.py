@@ -387,6 +387,15 @@ def drive(scene: Scene, rounds: int, *, load: bool) -> Counter[str]:
     return answers
 
 
+def told(answers: Counter[str]) -> str:
+    """What the answers of a phase say beside its figures: those other than 200, and a load that ran short."""
+    refused = {name: count for name, count in answers.items() if name != SHORT and not name.endswith(" 200")}
+    text = f"\nAnswers other than 200: {refused or 'none'}"
+    if answers[SHORT]:
+        text += f"\n\nLess load at the end: {answers[SHORT]} of {DEVICES} devices had no push left"
+    return text
+
+
 def split(request: list[Any]) -> dict[str, float]:
     """One request in its parts (ms): the waits do not overlap the statements."""
     _name, ms, thread, pool, db, _statements = request
@@ -455,11 +464,7 @@ def main() -> int:
                 base.wait_for(result.exists, hub, "the hub wrote no figures", log)
                 figures[phase] = json.loads(result.read_text(encoding="utf-8"))
                 report(options.title, phase, figures[phase])
-                short = answers.pop(SHORT, 0)
-                refused = {name: count for name, count in answers.items() if not name.endswith(" 200")}
-                print(f"\nAnswers other than 200: {refused or 'none'}", flush=True)
-                if short:
-                    print(f"\nLess load at the end: {short} of {DEVICES} devices had no push left", flush=True)
+                print(told(answers), flush=True)
             slow = [line for line in log.read_text(encoding="utf-8").splitlines() if "hub.slow" in line]
             print(f"\nThe hub's lines of requests over {BUDGET_MS:g} ms: {len(slow)}")
         finally:
