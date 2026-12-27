@@ -278,6 +278,15 @@ def test_without_the_hubs_go_nothing_runs(tmp_path: Path) -> None:
     assert runs.deleted == ["run_ended"]
 
 
+def test_a_key_the_hub_refuses_for_another_one_is_told_apart_from_an_attempt_that_is_gone(tmp_path: Path) -> None:
+    made, _logs = make(tmp_path, Hub([HubRefusal(409, "id_conflict")]))
+    answer = asyncio.run(made._report(PLACEMENT, "alive", run_key="A" * 43))
+    assert answer == {"state": "run_key_taken", "go": False}
+    assert asyncio.run(made._report(PLACEMENT, "alive")) == {"state": "gone", "go": False}
+    made, _logs = make(tmp_path, Hub([HubRefusal(404, "not_found")]))
+    assert asyncio.run(made._report(PLACEMENT, "alive", run_key="A" * 43)) == {"state": "gone", "go": False}
+
+
 def test_a_result_for_a_source_without_verified_keys_is_not_sealed(tmp_path: Path) -> None:
     hub = Hub([{"state": "accepted"}, {"state": "running", "go": True}, {"state": "ended"}])
     made, logs = make(tmp_path, hub)

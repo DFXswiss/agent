@@ -366,6 +366,7 @@ def night(tmp_path: Path, row: str, ms: str) -> tuple[int, str]:
         f"GET /v1/me,337.3,{REAL},\n",
         f"GET /v1/me,337.3,{REAL},2026-12-25T00:00:00Z\n",  # its time is over
         f"GET /v1/me,400.0,2026-12-26T01:00:00.000Z,{UNTIL}\n",  # a slower value of an earlier night
+        "GET /v1/me,400.0,2026-12-26T01:00:00.000Z,\n",  # the same, not ignored
     ],
 )
 def test_a_faster_test_value_never_replaces_a_slow_one_of_production(
@@ -394,6 +395,27 @@ def test_every_other_test_value_is_entered(
     assert code == 0
     assert f"GET /v1/me,{ms},2026-12-26T09:00:00.000Z,{until}\n" in text
     assert capsys.readouterr().out == ""
+
+
+def test_a_slow_night_and_the_end_of_the_ignore_open_no_way_for_a_fast_value(tmp_path: Path) -> None:
+    path = tmp_path / "response-times.csv"
+    path.write_text(HEADER + f"GET /v1/me,337.3,{REAL},{UNTIL}\n", encoding="utf-8")
+    path.with_name(times.PRODUCTION).write_text(
+        f"endpoint,duration_ms,measured_at\nGET /v1/me,337.3,{REAL}\n", encoding="utf-8"
+    )
+
+    def enter(at: str, ms: str, *options: str) -> str:
+        lines = io.StringIO(line(at, "GET", "/v1/me", ms))
+        assert times.main(["--file", str(path), *options], stdin=lines) == 0
+        return path.read_text(encoding="utf-8").splitlines()[1]
+
+    slower = enter("2026-12-25T01:00:00Z", "400.0", "--keep-production")
+    assert slower == f"GET /v1/me,400.0,2026-12-25T01:00:00.000Z,{UNTIL}"
+    times.ignore(path, "GET /v1/me", "")
+    assert enter("2026-12-26T01:00:00Z", "5.0", "--keep-production") == "GET /v1/me,400.0,2026-12-25T01:00:00.000Z,"
+    # a pull request that touches the endpoint enters its own value, and the next night renews that one
+    assert enter("2026-12-26T09:00:00Z", "20.0") == "GET /v1/me,20.0,2026-12-26T09:00:00.000Z,"
+    assert enter("2026-12-26T20:00:00Z", "5.0", "--keep-production") == "GET /v1/me,5.0,2026-12-26T20:00:00.000Z,"
 
 
 def test_without_the_values_of_production_nothing_is_written(
