@@ -343,12 +343,10 @@ describe('the one state of a device', () => {
     const low = {
       status: statusJson('restricted', ['capacity_low']),
       capacity_low: true,
-      capacity_reasons: ['memory', 'slots', 'promised', 'queued'],
+      capacity_reasons: ['memory', 'promised', 'queued'],
       capacity: {
         vm_memory_budget_mib: 1,
         vm_memory_used_mib: 0,
-        vm_slots_total: 4,
-        vm_slots_free: 0,
         pool_ready: 0,
         cpus: 24,
         vms_queued: 3,
@@ -357,12 +355,12 @@ describe('the one state of a device', () => {
     for (const [locale, words, plain] of [
       [
         'en',
-        'Capacity low: memory and VM places · All VM places promised · VM starts queued: 3',
+        'Capacity low: memory · All memory for VMs promised · VM starts queued: 3',
         'Little room left for new VMs',
       ],
       [
         'de',
-        'Kapazität knapp: Arbeitsspeicher und VM-Plätze · Alle VM-Plätze zugesagt · VM-Starts in der Warteschlange: 3',
+        'Kapazität knapp: Arbeitsspeicher · Arbeitsspeicher für VMs ganz zugesagt · VM-Starts in der Warteschlange: 3',
         'Wenig Platz für neue VMs',
       ],
     ] as const) {

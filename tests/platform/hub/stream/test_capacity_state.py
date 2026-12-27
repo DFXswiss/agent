@@ -23,7 +23,7 @@ from tests.platform.hub.stream.support import LiveHub, device_key, wait_for
 ROOT = Path(__file__).resolve().parents[4]
 FIXTURES = ROOT / "contracts" / "fixtures"
 HEARTBEAT = json.loads((FIXTURES / "ws/device/heartbeat/valid/memory-queue.json").read_text())
-"""The M6's heartbeat as its runner sends it now: 11.5 GiB really free, one VM slot, two work VMs of 8 GiB waiting."""
+"""The M6's heartbeat as its runner sends it now: 11.5 GiB really free, two work VMs of 8 GiB waiting."""
 SERVED = json.loads((FIXTURES / "api/org-devices.response/valid/capacity-reasons.json").read_text())["devices"][0]
 """The M6's row as the hub serves it (the fixture the web and the agent tool read)."""
 M6 = HEARTBEAT["capacity"]
@@ -39,7 +39,7 @@ def _beat(scene: Scene, hub: HubHarness, live: LiveHub, capacity: dict[str, int]
     client = live.device(device_key(hub.keys, scene.device, scene.org))
     assert client.hint()["type"] == "hello"
     client.heartbeat(capacity)
-    # the two counters of a runner before ADR-819 are accepted and dropped: never stored (`DROPPED_CAPACITY_KEYS`);
+    # the counters of an older runner are accepted and dropped: never stored (`DROPPED_CAPACITY_KEYS`);
     # the load measurement is stored in its history and on the device's two columns, not in the capacity
     kept = {key: value for key, value in capacity.items() if key not in (*DROPPED_CAPACITY_KEYS, *LOAD_KEYS)}
     assert wait_for(lambda: _stored(hub, scene.device.id) == kept)
@@ -68,7 +68,7 @@ def _lists(scene: Scene) -> dict[str, dict[str, Any]]:
 
 
 def test_the_m6_waits_for_its_queue_and_is_not_short_of_memory(scene: Scene, hub: HubHarness, live: LiveHub) -> None:
-    """The M6: 11.5 GiB really free and one VM slot, two work VMs of 8 GiB in its queue. The warning stays (the queue
+    """The M6: 11.5 GiB really free, two work VMs of 8 GiB in its queue. The warning stays (the queue
     will take the RAM; it shows room and orders no devices, ADR-819), but it names the queue, not the memory, and the
     row is exactly what the web and the agent tool are tested with."""
     _beat(scene, hub, live, HEARTBEAT["capacity"])
@@ -76,7 +76,7 @@ def test_the_m6_waits_for_its_queue_and_is_not_short_of_memory(scene: Scene, hub
         assert (row["capacity_low"], row["capacity_reasons"]) == (True, ["queued"]), name
         assert row["capacity"] == {key: value for key, value in M6.items() if key not in LOAD_KEYS}, name
     # the warning, its reasons and the figures the web card draws (`Capacity.fields`)
-    figures = ("capacity_low", "capacity_reasons", "memory_use", "session_limit")
+    figures = ("capacity_low", "capacity_reasons", "memory_use")
     served = {key: SERVED[key] for key in figures}
     # the served fixture is the hub's answer for this heartbeat, apart from the counters it does not need
     org_row = _lists(scene)["org"]
@@ -98,7 +98,7 @@ def test_the_m6_waits_for_its_queue_and_is_not_short_of_memory(scene: Scene, hub
             {"memory_free_mib": 1024, "memory_measured_free_mib": 1024, "memory_queued_mib": 0, "vms_queued": 0},
             ["memory"],
         ),
-        # the RAM is free, every VM place is promised: `promised`
+        # the RAM is free, all of it is promised: `promised`
         ({"memory_free_mib": 0, "memory_promised_mib": 57344, "memory_queued_mib": 0, "vms_queued": 0}, ["promised"]),
         # nothing waits and 11.5 GiB are free: no warning at all
         ({"memory_queued_mib": 0, "vms_queued": 0}, []),

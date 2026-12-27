@@ -453,6 +453,7 @@ FEATURES = (
     "log.policy",
     "log.support",
     "log.trust",
+    "log.capacity",
     "vm.choice",
     "github.identities",
 )

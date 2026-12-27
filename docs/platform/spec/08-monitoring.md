@@ -312,7 +312,7 @@ The guest diagnostics of §1.1, §4.1 and §6 (VM rows, charts, series, metrics 
 - Metric: `agent_runner_device_outbox_held` / `agent_runner_device_outbox_held_scopes` (items and scopes waiting in the scope queues of the outbox, outside the backlog; KOR-08, KOR-10)
   - Type: gauge
   - Labels: –
-- Metric: `agent_runner_device_vm_slots_total` / `_free` / `agent_runner_device_vm_memory_budget_bytes` / `_used_bytes` / `agent_runner_device_pool_ready`
+- Metric: `agent_runner_device_vm_memory_budget_bytes` / `_used_bytes` / `agent_runner_device_pool_ready`
   - Type: gauge
   - Labels: –
 - Metric: `agent_runner_device_capacity_low`
@@ -882,7 +882,7 @@ never pushed there; `PROJECT.md`):
 
 - Asset: `dashboards/agent-platform-devices.json`
   - Target path in the infrastructure repo: `grafana/provisioning/dashboards/json/Agent platform/`
-  - Content: per `server`: slots total/free, pool, VM memory budget, VMs by state, outbox backlog, hub connected, sync fatal; uid `agent-platform-devices`
+  - Content: per `server`: free RAM (the VM memory budget less what the host uses), idle CPU cores and free disk (both from node_exporter), pool, VM memory budget, VMs by state, outbox backlog, hub connected, sync fatal; uid `agent-platform-devices`
 - Asset: `dashboards/agent-platform-vms.json`
   - Target path in the infrastructure repo: same folder
   - Content: variable `vm` from `label_values(agent_runner_vm_state, vm)`; CPU, memory vs limit, disk, network, uptime, sessions by state, probe

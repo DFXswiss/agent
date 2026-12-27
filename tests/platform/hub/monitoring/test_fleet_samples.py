@@ -34,7 +34,6 @@ FULL: dict[str, Any] = {
     "uptime_seconds": 3600,
     "reachable": True,
     "state": "running",
-    "free_vm_slots": 2,
     "free_mem_bytes": 2**30,
     "cpu_busy_ratio": 0.25,
     "cpu_job_busy_ratio": 0.5,

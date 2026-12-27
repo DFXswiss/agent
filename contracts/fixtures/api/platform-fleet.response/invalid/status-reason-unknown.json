@@ -13,8 +13,6 @@
       "capacity": {
         "vm_memory_budget_mib": 65536,
         "vm_memory_used_mib": 16384,
-        "vm_slots_total": 8,
-        "vm_slots_free": 6,
         "pool_ready": 0
       },
       "capacity_low": false,
@@ -27,7 +25,6 @@
         "low_below_mib": 6553.6
       },
       "load": null,
-      "session_limit": null,
       "latest": null,
       "stale": true,
       "cpu_share": null,
