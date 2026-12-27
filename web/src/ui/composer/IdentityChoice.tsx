@@ -7,11 +7,13 @@
 // hold no own account of the viewer (ADR-628), so a writer of another person's task never sees one the hub would refuse. Shown only when there is
 // a choice, or with `always` (a task with a stored choice, which stays listed as the current value when it is not
 // offered, so a writer can keep or clear it). In a private organization only the owner's own accounts are offered and
-// a line says that GitHub actions always use the task owner's released own account. With a company account chosen a line says
-// what that means: the company account commits and opens the pull request, the person who gave the instruction is
-// named as co-author (when that person has an own GitHub account).
+// the (i) beside the label says that GitHub actions always use the task owner's released own account. With a company
+// account chosen the same (i) says that the company account commits and opens the pull request. Who is named as co-author
+// stands in the open below the choice: the person who gave the instruction (when that person has an own GitHub account),
+// for text typed into the task's window the task owner (ADR-636).
 import { useId } from 'react';
 import { usableIdentities } from '../../core/github/identities';
+import { Info, InfoRow } from '../calm/Info';
 import { useStore } from '../hooks/useStore';
 import { useI18n } from '../i18n';
 import { PickerSelect } from '../lists/PickerSelect';
@@ -70,11 +72,23 @@ export function IdentityChoice({
   // no longer use) stays visible as the current value until a writer picks another one
   const stored = value !== AUTOMATIC && !usable.some((item) => item.id === value);
   const known = stored ? state.identities.find((item) => item.id === value) : undefined;
+  const isPrivate = log !== null && log.private;
   return (
     <div className="flex flex-col gap-1">
-      <label htmlFor={id} className="text-sm">
-        {t('identities.task.label')}
-      </label>
+      <InfoRow
+        info={
+          (isPrivate || company) && (
+            <Info topic={t('identities.task.label')} testId={`${testId}.info`}>
+              {isPrivate && t('identities.task.private')}
+              {company && t('identities.task.company.about')}
+            </Info>
+          )
+        }
+      >
+        <label htmlFor={id} className="text-sm">
+          {t('identities.task.label')}
+        </label>
+      </InfoRow>
       <PickerSelect
         id={id}
         className="min-h-11 rounded border border-gray-400 px-4"
@@ -88,14 +102,10 @@ export function IdentityChoice({
         onChange={onChange}
         testId={testId}
       />
-      {log !== null && log.private && (
-        <p className="text-xs text-gray-600" data-testid={`${testId}.private`}>
-          {t('identities.task.private')}
-        </p>
-      )}
+      {/* whose name the choice shows at GitHub is a consent: it stays in the open (C15) */}
       {company && (
-        <p className="text-xs text-gray-600" data-testid={`${testId}.company`}>
-          {t('identities.task.company')}
+        <p className="text-xs text-gray-600" data-testid={`${testId}.co-author`}>
+          {t('identities.task.co-author')}
         </p>
       )}
     </div>

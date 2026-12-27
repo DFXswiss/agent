@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import shutil
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -110,13 +111,16 @@ def test_the_measure_has_a_version_of_its_own(tmp_path: Path) -> None:
 
 
 def test_the_version_follows_what_a_session_reads(tmp_path: Path) -> None:
-    rules = tmp_path / "RULES.md"
-    text = candidate.RULES.read_text(encoding="utf-8")
-    rules.write_text(text, encoding="utf-8")
+    rules = Path(shutil.copytree(candidate.RULES.parent, tmp_path / "harness")) / candidate.RULES.name
+    text = rules.read_text(encoding="utf-8")
     same = candidate.version(rules=rules)
     assert same == candidate.version()
     rules.write_text(text + "\nOne more rule.\n", encoding="utf-8")
     assert candidate.version(rules=rules) != same
+    rules.write_text(text, encoding="utf-8")
+    entry = rules.parent / "operations" / "github.commit.md"
+    entry.write_text(entry.read_text(encoding="utf-8") + "  One more sentence.\n", encoding="utf-8")
+    assert candidate.version(rules=rules) != same, "a session reads the reference as well"
     skill = tmp_path / "skills" / "one" / "SKILL.md"
     skill.parent.mkdir(parents=True)
     skill.write_text("# One\n", encoding="utf-8")

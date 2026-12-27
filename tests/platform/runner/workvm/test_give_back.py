@@ -7,6 +7,7 @@ from __future__ import annotations
 import asyncio
 import dataclasses
 import hashlib
+import shlex
 import subprocess
 import sys
 import time
@@ -222,7 +223,8 @@ def test_unsaved_work_keeps_the_vm_and_a_resume_starts_it_again(
     assert any(line.endswith(f"reason=session_paused unsaved={cause}") for line in world.logs)
 
 
-def test_files_brought_back_from_the_vm_are_saved(world: World) -> None:
+@pytest.mark.parametrize("path", ["out", "out/", "./out"])
+def test_files_brought_back_from_the_vm_are_saved(world: World, path: str) -> None:
     """A build result the session took with `workvm_sync` `from_vm` is in its workspace, although no mirror pushed it;
     the same file changed again afterwards is unsaved."""
     out = {"report.txt": b"result"}
@@ -230,7 +232,7 @@ def test_files_brought_back_from_the_vm_are_saved(world: World) -> None:
     async def body(vms: WorkVms) -> None:
         vm = await worked(world, vms)
         world.helper.pack = pack_tar(out, executable=[])
-        await vms.call(None, session(), "workvm_sync", {"direction": "from_vm", "path": "out"})
+        await vms.call(None, session(), "workvm_sync", {"direction": "from_vm", "path": path})
         assert vms.baselines[vm.id].brought == {"out/report.txt": hashlib.sha256(b"result").hexdigest()}
         _pack(FILES | {"out/report.txt": b"result, changed"})(world)
         assert await vms._unsaved(vm) == "changed_files"
@@ -238,6 +240,24 @@ def test_files_brought_back_from_the_vm_are_saved(world: World) -> None:
         await paused(world, vms)
         assert await vms.give_back_pass() == [vm.id]
         assert vms.baselines == {}
+
+    world.run(body)
+
+
+def test_a_deletion_the_workspace_did_not_take_is_not_saved(world: World) -> None:
+    """The session brought a change back, so its file differs from the mirror: the merge keeps it when the VM deletes it
+    afterwards, and the deletion is in no workspace."""
+
+    async def body(vms: WorkVms) -> None:
+        world.workspace = FILES | {"out/a.txt": b"pushed", "out/b.txt": b"b"}
+        vm = await worked(world, vms)
+        for pack in ({"a.txt": b"changed", "b.txt": b"b"}, {"b.txt": b"b"}):
+            world.helper.pack = pack_tar(pack, executable=[])
+            world.workspace = {"out/a.txt": b"changed", "out/b.txt": b"b"}
+            await vms.call(None, session(), "workvm_sync", {"direction": "from_vm", "path": "out"})
+        assert vms.baselines[vm.id].gone == set()
+        _pack(FILES | {"out/b.txt": b"b"})(world)
+        assert await vms._unsaved(vm) == "deleted_files"
 
     world.run(body)
 
@@ -624,7 +644,8 @@ def _write(root: Path, path: str) -> Path:
 @pytest.fixture
 def tree(tmp_path: Path) -> Path:
     """A work VM's file system right after its task volume was opened, with what installs and services write later."""
-    for start in (unsaved.CGROUPS, "/run/systemd/transient", "/usr/lib/systemd/system", "/usr/local/lib", "/var/spool"):
+    starts = ("/run/systemd/transient", "/run/user", "/usr/lib/systemd/system", "/usr/local/lib", "/var/spool")
+    for start in (unsaved.CGROUPS, *starts):
         (tmp_path / start[1:]).mkdir(parents=True)
     _write(tmp_path, "etc/systemd/system/image.service")
     _write(tmp_path, "etc/cron.daily/image")
@@ -632,16 +653,22 @@ def tree(tmp_path: Path) -> Path:
     (tmp_path / unsaved.MARK[1:]).mkdir(parents=True)
     time.sleep(0.05)  # the change time of a file has the granularity of the kernel's clock
     for left_out in (
+        *("root/.nuget/v3-cache/x", "etc/systemd/system/multi-user.target.wants/lima-guestagent.service"),
         *("etc/hosts", "etc/systemd/system/lima-guestagent.service", "usr/bin/tool", "usr/local/lib/python3/x.py"),
         *("mnt/lima-cidata/user-data", "workspace/a.txt", "workspace/node_modules/a\\b", "var/lib/dpkg/status"),
         *("root/.cache/repo/.git/config", "root/.cargo/registry/x", "root/.bashrc", "root/.bash_history"),
         *("root/.config/tool/settings", "root/.local/bin/tool", "home/lima/.npm/x", "tmp/node-compile-cache/x"),
         *("var/lib/docker/overlay2/a/.git/config", "var/lib/docker/volumes/metadata.db", "var/log/syslog"),
+        *("run/systemd/transient/session-5.scope", "run/user/606/systemd/units/x", "root/.pub-cache/hosted/x/.git/x"),
+        *("run/systemd/system/netplan-ovs-cleanup.service", "root/go/pkg/mod/x/x.go", "root/go/pkg/sumdb/x"),
+        *("run/systemd/system/systemd-networkd-wait-online.service.d/10-netplan.conf", "root/.nuget/packages/x"),
+        *("root/.ssh/authorized_keys", "root/.ssh/known_hosts", "root/.gnupg/trustdb.gpg", "root/.gnupg/crls.d/x"),
     ):
         _write(tmp_path, left_out)
     return tmp_path
 
 
+ROOTS = unsaved.ROOT_SLICE.removeprefix(unsaved.CGROUPS + "/")
 linux = pytest.mark.skipif(sys.platform != "linux", reason="the looks run in the Linux work VM, with GNU find")
 
 
@@ -660,6 +687,8 @@ linux = pytest.mark.skipif(sys.platform != "linux", reason="the looks run in the
         ),
         *("usr/src/x", "usr/local/src/r/x", "var/www/x", "var/lib/postgresql/16/main/base", "opt/x"),
         *("var/lib/docker/volumes/v1/_data/x", "var/lib/docker/containers/a/config.v2.json"),
+        *("root/.ssh/id_ed25519", "root/.gnupg/private-keys-v1.d/A.key", "var/lib/git/r.git/HEAD"),
+        *("root/.gnupg/secring.gpg", "root/.nuget/local/Example.1.0.0.nupkg"),
         *("root/.config/systemd/user/x.service", "root/.local/share/containers/storage/volumes/v/_data/x"),
     ],
 )
@@ -682,11 +711,21 @@ def test_the_first_look_finds_what_may_still_write_and_what_no_pack_names(tree: 
     for unit in (
         *("etc/systemd/system/mine.service", "usr/lib/systemd/system/postgresql.service", "etc/cron.d/mine"),
         *("etc/crontab", "etc/init.d/mine", "var/spool/cron/crontabs/root", "etc/systemd/user/mine.timer"),
+        *("run/systemd/system/mine.service", "run/systemd/transient/run-r1.scope"),
+        *("run/systemd/transient/run-r1.timer", "run/systemd/transient/session-c1.scope"),
+        *("run/user/0/systemd/transient/run-r1.service", "etc/cron.d/netplan-backup", "etc/cron.d/workvm-mine"),
+        *("etc/systemd/system/netplan-export.service", "run/systemd/system/netplan-mine.service"),
+        *("etc/systemd/system/lima-mine.service", "etc/systemd/system/x.service.d/10-netplan.conf"),
     ):
         written = _write(tree, unit)
         assert unsaved.cause_of(_found(unsaved.first_argv(), tree)) == "in_use", unit
         written.unlink()
-    for running in ("workvm.slice/workvm-jobs.slice/workvm-job-j-1.service", "system.slice/docker-1.scope"):
+    for linked in ("etc/systemd/system/multi-user.target.wants/cron.service", "etc/cron.d/linked"):
+        (tree / linked).parent.mkdir(parents=True, exist_ok=True)
+        (tree / linked).symlink_to("/usr/bin/tool")
+        assert unsaved.cause_of(_found(unsaved.first_argv(), tree)) == "in_use", linked
+        (tree / linked).unlink()
+    for running in ("workvm.slice/workvm-jobs.slice/workvm-job-j-1.service", "system.slice/docker-1.scope", ROOTS):
         cgroup = tree / unsaved.CGROUPS[1:] / running
         cgroup.mkdir(parents=True)
         assert unsaved.cause_of(_found(unsaved.first_argv(), tree)) == "in_use"
@@ -722,7 +761,8 @@ def test_the_looks_start_only_where_every_image_has_a_directory() -> None:
     argv = unsaved.first_argv()
     assert argv[:5] == ["sudo", "-n", "env", "LC_ALL=C", "find"]
     assert argv[5 : argv.index("-ignore_readdir_race")] == [
-        *("/sys/fs/cgroup", "/run/systemd", "/etc", "/usr/lib/systemd", "/usr/local/lib", "/var/spool", "/workspace"),
+        *("/sys/fs/cgroup", "/run/systemd", "/run/user", "/etc", "/usr/lib/systemd", "/usr/local/lib", "/var/spool"),
+        "/workspace",
     ]
     assert unsaved.outside_argv()[5:7] == ["/", "-ignore_readdir_race"]
     assert unsaved.cause_of(b"") is None
@@ -736,8 +776,13 @@ def test_only_what_a_tool_makes_anew_is_left_out_of_the_comparison() -> None:
     assert left("dist/", ".env", "node_modules/") == ["dist", ".env"]
     for lost in ("build/", "coverage/", "dist/report.html", "link"):
         assert left(lost) is None, lost
-    many = {f"{number:05}" + "a" * 200: "x" for number in range(400)}
+    many = {f"{number:05}" + "a" * 200: "x" for number in range(500)}
     assert unsaved.left_to_compare(sync.Packed({}, list(many), frozenset()), many) is None  # too long a command
+    short = {f"{number:010}": "x" for number in range(6000)}
+    assert unsaved.left_to_compare(sync.Packed({}, list(short), frozenset()), short) is None  # each with its place
+    fits = list(short)[:4000]
+    assert unsaved.left_to_compare(sync.Packed({}, fits, frozenset()), short) == fits
+    assert len(shlex.join(unsaved.left_argv(["a b" * 3] * 4000))) < 128 * 1024
 
 
 def test_a_mirrored_file_the_vm_ignores_is_no_deletion() -> None:

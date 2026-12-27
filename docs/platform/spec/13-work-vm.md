@@ -860,6 +860,11 @@ refused address-independently; private ranges are in the table.
   `watcher_unhooked`, `anchor_mismatch`, …).
   While it reloads and verifies the watcher it holds the lock
   `/var/run/agent.workvm.lock` (so does `uninstall`); the maintenance daemon leaves the watcher alone meanwhile.
+- `agent-runner workvm prove` (runner account, daemon settings) asks the running daemon for a proof that it starts work VMs, and changes nothing else.
+  It writes `workvm_proof_request` (`<id> <UTC time>`) into `runner.sync_state` and waits up to 900 s for `workvm_proof_result` (`<id> <cause>`, `-` for none).
+  The daemon's task `workvm_proof` looks every 5 s: it checks the boundary without the cached answer, starts a VM without a session, task or organization, checks the boundary again and deletes the VM; a device that is not ready is asked again every 10 s for 300 s.
+  Output `runner.workvm.proof state=<proven|failed> cause=<starting|slots|image|volume|boundary|no_room|start|silent|-> seconds=<n>`, exit 1 unless `proven`.
+  Every update of a runner ends with it (platform-release.md §2.5).
 - HOT-57: when the slot number shrinks (it follows the RAM), the slot accounts beyond it (`<prefix>wvm<NN>` up to 249)
   stay, but `install` first writes the wrapper and sudoers without them (the runner can no longer act as them), then
   kills every process of them before the new anchor loads (while the old anchor still names them); the new anchor ends
@@ -867,7 +872,7 @@ refused address-independently; private ranges are in the table.
   An installation the device started itself (`agent_runner.workvm.cli` `main`, ADR-1821 section 14) refuses instead while such an account runs a VM (`workvm_slots_busy`).
   With `--check` it changes nothing and answers, before the runner restarts, whether the settings give the device fewer slots than are installed, or one the anchor blocks, while a slot account runs a VM.
   With `--check-running`, for a runner that is not restarted, it refuses such a change whether a VM runs or not (`workvm_slots_changed`).
-  It never adds a slot: it keeps to those the installed wrapper names, which are the ones a runner counts at its start; when that wrapper names none of the slots of the settings or is an older one without a UID table, it refuses with `workvm_slots_busy` and `unknown`.
+  It never adds a slot: it keeps to those the installed wrapper names, which are the ones a runner counts at its start; when that wrapper names none of the slots of the settings or is an older one without a UID table, or is gone while the anchor is installed, it refuses with `workvm_slots_busy` and `unknown`.
   It refuses the same way unless every account the wrapper names and every UID the anchor blocks is found, because a lookup that fails looks like a missing account.
   `check` accepts such
   block-all rules of accounts that are not slots.
@@ -1054,7 +1059,7 @@ machine-id at first boot (cloud-init new instance-id).
     a Docker volume or of a container that no longer runs, and every `.git` there.
     Left out are only named places: the trees of the system and its package managers, the state of the image's services,
     and the caches, settings and histories the tools keep in a home directory (`SYSTEM_TREES`, `INSTALLED`,
-    `HOME_CACHES`, `HOME_FILES`);
+    `HOME_CACHES`, `HOME_FILES`), but not the private keys in `~/.ssh` and `~/.gnupg`;
   - every `.git` below `/workspace`, also in a git-ignored directory;
   - every file there that `workvm_sync` would bring back and that differs from the workspace: changed or new in the VM,
     or deleted there without the deletion being brought back;
@@ -1063,7 +1068,8 @@ machine-id at first boot (cloud-init new instance-id).
     Exempt are dependencies and caches a tool makes anew (`REMADE`, for example `node_modules`) and mirrored files that
     still have their content; only the execute bit of such a file is not compared.
 
-  Any doubt keeps the VM as a stopped one: a job, a background process of a job, a container, a service or cron table
+  Any doubt keeps the VM as a stopped one: a job, a background process of a job, also one started through `su -` or
+  `systemd-run`, a container, a service or cron table
   the task made or installed (whether it runs or not), or a call that still runs, a look that fails or takes longer than 30 seconds, a VM that does not answer, a runner restart since the last mirror, a last mirror of only a part of the workspace, a missing
   or incomplete checkpoint, a session VM that is gone or was replaced since (the work VM may then hold the only copy), a
   file that only the workspace of an ended session holds, a subagent's own VM (it has no checkpoint of its own).
