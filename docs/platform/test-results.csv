@@ -97,7 +97,7 @@ hub/credentials: own login occupancy,2026-12-24T20:52:10Z,181.125,4,pass,
 
 hub/credentials: program login,2026-12-25T02:30:06Z,248.329,4,pass,
 
-hub/crypto and db,2026-12-27T06:47:32Z,136.635,4,pass,
+hub/crypto and db,2026-12-27T08:48:31Z,134.060,4,pass,
 
 hub/dates and events,2026-12-26T20:54:35Z,215.879,4,pass,
 
@@ -155,7 +155,7 @@ hub/monitoring,2026-12-27T05:53:40Z,278.732,4,pass,
 
 hub/monitoring: capacity and delivery,2026-12-26T21:58:17Z,325.193,2,fail,2027-01-24T00:00:00Z
 
-hub/monitoring: fleet and devices,2026-12-27T05:19:41Z,486.230,4,pass,
+hub/monitoring: fleet and devices,2026-12-27T08:43:05Z,383.307,4,pass,
 
 hub/monitoring: github,2026-12-26T12:03:42Z,233.589,2,pass,
 
@@ -179,7 +179,7 @@ hub/outbox,2026-12-26T20:41:16Z,163.663,2,pass,
 
 hub/placement,2026-12-26T22:12:52Z,149.244,4,fail,2027-01-10T00:00:00Z
 
-hub/platform,2026-12-27T05:57:31Z,84.384,4,pass,
+hub/platform,2026-12-27T08:42:05Z,92.205,4,pass,
 
 hub/profiles and reports,2026-12-27T07:14:52Z,141.903,4,fail,2027-01-10T00:00:00Z
 
