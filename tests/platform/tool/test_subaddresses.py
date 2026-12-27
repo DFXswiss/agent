@@ -427,6 +427,50 @@ def test_the_owner_stores_what_is_due_and_what_no_longer_opens_to_its_record(mon
         assert (item["org_id"], item["epoch"], _opened(account, record, item)) == (ORG, EPOCH, email)
 
 
+def test_the_owners_further_program_logins_are_opened_by_their_id(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review 1 of #3378, finding 5: beside the primary login every further one of the second program with work is read
+    by its ID and opened, whatever became of the primary one; one that is gone, does not open or whose body does not
+    pass its contract is `unreadable`, and one without work is not read."""
+    ids = [f"0193002d-0000-7000-8000-0000000000e{number}" for number in range(6)]
+    good, moved, gone, closed, malformed, idle = ids
+    program = {"kind": "openai_subscription", "version": 1}
+    entries = [{**program, "id": record, "sealed": [], "due": [ORG]} for record in (PROGRAM, good)]
+    entries.append({**program, "id": moved, "sealed": [sealed("old@example.com", record=moved)], "due": []})
+    entries += [{**program, "id": record, "sealed": [], "due": [ORG]} for record in (gone, closed, malformed)]
+    entries.append({**program, "id": idle, "sealed": [], "due": []})
+    account = Account({"/v1/me/subscriptions": {"own_addresses": entries}})
+    bodies: dict[str, dict[str, Any]] = {
+        good: {"token": jwt({"email": "good@example.com"}), "kind": "oauth_login"},
+        moved: {"relogin": "logged_out", "email": "moved@example.com"},
+        malformed: {"token": 5},
+    }
+    read: list[str] = []
+
+    def fetch(_account: Any, record: str) -> dict[str, Any] | None:
+        read.append(record)
+        return None if record == gone else {"owner_id": USER, "record": {"sig": SIG}}
+
+    def open_own(_account: Any, record: str, _answer: Any, _keys: Any, *, kind: str) -> tuple[Any, Any]:
+        assert kind == "openai_subscription"
+        if record in (PROGRAM, closed):
+            raise subscriptions.Unverifiable("decrypt_failed")
+        return {"version": 3}, bodies[record]
+
+    monkeypatch.setattr(subscriptions, "fetch", fetch)
+    monkeypatch.setattr(subscriptions, "open_own", open_own)
+    monkeypatch.setattr(Account, "cred_keys", lambda _self: {1: KEY}, raising=False)
+    monkeypatch.setattr(subaddresses, "_own_program_opened", lambda _account: "unopened")
+    found = subaddresses.store(account, type("Args", (), {"org": None})(), None)
+    assert found["written"] == [{"id": good, "orgs": [ORG]}, {"id": moved, "orgs": [ORG]}]
+    assert found["skipped"] == [skip(record, "unreadable") for record in (PROGRAM, gone, closed, malformed)]
+    assert read == [PROGRAM, good, moved, gone, closed, malformed]
+    writes = dict(puts(account))
+    for record, email in ((good, "good@example.com"), (moved, "moved@example.com")):
+        write = writes[f"/v1/subscriptions/{record}/addresses"]
+        assert (write["version"], write["sig"], _opened(account, record, write["addresses"][0])) == (3, SIG, email)
+    assert all(body == {} for body in bodies.values())
+
+
 def test_a_record_that_does_not_open_or_lacks_a_key_is_skipped_with_its_reason_and_next_step(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

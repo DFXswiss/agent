@@ -13,7 +13,7 @@
     },
     "use": {
       "type": "object",
-      "description": "the plaintext mirror of the use sealed in the moved record, as in PUT /v1/subscriptions/{id}; only with record (400 request_invalid, pointer /use). Absent, from a client before 2026-12-27: the mirror moves with the record; a record that comes to an organization without one serves that organization, an openai_subscription record that comes back to a person serves nobody else",
+      "description": "the plaintext mirror of the use sealed in the moved record, as in PUT /v1/subscriptions/{id}; only with record (400 request_invalid, pointer /use). Absent, from a client before 2026-12-27: the mirror moves with the record; an openai_subscription record that comes to an organization without one serves that organization, a claude_subscription record is measured only, and a record that comes back to a person serves nobody else",
       "properties": {
         "pool": {
           "type": "boolean"

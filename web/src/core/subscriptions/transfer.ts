@@ -8,7 +8,8 @@
 // - The browser opens the record with its present owner's key before anything is sent - a record that does not open
 //   starts no job -, records the job (`POST /v1/orgs/{org}/subscription-transfers`), seals the record for the new owner
 //   under its newest epoch with the same ID and the next version and stores it (`PUT .../items/{id}`). The hub moves no
-//   key and sees no body; there is never a second copy of a login.
+//   key and sees no body; there is never a second copy of a login. The sealed body names whom the record serves at its
+//   new owner (`servedBy`).
 // - A login of the second program whose access token is renewed within the next minutes does not move (`renewal_due`):
 //   the provider rotates the refresh token with every renewal, and one written to the former owner after the move would
 //   leave the moved record with a dead one. A newer version stored before the write is opened and sealed again, once.
@@ -26,7 +27,14 @@ import type { Identity } from '../crypto/keys';
 import type { Secret } from '../crypto/secret';
 import { ensureOrgKey, orgKeys } from '../credentials/orgkeys';
 import { currentKey, fetchRecord, openRecord, ownKeys } from '../credentials/records';
-import { fetchSubscription, KIND, mirrorOfUse, openSubscription, type Program } from '../credentials/subscriptions';
+import {
+  fetchSubscription,
+  isUse,
+  KIND,
+  mirrorOfUse,
+  openSubscription,
+  type Program,
+} from '../credentials/subscriptions';
 import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
 import { RequestError, type RequestsContext, requestErrorCode } from '../requests/client';
@@ -184,8 +192,24 @@ function namesUse(error: HubError): boolean {
   return error.code === 'request_invalid' && Array.isArray(pointers) && pointers.includes('/use');
 }
 
+/** The body a moved record holds at its new owner (ADR-1882, amendment of 2026-12-27; `_seal_use` of
+ *  `agent_platform.orgsubs`). At the organization a record of the first program without a use names the organization,
+ *  because a runner from before that change refuses one that names none; every runner opens an organization's record of
+ *  the second program without one. Back at the user a use that names this organization alone ends, for both programs:
+ *  it is the organization's own, and a person's record serves others only by the person's choice. */
+function servedBy(move: Move, body: OpenedLogin['body']): OpenedLogin['body'] {
+  if (move.direction === 'to_org') {
+    if (move.program !== 'claude' || body.use !== undefined) return body;
+    return { ...body, use: { pool: false, orgs: [move.org] } };
+  }
+  const { use, ...rest } = body;
+  const own = isUse(use) && !use.pool && use.orgs.length === 1 && use.orgs[0] === move.org;
+  return own ? rest : body;
+}
+
 /** Seals the opened record for its new owner and stores it as the job's item; false when a newer version is stored. */
 async function store(context: RequestsContext, move: Move, job: string, login: OpenedLogin): Promise<boolean> {
+  const body = servedBy(move, login.body);
   const { epoch, key } = await targetKey(context, move);
   const header = newHeader({
     id: login.id,
@@ -196,12 +220,12 @@ async function store(context: RequestsContext, move: Move, job: string, login: O
     author: move.userId,
     ts: formatTime(context.now()),
   });
-  const record = await sealCredential(key, header, bodyJson(login.body), move.identity.sig.privateKey);
+  const record = await sealCredential(key, header, bodyJson(body), move.identity.sig.privateKey);
   const path = `${base(move.org)}/${encodeURIComponent(job)}/items/${encodeURIComponent(login.id)}`;
   const item = { record, expected_version: login.version };
   // the mirror of the sealed use, as every write of a record sends it
-  const use = mirrorOfUse(login.body, move.direction === 'to_org' ? move.org : undefined);
-  const put = (body: unknown): Promise<unknown> => context.client.request('PUT', path, { body });
+  const use = mirrorOfUse(body, move.direction === 'to_org' ? move.org : undefined);
+  const put = (sent: unknown): Promise<unknown> => context.client.request('PUT', path, { body: sent });
   try {
     const answer = await put({ ...item, ...use }).catch((error: unknown) => {
       // a hub from before 2026-12-27 knows no `use` here

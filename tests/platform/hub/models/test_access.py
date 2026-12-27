@@ -1052,8 +1052,8 @@ def org_further(
 ) -> str:
     """A subscription the organization owns (ADR-1892), released for its sessions, with a reading whose five-hour
     window is `used` percent full (or with `windows`; without either: never read); `kind`: of the first agent program,
-    or `openai_subscription` of the second one, which may be the organization's `primary` record of the kind. The
-    database writes its use for the organization (the trigger `credential_org_use_insert`). Sealed under the
+    or `openai_subscription` of the second one, which may be the organization's `primary` record of the kind. Its use
+    names the organization, as the client or the database writes it (`credential_org_use_insert`). Sealed under the
     organization's credential key of epoch 1, signed by `author`, and held by the scene's device (a wrap of the current
     epoch, `eligibility.ORG_KEY_HOLDER`); its record ID."""
     org, record = keys.org, uuid7()
@@ -1089,6 +1089,14 @@ def org_further(
         T0,
         T0,
         primary,
+    )
+    keys.execute(
+        "INSERT INTO hub.subscription_use (credential_id, owner_id, pool, orgs, set_at) VALUES (%s, %s, false, %s, %s)"
+        " ON CONFLICT (credential_id) DO NOTHING",
+        record,
+        org,
+        json.dumps([org]),
+        T0,
     )
     if used is not None:
         windows = [window("five_hour", used, format_time(LATER)), window("seven_day", 0, format_time(LATER))]

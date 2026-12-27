@@ -381,9 +381,35 @@ second program (`address_fallback`, None without a fallback and for the first pr
 open, or whose body does not pass its contract, is not named: nothing of it is written."""
 
 
+def _further_programs(account: Any, record_ids: list[str]) -> Opened:
+    """The version, signature and address of the caller's further records of the second program `record_ids`, each read
+    by its ID and opened with the caller's `CK`; one that is gone, cannot be read, does not open or whose body does not
+    pass `contracts/credentials/openai_subscription.json` (`valid_program_subscription`) is left out."""
+    from agent_platform import subscriptions  # noqa: PLC0415 - subscriptions names its rows by this module
+    from agent_platform.credentials import valid_program_subscription  # noqa: PLC0415
+
+    emails: Opened = {}
+    for record_id in record_ids:
+        try:
+            answer = subscriptions.fetch(account, record_id)
+            if answer is None:
+                continue
+            header, body = subscriptions.open_own(account, record_id, answer, account.cred_keys(), kind=PROGRAM_KIND)
+        except (subscriptions.Unverifiable, PlatformError):
+            continue
+        try:
+            if valid_program_subscription(body):
+                opened = (int(str(header["version"])), str(answer["record"]["sig"]))
+                emails[record_id] = (*opened, program_address(body), address_fallback(body))
+        finally:
+            body.clear()
+    return emails
+
+
 def _own_emails(account: Any) -> tuple[list[dict[str, Any]], Opened]:
     """The caller's address entries and the version, signature and address of each own record opened with its `CK`
-    (`subscriptions.overview` names only a record whose body `subscriptions.contract_body` admits)."""
+    (`subscriptions.overview` names only a record of the first program whose body `subscriptions.contract_body` admits;
+    of the second one the primary record and every further one with work are opened by their own reads)."""
     from agent_platform import subscriptions  # noqa: PLC0415 - subscriptions names its rows by this module
 
     entries = _entries(account.call("GET", "/v1/me/subscriptions"), "own_addresses")
@@ -397,10 +423,13 @@ def _own_emails(account: Any) -> tuple[list[dict[str, Any]], Opened]:
                 continue
             email = item.get("email") if is_address(item.get("email")) else None
             emails[record_id] = (*versions[record_id], email, None)
-    if any(entry.get("kind") == PROGRAM_KIND for entry in entries):
+    programs = [entry for entry in entries if entry.get("kind") == PROGRAM_KIND]
+    if programs:
         program = _own_program_opened(account)
         if isinstance(program, tuple):
             emails[program[0]] = program[1]
+        further = [str(entry["id"]) for entry in programs if entry["due"] or entry["sealed"]]
+        emails.update(_further_programs(account, [record_id for record_id in further if record_id not in emails]))
     return entries, emails
 
 

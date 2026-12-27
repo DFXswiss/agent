@@ -560,6 +560,26 @@ def test_a_change_notice_of_a_person_reads_every_record(store_dsn: str) -> None:
     run(store_dsn, body)
 
 
+def test_a_notice_of_a_person_before_the_first_state_of_the_hub_is_read_again(store_dsn: str) -> None:
+    """Before this device knows the level of the hub it asks no list of a person's records of the second program, but
+    the read of the primary one clears the shared notice: the person is noted and read with the next round. An
+    organization's notice stays at the hub, so it needs no note."""
+
+    async def body(env: Env, hub: SubscriptionHub) -> None:
+        hub.add(login("own"), owner=ALICE, kind=PROGRAM_KIND, primary=True)
+        second = hub.add(login("two"), owner=ALICE, kind=PROGRAM_KIND)
+        await program_records.reread(env.context, ORG_A, None)
+        assert cache.unread(env.context) == set()
+        await program_records.reread(env.context, ALICE, None)
+        assert await by_id(env, ALICE) == []
+        assert cache.unread(env.context) == {ALICE}
+        await program_records.reread(env.context, ALICE, PERSONAL)
+        assert await by_id(env, ALICE) == [second]
+        assert cache.unread(env.context) == set()
+
+    run(store_dsn, body)
+
+
 def test_a_persons_login_by_id_writes_exactly_that_record_and_keeps_its_use(store_dsn: str) -> None:
     async def body(env: Env, hub: SubscriptionHub) -> None:
         primary = hub.add(login("own"), owner=ALICE, kind=PROGRAM_KIND, primary=True)

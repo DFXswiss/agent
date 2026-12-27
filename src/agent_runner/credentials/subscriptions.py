@@ -28,8 +28,8 @@ are created by this device's logins (`store_login`) and by the owner's clients.
   the new body is sealed under the newest `CK` epoch this device holds (author this device) and stored with `PUT
   /v1/device/subscriptions/{id}` while answering `request_id` (none: the platform's own login on the device that
   measures the owner, `login.unattended`); a concurrent write (`version_conflict`) is retried up to
-  `cache.PUT_ATTEMPTS` times. The primary record is never written here (`refused primary`): it keeps the form of the
-  endpoints from before.
+  `cache.PUT_ATTEMPTS` times. A new record of an organization names it as its use (`new_fields`). The primary record is
+  never written here (`refused primary`): it keeps the form of the endpoints from before.
 - `reseal(context, found)`: a further subscription under an older epoch than the newest one this device holds is
   sealed again under it (same body, version + 1, without a request; ADR-090 section 1); a concurrent write leaves it
   for the next round.
@@ -73,6 +73,7 @@ from agent_runner.crypto import credential as credential_format
 from agent_runner.crypto.encoding import parse_json
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.orgs import audit
+from agent_runner.orgs.book import book_for
 from agent_runner.orgs.db import session
 from agent_runner.reconcile import wire
 from agent_runner.sync.http import HubRefusal, HubTransportError
@@ -425,6 +426,19 @@ async def _put(
     )
 
 
+async def new_fields(context: Any, owner: str, kind: str) -> dict[str, object]:
+    """What the login of a new record seals besides the login itself: an organization's subscription of the first
+    program serves that organization alone (ADR-1882, amendment of 2026-12-27), named in the body, since a runner from
+    before that change refuses a record without a use. The hub mirrors it. Every runner opens an organization's record
+    of the second program without one, and a person's new record serves nobody else."""
+    if kind != KIND:
+        return {}
+    book = book_for(context)
+    async with session(context.pool) as conn:
+        await book.ensure_loaded(conn)
+    return {"use": {"pool": False, "orgs": [owner]}} if owner in book.acting_orgs() else {}
+
+
 async def store_login(
     context: Any,
     owner: str,
@@ -448,6 +462,8 @@ async def store_login(
             async with opened(context, current) as previous:
                 kept = kept_fields(kind, previous, fields)
             version = current.version
+        else:
+            kept = await new_fields(context, owner, kind)
         body = {**kept, **fields}
         try:
             stored = await _put(

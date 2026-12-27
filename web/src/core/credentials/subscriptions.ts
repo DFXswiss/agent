@@ -793,7 +793,7 @@ async function changeKeys(
 }
 
 /** The mirror of the sealed use a write sends: the use the body names; a person's record without one serves nobody (the
- *  empty use), an organization's without one keeps the mirror the hub holds (it serves that organization). */
+ *  empty use), an organization's without one keeps the mirror the hub holds. */
 export function mirrorOfUse(
   body: Readonly<Record<string, unknown>>,
   org: string | undefined,

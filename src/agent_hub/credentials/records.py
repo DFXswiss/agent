@@ -399,25 +399,25 @@ def held_subscriptions(connection: Connection, owner: UUID, kind: str) -> int:
 _REMOVED = (
     "SELECT EXISTS (SELECT 1 FROM hub.audit WHERE org_id = %s AND target_id = %s AND action = 'credential.delete')"
 )
-"""Whether an organization's record of an ID was removed (`removed`), one probe of `audit_org_target_action_newest`."""
-_REMOVED_PERSONAL = (
+"""Whether a record of an ID was removed from an organization (`removed`), also before the history of the removed rows
+began (2026-12-10): one probe of `audit_org_target_action_newest`."""
+_REMOVED_ROW = (
     "SELECT EXISTS (SELECT 1 FROM hub.row_history WHERE table_name = 'credential' AND op = 'delete'"
     " AND row_key ->> 'id' = %s)"
 )
 """Whether a record of an ID was removed, whoever owned it: the history row its deletion leaves (rule E-66), one probe
-of the partial index over the removed credential records. The audit of a person's deletion has no index."""
+of the partial index over the removed credential records."""
 
 
 def removed(connection: Connection, owner: Owner, record_id: UUID) -> bool:
-    """A record of the owner with this ID, which no longer exists, was removed before: a login that names such an ID
-    creates no record (ADR-1882, "Built: the records are managed by ID" point 4). The trace the hard deletion leaves is
-    written in its transaction and never deleted: of an organization's record the audit of the deletion
-    (`delete_identity`), of a person's one its history row, whoever wrote its versions - a device that answered a login
-    writes them too. The caller holds the owner's lock."""
-    if owner.kind == ORG:
+    """A record with this ID, which no longer exists, was removed before: a login that names such an ID creates no
+    record (ADR-1882, "Built: the records are managed by ID" point 4). The trace the hard deletion leaves is written in
+    its transaction and never deleted: its history row, whoever owned the record then - an organization's record may
+    have moved back to a person who removed it while the login was open -, and for an organization also the audit of its
+    own deletion (`delete_identity`). The caller holds the owner's lock."""
+    row = connection.execute(_REMOVED_ROW, (str(record_id),)).fetchone()
+    if not cast(tuple[bool], row)[0] and owner.kind == ORG:
         row = connection.execute(_REMOVED, (owner.id, str(record_id))).fetchone()
-    else:
-        row = connection.execute(_REMOVED_PERSONAL, (str(record_id),)).fetchone()
     return bool(cast(tuple[bool], row)[0])
 
 

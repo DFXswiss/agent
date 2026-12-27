@@ -25,8 +25,9 @@ that record:
   read of the primary one clear it. So the list comes first, and the primary record is read only once the list was: a
   list that failed, or a hub whose level this device does not know yet (`desired` None), leaves the notice, and the next
   reconcile reads both again - as the first program's list, the only read that clears its notice for an organization.
-  For a person the list comes first too; a list that failed notes the owner for the next round (`cache.unread`), since
-  the read of the primary record clears the same notice.
+  For a person the list comes first too; a list that failed, or one not asked because this device has no state of the
+  hub yet, notes the owner for the next round (`cache.unread`), since the read of the primary record clears the same
+  notice.
   A record whose own read fails after the list cleared the notice is read again as well: this device remembers the
   owner (`cache.unread`) until a round read everything.
 - `reread_regularly(context, org)`: the same list without a notice, on every device that holds the organization's key
@@ -99,7 +100,9 @@ async def reread(context: Any, owner: str, desired: Mapping[str, Any] | None) ->
     if desired is not None:
         cache.unread(context).discard(owner)  # a read of this round that fails notes the owner again
     org = await is_org(context, owner)
-    if not org and api(desired, PERSONAL_API):
+    if not org and desired is None:
+        cache.unread(context).add(owner)  # the level of the hub is unknown: the list is asked with the next round
+    elif not org and api(desired, PERSONAL_API):
         await sync(context, owner, desired)
     await identities.refresh(context, owner)
     await subscriptions.sync_owner(context, owner)

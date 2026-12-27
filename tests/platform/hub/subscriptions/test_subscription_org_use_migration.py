@@ -40,6 +40,12 @@ def _of_org(number: int) -> tuple[Any, ...]:
     return (_id(number), ORG, False, [ORG])
 
 
+def _written(kind: str, number: int) -> list[tuple[Any, ...]]:
+    """What the trigger writes for a new record of an organization: nothing for the first program, whose use the
+    clients and the logins seal, since a runner from before this change refuses a record without one."""
+    return [_of_org(number)] if kind == PROGRAM else []
+
+
 def _mirror(writer: psycopg.Connection[Any], number: int, owner: str, orgs: str) -> None:
     writer.execute(
         "INSERT INTO hub.subscription_use (credential_id, owner_id, pool, orgs, set_at)"
@@ -82,11 +88,13 @@ def test_it_applies_on_the_previous_schema_and_names_the_organization_of_its_pro
 
 
 @KINDS
-def test_a_record_stored_for_an_organization_serves_it(writer: psycopg.Connection[Any], kind: str) -> None:
+def test_a_record_stored_for_an_organization_serves_it_for_the_second_program(
+    writer: psycopg.Connection[Any], kind: str
+) -> None:
     _record(writer, 1, ORG, "org", kind, primary=False)
     _record(writer, 2, PERSON, "user", kind, primary=False)
     _record(writer, 3, ORG, "org", "github", primary=False)  # no subscription
-    assert writer.execute(MIRRORS).fetchall() == [_of_org(1)]
+    assert writer.execute(MIRRORS).fetchall() == _written(kind, 1)
     # a later version of the record brings a removed mirror back to nobody: the empty use stays chosen
     writer.execute("DELETE FROM hub.subscription_use")
     writer.execute("UPDATE hub.credential SET version = version + 1")
@@ -94,7 +102,7 @@ def test_a_record_stored_for_an_organization_serves_it(writer: psycopg.Connectio
 
 
 @KINDS
-def test_a_record_moved_to_an_organization_serves_it_unless_it_names_a_use(
+def test_a_moved_record_of_the_second_program_serves_its_organization_unless_it_names_a_use(
     writer: psycopg.Connection[Any], kind: str
 ) -> None:
     _record(writer, 1, PERSON, "user", kind, primary=False)
@@ -102,7 +110,7 @@ def test_a_record_moved_to_an_organization_serves_it_unless_it_names_a_use(
     _mirror(writer, 2, PERSON, "[]")
     writer.execute("UPDATE hub.credential SET owner_id = %s, owner_kind = 'org'", (ORG,))
     # the mirror a record brings along stays as it is: the store writes its new owner in the same transaction
-    assert writer.execute(MIRRORS).fetchall() == [_of_org(1), (_id(2), PERSON, True, [])]
+    assert writer.execute(MIRRORS).fetchall() == [*_written(kind, 1), (_id(2), PERSON, True, [])]
     writer.execute("DELETE FROM hub.subscription_use")
     writer.execute("UPDATE hub.credential SET owner_id = %s, owner_kind = 'user'", (PERSON,))
     assert writer.execute(MIRRORS).fetchall() == []
@@ -117,4 +125,4 @@ def test_a_restore_writes_the_mirrors_of_the_backup_alone(writer: psycopg.Connec
         writer.execute("UPDATE hub.credential SET owner_id = %s, owner_kind = 'org' WHERE id = %s", (ORG, _id(2)))
     assert writer.execute(MIRRORS).fetchall() == []
     _record(writer, 3, ORG, "org", kind, primary=False)
-    assert writer.execute(MIRRORS).fetchall() == [_of_org(3)]
+    assert writer.execute(MIRRORS).fetchall() == _written(kind, 3)

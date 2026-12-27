@@ -954,14 +954,18 @@ The order supersedes every older sentence that states a difference; this section
 1. **The number.**
    A person holds up to 200 records of each program (`records.MAX_SUBSCRIPTIONS`), and an organization too.
    The limit counts the primary record for both kinds; an organization that holds 200 further ones beside the primary one keeps them and creates no more.
-   A new record written by its ID is never primary, and a removed one is not created again by a login (`records.removed`, for a person by the history row of its deletion).
+   A new record written by its ID is never primary, and a removed one is not created again by a login (`records.removed`, by the history row of its deletion, whoever owned the record then).
    This holds for both programs: until this change a login of the first program that was open at the removal stored the record again.
    The elected device renews, seals again and reports the need of every further record of a person as of an organization (`agent_runner.quota.program_renewal`), towards a hub of `subscriptions.api` 11.
 2. **One release rule.**
    `shared.released_in` reads the records of both programs in one statement from the mirror `hub.subscription_use`; every caller names the kinds it asks for (`kinds`), and every release names its kind.
    So a session is never offered a record of the other provider, and a caller that forgets the question does not run.
-3. **An organization's record without a use serves its organization.**
-   The triggers `credential_org_use_insert` and `credential_org_use_move` write that mirror when a record becomes an organization's without one, for both programs, so no path of the hub, an older one included, can forget it.
+3. **An organization's new record serves its organization.**
+   For the second program the triggers `credential_org_use_insert` and `credential_org_use_move` write that mirror when a record becomes an organization's without one, so no path of the hub, an older one included, can forget it; every runner opens such a record without a use.
+   A runner from before this change refuses a further record of the first program whose body names no use, so a mirror nobody sealed would order sessions on it that such a runner cannot serve.
+   The agent tool, the web and the login of a new record therefore seal the use that names the organization into it (`orgsubs._seal_use`, `transfer.ts` `servedBy`, `subscriptions.new_fields`), and the hub mirrors what they sealed; it mirrors a login only from a runner with `model.program_personal`.
+   An older client or runner seals none, and its record stays measured only until an admin names a use, as before.
+   A use that names the organization alone is the organization's: the clients take it out again when the record goes back to a person.
    The migration `20261227160000_subscription_org_use` writes it for the stored records of the second program, which served their organization before.
    A stored record of the first program without a mirror stays measured only, as its admin chose.
 4. **The runner's own check is the same.**
@@ -975,7 +979,7 @@ The order supersedes every older sentence that states a difference; this section
    The comparison of the clients stays for the earlier message and for a login that names no account or address.
 6. **A move carries the use.**
    The item of a transfer names the mirror of the sealed use (`use`).
-   An older client names none: the mirror moves with the record, and a login of the second program that comes back to a person loses it, because its body holds no use that a runner would accept.
+   An older client names none: the mirror moves with the record to an organization, and a record of either program that comes back to a person loses it, because the hub cannot tell whether the body still holds that use; the person names it again.
 
 ### What stays different, and why
 

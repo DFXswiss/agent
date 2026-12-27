@@ -16,11 +16,16 @@
 -- it today: no pool, its own organization alone. Production holds four such records. No record of the first program is
 -- changed: one without a mirror is measured only, as its admin chose, and stays so.
 --
--- The trigger `credential_org_use` writes the same mirror when a subscription of either program becomes an
+-- The trigger `credential_org_use` writes the same mirror when a subscription of the second program becomes an
 -- organization's - stored new or moved to it - and has none. A client that names a use replaces or removes it in the
 -- same transaction (`agent_hub.subscriptions.store.set_use`). The previous hub code writes through the trigger as well,
 -- so a record it stores during the roll-out has its mirror; that code reads no mirror of the second program, so it runs
 -- on this schema unchanged. During a backup restore (`agent_hub.restoring`) the mirrors come from the backup.
+--
+-- It leaves the first program out: a runner from before this change refuses its further record whose sealed body names
+-- no use, so a mirror nobody sealed would order sessions on it that such a runner cannot serve. The clients and the
+-- logins seal the use of an organization's record of the first program themselves and the hub mirrors what they sealed.
+-- Every runner opens an organization's record of the second program without one.
 
 ALTER TABLE hub.credential
   DROP CONSTRAINT credential_primary_check,
@@ -47,9 +52,8 @@ $$;
 REVOKE ALL ON FUNCTION hub.credential_org_use() FROM PUBLIC;
 
 CREATE TRIGGER credential_org_use_insert AFTER INSERT ON hub.credential FOR EACH ROW
-  WHEN (NEW.owner_kind = 'org' AND NEW.kind IN ('claude_subscription', 'openai_subscription'))
+  WHEN (NEW.owner_kind = 'org' AND NEW.kind = 'openai_subscription')
   EXECUTE FUNCTION hub.credential_org_use();
 CREATE TRIGGER credential_org_use_move AFTER UPDATE OF owner_id ON hub.credential FOR EACH ROW
-  WHEN (NEW.owner_kind = 'org' AND NEW.owner_id IS DISTINCT FROM OLD.owner_id
-    AND NEW.kind IN ('claude_subscription', 'openai_subscription'))
+  WHEN (NEW.owner_kind = 'org' AND NEW.owner_id IS DISTINCT FROM OLD.owner_id AND NEW.kind = 'openai_subscription')
   EXECUTE FUNCTION hub.credential_org_use();

@@ -35,9 +35,9 @@ import { openCredential, verifyCredential } from '../crypto/credential';
 import type { Fields } from '../crypto/fields';
 import { meOrgs } from '../account/session';
 import type { OperatorSubscription } from '../credentials/orgQuotas';
-import { isSubscriptionRecord } from '../credentials/subscriptions';
+import { fetchSubscription, isSubscriptionRecord, openSubscription as openById } from '../credentials/subscriptions';
 import { orderedWindows, WINDOW_RE } from '../credentials/quotas';
-import { listOwnKeys, type OwnKey } from '../credentials/records';
+import { listOwnKeys, type OwnKey, ownKeys } from '../credentials/records';
 import { authorKey } from '../github/connection';
 import { HubError } from '../net/signedFetch';
 import { isPlatformOperator } from '../platform/admin';
@@ -57,6 +57,7 @@ import {
   type OpenedRecord,
   ownProgramAddress,
   PROGRAM_KIND,
+  programEmail,
   recordSig,
   type RowAddress,
   writeAddresses,
@@ -359,11 +360,42 @@ export async function openSharedAddresses(
   );
 }
 
+/** The user's further logins of the second program `ids` as the address writes need them, each read by its ID (at most
+ *  `RECORD_READS` at once, only while `live()`) and opened with the own keys; one that is gone, cannot be read or does
+ *  not open is left out. */
+async function furtherPrograms(
+  context: RequestsContext,
+  ids: readonly string[],
+  live: () => boolean,
+): Promise<[string, OpenedAddress][]> {
+  const { userId, identity } = context.store.getState().me;
+  if (ids.length === 0 || userId === null || identity === null || !live()) return [];
+  try {
+    const keys = await ownKeys(context, userId, identity);
+    const found = await inTurn(ids, RECORD_READS, async (id): Promise<[string, OpenedAddress][]> => {
+      if (!live()) return [];
+      try {
+        const answer = await fetchSubscription(context, id);
+        const { header, kind, body } = await openById(context, id, answer, keys);
+        if (kind !== PROGRAM_KIND) return [];
+        const sig = recordSig((answer as { readonly record: unknown }).record);
+        return [[id, { version: header.version as number, sig, email: programEmail(body) }]];
+      } catch {
+        return [];
+      }
+    });
+    return found.flat();
+  } catch {
+    return []; // the own keys could not be read: every record keeps the hub's reason
+  }
+}
+
 /**
  * The owner's writes after a load opened its records (`core/subscriptions/addresses.ts`): the addresses of `rows` (the
- * opened own records, by the address each names) and of the own login of the second program (opened from its stored
- * record when the list names one, one request) for every organization `own_addresses` of `list` names due or where the
- * stored one is another; each request only while `live()`.
+ * opened own records, by the address each names) and of the own logins of the second program (the primary one opened
+ * from its stored record when the list names one, every further one with work by its ID, `furtherPrograms`; one request
+ * each) for every organization `own_addresses` of `list` names due or where the stored one is another; each request
+ * only while `live()`.
  * Each write names the version in the verified header of the record the load opened and its signature (`opened`,
  * filled by `openSubscriptions`), never the `version` of `own_addresses`: the list and the records are read apart.
  * `opened` names only a record whose body passes its contract (`isSubscriptionRecord`): a verified record that names
@@ -394,6 +426,10 @@ export async function syncOwnAddresses(
     const program = await ownProgramAddress(context);
     if (program !== null && program !== 'unopened')
       writable.set(program.id, { version: program.version, sig: program.sig, email: program.email });
+    const work = entries.filter((entry) => entry.due.length > 0 || entry.sealed.length > 0);
+    const further = work.filter((entry) => entry.kind === PROGRAM_KIND && !writable.has(entry.id));
+    const ids = further.map((entry) => entry.id);
+    for (const [id, found] of await furtherPrograms(context, ids, live)) writable.set(id, found);
   }
   const { writes, outcomes } = await addressWrites(context.store.getState(), entries, writable);
   return joinOutcomes(outcomes, await writeAddresses(context, writes, live));

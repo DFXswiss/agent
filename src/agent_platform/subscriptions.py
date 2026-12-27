@@ -942,6 +942,11 @@ def entry_of(raw: object) -> dict[str, Any]:
     return entry
 
 
+def org_use(org: str) -> dict[str, Any]:
+    """The use of a record that serves the organization `org` alone, the default of an organization's subscription."""
+    return {"pool": False, "orgs": [org]}
+
+
 def _seal_put(
     account: Account,
     record_id: str,
@@ -955,8 +960,7 @@ def _seal_put(
     """Seal `body` as the next version of the own further subscription under the newest `CK` - with `org` of the
     organization's subscription under the newest epoch of its key (ADR-1892) - and `PUT` it with the mirror of its
     use: the one the body names, for a person's record without one the empty use; an organization's record without one
-    names none, and a new one then serves its organization (ADR-1882, amendment of 2026-12-27). A new record of the
-    organization names it (`org_id`)."""
+    names none, and the mirror stays as the hub holds it. A new record of the organization names it (`org_id`)."""
     latest = max(keys)
     fields = new_header(
         id=record_id,
@@ -989,7 +993,8 @@ def owner_keys(account: Account, answer: dict[str, Any]) -> tuple[str | None, di
 
 def _create(account: Account, record_id: str, entry: dict[str, Any], org: str | None = None) -> None:
     """The new record without a token (ADR-100 section 1): it holds the mailbox and the use before the login; with
-    `org` a record of that organization (`subscriptions add --for-org`). A failure of its `PUT`
+    `org` a record of that organization (`subscriptions add --for-org`), which serves it unless the entry names others
+    (`org_use`; ADR-1882, amendment of 2026-12-27). A failure of its `PUT`
     after which it may exist all the same (`hub.may_have_taken_effect`) names it and the command
     that sends its login (`subscriptions login --id`, `not_found` when nothing was written)."""
     body: dict[str, Any] = {"email": entry.get("email"), "kind": "oauth_login", "name": entry["name"]}
@@ -998,6 +1003,8 @@ def _create(account: Account, record_id: str, entry: dict[str, Any], org: str | 
             body[name] = dict(entry[name]) if name == "mailbox" else entry[name]
     if "orgs" in entry:
         body["use"] = {"pool": False, "orgs": list(entry["orgs"])}
+    elif org is not None:
+        body["use"] = org_use(org)
     try:
         keys = account.cred_keys() if org is None else account.org_cred_keys(org)
         try:
@@ -1577,7 +1584,7 @@ def use(account: Account, args: Any, _context: Context) -> dict[str, Any]:
     wanted = {"pool": bool(args.pool), "orgs": orgs}
 
     def edit(body: dict[str, Any]) -> None:
-        # the empty use is sealed as well: an organization's record without any serves its organization
+        # the empty use is sealed as well: a runner reads a record without any as one that serves its owner
         body["use"] = dict(wanted)
 
     result = change(account, uuid_argument(args.id), edit, program_edit=edit)

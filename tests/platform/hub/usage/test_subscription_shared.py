@@ -87,6 +87,14 @@ def test_the_check_of_single_pairs_is_the_rule_of_the_list(meter: Meter, kind: s
         org,
         records[-1],
     )
+    # its use names the organization, as the client or the database writes it
+    meter.execute(
+        "INSERT INTO hub.subscription_use (credential_id, owner_id, pool, orgs, set_at)"
+        " VALUES (%s, %s, false, jsonb_build_array(%s::text), now()) ON CONFLICT (credential_id) DO NOTHING",
+        records[-1],
+        org,
+        org,
+    )
     pairs = [(UUID(record), place) for record in records for place in (org, elsewhere)]
 
     def usable() -> int:

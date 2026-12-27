@@ -90,6 +90,7 @@ from agent_hub.credentials.eligibility import holds, is_org, writes_for
 from agent_hub.credentials.routes import user_author
 from agent_hub.crypto.encoding import b64u_decode, format_time
 from agent_hub.db.pool import single
+from agent_hub.device.features import PROGRAM_PERSONAL, outdated_devices
 from agent_hub.device.keys import ActiveDevice, device_id
 from agent_hub.errors import HubError
 from agent_hub.features import (
@@ -231,14 +232,24 @@ def _programs_on(context: HubContext) -> bool:
 
 def _moved_use(connection: Any, moved: records.Identity, use: UseBody | None, now: datetime) -> None:
     """The mirror of the sealed use of a record a transfer stored under its new owner: what the client names. A client
-    from before names none: the mirror moved with the record (`orgowned.MIRRORS`), and one that moved to an
-    organization without any serves that organization (the trigger `credential_org_use`). A record of the second program
-    that came back to a person from such a client holds no sealed use, so its mirror ends: it would release what every
-    runner refuses."""
+    from before names none: the mirror moved with the record (`orgowned.MIRRORS`), and one of the second program that
+    moved to an organization without any serves that organization (the trigger `credential_org_use`). The mirror of a
+    record of either program that came back to a person from such a client ends: the hub cannot tell whether the body
+    still holds the use it stands for, and a mirror without one releases what every runner refuses. The person names
+    whom it serves again."""
     if use is not None:
         store.set_use(connection, moved.id, moved.owner.id, pool=use.pool, orgs=list(use.orgs), now=now)
-    elif moved.owner.kind == records.USER and moved.kind in PROGRAM_KINDS:
+    elif moved.owner.kind == records.USER:
         store.set_use(connection, moved.id, moved.owner.id, pool=False, orgs=[], now=now)
+
+
+def _created_use(connection: Any, device: UUID, org: UUID, record_id: UUID, now: datetime) -> None:
+    """The mirror of an organization's new subscription of the first program a device's login just created: a runner
+    that announced `model.program_personal` sealed the use that names the organization alone
+    (`agent_runner.credentials.subscriptions.store_login`). An older runner sealed none, and every older runner would
+    refuse a session on such a record, so it stays without a mirror: measured only, as before."""
+    if not outdated_devices(connection, [str(device)], PROGRAM_PERSONAL):
+        store.set_use(connection, record_id, org, pool=False, orgs=[str(org)], now=now)
 
 
 def _creates_program(context: HubContext) -> bool:
@@ -852,6 +863,8 @@ async def put_device_subscription(
             # the stored addresses are cleared with the record's write; renewals and re-seals keep them, and so does an
             # idempotent repeat of a login whose version is stored already (an address written since stays)
             addresses.clear_for_login(connection, record_id, now)
+        if org and not program and found is None and change.stored:
+            _created_use(connection, device, owner_id, record_id, now)
         _decide_again(connection, effects, owner_id, record_id, now, kind=kind)
         return change
 

@@ -425,8 +425,10 @@ def test_one_subscription_moves_by_its_id_and_back(account: Account) -> None:
 @pytest.mark.parametrize("use", [None, {"pool": True, "orgs": []}])
 def test_a_further_subscription_moves_with_its_use(account: Account, kind: str, use: Json | None, known: bool) -> None:
     """Owner order of 2026-12-27: a further subscription of either program moves by its ID, both ways, and its item
-    names the use its record holds sealed. Without one an organization's record names none (it serves that
-    organization) and a person's the empty one. An older hub refuses the field, and the record moves without it."""
+    names the use its record holds sealed. Without one a record of the first program names the organization it moves
+    to, since an older runner refuses one that names none, and that use ends on the way back; one of the second program
+    names none there. A person's record without a use names the empty one. An older hub refuses the field, and the
+    record moves without it."""
     _with_key(account)
     words = {} if use is None else {"use": use}
     rid, other = account.own("seat@example.com", kind, **words), account.own("other@example.com", kind)
@@ -436,15 +438,31 @@ def test_a_further_subscription_moves_with_its_use(account: Account, kind: str, 
     assert ([row["id"] for row in planned["subscriptions"]], account.hub.jobs) == ([rid], {})
     moved = orgsubs.transfer(account, _one_args(account, rid), None)  # type: ignore[arg-type]
     assert [(item["id"], item["state"]) for item in moved["moved"]] == [(rid, "done")]
-    assert account.hub.uses == {rid: use if known else None}
+    served = use or ({"pool": False, "orgs": [account.org]} if kind == KIND else None)
+    assert account.hub.uses == {rid: served if known else None}
     assert account.hub.owners.get(other) == account.user_id
     held = account.hub.program[rid] if kind == PROGRAM else account.hub.records[rid]
-    assert _open_org(account, held).get("use") == use
+    assert _open_org(account, held).get("use") == served
     back = orgsubs.transfer(account, _one_args(account, rid, back=True), None)  # type: ignore[arg-type]
     assert [(item["id"], item["state"]) for item in back["moved"]] == [(rid, "done")]
     assert account.hub.uses == {rid: (use or {"pool": False, "orgs": []}) if known else None}
     assert account.hub.owners[rid] == account.user_id
     assert _opened(account, rid, account.ck[1]).get("use") == use
+
+
+@pytest.mark.parametrize("kind", [KIND, PROGRAM])
+@pytest.mark.parametrize("pool", [True, False])
+def test_the_organizations_own_use_ends_when_a_record_comes_back(account: Account, kind: str, pool: bool) -> None:
+    """A sealed use that names the organization alone is the organization's, for either program: back at the person the
+    record serves nobody else. Any other use is the person's choice and stays."""
+    _with_key(account)
+    use = {"pool": pool, "orgs": [account.org]}
+    rid = account.own("seat@example.com", kind, use=use)
+    orgsubs.transfer(account, _one_args(account, rid), None)  # type: ignore[arg-type]
+    assert account.hub.uses == {rid: use}
+    orgsubs.transfer(account, _one_args(account, rid, back=True), None)  # type: ignore[arg-type]
+    assert account.hub.uses == {rid: use if pool else {"pool": False, "orgs": []}}
+    assert _opened(account, rid, account.ck[1]).get("use") == (use if pool else None)
 
 
 def test_another_refusal_of_an_item_is_passed_on(account: Account) -> None:

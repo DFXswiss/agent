@@ -742,8 +742,8 @@ def _move(
     of the second program (`program`: the own primary one or one of the organization's; a further own one is known by
     its header) is opened where it lies now (`_opened_program`, `_open_any`); when the hub refuses the write with
     `version_conflict` - a renewal stored a newer version meanwhile - the newer version is opened and sealed again once,
-    so the moved record holds the newest tokens (`MOVE_MARGIN_S`). The item names the use the record holds sealed
-    (`_item_use`)."""
+    so the moved record holds the newest tokens (`MOVE_MARGIN_S`). The body names whom the record serves at its new
+    owner (`_seal_use`) and the item the use it holds sealed (`_item_use`)."""
     url = f"{_base(org)}/subscription-transfers/{segment(job)}/items/{segment(record_id)}"
     retried = False
     while True:
@@ -769,6 +769,7 @@ def _move(
         try:
             owner = org if target is None else target
             epoch, key = account.org_cred_key(org) if target is None else account.cred_key()
+            _seal_use(body, org, target, kind)
             record = _sealed(account, record_id, owner, version=version + 1, epoch=epoch, key=key, body=body, kind=kind)
             used = _item_use(body, target)
         finally:
@@ -785,10 +786,25 @@ def _move(
         return {"id": record_id, "state": answer.get("state"), "version": answer.get("version")}
 
 
+def _seal_use(body: dict[str, Any], org: str, target: str | None, kind: str) -> None:
+    """The use of a moved record at its new owner (ADR-1882, amendment of 2026-12-27; `store` of the web's
+    `transfer.ts`). To the organization (`target` None) a record of the first program without a use names the
+    organization, because a runner from before that change refuses one that names none; every runner opens an
+    organization's record of the second program without one. Back at the person a use that names this organization alone
+    ends, for both programs: it is the organization's own, and a person's record serves others only by the person's
+    choice."""
+    own = subscriptions.org_use(org)
+    if target is None:
+        if kind == subscriptions.KIND:
+            body.setdefault("use", own)
+    elif body.get("use") == own:
+        del body["use"]
+
+
 def _item_use(body: dict[str, Any], target: str | None) -> dict[str, Any]:
     """The mirror of the moved record's use: the one its body holds; for a record that comes back to a person without
-    one the empty use, since a person's record without a use serves nobody; none for an organization's record without
-    one, which serves that organization."""
+    one the empty use, since a person's record without a use serves nobody; none for an organization's record of the
+    second program without one, which serves that organization."""
     if "use" in body:
         return {"use": dict(body["use"])}
     return {} if target is None else {"use": {"pool": False, "orgs": []}}

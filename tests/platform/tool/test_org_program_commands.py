@@ -664,12 +664,13 @@ def test_a_new_first_program_subscription_is_sealed_for_the_organization_and_its
 
     [write] = writes
     assert write["org_id"] == found.org
-    assert "use" not in write  # a new record without a use serves its organization
+    served = {"pool": False, "orgs": [found.org]}
+    assert write["use"] == served  # a new record serves its organization, sealed for the runners that ask for it
     assert found.hub.owners == {rid: found.org}
     record = found.hub.records[rid]
     assert (record["header"]["kind"], record["header"]["epoch"]) == ("claude_subscription", 1)
     kept = json.loads(open_credential(found.ok[1], record, found.signer.sig_public()))
-    assert (kept["name"], kept["note"], "token" in kept) == ("Team", "reviews", False)
+    assert (kept["name"], kept["note"], kept["use"], "token" in kept) == ("Team", "reviews", served, False)
     assert (kept["mailbox"]["email"], kept["mailbox"]["imap_password"]) == ("team@example.com", "mail-password")
     with pytest.raises(CryptoError) as closed:
         open_credential(found.ck[1], record, found.signer.sig_public())
