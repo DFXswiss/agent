@@ -383,8 +383,8 @@ def test_a_session_suspended_for_model_quota_counts_once_nothing_holds_it(
     two: Desk, monkeypatch: pytest.MonkeyPatch, by: str
 ) -> None:
     """Review 2 of #3095: the reason `model_quota_exhausted` outlives the wait. Such a session holds its prompt while
-    its access waits and while its organization's credit is used up, as the watchdog judges it; then its prompt waits
-    for the runner like every other one."""
+    its access waits and, since it costs credit, while that of its organization is used up; then its prompt waits for
+    the runner like every other one."""
     monkeypatch.setattr(binding, "start_credit", lambda: Decimal(0))
     _task, session, _prompt = waiting_with_a_prompt(two, "suspended")
     priced(two)
@@ -405,20 +405,51 @@ def test_a_session_suspended_for_model_quota_counts_once_nothing_holds_it(
     assert measured(two) == {}
 
 
-@pytest.mark.parametrize("reason", [None, "model_quota_exhausted"])
-def test_used_up_credit_holds_no_session_that_costs_none(
-    two: Desk, monkeypatch: pytest.MonkeyPatch, reason: str | None
+@pytest.mark.parametrize("start", [0, 5])
+def test_a_first_credit_by_hand_ends_the_wait_only_without_a_start_credit(
+    two: Desk, monkeypatch: pytest.MonkeyPatch, start: int
 ) -> None:
-    """Reviews of #3481: a session with an access of its own on a device of its organization takes its prompt also
-    while the credit is used up, one suspended for want of prompts (without a reason) and one paused for model quota.
-    A late delivery of it counts, while it waits and at the step."""
+    """Review 2 of #3481: without an account and without a start credit the first credit entered in the database ends
+    the wait, and the time before it is no delay of the device. With a start credit nothing waited for it. The same
+    while the prompt waits and at the step."""
+    monkeypatch.setattr(binding, "start_credit", lambda: Decimal(start))
+    _task, session, _prompt = waiting_with_a_prompt(two, "suspended")
+    two.execute("UPDATE hub.session SET state_reason = 'model_quota_exhausted' WHERE id = %s", session)
+    charged(two, session)
+    device = placed_on(two, session)
+    priced(two)
+    began = two.hub.clock()
+    pass_time(two, 60)
+    assert measured(two) == ({} if start == 0 else {device.id: delivery.Waits(1, 60.0)})
+    two.execute(  # the trigger keeps the database's time (`test_credit.py`), here it is the hub's
+        "INSERT INTO hub.credit_account (org_id, balance_micro_usd, opened_at) VALUES (%s, 12000000, %s)",
+        two.org,
+        two.hub.clock(),
+    )
+    pass_time(two, 9)
+    assert measured(two) == ({} if start == 0 else {device.id: delivery.Waits(1, 69.0)})
+    pass_time(two, 5)
+    late = {device.id: delivery.Waits(1, 14.0 if start == 0 else 74.0)}
+    assert measured(two) == late
+    two.transition(session, "resuming", device=device)
+    assert taken(two, began) == late
+
+
+@pytest.mark.parametrize(
+    ("reason", "access"),
+    [(None, "subscription"), (None, "platform"), ("model_quota_exhausted", "subscription")],
+)
+def test_used_up_credit_holds_only_a_session_paused_for_model_quota_that_costs_some(
+    two: Desk, monkeypatch: pytest.MonkeyPatch, reason: str | None, access: str
+) -> None:
+    """Reviews of #3481: a session suspended for want of prompts (without a reason) takes its prompt also while the
+    credit is used up, whatever its access, and so does one paused for model quota with an access of its own on a device
+    of its organization. A late delivery of it counts, while it waits and at the step."""
     monkeypatch.setattr(binding, "start_credit", lambda: Decimal(0))
     _task, session, _prompt = waiting_with_a_prompt(two, "suspended")
     priced(two)
     device = placed_on(two, session)
-    two.execute(
-        "UPDATE hub.session SET state_reason = %s, model_access = 'subscription' WHERE id = %s", reason, session
-    )
+    two.execute("UPDATE hub.session SET state_reason = %s, model_access = %s WHERE id = %s", reason, access, session)
     began = two.hub.clock()
     pass_time(two, 60)
     assert measured(two) == {device.id: delivery.Waits(1, 60.0)}

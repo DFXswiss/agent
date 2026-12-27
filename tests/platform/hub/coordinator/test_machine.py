@@ -519,11 +519,12 @@ def test_agent_checks_use_the_budget_once_even_with_a_retry_candidate() -> None:
     assert (fix.order.kind, fix.reran) == ("fix_checks", ())
     prompt = texts.text(fix.order, repo, 7)
     assert "github.get_job_logs" in prompt
-    assert "open step with person.request and the reason reserved_approval" in prompt
+    assert "person.request" not in prompt
     assert "github.rerun" not in prompt
     queued = texts.text(_order("rerun", runs=red.rerun), repo, 7)
     assert "Do not re-run this check" in queued
-    assert "open step with person.request" in queued
+    assert "Name the failed run and its cause in your answer." in queued
+    assert "person.request" not in queued
     assert "github.rerun" not in queued
     # Other repositories still use the standard one-retry rule.
     other = step(replace(red, repo="DFXswiss/app"), State())
@@ -1552,12 +1553,9 @@ def test_the_conflict_job_with_the_hub_s_list() -> None:
     assert "Both sides changed 2 file(s) since the merge base (the hub's read): src/a.py, docs/b?c.md." in listed
     assert f"2. Call github.merge_base with {call}." in listed
     assert texts.PREPARED_CALL.format(call=call) in listed
-    # ADR-084, KOR-48: deleting uncommitted work stays the person's decision, an open step (ADR-2911)
-    assert "discard: true, which drops them for good, only after the person of an open step for it" in listed
-    assert "in an entry never edited (updated_at equals created_at)" in listed
-    assert "a closed step alone is no approval" in listed
-    assert "person.request, reason reserved_approval" in texts.PREPARED_CALL
-    assert "human." not in texts.PREPARED_CALL
+    # ADR-084 as amended by #3282: a session saves everything before it drops the directory, and asks nobody for it
+    assert "discard: true replaces the whole directory for good, also changes the refusal does not name" in listed
+    assert "person" not in texts.PREPARED_CALL
     assert texts.PREPARED_RESOLVE in listed
     assert texts.PREPARED_COMMIT in listed
     for refusal in ("workspace_dirty", "merge_unsupported", "conflicts_unresolved", "merge_pending", "merge_outdated"):
@@ -2326,7 +2324,7 @@ def test_a_carried_record_is_named_by_record_and_head_and_a_person_merges_it() -
 
 def test_a_stuck_coordinator_lets_the_session_repair_the_cause_and_asks_nobody() -> None:
     """ADR-2911: the job `ask` names why the coordinator stopped; the session repairs the cause itself, another way when
-    the same cause comes again (ADR-3364), and only what a right of a person holds becomes an open step."""
+    the same cause comes again (ADR-3364), and one it cannot remove is one sentence of its answer and nobody's step."""
     reasons = {
         "rounds": "it took 10 rounds of fixes",
         "no_verdict": "review run 1 gave no valid result for this head after 2 starts",
@@ -2339,7 +2337,9 @@ def test_a_stuck_coordinator_lets_the_session_repair_the_cause_and_asks_nobody()
         assert "Ask nothing and decide yourself how it goes on" in text
         # a base that is already current gives no merge to commit: an empty commit makes the new head
         assert "when it answers up_to_date, commit with allow_empty: true instead and push" in text
-        assert "record an open step with person.request" in text
+        assert "take another way, not the same one again" in text
+        assert "Ask nobody and hand nothing over." in text
+        assert "person.request" not in text
         assert "human." not in text
     assert set(reasons) == set(machine.REASONS)
 

@@ -1041,10 +1041,21 @@ def test_a_record_the_hub_does_not_verify_is_no_candidate(keys: Keys) -> None:
     assert decided.key is None
 
 
-def org_further(keys: Keys, author: Actor, used: float) -> str:
+def org_further(
+    keys: Keys,
+    author: Actor,
+    used: float | None,
+    kind: str = "claude_subscription",
+    *,
+    primary: bool = False,
+    windows: list[Json] | None = None,
+) -> str:
     """A subscription the organization owns (ADR-1892), released for its sessions, with a reading whose five-hour
-    window is `used` percent full: sealed under the organization's credential key of epoch 1, signed by `author`, and
-    held by the scene's device (a wrap of the current epoch, `eligibility.ORG_KEY_HOLDER`); its record ID."""
+    window is `used` percent full (or with `windows`; without either: never read); `kind`: of the first agent program,
+    or `openai_subscription` of the second one, which needs no use - holding it is its release - and may be the
+    organization's `primary` record of the kind: sealed under the organization's credential key of epoch 1, signed by
+    `author`, and held by the scene's device (a wrap of the current epoch, `eligibility.ORG_KEY_HOLDER`); its record
+    ID."""
     org, record = keys.org, uuid7()
     keys.execute(
         "INSERT INTO hub.scope_epoch (scope, scope_id, epoch, created_at) VALUES ('cred', %s, 1, %s)"
@@ -1063,29 +1074,35 @@ def org_further(keys: Keys, author: Actor, used: float) -> str:
         T0,
     )
     fields = credential_format.new_header(
-        id=record, owner=org, kind="claude_subscription", version=1, epoch=1, author=author.id, ts=format_time(T0)
+        id=record, owner=org, kind=kind, version=1, epoch=1, author=author.id, ts=format_time(T0)
     )
     sealed = credential_format.seal_credential(secrets.token_bytes(32), fields, b"{}", author.identity.sig)
     keys.execute(
         "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at, owner_kind,"
-        " created_at, is_primary) VALUES (%s, %s, 'claude_subscription', 1, 1, %s, %s, %s, %s, 'org', %s, false)",
+        " created_at, is_primary) VALUES (%s, %s, %s, 1, 1, %s, %s, %s, %s, 'org', %s, %s)",
         record,
         org,
+        kind,
         canonical(sealed["header"]).decode("ascii"),
         b64u_decode(str(sealed["ct"])),
         b64u_decode(str(sealed["sig"])),
         T0,
         T0,
+        primary,
     )
-    keys.execute(
-        "INSERT INTO hub.subscription_use (credential_id, owner_id, pool, orgs, set_at) VALUES (%s, %s, false, %s, %s)",
-        record,
-        org,
-        json.dumps([org]),
-        T0,
-    )
-    windows = [window("five_hour", used, format_time(LATER)), window("seven_day", 0, format_time(LATER))]
-    _read(keys, record, org, windows, T0)
+    if kind == "claude_subscription":
+        keys.execute(
+            "INSERT INTO hub.subscription_use (credential_id, owner_id, pool, orgs, set_at)"
+            " VALUES (%s, %s, false, %s, %s)",
+            record,
+            org,
+            json.dumps([org]),
+            T0,
+        )
+    if used is not None:
+        windows = [window("five_hour", used, format_time(LATER)), window("seven_day", 0, format_time(LATER))]
+    if windows is not None:
+        _read(keys, record, org, windows, T0)
     return record
 
 

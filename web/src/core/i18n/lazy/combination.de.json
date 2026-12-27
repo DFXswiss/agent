@@ -48,6 +48,6 @@
   "unavailable.owner_decision_open": "Diese Kombination wartet auf einen Entscheid des Owners und lässt sich noch nicht wählen; wähle bis dahin einen Zugang per API-Key.",
   "unavailable.feature_off": "Weitere Agentenprogramme sind auf dieser Plattform ausgeschaltet; der Agent dieses Tasks kann nicht laufen.",
   "unavailable.subagents": "Dieses Agentenprogramm kann noch keine Subagenten starten. Die eigene Sitzung des Tasks läuft weiter.",
-  "unavailable.profile": "Dieses Agentenprogramm kann noch nicht mit einem Rechteprofil laufen. Entferne das Profil oder binde den Task an Claude Code.",
+  "unavailable.profile": "Dieses Agentenprogramm kann noch nicht mit einem Rechteprofil laufen. Entferne das Profil oder binde den Task an Claude Code oder Codex.",
   "unavailable.restore": "Dieses Agentenprogramm kann eine Sitzung noch nicht aus ihrem gespeicherten Stand fortsetzen, wie nach einem Geräteausfall oder einem Umzug auf ein anderes Gerät. Mit einem anderen Agenten wird nichts versucht."
 }

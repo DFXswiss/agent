@@ -54,7 +54,9 @@ interface LoadedList {
 /** `hold`: the records of a list are opened only once it is false - a page whose figures come first (`useSummary`)
  *  holds them until the figures are there, so the hub answers the figures first; the list itself is read at once.
  *  `wanted` false: nothing is read at all (the overview `/subscriptions`, whose figures need no row), and neither the
- *  rows nor the failure of a read from before is there any more. A late answer never replaces a newer one (`useRead`). */
+ *  rows nor the failure of a read from before is there any more. A late answer never replaces a newer one (`useRead`).
+ *  Read again at once when the reader gains or loses the role whose figures wait for the rows (`useNamedSummary`): a
+ *  failure of before would hold them until the next round. */
 export function useSubscriptions(hold = false, wanted = true): SubscriptionsState {
   const { app } = useAppEnv();
   // the newest list read (a new object with every read) and the rows shown
@@ -63,6 +65,7 @@ export function useSubscriptions(hold = false, wanted = true): SubscriptionsStat
   const [round, setRound] = useState(0);
   const reload = useCallback(() => setRound((value) => value + 1), []);
   const signal = useStore(selectSubscriptionSignal, app.store);
+  const named = useNamedSummary();
   useEffect(() => {
     if (!wanted) return;
     let live = true;
@@ -83,7 +86,7 @@ export function useSubscriptions(hold = false, wanted = true): SubscriptionsStat
       live = false;
       clearInterval(timer);
     };
-  }, [app, round, signal, wanted, begin]);
+  }, [app, round, signal, named, wanted, begin]);
   // the records of the newest list are opened while `hold` is off, as a part of the read that brought it
   const list = held.value?.list ?? null;
   const { valued } = held;

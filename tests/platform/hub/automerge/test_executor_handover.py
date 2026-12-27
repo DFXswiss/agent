@@ -21,6 +21,7 @@ import pytest
 
 from agent_hub import app
 from agent_hub.audit import chain as audit_chain
+from agent_hub.automerge import hubdecide
 from agent_hub.automerge import store as automerge_store
 from agent_hub.crypto.ids import uuid7
 from agent_hub.features import MERGE_CRITERIA_HUB, MERGE_EXECUTOR, Switches
@@ -130,10 +131,15 @@ def request_of(checkpoints: Checkpoints) -> tuple[Any, ...]:
     return tuple(row)
 
 
-def test_an_order_goes_to_the_executor_and_its_merge_ends_the_link(checkpoints: Checkpoints) -> None:
+def test_an_order_goes_to_the_executor_and_its_merge_ends_the_link(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch
+) -> None:
     ready(checkpoints)
     core_repo(checkpoints)
+    woken: list[str] = []
+    monkeypatch.setattr(hubdecide, "wake", woken.append)
     assert decided(checkpoints, merge_item(facts())) == [{"state": "merging", "reason": None, "attempt": None}]
+    assert woken == [merge_requests.EXECUTE_JOB]  # the device's report decided: the executor begins at once
     attempt = attempt_of(checkpoints)
     ident, origin, kind, state, key, repo, _number, base = request_of(checkpoints)
     assert (origin, kind, state, key, repo, base) == (

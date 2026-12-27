@@ -116,7 +116,7 @@
   "hours.intro": "The measured CPU of the sessions, Ubuntu VMs and test VMs (CI and test runs) per hour, in core hours: one core hour is one fully used CPU core for one hour.",
   "hours.person.title": "Per hour by person",
   "hours.kind.title": "Per hour by kind",
-  "hours.kind.session": "Claude sessions",
+  "hours.kind.session": "Agent sessions",
   "hours.kind.workvm": "Ubuntu VMs",
   "hours.kind.ci": "Test VM · CI",
   "hours.kind.test_run": "Test VM · test run",

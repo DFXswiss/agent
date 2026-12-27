@@ -209,6 +209,12 @@ describe('the answer of the hub', () => {
     await vi.advanceTimersByTimeAsync(5000);
     await replaced;
     expect(asked).toEqual([target]);
+    // a read nobody can replace is asked for to its end
+    process.env.TZ = 'UTC';
+    answers = [placed('a'), answer];
+    const alone = loadHours(context, historyRange('1h'), T);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(await alone).toEqual(parseHours(answer));
   });
 
   it('is unavailable when it is malformed', () => {

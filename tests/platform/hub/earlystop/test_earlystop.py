@@ -46,7 +46,7 @@ from tests.platform.hub.conftest import switched_off
 from tests.platform.hub.coordinator import test_coordinator as coordinated
 from tests.platform.hub.coordinator.test_leads import _wrote
 from tests.platform.hub.movedtarget.test_movedtarget import NUMBER, REPO, _mode, _operation, _pull, _session, _turn
-from tests.platform.hub.operations.support import Ops
+from tests.platform.hub.operations.support import Ops, open_step
 from tests.platform.hub.tasks.support import audit_rows
 
 ON = features.Switches("dev", frozenset({features.WORK_THROUGH}))
@@ -146,7 +146,8 @@ def test_an_early_stop_is_continued_once_through_the_notices(ops: Ops, published
     }
     assert "an announced next step" in notice["text"]
     assert "consistent with what exists, and professional" in notice["text"]
-    assert rule.HANDED_LINE in notice["text"]
+    assert rule.REPORT_LINE in notice["text"]
+    assert "Open for a person" not in notice["text"]
     assert _decide(ops, _now(ops)) == {}  # decided once
     held = _post(ops, notice["id"], session, "held")
     assert (held.status_code, held.json()) == (200, {"state": "open"})
@@ -240,12 +241,13 @@ def test_with_the_switch_off_a_session_that_kept_its_rule_still_reports_and_the_
     assert _notices(ops) == []
 
 
-def test_the_harness_rules_name_the_lines_the_rule_leaves_out() -> None:
-    """`images/harness/RULES.md` tells the session the two forms of a line the rule leaves out: a point only a person
-    can do (`rule.HANDED_LINE`) and other work worth doing (`rule.OTHER_LINE`)."""
+def test_the_harness_rules_name_the_report_and_the_line_the_rule_leaves_out() -> None:
+    """`images/harness/RULES.md` tells the session the sentence for what a protection made impossible
+    (`rule.REPORT_LINE`) and the one form of a line the rule leaves out, other work worth doing (`rule.OTHER_LINE`)."""
     rules = (RAISE_FILE.parents[3] / "images" / "harness" / "RULES.md").read_text(encoding="utf-8")
     flat = " ".join(rules.split())
-    assert f"in one line of exactly this form: `{rule.HANDED_LINE}`" in flat
+    assert f"in one plain sentence, `{rule.REPORT_LINE}`" in flat
+    assert "Open for a person" not in flat
     assert f"in a line that begins with `{rule.OTHER_LINE.removesuffix(' <what>')}`" in flat
 
 
@@ -265,9 +267,6 @@ def test_the_rule_and_its_version_for_the_device(ops: Ops) -> None:
 @pytest.mark.parametrize(
     ("op_type", "op_state"),
     [
-        ("human.question", "executing"),  # an open question a person answers
-        ("human.approval", "succeeded"),  # an approval asked since the person's prompt
-        ("person.request", "succeeded"),
         ("task.complete", "succeeded"),  # a booked completion
         ("review.verdict", "succeeded"),
         ("test.run", "executing"),  # a running test
@@ -286,52 +285,23 @@ def test_a_legitimate_wait_is_left_alone(ops: Ops, op_type: str, op_state: str) 
     assert _notices(ops) == []
 
 
-@pytest.mark.parametrize(("op_type", "decided"), [("person.request", "legitimate"), ("task.capture", "ordered")])
-def test_an_open_person_request_of_an_earlier_instruction_is_a_legitimate_wait(
-    ops: Ops, op_type: str, decided: str
-) -> None:
-    """A task captured with `person.request` under an earlier instruction of a person is still open: its answers come on
-    that task's whiteboard, so the session waits legitimately until it is closed (`store._REQUESTED`, the read of
-    `agent_hub.tasks.completion._asked`); once it is closed the next early stop is continued. No answer comes from a
-    task captured with `task.capture` (ADR-2778): an early stop beside it is continued at once."""
+@pytest.mark.parametrize(
+    ("op_type", "op_state"),
+    [("human.question", "executing"), ("human.approval", "succeeded"), ("person.request", "succeeded")],
+)
+def test_a_question_or_an_open_step_is_no_wait(ops: Ops, op_type: str, op_state: str) -> None:
+    """ADR-2911 as amended by #3282: nothing a session turned to a person with lets it stand still, also not one an
+    earlier hub accepted; the session is sent back to work."""
     now = _now(ops)
     task, session = ops.session()
-    asked = str(uuid7())
-    ops.desk.execute(
-        "INSERT INTO hub.operation (id, org_id, wg_id, task_id, session_id, device_id, actor_id, type, state,"
-        " created_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, 'succeeded', %s)",
-        asked,
-        ops.desk.org,
-        ops.desk.wg,
-        task,
-        session,
-        ops.device.id,
-        ops.desk.scene.writer.id,
-        op_type,
-        now - timedelta(hours=3),
-    )
-    captured = str(uuid7())
-    ops.desk.execute(
-        "INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at,"
-        " request_operation_id) VALUES (%s, %s, %s, %s, 'idle', %s, %s, %s, %s)",
-        captured,
-        ops.desk.org,
-        ops.desk.wg,
-        ops.desk.scene.writer.id,
-        now - timedelta(hours=3),
-        now,
-        now,
-        asked,
-    )
-    _turn(ops, session, now - timedelta(minutes=10))  # a later instruction of a person: `_ASKED` no longer sees it
-    _report(ops, session, now - timedelta(minutes=9))
-    assert _decide(ops, now) == {decided: 1}
-    if decided == "ordered":
-        return
-    ops.desk.execute("UPDATE hub.task SET state = 'closed', closed_at = %s WHERE id = %s", now, captured)
     _turn(ops, session, now - timedelta(minutes=2))
-    _report(ops, session, now - timedelta(minutes=1))
+    _operation(ops, (task, session), op_type, op_state, now - timedelta(seconds=90))
+    if op_type == "person.request":
+        open_step(ops, session, ops.scene.writer.id)
+    _report(ops, session, now - timedelta(minutes=1), cause="open")
     assert _decide(ops, now) == {"ordered": 1}
+    [notice] = _notices(ops)
+    assert notice["text"] == texts.text("open")
 
 
 def test_operations_that_did_nothing_count_for_nothing(ops: Ops) -> None:
@@ -710,12 +680,13 @@ def test_the_hubs_model_takes_a_turn_absent_or_named_never_null() -> None:
         bodies.StoppedEarly.model_validate({**base, "turn": None})
 
 
-@pytest.mark.parametrize("version", [1, 2, 3])
+@pytest.mark.parametrize("version", [1, 2, 3, 4])
 def test_a_report_of_an_earlier_version_of_the_rule_is_still_taken(ops: Ops, version: int) -> None:
-    """A released hub may have sent version 1 before #2310 raised it, version 2 before #2335 raised it, and version 3
-    before #2454 raised it: a guest that still holds one of them reports a case the hub stores (`rule.VERSIONS`)."""
-    assert rule.VERSION == 4
-    assert frozenset({1, 2, 3, 4}) == rule.VERSIONS
+    """A released hub may have sent version 1 before #2310 raised it, version 2 before #2335 raised it, version 3
+    before #2454 raised it, and version 4 before #3282 raised it: a guest that still holds one of them reports a
+    case the hub stores (`rule.VERSIONS`)."""
+    assert rule.VERSION == 5
+    assert frozenset({1, 2, 3, 4, 5}) == rule.VERSIONS
     now = _now(ops)
     _task, session = ops.session()
     _turn(ops, session, now - timedelta(minutes=2))

@@ -361,7 +361,6 @@ def test_task_prompt_times_take_only_prompts_of_the_task_workgroup(scene: Scene)
             return (
                 inputs[11] is not None,
                 completion._reported(connection, uuid.UUID(task)) is not None,
-                completion._asked(connection, uuid.UUID(task)),
                 uuid.UUID(task) in completion.pending_reports(connection),
                 len(waiting_rule(connection, [prompt["header"]["id"]], now)),
             )
@@ -369,10 +368,10 @@ def test_task_prompt_times_take_only_prompts_of_the_task_workgroup(scene: Scene)
     # the same rows as a stored prompt of another workgroup's scope that names this task
     with scene.world.hub.pool.connection() as connection, connection.transaction():
         connection.execute("UPDATE hub.task SET wg_id = %s WHERE id = %s", (scene.draft.default_wg, task))
-    assert reads() == (False, True, True, True, 0)
+    assert reads() == (False, True, True, 0)
     with scene.world.hub.pool.connection() as connection, connection.transaction():
         connection.execute("UPDATE hub.task SET wg_id = %s WHERE id = %s", (scene.wg, task))
-    assert reads() == (True, False, False, False, 1)
+    assert reads() == (True, False, False, 1)
 
 
 def test_e4_signature(scene: Scene) -> None:

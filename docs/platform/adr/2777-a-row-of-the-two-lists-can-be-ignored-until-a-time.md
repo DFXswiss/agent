@@ -5,6 +5,7 @@ It amends [ADR-2559](2559-releases-need-fresh-results-of-the-heavy-tests.md) poi
 Amended by [ADR-3037](3037-the-platform-merges-the-generated-lists-by-their-rows.md) (2026-12-26): `github.merge_base` and `github.rebase` apply the rule of point 7 themselves.
 Amended on 2026-12-27 (#3182): point 5 says which value of a fed log of the hub counts.
 Amended by [ADR-3245](3245-two-branches-never-conflict-in-a-result-list.md) (2026-12-27): a renewed or ignored row is an entry of its own, so two branches have nothing to resolve.
+Amended by [ADR-3374](3374-a-new-ignore-of-a-test-row-names-its-repair-task.md) (2026-12-27): in the list of the test runs a new or extended time lies at most 3 days ahead and names the task that repairs the row, or, for a run that is red only for an overrun of 100 ms, names that overrun and keeps the 30 days (points 2 and 5).
 
 - [KONZEPT](../KONZEPT.md): [E-54](../KONZEPT.md#e-54), [E-59](../KONZEPT.md#e-59), [E-87](../KONZEPT.md#e-87)
 - Deviates from DESIGN.md: no
