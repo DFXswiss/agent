@@ -638,7 +638,7 @@ def test_a_restored_start_set_up_again_without_the_hubs_rule_of_the_models_ends_
     (`agent_start_failed`, `step: model`, `decision_missing`), never as `capacity_exhausted`, and the checkpoint is
     neither marked nor named to the hub: the next start restores it."""
 
-    async def opened(_env: Any, _owner: str, _kind: str) -> access.Opened:
+    async def opened(_env: Any, _owner: str, _kind: str, _record: str | None) -> access.Opened:
         return access.Opened("test-own-key-not-real", 1)
 
     monkeypatch.setattr(access, "owner_opened", opened)

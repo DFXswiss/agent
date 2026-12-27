@@ -2,8 +2,9 @@
 "Access kinds and credentials"; ADR-818 section 5: the check of the order, executed at the relay).
 
 - `own` (`subscription`, `api_key`): the owner's record of the injection's kind through the executor's credential
-  cache (`credentials.cache.opened`, the platform key of ADR-470 section 3); a body of a further subscription is no
-  own access (`missing`). The same for the second agent program's family `openai` (owner decision of 2026-12-14,
+  cache (`credentials.cache.opened_header`, the platform key of ADR-470 section 3), a subscription exactly the one the
+  order names (`subscription_id`); a body that does not serve the owner's own sessions (`provision.further`) is no own
+  access (`missing`). The same for the second agent program's family `openai` (owner decision of 2026-12-14,
   ADR-538 section 3 as amended): its own records `openai_api_key` and `openai_subscription` are the owner's under `CK`
   and open on this path exactly as the first program's, the subscription with the login's account
   (`provision.owner_account`, which its injection sends as `chatgpt-account-id`; a login without it does not open);
@@ -47,7 +48,7 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Any
 
-from agent_runner.credentials import cache, program_records, subscriptions
+from agent_runner.credentials import cache, own_order, program_records, subscriptions
 from agent_runner.model import orders, provision
 from agent_runner.model.access import upstream_anthropic, upstream_of
 from agent_runner.orgs.db import session as store_session
@@ -115,7 +116,7 @@ class ExecutorResolver:
         if injection.credential_kind in program_families.KINDS:
             return await self._central(listed, injection, source)
         if source == "own":
-            return await self._own(listed.owner_id, injection.credential_kind)
+            return await self._own(listed, injection.credential_kind)
         if source == "shared" and injection.credential_kind in ("claude_subscription", ORG_KIND):
             return await self._ordered_shared(listed, injection.credential_kind)
         if source == "file" and injection.credential_kind == "claude_subscription":
@@ -132,11 +133,17 @@ class ExecutorResolver:
         found = await program_families.secret(self.context, listed.owner_id, injection.credential_kind)
         return found if isinstance(found, str) else families.Secret(*found)
 
-    async def _own(self, owner: str, kind: str) -> families.Secret | str:
+    async def _own(self, listed: books.Listed, kind: str) -> families.Secret | str:
         """The owner's own record of `kind` under `CK` - the first program's and the second program's (module
-        docstring): the same opening, the same refusals."""
+        docstring): the same opening, the same refusals. A subscription is the one the order names."""
+        owner, record = listed.owner_id, (listed.access or {}).get("subscription_id")
+        named = isinstance(record, str) and kind in own_order.KINDS
         try:
-            async with cache.opened(self.context, owner, kind) as body:
+            async with (
+                program_records.opened(self.context, owner, kind, str(record))
+                if named
+                else cache.opened_header(self.context, owner, kind)
+            ) as (_header, body):
                 if provision.further(kind, body):
                     return orders.ABSENT
                 secret = provision.owner_secret(kind, body)
@@ -186,7 +193,7 @@ class ExecutorResolver:
         return families.Secret(secret, {"owner_id": org, provision.ACCOUNT_FIELD: account})
 
     async def _record(self, record_id: str) -> subscriptions.Subscription | str:
-        """The further subscription `record_id`, cached or fetched; the reason when there is none to open."""
+        """The subscription `record_id`, cached or fetched; the reason when there is none to open."""
         async with store_session(self.context.pool) as conn:
             found = await subscriptions.cached(conn, record_id)
         try:
@@ -194,7 +201,7 @@ class ExecutorResolver:
                 found = await subscriptions.fetch(self.context, record_id)
         except Exception:
             return orders.UNREADABLE
-        return orders.ABSENT if found is None or found.primary else found
+        return orders.ABSENT if found is None else found
 
     async def _shared(self, record_id: str, listed: books.Listed) -> families.Secret | str:
         found = await self._record(record_id)

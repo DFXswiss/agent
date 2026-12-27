@@ -202,12 +202,14 @@ def test_a_pool_session_whose_binding_was_dropped_still_names_its_subscription(s
             )
             assert await served.subscription(conn, bound) == RECORD
             # a session of the second program (its own record or its organization's subscription, ADR-1882 as
-            # amended) names the record its last order ran it on, never the owner's record of the first program; the
-            # first program's names its record
+            # amended) and of the first program names the record its last order ran it on, never another one of the
+            # owner; one without such an order names the record the forms without an ID mean, for the first program
+            # alone
             for program, kept, expected in (
                 ("codex-app-server", None, None),  # no order was carried out since the migration
                 ("codex-app-server", SECOND, SECOND),
-                ("claude-code", SECOND, RECORD),
+                ("claude-code", None, RECORD),
+                ("claude-code", SECOND, SECOND),
             ):
                 further = _session()
                 await _stored(conn, further, "subscription", None)

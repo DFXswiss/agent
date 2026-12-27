@@ -147,8 +147,12 @@ it; a device without it gets the orders it got before.
 
 `model.program_records` (ADR-1882): the runner keeps an organization's subscriptions of the second agent program by
 their record ID and opens each of them (`PROGRAM_RECORDS`). The hub orders a further one only on such a device, and
-stores a `program.login` that names one of them only for such a device; every other device gets the organization's
-primary record and logs that one in, as before.
+stores a `program.login` that names one of them only for such a device; every other device gets the organization's one
+record its requests without an ID mean and logs that one in, as before.
+
+`model.own_records` (ADR-1882, owner decision of 2026-12-27): the runner opens exactly the owner's own subscription an
+order names (`OWN_RECORDS`). The hub orders any of an owner's own subscriptions only to such a device; every other
+device gets the one its requests without an ID mean.
 
 `wait.self_pull` (ADR-1191): the runner asks for its own pull wherever it waits for one, so the hub leaves out the
 `events` hint of a kind no device consumes for a connection that announced it (`SELF_PULL`); a device without it gets
@@ -443,7 +447,11 @@ valid announcement is 61 tokens; 64 leaves room for three, at most 2,111 bytes o
 `devices[].features` of `GET /v1/me/devices` takes as many (`maxItems` 64). The token sorts early and stays; a hub of 60
 cuts only `wait.self_pull`, which it reads: until that hub is updated it sends a fully configured central executor every
 hint. A hub of 56, 52 or 48 cuts one more token each, `terminal.files`, `subscriptions.parallel` and `start.confirmed`,
-only of a fully configured central executor."""
+only of a fully configured central executor.
+
+Since `model.own_records` (ADR-1882) `agent_runner.sync.ws.FEATURES` holds 45, so the largest valid announcement is 62
+tokens and 64 still leaves room for two. The token sorts early and stays; a hub of 60, 56, 52 or 48 cuts one more token
+each, only of a fully configured central executor."""
 _TOKEN_RE = re.compile(r"[a-z0-9][a-z0-9._-]{0,31}")
 
 

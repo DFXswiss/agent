@@ -382,6 +382,7 @@ CONTRACT: dict[str, Callable[[object], bool]] = {
     "name": lambda value: label(value, LIMITS["name"]),
     "note": lambda value: label(value, LIMITS["note"]),
     "use": _contract_use,
+    "own_sessions": lambda value: isinstance(value, bool),
     "mailbox": _contract_mailbox,
 }
 """The check of each field of `contracts/credentials/claude_subscription.json`: its type, pattern, lengths, enum,

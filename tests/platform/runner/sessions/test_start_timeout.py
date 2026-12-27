@@ -339,7 +339,7 @@ def test_a_child_set_up_again_without_the_hubs_rule_of_the_models_ends_with_it(
     `agent_start_failed`, its `session.status` event carries the details that name the missing decision, and its
     parent learns the failed outcome."""
 
-    async def opened(_env: Any, _owner: str, _kind: str) -> access.Opened:
+    async def opened(_env: Any, _owner: str, _kind: str, _record: str | None) -> access.Opened:
         return access.Opened("test-own-key-not-real", 1)
 
     monkeypatch.setattr(access, "owner_opened", opened)

@@ -43,7 +43,7 @@ record of the other. What differs:
   hubs of every level answer: `fetch` answers it without storing a version, `sync_owner` leaves it to that read. A
   cached record that became the one it means, or no longer is, stays cached (`own_order.point`, `release`).
 - A purged row calls the listeners of `cache.subscribe` with its record ID, so the gateways withdraw a deleted record
-  from the sessions that hold exactly it (the first program's further records are released by the pool,
+  from the sessions that hold exactly it (a shared record of the first program is released by the pool as well,
   `model.operator`).
 - An empty list proves nothing by itself: while its feature `multi_agent` is off, the hub answers one for this kind
   whatever it holds. So before an empty list purges or proves anything, this device reads its state from the hub, which
@@ -85,7 +85,7 @@ NOT_HELD = ("forbidden", "not_found")
 """The codes of a refused write that may mean that the hub does not hold the record (`held_at_hub` decides)."""
 STORED = "stored"
 UNPROVEN = "unproven"
-KEPT = {KIND: ("name", "note", "use", "mailbox"), PROGRAM_KIND: ("name", "note")}
+KEPT = {KIND: ("name", "note", "use", "own_sessions", "mailbox"), PROGRAM_KIND: ("name", "note")}
 """Body fields a new login keeps from the record it replaces, by kind (`kept_fields`)."""
 
 
@@ -175,11 +175,9 @@ async def _delete(context: Any, record_id: str, kind: str) -> Subscription | Non
 
 
 async def _purged(context: Any, gone: Subscription) -> None:
-    """After a purge: the fact line, and the listeners with the record ID (module docstring) - of the first program
-    only for the record its owner's own sessions may run on, the pool releases the others."""
+    """After a purge: the fact line, and the listeners with the record ID (module docstring)."""
     _line(context, f"purged id={gone.id}")
-    if gone.kind != KIND or gone.primary:
-        await cache._purged(context, gone.owner, gone.kind, gone.id)
+    await cache._purged(context, gone.owner, gone.kind, gone.id)
 
 
 async def purge(context: Any, record_id: str, kind: str = KIND) -> bool:

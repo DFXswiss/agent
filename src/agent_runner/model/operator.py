@@ -692,7 +692,7 @@ async def _shared_entry(context: Any, pool: Pool, record_id: str, owner: str) ->
         found = await _fetch(context, pool, record_id, stale=False)
     elif _stale(pool, name):
         found = await _fetch(context, pool, record_id, stale=True) or found
-    if found is None or found.owner != owner or found.primary:
+    if found is None or found.owner != owner:
         return False
     known = pool.uses.get(name)
     if known is not None and known.version == found.version and name in pool.shared:

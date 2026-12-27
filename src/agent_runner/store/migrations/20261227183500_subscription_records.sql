@@ -2,6 +2,8 @@
 -- requires: 0033_subscription_renewal
 -- requires: 20261214101500_credential_renewal
 -- requires: 20261224224035_program_renewal
+-- requires: 20261214074500_session_agent_program
+-- requires: 20261223201504_session_held_access
 --
 -- Owner decision of 2026-12-27: no subscription is a primary one. This device kept one record per owner and kind apart:
 -- in `runner.credential_cache` instead of `runner.subscription_cache`, and its unconfirmed renewal in
@@ -42,6 +44,12 @@ INSERT INTO runner.own_order (owner_id, kind, id)
         FROM runner.subscription_cache WHERE is_primary AND record->'header'->>'kind' IS NOT NULL
         ORDER BY owner_id, record->'header'->>'kind', version DESC, id
     ON CONFLICT DO NOTHING;
+
+-- the gateway of a live session of the first program names the subscription it holds, as the second program's does
+UPDATE runner.session s SET held_holder = s.held_holder || ':' || o.id::text
+    FROM runner.own_order o
+    WHERE o.kind = 'claude_subscription' AND s.held_access = 'subscription'
+        AND s.held_holder = 'owner:' || o.owner_id::text AND s.agent_program = 'claude-code';
 
 DELETE FROM runner.credential_cache WHERE kind IN ('claude_subscription', 'openai_subscription');
 ALTER TABLE runner.subscription_cache DROP COLUMN is_primary;

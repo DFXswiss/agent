@@ -23,7 +23,8 @@ record ID, never a token or a name.
   other label -> None;
 - without a label (a session resolved before `model_label` existed): once provisioned from the pool
   (`runner.operator_origin`) -> None (its late usage must not be taken for the owner's own), else the owner's record;
-- the owner's own subscription: the ID of the cached own `claude_subscription` record of the session's owner
+- the owner's own subscription: the record the last order that was carried out names or was opened from
+  (`served_record`), for a session without one the record the forms without an ID mean for its owner
   (`credentials.own_order`), None when none is cached.
 """
 
@@ -119,4 +120,7 @@ async def subscription(conn: AsyncConnection[Any], session: LocalSession) -> str
         return _record_id(kept)
     if label == POOL_LABEL:
         return _pooled(key) if key is not None else _record_id(kept)
-    return await _own_record(conn, session.owner_id) if await _own_access(conn, session, label) else None
+    if not await _own_access(conn, session, label):
+        return None
+    # the row names the record of the last order that was carried out; a session from before it runs on this one
+    return (_record_id(kept) if label is not None else None) or await _own_record(conn, session.owner_id)

@@ -203,6 +203,7 @@ FEATURES = (
     "start.confirmed",
     "subagent.beside",
     "log.capacity",
+    "model.own_records",
 )
 """What this runner understands: `log.admit` - membership logs with `admit` entries and platform logs with
 `user_certify`/`user_decertify` (the copied verifier of `agent_runner.crypto.log`); `github.ways` - it announces the
@@ -292,7 +293,10 @@ first one announced it: the start it withdrew never runs there; `subagent.beside
 its parent's own device after the registration (`subagents.remote.BESIDE`, ADR-2928), so the hub gives a waiting child
 back to its parent's device only when it announced it;
 `log.capacity` - it verifies a `device_certify` whose capacity has the three counters alone
-(contracts/changes/VM-SLOTS.md), so the hub appends such an entry only once every active device announced it."""
+(contracts/changes/VM-SLOTS.md), so the hub appends such an entry only once every active device announced it;
+`model.own_records` - it opens exactly the owner's subscription an order of the source `own` names (`subscription_id`,
+`model.ordered`, ADR-1882), so the hub orders another one than the forms without a record ID mean only to such a
+device."""
 DEVICE_FLOW = "github.device_flow"
 OAUTH_APP = "github.oauth_app"
 OPERATOR_GITHUB = "github.operator"

@@ -121,6 +121,33 @@ def test_every_cached_login_and_every_pending_renewal_moves(runner_dsn: str, tmp
         ]
 
 
+def test_the_gateway_of_a_live_session_names_the_subscription_it_holds(runner_dsn: str, tmp_path: Path) -> None:
+    """The first program's holder names its record from now on, as the second program's does: the first renewal after
+    the update finds the same holder, and the deletion of another subscription of the owner withdraws nothing."""
+    owner = f"owner:{ANNA}"
+    rows = [
+        (owner, "subscription", "claude-code", f"{owner}:{_id(1)}"),
+        (owner, "api_key", "claude-code", owner),
+        (owner, "subscription", "codex-app-server", owner),
+        (f"owner:{BEN}", "subscription", "claude-code", f"owner:{BEN}"),  # this device caches none of theirs
+        ("entry:sub-x", "subscription", "claude-code", "entry:sub-x"),
+        (None, None, "claude-code", None),
+    ]
+    _previous(runner_dsn, tmp_path / "previous")
+    with psycopg.connect(runner_dsn, autocommit=True) as conn:
+        _single(conn, ANNA, _record(1, FIRST), 4)
+        for number, (holder, access, program, _expected) in enumerate(rows, start=11):
+            conn.execute(
+                "INSERT INTO runner.session (id, task_id, org_id, wg_id, depth, state, created_at, held_holder,"
+                " held_access, agent_program) VALUES (%s, %s, %s, %s, 0, 'working', %s, %s, %s, %s)",
+                (_id(number), _id(700), ORG, _id(701), AT, holder, access, program),
+            )
+    assert migrate(runner_dsn).status == "applied"
+    with psycopg.connect(runner_dsn) as conn:
+        kept = conn.execute("SELECT held_holder FROM runner.session ORDER BY id").fetchall()
+    assert kept == [(expected,) for *_before, expected in rows]
+
+
 def test_a_renewal_that_cannot_be_moved_leaves_the_store_as_it_was(runner_dsn: str, tmp_path: Path) -> None:
     _previous(runner_dsn, tmp_path / "previous")
     with psycopg.connect(runner_dsn, autocommit=True) as conn:

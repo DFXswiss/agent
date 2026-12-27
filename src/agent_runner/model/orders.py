@@ -33,7 +33,7 @@ The hub decides which model access a session runs on; this device carries the or
 - `Memory.refusals`: the orders of a start or resume the runner's own check refused (`Refusal`: the refused `seq`,
   how many so far, when), so the next try takes the hub's next order without anything waiting for it
   (`model.ordered.attempt`).
-- `records(context, desired)`: the further subscriptions the orders name - with the records live sessions are bound
+- `records(context, desired)`: the shared subscriptions the orders name - with the records live sessions are bound
   to the only shared records the pool opens (`model.operator.refresh_shared`, ADR-090 section 3 as amended).
 - `refused(env, conn, ...)` and `observed(env, conn, ...)`: the outbox items `access_refused` (once per order of a
   session; marked as reported only once the item is stored, `unreported` for a transaction that did not commit) and
@@ -153,10 +153,13 @@ def _former(value: object) -> tuple[str | None, str | None, float | None]:
 
 
 def _named(source: object, data: Mapping[str, Any]) -> tuple[str | None, str | None]:
-    """`(subscription_id, file)` of a subscription order by its source."""
+    """`(subscription_id, file)` of a subscription order by its source. An order of the source `own` of a hub before
+    `subscriptions.api` 11 names no record: it means the one the forms without an ID mean (`own_order`)."""
     record, name = data.get("subscription_id"), data.get("file")
     if source == OWN:
-        return None, None
+        if record is None or (isinstance(record, str) and _UUID_RE.fullmatch(record)):
+            return record, None
+        raise ValueError("access")
     if source == SHARED and isinstance(record, str) and _UUID_RE.fullmatch(record):
         return record, None
     if source == FILE and isinstance(name, str) and _FILE_RE.fullmatch(name) and not name.startswith(SHARED_PREFIX):
@@ -419,9 +422,12 @@ def listed(desired: Mapping[str, Any] | None) -> dict[str, Order]:
 
 
 def records(context: Any, desired: Mapping[str, Any] | None) -> frozenset[str]:
-    """The record IDs of the further subscriptions an order of this device names (module docstring)."""
+    """The record IDs of the shared subscriptions an order of this device names (module docstring); an own one is no
+    entry of the pool."""
     orders = [*listed(desired).values(), *(order for order in memory(context).children.values() if order is not None)]
-    return frozenset(order.subscription_id for order in orders if order.subscription_id is not None)
+    return frozenset(
+        order.subscription_id for order in orders if order.source == SHARED and order.subscription_id is not None
+    )
 
 
 async def refused(env: Any, conn: Any, session_id: str, seq: int, reason: str) -> bool:
