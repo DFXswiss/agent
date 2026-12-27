@@ -172,7 +172,7 @@ CONTROL_SCRIPTS = {
     "scripts/last_test_results.py": "4c3e77eb3189b9f5fd192bb600bc8806f8712f733d479fa8e839eedebb2c3ab4",
     "scripts/list_entries.py": "6a7c6f6054768892c6da056fcb20f0875eafc1be1afed6a0f98c256a8d10874d",
     "scripts/measure_response_time.py": "e2b0fea77b1b418610f8cc5fdcec6255e2046bbc77409070cd516ff050ba0a66",
-    "scripts/response_times.py": "a8058766d6f6dd9fbf1d40bd7cd97ca18f027dc29b41dd8c70aa8d54f325db41",
+    "scripts/response_times.py": "2e85460fcae9de3700383f860926955c1b7b25c5f6937f57f9a25482c33b7d82",
     "scripts/response_times_check.py": "61ae1e3c4d911c07d3118558f71c592c73cc4558bc0e4a9e0fbabe33c3b16593",
     "scripts/response_times_recorder.py": "29c0dc827adfc8fdb1283a9217da2361bede03b558ce17805e19436963decbb2",
     "tests/platform/hub_call_inventory.py": "8d8ee7e8d92ad339f0bf4b65df84bed44cab756d20d14119bd1e8b241665190e",

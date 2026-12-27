@@ -207,6 +207,8 @@ The amendment of 2026-12-24 stood in the code as such a constant; it is now one 
 - **The device's approval gate** (`agent/approval`).
   `limits.review2_after` of the device state names the rules for every pull request.
   For a rule for admins the gate asks per pull request (`follows=1` of `GET /v1/device/core-reviews/{owner}/{name}/{head}`, hub API 16), and a runner from before that keeps holding such a merge on Review 2.
+  Added on 2026-12-27: that answer, the setting as it is now, decides for every rule; the list of the device state, as old as the device's last read, counts only for a hub that cannot be asked.
+  The gate also names the base GitHub shows (`base`, hub API 18), and the hub says that Review 2 follows only when it keeps the pull request with that base, so one retargeted since the hub's last read is not judged by the rule of its old base.
   A head the gate judged before a change is judged again on the pull request's next event or on the gate's hourly pass.
 - **The principle is a review rule.**
   A pull request that adds or widens a constant with such a rule has a merge blocker (`REVIEW.md`, "Three classes of finding").

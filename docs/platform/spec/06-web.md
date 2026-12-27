@@ -3487,7 +3487,7 @@ The Browser tab of the session detail (§5.5) shows:
 - the button **"Take over the screen"** (`src/ui/browser/TakeOver.tsx`, `src/core/browser/takeover.ts`, ADR-106 section 3a), also on the chat card of an open browser, for the task owner only and only while the browser is open:
   it sends `vnc.open` for exactly the shown browser (`browser_id`) with the person's own session, shows the one-time password with a copy button, asks for a pass (`POST /v1/vnc/{request}/passes`) and follows `dfx-agent://screen?…`, which the helper of `agent-platform window install` opens in Screen Sharing (`src/ui/window-link.ts`, shared with "tmux starten").
   When no program takes the link, it names that command; the end of the connection stays visible with its reason and "start again".
-  A question of a session with the reason `sign_in` on the start page links to this tab;
+  A question of a session with the reason `sign_in` on the start page links to this tab; a subscription login that waits for a person has the same button (§8.2);
 - the **bandwidth choice** "Economical" (250 kbit/s), "Standard" (1000, default) and "Sharp" (3000), kept in the
   browser (local storage) and sent as `browser_kbps`;
 - the **action record**: the session's `browser.action` events, newest first
@@ -5040,6 +5040,8 @@ device can run logins side by side (`can` `subscription_parallel`: it announced 
   click into it goes out as the follow-up `{click: {x, y}}` (fractions of the picture), "Sign in myself in my own
   browser" sends `{relay: true}`.
   The text says the owner does the check and the platform only carries the click.
+  To a device with `can` `subscription_screen` an automatic login says `vnc: true`; while its check waits and its newest `needs_human` says `vnc_available: true`, the button "Take over the screen" of §5.4b stands below the picture (`LoginTakeOver`).
+  It sends `vnc.open {kind: "login", id}` with the login's request to the login's device (ADR-106 section 3a); while the person works on the screen no picture comes, and the login goes on by itself.
   A
   fallback names its `reason`.
 - The subscription card shows the address of the own mailbox (never its password) and offers "Mailbox": set or

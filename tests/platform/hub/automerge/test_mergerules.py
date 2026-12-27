@@ -17,7 +17,10 @@ import psycopg
 import pytest
 
 import agent_hub
+from agent_hub.audit import readwait
+from agent_hub.audit.chain import AUDIT_LOCK
 from agent_hub.automerge import conditions, hubdecide, hubfacts, mergerules, selfmerge
+from agent_hub.errors import HubError
 from agent_hub.merging import policy
 from agent_hub.operations import releases
 from agent_hub.stream import publish
@@ -224,27 +227,22 @@ def test_a_short_answer_names_the_first_rules_and_the_number_of_all(checkpoints:
         assert (status, body["error"]) == (400, "request_invalid"), value[:60]
 
 
-@pytest.mark.parametrize("second", ["admins", "all"])
-def test_two_first_saves_of_one_rule_at_once_follow_each_other(checkpoints: Checkpoints, second: str) -> None:
-    """No row is there to lock, so both saves insert: the second one waits for the first one's commit, reads its row and
-    is audited as a change of it; with the same values it changes and audits nothing."""
-    seed_of(checkpoints).repo(AGENT)
+def two_saves(checkpoints: Checkpoints, first: mergerules.Rule, second: mergerules.Rule) -> bool | BaseException:
+    """The admin saves `first`, which stores a new row; `second` starts before the commit and waits for it. What
+    `second` returned, or its failure."""
     desk, admin = checkpoints.outbox.desk, UUID(str(checkpoints.scene.admin.id))
     pool, org, now = desk.hub.pool, UUID(str(desk.org)), desk.hub.clock()
-    changed: list[bool] = []
-    failed: list[BaseException] = []
+    ended: list[bool | BaseException] = []
     pids: list[int] = []
-
-    def save(connection: Any, pulls: str) -> bool:
-        return mergerules.put(connection, org, admin, mergerules.Rule(AGENT, "develop", "review1", pulls), now=now)
 
     def later() -> None:
         try:
             with pool.connection() as connection, connection.transaction():
                 pids.append(connection.info.backend_pid)
-                changed.append(save(connection, second))
+                changed = mergerules.put(connection, org, admin, second, now=now)
+            ended.append(changed)
         except BaseException as found:
-            failed.append(found)
+            ended.append(found)
 
     def waits() -> bool:
         if not pids:
@@ -254,18 +252,64 @@ def test_two_first_saves_of_one_rule_at_once_follow_each_other(checkpoints: Chec
 
     thread = threading.Thread(target=later, name="second-first-save")
     with pool.connection() as connection, connection.transaction():
-        assert save(connection, "all") is True
+        assert mergerules.put(connection, org, admin, first, now=now) is True
         thread.start()
         end = time.monotonic() + 10
         while not waits() and thread.is_alive() and time.monotonic() < end:
             time.sleep(0.01)
-        assert waits(), (failed, changed)  # it has read no row and waits at its insert
+        assert waits(), ended  # it has read no row of its own and waits for the first one's commit
     thread.join(10)
-    assert (thread.is_alive(), failed) == (False, [])
-    assert changed == [second == "admins"]
-    assert stored(checkpoints) == [(AGENT, "develop", "review1", second, str(admin))]
+    assert not thread.is_alive()
+    return ended[0]
+
+
+@pytest.mark.parametrize("second", ["admins", "all"])
+def test_two_first_saves_of_one_rule_at_once_follow_each_other(checkpoints: Checkpoints, second: str) -> None:
+    """No row is there to lock: the second save waits for the first one's commit, reads its row and is audited as a
+    change of it; with the same values it changes and audits nothing."""
+    seed_of(checkpoints).repo(AGENT)
+    rules = [mergerules.Rule(AGENT, "develop", "review1", pulls) for pulls in ("all", second)]
+    changed = two_saves(checkpoints, rules[0], rules[1])
+    assert changed is (second == "admins")
+    assert stored(checkpoints) == [(AGENT, "develop", "review1", second, str(checkpoints.scene.admin.id))]
     befores = [(detail["before_merge_after"], detail["before_pulls"]) for _actor, detail in audited(checkpoints)]
-    assert befores == [("both", "all"), ("review1", "all")][: 1 + changed[0]]
+    assert befores == [("both", "all"), ("review1", "all")][: 1 + changed]
+
+
+@pytest.mark.parametrize("second", ["next", "last"])
+def test_two_first_saves_at_once_never_store_more_than_the_bound(checkpoints: Checkpoints, second: str) -> None:
+    """One place is left: the second new rule waits, counts the first one and is refused; the same rule twice takes the
+    one place and is no new rule any more. Red before: each save counted without the other's row, and both stored."""
+    seed_of(checkpoints).repo(AGENT)
+    for index in range(mergerules.RULES_MAX - 1):
+        merge_rule(checkpoints.outbox.desk, AGENT, base=f"base-{index}")
+    rules = [mergerules.Rule(AGENT, base, "review1", "all") for base in ("last", second)]
+    ended = two_saves(checkpoints, rules[0], rules[1])
+    if second == "last":
+        assert ended is False
+    else:
+        assert isinstance(ended, HubError)
+        assert (ended.code, ended.detail) == ("params_invalid", {"pointers": [""]})
+    assert len(stored(checkpoints)) == mergerules.RULES_MAX
+
+
+def test_a_save_under_a_held_audit_lock_is_stored_and_its_audit_row_waits_for_its_place(
+    checkpoints: Checkpoints,
+) -> None:
+    """Another writer holds the global audit lock: the save answers and is committed with its row beside the chain, and
+    the hub's sweep appends exactly that row once the lock is free."""
+    seed_of(checkpoints).repo(AGENT)
+    desk, admin = checkpoints.outbox.desk, str(checkpoints.scene.admin.id)
+    waiting = "SELECT count(*) FROM hub.audit_read_wait WHERE action = %s AND chained_seq IS NULL"
+    with desk.hub.pool.connection() as holder, holder.transaction():
+        holder.execute("SELECT pg_catalog.pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
+        assert put(checkpoints)[0] == 200
+        assert stored(checkpoints) == [(AGENT, "develop", "review1", "all", admin)]
+        assert (audited(checkpoints), desk.rows(waiting, mergerules.AUDIT)) == ([], [(1,)])
+    readwait.chain_all(desk.hub.pool)
+    detail = {"before_merge_after": "both", "before_pulls": "all", "merge_after": "review1", "pulls": "all"}
+    assert audited(checkpoints) == [(admin, {"repository": AGENT, "base": "develop", **detail})]
+    assert desk.rows(waiting, mergerules.AUDIT) == [(0,)]
 
 
 @pytest.mark.parametrize("base", ["staging", "main", "Main"])
