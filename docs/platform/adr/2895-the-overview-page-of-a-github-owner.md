@@ -32,6 +32,7 @@ Status: Accepted (2026-12-26), on the owner's orders of 2026-12-25.
 7. The figures of a repository are those of `develop`.
    What holds a release into `main` is judged on `staging`, as its gate does.
 8. What holds a release is a list of typed reasons: a conflict, an unread merge state, a draft, red or running checks, a list that is not current, its red, due or wrongly ignored rows, and the items of the release gate the hub does not name itself.
+   A list that is not current holds a release as that alone: its last figures are of an older file, so the gate's own item is named beside it.
    An item without a text of its own keeps its name and its state, so none is dropped.
    A gate that did not pass and names no item stands for itself with its state, beside every other reason: only the gate knows all it waits for.
    The gate and its items are commit statuses; the check run of the gate's own job is none of them and is not named.
