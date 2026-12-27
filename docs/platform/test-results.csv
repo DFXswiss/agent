@@ -295,7 +295,7 @@ repository/images and migrations,2026-12-27T00:21:09Z,108.123,4,pass,
 
 runner/assignments and catch-up,2026-12-25T12:08:37Z,67.764,4,pass,
 
-runner/basics,2026-12-27T02:12:53Z,59.720,2,pass,
+runner/basics,2026-12-27T03:33:35Z,103.074,4,pass,
 
 runner/central,2026-12-26T22:09:33Z,40.715,2,pass,
 
@@ -303,7 +303,7 @@ runner/ci,2026-12-27T01:22:40Z,91.352,2,pass,
 
 runner/contexts,2026-12-26T21:32:24Z,171.506,4,pass,
 
-runner/credentials,2026-12-26T23:50:22Z,76.262,2,pass,
+runner/credentials,2026-12-27T03:34:45Z,377.681,4,pass,
 
 runner/crypto,2026-12-26T19:40:51Z,24.293,4,pass,
 
@@ -343,13 +343,13 @@ runner/operations,2026-12-27T00:22:50Z,90.395,2,pass,
 
 runner/organizations,2026-12-24T13:40:37Z,91.103,4,pass,
 
-runner/prompts,2026-12-26T23:57:22Z,362.510,4,pass,
+runner/prompts,2026-12-27T03:38:03Z,380.429,4,pass,
 
 runner/queries,2026-12-26T17:12:31Z,133.410,2,pass,
 
 runner/quota,2026-12-26T22:14:39Z,48.461,2,pass,
 
-runner/requests and reviews,2026-12-26T20:34:15Z,22.587,2,pass,
+runner/requests and reviews,2026-12-27T03:41:20Z,91.792,4,pass,
 
 runner/sessions,2026-12-26T20:33:41Z,56.790,2,pass,
 
@@ -365,7 +365,7 @@ runner/telegram,2026-12-26T23:56:04Z,141.663,2,pass,
 
 runner/terminal and vnc,2026-12-26T13:14:29Z,6.236,2,pass,
 
-runner/vm,2026-12-26T20:07:11Z,69.299,2,pass,
+runner/vm,2026-12-27T03:42:13Z,244.447,4,pass,
 
 runner/vm: golden image,2026-12-26T10:38:01Z,162.296,4,pass,
 
