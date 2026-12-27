@@ -736,6 +736,10 @@
           "$ref": "#/$defs/state_counts",
           "description": "contracts/changes/FLEET-STATE.md: the devices per state of their status, each device in exactly one, so the four add up to devices; absent from an older hub"
         },
+        "capacity_low": {
+          "$ref": "../common.json#/$defs/count",
+          "description": "contracts/changes/FLEET-SUMMARY-TOTALS.md: the devices whose capacity_low is true, whatever their state (no count of restricted, which also counts the other restrictions); absent from an older hub"
+        },
         "vms": {
           "$ref": "../common.json#/$defs/count"
         },
@@ -751,6 +755,10 @@
         "test_vms": {
           "$ref": "#/$defs/test_counts",
           "description": "ADR-1836: the test VMs of the inventory per kind (part of vms, each VM once); absent from an older hub"
+        },
+        "test_vms_total": {
+          "$ref": "../common.json#/$defs/count",
+          "description": "contracts/changes/FLEET-SUMMARY-TOTALS.md: the test VMs of the inventory of both kinds together, test_vms.ci plus test_vms.test_run; absent from an older hub"
         },
         "active_test_vms": {
           "$ref": "#/$defs/test_counts",

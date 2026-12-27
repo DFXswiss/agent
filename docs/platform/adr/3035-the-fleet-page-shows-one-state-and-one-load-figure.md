@@ -31,6 +31,7 @@ It builds on [ADR-2928](2928-a-device-takes-work-by-what-its-disk-really-holds.m
    The first version named them as the code `start_failures`, which made a device `restricted`; now they change neither `status` nor `summary.states` and never make a device "needs attention".
    The page shows `start_failures` as a detail of the scheduling apart from the state: an i symbol beside the row's active work while the hub counted any, and a value on the device's page, each with the count, the window and what they mean for new work, in neutral words.
    A client reads the code `start_failures` of an older hub as another reason.
+   Two figures the page had before the one state, the devices low on capacity and the test VMs together, are the hub's `summary.capacity_low` and `summary.test_vms_total` (contracts/changes/FLEET-SUMMARY-TOTALS.md), counted beyond the bound of the list like the states, and lines of the tiles "Restricted" and "VMs in total", without a tile of their own.
 3. **One load figure.**
    `load_use` is `{pct, binding, measured_at, fresh}` or null.
    `pct` is 100 less the stored free figure in percent, rounded up to a whole percent; `binding` names the resource that set it (`cpu`, `memory` or `disk`).
@@ -51,6 +52,7 @@ It builds on [ADR-2928](2928-a-device-takes-work-by-what-its-disk-really-holds.m
    The landing page shows the first five devices of the chosen order at every size, with "Show all" to every device.
    "Show all" takes the chosen search, state, kind and order along, so each filtered match is reached on the full list.
    The full list keeps the filter "needs attention" and the orders by hardware and by CPU, memory and disk use it had before, under their old address values; no row shows a column of them, and the landing page offers neither.
+   So the landing page always links the full list: with fewer devices than rows it reads "Open the full list" in the place of "Show all" (Review 2 of #3035).
    Measured in the volume gate (`web/e2e/volume/calm.ts`, volume data and the app shell, desktop 1470 × 923, limit 1 385 px; phone 390 × 844, limit 2 532 px):
 
    | Tree | Desktop | Phone | Run |

@@ -247,6 +247,11 @@ export interface FleetSummary {
   readonly active_test_vms: TestCounts | null;
   /** The devices per state (`fleet-status.ts`), adding up to `devices`; null or absent from an older hub. */
   readonly states?: StateCounts | null;
+  /** FLEET-SUMMARY-TOTALS: the devices the hub flags as low on capacity, whatever their state (no count of the
+   *  restricted ones); absent from an older hub. */
+  readonly capacity_low?: number;
+  /** FLEET-SUMMARY-TOTALS: the test VMs of both kinds together, the hub's figure; absent from an older hub. */
+  readonly test_vms_total?: number;
 }
 
 /** The hardware of the listed devices as the hub sums it (`hardware_total`): the logical CPUs and the installed RAM,
@@ -573,6 +578,9 @@ function summaryOf(value: unknown): FleetSummary | null {
     test_vms: testCountsOf(value.test_vms),
     active_test_vms: testCountsOf(value.active_test_vms),
     states: stateCountsOf(value.states),
+    // FLEET-SUMMARY-TOTALS: only where the hub sends them; absent from an older hub or when malformed
+    ...(countOrNull(value.capacity_low) !== null && { capacity_low: countOrNull(value.capacity_low)! }),
+    ...(countOrNull(value.test_vms_total) !== null && { test_vms_total: countOrNull(value.test_vms_total)! }),
   };
 }
 

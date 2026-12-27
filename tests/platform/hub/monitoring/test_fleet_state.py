@@ -150,3 +150,12 @@ def test_the_counts_of_the_states_add_up_to_the_devices() -> None:
     # offline: every combination with offline (32); paused: with paused, not offline (16); online: none (1)
     assert found == {ONLINE: 1, PAUSED: 16, RESTRICTED: 15, OFFLINE: 32}
     assert fleet_state.counts_of([]) == {ONLINE: 0, PAUSED: 0, RESTRICTED: 0, OFFLINE: 0}
+
+
+def test_the_devices_low_on_capacity_are_counted_whatever_their_state() -> None:
+    """FLEET-SUMMARY-TOTALS: `summary.capacity_low` is no count of `restricted`: a paused or offline device low on
+    capacity counts, a device restricted for another reason does not."""
+    devices = [row({CAPACITY_LOW}), row({CAPACITY_LOW, PAUSED}), row({CAPACITY_LOW, OFFLINE}), row({NOT_ACTIVE})]
+    assert fleet_state.capacity_low_of(devices) == 3
+    assert fleet_state.counts_of(devices)[RESTRICTED] == 2
+    assert fleet_state.capacity_low_of([]) == 0

@@ -456,7 +456,15 @@ describe('platform overview: the landing page', () => {
     expect(screen.queryByTestId('platform-fleet.vm')).toBeNull();
     expect(screen.queryByTestId('platform-fleet.group')).toBeNull();
     expect(screen.getByTestId('platform-fleet.screen').textContent).not.toMatch(UUID);
+    // two devices, both on the page: no "Show all", but the plain way to the full list with its filter "needs
+    // attention" and its orders by hardware (Review 2 of #3035), which takes the chosen filters along as well
     expect(screen.queryByTestId('platform-fleet.show-all')).toBeNull();
+    const full = screen.getByTestId('platform-fleet.full-list');
+    expect(full).toHaveTextContent(/^Open the full list$/);
+    expect(full).toHaveAttribute('href', '/platform/fleet/all');
+    fireEvent.change(screen.getByTestId('platform-fleet.filter.state'), { target: { value: 'offline' } });
+    expect(screen.getByTestId('platform-fleet.full-list')).toHaveAttribute('href', '/platform/fleet/all?state=offline');
+    fireEvent.change(screen.getByTestId('platform-fleet.filter.state'), { target: { value: '' } });
     // no task, no title, no text of another org is read: the only hub reads are the overview and the own org's names
     const reads = w.client.calls.map((call) => call.target);
     expect(reads.filter((target) => target.includes('/tasks'))).toEqual([]);
@@ -590,6 +598,56 @@ describe('platform overview: the landing page', () => {
     expect(order()).toEqual([OTHER_DEVICE]);
     fireEvent.click(screen.getByTestId('platform-fleet.filter.reset'));
     expect(order()).toHaveLength(2);
+  });
+
+  it('names the hub’s devices low on capacity and its test VMs together in the hints of their tiles, in English and German', async () => {
+    // FLEET-SUMMARY-TOTALS: two figures the page had as tiles of their own before the one state; now lines of the
+    // tiles "Restricted" and "VMs in total", from the hub alone (3 low on capacity, more than the 2 restricted: one is
+    // paused), never a tile of their own and never added up from the per-kind counts (2 + 1)
+    const before = {
+      devices: 6,
+      online: 5,
+      paused: 1,
+      vms: 9,
+      memory_alarms: 0,
+      active_vms: 0,
+      active_sessions: 0,
+      states: { offline: 1, paused: 1, restricted: 2, online: 2 },
+      test_vms: { ci: 2, test_run: 1 },
+      active_test_vms: { ci: 0, test_run: 0 },
+    };
+    const summary = { ...before, capacity_low: 3, test_vms_total: 3 };
+    for (const [locale, low, tests] of [
+      ['en', '3 devices low on capacity', '3 test VMs · CI: 2 · test run: 1 · active: 0 / 0'],
+      ['de', '3 Geräte mit knapper Kapazität', '3 Test-VMs · CI: 2 · Testlauf: 1 · aktiv: 0 / 0'],
+    ] as const) {
+      cleanup();
+      const w = await adminWorld();
+      w.client.on(GET, () => fleetBody(w, { devices: [deviceJson()], vms: [], summary }));
+      mount(w, at, '/platform/fleet', {}, locale);
+      await waitFor(() => expect(devices()).toHaveLength(1));
+      expect(screen.getByTestId('platform-fleet.tile.restricted.hint').textContent).toBe(low);
+      expect(screen.getByTestId('platform-fleet.tile.vms.hint').textContent).toBe(tests);
+      expect(screen.queryByTestId('platform-fleet.tile.low')).toBeNull();
+      expect(screen.queryByTestId('platform-fleet.tile.tests')).toBeNull();
+    }
+    // one of each in the singular; an older hub without them: no line of either
+    cleanup();
+    const one = await adminWorld();
+    one.client.on(GET, () =>
+      fleetBody(one, { devices: [deviceJson()], vms: [], summary: { ...summary, capacity_low: 1, test_vms_total: 1 } }),
+    );
+    mount(one, at, '/platform/fleet');
+    await waitFor(() => expect(devices()).toHaveLength(1));
+    expect(screen.getByTestId('platform-fleet.tile.restricted.hint').textContent).toBe('1 device low on capacity');
+    expect(screen.getByTestId('platform-fleet.tile.vms.hint').textContent).toMatch(/^1 test VM · /);
+    cleanup();
+    const older = await adminWorld();
+    older.client.on(GET, () => fleetBody(older, { devices: [deviceJson()], vms: [], summary: before }));
+    mount(older, at, '/platform/fleet');
+    await waitFor(() => expect(devices()).toHaveLength(1));
+    expect(screen.queryByTestId('platform-fleet.tile.restricted.hint')).toBeNull();
+    expect(screen.getByTestId('platform-fleet.tile.vms.hint').textContent).toBe('CI: 2 · test run: 1 · active: 0 / 0');
   });
 
   it('shows the test VMs per kind (ADR-1836) and sets the sort and the state back to their first option', async () => {
@@ -3029,6 +3087,8 @@ describe('platform overview: devices of one model and their work', () => {
     expect(tile('paused')).toHaveTextContent(/^Pausiert1$/);
     expect(tile('restricted')).toHaveTextContent(/^Eingeschränkt0$/);
     expect(tile('online')).toHaveTextContent(/^Online2$/);
+    // four devices, all on the page: the plain way to the full list
+    expect(screen.getByTestId('platform-fleet.full-list')).toHaveTextContent(/^Vollständige Liste öffnen$/);
     expect(link(FOURTH)).toHaveTextContent(/^Gerät ohne lesbaren Namen · Nr. 1$/);
     expect(
       within(screen.getByRole('table'))

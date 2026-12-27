@@ -368,11 +368,14 @@ def test_the_fleet_serves_the_figures_of_the_shared_fixture(watch: Watch, monkey
         "active_sessions": sum(item["active"]["sessions"] for item in found["devices"]),
         # ADR-1836: no test VM in this scene
         "test_vms": {"ci": 0, "test_run": 0},
+        "test_vms_total": 0,
         "active_test_vms": {"ci": 0, "test_run": 0},
         # the VMs per group of the uncut lists: what the devices' `group_counts` add up to
         "groups": {group: sum(item["group_counts"][group] for item in found["devices"]) for group in fleet.GROUPS},
         # ADR-3035: the devices per state of the uncut lists
         "states": fleet_state.counts_of(found["devices"]),
+        # FLEET-SUMMARY-TOTALS: the listed devices the hub flags as low on capacity
+        "capacity_low": sum(1 for item in found["devices"] if item["capacity_low"]),
     }
     assert (summary["active_vms"], summary["active_sessions"]) == (3, 1)
     assert found["summary"] == summary
@@ -1403,6 +1406,8 @@ def test_test_vms_are_named_by_their_recorded_purpose_and_counted_apart(watch: W
     summary = found["summary"]
     assert summary["vms"] == len(found["vms"])
     assert summary["test_vms"] == {"ci": 1, "test_run": 1}
+    # FLEET-SUMMARY-TOTALS: both kinds together, from the hub
+    assert summary["test_vms_total"] == 2
     assert summary["active_test_vms"] == {"ci": 0, "test_run": 1}
     assert summary["active_vms"] == sum(item["active"]["vms"] for item in found["devices"])
     assert summary["groups"]["test_run"] == 1
@@ -1410,9 +1415,8 @@ def test_test_vms_are_named_by_their_recorded_purpose_and_counted_apart(watch: W
     # the cut answer counts in the database by the same rules
     with watch.hub.pool.connection() as connection:
         counted = fleet._summary(connection, watch.now(), 60)
-    assert {key: counted[key] for key in ("test_vms", "active_test_vms", "groups", "active_vms")} == {
-        key: summary[key] for key in ("test_vms", "active_test_vms", "groups", "active_vms")
-    }
+    keys = ("test_vms", "test_vms_total", "active_test_vms", "groups", "active_vms")
+    assert {key: counted[key] for key in keys} == {key: summary[key] for key in keys}
 
 
 def test_a_confirmed_deletion_retires_a_work_vm_at_once_and_nothing_else_does(watch: Watch) -> None:
@@ -1665,6 +1669,9 @@ def test_a_cut_list_keeps_the_state_totals_of_restricted_devices(
     assert len(found["devices"]) == limit
     assert found["summary"]["states"] == whole["summary"]["states"] == fleet_state.counts_of(whole["devices"])
     assert sum(found["summary"]["states"].values()) == found["summary"]["devices"]
+    # FLEET-SUMMARY-TOTALS: the devices low on capacity are counted beyond the bound as well, never only the listed
+    assert found["summary"]["capacity_low"] == whole["summary"]["capacity_low"]
+    assert whole["summary"]["capacity_low"] == fleet_state.capacity_low_of(whole["devices"]) >= 1
 
 
 def test_every_device_carries_its_load_figure(watch: Watch) -> None:

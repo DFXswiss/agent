@@ -205,6 +205,9 @@ describe('the figures of the page', () => {
       activeTestVms: null,
       // this hub sends no devices per state: not known, never counted from the rows
       states: null,
+      // nor the devices low on capacity and the test VMs together (FLEET-SUMMARY-TOTALS): not known, never counted
+      capacityLow: null,
+      testVmsTotal: null,
     });
     // a hub that counts the devices per state: its counts as they came
     const counted = parseFleet({
@@ -212,6 +215,12 @@ describe('the figures of the page', () => {
       summary: { ...EMPTY.summary, devices: 7, states: { online: 3, paused: 1, restricted: 2, offline: 1 } },
     });
     expect(fleetCounts(counted).states).toEqual({ online: 3, paused: 1, restricted: 2, offline: 1 });
+    // FLEET-SUMMARY-TOTALS: the hub's devices low on capacity (more than the restricted ones here: a paused device is
+    // low as well) and its test VMs together, as they came; a malformed figure reads as not known
+    const totals = (extra: Record<string, unknown>) =>
+      fleetCounts(parseFleet({ ...EMPTY, summary: { ...EMPTY.summary, ...extra } }));
+    expect(totals({ capacity_low: 3, test_vms_total: 5 })).toMatchObject({ capacityLow: 3, testVmsTotal: 5 });
+    expect(totals({ capacity_low: -1, test_vms_total: 'many' })).toMatchObject({ capacityLow: null, testVmsTotal: null });
     // an older hub counts no paused devices, no active work and no test VMs: not known, never zero
     expect(fleetCounts(parseFleet(EMPTY))).toEqual({
       devices: 0,
@@ -223,6 +232,8 @@ describe('the figures of the page', () => {
       testVms: null,
       activeTestVms: null,
       states: null,
+      capacityLow: null,
+      testVmsTotal: null,
     });
     expect(fleet.devices.map(vmCount)).toEqual([4, 2, 0]);
   });

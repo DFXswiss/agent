@@ -99,6 +99,13 @@ def status_of(device: Mapping[str, Any]) -> dict[str, Any]:
     return status(found)
 
 
+def capacity_low_of(devices: Iterable[Mapping[str, Any]]) -> int:
+    """`summary.capacity_low` over device rows: the devices the hub flags as low on capacity (`capacity_low`), whatever
+    their state - so it is no count of `restricted` devices, which also counts the other restrictions and leaves out a
+    paused or offline device whose capacity is low."""
+    return sum(1 for device in devices if device.get("capacity_low"))
+
+
 def counts_of(devices: Iterable[Mapping[str, Any]]) -> dict[str, int]:
     """`summary.states` over device rows: each device in exactly one state, so the counts add up to the devices. A row
     without `status` (an answer a hub before FLEET-STATE stored) is judged from its fields (`status_of`)."""

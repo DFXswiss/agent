@@ -733,14 +733,16 @@ NO_KEY = "00000000-0000-0000-0000-000000000000"
 
 def unlisted_states(
     connection: Connection, now: datetime, online_seconds: int, hidden: list[str], listed: list[str]
-) -> dict[str, int]:
+) -> tuple[dict[str, int], int]:
     """`summary.states` of the devices an answer that cut its device list does not list (`_summary`, FLEET-STATE), by
     the same classification as the listed ones: their device rows from the data the hub stores (`device_rows`: the
     capacity, the runner version, the device state, the pause, the presence and the newest sample; never the start
     failures, which are no reason of a state), read page by page of at most `DEVICES_MAX` keys and each page in the parts of `device_rows`, so every
     statement stays as bounded as the device read of the answer. Each device counts in exactly one state, so with the
-    listed devices' states the four add up to `summary.devices`."""
+    listed devices' states the four add up to `summary.devices`. Read from the same rows, the second value counts the
+    devices the hub flags as low on capacity (`summary.capacity_low`, `fleet_state.capacity_low_of`)."""
     found = dict.fromkeys(fleet_state.STATES, 0)
+    low = 0
     after = NO_KEY
     while True:
         keys = [
@@ -749,10 +751,12 @@ def unlisted_states(
                 UNLISTED_KEYS_SQL, {"hidden": hidden, "listed": listed, "after": after, "limit": DEVICES_MAX}
             ).fetchall()
         ]
-        for name, value in fleet_state.counts_of(device_rows(connection, now, online_seconds, keys)).items():
+        rows = device_rows(connection, now, online_seconds, keys)
+        for name, value in fleet_state.counts_of(rows).items():
             found[name] += value
+        low += fleet_state.capacity_low_of(rows)
         if len(keys) < DEVICES_MAX:
-            return found
+            return found, low
         after = keys[-1]
 
 
@@ -776,9 +780,12 @@ def _summary(
         " WHERE d.state <> 'removed' AND NOT (d.id = ANY(%s::uuid[]))",
         (online_after(now, online_seconds), hidden),
     ).fetchone()
-    unlisted = unlisted_states(connection, now, online_seconds, hidden, [device["device_id"] for device in listed])
+    unlisted, unlisted_low = unlisted_states(
+        connection, now, online_seconds, hidden, [device["device_id"] for device in listed]
+    )
     counted_listed = fleet_state.counts_of(listed)
     states = {name: counted_listed[name] + unlisted[name] for name in counted_listed}
+    low = fleet_state.capacity_low_of(listed) + unlisted_low
     # every listed VM with its newest sample: `kind` its listed kind (`agent`, `pool`, `work`, `ci`, `test_run`),
     # `open` an agent VM that is not stopping or stopped, or a running work or test VM (`is_active` before the
     # freshness and the state `broken` of the sample); `sessions` its occupying sessions; `grp` its group by the rule
@@ -830,6 +837,8 @@ def _summary(
         "online": int(found[1]),
         "paused": int(found[2]),
         "states": states,
+        # FLEET-SUMMARY-TOTALS: the devices the hub flags as low on capacity, whatever their state
+        "capacity_low": low,
         "vms": int(counted[0]),
         "memory_alarms": int(counted[1]),
         "active_vms": int(counted[2]),
@@ -837,6 +846,8 @@ def _summary(
         # ADR-1836: the test VMs of the inventory (`vms` counts each once) and those active now, apart from
         # `active_vms`, which counts the agent and ordinary work VMs only
         "test_vms": {"ci": int(counted[4]), "test_run": int(counted[5])},
+        # FLEET-SUMMARY-TOTALS: the test VMs of both kinds together, so no client adds them up
+        "test_vms_total": int(counted[4]) + int(counted[5]),
         "active_test_vms": {"ci": int(counted[6]), "test_run": int(counted[7])},
         "groups": {group: int(value) for group, value in zip(GROUPS, counted[8:], strict=True)},
     }
@@ -860,11 +871,13 @@ def summary_of(devices: list[dict[str, Any]], vms: list[dict[str, Any]]) -> dict
         "paused": sum(1 for device in devices if device["pause"] is not None),
         # FLEET-STATE: each device in exactly one state, so the four add up to `devices`
         "states": fleet_state.counts_of(devices),
+        "capacity_low": fleet_state.capacity_low_of(devices),
         "vms": len(vms),
         "memory_alarms": memory_alarmed(vms),
         "active_vms": sum(device["active"]["vms"] for device in devices),
         "active_sessions": sum(device["active"]["sessions"] for device in devices),
         "test_vms": tests,
+        "test_vms_total": sum(tests.values()),
         "active_test_vms": active_tests,
         "groups": groups,
     }

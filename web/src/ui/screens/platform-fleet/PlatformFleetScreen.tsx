@@ -820,6 +820,11 @@ function Landing({ fleet, names }: { readonly fleet: Fleet; readonly names: Know
       : search.trim() === '' && kind === '' && state !== null
         ? (states?.[state] ?? null)
         : null;
+  // "Show all" while the full list holds more than the page shows: more rows than `LANDING_ROWS`, or more devices (or
+  // matches) at the hub than the page holds; else the plain way to the full list, which every fleet keeps for its
+  // filter "needs attention" and its orders by hardware (Review 2 of #3035)
+  const total = narrowed ? matches : counts.devices;
+  const more = rows.length > LANDING_ROWS || (total === null ? fleet.devices_truncated === true : total > rows.length);
   return (
     <>
       <Truncated fleet={fleet} />
@@ -841,6 +846,15 @@ function Landing({ fleet, names }: { readonly fleet: Fleet; readonly names: Know
                     ? t('platform-fleet.figure.of-devices.one')
                     : t('platform-fleet.figure.of-devices.many', { count: units.number(counts.devices) }),
               })}
+              // FLEET-SUMMARY-TOTALS: the hub's devices low on capacity below "Restricted", the figure the page had
+              // before the one state - whatever their state, so no part of the restricted ones; an older hub sends none
+              {...(shown === 'restricted' &&
+                counts.capacityLow !== null && {
+                  hint:
+                    counts.capacityLow === 1
+                      ? t('platform-fleet.figure.capacity-low.one')
+                      : t('platform-fleet.figure.capacity-low.many', { count: units.number(counts.capacityLow) }),
+                })}
             />
           ))}
           {/* the work the devices carry now, apart from the inventory of VMs beside it (pool, stopped and set aside
@@ -891,6 +905,13 @@ function Landing({ fleet, names }: { readonly fleet: Fleet; readonly names: Know
               fleet.hardware_total?.pool_ready == null
                 ? null
                 : t('platform-fleet.summary.pool-ready', { count: units.number(fleet.hardware_total.pool_ready) }),
+              // FLEET-SUMMARY-TOTALS: the hub's test VMs of both kinds together, the figure the page had before the
+              // one state; never added up here (E-58)
+              counts.testVmsTotal === null
+                ? null
+                : counts.testVmsTotal === 1
+                  ? t('platform-fleet.figure.test-vms.one')
+                  : t('platform-fleet.figure.test-vms.many', { count: units.number(counts.testVmsTotal) }),
               counts.testVms === null
                 ? null
                 : t('platform-fleet.summary.tests', {
@@ -1014,27 +1035,28 @@ function Landing({ fleet, names }: { readonly fleet: Fleet; readonly names: Know
           }
           testId="platform-fleet.devices"
         />
-        {/* "Show all" once the page shows fewer rows than there are (`LANDING_ROWS`): every device stays reachable, and
-            the link takes the search, the state, the kind and the order along, so the full list opens with the same
-            rows (`showAllAddress`) */}
-        {rows.length > LANDING_ROWS && (
-          <div
-            className="flex min-w-0 flex-wrap items-center justify-end border-t border-gray-200 px-4 py-2"
-            data-testid="platform-fleet.devices.footer"
+        {/* the way to the full list at every size of the fleet, taking the search, the state, the kind and the order
+            along, so it opens with the same rows (`showAllAddress`): "Show all" while it holds more than the page
+            shows (`more`), so every device stays reachable; else "Open the full list", the way to its filter "needs
+            attention" and its orders by hardware, which the landing page does not offer */}
+        <div
+          className="flex min-w-0 flex-wrap items-center justify-end border-t border-gray-200 px-4 py-2"
+          data-testid="platform-fleet.devices.footer"
+        >
+          <Link
+            className={LINK}
+            to={showAllAddress({ search, state, kind, sort })}
+            data-testid={more ? 'platform-fleet.show-all' : 'platform-fleet.full-list'}
           >
-            <Link
-              className={LINK}
-              to={showAllAddress({ search, state, kind, sort })}
-              data-testid="platform-fleet.show-all"
-            >
-              {!narrowed
+            {!more
+              ? t('platform-fleet.full-list')
+              : !narrowed
                 ? t('platform-fleet.show-all', { count: units.number(counts.devices) })
                 : matches === null
                   ? t('platform-fleet.show-all.matches.uncounted')
                   : t('platform-fleet.show-all.matches', { count: units.number(matches) })}
-            </Link>
-          </div>
-        )}
+          </Link>
+        </div>
       </Card>
       {/* scheduling, apart from the devices' host values (08-monitoring.md sections 1.2 and 4.3) */}
       <WorkStartsSection devices={namedDevices} />
