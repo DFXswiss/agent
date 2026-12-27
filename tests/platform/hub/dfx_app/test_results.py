@@ -1,0 +1,166 @@
+"""The one operation of the hub that writes files (`measuring.results`, ADR-2852): the two lists of a repository on one
+branch of its own, and a pull request from there into develop. Everything else is refused before a request leaves, also
+an ID GitHub did not give the same client."""
+
+from __future__ import annotations
+
+from typing import Any
+
+import pytest
+from cryptography.hazmat.primitives.asymmetric import rsa
+
+from agent_hub.dfx_app.provider import DfxAppError
+from agent_hub.dfx_app.results import BASE, BRANCH
+from tests.platform.hub.dfx_app.support import HEAD, TENANT, GitHub, provider
+
+REF = "git/refs/heads/measuring/results"
+LIST = {"path": "docs/platform/test-results.csv", "mode": "100644", "type": "blob", "content": "rows"}
+TREE = {"base_tree": HEAD, "tree": [LIST]}
+MADE, ENTERED, BEFORE, OTHER = "1" * 40, "2" * 40, "3" * 40, "4" * 40
+"""The tree and the commit the client makes, the head of its branch and an ID GitHub never gave it."""
+COMMIT = {"message": "Enter.", "tree": MADE, "parents": [BEFORE, HEAD]}
+PULL = {"title": "a", "body": "b", "head": "measuring/results", "base": "develop", "draft": False}
+
+
+@pytest.fixture(scope="module")
+def key() -> rsa.RSAPrivateKey:
+    return rsa.generate_private_key(public_exponent=65537, key_size=2048)
+
+
+def pull(number: int, **changed: Any) -> dict[str, Any]:
+    """An open pull request of the branch as GitHub lists it."""
+    head = {"ref": BRANCH, "repo": {"full_name": "DFXswiss/agent"}}
+    return {"number": number, "state": "open", "head": head, "base": {"ref": BASE}, **changed}
+
+
+def client_of(key: rsa.RSAPrivateKey, *, branch: bool = True, verified: bool = True) -> tuple[GitHub, Any]:
+    """A client that read the heads and the open pull requests and made a tree and a commit, and its GitHub."""
+    path = "/repos/DFXswiss/agent"
+    fork = {"ref": BRANCH, "repo": {"full_name": "somebody/agent"}}
+    pulls = [pull(7), pull(8, head=fork), pull(9, base={"ref": "main"}), pull(10, state="closed")]
+    github = GitHub(
+        answers={
+            ("GET", f"{path}/git/ref/heads/{BASE}"): (200, {"object": {"sha": HEAD}}, {}),
+            ("GET", f"{path}/git/ref/heads/{BRANCH}"): (200 if branch else 404, {"object": {"sha": BEFORE}}, {}),
+            ("GET", f"{path}/git/ref/heads/main"): (200, {"object": {"sha": OTHER}}, {}),
+            ("GET", f"{path}/pulls"): (200, pulls, {}),
+            ("POST", f"{path}/git/trees"): (201, {"sha": MADE}, {}),
+            ("POST", f"{path}/git/commits"): (201, {"sha": ENTERED, "verification": {"verified": verified}}, {}),
+        }
+    )
+    client = provider(github, key).role("coordinator").client("measuring.results", "DFXswiss/agent", tenant=TENANT)
+    for read in (f"git/ref/heads/{BASE}", f"git/ref/heads/{BRANCH}", "git/ref/heads/main", "pulls"):
+        client.request("GET", f"{path}/{read}")
+    client.request("POST", f"{path}/git/trees", json=TREE)
+    parents = [BEFORE, HEAD] if branch else [HEAD]
+    client.request("POST", f"{path}/git/commits", json={**COMMIT, "parents": parents})
+    github.calls.clear()
+    return github, client
+
+
+def send(key: rsa.RSAPrivateKey, method: str, rest: str, body: Any) -> GitHub:
+    github, client = client_of(key)
+    client.request(method, f"/repos/DFXswiss/agent/{rest}", json=body)
+    return github
+
+
+@pytest.mark.parametrize(
+    ("method", "rest", "body"),
+    [
+        ("POST", "git/trees", TREE),
+        ("POST", "git/commits", COMMIT),
+        ("POST", "git/refs", {"ref": "refs/heads/measuring/results", "sha": ENTERED}),
+        ("PATCH", REF, {"sha": ENTERED, "force": False}),
+        ("POST", "pulls", PULL),
+        ("PATCH", "pulls/7", {"title": "a", "body": "b"}),
+    ],
+)
+def test_the_writes_of_a_measuring_run_are_sent(key: rsa.RSAPrivateKey, method: str, rest: str, body: Any) -> None:
+    [sent] = send(key, method, rest, body).requests()
+    assert (sent.method, sent.path, sent.body) == (method, f"/repos/DFXswiss/agent/{rest}", body)
+
+
+@pytest.mark.parametrize(
+    ("method", "rest", "body"),
+    [
+        ("POST", "git/trees", {**TREE, "tree": [LIST, {**LIST, "path": ".github/workflows/ci.yml"}]}),
+        ("POST", "git/trees", {**TREE, "tree": [{**LIST, "path": "docs/test-results.csv"}]}),  # another repository's
+        ("POST", "git/trees", {**TREE, "tree": [{**LIST, "mode": "100755"}]}),
+        (
+            "POST",
+            "git/trees",
+            {**TREE, "tree": [{"path": LIST["path"], "mode": "100644", "type": "blob", "sha": None}]},
+        ),
+        ("POST", "git/trees", {**TREE, "tree": []}),
+        ("POST", "git/trees", {"tree": [LIST]}),  # without the files of develop
+        ("POST", "git/commits", {**COMMIT, "author": {"name": "somebody", "email": "somebody@example.com"}}),
+        ("POST", "git/commits", {**COMMIT, "parents": []}),
+        ("POST", "git/refs", {"ref": "refs/heads/develop", "sha": ENTERED}),
+        ("POST", "git/refs", {"ref": "refs/tags/v1", "sha": ENTERED}),
+        ("PATCH", REF, {"sha": ENTERED, "force": True}),
+        ("PATCH", REF, {"sha": ENTERED}),
+        ("POST", "pulls", {**PULL, "head": "another"}),
+        ("POST", "pulls", {**PULL, "base": "main"}),
+        ("POST", "pulls", {**PULL, "draft": True}),
+        ("PATCH", "pulls/7", {"title": "a", "body": "b", "state": "closed"}),
+        ("PATCH", "pulls/7", {"title": "a", "body": "b", "base": "main"}),
+        ("PATCH", "pulls/7", None),
+        # an ID GitHub did not give this client for it
+        ("POST", "git/trees", {**TREE, "base_tree": OTHER}),
+        ("POST", "git/trees", {**TREE, "base_tree": BEFORE}),
+        ("POST", "git/commits", {**COMMIT, "tree": OTHER}),
+        ("POST", "git/commits", {**COMMIT, "parents": [OTHER, HEAD]}),
+        ("POST", "git/commits", {**COMMIT, "parents": [HEAD]}),
+        ("POST", "git/refs", {"ref": "refs/heads/measuring/results", "sha": OTHER}),
+        ("PATCH", REF, {"sha": HEAD, "force": False}),
+        ("PATCH", "pulls/6", {"title": "a", "body": "b"}),
+        ("PATCH", "pulls/8", {"title": "a", "body": "b"}),  # of a fork
+        ("PATCH", "pulls/9", {"title": "a", "body": "b"}),  # into main
+        ("PATCH", "pulls/10", {"title": "a", "body": "b"}),  # closed
+    ],
+)
+def test_every_other_body_is_refused(key: rsa.RSAPrivateKey, method: str, rest: str, body: Any) -> None:
+    with pytest.raises(DfxAppError) as raised:
+        send(key, method, rest, body)
+    assert raised.value.code == "body_refused"
+
+
+@pytest.mark.parametrize(
+    ("method", "rest"),
+    [
+        ("PATCH", "git/refs/heads/develop"),
+        ("PATCH", f"{REF}/more"),
+        ("DELETE", REF),
+        ("PUT", "contents/README.md"),
+        ("PUT", "pulls/7/merge"),
+        ("POST", "merges"),
+        ("POST", "git/blobs"),
+        ("POST", "issues/7/labels"),
+    ],
+)
+def test_every_other_path_is_refused(key: rsa.RSAPrivateKey, method: str, rest: str) -> None:
+    with pytest.raises(DfxAppError) as raised:
+        send(key, method, rest, {"sha": HEAD, "force": False})
+    assert raised.value.code == "path_refused"
+
+
+def test_a_commit_github_did_not_verify_never_moves_the_branch(key: rsa.RSAPrivateKey) -> None:
+    github, client = client_of(key, verified=False)
+    with pytest.raises(DfxAppError) as raised:
+        client.request("PATCH", f"/repos/DFXswiss/agent/{REF}", json={"sha": ENTERED, "force": False})
+    assert (raised.value.code, github.requests()) == ("body_refused", [])
+
+
+def test_without_the_branch_the_commit_follows_develop_alone(key: rsa.RSAPrivateKey) -> None:
+    github, client = client_of(key, branch=False)
+    with pytest.raises(DfxAppError):
+        client.request("POST", "/repos/DFXswiss/agent/git/commits", json=COMMIT)
+    assert github.requests() == []
+
+
+def test_a_new_client_knows_no_id_of_another_one(key: rsa.RSAPrivateKey) -> None:
+    client_of(key)
+    client = provider(GitHub(), key).role("coordinator").client("measuring.results", "DFXswiss/agent", tenant=TENANT)
+    with pytest.raises(DfxAppError) as raised:
+        client.request("POST", "/repos/DFXswiss/agent/git/trees", json=TREE)
+    assert raised.value.code == "body_refused"
