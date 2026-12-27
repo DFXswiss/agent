@@ -44,7 +44,7 @@ PLACEMENT_HEAVY = 20
 """Waiting sessions of one workgroup: a backlog of a workgroup whose devices were away (chosen, as #2397 chose it)."""
 CREDENTIAL_HEAVY = 20
 """Failed tasks of one owner continued by one credential write (chosen, as #2397 chose it)."""
-ROOM = {**CAPACITY, "vm_memory_budget_mib": 1 << 20, "vm_slots_total": 1000, "vm_slots_free": 1000, "pool_ready": 100}
+ROOM = {**CAPACITY, "vm_memory_budget_mib": 1 << 20, "pool_ready": 100}
 """Room for every session the scenes place, so each request's group is placed whole."""
 HIDDEN = timedelta(days=3650)
 """How far `not_before` holds a waiting session back until its request (`scheduler.reschedule` skips it until then)."""

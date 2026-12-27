@@ -5,6 +5,7 @@ Amended by [ADR-1085](1085-vm-sizes-are-cpu-packages.md) (2026-12-14, rule E-84)
 the session VM takes the cores of its workgroup and the pools take `VM_POOL_CPUS`, which replace `VM_CPUS` and `VM_MEMORY_MIB`; every VM has 15 GiB disk per core in place of `VM_DISK_GIB` and the named disks; `WORKVM_MAX_SIZE` becomes `WORKVM_MAX_CPUS`; admission and capacity are unchanged.
 Amended by the [addendum of 2026-12-15](#addendum-2026-12-15-while-the-memory-is-measured-the-measured-room-alone-decides): while the host's memory is measured, the bound of §3.3 holds back nothing.
 Amended by [ADR-820](820-a-device-decides-nothing.md) (2026-12-21, rule E-76, work package WP-00): the settings below (`VM_POOL_CPUS`, `VM_CPUS`, `VM_MEMORY_MIB`, `POOL_SIZE`, `WORKVM_POOL_SIZE`, `WORKVM_IDLE_SECONDS`, `WORKVM_MAX_CPUS`, `WORKVM_MAX_SIZE`) are the hub's `vm_size`, `pool.session`, `pool.workvm`, `idle.workvm_s` and `workvm.max_size`, sent in the device state's `decisions`.
+Amended by [ADR-2928](2928-a-device-takes-work-by-what-its-disk-really-holds.md) and DFXswiss/agent#3088 (2026-12-27, `contracts/changes/VM-SLOTS.md`): §5 and the addendum of 2026-12-04: `vm_slots_total`, `vm_slots_free`, `session_limit` and the reason `slots` are gone, which ends the last part of step F1; a runner that reports no free memory has the reason `unreported`.
 
 - [KONZEPT](../KONZEPT.md): [§3](../KONZEPT.md#k-3), [§5](../KONZEPT.md#k-5), [§8](../KONZEPT.md#k-8)
 - Deviates from DESIGN.md: no
