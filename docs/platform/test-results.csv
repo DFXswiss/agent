@@ -67,7 +67,7 @@ hub/capacity: work start,2026-12-27T04:30:20Z,515.300,4,fail,2027-01-24T00:00:00
 
 hub/central,2026-12-27T07:01:29Z,171.841,4,fail,2027-01-10T00:00:00Z
 
-hub/ci start,2026-12-27T03:57:11Z,194.936,2,pass,
+hub/ci start,2026-12-27T07:44:26Z,167.633,4,pass,
 
 hub/community and invites,2026-12-26T16:52:48Z,55.358,2,pass,
 
@@ -109,7 +109,7 @@ hub/early stop,2026-12-25T14:38:40Z,203.858,2,pass,
 
 hub/evaluation and glance,2026-12-26T16:39:20Z,122.719,2,pass,
 
-hub/failover,2026-12-26T20:15:02Z,169.977,4,fail,2027-01-10T00:00:00Z
+hub/failover,2026-12-27T07:39:33Z,95.845,4,pass,
 
 hub/github,2026-12-26T13:32:56Z,201.892,4,fail,2027-01-10T00:00:00Z
 
@@ -199,9 +199,9 @@ hub/scheduler,2026-12-27T07:04:30Z,248.377,4,fail,2027-01-10T00:00:00Z
 
 hub/scheduler: occupancy,2026-12-26T16:53:44Z,110.222,2,fail,2027-01-10T00:00:00Z
 
-hub/scheduler: placement and reach,2026-12-26T21:19:39Z,264.037,4,pass,
+hub/scheduler: placement and reach,2026-12-27T06:17:53Z,185.706,2,pass,
 
-hub/sessions,2026-12-27T02:27:55Z,96.124,4,pass,
+hub/sessions,2026-12-27T07:47:15Z,51.619,4,pass,
 
 hub/sessions: device state and recovery,2026-12-27T02:29:55Z,295.787,4,fail,2027-01-10T00:00:00Z
 
@@ -221,7 +221,7 @@ hub/supervision,2026-12-26T16:49:43Z,160.712,2,pass,
 
 hub/tasks,2026-12-27T05:12:31Z,325.819,4,pass,
 
-hub/tasks: creation and prompts,2026-12-26T21:29:00Z,184.031,2,pass,
+hub/tasks: creation and prompts,2026-12-27T05:48:23Z,150.632,2,pass,
 
 hub/tasks: query,2026-12-25T04:02:30Z,174.935,4,pass,
 
@@ -297,17 +297,17 @@ runner/assignments and catch-up,2026-12-25T12:08:37Z,67.764,4,pass,
 
 runner/basics,2026-12-27T03:33:35Z,103.074,4,pass,
 
-runner/central,2026-12-26T22:09:33Z,40.715,2,pass,
+runner/central,2026-12-27T04:57:03Z,47.556,2,pass,
 
-runner/ci,2026-12-27T04:52:43Z,59.066,4,pass,
+runner/ci,2026-12-27T07:49:19Z,59.616,4,pass,
 
 runner/contexts,2026-12-27T01:34:12Z,103.544,2,pass,
 
 runner/credentials,2026-12-27T05:26:22Z,299.088,4,pass,
 
-runner/crypto,2026-12-27T01:25:49Z,20.984,4,pass,
+runner/crypto,2026-12-27T04:57:47Z,38.789,2,pass,
 
-runner/doctor and enroll,2026-12-26T22:11:23Z,35.770,2,pass,
+runner/doctor and enroll,2026-12-27T04:58:26Z,45.853,2,pass,
 
 runner/github,2026-12-27T00:01:58Z,494.687,4,pass,
 
@@ -327,7 +327,7 @@ runner/github: watch,2026-12-27T03:28:32Z,64.970,2,pass,
 
 runner/guest link and inbox,2026-12-27T05:20:43Z,335.255,4,pass,
 
-runner/install and metrics,2026-12-26T22:25:49Z,73.987,2,pass,
+runner/install and metrics,2026-12-27T05:37:43Z,29.891,2,pass,
 
 runner/login,2026-12-26T22:37:46Z,206.063,4,pass,
 
@@ -345,7 +345,7 @@ runner/organizations,2026-12-24T13:40:37Z,91.103,4,pass,
 
 runner/prompts,2026-12-27T06:20:47Z,170.835,4,pass,
 
-runner/queries,2026-12-26T22:25:30Z,64.803,4,pass,
+runner/queries,2026-12-27T04:59:45Z,43.328,2,pass,
 
 runner/quota,2026-12-26T22:14:39Z,48.461,2,pass,
 
@@ -369,7 +369,7 @@ runner/vm,2026-12-27T03:42:13Z,244.447,4,pass,
 
 runner/vm: golden image,2026-12-26T10:38:01Z,162.296,4,pass,
 
-runner/vm: pool and placement,2026-12-26T20:07:51Z,58.645,2,pass,
+runner/vm: pool and placement,2026-12-27T05:02:36Z,49.278,2,pass,
 
 runner/workvm,2026-12-27T04:56:08Z,107.883,2,fail,2027-01-10T00:00:00Z
 
@@ -391,7 +391,7 @@ tool/billing and costs,2026-12-27T00:00:29Z,65.974,4,pass,
 
 tool/community and mail,2026-12-24T14:13:59Z,364.138,4,pass,
 
-tool/devices,2026-12-26T21:09:07Z,194.797,4,pass,
+tool/devices,2026-12-27T05:03:17Z,184.638,2,pass,
 
 tool/github,2026-12-27T01:57:52Z,188.116,4,pass,
 
@@ -429,7 +429,7 @@ web core/net and store,2026-12-27T01:48:38Z,0.651,4,pass,
 
 web core/pulls and records,2026-12-27T04:11:13Z,6.208,4,pass,
 
-web core/tasks,2026-12-26T15:23:01Z,6.648,4,pass,
+web core/tasks,2026-12-27T04:54:55Z,3.726,2,pass,
 
 web core/work management,2026-12-27T01:49:44Z,1.651,4,pass,
 
