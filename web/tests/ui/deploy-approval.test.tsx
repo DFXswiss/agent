@@ -452,6 +452,52 @@ describe('the approval page', () => {
     expect(chosen()).toBe(made.keys[2]!.id);
   });
 
+  it('chooses the key of the sub-page when the mailbox holds its signature after an unclear answer', async () => {
+    const made = await setup({ keys: 3 });
+    const id = await made.propose();
+    const chosen = () => made.t.store.getState().approvalKey.chosen;
+    chooseApprovalKey(made.t.store, made.keys[1]!.id);
+    const store = made.t.client.routes.get(made.signatures)!;
+    made.t.client.on(made.signatures, (body, target) => {
+      store(body, target);
+      throw new HubError('unavailable', 503);
+    });
+    made.open(`/deploy/${made.target.id}/${id}/keys`);
+    await waitFor(() => expect(screen.getAllByTestId('deploy.sign.key')).toHaveLength(3));
+    fireEvent.click(screen.getAllByTestId('deploy.sign.key')[2]!);
+    await waitFor(() => expect(notice()).toHaveAttribute('data-kind', 'signed'));
+    expect(screen.queryByTestId('deploy.resend')).toBeNull();
+    expect(chosen()).toBe(made.keys[2]!.id);
+  });
+
+  it('chooses the key of the sub-page when "Send again" finds its signature in the mailbox', async () => {
+    const made = await setup({ keys: 3 });
+    const id = await made.propose();
+    const chosen = () => made.t.store.getState().approvalKey.chosen;
+    chooseApprovalKey(made.t.store, made.keys[1]!.id);
+    const store = made.t.client.routes.get(made.signatures)!;
+    const read = made.t.client.routes.get(made.entries)!;
+    made.t.client.on(made.signatures, (body, target) => {
+      // stored, but the answer is lost and the mailbox cannot be read right after
+      store(body, target);
+      made.t.client.on(made.entries, () => {
+        throw new HubError('unavailable', 503);
+      });
+      throw new Error('network');
+    });
+    made.open(`/deploy/${made.target.id}/${id}/keys`);
+    await waitFor(() => expect(screen.getAllByTestId('deploy.sign.key')).toHaveLength(3));
+    fireEvent.click(screen.getAllByTestId('deploy.sign.key')[2]!);
+    await waitFor(() => expect(screen.getByTestId('deploy.resend')).toBeEnabled());
+    expect(chosen()).toBe(made.keys[1]!.id);
+    made.t.client.on(made.entries, read);
+    fireEvent.click(screen.getByTestId('deploy.resend'));
+    await waitFor(() => expect(notice()).toHaveAttribute('data-kind', 'signed'));
+    expect(chosen()).toBe(made.keys[2]!.id);
+    // found there, not sent a second time
+    expect(made.t.client.of(made.signatures)).toHaveLength(1);
+  });
+
   it('opens the rest in place without "Show all" while the person has at most ten keys', async () => {
     const made = await setup({ keys: 3 });
     made.page(await made.propose());

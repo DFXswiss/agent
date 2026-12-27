@@ -231,6 +231,32 @@ def test_the_named_key_comes_first_and_only_once(
         assert {page["total"] for page in read} == {25}
 
 
+@pytest.mark.parametrize(("table", "ended"), [("passkey", "removed_at"), ("approval_passkey", "retired_at")])
+def test_a_named_key_removed_while_the_page_is_read_is_not_on_it(
+    browser: FakeBrowser,
+    account: Account,
+    client: SignedClient,
+    monkeypatch: pytest.MonkeyPatch,
+    table: str,
+    ended: str,
+) -> None:
+    """The page never holds more keys than `total` says, or the client refuses the whole answer."""
+    [chosen] = seeded(browser.hub, account, 1, table)
+    assert chosen in ids_of(listed(client, f"?first={chosen}"))
+    named = approval_passkeys._named
+
+    def removed_after(*given: Any) -> tuple[str, Any] | None:
+        found = named(*given)
+        assert found is not None
+        query = f"UPDATE hub.{table} SET {ended} = %s WHERE credential_id = %s"
+        execute(browser.hub, query, browser.hub.clock(), b64url_decode(chosen))
+        return found
+
+    monkeypatch.setattr(approval_passkeys, "_named", removed_after)
+    page = listed(client, f"?first={chosen}")
+    assert (ids_of(page), page["total"], page["sign_in_unusable"]) == (ids(account), 1, 0)
+
+
 def test_a_key_that_is_not_the_callers_active_one_is_ignored(
     browser: FakeBrowser, account: Account, client: SignedClient
 ) -> None:

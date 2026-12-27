@@ -250,7 +250,8 @@ def listing(
     kept, more = found[:room], len(found) > room
     if kept:
         place = (kept[-1][0], kept[-1][1][3], bytes(kept[-1][1][0]))
-    page += [(read, row) for read, row in kept if bytes(row[1]) in points]
+    # a key removed since its read is in neither number: it leaves the page as well, also the one named by `first`
+    page = [(read, row) for read, row in [*page, *kept] if bytes(row[1]) in points]
     signs_in = [sum(kind == SIGN_IN for kind, _ in keys) for keys in (held, usable)]
     return {
         "rp_id": context.config.public.rp_id,

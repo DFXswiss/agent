@@ -445,6 +445,7 @@ describe('the release action', () => {
     for (const index of [0, 1, 0]) {
       expect(again()).toHaveAttribute('data-credential', made.keys[index]!.id);
       expect(named()).toHaveTextContent(await nameOf(made.keys[index]!));
+      expect(again()).toHaveAccessibleDescription(await nameOf(made.keys[index]!));
       fireEvent.click(other()!);
     }
     expect(again()).toHaveAttribute('data-credential', made.keys[1]!.id);
@@ -462,6 +463,8 @@ describe('the release action', () => {
     await refusedMerge('review_no_access', 1, 1);
     expect(again()).toBeEnabled();
     expect(other()).toBeNull();
+    expect(screen.queryByTestId('release.approve.key')).toBeNull();
+    expect(again()).not.toHaveAttribute('aria-describedby');
   });
 
   it('offers nothing again for another refusal, a closed pull request or an expired request', async () => {
@@ -789,12 +792,33 @@ describe('the release action', () => {
     expect(give()).toHaveAttribute('data-credential', made.keys[0]!.id);
   });
 
+  it('names the last key left to approve with, and offers no other one', async () => {
+    const made = await setup({ keys: 2, signIn: 1 });
+    await made.propose();
+    // the first key approved, but its approval counts no more: the hub asks for one of a key that has not approved
+    const print = await fingerprint(skKeyBlob(b64uDecode(made.keys[0]!.point), RP));
+    made.hub.approvals.push({
+      ...answer(await requestIdOf(releaseText()), [{ fingerprint: print, person_id: made.t.me.id }]),
+      count: 0,
+      reason: 'key_not_allowlisted',
+    });
+    inApp(made.t, made.auth.credentials, null);
+    await waitFor(() => expect(flow()).toHaveAttribute('data-view', 'ready'));
+    const give = screen.getByTestId('release.approve.give');
+    expect(give).toHaveAttribute('data-credential', made.keys[1]!.id);
+    expect(named()).toHaveTextContent(await nameOf(made.keys[1]!));
+    expect(give).toHaveAccessibleDescription(await nameOf(made.keys[1]!));
+    expect(screen.queryByTestId('release.approve.other_key')).toBeNull();
+  });
+
   it('offers no other key to a person with one, and keeps the keys in reach', async () => {
     const made = await setup({ keys: 1 });
     await made.propose();
     inApp(made.t, made.auth.credentials, null);
     await waitFor(() => expect(flow()).toHaveAttribute('data-view', 'ready'));
     expect(screen.getByTestId('release.approve.give')).toBeVisible();
+    expect(screen.getByTestId('release.approve.give')).not.toHaveAttribute('aria-describedby');
+    expect(screen.queryByTestId('release.approve.key')).toBeNull();
     expect(screen.queryByTestId('release.approve.other_key')).toBeNull();
     fireEvent.click(screen.getByTestId('release.approve.keys.toggle'));
     expect(await screen.findByTestId('release.keys.further')).toBeVisible();
