@@ -127,7 +127,7 @@
     },
     "operator": {
       "type": "object",
-      "description": "always empty: a token file of a platform device is no subscription (2026-12-27), and the operator's shared subscriptions are rows of GET /v1/me/subscriptions; an older hub lists the token files of the devices serving a granted organization",
+      "description": "granted: whether the organization may use the operator's pool; the list subscriptions is always empty: a token file of a platform device is no subscription (2026-12-27), and the operator's shared subscriptions are rows of GET /v1/me/subscriptions; an older hub lists the token files of the devices serving a granted organization",
       "properties": {
         "granted": {
           "type": "boolean"

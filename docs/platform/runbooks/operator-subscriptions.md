@@ -8,6 +8,7 @@ The central executor logs it in, renews and measures it; the hub decides which s
 An entry that counts as a subscription always has a mail address, and a token file can have none.
 No device reads, measures or reports one, the hub lists, counts and orders none, and no session gets model access from one.
 No directory, no setting and no renewal tool belongs on any device.
+**Set this up on no further device** (rule [E-78](../KONZEPT.md#e-78)): a directory of token files that was set up on a device earlier has no effect any more.
 
 Responsibility: the subscriptions are personal.
 Approve only organizations of the operator itself; whether a subscription may be used for them under its terms of use is the operator's decision.
