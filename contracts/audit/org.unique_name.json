@@ -1,0 +1,34 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/audit/org.unique_name.json",
+  "title": "audit detail org.unique_name",
+  "description": "detail of audit rows with action org.unique_name: an admin set, changed or removed the organization's unique name (target the organization; ADR-2813); before and after are the names, null for none. The hub reads the name, so it stands here in the clear. Metadata only (02-data-model.md section 2.9); every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
+  "type": "object",
+  "properties": {
+    "before": {
+      "anyOf": [
+        {
+          "$ref": "../common.json#/$defs/org_unique_name"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "after": {
+      "anyOf": [
+        {
+          "$ref": "../common.json#/$defs/org_unique_name"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "required": [
+    "before",
+    "after"
+  ],
+  "additionalProperties": false
+}

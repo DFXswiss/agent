@@ -629,6 +629,8 @@ the source and the target device.
   waits at most 180 s for the final checkpoint (`wait_final`); after that it restores the newest one it has.
 - The subagents of a moved task end with the released main session, with their own work VMs: their conversations
   end, and a later `subagent.instruct` to one of them fails; the main agent asks for new ones.
+  Since 2026-12-26 a subagent that worked and has not ended keeps the task on its device instead (addendum of
+  the review of #672, item 10), so this holds only for subagents that never took a prompt.
 - The case of the incident - a turn whose work VM start waits - moves at once when the turn has had no effect outside
   the platform yet; the repeated turn starts from the final checkpoint, so its earlier reads are in its conversation,
   when that checkpoint is within the limit (a final checkpoint above `AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES`, 32 MiB by
@@ -913,8 +915,14 @@ open, it is recorded here; the sections above stay as accepted.
       session goes to the end of that order, so two sessions that keep answering `busy` never take both releases of
       every round while another session of the device is never asked.
       Since 2026-12-26 the job also leaves a session that answered `busy` between its turns alone for 5 minutes
-      (`marks.BUSY_WAIT`), since the device answers so for as long as a move would lose files git does not hold
+      from that answer (`marks.BUSY_WAIT`), since the device answers so for as long as a move would lose files git does not hold
       (05-runner.md section 6.7); a prompt, `move_after_turn` and the cut do not wait for it.
+      Every `busy` counts, also one to a refused cut or one with a turn after it, so the relief of a short device
+      may come 5 minutes later; the simple rule is kept, since what caused the answer seldom goes sooner.
+      The time is its own and not `MOVE_COOLDOWN` (30 minutes), which the balancing step uses after the same answer:
+      balancing only evens out the load and can wait, while a short device needs its room back soon.
+      A subagent that worked on the device and has not ended keeps its task there, idle or not (`subagent_files`): its
+      files exist only in its own workspace (ADR-1452, 05-runner.md section 6.7).
     - A person's stop ends the hold (section 3 step 1): while the session is `stopping` with `device_short`, the hub
       holds back its prompts (whatever the switch says) and, behind the switch, refuses its task's operations only as
       long as no person asked to stop it

@@ -216,6 +216,16 @@ When an org's `exhausted` changes the hub sends `reconcile {}` to the devices as
   `platform`; per VM size the hourly price, without `default`.
   Under a list of the package form `hourly` is empty, `per_package_hour` is the price per package (1 core, 2 GiB RAM, 15 GiB disk) and hour, `mac_packages` the package hours one hour of a dedicated Mac costs and `mac_usd_per_hour` that hour's price, computed by the hub.
   The clients show it and compute no price themselves.
+- `GET /v1/orgs/{org}/billing?limit=` (1-200): the same answer with at most `limit` rows of every list, for a page that shows a few of each (`contracts/changes/LISTS-BILLING.md`).
+  The newest `credits`, the newest `days` (newest first), the `workgroups` and `people` with the largest amounts, and the first `price_list.customer.tokens`; `price_list` has no `body`.
+  It adds `totals: {credits, days, workgroups, people, token_prices}`, the rows of each whole list (counted up to 10001: 10001 means more than 10000).
+  It also adds `series: {days, tokens_micro_usd, runtime_micro_usd}`, the amounts of every day of the 30 with consumption, oldest first, for the chart of the days.
+  The balance and every other figure stay those of the organization.
+- `GET /v1/orgs/{org}/billing?part=&before=&limit=`: one page of one list, `part` being `credits`, `days`, `workgroups`, `people` or `token_prices` -> `{currency, part, <part>: [...], next_before, total}` (`limit` 1-200, default 50; `before` the `next_before` of the previous page, null at the end).
+  The order is that of the answer with `limit`; `token_prices` holds the rows of `price_list.customer.tokens`, and its pages stay in the price list of the first page.
+  A `before` that names a price list that was never in force is refused like one of an unknown price list: one whose `valid_from` is still to come, and one that a higher version with the same `valid_from` replaced (section 2).
+  A workgroup or person whose amount changes between two pages may move: above the cursor it is missing until the list is read again, below the cursor it comes a second time.
+  Another `part`, a `before` without `part` and a malformed value answer `400 request_invalid`.
 - Every consumption row of these answers (a day, a workgroup, a task, a session, a person) names `total_micro_usd`,
   its token plus its runtime charges, computed by the hub.
 - `GET /v1/workgroups/{wg_id}/charges` (browser, `wg:read`; read log `read.workgroup.charges`): `{tasks: [{task_id,

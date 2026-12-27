@@ -293,8 +293,8 @@ A person starts both reviews, the release review and the security review, on the
 - One review of a type runs per head: a second click, a second person or a reload finds the first (`409 conflict`, `exists`).
   After a failed one a person may start another at the same head, and the newest counts.
 - A review without a result whose task was closed, whose main session failed or was stopped, or in which nothing happened for 15 minutes is `unfinished`, never passed.
-  Starting it again ends it in the same transaction, so from then on it takes no result; the hub closes its task and stops its sessions right after the answer (`agent_hub.release.review_close`, ADR-1191).
-  A mark on the ended review (`closing`) is what a hub that stops in between finds again; until its task is closed the ended review takes no words from outside either.
+  Starting it again ends it in the same transaction, so from then on it takes no result; it is marked `closing`, and the job `release.review_close` closes its task and stops its sessions within half a minute (`agent_hub.release.review_close`, ADR-1191).
+  Until its task is closed the ended review takes no words from outside either.
 - A start whose page is behind is refused: `stale_head` when the head moved, `stale_base` when only the tip of `main`, the range or the earlier review did.
 - One session handles a review, whatever the organization preselects for its tasks.
 - The task of the review the next one builds on is named to who reads its workgroup or may start one; every other member reads only its head.
@@ -334,17 +334,19 @@ For both:
 A release gate on GitHub cannot read the hub, so the hub writes the result of each review a person started on the head of the release pull request (`agent_hub.release.record_status`, the job `release.records`).
 
 - Each finished review becomes one commit status on exactly the head it is of: `release record / release review` or `release record / Cloudflare security review`.
-  Its state is `success` for a passed review and `failure` for a failed one, and its link is the page of the pull request.
+  Its state is `success` for a passed review and `failure` for a failed one, and its link is the page of the pull request the review was started from.
 - The status says only passed or failed.
   The count of the findings and the text of the review never reach GitHub.
 - Who may have a review recorded is decided here alone: a person with a live grant to merge the repository into `main`, which a merge manager gives and takes back.
   No list of logins on GitHub, such as an Actions variable, takes part.
-- The job writes the newest finished review of each type at the present head of every open release pull request of a coordinated repository.
+- The job writes the finished review of each type that decides at the present head of every open release pull request of a coordinated repository.
   A result of an older head is written when the pull request returns to that head.
 - A status GitHub did not take is sent again, first after 30 seconds and then after growing waits of at most 15 minutes.
   `posted_at` of the review is the time of the pass in which GitHub took it, so a restart of the hub loses none.
-- Right before each status is sent the job reads again whether its review is still the newest of the present head; an older result is not sent.
+- Right before each status is sent the job reads again whether its review still decides at the present head; a result that no longer does is not sent.
 - A status belongs to the commit: another release pull request into the same base with exactly the same head finds the result there already.
+  So the reviews of the commit count together, whichever pull request they were started from.
+  Reviews of two pull requests can overlap: a pass counts only when no review of the commit failed after the pass was started, so only a review started after a failure takes the failure away.
 - DFX Agent's App writes it with the operation `status.release`, which writes these two statuses and nothing else ([ADR-1759](adr/1759-one-github-app-for-dfx-agent.md) section 3).
 
 What a gate that reads them has to do:
@@ -718,9 +720,9 @@ Clear columns only; every text is a sealed event.
 | Call | Returns | Read |
 |---|---|---|
 | `GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}` (exists) | also: the stored decision, the counts, the review record of each run at the head, the newest record of each other kind | two rows by key, then at most seven rows, each the first of an index range named above |
-| `GET …/pulls/{owner}/{name}/{number}/records` | the records, newest first, 50 per page; outside the core repositories also its row of `hub.pull_record_pull` | the repository's organization by key, then one index range, and one row by key |
+| `GET …/pulls/{owner}/{name}/{number}/records` | the records, newest first, at most 50 per page (`limit`), of every or only the earlier heads (`heads`), and their total | the repository's organization by key, one index range for the page and at most two bounded ones for the total |
 | `GET …/pulls/{owner}/{name}/{number}/todos` | the to-dos this pull request left, with their state, 50 per page | the repository's organization by key, then one index range |
-| `GET /v1/orgs/{org}/records/{record}/findings` | the record and its findings, at most 50 | one row by key, its repository and organization by key, then one index range |
+| `GET /v1/orgs/{org}/records/{record}/findings` | the record and at most 50 of its findings (`limit`), by position or merge blockers first (`order`), and their total | one row by key, its repository and organization by key, then one index range |
 | `GET /v1/tasks/{task}/todos` | the to-dos of a task, at most `limit` (1 to 50, 50 without one) per page, and their number over all pages (`total`) | the task's organization by key, then one index range, and the highest position of the task by the same index |
 | `POST /v1/tasks/{task}/todos/{todo}/reopen` | a done or dropped to-do open again, and the task's count | the task, its count and the to-do, each by key |
 
@@ -731,7 +733,8 @@ Clear columns only; every text is a sealed event.
   Until the decision carries the conditions of a single merge request (ADR-1869 section 3: origin, the workgroup's kept constraints, grant, freeze, scope and pin), the page words a stored `merge` as "the pull request's own rules pass", never as "can merge".
   While `records_decide` and `e93_agent_db_authority` are both on, the decision also carries the organization's freeze and the merge executor passes a request on it, while grant, scope, pin, origin and the kept constraints stay its request checks ([ADR-2363](adr/2363-the-executor-reads-the-stored-decision.md)).
 - The route of the first row serves listed core repositories only (`contracts/api/pull.request.json`).
-  From the last step on, the page of a pull request outside them reads its head and counts from its row of `hub.pull_record_pull` by key, returned with the first page of `…/records`, and its records, findings and to-dos through the other calls of this table: each call is one row by key and at most one index range; such a pull request has no stored decision.
+  From the last step on, the page of a pull request outside them reads its head and counts from its row of `hub.pull_record_pull` by key, returned with the first page of `…/records`, and its records, findings and to-dos through the other calls of this table; such a pull request has no stored decision.
+  Findings and to-dos are rows by key and one index range each; the records are rows by key, one range for the page and at most two for their total, and on the first page also the records of the head, at most eight rows, each the first of an index range.
 - The texts come through the events of the workgroup, which the browser already reads and opens.
 - The first step (the record of a review, switch `pull_records`) serves the counts and the records at the head in the first row's answer (`counts`, `head_records`), the records of a pull request (`before` is the exact time, with microseconds, and the ID of the last record of the page before) and the findings of a record; the stored decision stays unserved until ADR-1869's change.
   The records and merge blockers it serves are those of the head the same answer names, the head the route's own read returned, so a count of an older head is never shown and a push between the two reads never mixes two heads.
@@ -741,9 +744,18 @@ Clear columns only; every text is a sealed event.
 
 The limit and its measurement are those of [every hub API call answers within 100 ms](adr/1191-every-hub-api-call-answers-within-100-ms.md).
 
-- Every read is a read by key or one bounded range of an index named above.
-  No read counts, sorts without an index or joins more than the rows of one page.
-- Every count the page shows is a column, changed in the transaction that changes what it counts; the count of a release pull request is changed by the job that transaction queues (section "Releases"), and each statement of the queue and of the job stays within 100 ms on its own ([F-PR2406](hub-call-inventory/F-PR2406.md)).
+- Every statement of a read reads by key or bounded ranges of an index named above, except the page of the earlier heads (`heads=earlier`, below), and a call has a fixed number of statements.
+  No read joins more than the rows of one page.
+- Two reads sort rows after they read them: the findings of a record, at most 50, by position in PostgreSQL and with `order=class` by class in the hub, and the page of the earlier heads in its worst case (below).
+  The measured plans of the other pages and of the totals read their index in its order ([P-PR2360](hub-call-inventory/P-PR2360.md), [P-PR2830](hub-call-inventory/P-PR2830.md)).
+- Two totals are counted when they are read: the records of a pull request ([P-PR2360](hub-call-inventory/P-PR2360.md)) and its starts of heavy checks ([P-PR2830](hub-call-inventory/P-PR2830.md)).
+  Each counts at most 10,001 rows, and on a vacuumed table it reads that many entries of an index and stops there, so its cost does not grow with the data beyond that bound.
+  Near the bound, on a table not yet vacuumed, PostgreSQL may scan and sort instead: a total took at most 47.7 ms at 50,000 records in the review of #2830.
+- The page of the earlier heads has at most 50 records, but it passes over the records of the current head in the range of the pull request, and no limit bounds how many these are.
+  The worst case is a current head with very many records and fewer earlier ones than a page holds: PostgreSQL then reads the whole range of the pull request and sorts the few records it keeps.
+  With 12,000 records at the current head, ten times the records of the busiest pull request of the timing test, the page and its total took at most 4.6 ms, and at most 47.8 ms after a restart with the page cache emptied.
+  With 50,000, far above any real number, they took at most 92.2 ms, but up to 161.3 ms after such a restart, which is over 100 ms: the page stays within the limit at the realistic extreme of 12,000, not at every number of records ([P-PR2360](hub-call-inventory/P-PR2360.md)).
+- Every other count the page shows is a column, changed in the transaction that changes what it counts; the count of a release pull request is changed by the job that transaction queues (section "Releases"), and each statement of the queue and of the job stays within 100 ms on its own ([F-PR2406](hub-call-inventory/F-PR2406.md)).
 - Every write is one transaction with a fixed number of statements: the findings of a record and the to-dos they open are each one statement with several rows, bounded by the limits above.
 - No call makes a GitHub request: the link line and the dispatch of checks are jobs queued in the transaction, and the decision is recomputed by the next cycle of its job.
 - No call opens a sealed text: the hub cannot, and the browser does it after the answer.
@@ -974,6 +986,7 @@ No device reads or writes GitHub for it: the hub reads in the background and wri
   A head without any check fails the rule `checks` and is named `no_checks`: nothing is green without a check, so the hub never asks for its merge.
   The request: the job `records.outside_merge` asks the merge executor once per head (`requests.enqueue_automatic`, origin `records_outside`) when the installation reaches the repository, the organization does not list it, its base is no release base (`main`, `master`, `staging`), the newest read names the build's base and the verdict is `merge`.
   Otherwise the row keeps why (`held:<reason>`) until its next build.
+  A fork, a base outside `auto_merge.bases` and a protected path keep only the hub from merging, so each is named only while nothing else is open.
   The read keeps the base of the pull request (`baseRefName`) for it (#2598): a pull request retargeted after its build is held `base_moved`, `release_base` for a release base, and `base_unread` while the read names no base.
   While a build of its head waits without a hold, the read counts the row busy, so a retarget is seen within a minute.
   The executor claims, revalidates, assesses and writes such a request as any other: its pull request's facts are the row (`requests.OUTSIDE_PULL`), none once the organization lists the repository, coordinated or for the overview, as every module outside the core decides it (`outside.listed`), and its assessor judges it on the row's build after the workgroup's kept criteria.
@@ -1124,6 +1137,7 @@ A place that reads only what people write by hand stays, and its entry says so.
   The job `prflow.dispatch` sends them through the shared provider's role `coordinator` and its operation `actions.dispatch`, only for the provider's organization and the repositories of its scope, with the claim, revalidation and run rows of `prflow.live` (`src/agent_hub/prflow/dispatch.py`).
   The workflows are those of `light.LIGHT`, else the `lifecycle.light_workflows` of the repository's trusted `.github/pr-guard.json` that the reader keeps with the facts of the pull request (`src/agent_hub/mergepolicy/inputs.py`).
   A head planned in the shadow before the switch gets its marked start from the next pass after it, without a push (`test_a_head_planned_in_the_shadow_before_the_switch_gets_its_start_after_it`); a start the hub cannot send is held and tried again, and after `store.LIVE_WINDOW` it is recovered and then asked about with `ci_lost`.
+  The job `prflow.ci_status` shows the state of these checks as the commit status `agent/light-checks` on the page of the pull request (#2915, `src/agent_hub/prflow/cistatus.py`).
 - `src/agent_runner/workvm/full_suite.py:112`: a device holds the full suite until a succeeded `github.comment` of the head counted as a defect-free Review 1.
   Replaced by: the Review 1 record of the head, read from the hub.
   Precondition: the switch `records_decide`.

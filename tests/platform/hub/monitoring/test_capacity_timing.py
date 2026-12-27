@@ -1,8 +1,9 @@
 """U-HUB-monitoring-timing (08-monitoring.md section 6.3): the free device capacity of an organization with 50 devices
 - above the device lines, so the database hands over the cores and the device-free values per step (`device_frees`)
-and the hub takes their core-weighted average - answers `GET /v1/monitoring/capacity` within 100 ms in its slowest
-single request of every range, on a real PostgreSQL: raw samples of 7 hours (`1h`, `5h`), 5-minute rollups of 91 days
-with the two-hour rollups and the device steps back-filled (`24h` to `90d`).
+and the hub takes their core-weighted average - and the central executor's host beside them, a member with the same
+samples that the device read leaves out (`capacity.MEMBERS`), answers `GET /v1/monitoring/capacity` within 100 ms in
+its slowest single request of every range, on a real PostgreSQL: raw samples of 7 hours (`1h`, `5h`), 5-minute rollups
+of 91 days with the two-hour rollups and the device steps back-filled (`24h` to `90d`).
 
 Each request is measured as ADR-1191 section 2 says, by the timer around the hub app's whole ASGI stack of the
 auto-fix timing test (`Timer`): from the hand-over of the request to the app to the hand-over of the answer's last
@@ -26,8 +27,10 @@ from tests.platform.hub.monitoring.test_capacity import (
     answer,
     back_fill,
     back_fill_steps,
+    central,
     cpus,
     fill_history,
+    host_member,
     org_devices,
     rolled_to,
 )
@@ -53,8 +56,11 @@ def test_the_free_capacity_of_50_devices_stays_below_100_ms_in_every_range(
     devices = org_devices(watch, migrated_db, DEVICES)
     for index, device in enumerate(devices):
         cpus(watch, device, (8, 12, 18, 24, 28, 36)[index % 6])
+    # the central executor's host, a member without cores with samples like the others, which the read leaves out
+    host = host_member(watch, migrated_db)
+    central(watch, host, "feature")
     rolled_to(watch, watch.now() - timedelta(hours=7))
-    fill_history(watch, [("device", device.id) for device in devices], 91)
+    fill_history(watch, [("device", device.id) for device in (*devices, host)], 91)
     # the statistics autovacuum keeps in operation: without them the planner expects a few rows of the 1.3 million, and
     # each step of the back-fill walks the whole primary key instead of reading its time span by `metric_rollup_ts`
     quiet(migrated_db, "hub.metric_rollup")
@@ -62,7 +68,7 @@ def test_the_free_capacity_of_50_devices_stays_below_100_ms_in_every_range(
     back_fill_steps(watch)
     rolled_to(watch, watch.now() - timedelta(minutes=10))
     with watch.hub.pool.connection() as connection, connection.transaction():
-        for device in devices:  # one device per statement, far below the statement budget, as `fill_history` writes
+        for device in (*devices, host):  # one device per statement, far below the statement budget, as `fill_history`
             connection.execute(RAW, {"now": watch.now(), "ids": [device.id]})
     quiet(migrated_db, "hub.metric_sample", "hub.metric_rollup", "hub.metric_rollup_2h", "hub.device_capacity_step")
     for range_id in capacity.RANGES:
@@ -70,6 +76,7 @@ def test_the_free_capacity_of_50_devices_stays_below_100_ms_in_every_range(
         body = answer(watch.admin, PATH, watch.mine.id, range_id)
         assert body["device_points"] is False
         assert len(body["devices"]) == DEVICES
+        assert host.id not in {device["device_id"] for device in body["devices"]}
         assert sum(1 for _, value in body["points"] if value is not None) > 0, range_id
     gc.collect()
     timer = Timer(watch.hub.app.middleware_stack)

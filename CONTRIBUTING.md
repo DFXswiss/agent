@@ -224,7 +224,8 @@ The review does not change files.
   The scripts keep these lines.
   `github.merge_base` merges a list by its rows itself ([ADR-3037](docs/platform/adr/3037-the-platform-merges-the-generated-lists-by-their-rows.md)).
   A conflict it leaves, or one of `git merge`, is resolved by the script of the list: `python3 scripts/last_test_results.py --resolve` or `python3 scripts/response_times.py --resolve`.
-  The script keeps the newer run or measurement of each row and takes rows from before the column `ignored_until` ([ADR-2777](docs/platform/adr/2777-a-row-of-the-two-lists-can-be-ignored-until-a-time.md)) as well.
+  The script of the test runs keeps a row as the side that changed it has it, and the newer run when both sides did; the one of the response times keeps the newer measurement.
+  Both take rows from before the column `ignored_until` ([ADR-2777](docs/platform/adr/2777-a-row-of-the-two-lists-can-be-ignored-until-a-time.md)) as well.
   It cannot tell a value measured in production, so whoever resolves `response-times.csv` checks those rows by the exception named below.
   That the static script of the issue coordinator still runs the whole `pytest` before Ready for review is no instruction to a session ([docs/issue-coordinator.md](docs/issue-coordinator.md)).
   Model lanes never execute tests themselves.
@@ -250,6 +251,7 @@ The review does not change files.
   (2) the label `ci` does not lift that gate, and a new commit voids it until a Review 1 comment names the new head; (3) then only the light checks start automatically, a draft only with the label `ci`.
   In a listed, coordinated core repository whose reviews are records, this repository among them, the Review 1 record of the head without a merge blocker takes the place of that comment in (1) to (3) ([docs/a38.md](docs/a38.md#review-records)).
   There the hub itself starts the light checks on that record, on a draft as well, with its job `prflow.dispatch`, where its flow plans the start (among others not for a head of a fork, a head with a conflict or a head whose check runs it already saw, `src/agent_hub/prflow/plan.py`).
+  The commit status `agent/light-checks` shows their state on the page of every such pull request: why they wait, the run while it goes and how it ended; it is no check of the head, no gate reads it and no rule may require it ([ADR-2915](docs/platform/adr/2915-the-state-of-the-light-checks-on-the-pull-page.md)).
   No review comment, no gate workflow, no label `ci` and no device starts them there, also not for a task in the working mode `coordinator` (ADR-1478, end of this rule), and the paragraphs below about the label `ci` and the gate's dispatch hold only for the other repositories.
   On a draft, a person sets the label `ci` first, then the Review 1 comment is posted.
   If the label comes after the comment, GitHub starts nothing by itself: the platform starts the gate once per pull request and head - when it adds `ci` itself, and through its CI controller when it finds `ci` on a draft whose current head has a Review 1 comment the A38 guard counts, whoever set the label (ADR-1145).
@@ -565,6 +567,8 @@ This rule ([KONZEPT E-87](docs/platform/KONZEPT.md#e-87), [ADR-1191](docs/platfo
     A test value is entered only where the row holds no production value, and in a conflict the production value stays although the test value is newer.
     An endpoint the pull request touches keeps to the rule: it is measured again, its newer row is entered, and that row stays in a conflict.
     The production values are the rows measured on 2026-12-24 from 08:52 to 08:58 UTC (#2501); a pull request that enters later ones says so in its text.
+    Those over 100 ms also stand in [`production-values.csv`](docs/platform/measurements/production-values.csv), and a pull request that enters a later one over 100 ms adds it there.
+    `python3 scripts/response_times.py --keep-production` enters values of a test VM for endpoints no change touches: it leaves the row and the ignore of such a value as they are, unless the test VM was slower, and names it with both values.
 - The rule "Every page within 100 ms" above stays as it is and is the stricter bound for the requests a held page waits for.
 
 ## Complete test coverage is mandatory
@@ -998,6 +1002,7 @@ Visible summary: at most four sentences of English, then at most four sentences 
 Required summary: both `EN:` and `DE:`, in every pull request, also a Markdown-only one and a draft.
 The form is `**EN:** <what the change does, in plain sentences>`, a blank line and `**DE:** <the same in German>`, above the sections.
 `EN:` comes first; each label starts its line, once, in bold or plain, with its text behind it or on the next line.
+A runner or hub from before this rule reads only a plain label alone on its line, a form every version accepts.
 The `DE:` block says the same as the `EN:` block in natural German with correct umlauts, not word for word.
 A new or changed text without the `DE:` block is refused (`summary_missing`), and a pull request without it does not leave draft (`ready_rule=summary_missing`).
 A missing block alone, also of a text without any label, holds no merge and is no review finding: the task that owns the pull request adds it on the spot, and the platform tells that task once.

@@ -371,6 +371,8 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         "org_task_handling": (Kept(ORG, ("org_id",)),),
         # the org's list of the open pull request overview, overwritten by an admin's change (ADR-1516 section 1)
         "core_pull_overview": (Kept(ORG, ("org_id",)),),
+        # the org's current unique name, overwritten by an admin's change (ADR-2813)
+        "org_current_name": (Kept(ORG, ("org_id",)),),
         # a repeated announcement of an issuer only moves `announced_at` (models/outbox.py `dfx_key_state`)
         "dfx_issuer": (Kept(DEVICE, ("device_id",), bumped=("announced_at",)),),
         "dfx_key": (Kept(ORG, ("request_id",), excluded=("envelope",)),),
@@ -888,6 +890,9 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         "core_pull_decision": (
             Kept(ORG, ("repo_id", "number"), bumped=("assessed_at", "facts_built_at", "source_changed_at")),
         ),
+        # the CI entry posted on a head (PR-2915, 20261226132046_core_head_light): a failed post that changes only its
+        # retry keeps nothing
+        "core_head_light": (Kept(ORG, ("repo_id", "head_sha"), bumped=("posted_at", "tries", "next_at", "failure")),),
         # the stages of a merged core pull request (TASK-GLANCE, 20261214173809_core_pull_stages): the job
         # `glance.stages` overwrites the current row; a re-check that changes only its time and the branch head it saw
         # keeps nothing; `core_pull_revert` is append-only
@@ -1057,6 +1062,27 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "the sums of subscription_usage per UTC hour, kept by its trigger and its back-fill; the rows they sum keep"
             " their own history (20261225031248_subscription_usage_hour)",
         ),
+        "token_usage_person_day": (
+            "3c",
+            "the sums of token_usage per day, added to by the job subscriptions.sum_usage_days alone; the rows they sum"
+            " are never deleted (20261226115432_usage_day)",
+        ),
+        "token_usage_access_day": ("3c", "as token_usage_person_day, per access kind (20261226115432_usage_day)"),
+        "subscription_usage_org_day": (
+            "3c",
+            "the sums of subscription_usage per day, added to by the job subscriptions.sum_usage_days alone, gone with"
+            " their record; the rows they sum keep their own history (20261226115432_usage_day)",
+        ),
+        "subscription_usage_person_day": (
+            "3c",
+            "as subscription_usage_org_day, per person (20261226115432_usage_day)",
+        ),
+        "token_usage_late": (
+            "3c",
+            "a difference on its way into the day sums, deleted by the step that adds it there; the row it came from is"
+            " in token_usage (20261226115432_usage_day)",
+        ),
+        "subscription_usage_late": ("3c", "as token_usage_late, of subscription_usage (20261226115432_usage_day)"),
         "schema_version": ("3c", "written by `agent-hub migrate` only"),
         "dedupe_slot": ("3c", "the operation keeps dedupe_epoch and dedupe_tag, its course is in operation_transition"),
         "task_attention": ("3c", "derived from the task's events and operations (ADR-076, job attention.backfill)"),
@@ -1135,6 +1161,18 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             " monitoring.session_counts and removed at 0; every session is in hub.session"
             " (20261222182519_session_active_order)",
         ),
+        "audit_count": (
+            "3c",
+            "the number of audit rows per workgroup, organization, ten minutes and UTC day, action and result with"
+            " their seq range, counted by the job audit.counts; every row is in hub.audit"
+            " (20261226113000_audit_counts)",
+        ),
+        "audit_prefix_count": (
+            "3c",
+            "the number of audit rows per workgroup, organization, prefix of an action, ten minutes and UTC day with"
+            " their seq range, counted by the job audit.counts; every row is in hub.audit"
+            " (20261226113000_audit_counts)",
+        ),
         "session_figure": (
             "3c",
             "one row per session with the sums of its usage_counter, charge, session and operation rows, kept by their"
@@ -1149,6 +1187,17 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "3c",
             "the changes of the open sessions' numbers the triggers of hub.session insert, deleted when the job"
             " monitoring.session_counts folds them into session_open_count; every session is in hub.session",
+        ),
+        "operation_count": (
+            "3c",
+            "the folded number of operations per workgroup, UTC hour and day, type, state and error code, summed from"
+            " operation_count_delta by the job analysis.operation_counts and removed at 0; every operation is in"
+            " hub.operation (20261226160742_operation_counts)",
+        ),
+        "operation_count_delta": (
+            "3c",
+            "the changes of the operations' numbers the triggers of hub.operation insert, deleted when the job"
+            " analysis.operation_counts folds them into operation_count; every operation is in hub.operation",
         ),
         "fleet_answer": (
             "3c",
@@ -1321,9 +1370,10 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
         "prompt_steps_by_time": ("seeded", "one row of the migration; restore replaces the seeded row"),
         "org_member_span_fill": (
             "cursor",
-            "one row, the cursor of the one-time fill of the membership spans, written by the job's first pass and"
-            " moved by the fill (orgs.fill_member_spans); no row: the fill has not started; not exported, so a restore"
-            " starts without a row and the hub's first start fills again",
+            "one row, the cursor of the one-time fill of the membership spans, seeded as done on a hub without an org"
+            " (20261227003000_org_member_span_fill_seed), else written by the job's first pass and moved by the fill"
+            " (orgs.fill_member_spans); no row: the fill has not started; not exported, so a restore keeps the seeded"
+            " row",
         ),
         "subscription_step_fill": (
             "cursor",
@@ -1337,10 +1387,21 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             " and moved by each hour (subscriptions.fill_usage_hours, 20261225031248_subscription_usage_hour); no row:"
             " it has not started; not exported, so a restored hub fills again",
         ),
+        "usage_day_fill": (
+            "cursor",
+            "one row per source, which hours are in the day sums, written by the job's first pass and moved by each"
+            " hour (subscriptions.sum_usage_days, 20261226115432_usage_day); no row: none is; not exported, so a"
+            " restored hub sums again",
+        ),
         "audit_verify": (
             "cursor",
             "one row, how far the job audit.verify verified the audit chain (ADR-1191), written by its first step and"
             " moved by its steps; derived from hub.audit; not exported, so a restored hub verifies its chain again",
+        ),
+        "audit_count_cursor": (
+            "cursor",
+            "one row, the last audit row the job audit.counts took into audit_count, seeded by its migration and moved"
+            " by its steps (V54, 20261226113000_audit_counts); not exported, so a restored hub counts its audit again",
         ),
         "topic_move_scan": (
             "cursor",
@@ -1631,6 +1692,21 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "kept",
             "never deleted or changed: the writer may only insert, a new grant adds a row"
             " (20261212130513_relay_grants, central/relay.py)",
+        ),
+        "run_relay_ask": (
+            "kept",
+            "never deleted or changed: the writer may only insert, one row per operation"
+            " (20261226141210_run_relay, runplace/relay.py)",
+        ),
+        "run_relay_key": (
+            "kept",
+            "never deleted or changed: the writer may only insert, one row per attempt"
+            " (20261226141210_run_relay, runplace/relay.py)",
+        ),
+        "run_relay_grant": (
+            "kept",
+            "never deleted or changed: the writer may only insert, one row per attempt"
+            " (20261226141210_run_relay, central/runs.py)",
         ),
         "review2_fallback": (
             "kept",

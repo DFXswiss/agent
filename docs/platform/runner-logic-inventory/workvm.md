@@ -24,6 +24,7 @@
 - `src/agent_runner/workvm/reconcile.py` | WV-17, WV-24
 - `src/agent_runner/workvm/records.py` | WV-05, WV-28
 - `src/agent_runner/workvm/resources.py` | WV-03
+- `src/agent_runner/workvm/runkeep.py` | none - keeps the sealed files of a test run while its operation is open (WV-23 decides)
 - `src/agent_runner/workvm/service.py` | WV-02, WV-10, WV-17, WV-18, WV-20, WV-22, WV-27, WV-28, WV-29, WV-49
 - `src/agent_runner/workvm/session_state.py` | WV-24
 - `src/agent_runner/workvm/shell.py` | WV-22, WV-48, WV-49
@@ -346,7 +347,7 @@
 - where: `src/agent_runner/workvm/manager.py` `WorkVms.reconcile` (3124), `WorkVms._take_up` (3189), `WorkVms._adoptable` (3225), `WorkVms._adopt` (3229); `testrun.py` `TestRuns.reconcile` (579), `TestRuns._salvage` (645)
 - names: `agent_runner.workvm.manager:WorkVms.reconcile`, `agent_runner.workvm.manager:WorkVms._take_up`, `agent_runner.workvm.manager:WorkVms._adoptable`, `agent_runner.workvm.manager:WorkVms._adopt`, `agent_runner.workvm.manager:OWNED_SCOPES`, `agent_runner.workvm.testrun:TestRuns.reconcile`
 - kind: policy-check, choose
-- decides: after a restart, task and session VMs are taken up again; run, browser, login and CI VMs are deleted; every running test run ends `error` (`restart`) and is never run again; waiting requests are dropped.
+- decides: after a restart, task and session VMs are taken up again; browser, login and CI VMs are deleted; a test run whose VM and job still run goes on, another one ends `error` (`restart`) and its operation runs it again within its attempts (ADR-3021); waiting requests are dropped.
 - inputs: local rows, Lima listings.
 - hub knows today: the outcome (the operation fails `timeout`, sealed events).
 - two devices differ: a release restart kills running test runs on the restarted device only; versions differ on what is adopted.

@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/workgroup-ci-starts.request.json",
   "title": "GET /v1/workgroups/{wg}/ci-starts request",
-  "description": "Query of GET /v1/workgroups/{wg}/ci-starts (docs/platform/pull-request-records.md \"The comments end\", contracts/changes/CI-START.md): the pull request, repo <owner>/<name> and its number, and before, a start of the pull request the page ends before (the last start of the page before; absent: the newest page; any other start is 400 request_invalid). Exists only while the feature ci_start_action is on.",
+  "description": "Query of GET /v1/workgroups/{wg}/ci-starts (docs/platform/pull-request-records.md \"The comments end\", contracts/changes/CI-START.md): the pull request, repo <owner>/<name> and its number, and before, a start of the pull request the page ends before (the last start of the page before; absent: the newest page; any other start is 400 request_invalid), and limit, the starts of the page, 1 to 50, 20 without it (contracts/changes/pull-records-limits-totals.md). Exists only while the feature ci_start_action is on.",
   "type": "object",
   "properties": {
     "repo": {
@@ -15,6 +15,11 @@
     },
     "before": {
       "$ref": "../common.json#/$defs/uuid"
+    },
+    "limit": {
+      "type": "string",
+      "pattern": "^([1-9]|[1-4][0-9]|50)$",
+      "description": "query parameter text (1-50)"
     }
   },
   "required": [

@@ -24,7 +24,6 @@ from __future__ import annotations
 from collections.abc import Iterable
 from itertools import islice
 from typing import Any
-from uuid import UUID
 
 import psycopg
 
@@ -41,13 +40,28 @@ ORG_CRED_MAX = 200
 """Slots of an org's own `cred` scope in one answer (the runner's bound per reconcile, `catchup.plan.MAX_WRAPS`)."""
 
 
-def _existing(connection: Connection, org: UUID, wgs: list[str]) -> set[WrapSlot]:
+EXISTING = (
+    "SELECT k.scope, k.scope_id::text, k.recipient_id::text, array_agg(k.epoch)"
+    " FROM unnest(%s::text[], %s::uuid[], %s::integer[]) AS s(scope, scope_id, epoch)"
+    " JOIN hub.key_wrap k ON k.scope = s.scope AND k.scope_id = s.scope_id"
+    " WHERE k.epoch = s.epoch OR k.recipient_id = ANY(%s::uuid[]) GROUP BY k.scope, k.scope_id, k.recipient_id"
+)
+"""The stored `org`/`wg` wraps of the current epochs and, for some recipients, of every epoch (`_existing`)."""
+
+
+def _existing(connection: Connection, state: OrgState, roster: Iterable[str]) -> set[WrapSlot]:
+    """The stored `org`/`wg` wraps that decide what is missing (`missing_wraps`): those of the current epochs, and those
+    of older ones only for whom an older epoch can be missing - an admin (ADR-058), an agent, which gets what its user
+    has, and a person of the support `roster` (ADR-096). The other wraps of older epochs, most of an organization's
+    wraps after many rotations, are not read (ADR-1191)."""
+    parents = {p.id: p.parent for p in state.principals.values() if p.parent is not None}
+    history = sorted({*state.admins(), *parents, *parents.values(), *roster})
+    scopes = state.scopes()
+    epochs = [state.epoch(*scope) for scope in scopes]
     rows = connection.execute(
-        "SELECT scope, scope_id, epoch, recipient_id FROM hub.key_wrap"
-        " WHERE (scope = 'org' AND scope_id = %s) OR (scope = 'wg' AND scope_id = ANY(%s::uuid[]))",
-        (org, wgs),
+        EXISTING, ([scope for scope, _id in scopes], [found for _scope, found in scopes], epochs, history)
     )
-    return {WrapSlot(row[0], str(row[1]), row[2], str(row[3])) for row in rows}
+    return {WrapSlot(row[0], row[1], epoch, row[2]) for row in rows for epoch in row[3]}
 
 
 def _existing_cred(connection: Connection, owner: str) -> set[WrapSlot]:
@@ -87,9 +101,9 @@ def catch_up(
     log = logs.verified_log(connection, org, platform)
     excluded = frozenset() if platform is None else platform.excluded(log.state)
     state = log.state
-    existing = _existing(connection, org.id, sorted(state.workgroups))
     # the support persons are recipients of every epoch of a released workgroup (ADR-096)
-    found = missing_wraps(log, caller, existing, excluded, support.roster(platform))
+    roster = support.roster(platform)
+    found = missing_wraps(log, caller, _existing(connection, state, roster), excluded, roster)
     found += _missing_org_cred(connection, state, caller, excluded)
     epoch = cred_epoch(connection, owner)
     if epoch is not None:

@@ -454,6 +454,30 @@ def test_get_whiteboard_on_every_level(rig: Rig) -> None:
     run(rig, body)
 
 
+def test_an_entry_another_writer_edited_shows_the_edit(rig: Rig) -> None:
+    """ADR-2911: an approval counts only in an entry that was never edited - an edit by another writer keeps the first
+    author, so `updated_at` after `created_at` is what tells it from the author's own words."""
+
+    async def body(k: RKit) -> None:
+        k.hub.tasks = [task_row(TASK)]
+        sid = await k.session(1)
+        ev = k.events
+        ev.board("whiteboard.entry", E1, {"level": "task", "text": "May it go?"}, level="task", task=TASK)
+        ev.board("whiteboard.entry", E2, {"level": "task", "text": "Approved."}, level="task", task=TASK)
+        later = "2026-11-21T12:40:00.000Z"
+        edit = {"text": "Approved.", "base_event_id": E1}
+        ev.add("bob", "whiteboard.edit", edit, task=TASK, ref=E1, received_at=later)
+        await k.pull()
+        found = await k.ok(sid, "get_whiteboard", {"level": "task", "task_id": TASK})
+        entries = {entry["entry_id"]: entry for entry in found["entries"]}
+        assert {entry["author_id"] for entry in entries.values()} == {ALICE}
+        assert {entry["text"] for entry in entries.values()} == {"Approved."}
+        assert entries[E1]["updated_at"] == later > entries[E1]["created_at"]
+        assert entries[E2]["updated_at"] == entries[E2]["created_at"]
+
+    run(rig, body)
+
+
 def test_get_whiteboard_of_a_foreign_task_is_not_found(rig: Rig) -> None:
     async def body(k: RKit) -> None:
         sid = await k.session(1)
