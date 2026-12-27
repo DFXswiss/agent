@@ -156,8 +156,8 @@ def _old(meter: Meter) -> None:
         ("subscription_usage", "credential_id, owner_id", (record, writer.id)),
     ):
         meter.execute(
-            f"INSERT INTO hub.{table} (slot, session_id, org_id, user_id, {keys}, requests, input_tokens, output_tokens,"
-            " cache_read_tokens, cache_write_tokens) SELECT %s::timestamptz - s * interval '5 minutes',"
+            f"INSERT INTO hub.{table} (slot, session_id, org_id, user_id, {keys}, requests, input_tokens,"
+            " output_tokens, cache_read_tokens, cache_write_tokens) SELECT %s::timestamptz - s * interval '5 minutes',"
             " gen_random_uuid(), %s, %s, %s, %s, 1, 1, 1, 1, 1 FROM generate_series(0, 2 * 288 - 1) s,"
             " generate_series(1, 20) k",
             slot_of(meter.hub.clock()) - timedelta(days=DAYS, hours=1),

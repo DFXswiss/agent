@@ -2,7 +2,7 @@
 
 Status: Accepted (2026-12-26), on the owner's order that the endpoint of the bar chart and each of its statements stay within 100 ms on every single request, for the longest range too.
 It amends [ADR-896](896-workspace-members-see-the-use-of-the-workspace.md) §6 and §8 in how the figures are read; the figures stay the same.
-Amended by #3097 (2026-12-27): the first pass tries again what is held, beside requests a step sums one hour of the past, and a request reads a bounded number of hours that are not summed and says when others are missing.
+Amended by #3097 (2026-12-27): the first pass tries again what is held, beside requests a step sums one hour of the past, use reported long after its time is summed as well, and a request that asks for it gets an answer from a bounded read, which says when hours are missing.
 
 - [KONZEPT](../KONZEPT.md): [E-66](../KONZEPT.md#e-66)
 - Deviates from DESIGN.md: no
@@ -35,6 +35,9 @@ Amended by #3097 (2026-12-27): the first pass tries again what is held, beside r
    Beside requests a step takes one hour of the past, not six (`usagedays.BESIDE_HOURS`), so a request waits less for the processor; the rest takes longer to sum that way.
    Both sources take turns, each from its newest hours back, so the newest hours of both are summed first.
    A mark, an hour or a subscription somebody holds costs a source only its turn: the pass goes on with the other source and tries the held one again, after a pause of 50 ms when nothing else is left.
+   So does a mark that another hub process is about to enter: only the holder of an advisory lock per source inserts it, and the lock is only tried, so no statement waits for that process's transaction (`usagedays.enter`).
+   A device may report use long after its time.
+   Once the past is summed, the job moves its end back to the oldest stored slot (`fill_to`) and sums down to it; a week without a slot is passed over in one step (`usagedays.EMPTY`).
    The limit is a choice, because the release turns red when a new hub does not answer `GET /v1/health` ([platform-release.md](../runbooks/platform-release.md#0-the-hubs-release-step-by-step) §0 step 6), and the hub answers only after this pass.
    How long that check waits is set in the hub stack of the operator's infrastructure repository, not here, so this decision relies on no figure for it.
    The one container health check of this repository belongs to the image of `agent_core` (`Dockerfile`: start period 15 s, interval 30 s, three failures) and could give up 75 seconds after the start at the earliest.
@@ -45,10 +48,12 @@ Amended by #3097 (2026-12-27): the first pass tries again what is held, beside r
    A writer holds the shared transaction lock of its slot's hour and reads the mark after it; the job sums an hour only under the exclusive lock, which it only tries.
    A step also leaves an hour, or the late rows, when a request holds one of their subscriptions: the job waits for nobody.
 5. **One statement reads everything**: the day rows, the five-minute rows of the hours that are not summed, the late rows, and the five-minute rows of the hour the span's end cuts.
-   So the answer equals the sum of the five-minute rows of one moment.
-   Of the past that is not summed and of the hours after the summed ones it reads only the newest six each (`usagedays.RAW_HOURS`), whatever the volume and the span.
-   When others are left, their tokens are missing in every figure, and the answer says so: `prepared` is false (`contracts/changes/SUB-HOURS-PREPARED.md`), as the course of "net free" says it ([ADR-2721](2721-read-the-course-from-prepared-rows-only.md)).
-   The web names it above the bars, the command line adds a note, and the state ends by itself with the passes of the job.
+   So the answer equals the sum of the five-minute rows of one moment, in every state of the job.
+   The more hours are not summed, the longer that read takes; it has no bound of its own.
+   A request with `partial=true` gets a bounded read instead (`usagedays.BOUNDED`): the day rows, the cut hour, at most the newest three hours after the summed ones (`RAW_HOURS`), at most 1,000 late rows (`LATE_READ`), and nothing of a past that is not summed.
+   When that leaves something of the span out, the answer says so: `prepared` is false (`contracts/changes/SUB-HOURS-PREPARED.md`), as the course of "net free" says it ([ADR-2721](2721-read-the-course-from-prepared-rows-only.md)).
+   The web always asks this way and names the state above the bars; it ends by itself with the passes of the job.
+   Every other client gets the whole answer, because it would show a part as the whole: an older web client that is still open, and `agent-platform`.
 6. **Nothing received is deleted** ([E-66](../KONZEPT.md#e-66)): the five-minute rows stay, and a late row is a derived difference that goes once it is in the day rows.
    A subscription's day rows and late rows go with its record, as its five-minute rows do.
 7. No export carries the seven tables: a restored hub has no mark and sums the five-minute rows again at its first start.
@@ -69,15 +74,18 @@ Amended by #3097 (2026-12-27): the first pass tries again what is held, beside r
 - **Holding up a start only for the hours a request can name** (92 days back): a request may name any end of its span, so older hours count as well.
 - **Removing the day rows of a deleted subscription after the request**: without the foreign key a request would have to leave out the rows of deleted subscriptions in every line, and so would the job, the late rows and the withdrawal of a registration; the deletion would still be far over 100 ms (Measured).
 - **A shorter span, a timeout, an error, a raised limit or an answer in parts that does not say so**: the owner's order rules them out.
-  This decision first ruled out every answer in parts; #3097 allows the one that names itself (`prepared` false), only while the past is not summed, because no whole answer over that state stays within 100 ms.
-- **Reading all that is not summed**, as this decision first had it: it kept the figures whole after a first pass that was cut off, but such a request took up to 6,128.7 ms (Measured), and the bound holds for every single request.
+  This decision first ruled out every answer in parts; #3097 allows the one that names itself (`prepared` false), only to a request that asks for it and only while hours are not summed, because no whole answer over that state stays within 100 ms.
+- **An answer in parts for everybody**, as #3097 first had it: a client from before the field `prepared` ignores it and shows partial totals as complete.
+- **Reading all that is not summed for the web too**, as this decision first had it: it kept the figures whole after a first pass that was cut off, but such a request took up to 6,128.7 ms (Measured), and the bound holds for every single request.
+- **Reading the newest hours of a past that is not summed**, as #3097 first had it: they fill none of the gap, and cost every request in that state several ms.
 
 ## Consequences
 
 - Each five-minute row costs one more trigger call per write; a write of a summed hour also inserts one row.
 - The day tables hold up to twelve rows per day and line, whatever the number of sessions.
 - The first start of the release takes longer by the first pass (Measured).
-  Only a hub whose past takes more than 30 seconds, or of which something stays held that long, serves requests before it is summed; until then an answer over a span that reaches into the older part lacks tokens and says so.
+  Only a hub whose past takes more than 30 seconds, or of which something stays held that long, serves requests before it is summed; until then the web's answer over a span that reaches into the older part lacks tokens and says so.
+  The same request without `partial` is whole and far over 100 ms then, as before #3097 (Measured); this stays a violation ([V-PR2880-b](../hub-call-inventory/V-PR2880-b.md)).
   Every step is kept, so each later pass and each later start has less to sum, and that state ends by itself.
 - While the job stands still, the hours that end stay in the five-minute rows and leave no late row; only a write of an hour summed before does, one row per write.
 - The migration takes `SHARE ROW EXCLUSIVE` on `token_usage`, `subscription_usage` and `credential`: it waits for their open writers and holds new ones until it commits, never a reader.
@@ -130,7 +138,7 @@ A second measurement holds for the first pass as it is now: runs tr-cca713177abb
 - **Same figures there too**: all 24 questions per volume were answered alike in every one of these states.
 - **Not measured**: the start of the production hub itself, and a first pass that runs into its 30 seconds; at the rate of the larger volume that takes about 2.9 million rows per source, on the slower machine below about 1.5 million.
 
-A third measurement holds for the bounded reads and the steps of one hour of #3097: on 2026-12-27 with the hub code of commits 27d84820 and 5ac23b79, on a work VM of the same size that needed about 1.8 times as long for the same first pass.
+A third measurement holds for the first form of the bounded reads (six hours on either side of the summed ones, for every client) and the steps of one hour of #3097: on 2026-12-27 with the hub code of commits 27d84820 and 5ac23b79, on a work VM of the same size that needed about 1.8 times as long for the same first pass.
 
 - **A first pass that is cut off** after 2 seconds, with 80 of 90 days unsummed at 1,270,080 rows: over every span up to 90 days at most 9.8 / 5.3 ms with one reader and 53.8 / 26.2 ms with six at once; two runs before had at most 67.8 / 27.3 ms.
   At 259,200 rows it was at most 11.4 / 4.1 and 73.9 / 22.7 ms; a run disturbed by other commands on the same machine had up to 137.8 / 33.0 ms with six readers.
@@ -143,4 +151,28 @@ A third measurement holds for the bounded reads and the steps of one hour of #30
 - **The first pass again**: 7.3 to 9.1 s at 259,200 rows and 18.3 to 25.6 s at 1,270,080.
 - **Deletion of a subscription** with 31,752 five-minute rows: 2,945.6 to 3,482.7 ms with its day rows and 1,339.7 to 1,704.1 ms without them.
 - **Withdrawal of a registration**: [V-PR3097](../hub-call-inventory/V-PR3097.md).
+
+A fourth measurement holds for the reads as they are now: on 2026-12-27 with the hub code of commit e26f2c5c, on a work VM of the same size and speed as the third, 1,270,080 rows per source, one core for the database, the hub and the client.
+Slowest single request / slowest single statement in ms over both routes and every measured span up to 90 days.
+
+| State | `partial`, 1 reader | `partial`, 6 readers | whole, 1 reader | whole, 6 readers |
+|---|---|---|---|---|
+| no hour summed | 58.7 / 3.4 | 50.5 / 15.9 | not measured | not measured |
+| first pass cut after 2 s, 82 of 90 days not summed | 11.4 / 3.2 | 69.3 / 18.4 | 3,574.5 / 3,423.1 | 21,624.3 / 7,653.5 |
+| use of 30 days reported after its time was summed | 17.8 / 6.6 | 89.5 / 39.5 | 640.2 / 633.7 | 3,822.9 / 2,231.5 |
+| all summed | 63.5 / 55.8 | 124.5 / 42.8 | 19.9 / 11.7 | 177.9 / 52.4 |
+| late rows | 67.6 / 57.4 | 109.3 / 44.2 | not measured | not measured |
+| a job that is late on both ends | 17.8 / 7.9 | 141.0 / 61.9 | not measured | not measured |
+| beside the job and a writer of late rows | 18.5 / 8.1 | 200.6 / 92.5 | 19.0 / 6.4 | 141.7 / 43.6 |
+
+- **Beside the job that sums the rest**, 90 days with one reader and `partial`: one of 2,078 requests was over 100 ms (199.4 ms, slowest statement 34.5 ms), the next took 80.9 ms; the rest was summed after 142.5 s.
+  As many with nothing beside them: one over 100 ms (127.3 ms, slowest statement 72.9 ms), the next 96.0 ms.
+- **At 259,200 rows**, with `partial`: with one reader at most 34.6 / 22.2 ms in every state, and beside the job that sums the rest none of 1,414 requests over 100 ms (89.3 ms).
+  With six readers over 90 days the workspace's route was over 100 ms with all summed (161.3 / 94.6 ms), with late rows (112.0 / 42.7 ms) and beside the job (133.5 / 44.5 ms); every other cell took at most 90.7 / 44.8 ms.
+  Without `partial`: up to 978.3 / 967.9 ms with one reader and 1,225.0 / 478.0 ms with six after a cut pass.
+- **Same figures**: 48 questions per volume were answered alike in every state in which the answer is whole, and 12 of 12 equal the sums of the five-minute rows.
+- **What the time over 100 ms consists of**: a request over 90 days with one reader takes about 16 ms, of which the statement needs 4 to 6 ms and the hub's own code 3.5 to 5 ms.
+  With six readers the hub's own code still needs 4 to 5 ms, but the statement takes 31 to 34 ms (median) and the request up to 168 ms: six requests, the database and the client wait for the one core, not for a connection or a lock.
+  That profile is of the code before, whose extra read of five-minute rows cost about 4 ms per request; the reads as they are now no longer do it.
+- **The same without this change**: a request without `partial` runs the statement of #2880, so its cells are those of the code before #3097 on that machine.
 - The cells still over 100 ms stand as open in [V-PR2880-b](../hub-call-inventory/V-PR2880-b.md).
