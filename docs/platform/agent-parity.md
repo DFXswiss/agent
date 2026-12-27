@@ -1558,7 +1558,7 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Command: `milestone list --org` (the hub's counts and the open milestones by target with title, state, reasons and figures)
   - State: done
 - Action: milestones-all
-  - Screen: screens/milestones (`/o/:org/milestones/all`: every milestone, filtered by `open|ended` and workgroup, searched over the opened titles)
+  - Screen: screens/milestones (`/o/:org/milestones/all`: every milestone, filtered by `open|at_risk|overdue|ended` and workgroup, searched over the opened titles)
   - Command: `milestone list --org --wg --state`
   - State: done
 - Action: milestones-home

@@ -29,6 +29,8 @@
   "filter.state": "Zustand",
   "filter.open": "Offen",
   "filter.open.count": "Offen ({count})",
+  "filter.at_risk.count": "Gefährdet ({count})",
+  "filter.overdue.count": "Überfällig ({count})",
   "filter.ended": "Erreicht oder abgebrochen",
   "filter.ended.count": "Erreicht oder abgebrochen ({count})",
   "filter.wg": "Arbeitsgruppe",

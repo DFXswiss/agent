@@ -29,6 +29,8 @@
   "filter.state": "State",
   "filter.open": "Open",
   "filter.open.count": "Open ({count})",
+  "filter.at_risk.count": "At risk ({count})",
+  "filter.overdue.count": "Overdue ({count})",
   "filter.ended": "Reached or cancelled",
   "filter.ended.count": "Reached or cancelled ({count})",
   "filter.wg": "Workgroup",

@@ -2,9 +2,10 @@
 // for it and handed to that page only - nothing is kept across loads (CONTRIBUTING.md, "The frontend shows what the
 // database holds"):
 //
-// - `listMilestones`: `GET /v1/orgs/{org}/milestones?state=&wg=&task=&limit=&cursor=` - the milestones in the hub's
-//   order (open: by due time; ended: the newest change first), the hub's `counts` of the open ones and the newest
-//   `milestone.profile` of each, opened here (`sealed.ts`).
+// - `listMilestones`: `GET /v1/orgs/{org}/milestones?state=&status=&wg=&task=&limit=&cursor=` - the milestones in the
+//   hub's order (open: by due time; ended: the newest change first), of the open ones only those of one `status` when
+//   it is named, the hub's `counts` of the open ones and the newest `milestone.profile` of each, opened here
+//   (`sealed.ts`).
 // - `showMilestone`: `GET /v1/orgs/{org}/milestones/{milestone}` - one milestone with its pull requests (each link row
 //   opened like the "Pull requests" view opens it, `openLink`), tasks, checklist items with their texts, the number
 //   of rows the reader may not see (`hidden`) and what is missing (`missing`).
@@ -57,6 +58,9 @@ export interface MilestonePage {
 
 export interface ListQuery {
   readonly state?: 'open' | 'ended';
+  /** Only the open milestones at risk or overdue (only with `state` open; a hub that does not know it lists every
+   *  open one). */
+  readonly status?: 'at_risk' | 'overdue';
   readonly wg?: string;
   readonly task?: string;
   readonly limit?: number;
@@ -118,6 +122,7 @@ export async function listMilestones(
 ): Promise<MilestonePage> {
   const params = new URLSearchParams();
   params.set('state', query.state ?? 'open');
+  if (query.status !== undefined) params.set('status', query.status);
   if (query.wg !== undefined) params.set('wg', query.wg);
   if (query.task !== undefined) params.set('task', query.task);
   params.set('limit', String(query.limit ?? PAGE_LIMIT));
