@@ -311,7 +311,7 @@ runner/doctor and enroll,2026-12-26T22:11:23Z,35.770,2,pass,
 
 runner/github,2026-12-27T00:01:58Z,494.687,4,pass,
 
-runner/github: a38 and approvals,2026-12-27T02:16:35Z,55.503,4,fail,2027-01-03T00:00:00Z
+runner/github: a38 and approvals,2026-12-27T03:27:54Z,46.073,2,pass,
 
 runner/github: app and connection,2026-12-26T23:52:18Z,118.661,2,pass,
 
@@ -323,7 +323,7 @@ runner/github: pull requests and reviews,2026-12-27T03:29:52Z,242.096,2,pass,
 
 runner/github: quota and budgets,2026-12-26T21:30:17Z,115.875,4,pass,
 
-runner/github: watch,2026-12-27T01:24:35Z,77.031,2,fail,2027-01-03T00:00:00Z
+runner/github: watch,2026-12-27T03:28:32Z,64.970,2,pass,
 
 runner/guest link and inbox,2026-12-26T22:08:04Z,88.206,2,pass,
 
