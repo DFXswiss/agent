@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 from collections.abc import Callable
 from datetime import datetime, timedelta
 from types import SimpleNamespace
@@ -44,6 +45,7 @@ from tests.platform.hub.automerge.test_mirrored import (
     State,
     at,
     failed,
+    flow,
     listed,
 )
 from tests.platform.hub.ghmirror import test_checks as checks
@@ -193,7 +195,7 @@ def test_a_check_that_starts_to_run_builds_nothing(stored: Desk, monkeypatch: py
     lane.scene.reader(ci="pending", ci_counts='{"pending": 2}')
     lane.ready()
     stored.deliver(("check_run", checks.run(2, "in_progress", 3, name="test")))
-    lane.due()
+    lane.due(mirrored.PROVEN_S + 1)  # the ledger looked beyond the news
     assert lane.build() == 0
 
 
@@ -410,12 +412,12 @@ MEASURED: dict[str, dict[str, tuple[int, int]]] = {
         "re-read": (19, 0),
     },
     "now": {
-        "first": (17, 17),
+        "first": (21, 21),
         "settled": (6, 3),
         "again": (0, 0),
-        "check runs": (0, 0),
-        "check ended": (1, 0),
-        "comment": (6, 1),
+        "check runs": (2, 0),
+        "check ended": (2, 1),
+        "comment": (10, 1),
         "base pushed": (5, 4),
         "base settled": (2, 0),
         "re-read": (0, 0),
@@ -424,8 +426,11 @@ MEASURED: dict[str, dict[str, tuple[int, int]]] = {
 """Of each build of one pull request every request and, behind it, the counted ones: as before #3107 and now.
 
 The builds: the first; one after the base's tip settled; one with nothing changed; a check that goes from queued to
-running; its end; a comment, which the ledger has not reached yet, so the three lists of the pull request are asked, as
-in the first build; a push to the base; one after that tip settled; the reader's re-read after the push."""
+running; its end; a comment; a push to the base; one after that tip settled; the reader's re-read after the push.
+
+A minute passes before each. The ledger has not reached a change that young, so GitHub is asked: after a check for the
+workflow runs, after a comment and in the first build also for the three lists of the pull request and the checks of the
+merge commit."""
 
 
 class Before(hubfacts.AppRead):
@@ -480,8 +485,8 @@ def told(lane: Lane, state: State, *, push: bool = False) -> None:
 def test_the_requests_of_builds_as_before_and_now(stored: Desk, monkeypatch: pytest.MonkeyPatch, way: str) -> None:
     if way == "before":
         as_before(monkeypatch)
-    flow = checks.workflow_run(1, "in_progress", 2, suite=500)
-    state = State(runs=[checks.run(1, "queued", 2)], flows=[flow], comments=list(STATES["reviewed"].comments))
+    running = flow(1, "in_progress", 2, suite=500)
+    state = State(runs=[checks.run(1, "queued", 2)], flows=[running], comments=list(STATES["reviewed"].comments))
     lane = Lane(Scene(stored, monkeypatch, state), monkeypatch)
     found: dict[str, tuple[int, int]] = {}
     push = False
@@ -491,7 +496,7 @@ def test_the_requests_of_builds_as_before_and_now(stored: Desk, monkeypatch: pyt
             stored.deliver(("check_run", state.runs[0]))
         if step == "check ended":
             state.runs = [checks.run(1, "completed", 4, conclusion="success")]
-            state.flows = [checks.workflow_run(1, "completed", 4, conclusion="success", suite=500)]
+            state.flows = [flow(1, "completed", 4, conclusion="success", suite=500)]
             stored.deliver(("check_run", state.runs[0]), ("workflow_run", state.flows[0]))
             lane.scene.reader(ci="success", ci_counts='{"success": 1}')
         if step == "comment":
@@ -511,3 +516,100 @@ def test_the_requests_of_builds_as_before_and_now(stored: Desk, monkeypatch: pyt
         fresh = asyncio.run(hubfacts.build(plain, STORED, NUMBER, protected=PROTECTED_PATHS, now=lane.scene.clock()))
         assert lane.kept()[0] == json.loads(json.dumps(fresh.facts))
     assert found == MEASURED[way]
+
+
+# ------------------------------------------------------------------------------------------------ a push to a busy base
+
+OPEN = 20
+PUSHES = ("pushed", "tip settled", "re-read")
+PUSHED: dict[str, dict[str, tuple[int, int]]] = {
+    "before": {"pushed": (307, 102), "tip settled": (285, 0), "re-read": (285, 0)},
+    "now": {"pushed": (26, 23), "tip settled": (21, 0), "re-read": (0, 0)},
+}
+"""Of the passes after one push to the base of `OPEN` reviewed pull requests every request and, behind it, the counted
+ones, for all of them together: the builds of the push, those after the base's tip settled, and those after the reader
+read every pull request again."""
+
+
+def nth(value: Any, k: int) -> Any:
+    """GitHub's answers or deliveries of the pull request of `State`, told of the `k`-th one."""
+    text = json.dumps(value)
+    for name, sha in ((HEAD, "a"), (MERGE, "c"), ("9" * 40, "9")):
+        text = text.replace(name, f"{k:039x}{sha}")
+    for name in ("pulls/{}", "issues/{}", '"number": {}'):
+        text = re.sub(name.format(NUMBER) + r"\b", name.format(100 + k), text)
+    return json.loads(text.replace('"id": 1207', f'"id": {5000 + k}').replace("feature-x", f"feature-{k}"))
+
+
+def state_of(k: int) -> State:
+    """A reviewed pull request with a green check, the IDs of its own objects not those of another one."""
+    comments = [{**item, "id": item["id"] + 1000 * k} for item in STATES["reviewed"].comments]
+    run = checks.run(1000 + k, "completed", 4, conclusion="success", suite=2000 + k)
+    done = flow(1, "completed", 4, conclusion="success", suite=2000 + k, run_id=3000 + k)
+    return State(runs=[run], flows=[done], comments=comments)
+
+
+def world_of(*, push: bool) -> parity.World:
+    """GitHub with all of them, before or after the push."""
+    found = parity.World()
+    for k in range(1, OPEN + 1):
+        lane: Any = SimpleNamespace(github=SimpleNamespace(world=None))
+        told(lane, state_of(k), push=push)
+        world = lane.github.world
+        found.answers |= {nth(path, k): nth(value, k) for path, value in world.answers.items()}
+        found.lists |= {nth(path, k): nth(value, k) for path, value in world.lists.items()}
+        found.files |= world.files
+    return found
+
+
+def opened(lane: Lane) -> None:
+    """The deliveries and the reader's rows of all of them, each a pull request of the same task, both reviews clean."""
+    lane.scene.reader(
+        review1_on_head=True, review1_result="no_defect", review2_on_head=True, review2_result="no_defect"
+    )
+    for k in range(1, OPEN + 1):
+        lane.stored.deliver(*(nth(sent, k) for sent in state_of(k).deliveries()))
+        own = json.dumps({"number": 100 + k, "head_sha": nth(HEAD, k)})
+        own_task = "t.id = (SELECT ct.id FROM hub.core_pull_task ct WHERE ct.number = %s)"
+        named = "t.number = %s"
+        rows = (("pr_involvement", "{}", own_task), ("core_pull_task", own, named), ("core_pull", own, named))
+        for table, change, which in rows:
+            lane.scene.execute(
+                f"INSERT INTO hub.{table} SELECT n.* FROM hub.{table} t, jsonb_populate_record(t, %s::jsonb ||"
+                f" jsonb_build_object('id', md5(t.id::text || %s)::uuid)) n WHERE {which}",
+                change, str(k), NUMBER,
+            )  # fmt: skip
+    lane.scene.execute("UPDATE hub.core_pull SET state = 'closed' WHERE number = %s", NUMBER)
+
+
+@pytest.mark.parametrize("way", PUSHED)
+def test_the_requests_of_one_push_to_a_base_with_many_pull_requests(
+    stored: Desk, monkeypatch: pytest.MonkeyPatch, way: str
+) -> None:
+    if way == "before":
+        as_before(monkeypatch)
+    lane = Lane(Scene(stored, monkeypatch, STATES["reviewed"]), monkeypatch)
+    opened(lane)
+    org: Any = {stored.repo: stored.desk.org}
+
+    def built() -> tuple[int, int]:
+        lane.due(120)
+        before = lane.github.asked
+        lane.github.spent()
+        assert asyncio.run(hubfacts.build_due(stored.context, lane.github, org)) == OPEN  # type: ignore[arg-type]
+        assert stored.desk.rows("SELECT count(*) FROM hub.core_pull_facts WHERE failure IS NOT NULL") == [(0,)]
+        return lane.github.asked - before, len(lane.github.spent())
+
+    lane.github.world = world_of(push=False)
+    for _ in range(3):
+        built()
+    lane.github.world = world_of(push=True)
+    lane.branch("develop", NEXT)
+    assert {step: built() for step in PUSHES} == PUSHED[way]
+    # the facts are those builds straight from GitHub's answers give
+    facts = dict(stored.desk.rows("SELECT number, facts FROM hub.core_pull_facts"))
+    for number, kept in facts.items():
+        plain: Any = hubfacts.AppRead(GitHub(lane.github.world), lane.scene.clock)  # type: ignore[arg-type]
+        fresh = asyncio.run(hubfacts.build(plain, STORED, number, protected=PROTECTED_PATHS, now=lane.scene.clock()))
+        assert kept == json.loads(json.dumps(fresh.facts))
+    assert len(facts) == OPEN

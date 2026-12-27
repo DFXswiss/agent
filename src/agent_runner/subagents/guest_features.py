@@ -710,6 +710,11 @@ OUTSIDE_HUB_RULES = Change("OUTSIDE-HUB-RULES")
 light checks, Ready and merge outside the core repositories, docs/platform/pull-request-records.md, "The hub acts
 outside the core repositories"): an older guest refuses that value (its enum is closed), so it is sent only to a guest
 with this change (`agent_runner.rules.switches`)."""
+HARNESS_CORE = Change("HARNESS-CORE")
+"""The guest change whose session rules are a small core with topics and operation entries read on demand (ADR-2944):
+the runner adds short lines to the harness context, none for what those rules or the guest's own block say (the parent
+session, the size of a work VM), and the working modes only for a main session. A guest without it keeps the former
+lines, whose words its rules refer to (`sessions.harness`, `modes`, `profiles`, `subagents.controller`, `workvm`)."""
 WORK_THROUGH = Change("WORK-THROUGH")
 """The one guest change of ADR-2194 (the switch `work_through`, one guest version step): the guest takes the hub's
 question rule and early-stop rule with the start of a main session. An older guest refuses both fields (its contract is

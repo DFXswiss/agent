@@ -65,7 +65,7 @@
               "unfinished",
               "outdated"
             ],
-            "description": "the state for exactly head_sha of the answer: the newest review of the type at that head decides; without one the newest finished review of an older head is outdated, else not_started. passed and failed only by the release record its main session gave; unfinished: it has no result and its task is closed, its main session failed or was stopped, or nothing happened in it for 15 minutes; a person may start it again"
+            "description": "the state for exactly head_sha of the answer: a review of this pull request that has no result there is running or unfinished; else the finished review that decides for the commit counts, also one of another release pull request with the same head; without one the newest finished review of an older head is outdated, else not_started. passed and failed only by the release record its main session gave; unfinished: it has no result and its task is closed, its main session failed or was stopped, or nothing happened in it for 15 minutes; a person may start it again"
           },
           "can_start": {
             "type": "boolean",

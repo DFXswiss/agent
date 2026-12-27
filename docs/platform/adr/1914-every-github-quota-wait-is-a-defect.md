@@ -129,8 +129,9 @@ No row of the new tables is deleted (E-66), except a folded report of `hub.githu
 
 - G1: `session_wait` names neither the operation nor the credential, so the audit row of a session's wait names the session and its task but no operation, identity or resource; carrying them needs a runner change and the runner version rule of E-89.
 - G2: No page of the web client shows the capacity yet; a calm page (E-70) with an overview per credential and the hours on a sub-page is a change of its own, and until then the agent tool and the route show it.
-- G5: The status and Ready writes of the pull request flow (`prflow.live.GitHubWriter`) are not measured: no start of the hub registers a writer yet (`prflow.live.WRITER` holds none), and its registered call (`prflow.live.Call`) answers status and body without GitHub's headers.
-  The change that registers the writer gives the call the headers and measures it through `hub_meter.measure` like the merge writer.
+- G5: closed by #2801 (corrected by #3056, before: no start of the hub registered a writer and its writes were not measured).
+  The hub's start registers the writer of the pull request flow (`prflow.ready_writer.register`), and every request of it goes through the shared provider (`dfx_app.provider`), which gives GitHub's rate headers and each hold to the hub's meter.
+  A hold of such a write is counted in the meter's lane `read`, as every hold of that provider is.
 
 ## Addendum 2026-12-21: the consumption by endpoint, caller and task
 

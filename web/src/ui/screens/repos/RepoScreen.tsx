@@ -3,11 +3,11 @@
 // request of `GET /v1/orgs/{org}/pulls?repo=owner/name` with number, title, author, draft, head and base branch,
 // mergeable, CI, review, the time of its last change and its task where the hub names one; filters by class, author
 // and "without task" as the route offers them (in the address, sent to the hub); the release pull requests only on
-// request (`?release=1`); pages of the hub after `next` on "Load more". Every pull request links to GitHub and its task
-// to the task's page. The user's own ignore list (ADR-1035 amendment 1): "Ignore" and "Unignore" on each pull request,
-// "Show ignored" (`?ignored=1`) lists only the ignored ones. The counts of the overview page of a GitHub owner lead here
-// with `?counted=`: exactly the pull requests of that count, ignored ones too, without the two switches. Live without a
-// reload: every frame `pulls` of the org reads the page again (`usePulls`, `useSummary`).
+// request (`?release=1`); pages of the hub after `next` as the list is scrolled. Every pull request links to GitHub and
+// its task to the task's page. The user's own ignore list (ADR-1035 amendment 1): "Ignore" and "Unignore" on each pull
+// request, "Show ignored" (`?ignored=1`) lists only the ignored ones. The counts of the overview page of a GitHub owner
+// lead here with `?counted=`: exactly the pull requests of that count, ignored ones too, without the two switches. Live
+// without a reload: every frame `pulls` of the org reads the page again (`usePulls`, `useSummary`).
 import '../../../core/i18n/lazy/repos';
 import { useMemo, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
@@ -221,6 +221,7 @@ function Repo({ org, repo }: { readonly org: string; readonly repo: string }) {
       ready={status.kind === 'ready'}
       hasMore={status.kind === 'ready' && status.next !== null}
       loading={status.kind === 'ready' && status.more}
+      failed={status.kind === 'ready' && status.failed}
       onLoadMore={loadMore}
       intro={
         <div className="flex flex-col gap-2">

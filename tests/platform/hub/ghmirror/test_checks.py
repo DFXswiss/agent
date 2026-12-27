@@ -17,7 +17,7 @@ from typing import Any
 import pytest
 
 from agent_hub.db.migrate import load_migrations
-from agent_hub.ghmirror import checks, ci, cli, facts, projector, rebuild, store, totals
+from agent_hub.ghmirror import checks, checkstore, ci, cli, facts, projector, rebuild, store, totals
 from agent_hub.pulls import derive
 from tests.platform.hub.conftest import FIXED_NOW
 from tests.platform.hub.ghmirror.support import APP_HOOK, INSTALLATION, MARKER, Connection, Sent, one, stored
@@ -117,11 +117,14 @@ def workflow_run(
     run_id: int = 900,
     path: str = ".github/workflows/ci.yml",
     suite: int | None = None,
+    branch: str | None = None,
+    pulls: tuple[int, ...] = (12,),
 ) -> dict[str, Any]:
     return {
         "action": action,
         "workflow_run": {
             "id": run_id,
+            "head_branch": branch,
             "run_attempt": attempt,
             "path": path,
             "event": "pull_request",
@@ -133,7 +136,7 @@ def workflow_run(
             "created_at": at(0),
             "updated_at": at(minute),
             "actor": {"login": "dev-one", "id": 5},
-            "pull_requests": [] if fork else [{"number": 12, "id": 1212}],
+            "pull_requests": [] if fork else [{"number": number, "id": 1200 + number} for number in pulls],
         },
         **REPOSITORY,
     }
@@ -448,6 +451,36 @@ def test_a_re_run_keeps_each_attempt_and_its_actions_runs_count(writer: Connecti
         found = head(writer)
         assert (found.state, found.counts) == ("success", {"success": 1})
         assert [(item.attempt, item.conclusion) for item in found.workflow_runs] == [(2, "success")]
+
+
+def test_a_run_keeps_its_branch_with_the_repository_the_branch_lies_in(writer: Connection) -> None:
+    """A fork's `develop` is told from the repository's own by its repository, None when GitHub names none any more, and
+    the branch is no part of the digest: a row written before the hub kept it stays the same fact."""
+    gone = workflow_run(1, "requested", 1, run_id=902, branch="develop")
+    gone["workflow_run"]["head_repository"] = None
+    deliver(
+        writer,
+        [
+            Sent("workflow_run", workflow_run(1, "requested", 1, run_id=900, branch="develop")),
+            Sent("workflow_run", workflow_run(1, "requested", 1, run_id=901, branch="develop", fork=True)),
+            Sent("workflow_run", gone),
+            Sent("workflow_run", workflow_run(1, "requested", 1, run_id=903, branch="b" * 256)),
+            Sent("workflow_run", workflow_run(1, "requested", 1, run_id=904)),
+        ],
+    )
+    rows = writer.execute("SELECT id, head_branch, head_repository_id FROM hub.gh_workflow_run ORDER BY id").fetchall()
+    assert rows == [
+        (900, "develop", REPO_ID),
+        (901, "develop", 8),
+        (902, "develop", None),
+        (903, None, REPO_ID),
+        (904, None, REPO_ID),
+    ]
+    named, unnamed = (
+        checks._workflow_run(workflow_run(1, "requested", 1, branch=branch), REPO_ID) for branch in ("a", None)
+    )
+    assert named != unnamed
+    assert checkstore.fact_digest(named) == checkstore.fact_digest(unnamed)
 
 
 def test_a_fork_s_check_names_no_pull_request_and_is_read_by_its_head(writer: Connection) -> None:

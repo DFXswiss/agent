@@ -34,12 +34,17 @@ Beyond that each fact has its own condition:
   Of the comments there are also at least as many as the reader counted at GitHub. The timeline names the two kinds of
   draft events alone, the only ones a rule reads (`rules.draft_hold`), with the time of the pull request in their
   delivery and the delivery's number as the event's ID; two of them in one second are GitHub's to order.
-- **Checks of the head** (`heldchecks.Head`): the state and the counts of the mirror are those the reader stored; for a
-  head without any check, the reader found none either and the opening delivery is held.
+- **Check runs and statuses of the head** (`heldchecks.Head`): the state and the counts of the mirror are those the
+  reader stored; for a head without any, the reader found none either, the opening delivery is held and the mirror holds
+  no status that merely does not count (`derive.counts_as_check`).
+- **Workflow runs of the head** (`heldchecks.Head.flows`): the reader's state and counts leave them out - a run that
+  ends `startup_failure` has no check run at all -, so only the ledger can show a lost one: from the opening and up to
+  the newest change as for the lists, and up to the newest delivery of a check, a status or a workflow run of the
+  commit. A build right after one of these therefore asks GitHub for them.
 - **Checks of GitHub's merge commit**: GitHub makes that commit after the head and the base it merges, so after the
-  opening delivery; with an unbroken list since then, a commit without a delivery has no check. The hub's own rows of
-  the commit's checks (`hub.core_check`) are the second witness (`_agrees`): a run they know and the mirror does not, or
-  knows with another result, is GitHub's to tell, so a check that runs again never reads as its old green one.
+  opening delivery; proven as the workflow runs of the head are, a commit without a delivery has no check. The hub's own
+  rows of the commit's checks (`hub.core_check`) are one more witness (`_agrees`): a run they know and the mirror does
+  not, or knows with another result, is GitHub's to tell, so a check that runs again never reads as its old green one.
 - **A head that moved during the build** (`still`): both witnesses still name the same head at the end.
 
 What no delivery carries stays a request: whether GitHub can merge the pull request with its merge commit, and an
@@ -152,20 +157,29 @@ LOST = (
     + ") l)"
 )
 """Whether a delivery of `EVENTS`, or of an event GitHub's list did not name, sent since the opening for the repository
-was given up: its gap is closed and the delivery never stored. One entry of the index `gh_delivery_gap_lost` per hook
-and event, by its order and limit as in `GAPS`."""
+was given up: its gap is closed and the delivery never stored. One entry of the index `gh_delivery_gap_given_up` per
+hook and event, by its order and limit as in `GAPS`."""
 KNOWN = (
     "SELECT c.kind, c.name, c.status = 'completed', c.conclusion, c.github_id FROM hub.core_check c"
     " WHERE c.repo_id = %(repo)s AND c.head_sha = %(sha)s AND c.kind IN ('check_run', 'status')"
     " AND c.github_id IS NOT NULL"
 )
 """The checks of a commit as the hub's own rows know them, one per name and workflow, by the unique key."""
+COMMIT = (
+    "SELECT GREATEST((SELECT max(c.written_at) FROM hub.gh_check_run c WHERE c.repository_id = %(repository)s"
+    " AND c.head_sha = %(sha)s AND c.owner = %(owner)s), max(t.written_at),"
+    " (SELECT max(w.written_at) FROM hub.gh_workflow_run w WHERE w.repository_id = %(repository)s"
+    " AND w.head_sha = %(sha)s AND w.owner = %(owner)s)), count(t.id) > 0"
+    " FROM hub.gh_status t WHERE t.repository_id = %(repository)s AND t.sha = %(sha)s AND t.owner = %(owner)s"
+)
+"""The newest delivery of a check run, a status or a workflow run of a commit, None without one, and whether it has a
+status, by the indexes `head_checks` reads."""
 HEAD_NOW = (
     "SELECT EXISTS (SELECT 1 FROM hub.core_pull c JOIN hub.gh_pull g ON g.repository_id = %(repository)s"
     " AND g.number = c.number AND g.owner = %(owner)s WHERE c.repo_id = %(repo)s AND c.number = %(number)s"
     " AND c.head_sha = %(sha)s AND g.head_sha = %(sha)s AND c.state = 'open' AND g.state = 'open')"
 )
-STATEMENTS = (SCENE, DIGESTS, ACTED, DRAFT_EVENTS, THREADS, GAPS, LOST, KNOWN, HEAD_NOW)
+STATEMENTS = (SCENE, DIGESTS, ACTED, DRAFT_EVENTS, THREADS, GAPS, LOST, KNOWN, COMMIT, HEAD_NOW)
 """The statements of this module beside those of `ghmirror.sessionread` and `ghmirror.ci`, each by a key or an index of
 the pull request (`tests/platform/hub/automerge/test_mirrored_timing.py` times each)."""
 _LAST = 2**62
@@ -214,12 +228,11 @@ class Mirrored:
     comments: Listed | None = None
     reviews: Listed | None = None
     timeline: bool = False
+    """The ledger proves everything from the opening up to the newest change, so also the draft events."""
     head: heldchecks.Head | None = None
     now: datetime = datetime.min
     proven_at: datetime = NEVER
     """Until when the ledger proves these rows: a delivery lost before shows as a gap (module docstring)."""
-    unbroken: bool = False
-    """No delivery of `EVENTS` was lost since the pull request was opened, as far as the ledger looked."""
     lists: dict[str, list[dict[str, Any]] | None] = field(default_factory=dict)
     merges: dict[str, heldchecks.Head | None] = field(default_factory=dict)
 
@@ -229,8 +242,8 @@ class Mirrored:
 
     @property
     def whole(self) -> bool:
-        """Whether the mirror proves every list of the pull request and the checks of its head."""
-        return self.timeline and None not in (self.comments, self.reviews, self.head)
+        """Whether the mirror proves every list of the pull request and of the checks of its head."""
+        return self.timeline and None not in (self.comments, self.reviews) and self.head is not None and self.head.flows
 
     def answer(self, path: str, query: heldchecks.Query, merge: object = None) -> Any:
         """GitHub's answer of `path` and `query`, None for a read these rows do not answer; `merge` the merge commit
@@ -304,15 +317,16 @@ class Mirrored:
 
     def merge_of(self, sha: str) -> heldchecks.Head | None:
         """The checks of GitHub's merge commit `sha`, none of them for a commit no delivery names (module docstring);
-        None where the mirror cannot say or the hub's own rows say otherwise. Only while no delivery since the opening
-        was lost (`unbroken`)."""
+        None where the mirror cannot say or the hub's own rows say otherwise."""
         if sha not in self.merges:
             found = None
-            if self.unbroken:
+            if self.timeline:
                 with _transaction(self.pool) as connection:
                     checks = ci.head_checks(connection, self.repository, self.owner, sha, self.now, enabled=True)
+                    newest, statuses = _commit(connection, self.repository, self.owner, sha)
                     known = connection.execute(KNOWN, {"repo": self.repo_id, "sha": sha}).fetchall()
-                if (checks.state != ci.UNKNOWN or checks.reasons == ("not_held",)) and _agrees(checks, known):
+                none = checks.reasons == ("not_held",) and not statuses
+                if (none or checks.state != ci.UNKNOWN) and self.proven_at >= newest and _agrees(checks, known):
                     found = heldchecks.Head(self.repo, self.number, sha, checks, whole=True)
             self.merges[sha] = found
         return self.merges[sha]
@@ -368,6 +382,12 @@ def _agrees(checks: ci.HeadChecks, known: Sequence[Any]) -> bool:
         held.get((kind, ident)) == (done, conclusion) or newest.get((kind, name), 0) > ident
         for kind, name, done, conclusion, ident in known
     )
+
+
+def _commit(connection: Any, repository: int, owner: str, sha: str) -> tuple[datetime, bool]:
+    """When the newest delivery of a commit's checks arrived, `NEVER` without one, and whether it has a status."""
+    newest, statuses = connection.execute(COMMIT, {"repository": repository, "owner": owner, "sha": sha}).fetchone()
+    return newest or NEVER, bool(statuses)
 
 
 def _reached(rows: Sequence[ledger_store.Health]) -> datetime:
@@ -468,10 +488,14 @@ def load(
     if comments is not None and comments.total < count:
         comments = None
     checks = ci.head_checks(connection, github_id, key[2], sha, now, enabled=True)
+    proven_at = _reached(listed)
+    proven = _unbroken(connection, listed, github_id, opened_at) and proven_at >= max(arrived, updated_at)
+    newest, statuses = _commit(connection, github_id, key[2], sha)
     head = None
-    none_yet = opened and checks.reasons == ("not_held",) and checks_state == derive.rollup([])[0]
+    none_yet = opened and checks.reasons == ("not_held",) and not statuses and checks_state == derive.rollup([])[0]
     if none_yet or (checks.state != ci.UNKNOWN and (checks.state, checks.counts) == (checks_state, counts)):
-        head = heldchecks.Head(repo, number, sha, checks, whole=bool(opened))
+        flows = proven and proven_at >= newest
+        head = heldchecks.Head(repo, number, sha, checks, whole=bool(opened), flows=flows)
     rows = (
         bytes(digests[0]),
         bytes(digests[1]),
@@ -485,9 +509,6 @@ def load(
     found = Mirrored(
         pool, repo_id, github_id, repo, number, pull_id, sha, draft, int(named or 0),
         hashlib.sha256(repr((sha, base, draft, *rows)).encode()).hexdigest(), as_of,
-        mergeable=row[10] if row[11] else None, head=head, now=now, proven_at=_reached(listed),
-        unbroken=_unbroken(connection, listed, github_id, opened_at),
+        mergeable=row[10] if row[11] else None, head=head, now=now, proven_at=proven_at,
     )  # fmt: skip
-    if not found.unbroken or found.proven_at < max(arrived, updated_at):
-        return found
-    return replace(found, comments=comments, reviews=reviews, timeline=True)
+    return replace(found, comments=comments, reviews=reviews, timeline=True) if proven else found

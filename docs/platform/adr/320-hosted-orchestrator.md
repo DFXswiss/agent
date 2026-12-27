@@ -281,9 +281,8 @@ The mode routes judge the orchestrator's agent as every agent inside a platform 
   (`agent_hub.agents.scope.ORCHESTRATION_WRITES`, `403 forbidden` otherwise); its reads stay open, because reading a
   task's state and messages needs its user's logs, keys and rows.
   The client end of a VNC tunnel
-  (`GET /v1/vnc/{request}`) is no read: its handler closes it for every agent with its own identity, which the hosted
-  orchestrator's always is (only a browser confirms its pairing, and only in the new form: ADR-082 sections 6.4 and
-  9.10), unless it presents the person's one-time pass to that one screen (ADR-106 section 3a); only the person takes over a screen (ADR-106 section 1, E-39).
+  (`GET /v1/vnc/{request}`) is no read: its handler closes it for every agent paired to a platform session, also the hosted
+  orchestrator's, unless it presents the person's one-time pass to that one screen (ADR-106 sections 3a and 3b).
   The hub recognizes that agent by the profile
   snapshot of the agent's own task (the built-in `orchestrator`, which this task never loses), not by
   `hub.hosted_orchestrator`, which names only the user's newest hosted task; so the agent keeps its limit until it is
@@ -328,12 +327,15 @@ The mode routes judge the orchestrator's agent as every agent inside a platform 
 - **Fixed instructions**: the harness of a main session with the profile `orchestrator` names it the user's hosted
   orchestrator and refers to the section "Hosted orchestrator" of the session rules (`images/harness/RULES.md`), which
   repeats the table above.
+  Since #3125 they are the block "You are the user's hosted orchestrator" of `images/harness/RULES.md` and the topic `hosted-orchestrator` ([ADR-2944](2944-session-rules-are-a-core-with-a-reference-on-demand.md)).
 - Work of any kind is a task the orchestrator captures and instructs; those tasks run with the rights of their
   workgroup, not with this profile.
   The same session-mode command list applies to a main orchestrator a user makes by
   hand (ADR-082 §6), whose agent tool is the same program.
 
 ### 3a. How it handles directives and decisions (directives of the owner, 2026-12-01)
+Since #3125 the section and the brief named here are the role block and the topic of section 3.
+
 Two directives of the owner, part of the fixed instructions (the section "Hosted orchestrator" of the session rules and
 the harness brief), not of [KONZEPT.md](../KONZEPT.md):
 

@@ -38,6 +38,7 @@ from agent_hub.mergepolicy import constraints, engine, tree
 from agent_hub.merging import policy
 from agent_hub.merging.requests import PULL_OFF
 from agent_hub.orgs import rights
+from agent_hub.records.lists import DECIDING
 
 Connection = psycopg.Connection[Any]
 READ_AUDIT = "read.workgroup.merge_conditions"
@@ -56,7 +57,8 @@ PULL = (
     " d.source_changed_at IS DISTINCT FROM p.changed_at,"
     # the coordinator's state of the pull request at this head: the driver state's own one or one of its `others`, which
     # only the one task that drives it keeps (`agent_hub.coordinator.store.SOLE`)
-    " (SELECT jsonb_build_object('job', k.state -> 'order' ->> 'kind', 'reason', k.state ->> 'wait_reason')"
+    " (SELECT jsonb_build_object('job', k.state -> 'order' ->> 'kind', 'reason', k.state ->> 'wait_reason',"
+    " 'late', k.state ->> 'late')"
     " FROM hub.core_pull_task dt JOIN hub.task o ON o.id = dt.task_id AND o.wg_id = w.id AND o.state <> 'closed'"
     " JOIN hub.task_mode tm ON tm.task_id = o.id AND tm.mode = 'coordinator' AND tm.state = 'on'"
     " CROSS JOIN LATERAL (SELECT tm.driver_state AS state UNION ALL"
@@ -85,11 +87,12 @@ CHECKS = (
 )
 """The checks, and of each running one the median time of its last ten successful runs (`core_check_usual`)."""
 REVIEWS = (
-    "SELECT c.run, c.blockers, c.at, (SELECT COALESCE(jsonb_agg(jsonb_build_array(g.position, g.harm)"
+    "SELECT x.run, x.blockers, x.at, (SELECT COALESCE(jsonb_agg(jsonb_build_array(g.position, g.harm)"
     " ORDER BY g.position), '[]'::jsonb) FROM hub.pull_finding g"
-    " WHERE g.record_id = c.id AND g.class = 'merge_blocker')"
-    " FROM hub.pull_record c WHERE c.repo_id = %s AND c.number = %s AND c.head_sha = %s AND c.kind = 'review'"
+    " WHERE g.record_id = x.id AND g.class = 'merge_blocker')"
+    " FROM hub.pull_record x WHERE x.repo_id = %s AND x.number = %s AND x.head_sha = %s AND " + DECIDING
 )
+"""The review of each run that decides at a head, its own or the one carried over to it (ADR-2930)."""
 WORKGROUP = (
     # the nine columns of `constraints.KEPT`, by the workgroup instead of by a merge request
     "SELECT %(base)s::text, c.scope_seq, c.passed_verdicts, c.checks_green, c.github_approvals, c.protected_branches,"
@@ -247,7 +250,7 @@ def source(connection: Connection, wg: UUID, repo: str, number: int, now: dateti
         frozen=bool(frozen),
         base_busy=bool(busy),
         attempt=None if newest[0] is None else tree.Attempt(*newest),
-        driver=None if pull[28] is None else tree.Driver(pull[28]["job"], pull[28]["reason"]),
+        driver=None if pull[28] is None else tree.Driver(**pull[28]),
     )
 
 

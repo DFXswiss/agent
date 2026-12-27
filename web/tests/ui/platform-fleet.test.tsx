@@ -41,6 +41,7 @@ import { setConfig } from '../../src/core/store/slices/config';
 import { DEVICE, deviceJson, NO_GROUPS, retiredJson, sample, vmJson } from '../core/platform/fleet-fixtures';
 import { infoTexts } from './explained';
 import { mount, names } from './org-world';
+import { readOn } from './reach';
 
 const at = [
   {
@@ -1147,7 +1148,7 @@ describe('platform overview: one device', () => {
     expect(odd).toHaveAttribute('data-tone', 'neutral');
     expect(busy).toHaveTextContent(/^Assigning$/);
     expect(busy).toHaveAttribute('data-tone', 'busy');
-    fireEvent.click(within(group('agent')).getByTestId('platform-fleet.vms.agent.older'));
+    readOn('platform-fleet.vms.agent', group('agent'));
     expect(list).toHaveAttribute('data-shown', String(VM_FIRST + VM_PAGE - 1));
     // the organization of the fixture is not the admin's and the hub did not describe it
     openValues(within(list).getAllByTestId('platform-fleet.vm')[0]!);
@@ -2371,6 +2372,37 @@ describe('platform overview: devices of one model and their work', () => {
     expect(screen.getByTestId('platform-fleet.screen').textContent).not.toMatch(UUID);
     // no part of an ID either (calm pages C9)
     expect(screen.getByTestId('platform-fleet.screen').textContent).not.toMatch(/001[4-7]/);
+  });
+
+  it('names a platform device whose label is missing or only its hardware by its host name at the first visit, without writing a label (ADR-3033)', async () => {
+    const w = await adminWorld();
+    // DEVICE: the hardware name as its label (an earlier proposal); OTHER_DEVICE: no label; THIRD: a person's label
+    deviceLabel(w, DEVICE, 'Mac mini M4', 300);
+    deviceLabel(w, THIRD, 'Build machine', 301);
+    w.client.on(GET, () =>
+      fleetBody(w, {
+        devices: [
+          deviceJson({ name_hint: 'Mac mini M4', host_name: 'runner-07' }),
+          deviceJson({ device_id: OTHER_DEVICE, name_hint: 'Mac mini M4', host_name: 'runner-08' }),
+          deviceJson({ device_id: THIRD, name_hint: 'Mac mini M4', host_name: 'runner-09' }),
+        ],
+        vms: [],
+        summary: { devices: 3, online: 3, paused: 0, vms: 0, memory_alarms: 0, active_vms: 0, active_sessions: 0 },
+      }),
+    );
+    mount(w, at, '/platform/fleet');
+    await waitFor(() => expect(devices()).toHaveLength(3));
+    expect(link(DEVICE)).toHaveTextContent(/^runner-07$/);
+    expect(link(DEVICE)).toHaveAttribute('data-source', 'host');
+    expect(link(OTHER_DEVICE)).toHaveTextContent(/^runner-08$/);
+    expect(link(OTHER_DEVICE)).toHaveAttribute('data-source', 'host');
+    // a person's label stays the name
+    expect(link(THIRD)).toHaveTextContent(/^Build machine$/);
+    expect(link(THIRD)).toHaveAttribute('data-source', 'label');
+    // the names come from the hub's answer and the labels the client holds: no label is written for them
+    expect((w.hub.events as { header: { kind: string } }[]).filter((e) => e.header.kind === 'device.profile')).toEqual(
+      [],
+    );
   });
 
   it('shows the active work apart from the inventory and orders by it; paused beside online', async () => {
@@ -3597,6 +3629,34 @@ describe('platform overview: the minimum runner version (KONZEPT E-89, ADR-1299)
     for (const device of [GREATER, OLDER_HUB]) {
       expect(within(row(device)).queryByTestId('platform-fleet.device.start-failing')).toBeNull();
     }
+  });
+
+  it('names the features by which a device differs from the other runner devices (rule E-78)', async () => {
+    const w = await adminWorld();
+    w.client.on(GET, () =>
+      fleetBody(w, {
+        devices: [
+          deviceJson({ feature_difference: { extra: ['ci.checks', 'github.operator'], missing: ['vnc'] } }),
+          deviceJson({ device_id: GREATER, feature_difference: { extra: [], missing: ['vnc'] } }),
+          deviceJson({ device_id: UNKNOWN, feature_difference: null }),
+          deviceJson({ device_id: OLDER_HUB }),
+        ],
+        vms: [],
+        summary: { devices: 4, online: 4, paused: 0, vms: 0, memory_alarms: 0, active_vms: 0, active_sessions: 0 },
+      }),
+    );
+    mount(w, at, '/platform/fleet/all');
+    await waitFor(() => expect(devices()).toHaveLength(4));
+    const badge = (device: string) => within(row(device)).queryByTestId('platform-fleet.device.features-differ');
+    expect(badge(EQUAL)).toHaveTextContent(
+      /^Differs from the other devicesonly here: ci\.checks, github\.operator · missing here: vnc$/,
+    );
+    expect(within(row(EQUAL)).getByTestId('platform-fleet.device.features-differ.state')).toHaveAttribute(
+      'data-tone',
+      'warn',
+    );
+    expect(badge(GREATER)).toHaveTextContent(/^Differs from the other devicesmissing here: vnc$/);
+    for (const device of [UNKNOWN, OLDER_HUB]) expect(badge(device)).toBeNull();
   });
 
   it('puts an outdated device among those that need attention and orders it first by its state', async () => {

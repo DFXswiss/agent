@@ -1,4 +1,4 @@
-"""The migration 20261227031500_github_delivery_lost on the schema before it: a hook that shows an import after more
+"""The migration 20261227103500_github_delivery_lost on the schema before it: a hook that shows an import after more
 than GitHub's three days without a walk keeps its time as `unlisted_until`, every other hook has none, and an earlier
 gap names no repository, which counts as lost for every one (`agent_hub.automerge.mirrored.LOST`)."""
 
@@ -13,7 +13,7 @@ from agent_hub.db.migrate import run_migrate
 from tests.platform.hub.conftest import HubDatabase
 
 MIGRATIONS = Path(migrate.__file__).with_name("migrations")
-NAME = "20261227031500_github_delivery_lost"
+NAME = "20261227103500_github_delivery_lost"
 AT = datetime(2026, 12, 27, 3, 0, tzinfo=UTC)
 
 

@@ -106,6 +106,7 @@ from agent_runner.workvm.manager import (
     ASK_AGAIN_S,
     NO_ANSWER,
     PLACED,
+    POLL_AFTER,
     VOLUME_POLL,
     Deps,
     GuestGrant,
@@ -408,10 +409,11 @@ class HubLink:
         (contracts/changes/WORK-DISK.md) ends the start at once with the hub's message: for good with the reason `disk`
         (no device the session may use can ever hold the VM's disk), retryable with `wait` (the hub's backstop ended
         this ticket's wait). The state `grant_yield` (`manager.GRANT_YIELD`) is a grant with the hub's order to give the
-        ready agent pool's disk to the start. An answer that names why the start waits (`held_back`, ML-16) is handed
-        on as it is, state and `held_back` alone (`manager._hub_held` keeps them), and so are one that says a rollout
-        holds the device closed (`rollout`, `WorkVms._central_start`) and the answer `placed` with its placement
-        (ML-18, `placed_source`); every other answer as its state."""
+        ready agent pool's disk to the start. An answer that names why the start waits (`held_back`, ML-16), how soon
+        to ask again (`poll_after_ms`, ML-19) or that a rollout holds the device closed (`rollout`, PR 3021) is handed
+        on with its state and these fields alone (`manager._hub_held`, `manager.poll_after`,
+        `WorkVms._central_start`), and the answer `placed` with its placement (ML-18, `placed_source`); every other
+        answer as its state."""
         try:
             result = await self.post("/v1/device/work-start", body)
         except HubTransportError:
@@ -440,6 +442,8 @@ class HubLink:
             return {name: result.get(name) for name in ("state", *PLACEMENT_FIELDS)}
         held = result.get("held_back")
         named: dict[str, Any] = {"held_back": held} if isinstance(held, Mapping) else {}
+        if POLL_AFTER in result:
+            named[POLL_AFTER] = result[POLL_AFTER]
         if result.get("rollout") is True:
             named["rollout"] = True
         return {"state": state, **named} if named else state
@@ -1572,6 +1576,7 @@ def workvms_for(context: Any) -> WorkVms | None:
         work_max_cpus=lambda: work_cap.of(service.env.desired),
         reports_purpose=lambda: work_cap.reports_purpose(service.env.desired),
         reports_assignment=lambda: work_cap.reports_assignment(service.env.desired),
+        reports_job_disk=lambda: work_cap.reports_job_disk(service.env.desired),
         run_lifetime=lambda: lifetime.of(service.env.desired),
         run_files=lambda: resultfiles.of(service.env.desired),
         volume_ok=volume_check,

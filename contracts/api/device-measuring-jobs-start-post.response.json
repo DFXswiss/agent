@@ -167,7 +167,7 @@
                 "description": "GitHub's archive of the commit, which the VM downloads itself; for a private repository a link that holds for some minutes",
                 "type": "string",
                 "maxLength": 4096,
-                "pattern": "^https://codeload\\.github\\.com/"
+                "pattern": "^https://codeload\\.github\\.com/[!-~]+$"
               }
             },
             "required": [

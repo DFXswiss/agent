@@ -77,6 +77,9 @@ class Head:
     """The rows are proven to be all of the commit's (`agent_hub.automerge.mirrored`): then no row is an answer too, and
     two runs of one name are both listed where their check suites differ, since GitHub's latest runs are the latest of
     each suite; two of one suite stay GitHub's to tell apart."""
+    flows: bool = True
+    """The workflow runs are answered too. The counts the reader stored leave them out, so nothing of `head_of` shows a
+    lost one; `agent_hub.automerge.mirrored` clears this where the delivery ledger does not prove them either."""
 
     def answer(self, path: str, query: Query) -> Any:
         """GitHub's answer of `path` and `query` (an item list for a paged one), None for one the rows do not answer
@@ -144,6 +147,8 @@ class Head:
         ]
 
     def _workflow_runs(self) -> list[dict[str, Any]] | None:
+        if not self.flows:
+            return None
         found: list[dict[str, Any]] = []
         for run in self.checks.workflow_runs:
             if run.created_at is None or not run.workflow_file:

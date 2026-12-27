@@ -56,6 +56,11 @@ def at(minute: int) -> str:
     return checks.at(minute)
 
 
+def flow(attempt: int, action: str, minute: int, **more: Any) -> dict[str, Any]:
+    """A workflow run of the pull request: the runs of another one are none of its required workflow."""
+    return checks.workflow_run(attempt, action, minute, pulls=(NUMBER,), **more)
+
+
 @dataclass
 class State:
     """GitHub's state of the pull request: its fields beside the usual ones, the comments, the reviews, the draft events
@@ -69,7 +74,7 @@ class State:
     merged: list[dict[str, Any]] = field(default_factory=list)
     statuses: list[dict[str, Any]] = field(default_factory=list)
     flows: list[dict[str, Any]] = field(
-        default_factory=lambda: [checks.workflow_run(1, "completed", 4, conclusion="success", suite=500)]
+        default_factory=lambda: [flow(1, "completed", 4, conclusion="success", suite=500)]
     )
 
     def item(self) -> dict[str, Any]:
@@ -225,15 +230,13 @@ STATES = {
     "approved": State(reviews=listed([(1, PERSON, "APPROVED", HEAD)])),
     "requested": State(reviews=listed([(1, PERSON, "APPROVED", HEAD), (2, PERSON, "CHANGES_REQUESTED", HEAD)])),
     "dismissed": State(reviews=listed([(1, PERSON, "DISMISSED", HEAD)])),
-    "running": State(
-        runs=[checks.run(1, "in_progress", 2)], flows=[checks.workflow_run(1, "in_progress", 2, suite=500)]
-    ),
+    "running": State(runs=[checks.run(1, "in_progress", 2)], flows=[flow(1, "in_progress", 2, suite=500)]),
     "failed": State(runs=[failed(), checks.run(2, "completed", 4, conclusion="success", name="test")]),
     "two-suites": State(
         runs=[failed(), checks.run(2, "completed", 4, conclusion="success", suite=501)],
         flows=[
-            checks.workflow_run(1, "completed", 4, conclusion="success", suite=500),
-            checks.workflow_run(1, "completed", 4, conclusion="success", suite=501, run_id=901, path=OTHER_FLOW),
+            flow(1, "completed", 4, conclusion="success", suite=500),
+            flow(1, "completed", 4, conclusion="success", suite=501, run_id=901, path=OTHER_FLOW),
         ],
     ),
     "statuses": State(statuses=[checks.status(1, "pending", 1), checks.status(2, "success", 2, context="other")]),
@@ -452,6 +455,83 @@ def scene_facts(scene: Scene) -> Any:
     return scene.built(None)[0].facts
 
 
+GREEN = [checks.run(1, "completed", 4, conclusion="success")]
+DONE = flow(1, "completed", 4, conclusion="success", suite=500)
+# (what the mirror got, what GitHub has, the fact `checks` GitHub gives): one delivery between the two was lost
+FLOWS = {
+    "a newer run that failed to start": (
+        State(runs=GREEN, flows=[DONE]),
+        State(runs=GREEN, flows=[flow(1, "completed", 5, conclusion="startup_failure", suite=502, run_id=902), DONE]),
+        "failure",
+    ),
+    "the end of a green run": (
+        State(runs=GREEN, flows=[flow(1, "in_progress", 2, suite=500)]),
+        State(runs=GREEN, flows=[DONE]),
+        "success",
+    ),
+}
+
+
+@pytest.mark.parametrize("closed_by", ["expired", "import", "settled", None])
+@pytest.mark.parametrize("name", FLOWS)
+def test_a_lost_workflow_run_still_reaches_the_facts(
+    stored: Desk, monkeypatch: pytest.MonkeyPatch, name: str, closed_by: str | None
+) -> None:
+    """The reader's counts of the head are the same with and without the run, so only the ledger shows the loss; without
+    a loss (None) the mirror answers."""
+    before, after, state = FLOWS[name]
+    scene = Scene(stored, monkeypatch, before)
+    scene.state = after
+    if closed_by is None:
+        stored.deliver(("workflow_run", after.flows[0]))
+    else:
+        gap(scene, "workflow_run", closed_by=closed_by)
+    held = scene.held()
+    assert held.head is not None
+    assert held.whole is (closed_by is None)
+    (asked, _, _), (told, counted, _) = scene.built(None), scene.built(held)
+    assert json.dumps(told.facts, sort_keys=True) == json.dumps(asked.facts, sort_keys=True)
+    assert told.facts["checks"] == state
+    assert (f"/repos/{REPO}/actions/runs" in counted) is (closed_by is not None)
+
+
+@pytest.mark.parametrize("event", ["check_run", "status", "workflow_run"])
+def test_a_check_the_ledger_has_not_reached_leaves_the_workflow_runs_to_github(
+    stored: Desk, monkeypatch: pytest.MonkeyPatch, event: str
+) -> None:
+    scene = Scene(stored, monkeypatch, State())
+    scene.clock.advance(100)
+    news = {"check_run": GREEN[0], "status": checks.status(9, "success", 6), "workflow_run": DONE}
+    # another run of the same name, a context the counts then hold, another workflow run
+    sent = json.loads(json.dumps(news[event]))
+    if event != "status":
+        sent[event]["id"] = 950
+    stored.deliver((event, sent))
+    if event == "status":
+        scene.reader(ci_counts='{"success": 2}')
+    stored.reconciled(scene.clock())
+    scene.healthy(ahead=0)
+    found, path = scene.held(), f"/repos/{STORED}/actions/runs"
+    assert found.head is not None
+    assert found.timeline  # nothing of the pull request itself changed
+    assert not found.whole
+    assert found.answer(path, (("head_sha", HEAD),)) is None
+    scene.healthy()
+    assert scene.held().whole
+    assert scene.held().answer(path, (("head_sha", HEAD),)) is not None
+
+
+def test_a_status_that_does_not_count_is_never_read_as_none(stored: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The hub's own entry of the light checks is no check, and GitHub lists it all the same."""
+    scene = Scene(stored, monkeypatch, State(runs=[], flows=[]))
+    assert scene.held().head is not None
+    assert scene.held().merge_of(MERGE) is not None
+    light = checks.status(9, "pending", 2, context=derive.LIGHT_STATUS)
+    stored.deliver(("status", light), ("status", {**light, "id": 10, "sha": MERGE}))
+    assert scene.held().head is None
+    assert scene.held().merge_of(MERGE) is None
+
+
 # (what the hub's own rows know of the merge commit's check, whether the mirror's rows stand)
 KNOWN = {
     "the same": (1, "completed", "success", True),
@@ -546,7 +626,7 @@ def test_too_many_draft_events_are_github_s_to_tell(stored: Desk, monkeypatch: p
 
 def test_the_digest_follows_what_a_rule_reads(stored: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
     runs = [checks.run(1, "queued", 2)]
-    scene = Scene(stored, monkeypatch, State(runs=runs, flows=[checks.workflow_run(1, "requested", 2, suite=500)]))
+    scene = Scene(stored, monkeypatch, State(runs=runs, flows=[flow(1, "requested", 2, suite=500)]))
     first = scene.held().digest
     assert scene.held().digest == first
     stored.deliver(("check_run", checks.run(1, "in_progress", 3)))

@@ -77,10 +77,13 @@ In the same 24 minutes it sent 1,016 counted comparisons and 1,214 counted reads
    - no rebuild of the mirror runs, and every delivery stored before the build is projected (the build waits at most 2 seconds for it);
    - the delivery ledger compared every webhook with GitHub's own list, and none of the events that carry these facts is missing;
    - the reader read the repository without an error at most 120 seconds ago, and its row and the mirror's name the same state, draft, head, base and checks;
-   - comments, reviews, draft events and the checks of the merge commit: the mirror holds the delivery that opened the pull request, and no delivery of the repository with such a fact was lost since.
+   - comments, reviews, draft events, the workflow runs of the head and the checks of the merge commit: the mirror holds the delivery that opened the pull request, and no delivery of the repository with such a fact was lost since.
      A lost delivery is an open gap of the ledger, a gap closed without its delivery (`settled`, `expired`, `import`), or anything GitHub sent before the ledger's first walk or during a pause of more than three days (`gh_hook_health.unlisted_until`);
-   - comments, reviews and draft events: the ledger also compared every webhook at least 65 seconds beyond the newest change of the pull request.
-     The reader reads none of the three, so nothing else shows that one of them was lost, and a build right after a change asks GitHub for them;
+   - the same facts: the ledger also compared every webhook at least 65 seconds beyond the newest change of the pull request.
+     The reader reads none of them, so nothing else shows that one was lost, and a build right after a change asks GitHub for them;
+   - the workflow runs of the head and the checks of the merge commit: the ledger also looked that far beyond the newest check, status or workflow run of the commit.
+     The reader's state and counts of a head leave workflow runs out, and a run that ends `startup_failure` has no check run at all, so its loss would leave a red head green;
+   - a commit without a check: it has no status either, not even one that does not count (`agent/light-checks`);
    - comments: at least as many as the reader counts;
    - the checks of the merge commit: `hub.core_check` knows no check of it that the mirror lacks or holds with another result.
 6. One read of `GET /repos/{r}/pulls/{n}` stays in each build: no delivery says whether GitHub can merge the pull request, nor names its merge commit.
@@ -99,13 +102,24 @@ Measured with GitHub's double (`tests/platform/hub/automerge/test_hubfacts_uncha
 
 | Build of one pull request | Before | Now |
 |---|---|---|
-| First, right after a change of the pull request | 26 / 25 | 17 / 17 |
+| First, right after a change of the pull request | 26 / 25 | 21 / 21 |
 | Again, nothing changed | 19 / 0 | 0 / 0 |
-| A check goes from queued to running | 19 / 3 | 0 / 0 |
-| The check ends | 19 / 4 | 1 / 0 |
-| A comment | 19 / 1 | 6 / 1 |
+| A check goes from queued to running | 19 / 3 | 2 / 0, and 0 / 0 once the ledger looked beyond it |
+| The check ends | 19 / 4 | 2 / 1 |
+| A comment | 19 / 1 | 10 / 1 |
 | A push to the base | 22 / 7 | 5 / 4, of which 3 are shared by all pull requests of the base |
 | The reader's re-read after the push | 19 / 0 | 0 / 0 |
+
+One push to a base with 20 reviewed open pull requests, all of them built, together:
+
+| Builds of all 20 | Before | Now |
+|---|---|---|
+| After the push | 307 / 102 | 26 / 23 |
+| Once more after the base's tip settled | 285 / 0 | 21 / 0 |
+| After the reader's re-read | 285 / 0 | 0 / 0 |
+| Total | 877 / 102 | 47 / 23 |
+
+The 23 counted requests are one `GET /repos/{r}/pulls/{n}` per pull request and 3 for the base.
 
 ## Alternatives
 

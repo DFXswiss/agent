@@ -766,7 +766,7 @@ ADRs exist in both repositories and are cited by number only.
   - Source: agent: decisions/GST-05.md #10; agent: decisions/GST-05.md #12
   - Handling: as built
 - §: §8 (generated context block)
-  - As built: The runner supplies org, workgroup, task, owner, rights and limits as `harness.context_markdown`; the guest appends `## Session`, `## Platform tools` and, on restart, `## Restarted session` (agent: `src/agent_guest/harness.py`, `contracts/guest/sessions-create.request.json:29`).
+  - As built: The runner supplies org, workgroup, task, owner, rights and limits as `harness.context_markdown`; the guest appends `## Session` and, on restart, its line `- Restarted session: …` (agent: `src/agent_guest/harness.py`, `contracts/guest/sessions-create.request.json:29`).
   - Source: agent: decisions/GST-02.md #10
   - Handling: as built
 - §: §9 (ping audit)

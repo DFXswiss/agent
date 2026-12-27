@@ -37,7 +37,7 @@
       "every listed GitHub delivery the hub did not hold, per webhook (ADR-2032 S1a, migration",
       "20261222182000_github_delivery_ledger): keys, GitHub's delivery ID, times and codes; since S1c (migration",
       "20261223202833_github_delivery_redelivery) the attempt a redelivery names and the redelivery's cursor;",
-      "since 20261227031500_github_delivery_lost the repository GitHub's list names"
+      "since 20261227103500_github_delivery_lost the repository GitHub's list names"
     ],
     "unique": [
       "one gap per webhook and delivery (ADR-2032 S1a, migration 20261222182000_github_delivery_ledger)"
