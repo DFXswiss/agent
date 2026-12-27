@@ -108,15 +108,20 @@ async function desk(owner?: string): Promise<Desk> {
 
 function page(t: TaskWorld, open = true, locale: 'en' | 'de' = 'en') {
   const app = appStandIn({ store: t.store, tasks: t.context, userId: null, config: {} });
-  const tree = (now: boolean) => (
+  const tree = (now: boolean, browser: string | null = BROWSER) => (
     <AppEnvProvider value={{ app, credentials: {} as never, origin: 'https://hub.example' }}>
       <I18nProvider value={createI18n(locale)}>
-        <TakeOver session={MAIN} browser={BROWSER} open={now} />
+        <TakeOver session={MAIN} browser={browser} open={now} />
       </I18nProvider>
     </AppEnvProvider>
   );
   const view = render(tree(open));
-  return { ...view, setOpen: (now: boolean) => view.rerender(tree(now)) };
+  return {
+    ...view,
+    setOpen: (now: boolean) => view.rerender(tree(now)),
+    /** The live view: the newest open browser of the session, null without one. */
+    show: (browser: string | null) => view.rerender(tree(browser !== null, browser)),
+  };
 }
 
 const start = () => fireEvent.click(screen.getByTestId('browser.takeover.start'));
@@ -251,6 +256,20 @@ describe('taking the screen over', () => {
       'Connection ended: the browser of the session was closed.',
     );
     expect(screen.queryByTestId('browser.takeover.start')).toBeNull();
+  });
+
+  it('never shows the password of one browser at another one that took its place', async () => {
+    const d = await desk();
+    const view = page(d.t);
+    await offered(d);
+    view.show(null); // closed: its state stays
+    expect(screen.getByTestId('browser.takeover.password')).toBeInTheDocument();
+    expect(screen.queryByTestId('browser.takeover.start')).toBeNull();
+    view.show('br-0123456789ff');
+    expect(screen.queryByTestId('browser.takeover.password')).toBeNull();
+    expect(screen.getByTestId('browser.takeover.start')).toHaveTextContent('Take over the screen');
+    await offered(d);
+    expect(d.requests).toHaveLength(2);
   });
 
   it('keeps the connection when the chat replaces the card, without opening the viewer again', async () => {

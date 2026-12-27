@@ -134,7 +134,22 @@ function Offered({
   );
 }
 
+/** The take-over of the browser shown now: another session or browser starts anew, and one that closed (null) keeps
+ *  the state of the browser before it, so the reason of its end stays visible. */
 export function TakeOver({ session, browser, open }: TakeOverProps) {
+  const [shown, setShown] = useState({ session, browser });
+  if (session !== shown.session || (browser !== null && browser !== shown.browser)) setShown({ session, browser });
+  return (
+    <Screen
+      key={`${shown.session} ${shown.browser}`}
+      session={shown.session}
+      browser={shown.browser}
+      open={open && browser !== null}
+    />
+  );
+}
+
+function Screen({ session, browser, open }: TakeOverProps) {
   const { app } = useAppEnv();
   const { t } = useI18n();
   const reason = useReason();
