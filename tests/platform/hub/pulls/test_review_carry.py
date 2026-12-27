@@ -202,7 +202,8 @@ def test_the_comparison_keeps_the_tip_of_the_base_it_read_before_the_history(app
     app.retargets = [{"__typename": "BaseRefForcePushedEvent"}]
     assert judge(app) == Judged(None, "retargeted", OLD_BASE, MAIN)
     app.retargets = []
-    for named in (None, [], {}, {"sha": None}, {"sha": "develop"}):
+    unusable: tuple[Any, ...] = (None, [], {}, {"sha": None}, {"sha": "develop"})
+    for named in unusable:
         compared["base_commit"] = named
         assert judge(app).kept_base is None
 
