@@ -576,9 +576,20 @@ def section(text: str, heading: str) -> str:
     return re.split(r"\n#{2,3} ", rest, maxsplit=1)[0]
 
 
+def stated_seconds(text: str) -> list[str]:
+    """Every number of seconds the prose of `text` states. The tables and the lines of the example are compared with the
+    constants of this file, so they do not count, and neither do code blocks and link targets."""
+    text = re.sub(r"^```.*?^```$", "", text, flags=re.MULTILINE | re.DOTALL)
+    compared = example_lines()
+    prose = "\n".join(line for line in text.splitlines() if not line.startswith("|") and line not in compared)
+    prose = re.sub(r"\]\([^)]*\)", "]", prose)
+    return re.findall(r"\b\d+(?:[.,]\d+)?[\s-]*(?:runner-)?(?:s|sec|seconds?)\b", prose, flags=re.IGNORECASE)
+
+
 def doc_problems(path: Path) -> list[str]:
-    """What `path` says otherwise than the constants of this file: a missing file, and every table and line of the
-    example that differs, with a row too few or too many as well."""
+    """What `path` says otherwise than the constants of this file: a missing file, every table and line of the example
+    that differs, with a row too few or too many as well, and every number of seconds its prose states, which nothing
+    would compare."""
     if not path.is_file():
         return [f"{path.name} is missing"]
     text = path.read_text("utf-8")
@@ -589,7 +600,8 @@ def doc_problems(path: Path) -> list[str]:
         if named != rows:
             found.append(f"{heading}, {headers[0]}: {named} instead of {rows}")
     lines = text.splitlines()
-    return found + [f"missing line: {line}" for line in example_lines() if line not in lines]
+    found += [f"missing line: {line}" for line in example_lines() if line not in lines]
+    return found + [f"seconds in the prose: {figure}" for figure in stated_seconds(text)]
 
 
 def test_the_budget_document_holds_exactly_these_figures() -> None:
@@ -643,6 +655,18 @@ def test_a_lost_heading_and_another_example_are_found(tmp_path: Path) -> None:
     for line in example_lines():
         changed.write_text(text.replace(f"{line}\n", ""), encoding="utf-8")
         assert doc_problems(changed) == [f"missing line: {line}"]
+
+
+@pytest.mark.parametrize("figure", ["10 s", "10 seconds", "9.6 seconds", "10 runner-seconds"])
+def test_seconds_stated_in_the_prose_of_the_budget_document_are_found(tmp_path: Path, figure: str) -> None:
+    """Mutation: the sentence on the two lists states its estimate itself again instead of naming the table, where the
+    figure is compared with `LISTS_ESTIMATE`."""
+    text = BUDGET_DOC.read_text("utf-8")
+    pointer = "with the estimate of that step in [Basis of the estimates](#basis-of-the-estimates) the sum"
+    assert text.count(pointer) == 1
+    changed = tmp_path / "ci-runner-budget.md"
+    changed.write_text(text.replace(pointer, f"with its about {figure} the sum"), encoding="utf-8")
+    assert doc_problems(changed) == [f"seconds in the prose: {figure}"]
 
 
 def test_the_contributing_guide_points_to_the_budget_document_and_repeats_no_figure() -> None:
@@ -996,9 +1020,11 @@ def test_no_unaccounted_automatic_or_heavy_work(files: dict[str, Any]) -> None:
         assert inputs["extended"]["type"] == "boolean"
         assert inputs["extended"]["default"] is False
         assert inputs["head"]["required"] is True
-        # one group per workflow and ref: a newer commit cancels every job of the run (the canceller chain holds it)
+        # one group per workflow and ref: a newer commit cancels every job of the run (the canceller chain holds it); a
+        # push to develop has one per head, so each head gets its result (ADR-957), and the budget counts per push
         assert files[name]["concurrency"] == {
-            "group": name.removesuffix(".yml") + "-${{ github.ref }}",
+            "group": name.removesuffix(".yml") + "-${{ github.event_name == 'push' && github.ref == "
+            "'refs/heads/develop' && format('{0}-{1}', github.ref, github.sha) || github.ref }}",
             "cancel-in-progress": "${{ github.event_name != 'push' || github.ref != 'refs/heads/develop' }}",
         }
 
@@ -1006,12 +1032,8 @@ def test_no_unaccounted_automatic_or_heavy_work(files: dict[str, Any]) -> None:
 @pytest.mark.parametrize(
     ("base", "checks"),
     [
-        # the statuses of the dispatched runs, no job names (tests/platform/test_develop_merge_gate.py)
-        (
-            "develop",
-            ["platform-pr-check / check (workflow_dispatch)", "platform-static / static (workflow_dispatch)"],
-        ),
-        ("staging", ["check", "static", "release source branch"]),
+        # the files of develop and staging hold no rule: GitHub never holds the owner's merge by hand (ADR-1921,
+        # tests/platform/test_develop_merge_gate.py)
         ("main", ["check", "static", "release source branch", "release gate"]),
     ],
 )

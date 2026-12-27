@@ -17,6 +17,7 @@ Amended on 2026-12-26 (section "Amendment of 2026-12-26: a reviewer waits for a 
 Amended on 2026-12-27 (section "Built: a limit per program" point 5): a rotation in one request takes at most 1 MiB of ciphertext and at most 100 records; more of either comes in parts.
 Amended on 2026-12-27 (section "Built: every list names the provider"): every list of subscriptions names the provider of each entry in the one field `provider`, and the agent tool and the web show it.
 Amended on 2026-12-27 by the owner's decision that no subscription is a primary one (section "Amendment of 2026-12-27: every subscription is an equal record"): every record of the second program is measured by its ID, at once after its login.
+Amended a second time on 2026-12-27 by the owner's order that both programs' subscriptions are treated the same (section "Built: the need of every login"): a person's login reports what it needs like an organization's and like one of the first program.
 Amends [ADR-1153](1153-a-merge-never-waives-review-2-or-its-fixes.md) decision 3 (the model of Review 2) and, for one narrow case, [ADR-1027](1027-agent-programs-provider-families-and-access-kinds.md) section 6 (the pin of a task's sessions);
 its amendment of 2026-12-21 also amends ADR-1027's amendment of 2026-12-14 point 2, the amendment of 2026-12-14 of [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) and section 1 of [ADR-1892](1892-subscriptions-owned-by-an-organization.md);
 builds on [ADR-021](021-single-agent-software-v1.md) (the attack-suite gate) and keeps [ADR-775](775-production-logs-through-the-hub.md) section 3 (as amended on 2026-12-23: the second program's family is a permitted provider family).
@@ -304,9 +305,8 @@ This amendment follows that rule for the organization's record of the second pro
    The fallback is no downgrade in the sense of decision 9: the model and the family stay, only the record changes, as a first-program session moves between its owner's own subscription and the organization's (ADR-818).
    The order is the organization's subscription (`source` `shared` with the record's ID), so the limits a session observes on it are kept under the record's ID (`limits.ACCESS_KEY`) and the marks of its reading under the organization's family key (`limits.own_key` with the organization).
    A reading of the organization's family key is applied to the record's key as well (`models.outbox.quota_read`): it ends a block of the record's current version and decides again for the record's sessions, as for every record of the organization.
-   Such a session is no session of the first program's subscriptions of the organization: the hold by urgency never holds it by their figure (`access._subject` names no source for a session pinned to a further family).
-   Its row of the decision log names no source (`access._logged_source`), so it is no moment they served again (`notifications.rules._SERVED`, the partial index `access_decision_served`) and ends no outage of them.
-   The log row keeps the record's ID in `chosen`; the current order keeps `shared`, which the runner reads; no schema or index changes.
+   Such a session is held by urgency like one of the first program, by the figure of the second program's subscriptions of the organization ([ADR-1148](1148-pause-tasks-by-urgency-when-free-subscription-quota-is-low.md), amendment of 2026-12-27).
+   Its row of the decision log names the source `shared` and the record's ID in `chosen`, so it is a moment the organization's subscriptions served (`notifications.rules._SERVED`, the partial index `access_decision_served`) and ends an outage, which counts the subscriptions of both programs ([ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) section 6).
 4. **The runner and the central executor.**
    Only the relay form (05-runner.md section 10.2a) carries such an order out: the session's runner opens nothing and provisions the relay form with the label `subscription` (`model.ordered._relay`, `label_of`),
    and the central executor opens the record like the organization's first-program subscriptions (`relay.resolver.ExecutorResolver._organization`): only while it holds `OCK` and only with exactly the ordered ID, else `unreadable`, never another record and never the owner's own.
@@ -584,6 +584,7 @@ It supersedes the sentence "one record per organization, not a list" of the amen
    It sends a report once per change, and a report without a need clears that record's need.
    The hub keeps it for the kind (`agent_hub.subscriptions.need`) and passes a record over whose renewal the provider refused (`access.NEEDS_LOGIN`).
    It tells the organization's admins once per record, as for the first program's subscriptions.
+   *Amended 2026-12-27 (section "Built: the need of every login"): the same report covers a person's record, and it follows the readings of the usage endpoint.*
 9. **The announcement.**
    The runner announces `model.program_records`, with the raise file of the runner version (ADR-1299).
    It lists, renews and reports records by ID only towards a hub that announces `subscriptions.api` 9; towards an older one it does what the release before did.
@@ -763,6 +764,7 @@ Build it complete in one go: add, move, move back, list, delete for both program
 4. **The web.**
    "Manage subscriptions" lists the subscriptions of one organization of both programs for its admins, with the same card and actions as the own ones, and adds one of either program (06-web.md section 8.2).
    "Move to an organization" and "Move back to me" do what the command does.
+   Amended 2026-12-27: the own list of that page holds the person's own login of the second program as well, and every row of both lists names its provider.
 5. **The plain login.**
    The primary record is logged in without its ID as long as it holds no name and no note, because every device takes that login.
    Every other record is logged in by its ID, which only a device with `model.program_records` takes; another one is refused with its reason before anybody signs in.
@@ -841,11 +843,19 @@ A list that holds subscriptions of both programs must say which entry is which; 
    It is named for another owner's subscription too; nothing else of the record is.
    `GET /v1/orgs/{org}/costs/value` names it per entry of `subscriptions`, and the settings of that overview per entry of `assignments`, there null for a record that is gone.
    The usage route names it for the subscriptions of both programs, whose use the hub keeps since the section "Amendment of 2026-12-27: every subscription is an equal record".
+   It names it a second time per subscription of a person (`people[].subscriptions[]`), so a client that lists a person's subscriptions needs no lookup.
+   The subscriptions the decision of a session looked at (`subscriptions.decision` of `GET /v1/sessions/{session}`) name it too, also those the reader sees without a name: the provider says nothing about whose record it is.
+   The operator's subscriptions of `GET /v1/orgs/{org}/quotas` name it as well: every token file of a platform device is the first program's.
 3. **The agent tool.**
    `subscriptions list` and `subscriptions org` name `provider` per entry and `providers`, the count per provider of exactly the entries listed beside it.
    The counts of `summary` are those of the page's categories, which hold more than one of these lists; the answer says so in `summary_counts`, and a line names its count per provider when it has several.
+   The plans that list subscriptions before anything changes name it per entry too: `subscriptions transfer --dry-run` and `subscriptions mailbox --from-kas`.
 4. **The web** names the provider in the line of every subscription of the full list; the count per provider stands in its line of the overview ([ADR-796](796-calm-pages.md) section 13).
    So do the rows of "Who used how much" per subscription and of the counted subscriptions of the AI value overview.
+   So does the section "Model access of the organization" per subscription of the operator.
+5. **No default provider** (added on 2026-12-27).
+   Every subscription of another owner a caller's sessions may use names the kind of its record inside the hub (`shared.Shared.kind`), and each list derives the provider from it.
+   Before, one of the first program named none, and each reader filled it in.
 
 ### Not built
 
@@ -890,6 +900,30 @@ While the switch `org_program_subscriptions` is off, neither a login nor a move 
    `hub.session.bound_family` comes from the access kind, whose names are the same for every family, so it said the first program's family for each of them.
    A session bound to DFX access keeps `openrouter`.
    The column and the device state keep their two values: every decision that needs the family reads the combination.
+
+### Built: the need of every login
+
+The owner's order of 2026-12-27: the subscriptions of both programs are treated the same in every part of the platform, without a path, right, limit, state, text or figure for one that the other lacks.
+
+1. Until now only an organization's record of the second program reported what it needs, and only when its renewal was refused or its login ended.
+   A person's record reported nothing, and the hub's summary left a stored need out.
+2. Now the renewing device reports the need of every record by its ID, for a person and an organization, by the rule of the first program's primary records (`agent_runner.quota.need.judge_primary`).
+   The causes are the same four: `token_expiring`, `token_expired`, `token_refused`, `renewal_failed`.
+3. Every settled reading of the usage endpoint counts at once.
+   After a `401` the login is renewed once before the refusal counts, as the first program's further subscriptions are.
+   Only an answer `400` or `401` of the token endpoint, or a `401` of the usage endpoint for the renewed login, counts then.
+   A renewal that failed for a passing reason (a network error, a timeout, `429`, `5xx`) reports nothing, so the record stays in service, and it is tried again soon; the monitoring counts the time.
+   A `403` of the usage endpoint refuses the reading and proves no dead login: for both programs it is shown as not readable, names and withdraws no need, and takes no record out of service.
+   Until this change a `403` was reported as `token_refused` or `renewal_failed` for a login of the first program.
+   Until this change the first program's further subscriptions reported a renewal that failed for a passing reason as `renewal_failed` for up to 24 hours; now both programs follow the one rule (`agent_runner.quota.renewal`, step 5a).
+4. Only a settled reading of the current version withdraws a need where the device reads the quota, as with the first program.
+   So `since` stays through a restart and through a new login the endpoint refuses as well.
+5. The summary, the tile "Needs a decision", the agent tool and the web show the stored need of a person's record; it goes before what the hub concludes from a block or an unreadable reading.
+   The notification goes to the person, or to every active admin of the organization.
+6. The need stays an item of its own beside the reading, which an older hub already accepts.
+   So no new `subscriptions.api` level and no migration is needed.
+7. The blocker is always `manual`: the login is a code a person enters at the provider, and the platform does not log it in again by itself yet.
+   `mailbox_missing`, `human_check` and `login_failed` name what stops the platform's own login, so they do not occur until it exists.
 
 ### Not built yet
 

@@ -24,16 +24,19 @@ It amends [ADR-1137](1137-the-hub-keeps-the-pull-requests-of-the-core-repositori
    The reader still builds everything, these included, so the job is no condition of anything.
 2. A delivery or a review record that changed a pull request names it (`agent_hub.pulls.told`) and begins a pass of the job at once.
    Named pull requests come before those a push to the base changed.
+   Amended on 2026-12-27 (#3536): a check that ended names its pull requests also when the CI state of the head stayed the same, because the merge may wait for that check alone; GitHub is asked nothing for it.
 3. Up to four builds run at once, each on answers it asked for beside each other: the hub remembers which reads the newest build of the repository needed and sends the same ones for the next build together.
    A build checks and decides as before; a remembered read that is missing or fails only costs time.
 4. The job reads with a client of its own under the reader's rate guard: one budget, one hold.
 5. Two builds of one pull request may overlap, and the facts of the older state never replace the newer ones.
 6. Each build is decided right after it was kept, and the jobs that write the Ready and the merge begin at once (`agent_hub.jobs.wake`).
    Their intervals stay as the net for a lost event.
+   Amended on 2026-12-27 (#3536): a decision a device's report made wakes them as well, and a wake also ends the delay before a job's first pass after a start of the hub.
 7. The job builds facts that stay missing or expire without a new event again by itself, because no event would do it.
    DFXswiss/agent#2924 had a clean Review 1, green checks and no conflict on 2026-12-26, and its Ready was refused `facts_unavailable` five times in six minutes.
    - A build that failed, and one that could not read who holds the draft, is built again at once, then after 4, 15 and 60 seconds, and no more until the pull request changes.
      Before, a failed build waited 60 seconds and an unread hold up to five minutes.
+     The job is woken when such a build is due, not when it is noted (amended on 2026-12-27, #3536).
    - The facts of a reviewed pull request are renewed three minutes before they are too old to decide on, also while the budget is low (amended on 2026-12-27, #3336).
    - Facts built over a read that failed for a moment (`timeout`, `unreachable`, `unavailable`) are built again at the same times (#3336).
      Such a read leaves a failing value, for example `checks` `failure` or no merge method, and it stood until the facts aged.
@@ -52,8 +55,8 @@ It amends [ADR-1137](1137-the-hub-keeps-the-pull-requests-of-the-core-repositori
   The installation's quota is also the one the sessions' operations spend, and the job had no bound above 1,000 points.
   On 2026-12-26 from 23:00 to 23:17 UTC it sent 4,681 counted requests of the 7,850 of the hour, and since its release at 19:28 UTC the quota was spent before the end of every hour.
   Below the reserve the job first built nothing and left these pull requests to the reader.
-  Amended on 2026-12-27 (#3336): below the reserve, and below 1,000 points, it builds only a pull request whose merge or Ready waits for nothing but the facts.
-  That is one of a live merge request, or one with the clean reviews its base needs, no failed check and no conflict (`hubfacts._AWAITED`).
+  Amended on 2026-12-27 (#3336): below the reserve, and below 1,000 points, it builds only a pull request with a live merge request, or one with the clean reviews its base needs, no failed check and no conflict (`hubfacts._AWAITED`).
+  A pull request whose checks still run is among them: the hub's row does not say whether a check that runs is one the merge needs, and leaving it out would hold back a merge that needs only the others.
   Only the pause below 200 points stops it.
   The reader builds one at a time, the changes first, and renews nothing below 1,000 points.
   So from 13:38 to 14:07 UTC on 2026-12-27 the finished DFXswiss/packages#423, #419 and DFXswiss/app#2476 had no fresh facts, every decision on them was `unknown`, and a person merged them.
@@ -94,7 +97,21 @@ In the same 24 minutes it sent 1,016 counted comparisons and 1,214 counted reads
    - the delivery ledger compared every webhook with GitHub's own list, and none of the events that carry these facts is missing;
    - the reader read the repository without an error at most 120 seconds ago, and its row and the mirror's name the same state, draft, head, base and checks;
    - comments, reviews, draft events, the workflow runs of the head and the checks of the merge commit: the mirror holds the delivery that opened the pull request, and no delivery of the repository with such a fact was lost since.
-     A lost delivery is an open gap of the ledger, a gap closed without its delivery (`settled`, `expired`, `import`), or anything GitHub sent before the ledger's first walk or during a pause of more than three days (`gh_hook_health.unlisted_until`);
+     A lost delivery is an open gap of the ledger, a gap closed without its delivery (`settled`, `expired`, `import`), or anything GitHub sent before the ledger's first walk or during a pause of more than three days (`gh_hook_health.unlisted_until`).
+     Of the gaps closed without their delivery exactly two kinds are left out, and no other;
+   - left out is a gap that names another repository (`gh_delivery_gap.repository_id`), whatever its reason.
+     The ID comes from GitHub's own list, not from the payload or from the hook, so it shows that the delivery is not of this repository.
+     The answer of the route is no such evidence: `403` (`owner`) says only that the hub refused, so an owner refusal that names this repository or none counts.
+     A listed repository of a further installation ([ADR-2842](2842-the-hub-acts-through-further-installations-of-its-app.md)) and a transferred one are refused too.
+     Until 2026-12-27 the route also refused a delivery of the hook's own owner with `403` when it could not read the owner, for example a review whose repository lacked the owner's login.
+     It now refuses such a delivery as malformed (`400`, counted `owner_unread`), so the ledger keeps it as `request`, and `403` says that it read an owner, but another one or without an installation the platform bound.
+     The gaps from before the ledger kept the repository name none, and nothing stored at their time shows their owner; which hooks the hub held then shows who signed, not whose repository it was.
+     They therefore count for every repository, and a pull request opened before the last of them is asked at GitHub, as before.
+     This ends by itself: a gap counts only for a pull request opened before it, for workflow runs and checks at most three days after it;
+   - left out is a push refused for its size (`413`, `size`) once the reader made it good: it counts only until a reconciliation of the reader that began more than 65 seconds after it is complete.
+     No fact of this list comes from a push: a new head of a pull request has a delivery of its own.
+     The reconciliation reads the listed branches at GitHub, and a tip the newest delivered push does not name is not proven (point 4).
+     Every other event refused for its size counts for good;
    - the same facts: the ledger also compared every webhook at least 65 seconds beyond the newest change of the pull request.
      The reader reads none of them, so nothing else shows that one was lost, and a build right after a change asks GitHub for them;
    - the workflow runs of the head and the checks of the merge commit: the ledger also looked that far beyond the newest check, status or workflow run of the commit.
@@ -118,6 +135,10 @@ In the same 24 minutes it sent 1,016 counted comparisons and 1,214 counted reads
    It is not remembered when it made any other read, when a read failed, or when GitHub's answer may still change without an event: a merge not computed yet, or a state other than `clean` or `dirty` for one that is no draft.
    A whole build runs at least once an hour all the same, and once after a restart.
    A merge of the hub leaves the base's tip unproven until its push shows, so the next migration is always judged on the base after the merge.
+8. The builds of one pass share only answers about the repository, its branches and what a SHA fixes (`hubfacts.one_build`, follow-up of #3313).
+   The checks, statuses and workflow runs of a commit and the lists of a pull request belong to the build that asked them.
+   Two pull requests can have one head: before, the second build took the list of the first one for up to 30 seconds, missed a workflow run that arrived between them and said `light_missing`.
+   Nothing built those facts again soon, because they were newer than the delivery of the run.
 
 Measured with GitHub's double (`tests/platform/hub/automerge/test_hubfacts_unchanged.py`), all requests and behind them the counted ones:
 

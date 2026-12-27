@@ -657,7 +657,7 @@ commands and options as `agent-platform <group> --help` lists them):
     Expired: `pairing_timeout`; a handover that does not open or a wrong code: `pairing_failed`
 - Command: `status [--steps]`
   - Effect: hub, agent, user, organizations, credentials (kind, version, expiry, origin), devices.
-    `--steps` lists the user's open steps across all their tasks instead, the most urgent and oldest first (ADR-2911)
+    `--steps` lists the tasks assigned to the user across all their organizations instead, the most urgent and oldest first (ADR-2911)
 - Command: `mailbox signin [--id <mailbox_id>] [--provider microsoft|google] [--client-id] [--client-secret-stdin] [--authorize-url --token-url --scope] [--name --email --imap-host --imap-port --imap-user --purpose --wg]` **(ADR-904 S2c)**
   - Effect: the owner's one-time sign-in of a mailbox whose provider allows only its own sign-in (`agent_platform.mailsignin`): OAuth 2.0 authorization code with PKCE (`S256`) through a loopback redirect without a path (RFC 8252): `http://localhost:<free port>` for `--provider microsoft` (Entra ignores the port only of `localhost`;
     the listener answers on `127.0.0.1` and `::1`), `http://127.0.0.1:<free port>` for Google and any other provider; the listener is the pairing's (`pairing.serve_loopback`, loopback only, every connection bounded by the time left); the provider's page opened like `pair` (`AGENT_PLATFORM_BROWSER`) and printed on stderr, at most 300 s;
@@ -684,7 +684,8 @@ commands and options as `agent-platform <group> --help` lists them):
   an older hub sends the course in pages, which the tool still follows, and one that starts it again more than three times in a row ends as `hub_refused` with `course_changing`;
   `list`, `summary` and `history` end as `hub_refused` with `summary_waiting` when the hub has not made the figures within a minute),
   `subscriptions hours [--range 1h|5h|24h|7d|30d|90d] [--minute 0..55]`, `subscriptions workspace-hours --org O [--range 1h|5h|24h|7d|30d|90d] [--minute 0..55]` (the whole workspace per hour, per person and per access kind, the hub's sums;
-  ADR-896 §8) (SUB-HOURS: the tokens per hour of the local clock as the hub sums them, the bar chart of "My subscriptions"),
+  ADR-896 §8) (SUB-HOURS: the tokens per hour of the local clock as the hub sums them, the bar chart of "My subscriptions";
+  both order their figures and fetch them, SUB-HOURS-ORDER, end as `hub_refused` with `hours_waiting` when the hub has not made them within a minute, and have a `note` while tokens of older hours may be missing, SUB-HOURS-PREPARED),
   `subscriptions limits --id ID [--cursor C]` (SUB-LIMITS: the history of the limits of an own subscription as the hub names them, newest first, 50 a page, `next` the command of the next page)
   - Effect: further Claude subscriptions logged in on a platform device (ADR-090, ADR-092).
     `subscriptions list` lists the subscriptions of both agent programs: every entry of `subscriptions` and of `shared[].subscriptions` names its `provider` (`claude` or `openai`, `null` for a shared one of an older hub), and `providers` beside each of these lists counts exactly its entries per provider;
@@ -732,7 +733,8 @@ commands and options as `agent-platform <group> --help` lists them):
     From an older hub there is neither, and a malformed `owner_requests` is `response_invalid`.
     The page's figure "Action needed" counts the rows of the page whose key the hub names, the tool prints the hub's `count`: a written exception of [agent-parity.md](../agent-parity.md) (`subscriptions-summary`).
     While the hub names `urgency_holds` (ADR-1148 §7, switch `urgency_quota_pause` of `src/agent_hub/features.json`), `summary` also gives `urgency_holds` (`agent_platform.urgencyhold`): the thresholds and per organization that holds a task now in the workgroups the caller reads, by ID in the hub's order (the most held first), how many of those tasks the urgency rule holds (`held`),
-    the organization's figure of both variants (`general`, `fable`: a plain number from 0 to 100, null without one) and its `line` ("Paused by urgency in organization <ID>: 2 tasks held now in the workgroups you read (pauses low below 10%, normal below 6%, high below 3%, urgent never); net free 4.5%, for Fable 3.1%").
+    the organization's figure of each variant (`general`, `fable`, and `openai` for the second agent program unless the hub is older: a plain number from 0 to 100, null without one)
+    and its `line` ("Paused by urgency in organization <ID>: 2 tasks held now in the workgroups you read (pauses low below 10%, normal below 6%, high below 3%, urgent never); net free 4.5%, for Fable 3.1%, of the second agent program 12%").
     An organization out of the hub's shape is left out; without the field, or with malformed thresholds, nothing of it is given.
     `history` gives the hub's course of "net x% free" per category and provider over the range, one point per step and `null` where nothing was measured (ADR-091 §3c), with `--preview` the next 7 days (§3d): per line its points, its milestones and `held`, the subscriptions that do not recover without an action per reason (`blocked`, `unknown_release`; none from a hub that names none).
     The items of that `held` have the form of the items of `not_recovering` of `summary`.
@@ -1095,7 +1097,7 @@ commands and options as `agent-platform <group> --help` lists them):
     `--order` by a consumption figure lists the largest first with the six figures per row (`core_time` and `memory_peak` null when never measured, last).
     The category `stalled` (DFXswiss/agent#1258, `agent_platform.stalled`) is found by the person's own client, never by a device or the hub (ADR-820):
     an `idle` task whose main session is `idle` or `suspended`, whose attention record names the situation `result`, `merge` or `pull` (or no record),
-    that has no `human.question`, `human.approval` or `person.request` that is not final, no question the hub keeps open and no task captured by its `person.request` that is not closed,
+    that has no `human.question`, `human.approval` or `person.request` that is not final, no question the hub keeps open and no task captured by its `person.request` that is not closed (only from before 2026-12-27: no session records one any more, ADR-2911),
     and either an own operation that is not final (`operation`) or a newest main-session text whose last three lines announce further own work
     (`announced`, English and German phrases such as "I'll continue once", "waiting for", "ich warte auf",
     and "once ... finishes" or "sobald ... fertig" only in a sentence with a first-person subject - I, we, ich, wir -, so "Auto-merge merges it once Review 2 passes." is none;

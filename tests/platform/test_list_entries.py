@@ -4,6 +4,7 @@ the scripts enter the rows."""
 
 from __future__ import annotations
 
+import functools
 import importlib.util
 import io
 import json
@@ -231,6 +232,29 @@ def test_an_ignored_time_stays_until_it_is_taken_back(made: List) -> None:
     assert len(entries.held(made.file)) <= 2
 
 
+def test_the_ignored_time_of_the_list_file_holds_when_it_is_taken_back_and_set_again(made: List) -> None:
+    made.renew("a", 2, bad=True)
+    made.ignore("a", UNTIL, 3)
+    files = entries.held(made.file)
+    folded_text = entries.merged_text(made.form, made.file.read_text(encoding="utf-8"), files)
+    made.file.write_text(folded_text, encoding="utf-8")
+    for name in files:
+        (entries.folder(made.file) / name).unlink()
+    # each of the two calls also gives a line to another row, so that its entry stays
+    folded = made.held()
+    other = {"b": (*folded["b"][:-1], UNTIL)}
+    entries.write(made.form, made.file, folded, folded | {"a": (*folded["a"][:-1], "")} | other, at(5))
+    assert made.held()["a"][-1] == ""
+    made.ignore("a", UNTIL, 6)
+    assert made.held()["a"][-1] == UNTIL
+    assert len(entries.held(made.file)) == 2
+    # once no entry says something else, the one that repeats the list file goes
+    made.renew("b", 7)
+    made.renew("b", 9)
+    assert made.held()["a"][-1] == UNTIL
+    assert len(entries.held(made.file)) == 1
+
+
 def test_many_branches_with_the_same_row_merge_in_any_order(made: List) -> None:
     names = [f"branch-{number}" for number in range(4)]
     for number, name in enumerate(names, 1):
@@ -342,6 +366,114 @@ def test_a_line_has_the_mark_first_and_the_name_last() -> None:
     assert entries.read(TIMES, file(5), line) == {"a": ("7.0", "2026-12-24T08:05:00.000Z", "")}
 
 
+TASK, OTHER = "01a2b852-4481-792b-b74a-ad21e12f5c24", "01a2b852-49cb-7009-b4e6-05c2d19e5bfe"
+
+
+def test_a_line_with_a_time_names_the_task_that_repairs_its_row() -> None:
+    """In the field every reader of the rows passes over, so one from before ADR-3374 takes the line as well."""
+    rows = {"a": ran(5, "fail", UNTIL), "b": ran(5, "fail"), "c": ran(5, "fail", entries.TAKEN_BACK)}
+    lines = entries.text_of(TESTS, MARK, rows, dict.fromkeys("abcd", TASK))
+    assert [line.split(",")[0] for line in lines.splitlines()] == [f"{MARK} {TASK}", MARK, MARK]
+    assert entries.read(TESTS, file(5), lines) == rows
+    assert entries.repairs(TESTS, {file(5): lines}) == {("a", UNTIL): TASK}
+
+
+def test_the_latest_entry_with_a_time_names_its_task() -> None:
+    line = {"a": ran(5, "fail", UNTIL)}
+    first, plain, other, wrong = (
+        entries.text_of(TESTS, MARK, line, {"a": task}) for task in (TASK, "", OTHER, "somebody")
+    )
+    assert entries.repairs(TESTS, {file(1): plain}) == entries.repairs(TESTS, {file(1): wrong}) == {("a", UNTIL): ""}
+    assert entries.repairs(TESTS, {file(1): first, file(2): plain}) == {("a", UNTIL): TASK}
+    assert entries.repairs(TESTS, {file(2): other, file(1): first}) == {("a", UNTIL): OTHER}
+
+
+def test_a_failure_that_repeats_the_time_names_the_task_again_until_it_has_come(tmp_path: Path) -> None:
+    made = Tests(tmp_path)
+    until = f"{at(60):%Y-%m-%dT%H:%M:%SZ}"
+    results.ignore(made.file, LONGEST, until, at(1), TASK)
+    (first,) = entries.held(made.file)
+    made.renew(LONGEST, 10, bad=True)
+    files = entries.held(made.file)
+    assert first in files  # git could take its long line for the new one's, so it stays while its time lies ahead
+    assert entries.repairs(TESTS, {name: files[name] for name in files if name != first}) == {(LONGEST, until): TASK}
+    made.renew(LONGEST, 70, bad=True)
+    files = entries.held(made.file)
+    assert first not in files
+    assert len(files) == 1  # both entries with the task went once its time had come
+    assert entries.repairs(TESTS, files) == {(LONGEST, until): ""}
+    assert made.held()[LONGEST] == ran(70, "fail", until)
+
+
+OVER = "106.2 ms: SELECT 1"
+LONG_OVER = "106.2 ms: SELECT " + ", ".join(f"column_{number}" for number in range(22))
+
+
+@ORDERS
+def test_a_failure_of_another_branch_never_hides_behind_an_overrun(tmp_path: Path, order: tuple[str, str]) -> None:
+    """One branch ignores its run for an overrun, another one saw the row fail later and knows nothing of that."""
+    made = Tests(tmp_path)
+    made.branch(
+        "one", lambda: made.renew("a", 10, bad=True), lambda: results.ignore(made.file, "a", UNTIL, at(11), OVER)
+    )
+    assert made.held()["a"] == ran(10, "fail", UNTIL)
+    made.branch("two", lambda: made.renew("a", 20, bad=True))
+    assert made.merged(*order)["a"] == ran(20, "fail")
+    results.ignore(made.file, "a", UNTIL, at(30), OVER)  # the same time again, for the newer run
+    assert made.held()["a"] == ran(20, "fail", UNTIL)
+
+
+def test_a_failure_the_measuring_run_folds_never_hides_behind_an_overrun(tmp_path: Path) -> None:
+    """Only the CSV file of the measuring run reaches develop, where the entry with the overrun still lies."""
+    made = Tests(tmp_path)
+    made.renew("a", 10, bad=True)
+    results.ignore(made.file, "a", UNTIL, at(11), OVER)
+    texts, base = entries.held(made.file), results.file_rows(made.file)
+    for folded, found in (
+        (ran(20, "fail"), ran(20, "fail")),
+        (ran(5, "fail"), ran(10, "fail", UNTIL)),  # an older run changes nothing
+    ):
+        assert entries.merged(TESTS, base | {"a": folded}, texts).rows["a"] == found
+    task = {name: content.replace(OVER, TASK) for name, content in texts.items()}
+    assert entries.merged(TESTS, base | {"a": ran(20, "fail")}, task).rows["a"] == ran(20, "fail", UNTIL)
+
+
+@pytest.mark.parametrize(("days", "kept"), [(2, True), (4, False)])
+def test_a_task_named_after_a_long_overrun_keeps_only_a_near_time_for_a_newer_run(
+    tmp_path: Path, days: int, kept: bool
+) -> None:
+    """The long line of the overrun stays beside the one with the task, whose reason is the later one. A task takes over
+    no time further ahead than one it may set itself: that would ignore any later failure for up to 30 days."""
+    assert timedelta(days=results.IGNORE_DAYS) == entries.TASK_AHEAD
+    until = f"{at(12) + timedelta(days=days):%Y-%m-%dT%H:%M:%SZ}"
+    made = Tests(tmp_path)
+    made.renew("a", 10, bad=True)
+    results.ignore(made.file, "a", until, at(11), LONG_OVER)
+    results.ignore(made.file, "a", until, at(12), TASK)
+    texts, base = entries.held(made.file), results.file_rows(made.file)
+    assert len(texts) > 1
+    newer = entries.merged(TESTS, base | {"a": ran(20, "fail")}, texts).rows["a"]
+    assert newer == ran(20, "fail", until if kept else "")
+    made.renew("a", 20, bad=True)  # as the script enters it
+    assert made.held()["a"] == newer
+
+
+@ORDERS
+def test_two_branches_that_name_a_long_overrun_again_merge(tmp_path: Path, order: tuple[str, str]) -> None:
+    """The time of the old line has come, and git would take the new line with the same statement for the old one."""
+    made = Tests(tmp_path)
+    git(made.root, "checkout", "-q", "develop")
+    made.renew("a", 1, bad=True)
+    results.ignore(made.file, "a", f"{at(5):%Y-%m-%dT%H:%M:%SZ}", at(2), LONG_OVER)
+    made.commit()
+    (old,) = {name for name, content in entries.held(made.file).items() if LONG_OVER in content}
+    for name, minutes in (("one", 10), ("two", 20)):
+        again = functools.partial(results.ignore, made.file, "a", UNTIL, at(minutes + 1), LONG_OVER)
+        made.branch(name, functools.partial(made.renew, "a", minutes, bad=True), again)
+        assert old in entries.held(made.file)
+    assert made.merged(*order)["a"] == ran(20, "fail", UNTIL)
+
+
 @pytest.mark.parametrize(
     ("name", "content"),
     [("other.csv", ""), (file(1), "a,b\n"), (file(1), text(TIMES, a=("1", "0", ""))), (file(1), '"')],
@@ -424,7 +556,7 @@ def test_a_row_that_came_back_takes_a_later_run_from_the_list_file(made: List) -
         assert rows["a"] == (good if list_file is base else bad[kind])
         assert rows == made.held() | {"a": rows["a"]}
     # what the line of the row that went says of the time is no run of the branch
-    brought = [name for name, _values in times.runs_in(form, texts, lambda _run: False)]
+    brought = [name for name, _values in times.runs_in(form, texts, lambda _runs: set())]
     assert brought == ["a"]
     # but not without an entry that brought the row back
     first = dict([min(texts.items())])

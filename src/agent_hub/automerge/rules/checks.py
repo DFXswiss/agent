@@ -26,6 +26,10 @@ LIGHT_STATUS = derive.LIGHT_STATUS
 themselves say, so it is no check of the head either and nothing waits for it."""
 HUB_STATUSES = frozenset({HUB_STATUS, LIGHT_STATUS})
 """The hub's own statuses, left out wherever the checks of a head are judged."""
+HEAVY_ROWS = "heavy test rows"
+"""The status that says whether every heavy test run the change touches has a renewed row that passed or is ignored
+(`scripts/list_checks.py --rows`, ADR-3478). It is a check of the head, so it holds Ready and every merge like any other
+status, but no light check: a heavy run starts only after fully green light checks (`light_alone`)."""
 BAD_STATUSES = frozenset({"failure", "error"})
 CANCELLER_JOB = "nothing to run"
 """The one job of the canceller's called workflow (ADR-957 point 4): skipped by design."""
@@ -165,6 +169,30 @@ def workflows_state(paths: tuple[str, ...], runs: list[dict[str, Any]]) -> str:
         else:
             states.append(str(deciding["conclusion"]))
     return worst(states)
+
+
+LIGHT_ALONE = "light_alone"
+"""The kept fact with the checks of the head without `HEAVY_ROWS` while that status is on the head and not green
+(`light_alone`); absent otherwise."""
+
+
+def light_alone(
+    runs: list[dict[str, Any]],
+    statuses: list[dict[str, Any]],
+    verdicts: frozenset[str],
+    ignored: frozenset[int] | None,
+    required: str,
+    *,
+    leave_out: frozenset[str],
+) -> dict[str, Any]:
+    """The fact `LIGHT_ALONE` (the hub's own, no copy): `red` (`red_checks`) and `checks` (`ran_state` with `verdicts`
+    and `leave_out` left out, and `required`; `failure` for `ignored` None, unread) of the lists without `HEAVY_ROWS`.
+    Empty while that status is green or missing."""
+    rest = [status for status in statuses if status["context"] != HEAVY_ROWS]
+    if all(status["state"] == "success" for status in statuses if status["context"] == HEAVY_ROWS):
+        return {}
+    state = "failure" if ignored is None else checks_with(ran_state(runs, rest, leave_out, ignored), required)
+    return {LIGHT_ALONE: {"red": red_checks(runs, rest, verdicts), "checks": state}}
 
 
 LIFECYCLE_OPEN = "lifecycle_open"
