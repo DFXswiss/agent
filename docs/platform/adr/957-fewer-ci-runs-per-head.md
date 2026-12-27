@@ -324,7 +324,8 @@ A run cancelled while it waits lists no check on its commit, so the release pull
 ### Decision
 
 1. A run on `develop` is in the group `<workflow name>-head-of-develop-<head>`, in `platform-pr-check` and `platform-static` alike.
-   No later merge replaces or cancels it, and no branch name leads into that group, since the group of every branch begins with its ref.
+   No later merge replaces or cancels it, and no other branch leads into that group, since the group of every other branch begins with its ref.
+   GitHub compares names without case, so a start by hand on a branch named `Develop` at the same commit joins it; it cancels no run in progress.
    A re-run and a start by hand for the same head are in the same group and wait for the run before them, so the results of one head come one after the other.
    Every other run keeps the group of its ref: a feature branch, `staging` and `main`.
 2. `auto-release-pr.yaml` posts the commit status `light checks of develop` as `pending` on every pushed head of `develop`.

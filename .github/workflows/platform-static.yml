@@ -61,7 +61,8 @@ permissions:
 
 concurrency:
   # Develop has a group per head, so no newer merge replaces or cancels its run (ADR-957, addendum "Every head of
-  # develop gets its light result"); its name begins with no ref, so no branch name leads into it. Every other run
+  # develop gets its light result"); its name begins with no ref, so no other branch leads into it, except one
+  # whose name differs from develop only in case, at the same commit; it cancels no run in progress. Every other run
   # shares the group of its ref: a newer commit cancels the older run at once.
   group: >-
     platform-static-${{ github.ref == 'refs/heads/develop' && format('head-of-develop-{0}', github.sha) || github.ref }}

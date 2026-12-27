@@ -87,7 +87,7 @@
 # Every judging run judges the pull request that started it at the commit of its event (PULL_NUMBER, PULL_HEAD), posts
 # the statuses that changed on that commit and ends green; it looks for no other pull request, and when its own is not
 # open into main it posts nothing. A re-run judges the same commit again, so a newer commit whose run GitHub
-# dropped keeps no status, which holds the merge, until the pull request is closed and reopened or gets a commit.
+# dropped keeps no status, so the hub does not merge, until the pull request is closed and reopened or gets a commit.
 #
 # Order without a cancelled check: no run of this workflow is in a shared concurrency group, so GitHub cancels none of
 # them; a superseded run that GitHub cancelled would leave a cancelled check run on the newest staging commit, and
@@ -122,8 +122,9 @@
 # conclusions, attempt numbers, counts, times, the names of heavy runs and tests in the head and comment IDs only,
 # never from a
 # comment, a title or a branch name. A judging run that breaks sets the overall `release gate` to `pending` ("could
-# not judge this head", or "not judged: the time limit ..."), which blocks the merge (fail closed). The status belongs
-# to the commit, so a newer head starts without one: a missing required status blocks the merge as well.
+# not judge this head", or "not judged: the time limit ..."), and the hub does not merge then (fail closed). The
+# status belongs to the commit, so a newer head starts without one, and the hub does not merge on a missing one
+# either.
 #
 # Counted runs: for each light workflow (platform-static, platform-pr-check) the newest run of the workflow file at
 # that head SHA among the runs of event `push` or `workflow_dispatch` of this repository decides (a `pull_request` run
@@ -817,9 +818,9 @@ jobs:
                   print(f"release gate: superseded; run {newer.args[0]} judges")
                   summarize(f"Superseded: the newer run {newer.args[0]} of the release gate judges; this run posted nothing more.")
                   return
-              # the required run ends green (owner's choice "c" of 2026-12-16): the merge into main is held by the
-              # status `release gate`, never by this run's check
-              print("release gate: judged; the status release gate holds the merge")
+              # this run ends green (owner's choice "c" of 2026-12-16): the hub's merge into main waits for the status
+              # `release gate`, never for this run's check
+              print("release gate: judged; the hub's merge waits for the status release gate")
 
 
           if __name__ == "__main__":
