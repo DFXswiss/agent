@@ -1071,9 +1071,8 @@ def _person_refusal(
         return repairs.refusal(connection, request.task_capture, entry, task)
     if request.type in notes.TYPES:
         return notes.refusal(connection, request.type, request.pull_note, task, switches)
-    if request.type != PERSON_REQUEST:
-        return None
-    refused = requests.refusal(connection, request.person_request, task)
+    asks = request.type == PERSON_REQUEST
+    refused = requests.refusal(connection, request.person_request, task) if asks else None
     return None if refused is None else ("rejected", refused)
 
 

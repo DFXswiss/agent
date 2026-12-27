@@ -1052,7 +1052,7 @@ An open step is what only a person can do, for one of the five reasons of sectio
 
 1. First finish everything the task asks that does not depend on it, then record all open steps together at the end of your work, one `person.request` each.
    A security message of the urgency `high` or `urgent`, and a step that is worthless when it comes late, you record at once and go on.
-2. Reach a person this way alone, never with a GitHub comment, an issue or a mail; a note about a pull request is a `pull.note`.
+2. Reach a person this way alone, never with a GitHub comment, an issue or a mail; a pull request note is a `pull.note`.
 3. The step waits in the person's list until its task is closed.
    When it is closed the platform wakes your idle session; do not wait in your turn.
 4. A closed step is no approval, and neither is silence: an action you carry out yourself after an approval is allowed only as the entry of `person.request` says.
