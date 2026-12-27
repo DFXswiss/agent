@@ -50,6 +50,7 @@ It amends [ADR-1137](1137-the-hub-keeps-the-pull-requests-of-the-core-repositori
   The installation's quota is also the one the sessions' operations spend, and the job had no bound above 1,000 points.
   On 2026-12-26 from 23:00 to 23:17 UTC it sent 4,681 counted requests of the 7,850 of the hour, and since its release at 19:28 UTC the quota was spent before the end of every hour.
   Below the reserve the reader builds these pull requests in its pass, as before this decision.
+- Amended on 2026-12-27 (#3107): a build no longer asks what another build already knows ("Requests of a build" below).
   `core` itself is two separate budgets, split by endpoint family, each with its own window ([ADR-1914](1914-every-github-quota-wait-is-a-defect.md)); the tightest live window of each resource decides (`RateGuard.left_below`), as a share of its own limit.
   Until #3241 the guard kept one reading for everything, the one that resets last, so the reserve did not engage in production.
   On 2026-12-27 from 10:01 to 10:05 UTC `core` budget 1 fell from 3,551 to 2,820 of 7,850, below the reserve, while the guard held the fresh budget 2 (reset 11:00:57).
@@ -57,6 +58,73 @@ It amends [ADR-1137](1137-the-hub-keeps-the-pull-requests-of-the-core-repositori
   In the hour from 09:00 UTC the hub alone spent 6,970 of budget 2 (`pulls.ready` 4,895, `pulls.read` 2,075) and 4,506 of budget 1.
 - No endpoint of the API waits for any of this; it all runs in jobs.
 - A restart loses the names and the remembered reads: the first build of each repository after it is as slow as before.
+
+## Requests of a build
+
+Added on 2026-12-27 with #3107, on the owner's order that the facts of a merge come from the webhook mirror and not from GitHub.
+
+On 2026-12-26 from 23:00 to 23:24 UTC the job sent 1,352 requests of `GET /repos/{r}/pulls/{n}` alone, 840 of them counted.
+In the same 24 minutes it sent 1,016 counted comparisons and 1,214 counted reads of check runs, and 4,208 free reads of files.
+
+1. What the SHAs of a read fix is asked once per process (`hubfacts.SETTLED`): a commit, a comparison of two commits, a git tree, a file or directory at a commit.
+   Only what the rules read of a commit or a comparison is kept, never code ([E-67](../KONZEPT.md#e-67)).
+   Before, the texts and signatures of up to 250 commits stayed in each comparison, so 16 MiB held only a few dozen of them.
+2. A push to a base costs one comparison for all of its open pull requests.
+   The comparison of the old base with the new one proves that the merge base and the files of a head stay the same, when the new base descends from the old one and none of its new commits is a commit of the head.
+   Where it does not prove that, the pair of the pull request is asked as before.
+3. The repository and the rules of a branch are asked at most once in 300 seconds, and again after a delivery of `repository`, `repository_ruleset` or `branch_protection_rule`.
+4. A file or directory of a branch is asked once per tip of the branch.
+   A tip is proven when the newest delivered push and the reader's own read name the same commit, the reader's last reconciliation is at most 120 seconds old and the hub merges nothing into the branch right now.
+   Without a proven tip, and for the migrations of a base, GitHub is asked as before.
+5. The webhook mirror answers the pull request's comments, reviews and draft events, the checks of its head and of GitHub's merge commit, and whether the head moved during the build (`agent_hub.automerge.mirrored`).
+   The push that set the head is asked at GitHub once per head and then kept.
+   The mirror answers only while all of this holds; else the build asks GitHub, as before:
+   - no rebuild of the mirror runs, and every delivery stored before the build is projected (the build waits at most 2 seconds for it);
+   - the delivery ledger compared every webhook with GitHub's own list, and none of the events that carry these facts is missing;
+   - the reader read the repository without an error at most 120 seconds ago, and its row and the mirror's name the same state, draft, head, base and checks;
+   - comments, reviews, draft events, the workflow runs of the head and the checks of the merge commit: the mirror holds the delivery that opened the pull request, and no delivery of the repository with such a fact was lost since.
+     A lost delivery is an open gap of the ledger, a gap closed without its delivery (`settled`, `expired`, `import`), or anything GitHub sent before the ledger's first walk or during a pause of more than three days (`gh_hook_health.unlisted_until`);
+   - the same facts: the ledger also compared every webhook at least 65 seconds beyond the newest change of the pull request.
+     The reader reads none of them, so nothing else shows that one was lost, and a build right after a change asks GitHub for them;
+   - the workflow runs of the head and the checks of the merge commit: the ledger also looked that far beyond the newest check, status or workflow run of the commit.
+     The reader's state and counts of a head leave workflow runs out, and a run that ends `startup_failure` has no check run at all, so its loss would leave a red head green;
+   - a commit without a check: it has no status either, not even one that does not count (`agent/light-checks`);
+   - comments: at least as many as the reader counts;
+   - the checks of the merge commit: `hub.core_check` knows no check of it that the mirror lacks or holds with another result.
+6. One read of `GET /repos/{r}/pulls/{n}` stays in each build: no delivery says whether GitHub can merge the pull request, nor names its merge commit.
+   It is also the confirming read of [ADR-2032](2032-webhook-deliveries-replace-github-reads.md) section 3.11.
+   An approver's permission stays a request as well.
+7. A pull request that is due although no input of its facts changed keeps them without a build and without a request (`agent_hub.automerge.unchanged`).
+   The facts keep their true age: their time becomes the one up to which the ledger proves the mirror complete, never the time of the renewal.
+   So an old green check stays as old as it is for every rule that reads that time, and a check of the merge commit that ran again after it still counts as a change.
+   Only a mirror that proves every list and the checks of the head renews anything, and facts it cannot prove younger than `REBUILD_S` are built.
+   Each build remembers what it was built from: the mirror's rows, the tips of the branches it read, the shared answers of the repository, and what it took from the hub's own tables.
+   It is not remembered when it made any other read, when a read failed, or when GitHub's answer may still change without an event: a merge not computed yet, or a state other than `clean` or `dirty` for one that is no draft.
+   A whole build runs at least once an hour all the same, and once after a restart.
+   A merge of the hub leaves the base's tip unproven until its push shows, so the next migration is always judged on the base after the merge.
+
+Measured with GitHub's double (`tests/platform/hub/automerge/test_hubfacts_unchanged.py`), all requests and behind them the counted ones:
+
+| Build of one pull request | Before | Now |
+|---|---|---|
+| First, right after a change of the pull request | 26 / 25 | 21 / 21 |
+| Again, nothing changed | 19 / 0 | 0 / 0 |
+| A check goes from queued to running | 19 / 3 | 2 / 0, and 0 / 0 once the ledger looked beyond it |
+| The check ends | 19 / 4 | 2 / 1 |
+| A comment | 19 / 1 | 10 / 1 |
+| A push to the base | 22 / 7 | 5 / 4, of which 3 are shared by all pull requests of the base |
+| The reader's re-read after the push | 19 / 0 | 0 / 0 |
+
+One push to a base with 20 reviewed open pull requests, all of them built, together:
+
+| Builds of all 20 | Before | Now |
+|---|---|---|
+| After the push | 307 / 102 | 26 / 23 |
+| Once more after the base's tip settled | 285 / 0 | 21 / 0 |
+| After the reader's re-read | 285 / 0 | 0 / 0 |
+| Total | 877 / 102 | 47 / 23 |
+
+The 23 counted requests are one `GET /repos/{r}/pulls/{n}` per pull request and 3 for the base.
 
 ## Alternatives
 
