@@ -847,20 +847,17 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     reason: 'the number of sessions per model in the header of "Who started whom" (one entry per model, a handful)',
   },
   'src/ui/subscriptions/ProviderList.tsx': {
-    count: 5,
-    reason:
-      "the user's own subscriptions (at most 200, subscriptions-list.response.json), the groups of the ones of other " +
-      "owners the user's sessions may use - one per organization of the user they are usable through and the pool " +
-      '(a handful, ADR-754), each group itself a WindowedList, as the hub cuts none (ADR-788) -, by provider (a ' +
-      'closed set) within a category of the page, the two categories ' +
-      'of the page (DFX Workspace, View only), and the counted windows of one subscription (5 hours and week, or the ' +
-      'week of Fable: at most 3)',
-  },
-  'src/ui/subscriptions/Why.tsx': {
     count: 3,
     reason:
-      'the counted windows of one subscription (at most 3), and the subscriptions of one total – counted or left ' +
-      "out (the user's own, at most 200, subscriptions-list.response.json)",
+      'the providers (a closed set) within a category, the two categories (DFX Workspace, View only), and the counted ' +
+      'windows of one subscription (5 hours and week, or the week of Fable: at most 3); the subscriptions themselves ' +
+      'are one WindowedList on their page',
+  },
+  'src/ui/subscriptions/Why.tsx': {
+    count: 2,
+    reason:
+      'the counted windows of one subscription (at most 3), and the reasons why one total leaves subscriptions out ' +
+      '(a closed list, each with its number)',
   },
   'src/ui/subscriptions/SubscriptionRequests.tsx': {
     count: 1,
@@ -868,10 +865,10 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
       "the user's own subscriptions that need a login or a check for humans (at most 200, subscriptions-list.response.json)",
   },
   'src/ui/subscriptions/OrgSubscriptions.tsx': {
-    count: 2,
+    count: 1,
     reason:
-      'the organisations the user is an admin of (a handful) and, on the landing page, the first ten waiting ' +
-      'subscriptions of one (OVERVIEW_LIMIT); the full list of all of them is a WindowedList (ADR-1892)',
+      'the notices of the organisations the user is an admin of (a handful); their subscriptions are the WindowedList ' +
+      'of the page (ADR-1892)',
   },
   'src/ui/subscriptions/NotComparedNote.tsx': {
     count: 1,
@@ -969,6 +966,12 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     reason:
       'native <option>s of the VM sizes on offer (VM_CPUS of core/vmsize.ts, the five sizes of the class sold in ' +
       'contracts/vm/packages.json: a closed set, ADR-1085)',
+  },
+  'src/ui/screens/repos/MeasuringScreen.tsx': {
+    count: 2,
+    reason:
+      'the repositories entered for measuring runs (src/agent_hub/measuring/repositories.json, a handful) and what the ' +
+      'last start gave for each of them (ADR-2852)',
   },
   'src/ui/screens/repos/parts.tsx': {
     count: 1,

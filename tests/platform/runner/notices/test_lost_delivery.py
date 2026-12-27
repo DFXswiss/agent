@@ -1,0 +1,203 @@
+"""A notice whose session took the prompt but whose `delivered` was lost still reaches the hub (ADR-1417 section 5).
+
+The hub lists a job only while its session has ended its turn, so the listing ends with the hand-over, and a lost report
+was forgotten with it. At each later turn end the job was handed again, the guest refused the prompt it had accepted
+(`state_conflict`), and the device reported `held`, while the undelivered job held the task's other pull requests
+(`agent_hub.coordinator.store._one_job`).
+
+Every case runs `delivery.run_once` with the real hand-over on the runner's store; only the guest, the session's VM and
+the hub are stood in for.
+"""
+
+from __future__ import annotations
+
+import asyncio
+from typing import Any
+from uuid import UUID
+
+import pytest
+from psycopg_pool import AsyncConnectionPool
+
+from agent_runner.guestlink.errors import GuestRefused, GuestUnreachable
+from agent_runner.notices import delivery
+from agent_runner.sessions import records
+from agent_runner.sync.http import HubRefusal, HubTransportError
+from tests.platform.runner.modes.support import MAIN
+from tests.platform.runner.modes.test_drivers import Env, _run
+from tests.platform.runner.notices.test_early_stop_hand_over import (
+    KEY,
+    LINE,
+    PROMPT,
+    TEXT,
+    Locking,
+    _accepted,
+    _context,
+    _idle,
+    hub,
+    rig,
+)
+
+__all__ = ["hub", "rig"]  # the fixtures of the early stop's hand-over
+JOB = {"id": KEY, "kind": "coordinator", "session_id": MAIN, "prompt_id": PROMPT, "text": TEXT, "line": LINE}
+LOST = (HubRefusal(503, "unavailable"), HubTransportError("unreachable"))
+KINDS = ("coordinator", "pull", "supervision", "monitor")
+TAKEN = {"state": "delivered"}
+LATE = str(UUID(int=UUID(KEY).int ^ 1))
+"""An older item that reached the hub after the prompt was handed."""
+
+
+def _listed(kind: str) -> list[Any]:
+    return [{**JOB, "kind": kind, "covers": [KEY]}]
+
+
+def _outcomes(found: Any) -> list[str]:
+    return [body["outcome"] for body in found.reports]
+
+
+class Once(Env):
+    """The guest takes a prompt once: a registration of a prompt its session accepted is `409 state_conflict`
+    (`agent_guest.prompts.PromptRegistry.register`). `answers` False: it takes the registration, and its answer is
+    lost."""
+
+    def __init__(self, pool: AsyncConnectionPool[Any], *, answers: bool = True) -> None:
+        super().__init__(pool)
+        self.answers = answers
+        self.refused = 0
+
+    async def client(self, row: Any) -> Any:
+        guest = await super().client(row)
+        take = guest.register_prompt
+
+        async def register_prompt(session_id: str, prompt_id: str, text: str, line: str | None = None) -> None:
+            async with self.pool.connection() as conn:
+                cursor = await conn.execute(
+                    "SELECT accepted_at FROM runner.platform_prompt WHERE prompt_id = %s", (prompt_id,)
+                )
+                stored = await cursor.fetchone()
+            if stored is not None and stored[0] is not None:
+                self.refused += 1
+                raise GuestRefused("prompts", 409, "state_conflict")
+            await take(session_id, prompt_id, text, line)
+            if not self.answers:
+                raise GuestUnreachable("prompts")
+
+        guest.register_prompt = register_prompt
+        return guest
+
+
+async def _ended(pool: AsyncConnectionPool[Any]) -> None:
+    """The session took the prompt, did it and ended its turn."""
+    await _accepted(pool, PROMPT)
+    async with pool.connection() as conn:
+        await records.update(conn, MAIN, state="idle")
+
+
+@pytest.mark.parametrize("lost", LOST, ids=["busy", "unreachable"])
+def test_a_lost_delivery_of_a_job_is_reported_while_its_session_works(
+    store_dsn: str, rig: Any, hub: Any, lost: Exception
+) -> None:
+    """The report fails and the hub stops listing the job, as its session works: the next fetch reports it again."""
+
+    async def body(pool: AsyncConnectionPool[Any]) -> None:
+        env = Once(pool)
+        rig(Locking(env))
+        found = hub([_listed("coordinator"), [], []], [lost, TAKEN])
+        await _idle(pool)
+        ctx = _context()
+        assert await delivery.run_once(ctx) == 1
+        await _accepted(pool, PROMPT)
+        assert await delivery.run_once(ctx) == 0
+        assert _outcomes(found) == ["delivered", "delivered"]
+        assert await delivery.run_once(ctx) == 0  # the hub took it: nothing more
+        assert (_outcomes(found), len(env.prompts)) == (["delivered", "delivered"], 1)
+
+    _run(store_dsn, body)
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_a_notice_its_session_took_is_reported_delivered_when_the_hub_lists_it_again(
+    store_dsn: str, rig: Any, hub: Any, kind: str
+) -> None:
+    """The report is lost and the daemon restarts; the session did the job and ended its turn, so the hub lists it
+    again: the device hands nothing and reports `delivered`, never `held`."""
+
+    async def body(pool: AsyncConnectionPool[Any]) -> None:
+        env = Once(pool)
+        rig(Locking(env))
+        found = hub([_listed(kind), _listed(kind)], [HubRefusal(503, "unavailable"), TAKEN])
+        await _idle(pool)
+        assert await delivery.run_once(_context()) == 1
+        await _ended(pool)
+        assert await delivery.run_once(_context()) == 1  # a daemon after its restart: nothing in its memory
+        assert _outcomes(found) == ["delivered", "delivered"]
+        assert (len(env.prompts), env.refused) == (1, 0)
+
+    _run(store_dsn, body)
+
+
+@pytest.mark.parametrize("restarted", [True, False], ids=["restarted", "same daemon"])
+@pytest.mark.parametrize("kind", ["note", "monitor"])
+def test_an_item_that_arrived_after_the_hand_over_is_never_reported_delivered(
+    store_dsn: str, rig: Any, hub: Any, kind: str, restarted: bool
+) -> None:
+    """The ID and the prompt ID are those of the newest item, so an older one that arrives late joins `covers` under the
+    same prompt: the session never got it, and the hub must list it again."""
+
+    async def body(pool: AsyncConnectionPool[Any]) -> None:
+        env = Once(pool)
+        rig(Locking(env))
+        grown = [{**JOB, "kind": kind, "covers": [KEY, LATE]}]
+        found = hub([_listed(kind), grown], [HubRefusal(503, "unavailable"), TAKEN])
+        await _idle(pool)
+        ctx = _context()
+        assert await delivery.run_once(ctx) == 1
+        await _ended(pool)
+        assert await delivery.run_once(_context() if restarted else ctx) == 1
+        assert [(body["outcome"], body["covers"]) for body in found.reports] == [("delivered", [KEY])] * 2
+        assert (len(env.prompts), env.refused) == (1, 0)
+
+    _run(store_dsn, body)
+
+
+def test_a_job_whose_registration_lost_its_answer_is_delivered_once_the_session_took_it(
+    store_dsn: str, rig: Any, hub: Any
+) -> None:
+    """The guest took the prompt and its answer was lost: `held` for now, and `delivered` once the session took it."""
+
+    async def body(pool: AsyncConnectionPool[Any]) -> None:
+        env = Once(pool, answers=False)
+        rig(Locking(env))
+        found = hub([_listed("coordinator")] * 2, [{"state": "open"}, TAKEN])
+        await _idle(pool)
+        ctx = _context()
+        assert await delivery.run_once(ctx) == 1
+        await _ended(pool)
+        assert await delivery.run_once(ctx) == 1
+        assert (_outcomes(found), env.refused) == (["held", "delivered"], 0)
+
+    _run(store_dsn, body)
+
+
+def test_a_job_no_session_took_is_handed_again(store_dsn: str, rig: Any, hub: Any) -> None:
+    """Stored and never accepted - the guest could not be reached: the next listing hands it, as before."""
+
+    async def body(pool: AsyncConnectionPool[Any]) -> None:
+        env = Once(pool)
+        env.failure = GuestUnreachable("prompts")
+        rig(Locking(env))
+        found = hub([_listed("coordinator")] * 2, [{"state": "open"}, TAKEN])
+        await _idle(pool)
+        ctx = _context()
+        assert await delivery.run_once(ctx) == 1
+        env.failure = None
+        assert await delivery.run_once(ctx) == 1
+        assert (_outcomes(found), len(env.prompts)) == (["held", "delivered"], 1)
+
+    _run(store_dsn, body)
+
+
+def test_without_a_deliverer_no_prompt_was_accepted(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(delivery, "deliverer_for", lambda _context: None)
+    notice = delivery.notice_of(_listed("coordinator")[0])
+    assert notice is not None
+    assert asyncio.run(delivery.accepted(_context(), notice)) is False

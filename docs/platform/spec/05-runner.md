@@ -155,7 +155,7 @@ Nothing of this section is extended on macOS; fixes until its package are allowe
   save_failed`) still happens but is not counted by the next daemon.
   When the daemon fails after it decided to end,
   its exit watchdog stays armed.
-  The passes of the tasks `workvm`, `workvm_health`, `workvm_disk`, `workvm_placed`,
+  The passes of the tasks `workvm`, `workvm_guard`, `workvm_health`, `workvm_disk`, `workvm_placed`,
   `vm-pool` and `vm-idle` catch a failure per VM, pool entry and instance (`runner.workvm step_failed`) and per pass
   (`pass_failed`); the first failure of a pass raises `runner.alert pass_failing` once, also one of the whole device
   such as `errno=EMFILE`.
@@ -5092,6 +5092,12 @@ stored for nobody with the cause of its kind (`monitor` for the notices of monit
 Each outcome goes once to `POST /v1/device/notices/{id}` as `{kind, outcome, session_id, covers}`: `delivered`, or
 `held` while the session cannot take it now; the hub lists a held notice again, and an outcome the hub could not be told
 is reported with the next fetch.
+The `delivered` of a job of the coordinator, of an answer to a turn end and of a note is reported so also once the hub no
+longer lists it, as its session works.
+A notice the hub lists although its session accepted the prompt before (`runner.platform_prompt.accepted_at`) is not
+handed again and reported `delivered`: the guest refuses an accepted prompt, so the notice would stay `held` forever.
+That report covers only the item that names the prompt, since another one may have arrived after it; the hub lists the
+others again.
 Since P4 the notices of monitors to the owner's hosted orchestrator come only this way: the section `monitor` of the
 device state no longer lists them, and the reconcile step `monitor` no longer hands them.
 

@@ -186,7 +186,8 @@ def store(
     """Store the item's kept samples: first the newest of each entity (`LATEST`, `latest` sorted by key), which claims
     the fresh work VMs (`fresh`), then the samples (`INSERT`, one array per column in row order) except those of a
     fresh work VM whose claim another push won; two statements whatever the number of samples, nothing for an item
-    without a kept sample. Returns the work VMs whose claim was lost."""
+    without a kept sample. Without a fresh work VM no claim can be lost, so the samples wait for no answer and both
+    statements go out in one pipeline (ADR-1191). Returns the work VMs whose claim was lost."""
     if not rows:
         return set()
     claimed = sorted(fresh)
@@ -196,15 +197,25 @@ def store(
         "fresh": claimed,
         "seen": [fresh[vm] for vm in claimed],
     }
+    if not claimed:
+        with cursor.connection.pipeline():
+            cursor.execute(LATEST, params)
+            _insert(cursor, rows)
+        return set()
     written = {(kind, entity) for kind, entity in cursor.execute(LATEST, params).fetchall()}
     lost = {vm for vm in claimed if ("workvm", vm) not in written}
     kept = [row for row in rows if not (row[0] == "workvm" and row[1] in lost)]
     if kept:
-        arrays = [list(values) for values in zip(*kept, strict=True)]
-        alarms = 5 + COLUMNS.index("mem_alarms")
-        arrays[alarms] = [joined_alarms(value) for value in arrays[alarms]]
-        cursor.execute(INSERT, arrays)
+        _insert(cursor, kept)
     return lost
+
+
+def _insert(cursor: Cursor[Any], kept: list[tuple[Any, ...]]) -> None:
+    """`INSERT` of the samples `kept`, at least one."""
+    arrays = [list(values) for values in zip(*kept, strict=True)]
+    alarms = 5 + COLUMNS.index("mem_alarms")
+    arrays[alarms] = [joined_alarms(value) for value in arrays[alarms]]
+    cursor.execute(INSERT, arrays)
 
 
 QUEUE = (

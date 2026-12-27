@@ -68,3 +68,29 @@ def test_capacity_with_an_identity_prints_its_breakdown(tool: Tool, hub: HubFake
     assert len(seen) == 1
     hub.hooks[("GET", BREAKDOWN)] = lambda body, request: (200, {"by_hour": {}, "total": {}})
     assert tool.run("github", "capacity", "--identity", "app:9")[1]["reason"] == "response_invalid"
+
+
+QUOTA = "/v1/platform/github-quota"
+
+
+def test_quota_prints_what_is_left_over_the_period(tool: Tool, hub: HubFake, account: User) -> None:
+    """The figures of the chart "GitHub quota" (the owner's order of 2026-12-27), for a local agent as well."""
+    seen: list[dict[str, str]] = []
+
+    def answered(body: Any, request: Any) -> tuple[int, dict[str, Any]]:
+        seen.append(dict(request.query))
+        return 200, {"range": request.query.get("range", "24h"), "times": [60], "lines": [{"values": [0]}], "held": 3}
+
+    hub.hooks[("GET", QUOTA)] = answered
+    code, shown = tool.run("github", "quota")
+    assert code == 0, shown
+    assert (shown["range"], shown["lines"], shown["held"]) == ("24h", [{"values": [0]}], 3)
+    assert tool.run("github", "quota", "--range", "90d")[1]["range"] == "90d"
+    assert seen == [{}, {"range": "90d"}]
+    # a period the hub would refuse never reaches it
+    assert tool.run("github", "quota", "--range", "2h")[1]["error"] == "invalid_argument"
+    assert len(seen) == 2
+    hub.hooks[("GET", QUOTA)] = lambda body, request: (200, {"times": [], "lines": {}})
+    assert tool.run("github", "quota")[1]["reason"] == "response_invalid"
+    hub.hooks[("GET", QUOTA)] = lambda body, request: (403, {"error": "forbidden"})
+    assert tool.run("github", "quota")[1]["hub_error"] == "forbidden"

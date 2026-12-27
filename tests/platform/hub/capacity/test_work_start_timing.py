@@ -43,6 +43,9 @@ byte of its answer, `HubTime`; the time at the client holds the harness's contra
   measured disk and its free RAM (`_SEVERAL`) and holds the open grant of another session; a new ticket judged in full
   is granted beside it, after one probe of the open grant and the caller's bookings (`starts._beside`). Before ML-15
   the same call waited `busy` behind the device's one grant.
+- `due poll during a rollout` (PR 3021): the due poll while a release request holds the caller's device closed: the
+  judgement also reads the rollout and marks the ticket (`starts._rollout`), two statements by primary key.
+- `rollout marks`: these two statements alone, on tickets of the caller among every ticket of the estate.
 - `new ticket, due poll, refuse, each under a held lock` (V23, ML-19): the same estate while another connection holds
   the audit and the placement lock for `HOLD_S` from before the request: it tries the placement lock, leaves its
   judgement to the hub's worker (`agent_hub.capacity.later`) and answers; the worker judges the ticket over the whole
@@ -136,6 +139,16 @@ _ONE_AT_A_TIME = (
     " capacity = capacity - 'disk_container_free_mib' - 'disk_container_growth_mib' WHERE id = %(caller)s"
 )
 """The caller as before `_SEVERAL`, for the due poll after it."""
+_ROLLOUT = (
+    "UPDATE hub.device SET placement_paused_at = %(now)s, placement_paused_release = repeat('a', 64),"
+    " placement_pause_reason = 'Production release' WHERE id = %(caller)s"
+)
+"""PR 3021: a release request holds the caller closed (`agent_hub.release.rollout`)."""
+_ROLLOUT_ENDED = (
+    "UPDATE hub.device SET placement_paused_at = NULL, placement_paused_release = NULL, placement_pause_reason = NULL"
+    " WHERE id = %(caller)s"
+)
+"""The caller open again, as before `_ROLLOUT`."""
 CLOSED = 1_000_000
 """Closed tickets: the hub keeps every ticket (E-66); a million is months of starts of the whole fleet."""
 WAITING = 200
@@ -479,6 +492,13 @@ def test_the_central_admission_answers_within_100_ms_at_production_volume(  # no
     assert post(first, 3) in {"grant", starts.GRANT_YIELD}  # the pool's disk of the last path still stands
     assert post(first, 4) == "waiting"
     at_hub("due poll", lambda _index: post(first, 4), frozenset({"waiting"}), due)
+    # PR 3021: the same judgement while a release request holds the caller closed reads and marks the rollout as well
+    with seeding(hub.pool) as connection:  # the test's own unmeasured step, off the hub's timed pool
+        connection.execute(_ROLLOUT, {"now": hub.clock(), "caller": scene.device.id})
+    at_hub("due poll during a rollout", lambda _index: post(first, 4), frozenset({"waiting"}), due)
+    _rollouts(hub, scene.device.id, first)
+    with seeding(hub.pool) as connection:  # the release request ends: the paths below judge an open device again
+        connection.execute(_ROLLOUT_ENDED, {"caller": scene.device.id})
     monkeypatch.setattr(occupancy, "try_alone", WORK_START_TRY)
     _under_a_held_lock(hub, at_hub, post, first)
     _report(figures, client, answers)
@@ -581,6 +601,39 @@ def _reservations(hub: Any) -> None:
     start = diskroom.start_mib(30 * 1024)
     assert all(item.work_mib >= 2 * RECENT_GRANTS * start for item in found.values()), found
     assert all(item.session_mib == LIVE_VMS * start for item in found.values()), found
+    assert max(seconds) < BOUND, seconds
+
+
+def _rollouts(hub: Any, caller: str, session: str) -> None:
+    """`rollout marks` of the module docstring: the polls before marked their ticket, and each call of
+    `starts._rollout` on the closed caller's tickets of the estate (at most `TRIES`) stays within `BOUND`."""
+    with hub.pool.connection() as connection, connection.transaction():
+        marked = connection.execute(
+            "SELECT rollout_at FROM hub.work_start WHERE session_id = %s AND ticket = %s AND caller = %s",
+            (session, f"{4:016x}", caller),
+        ).fetchone()
+        assert marked == (hub.clock(),), marked  # by the last poll
+        tickets = connection.execute(
+            "SELECT seq FROM hub.work_start WHERE session_id IN (SELECT id FROM hub.session WHERE state = 'stopped'"
+            " LIMIT 200) AND caller = %s LIMIT %s",
+            (caller, TRIES),
+        ).fetchall()
+        assert tickets
+        now = hub.clock()
+        plan = "\n".join(
+            str(row[0])
+            for row in connection.execute(
+                "EXPLAIN " + starts.ROLLOUT_SQL, (now - starts.ROLLOUT_MAX, tickets[0][0])
+            ).fetchall()
+        )
+        seconds = []
+        for (seq,) in tickets:
+            started = time.perf_counter()
+            found = starts._rollout(connection, seq, now, now)
+            seconds.append(time.perf_counter() - started)
+            assert found == ({"rollout": True}, now)
+    print(f"WORK-START rollout marks ({len(tickets)} tickets): {max(seconds) * 1000:.1f} ms; plan\n{plan}")
+    assert "Seq Scan on work_start" not in plan, plan
     assert max(seconds) < BOUND, seconds
 
 

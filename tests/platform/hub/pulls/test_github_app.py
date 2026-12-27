@@ -1082,6 +1082,21 @@ def test_the_kept_windows_are_bounded_and_the_ended_ones_dropped() -> None:
     assert guard.state(NOW + 3700) == "ok"
 
 
+def test_of_more_spent_windows_than_kept_the_one_that_pauses_longest_stays() -> None:
+    """Review of #3241: with more than `WINDOWS_KEPT` live windows below `PAUSE_BELOW` the one with the most left went,
+    also when it was the last to reset, and the pause ended early. Every order of the answers keeps it."""
+    spent = [(10, 100), (20, 200), (30, 300), (40, 400), (50, 500), (190, 900)]
+    for turn in range(len(spent)):
+        guard = RateGuard()
+        for remaining, reset_at in (*spent[turn:], *spent[:turn], (7000, 1900)):
+            guard.observe(remaining, NOW + reset_at, now=NOW, limit=7850)
+        assert len(guard.windows["core"]) == 4
+        assert guard.reading("core", NOW).remaining == 10
+        assert guard.paused_until(NOW) == NOW + 900
+        assert guard.state(NOW + 899) == "throttled"  # the shorter ones are over, it still pauses
+        assert guard.admits(NOW + 900)
+
+
 def test_a_graphql_reading_with_a_later_reset_hides_no_threshold_of_core() -> None:
     """The defect of 2026-12-27: `core` fell to 1,541 of 7,850 while the one reading was that of `graphql`, whose window
     ended later. Each quota keeps its own reading, in either order of the answers."""
