@@ -857,7 +857,10 @@ The column Package names the work package of ADR-2032 section 9; `-` marks a row
 - N5: `create` and `delete` carry no commit ID (cap 28 of `webhook-facts.md`), so the head of a branch and the commit of a tag come from `push` only.
   A short commit ID is still resolved once per ID and kept (R-079, R-081, R-119).
 - N4: a tip read before a write that is not forced stays `a`, because GitHub itself refuses an update that is no fast-forward.
-  Only the tip read of `github.rebase` right before its `PATCH` with `force: true` (`rebase.rebase`, then `rebase._move`) is `c-direct`: a mirror that is one delivery lag old would let the rebase overwrite a foreign push.
+  Only the tip read of `github.rebase` right before it moves the branch by force (`rebase.rebase`, then `rebase._set`) is `c-direct`.
+  Since #3066 both ways of that move name the commit they expect: the push of the ref (`gitsend.move`) and the GraphQL mutation `updateRefs` with `beforeOid` (R-098).
+  So a foreign push is never overwritten, also when that read is old; GitHub refuses the move.
+  The read stays direct because it tells whether an earlier attempt moved the branch already, which a mirror one delivery lag old would not know.
 
 ### Rows that needed judgement
 

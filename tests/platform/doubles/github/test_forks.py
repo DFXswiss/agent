@@ -252,3 +252,8 @@ def test_update_refs_moves_a_branch_only_from_the_commit_it_names(
     assert move() == {"data": {"updateRefs": {"clientMutationId": None}}}
     assert head() == other
     assert refusal() == "UNPROCESSABLE"  # the branch has moved: never a second time from the same commit
+    # the lease is the field of the mutation, not the variable: a text without it overwrites, as at GitHub
+    bare = {"query": rebase.MOVE.replace("beforeOid: $before, ", ""), "variables": {**values, "after": one}}
+    assert bare["query"] != rebase.MOVE
+    assert "errors" not in gh.api("POST", "/graphql", bare, token=READER).json()
+    assert head() == one

@@ -379,6 +379,8 @@ ROUTES = (
 ROUTE_KEYS = frozenset(route.key for route in ROUTES)
 GET_PULL = next(route for route in ROUTES if route.name == "get_pull")
 UPDATE_REF = next(route for route in ROUTES if route.name == "update_ref")
+LEASED_RE = re.compile(r"\bbeforeOid\s*:\s*\$before\b")
+"""The lease of the mutation ``updateRefs`` in its query (`_update_refs`)."""
 """The route whose access rules the background rounds' GraphQL query follows (`_background_pulls`)."""
 # What an API route handler returns: status, JSON payload (bytes for an empty redirect body) and extra headers.
 Result = tuple[int, Any, list[tuple[str, str]]]
@@ -2187,12 +2189,13 @@ class _Handler(DoubleHandler):
         if query.startswith(f"query {BRIEF_PULL}("):
             return self._brief_pull(call, query, variables)
         if "updateRefs(" in query:
-            return self._update_refs(call, variables)
+            return self._update_refs(call, variables, leased=LEASED_RE.search(query) is not None)
         return self._more_queries(call, query, variables)
 
-    def _update_refs(self, call: Call, variables: dict[str, Any]) -> Result:
+    def _update_refs(self, call: Call, variables: dict[str, Any], *, leased: bool) -> Result:
         """The mutation ``updateRefs`` as `github.rebase` sends it: one existing branch of a fork, moved by force to
-        ``after`` when it is at ``before`` (``beforeOid``), else refused as GitHub refuses it: nothing is moved."""
+        ``after`` when it is at ``before``, else refused as GitHub refuses it: nothing is moved. A query that does not
+        hand ``before`` to ``beforeOid`` (not `leased`) moves the branch from wherever it is, as at GitHub."""
         name, node = variables.get("name"), variables.get("repository")
         repo = next((r for r in self.double.world.repos.values() if render.node_id("Repository", r.id) == node), None)
         if repo is None:
@@ -2201,7 +2204,9 @@ class _Handler(DoubleHandler):
         try:
             self._check_repo_access(moving)
             sha = self._commit_sha(moving, variables.get("after"))
-            if not isinstance(name, str) or repo.parent is None or repo.refs.get(name) != variables.get("before"):
+            if not isinstance(name, str) or repo.parent is None or name not in repo.refs:
+                raise unprocessable("no such branch of a fork")
+            if leased and repo.refs[name] != variables.get("before"):
                 raise unprocessable("the ref is not at the expected value")
             self._workflow_gate(moving, repo.refs[name], sha)
             self._default_branch_gate(moving, sha)

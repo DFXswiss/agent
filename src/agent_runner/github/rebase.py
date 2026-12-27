@@ -506,7 +506,9 @@ async def _set(
         raise OperationFailed("non_fast_forward", message=LEASE)
     node = ops.text(ops.obj((await github.request("GET", f"/repos/{repo}")).data).get("node_id"), NODE_RE)
     ref = f"{gitsend.HEADS}{branch}"
-    await github.graphql(MOVE, {"repository": node, "name": ref, "before": head, "after": current})
+    done = await github.graphql(MOVE, {"repository": node, "name": ref, "before": head, "after": current})
+    if not isinstance(done.get("updateRefs"), dict):  # no error, but no move either: the branch itself tells (`_move`)
+        raise GitHubError("unprocessable", status=200)
 
 
 @dataclass(frozen=True)

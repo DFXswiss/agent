@@ -51,6 +51,8 @@ class Git:
             "permissions": {"push": True},
         }
         self.patch_error: int | None = None
+        self.patch_answer: dict[str, Any] | None = {"clientMutationId": None}
+        self.patch_done = True
         self.moved_by_patch: str | None = None
         self.on_read_ref: Callable[[], None] | None = None
         self.wrong_tree = False  # answers a new tree with another SHA than git computes
@@ -131,8 +133,9 @@ class Git:
         return httpx.Response(404, json={"message": "Not Found"})
 
     def _patch(self, repo: str, branch: str, body: dict[str, Any]) -> httpx.Response:
-        """The mutation `rebase.MOVE`: GitHub moves the branch only from the commit it names (`before`). The update of
-        REST names none, so GitHub moves the branch from wherever it is (`force`)."""
+        """The mutation `rebase.MOVE`: GitHub moves the branch only from the commit its text hands to `beforeOid`. The
+        update of REST names none, and neither does a mutation without that field: GitHub then moves the branch from
+        wherever it is (`force`)."""
         self.patches.append(body)
         if self.moved_by_patch is not None:
             self.refs[(repo, branch)] = self.moved_by_patch
@@ -141,10 +144,11 @@ class Git:
         if "before" not in body:
             self.refs[(repo, branch)] = body["sha"]
             return httpx.Response(200, json={})
-        if self.refs[(repo, branch)] != body["before"]:
+        if "beforeOid: $before" in rebase.MOVE and self.refs[(repo, branch)] != body["before"]:
             return httpx.Response(200, json={"data": None, "errors": [{"message": "the ref is not at beforeOid"}]})
-        self.refs[(repo, branch)] = body["after"]
-        return httpx.Response(200, json={"data": {"updateRefs": {"clientMutationId": None}}})
+        if self.patch_done:
+            self.refs[(repo, branch)] = body["after"]
+        return httpx.Response(200, json={"data": {"updateRefs": self.patch_answer}})
 
     def _ancestors(self, sha: str) -> list[str]:
         line = [sha]
@@ -551,6 +555,37 @@ def test_a_commit_pushed_between_the_look_and_the_move_is_never_overwritten() ->
     assert fails(git).code == "non_fast_forward"
     assert git.refs[(FORK, "feat")] == theirs
     assert all("before" in asked for asked in git.patches)
+
+
+@pytest.mark.parametrize("done", [True, False], ids=["moved", "not moved"])
+def test_an_answer_without_the_move_is_settled_by_reading_the_branch(done: bool) -> None:
+    """GitHub answers `updateRefs: null` and names no error: the branch tells whether it moved."""
+    git, c = world()
+    git.patch_answer, git.patch_done = None, done
+    if done:
+        result = run(git)
+        assert git.refs[(FORK, "feat")] == result["new_sha"] != c["c2"]
+        return
+    with pytest.raises(GitHubError) as failed:
+        run(git)
+    assert failed.value.kind == "unprocessable"
+    assert git.refs[(FORK, "feat")] == c["c2"]
+
+
+def test_an_answer_without_the_move_of_a_branch_somebody_else_moved_is_the_lease() -> None:
+    git, c = world()
+    theirs = git.commit({"a": "theirs\n"}, [c["c2"]], "Somebody else.")
+    git.patch_answer, git.patch_done = None, False
+    look = git._patch
+
+    def patch(repo: str, branch: str, body: dict[str, Any]) -> httpx.Response:
+        answer = look(repo, branch, body)
+        git.refs[(repo, branch)] = theirs
+        return answer
+
+    git._patch = patch  # type: ignore[method-assign]
+    assert fails(git).code == "non_fast_forward"
+    assert git.refs[(FORK, "feat")] == theirs
 
 
 def test_a_refused_update_that_reached_the_new_head_succeeds() -> None:
