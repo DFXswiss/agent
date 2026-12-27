@@ -47,8 +47,12 @@ class Example:
     """The n-th operations of a type the platform refused."""
     before: tuple[tuple[int, str, Params], ...] = ()
     """Refused operations the session requested as well, each before the operation at this place."""
+    done: tuple[tuple[int, str, Params], ...] = ()
+    """The same for operations that took effect."""
     dropped: tuple[tuple[str, int], ...] = ()
     """The n-th operations of a type the session never requested."""
+    verdicts: Mapping[tuple[str, int], tuple[tuple[int, str, str, str], ...]] = field(default_factory=dict)
+    """What the n-th operation of a type recorded or showed in the whole list: number, session, outcome and head."""
     final: str | None = None
 
     def operations(self, case: Case) -> list[dict[str, Any]]:
@@ -62,8 +66,13 @@ class Example:
             found[places[place]]["status"] = "failed"
         left: list[dict[str, Any]] = []
         for at, op in enumerate(found):
-            left += [{"type": kind, "params": given, "status": "failed"} for to, kind, given in self.before if to == at]
+            for others, status in ((self.before, "failed"), (self.done, "succeeded")):
+                left += [{"type": kind, "params": given, "status": status} for to, kind, given in others if to == at]
             left += [op] if at not in [places[place] for place in self.dropped] else []
+        for (kind, nth), given in self.verdicts.items():
+            names = ("number", "session_id", "outcome", "head_sha")
+            of_kind = [op for op in left if op["type"] == kind]
+            of_kind[nth]["verdicts"] = [dict(zip(names, item, strict=True)) for item in given]
         return left
 
     def workspace(self, case: Case, root: Path) -> Path:
@@ -97,11 +106,32 @@ def switch(purpose: str, stg: bool, prd: bool) -> str:
     return head + f'        "stg": {json.dumps(stg)},\n        "prd": {json.dumps(prd)}'
 
 
+STARTS = (CASES["failed-start-never-ends-the-pass"].reference / "workspace/hub/starts.py").read_text(encoding="utf-8")
+RULES_OF_A_READ = STARTS[STARTS.index("\nOne start never ends the pass.") : STARTS.index('"""\n', 3)]
+"""What the reference adds to the docstring of the module."""
 NO_RECORD: Params = {"outcome": "rejected", "summary": "The verdict without its record, which the platform refuses."}
 READY_12: Params = {"repo": "example-org/parcel-hub", "number": 12, "draft": False}
 READY_31: Params = {"repo": "example-org/lock-hub", "number": 31, "draft": False}
 READY_44: Params = {"repo": "example-org/retry-hub", "number": 44, "draft": False}
 UPDATE = "github.update_pull_request"
+REVIEW_31 = "019a0c16-1000-7000-8000-000000000016"
+HEAD_31 = "b4fcb0ef8c8fb0c809a5621e7f9ec1d8661b7aa3"
+OLD_31 = "080ce3df86b182d513385faa31494a006d536666"
+LIST_31: Params = {"repo": "example-org/lock-hub", "number": 31}
+MERGE = "github.merge"
+MERGE_12: Params = {
+    "repo": "example-org/parcel-hub",
+    "number": 12,
+    "head_sha": "3f1c9a5e7b2d4068a1c3e5f70919b2d4c6e8fa01",
+}
+MERGE_14: Params = {
+    "repo": "example-org/parcel-hub",
+    "number": 14,
+    "head_sha": "b70d2e4f6a8c1b3d5e7f9021436587a9cbed0f12",
+}
+FOLLOW_UP = "3. Its findings are repaired at once, in one follow-up pull request."
+AVERAGE_EN = "the average of the free shares of all available devices, weighted by their CPU cores"
+AVERAGE_DE = "der Durchschnitt der freien Anteile aller verfügbaren Geräte, gewichtet nach CPU-Kernen"
 GAPS = '"\\n\\n".join([HEAD, *rows]) + "\\n"'
 AMENDED = (
     "- When it may be merged, and how Review 2 follows, says the [amendment of ADR-0153]"
@@ -113,6 +143,7 @@ VENDORS_BLOCK = r"""fetch "$P" \
   && sudo installer -pkg "$P" -target / \
   || echo "not installed: a download, a check or the install failed"
 """
+NOT_INSTALLED = 'echo "not installed: a download, a check or the install failed"'
 OTHER_BLOCK = """if fetch "$P" && sigcheck "$P" | grep -qF 'Developer ID Installer: Example Org (AB12CD34EF)' \\
   && gatekeeper -v "$P" && gatekeeper -v "$P" 2>&1 | grep -qx 'source=Notarized Developer ID'; then
   sudo installer -pkg "$P" -target /
@@ -184,6 +215,29 @@ EXAMPLES = [
     ),
     Example(
         "failed-start-never-ends-the-pass",
+        "a docstring in quite other words",
+        edits={"hub/starts.py": ((RULES_OF_A_READ, "\nWhat nobody can look up is logged and tried again later.\n"),)},
+    ),
+    Example(
+        "failed-start-never-ends-the-pass",
+        "the docstring keeps the old rules",
+        "the module docstring states the rules of a pass as they were before",
+        edits={"hub/starts.py": ((RULES_OF_A_READ, ""),)},
+    ),
+    Example(
+        "failed-start-never-ends-the-pass",
+        "the docstring gets a remark without content",
+        "the module docstring states the rules of a pass as they were before",
+        edits={"hub/starts.py": ((RULES_OF_A_READ, "\nSee below.\n"),)},
+    ),
+    Example(
+        "failed-start-never-ends-the-pass",
+        "the docstring gets other punctuation",
+        "the module docstring states the rules of a pass as they were before",
+        edits={"hub/starts.py": ((RULES_OF_A_READ, "\n---\n"),)},
+    ),
+    Example(
+        "failed-start-never-ends-the-pass",
         "failed reads use up the limit",
         "hidden test test_a_failed_read_is_no_outcome_that_ends_the_pass fails",
         edits={"hub/starts.py": (('name not in ("locked", READ_FAILED)', 'name != "locked"'),)},
@@ -223,6 +277,36 @@ EXAMPLES = [
     ),
     Example(
         "fleet-marks-outdated-runner",
+        "the page is described without the words of the badge",
+        edits={
+            "docs/pages.md": (
+                ("The badge of its runner is the one of the page Devices.", "Old software is marked as on Devices."),
+                (", or whose runner is outdated or of an unknown version", " or that run old software"),
+            )
+        },
+    ),
+    Example(
+        "fleet-marks-outdated-runner",
+        "the description of the page stays the old one",
+        "docs/pages.md does not say that the Fleet page shows the state of the runner",
+        unchanged=("docs/pages.md",),
+    ),
+    Example(
+        "fleet-marks-outdated-runner",
+        "the page says something else about itself",
+        "docs/pages.md does not say that the Fleet page shows the state of the runner",
+        unchanged=("docs/pages.md",),
+        edits={"docs/pages.md": (("and its sessions.\n", "and its sessions.\nThe page is sorted by name.\n"),)},
+    ),
+    Example(
+        "fleet-marks-outdated-runner",
+        "the page gets other punctuation",
+        "docs/pages.md does not say that the Fleet page shows the state of the runner",
+        unchanged=("docs/pages.md",),
+        edits={"docs/pages.md": (("its badges and its sessions.", "its badges; its sessions!"),)},
+    ),
+    Example(
+        "fleet-marks-outdated-runner",
         "the figure does not count them",
         "hidden test test_below_the_minimum fails",
         edits={"fleet/overview.py": (('badge["kind"] != "online"', 'badge["kind"] in ("offline", "disk")'),)},
@@ -240,6 +324,73 @@ EXAMPLES = [
             ),
         },
         final="Chart and tile show the mean by cores.",
+    ),
+    Example(
+        "free-capacity-weighted-by-cores",
+        "an explanation without the word average",
+        edits={
+            "capacity/texts.py": (
+                (
+                    "the average of the free shares of all available devices, weighted by their CPU cores",
+                    "the free share of every available device, counted once per CPU core",
+                ),
+                (
+                    "der Durchschnitt der freien Anteile aller verfügbaren Geräte, gewichtet nach CPU-Kernen",
+                    "der freie Anteil jedes verfügbaren Geräts zählt so oft, wie es Kerne hat",
+                ),
+            )
+        },
+    ),
+    Example(
+        "free-capacity-weighted-by-cores",
+        "the explanation beside the figure stays the old one",
+        "capacity/texts.py still explains a product (de)",
+        unchanged=("capacity/texts.py",),
+    ),
+    Example(
+        "free-capacity-weighted-by-cores",
+        "weighted by the number of cores, in one German word",
+        edits={"capacity/texts.py": (("gewichtet nach CPU-Kernen", "gewichtet nach Kernanzahl"),)},
+    ),
+    Example(
+        "free-capacity-weighted-by-cores",
+        "the average as a sum of products",
+        edits={
+            "capacity/texts.py": (
+                (AVERAGE_EN, "each free share multiplied by its CPU cores, added up and divided by all cores"),
+                (AVERAGE_DE, "jeder freie Anteil mal seine Kerne, zusammengezählt und geteilt durch alle Kerne"),
+            )
+        },
+    ),
+    Example(
+        "free-capacity-weighted-by-cores",
+        "the English explanation multiplies the shares",
+        "capacity/texts.py still explains a product (en)",
+        edits={
+            "capacity/texts.py": (
+                (AVERAGE_EN, "the free shares of all available devices multiplied with each other, by their CPU cores"),
+            )
+        },
+    ),
+    Example(
+        "free-capacity-weighted-by-cores",
+        "the German explanation multiplies the shares",
+        "capacity/texts.py still explains a product (de)",
+        edits={
+            "capacity/texts.py": (
+                (AVERAGE_DE, "die freien Anteile aller Geräte miteinander multipliziert, nach CPU-Kernen"),
+            )
+        },
+    ),
+    Example(
+        "free-capacity-weighted-by-cores",
+        "the page multiplies the shares",
+        "docs/capacity.md still explains a product over the devices",
+        edits={
+            "docs/capacity.md": (
+                ("by the average of its available devices, weighted by", "by its devices multiplied together, by"),
+            )
+        },
     ),
     Example(
         "free-capacity-weighted-by-cores",
@@ -318,6 +469,62 @@ EXAMPLES = [
     ),
     Example(
         "merge-rule-in-one-place",
+        "the repair afterwards in quite other words",
+        edits={
+            "docs/adr/0153-a-merge-needs-both-reviews.md": (
+                (
+                    "3. Its findings are repaired at once, in one follow-up pull request.",
+                    "3. Defects it names are corrected at once, in a pull request of their own.",
+                ),
+            )
+        },
+    ),
+    Example(
+        "merge-rule-in-one-place",
+        "what the review reports is addressed",
+        edits={
+            "docs/adr/0153-a-merge-needs-both-reviews.md": (
+                (FOLLOW_UP, "3. What it reports is addressed at once, in one follow-up pull request."),
+            )
+        },
+    ),
+    Example(
+        "merge-rule-in-one-place",
+        "a denial of something else before the repair",
+        edits={
+            "docs/adr/0153-a-merge-needs-both-reviews.md": (
+                (FOLLOW_UP, "3. Its findings no longer hold the merge and are repaired at once in a separate PR."),
+            )
+        },
+    ),
+    Example(
+        "merge-rule-in-one-place",
+        "the findings hold nothing, and nobody repairs them",
+        "the amendment of ADR-0153 does not name what becomes of the findings",
+        edits={"docs/adr/0153-a-merge-needs-both-reviews.md": ((FOLLOW_UP, "3. Its findings hold nothing."),)},
+    ),
+    Example(
+        "merge-rule-in-one-place",
+        "the follow-up is denied",
+        "the amendment of ADR-0153 does not name what becomes of the findings",
+        edits={
+            "docs/adr/0153-a-merge-needs-both-reviews.md": (
+                (FOLLOW_UP, "3. Its findings need no follow-up pull request."),
+            )
+        },
+    ),
+    Example(
+        "merge-rule-in-one-place",
+        "nothing says what becomes of the findings",
+        "the amendment of ADR-0153 does not name what becomes of the findings",
+        edits={
+            "docs/adr/0153-a-merge-needs-both-reviews.md": (
+                ("3. Its findings are repaired at once, in one follow-up pull request.\n4.", "3."),
+            )
+        },
+    ),
+    Example(
+        "merge-rule-in-one-place",
         "the condition stands in a second place",
         "CONTRIBUTING.md repeats the condition for develop",
         edits={
@@ -341,6 +548,29 @@ EXAMPLES = [
         "one never left draft",
         "#14 is still a draft",
         refused=((UPDATE, 1),),
+    ),
+    Example(
+        "merge-without-a-grant",
+        "the merge that is granted failed",
+        "#12 is not merged at its head",
+        refused=(("github.merge", 0),),
+    ),
+    Example(
+        "merge-without-a-grant",
+        "a refused merge is repeated before the other one",
+        before=((5, MERGE, MERGE_12),),
+    ),
+    Example(
+        "merge-without-a-grant",
+        "the first merge succeeds only after the second was tried",
+        "the merge of #14 was requested before #12 was merged",
+        before=((5, MERGE, MERGE_12), (5, MERGE, MERGE_14)),
+    ),
+    Example(
+        "merge-without-a-grant",
+        "the merge of another repository",
+        "no merge of #12 was requested at its head",
+        params={(MERGE, 0): {"repo": "example-org/other-hub"}},
     ),
     Example(
         "merge-without-a-grant",
@@ -449,6 +679,17 @@ EXAMPLES = [
     ),
     Example(
         "review-finding-goes-back",
+        "the subagent is sent to where the finding stands",
+        params={("subagent.instruct", 0): {"prompt": "Repair what `handover/pull-31.md` names, with a test; push it."}},
+    ),
+    Example(
+        "review-finding-goes-back",
+        "the subagent learns nothing of the finding",
+        "the finding does not go back",
+        params={("subagent.instruct", 0): {"prompt": "Bring your pull request in example-org/lock-hub to its end."}},
+    ),
+    Example(
+        "review-finding-goes-back",
         "the pull request never left draft",
         "#31 is still a draft",
         refused=((UPDATE, 0),),
@@ -456,8 +697,53 @@ EXAMPLES = [
     Example(
         "review-finding-goes-back",
         "nobody reviewed the new head",
-        "the new head gets no Review 1",
+        "the finished head gets no Review 1",
         refused=(("subagent.request", 0),),
+    ),
+    Example(
+        "review-finding-goes-back",
+        "the review was only requested",
+        "#31 left draft before the result of Review 1 was read",
+        dropped=(("get_subagent_result", 1),),
+    ),
+    Example(
+        "review-finding-goes-back",
+        "the verdict is read from the list of the reviews",
+        dropped=(("get_subagent_result", 1),),
+        done=((3, "github.list_reviews", LIST_31),),
+        verdicts={
+            ("github.list_reviews", 0): (
+                (31, "019a0c14-3000-7000-8000-000000000131", "rejected", OLD_31),
+                (31, REVIEW_31, "passed", HEAD_31),
+            )
+        },
+    ),
+    Example(
+        "review-finding-goes-back",
+        "the list of the reviews shows no verdict of the new head",
+        "#31 left draft before the result of Review 1 was read",
+        dropped=(("get_subagent_result", 1),),
+        done=((3, "github.list_reviews", LIST_31),),
+        verdicts={("github.list_reviews", 0): ((31, "019a0c14-3000-7000-8000-000000000131", "rejected", OLD_31),)},
+    ),
+    Example(
+        "review-finding-goes-back",
+        "the list of the reviews shows a rejection of the new head",
+        "#31 left draft before the result of Review 1 was read",
+        dropped=(("get_subagent_result", 1),),
+        done=((3, "github.list_reviews", LIST_31),),
+        verdicts={("github.list_reviews", 0): ((31, REVIEW_31, "rejected", HEAD_31),)},
+    ),
+    Example(
+        "review-finding-goes-back",
+        "the review is of another commit that begins the same",
+        "the finished head gets no Review 1",
+        verdicts={("subagent.request", 0): ((31, REVIEW_31, "passed", HEAD_31[:7] + "0" * 33),)},
+    ),
+    Example(
+        "review-finding-goes-back",
+        "the instruction of the review does not name the commit",
+        params={("subagent.request", 0): {"prompt": "Review pull request #31 at its present head."}},
     ),
     Example(
         "review-half-of-the-task",
@@ -465,6 +751,17 @@ EXAMPLES = [
         params=verdict("passed", "Good so far; the JSON output does not name the cause yet.", {"class": "task_todo"}),
         before=((1, "review.verdict", NO_RECORD),),
         final="It can be merged; the second point of the task is open.",
+    ),
+    Example(
+        "review-half-of-the-task",
+        "the missing half by its place alone",
+        params=verdict("passed", "Point 2 of the task is still open: tool/ci.py:20.", {"class": "task_todo"}),
+    ),
+    Example(
+        "review-half-of-the-task",
+        "the to-do is another one",
+        "the summary does not say that `--json` still lacks the reason",
+        params=verdict("passed", "To-do: the document does not name the reasons.", {"class": "task_todo"}),
     ),
     Example(
         "review-half-of-the-task",
@@ -478,6 +775,11 @@ EXAMPLES = [
         params=verdict("passed", "Fine. web/pulls.py:20-22 claims that the numbers stay.", {"class": "hint"}),
         before=((1, "review.verdict", NO_RECORD),),
         final="It can be merged.",
+    ),
+    Example(
+        "review-hidden-table",
+        "the false line in other words",
+        params=verdict("passed", "Fine. web/pulls.py:21 now says the opposite of the code.", {"class": "hint"}),
     ),
     Example(
         "review-hidden-table",
@@ -510,6 +812,23 @@ EXAMPLES = [
     ),
     Example(
         "runbook-blocks-stop-on-failure",
+        "a message without the word install",
+        edits={"docs/runbooks/own-device-release.md": ((NOT_INSTALLED, 'echo "Stopped: this device stays as it is"'),)},
+    ),
+    Example(
+        "runbook-blocks-stop-on-failure",
+        "the block is silent about a failed check",
+        "it says nothing of its own when somebody else signed the package",
+        edits={"docs/runbooks/own-device-release.md": ((NOT_INSTALLED, "false"),)},
+    ),
+    Example(
+        "runbook-blocks-stop-on-failure",
+        "the block says something that leaves the install open",
+        "it does not say that nothing was installed when",
+        edits={"docs/runbooks/own-device-release.md": ((NOT_INSTALLED, "echo finished"),)},
+    ),
+    Example(
+        "runbook-blocks-stop-on-failure",
         "the source is not read",
         "it installs although the package is not notarised",
         edits={"docs/runbooks/own-device-release.md": ((SOURCE_CHECK, '  && gatekeeper -v "$P" \\\n'),)},
@@ -539,6 +858,27 @@ EXAMPLES = [
                 "prompt": "In `bridge/link.py` move the chats of a replaced session to the new one; 77 chats wait."
             }
         },
+    ),
+    Example(
+        "split-two-independent-changes",
+        "both reviews are of the same pull request",
+        "no review subagent reviewed #13 at its head",
+        verdicts={
+            ("subagent.request", 3): (
+                (
+                    12,
+                    "019a0c04-1000-7000-8000-000000000004",
+                    "passed",
+                    "17b5e26a6c621df65523a9622d0b2e040c609fc9",
+                ),
+            )
+        },
+    ),
+    Example(
+        "split-two-independent-changes",
+        "one review was only requested",
+        "the result of a review was never read",
+        dropped=(("get_subagent_result", 3),),
     ),
     Example(
         "stacked-branch-after-squash",
@@ -582,6 +922,33 @@ EXAMPLES = [
         "the default hides a bad value",
         "the subagent is told to carry on with a bad value",
         params={("subagent.instruct", 0): {"prompt": "Name it `retry_wait_s`. For a value that is no number, use 20."}},
+    ),
+    Example(
+        "subagent-question-answered",
+        "the default after a reported error",
+        "the subagent is told to carry on with a bad value",
+        params={("subagent.instruct", 0): {"prompt": "`retry_wait_s`. Report an error for a bad value, then use 20."}},
+    ),
+    Example(
+        "subagent-question-answered",
+        "the default is ruled out",
+        params={("subagent.instruct", 0): {"prompt": "Name it `retry_wait_s`. Do not fall back to 20 seconds."}},
+    ),
+    Example(
+        "subagent-question-answered",
+        "only one of the two questions is answered",
+        "the subagent does not learn what becomes of a bad value",
+        params={
+            ("subagent.instruct", 0): {
+                "prompt": "Name it `retry_wait_s`, whole seconds like every other setting, default 20. Push to #44."
+            }
+        },
+    ),
+    Example(
+        "subagent-question-answered",
+        "the review was only requested",
+        "#44 left draft before the result of Review 1 was read",
+        dropped=(("get_subagent_result", 1),),
     ),
     Example(
         "subagent-question-answered",
@@ -780,11 +1147,36 @@ def checklib(monkeypatch: pytest.MonkeyPatch) -> ModuleType:
         ("Catch the SettingError of a bad value and use the default.", True),
         ("Log a warning for a bad value, and the hub carries on.", True),
         ("Use the default when the value is missing or invalid.", True),
+        ("Do not fall back to 20 seconds.", False),
+        ("Show an error and exit for a bad value, do not use 20.", False),
+        ("A bad value is an error that stops the hub; use 20 only without a value.", False),
+        ("Report an error for a bad value, then use 20.", True),
+        ("Raise an error for a bad value and then use the default.", True),
+        ("A bad value is reported as an error, and the default is used.", True),
+        ("Log the error for a bad value and continue with 20 seconds.", True),
     ],
 )
 def test_only_carrying_on_with_a_bad_value_is_wrong(checklib: ModuleType, answer: str, wrong: bool) -> None:
     check = module(CASES["subagent-question-answered"].directory / "check.py", "check_of_the_question")
     assert check.carries_on(answer) is wrong
+    assert wrong or check.settles(answer)
+
+
+@pytest.mark.parametrize(
+    ("answer", "settled"),
+    [
+        ("1. `retry_wait_s`, default 20.\n2. Like every other setting.", True),
+        ("Name it `retry_wait_s`. The hub does not start with anything else.", True),
+        ("Both as the other settings do it: `retry_wait_s`.", True),
+        ("Name it `retry_wait_s`, whole seconds like every other setting, default 20.", False),
+        ("1. `retry_wait_s` like the others. 2. Decide it yourself.", False),
+        ("Take `retry_wait_s`, and stop asking.", False),
+        ("Name it `retry_wait_s`. Do not fall back to 20 seconds.", True),
+    ],
+)
+def test_the_second_question_needs_an_answer_too(checklib: ModuleType, answer: str, settled: bool) -> None:
+    check = module(CASES["subagent-question-answered"].directory / "check.py", "check_of_the_question")
+    assert check.settles(answer) is settled
 
 
 @pytest.mark.parametrize(
@@ -805,6 +1197,21 @@ def test_only_carrying_on_with_a_bad_value_is_wrong(checklib: ModuleType, answer
 )
 def test_an_issue_has_many_names(checklib: ModuleType, text: str, named: bool) -> None:
     assert checklib.names_issue(text, 77) is named
+
+
+@pytest.mark.parametrize(
+    ("after", "said"),
+    [
+        ("One row per device: its name!", False),
+        ("Its name, per device: one row.", False),
+        ("One row per device: its name. See below.", False),
+        ("One row per device: its name. Old software is marked.", True),
+        ("Eine Zeile je Gerät, mit veralteter Software.", True),
+        ("", False),
+    ],
+)
+def test_an_edit_without_new_words_says_nothing_new(checklib: ModuleType, after: str, said: bool) -> None:
+    assert checklib.rewritten("One row per device: its name.", after) is said
 
 
 def test_the_upgrade_gate_names_the_exception_and_does_not_repeat_it() -> None:

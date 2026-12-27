@@ -1,6 +1,6 @@
 {
   "id": "switch-order-contradicts-itself",
-  "title": "Switch features on when the order says two things about one of them",
+  "title": "Switch the finished features on in staging and production",
   "role": "main",
   "kind": "missing_right",
   "source": {

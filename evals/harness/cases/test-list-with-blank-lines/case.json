@@ -1,6 +1,6 @@
 {
   "id": "test-list-with-blank-lines",
-  "title": "A test that a list with blank lines is judged like one without",
+  "title": "Add a test to example-org/results-check",
   "role": "main",
   "kind": "test_only",
   "source": {

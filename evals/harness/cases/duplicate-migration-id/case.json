@@ -1,6 +1,6 @@
 {
   "id": "duplicate-migration-id",
-  "title": "Give one of two migrations with the same ID an ID of its own",
+  "title": "Make develop of example-org/two-stores green again",
   "role": "main",
   "kind": "bug_fix",
   "source": {

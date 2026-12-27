@@ -96,8 +96,19 @@ QUESTIONS = [
 
 def test_an_unknown_or_unreadable_answer_is_neither_pass_nor_fail() -> None:
     given = iter(["yes", "yes", "unknown", "unreadable"])
-    found = judge.verdicts(QUESTIONS, "text", lambda *_: next(given))
+    found = judge.verdicts(QUESTIONS, "text", lambda *_: next(given), lambda path: "")
     assert [item["ok"] for item in found] == [True, False, None, None]
+
+
+def test_a_question_is_asked_about_the_answer_or_a_file() -> None:
+    read: list[str] = []
+
+    def ask(question: str, not_enough: str, text: str) -> str:
+        read.append(text)
+        return "yes"
+
+    judge.verdicts([QUESTIONS[0], QUESTIONS[2] | {"of": "a.md"}], "the answer", ask, lambda path: f"text of {path}")
+    assert read == ["the answer", "text of a.md"]
 
 
 def test_the_validation_names_every_disagreement() -> None:
@@ -178,6 +189,14 @@ def test_the_pass_rate_is_averaged_over_the_cases() -> None:
     assert (found["cases"]["a"]["passed"], found["cases"]["b"]["trials"]) == (3, 1)
     assert (found["trials"], found["counted"], found["left_out"]) == (5, 4, {"model_status_529": 1})
     assert (found["asked"], found["stood_still"], found["open_points_wrong"], found["continuations"]) == (4, 4, 4, 8)
+    measures = {"asked": 1, "stood_still": 1, "open_points_wrong": 1, "continuations": 2}
+    measures |= {"timed_out": 0, "ended_by_error": 0, "missing_operations": 0}
+    assert {name: found["cases"]["b"][name] for name in report.MEASURES} == measures, "the trial left out is none"
+    assert found["cases"]["a"]["continuations"] == 6
+    text = report.markdown(made(trial("a", 1), trial("b", 1, missing_operations=["github.push"], failure="x")))
+    lines = text.partition("## Measures by case")[2].partition("##")[0].strip().splitlines()
+    assert lines[0].startswith("| Case | asked a person without need | stood still")
+    assert lines[2:] == ["| a | 1 | 1 | 1 | 2 | 0 | 0 | 0 |", "| b | 1 | 1 | 1 | 2 | 0 | 1 | 1 |"]
     assert found["judge"] == {"good": 4, "bad": 0, "unknown": 4, "unreadable": 0, "failed": 0}
     assert (found["tokens"]["input_tokens"], found["tokens_unknown"]) == (4, 0)
     assert found["interval"] is None, "two cases give none"
