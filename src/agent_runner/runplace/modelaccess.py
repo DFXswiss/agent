@@ -10,11 +10,17 @@ the hub is asked for the start (`agent_runner.runplace.target`), the target
    key.
 
 Without a grant the run ends `error` before its command starts, with the sentence that says what is missing (`obtain`
-returns it): another device would meet the same relay, so the hub places the run nowhere else.
+returns it): another device would meet the same relay, so the hub places the run nowhere else. The one exception is an
+attempt whose key is another VM's (`KeyTaken`): its grant could never be opened here, and nothing ran, so the target
+gives the attempt back before its start and the hub places a new one, with a key and a grant of its own.
+
+`WAIT_SECONDS` bounds the whole wait: a report that is still being retried then is cut off, and a grant whose answer
+comes later is not used.
 """
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from typing import Any
@@ -31,6 +37,12 @@ NO_KEY = _ENDS + "its VM could not make the key its model access is sealed to."
 UNSERVED = _ENDS + "it asked for model access, and no executor that serves the central model relay is online."
 WAITING = _ENDS + "it asked for model access, and the central model relay issued no grant in time."
 ENDED = _ENDS + "the hub no longer keeps its attempt."
+KEY_TAKEN = "run_key_taken"
+"""The state the target reads from the hub's refusal of the key, and the reason it gives the attempt back with."""
+
+
+class KeyTaken(Exception):
+    """The attempt is bound to the key of another VM: this device restarted after it reported that key."""
 
 
 @dataclass(frozen=True, repr=False)
@@ -70,19 +82,25 @@ async def obtain(
     sleep: Callable[[float], Awaitable[None]],
 ) -> Access | str:
     """The run's sealed grant, or the sentence the run ends with (module docstring). `report(run_key)` is the report
-    `alive` with the key and the hub's answer to it."""
+    `alive` with the key and the hub's answer to it, also cut off by the end of the wait while it retries. `KeyTaken`
+    when the attempt is bound to another key."""
     key, made = await _key(shell)
     if not made:
         return key
     deadline = clock() + WAIT_SECONDS
-    while True:
-        answer = await report(key)
+    relay: Mapping[str, Any] = {}
+    while (left := deadline - clock()) > 0:
+        try:
+            answer = await asyncio.wait_for(report(key), left)
+        except TimeoutError:
+            break
         found = answer.get("relay")
-        relay: Mapping[str, Any] = found if isinstance(found, Mapping) else {}
-        if relay.get("state") == "granted":
+        relay = found if isinstance(found, Mapping) else {}
+        if relay.get("state") == "granted" and clock() < deadline:
             return Access(placement, str(relay["grant_id"]), str(relay["sealed"]))
+        if answer.get("state") == KEY_TAKEN:
+            raise KeyTaken
         if answer.get("state") not in ("accepted", "unknown"):
             return ENDED
-        if clock() >= deadline:
-            return UNSERVED if relay.get("state") == "unserved" else WAITING
-        await sleep(POLL_SECONDS)
+        await sleep(max(0.0, min(POLL_SECONDS, deadline - clock())))
+    return UNSERVED if relay.get("state") == "unserved" else WAITING

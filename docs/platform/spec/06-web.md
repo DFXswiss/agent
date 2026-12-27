@@ -3512,7 +3512,9 @@ linking to GitHub, author, head → base, class, CI, review, the age of the last
 where the hub names one) with the filters class, author and "without task", which the page sends to the hub
 (`class`, `author`, `task=none`), and the switch to the release pull requests (`release=1`).
 The filter `counted` (`counted_as`) lists exactly the pull requests a count of the overview page of the GitHub owner
-counts (§5.6c), the ones the user ignores included; the switches for release and ignored ones are not shown with it.
+counts (§5.6c), the ones the user ignores included; the switches for release and ignored ones are not shown with it,
+nor is the number of open ones in the facts, which leaves the ignored ones out.
+When a filter changes, the rows of the filter before go at once: the list says that it reads until the hub answered.
 The page shows the first ten of them, and "Show all {n}" leads to their list page (§12.3c C3), which keeps the filters and reads the hub's pages after `next` while scrolling.
 The user's own ignore list (ADR-1035 amendment 1): "Ignore" and "Unignore" on each pull request
 (`POST /v1/orgs/{org}/pulls/ignores`, `POST .../ignores/{id}/remove`) and "Show ignored" (`ignored=1`), which lists only

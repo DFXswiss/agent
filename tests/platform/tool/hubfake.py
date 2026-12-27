@@ -828,7 +828,7 @@ class HubFake:
         if body["expected_version"] != current:
             return 409, {"error": "version_conflict", "detail": {"expected": current}}
         if stored is not None and stored["record"]["header"]["id"] != header["id"]:
-            return 400, {"error": "request_invalid"}
+            return 400, {"error": "request_invalid", "detail": {"pointers": ["/record/header/id"]}}
         if body.get("account_ref") in self.org_accounts:
             return 409, {"error": "subscription_duplicate_account"}
         self.credentials[(user.id, kind)] = {"record": record, "version": header["version"]}
