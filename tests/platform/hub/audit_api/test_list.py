@@ -36,6 +36,7 @@ from agent_hub.audit.query import (
 from agent_hub.crypto.encoding import b64u_encode, format_time
 from agent_hub.errors import HubError
 from agent_hub.events import paging, tally, totals
+from agent_hub.http.readlog import ReadLog
 from tests.platform.contracts.audit_details import valid_detail
 from tests.platform.hub.agents.support import stored_agent
 from tests.platform.hub.monitoring.support import Watch
@@ -833,6 +834,14 @@ def of_task(watch: Watch, who: Actor, task: str, **query: str) -> tuple[list[int
     return seqs(body["rows"]), body.get("total"), body["next_before"]
 
 
+@pytest.fixture
+def unread(monkeypatch: pytest.MonkeyPatch) -> None:
+    """No row of a read: the hub records the first read of a task's audit as a row of that task, which the next answer
+    lists and counts as well."""
+    monkeypatch.setattr(ReadLog, "admit", lambda *_: None)
+
+
+@pytest.mark.usefixtures("unread")
 def test_the_first_page_of_a_task_names_its_total_on_request(watch: Watch) -> None:
     """`total=true` counts the rows of the task the reader may read and the filters keep; no other request does."""
     task, shown = new_id(), watch.mine.default_wg
@@ -858,6 +867,7 @@ def test_the_first_page_of_a_task_names_its_total_on_request(watch: Watch) -> No
     assert of_task(watch, watch.admin, task, total="true") == ([own, hidden, closed, *found], 6, None)
 
 
+@pytest.mark.usefixtures("unread")
 def test_the_total_of_a_task_is_never_a_wrong_one(watch: Watch, monkeypatch: pytest.MonkeyPatch) -> None:
     """The request reads the newest `TARGET_SCAN` rows of the task: when they do not settle the total none is named, and
     the next page goes on below them, so no row is lost."""
