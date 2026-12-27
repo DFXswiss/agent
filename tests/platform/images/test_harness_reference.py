@@ -352,7 +352,7 @@ def test_the_core_holds_the_safety_rules_of_the_tools(rules: harness.Rules) -> N
 
 POINTERS = {
     # the last words of a pointer: the text that has to stand on that side of it, in the same text
-    "that something is one of the two above": "\nOnly two things wake a main session",
+    "that something is one of the three above": "\nOnly three things wake a main session",
     "without a merge blocker alone, as above": "it merges on a clean Review 1 record",
     "those that stay with a person below": "the auto-merge code) stay with a person.",
     "sentence on `draft` false below": "\n  `draft` false is refused",
@@ -428,11 +428,11 @@ def test_no_text_points_to_what_its_reader_does_not_have(rules: harness.Rules) -
 
 SIZES = {
     # role: (lines, bytes)
-    "main": (1004, 81690),
-    "subagent": (992, 80835),
-    "analysis": (950, 76757),
-    "hosted": (971, 78311),
-    "orchestrator": (973, 78675),
+    "main": (996, 81512),
+    "subagent": (984, 80637),
+    "analysis": (942, 76579),
+    "hosted": (963, 78133),
+    "orchestrator": (965, 78497),
 }
 """The most the platform may put into a session of each role: rules, index of topics, context with the lines the
 runner adds (`context`) and tool list, without the task owner's personal rules and the organization's skills, in the

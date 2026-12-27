@@ -2,8 +2,15 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/market-prices.request.json",
   "title": "GET /v1/orgs/{org}/market-prices request",
-  "description": "no query parameters (ADR-477 section 7)",
+  "description": "Query parameters, both optional (03-api.md section 4.11a, contracts/changes/LISTS-BILLING.md): without one of them every price; with one of them one page in the same order and the total. before the cursor of the previous page; limit 1 to 200 (default 50).",
   "type": "object",
-  "properties": {},
+  "properties": {
+    "before": {
+      "$ref": "../common.json#/$defs/q_before"
+    },
+    "limit": {
+      "$ref": "../common.json#/$defs/q_limit_list"
+    }
+  },
   "additionalProperties": false
 }

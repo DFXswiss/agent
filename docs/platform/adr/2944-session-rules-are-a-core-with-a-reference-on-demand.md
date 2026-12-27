@@ -57,9 +57,15 @@ Status: Accepted (2026-12-26).
    The answer is text of the image, the same for every session of its kind, and holds no platform data.
    So a runner or a hub without this change meets nothing new.
    The tool has a read limit of its own, so reading rules never costs a session its platform reads.
+   It waits at most 40 ms for the control process to say who reads and answers `unavailable` then, so the tool itself stays within 100 ms.
+   The check of the session's token comes before every tool of the server.
+   It waits for a control process that starts again, because no call of a session may be lost for a restart, and that wait is not part of the 100 ms.
 8. **A refused request says how to do it right.**
    `request_operation` answers `params_invalid` with the example of the type and `unknown_type` with the closest known types, each with the next step.
    It names no entry the session cannot read, for example one behind a switch that is off.
+   A request without usable parameters and one the runner or the hub refuses with `params_invalid` get the same help after the words of the refusal, which are never cut for it.
+   There the advice to request it again holds only unless the refusal names another step.
+   A refusal the session reads later with `get_operation`, and an operation that ends `failed`, keep the platform's words alone.
    Only the session's copy says more; the runner and the hub receive the plain error as before.
 9. **The version covers everything.**
    `harness_version` is the SHA-256 over the rules and every file of the reference, and an image without one of the directories starts no session.
@@ -95,11 +101,11 @@ The sizes with this step, with the index and without the briefs, both columns wi
 
 | Role | Before | After |
 | --- | --- | --- |
-| `main` | 1273 / 100419 | 1004 / 81690 |
-| `subagent` | 1274 / 100846 | 992 / 80835 |
-| `analysis` | 1306 / 101306 | 950 / 76757 |
-| `hosted` | 1410 / 112780 | 971 / 78311 |
-| `orchestrator` | 1313 / 103145 | 973 / 78675 |
+| `main` | 1266 / 100418 | 996 / 81512 |
+| `subagent` | 1267 / 100825 | 984 / 80637 |
+| `analysis` | 1299 / 101305 | 942 / 76579 |
+| `hosted` | 1403 / 112779 | 963 / 78133 |
+| `orchestrator` | 1306 / 103132 | 965 / 78497 |
 
 ## Consequences
 

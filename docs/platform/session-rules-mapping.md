@@ -90,7 +90,7 @@ The lines are those of commit `5b474bac3`.
 | 257-263 | Every answer is the page after the action: URL, title, tabs … | deleted | discoverable: every `browser_*` tool description |
 | 263 | The platform browser reaches the internet, not your work VM. … | topic `browser` | |
 | 264-266 | Look at an app running in your work VM with `workvm_browse` … | topic `work-vm` | |
-| 266-268 | A captcha or a second factor that needs a person: ask … | topic `browser` | |
+| 266-268 | A captcha or a second factor that needs a person: ask … | topic `browser` | as an open step (ADR-2911) |
 | 268-269 | Web search: use your own `WebSearch` tool when this session has … | topic `browser` | |
 
 ### Migrations and references in parallel branches
@@ -180,7 +180,7 @@ The lines are those of commit `5b474bac3`.
 | 1240-1244 | A person, or the hub for a task with an open … | core | |
 | 1244 | Open the draft pull request as section "A task that changes … | core | |
 | 1245-1246 | Then end your turn; never start the reviews, wait for checks … | core | |
-| 1246-1249 | The platform then gives you one job at a time as … | core | the steps of a job: topic `mode-coordinator` |
+| 1246-1249 | The platform then gives you one job at a time as … | core | the steps of a job, and the open step in place of a question (ADR-2911): topic `mode-coordinator` |
 | 1250-1251 | The light checks of your head start after a Review 1 … | topic `mode-coordinator` | |
 | 1252-1254 | Only while the switch `coordinator_light_on_push` is on may a Review 1 … | topic `mode-coordinator` | and enforced: `src/agent_hub/operations/dispatch.py` (`light_not_coordinated`) |
 | 1255-1256 | Do exactly that job on the same pull request and its … | topic `mode-coordinator` | |
@@ -238,7 +238,7 @@ The lines are those of commit `5b474bac3`.
 | 1379-1382 | In particular you never ask whether to restart a task the … | topic `hosted-orchestrator` | as what is the session's own to decide |
 | 1383-1385 | You make the implementation decisions yourself as well - exceptions, hosts, … | core | |
 | 1385-1387 | You record every decision you made yourself with its reason in … | topic `hosted-orchestrator` | that the user is told: core |
-| 1387-1389 | You ask the user only for a real business decision: one … | core | only for the four reasons, above all `reserved_approval` and `order_conflict` |
+| 1387-1389 | You ask the user only for a real business decision: one … | core | only for the five reasons, above all `reserved_approval` and `order_conflict` |
 | 1390-1392 | Then you ask here in your own chat, never as an … | core | |
 | 1392-1396 | The safety rules stay: you never let a task merge into … | core | |
 | 1396-1397 | Write in the language of the user's prompt. 11. … | topic `hosted-orchestrator` | |
