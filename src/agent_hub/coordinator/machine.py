@@ -1465,11 +1465,7 @@ def _reason(facts: Facts, state: State, now: datetime) -> str | None:
     if facts.held or not facts.turn_ended:
         return PERSON_WAIT if facts.held else TURN_OPEN
     if state.step == DONE:
-        if facts.hold == EARLIER_OPEN:
-            return EARLIER_OPEN
-        if facts.hold in PERSON_HOLDS or facts.hold == CHANGES_REQUESTED:  # asked for already (`_finished`)
-            return PERSON_MERGE
-        return READY_PENDING if facts.draft else MERGE_PENDING
+        return _done_reason(facts)
     if state.step == OBSERVE and _without_change(facts, state, now):
         return NO_CHANGE_YET if facts.unchanged else CHANGE_UNREAD
     reviewed = facts.review2 is None and _awaits_reviewed(facts, state, {1: facts.review1, 2: None}, now)
@@ -1478,6 +1474,15 @@ def _reason(facts: Facts, state: State, now: datetime) -> str | None:
     if facts.review2_unread and facts.review2 is None and state.step not in HELD_STEPS:
         return REVIEW2_UNREAD
     return _BY_STEP.get(state.step)
+
+
+def _done_reason(facts: Facts) -> str:
+    """Why a finished head waits (module docstring, "A finished pull request")."""
+    if facts.hold == EARLIER_OPEN:
+        return EARLIER_OPEN
+    if facts.hold in PERSON_HOLDS or facts.hold == CHANGES_REQUESTED:  # asked for already (`_finished`)
+        return PERSON_MERGE
+    return READY_PENDING if facts.draft else MERGE_PENDING
 
 
 def _lateness(facts: Facts, state: State, now: datetime) -> State:
@@ -2102,7 +2107,7 @@ def _finished(facts: Facts, state: State, now: datetime, make_id: MakeId) -> Sta
         return state
     hold = facts.hold
     if hold in SESSION_HOLDS and not (hold == CHANGES_REQUESTED and state.changes_asked):
-        asked = _ask(state, now, make_id, cast(str, hold))
+        asked = _ask(state, now, make_id, hold)
         return replace(asked, hub_since=None, changes_asked=state.changes_asked or hold == CHANGES_REQUESTED)
     if hold is not None:
         return replace(state, hub_since=None, changes_asked=hold == CHANGES_REQUESTED)

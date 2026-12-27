@@ -219,7 +219,7 @@ def test_the_read_of_a_hold_stays_below_100_ms(
 
     def read() -> None:
         with transaction(ops.hub.pool) as connection:
-            assert finish.hold_of(connection, UUID(task), UUID(repo), NUMBER, "develop", kept) == (True, None)
+            assert finish.hold_of(connection, UUID(task), UUID(repo), NUMBER, "develop", kept=kept) == (True, None)
 
     measured: tuple[tuple[str, Callable[[], None], Callable[[], None]], ...] = (("hold_of", read, lambda: None),)
     _timed(measured)
