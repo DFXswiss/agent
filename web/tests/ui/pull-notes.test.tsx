@@ -169,7 +169,8 @@ describe('the card', () => {
     const t = await taskWorld();
     const none = { hits: [], tasks: [] } as unknown as DeepLinkFound;
     const card = () => mount(t, [{ path: '/', element: <PullNotes pull={PULL} found={none} /> }], '/');
-    t.store.update('me', (me) => ({ ...me, profile: { orgs: [{ org_id: t.org, role: 'member', private: false }] } }));
+    const own = { org_id: t.org, role: 'member', private: false, default_wg: t.wg };
+    t.store.update('me', (me) => ({ ...me, profile: { orgs: [own] } }));
     for (const scope of [t.org, t.wg]) t.client.on(eventsRoute(scope), () => NO_EVENTS);
     t.client.on(ROUTE(t), () => {
       throw new HubError('unavailable', 503);
