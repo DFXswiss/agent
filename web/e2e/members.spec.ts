@@ -218,16 +218,15 @@ test('a plain member sees no admin controls and leaves; the admin rotates automa
   await bob.page.getByTestId('members.leave').click();
   await bob.page.getByTestId('members.leave-dialog.confirm').click();
   await expect(bob.page).toHaveURL(new RegExp(`/o/${bob.onboarded.org}$`));
-  // the left org is "not found" for Bob now; an org this browser never verified stays "loading"
-  await navigateInApp(bob.page, `/o/${ada.org}/members`);
-  await expect(bob.page.getByTestId('members.not-found')).toBeVisible();
-  await navigateInApp(bob.page, `/o/${ada.org}/workgroups`);
-  await expect(bob.page.getByTestId('workgroups.not-found')).toBeVisible();
-  const unknown = '0190f000-0000-7000-8000-00000000abcd';
-  await navigateInApp(bob.page, `/o/${unknown}/members`);
-  await expect(bob.page.getByTestId('members.loading')).toBeVisible();
-  await navigateInApp(bob.page, `/o/${unknown}/workgroups`);
-  await expect(bob.page.getByTestId('workgroups.loading')).toBeVisible();
+  // the left org, an org that never existed and a name nobody has are the same "not found" for Bob (ADR-2813)
+  for (const org of [ada.org, '0190f000-0000-7000-8000-00000000abcd', 'nobody-has-this-name']) {
+    for (const path of ['members', 'workgroups']) {
+      await openPage(bob.page, 'members');
+      await expect(bob.page.getByTestId('members.item')).toHaveCount(1);
+      await navigateInApp(bob.page, `/o/${org}/${path}`);
+      await expect(bob.page.getByTestId('notfound.page')).toBeVisible();
+    }
+  }
   // the admin's browser owes the rotation and sends it silently (no notice, ADR-058)
   await expect.poll(async () => (await adaUser.log(ada.org)).state.pendingScopes().length, { timeout: 15_000 }).toBe(0);
   await expect(page.getByTestId('rotation-toast')).toHaveCount(0);

@@ -18,7 +18,7 @@ runner runs itself in a fresh work VM of scope `ci`, like a `test.run` (ADR-080)
 | `app` | `slug` | the app "DFX Agent" whose statuses the merge gate counts (`app_login`, `<slug>[bot]`) |
 | `build` | `owner`, `key`, `archive`, `build` (repo, branch, sha, cpus, timeout_seconds, max_bytes) | `check_id` |
 | `budgets` | `budgets`, `apps`, `owners` (ADR-1051) | the hub's shared view of the controller's GitHub budgets |
-| `retry` | - | `retry`: the hub's retry schedule of checks (`ci_retry` of the device state) as it came, or None |
+| `retry` | `org`? | `retry`: the hub's schedule (`ci_retry` of the device state) or None; `org`: the named one |
 | `starts` | - | `starts`: the hub's open starts of heavy checks (`ci.starts`; none while its switch is off), `action` |
 | `start_end` | `start_id`, `outcome` (`taken`, `refused`), `reason` | `state`: the hub ended the start once |
 
@@ -34,7 +34,10 @@ runner runs itself in a fresh work VM of scope `ci`, like a `test.run` (ADR-080)
   handed over unchanged once its shape fits (`schedule_of`: `attempts`, `backoff_s`, `reasons` in their bounds), else
   None - also from an older hub; before the first device state after a start of the runner it refuses `not_ready`
   (not known yet). The area decides nothing about it: the hub chose
-  the schedule, the controller carries it out, and without it repeats nothing.
+  the schedule, the controller carries it out, and without it repeats nothing. A controller whose links lead to an
+  organization's page names that organization as its configuration writes it (`org`: the ID, the unique name or a former
+  one), and the answer's `org` is `{org_id, unique_name}` of the organization the same device state names behind it
+  (`org_names`, ADR-2813, `org_behind`), None without one - also from an older hub.
 
 - **build** (ADR-865 section 3, spec 16 section 18.8): the image build of a branch head for a build rule of the
   controller, run like a check (steps 1, 2 and 4 below, the same end states, `result` and `cancel` with its
@@ -167,7 +170,7 @@ from agent_runner.ci.build import command as build_command
 from agent_runner.ci.definition import COMMAND_MAX, CWD, NAME, TIMEOUT_MIN
 from agent_runner.ci.github import ARCHIVE_MAX, REF
 from agent_runner.ci.link import LinkRefused
-from agent_runner.ci.repos import SIZE_CODE, CpusInvalid, cpus_of, old_cpus, repo_name
+from agent_runner.ci.repos import SIZE_CODE, CpusInvalid, cpus_of, old_cpus, org_name_of, repo_name
 from agent_runner.ci.setup import SLUG
 from agent_runner.ci.tail import TAIL_STATES, failure_tail
 from agent_runner.crypto.encoding import format_time
@@ -465,6 +468,20 @@ def schedule_of(value: object) -> dict[str, Any] | None:
     ):
         return None
     return {"attempts": runs, "backoff_s": list(waits), "reasons": list(reasons)}
+
+
+def org_behind(value: object, segment: str) -> dict[str, Any] | None:
+    """`{org_id, unique_name}` of the organization of the hub's field `org_names`
+    (`contracts/api/device-state.response.json`) whose ID, current or former name `segment` is; None without one, also
+    for an entry out of form (`repos.org_name_of`). A name belongs to one organization for ever, so at most one fits."""
+    for item in value if isinstance(value, list) else []:
+        found = org_name_of(item)
+        if found is None:
+            continue
+        former = item.get("former_names")
+        if segment in (found.org_id, found.unique_name) or (isinstance(former, list) and segment in former):
+            return {"org_id": found.org_id, "unique_name": found.unique_name}
+    return None
 
 
 HEAD_KEYS = ("repo", "number", "sha", "base_ref")
@@ -771,17 +788,24 @@ class Area:
         self.app_login = f"{slug}[bot]"
         return {}
 
-    async def retry(self, _body: Mapping[str, Any]) -> Mapping[str, Any]:
-        """The hub's retry schedule of checks as the latest device state carries it (module docstring, **retry**).
+    async def retry(self, body: Mapping[str, Any]) -> Mapping[str, Any]:
+        """The hub's retry schedule of checks as the latest device state carries it, and the organization behind the
+        address the controller names (module docstring, **retry**).
         Before the first device state after a start of the runner (`desired` None) the answer is not known yet: the
         refusal `not_ready`, so the controller judges no `error` end without the hub's schedule (Review 1 of #1061)."""
+        segment = body.get("org")
+        if segment is not None and not isinstance(segment, str):
+            raise LinkRefused("request_invalid")
         if self.env is None:
             return {"retry": None}
         desired = getattr(self.env, "desired", None)
         if desired is None:
             raise LinkRefused(NOT_READY)
-        found = desired.get("ci_retry") if isinstance(desired, Mapping) else None
-        return {"retry": schedule_of(found)}
+        state = desired if isinstance(desired, Mapping) else {}
+        answer: dict[str, Any] = {"retry": schedule_of(state.get("ci_retry"))}
+        if segment is not None:
+            answer["org"] = org_behind(state.get("org_names"), segment)
+        return answer
 
     async def vms(self, _body: Mapping[str, Any]) -> Mapping[str, Any]:
         found = [vm for vm in await records.live(self.db) if vm.scope == CI_SCOPE]
