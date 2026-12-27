@@ -223,7 +223,7 @@ The review does not change files.
 - What a pull request tests and measures, and what a release needs of it, says [`images/harness/topics/tests.md`](https://github.com/DFXswiss/agent/blob/develop/images/harness/topics/tests.md) alone.
   The two lists are `docs/platform/test-results.csv` (written by `scripts/last_test_results.py`) and `docs/platform/measurements/response-times.csv` (written by `scripts/response_times.py` from the hub's own request lines).
   This repository makes one exception to that rule, for the values measured in production: ["Every hub call within 100 ms"](#every-hub-call-within-100-ms) states it.
-  The scripts write a renewed row as a new file into the folder of the list, `docs/platform/test-results/` or `docs/platform/measurements/response-times/`, and never into the CSV file, so two branches never conflict there ([ADR-3245](docs/platform/adr/3245-two-branches-never-conflict-in-a-result-list.md)).
+  The scripts write a renewed row as a new file into the folder of the list, `docs/platform/test-results/` or `docs/platform/measurements/response-times/`, and never into the CSV file, so two branches do not conflict there, but for a rare chance its point 4 names ([ADR-3245](docs/platform/adr/3245-two-branches-never-conflict-in-a-result-list.md)).
   Commit that file, and the removal of older ones the script made, with your change; `--show` of either script prints the whole list.
   The list is the CSV file with these entries, and the newest run of a row counts.
   A branch from before that rule may still conflict in a CSV file.

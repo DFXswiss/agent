@@ -18,7 +18,7 @@ import psycopg
 import pytest
 
 from agent_hub.pulls import graphql, list_entries, lists
-from agent_hub.pulls.github_app import GraphQLAnswer
+from agent_hub.pulls.github_app import GraphQLAnswer, GraphQLIssue
 from agent_hub.pulls.graphql import AnswerInvalid
 from agent_hub.pulls.lists import NEVER, RUN, TESTS, TIMES, UNREADABLE, ListUnreadable, Row, Spec, Wanted
 from agent_hub.pulls.reader import Reader
@@ -229,6 +229,26 @@ def test_the_entries_of_an_answer() -> None:
         graphql.parse_lists(answer({"name": "a.csv", "object": {"isTruncated": False, "text": 5}}), 1, [0])
 
 
+@pytest.mark.parametrize("none", [None, {"isTruncated": False, "text": None}], ids=["no object", "no text"])
+def test_a_part_of_a_list_github_failed_to_read_is_no_unreadable_one(none: Any) -> None:
+    whole = {"isTruncated": False, "text": "x"}
+    tree = {"entries": [{"name": "a.csv", "object": none}]}
+    data = {"repository": {"list0": whole, "entries0": tree, "list1": whole, "list2": {**whole, "text": None}}}
+    healthy = graphql.ListText("x")
+    for path, found in (
+        (("repository", "entries0", "entries", 0, "object"), (None, healthy, graphql.ListText(None))),
+        (("repository", "list2", "text"), (graphql.ListText(None), healthy, None)),
+        ((), (None, healthy, None)),  # GitHub does not say which part
+    ):
+        answer = GraphQLAnswer(data, (GraphQLIssue("INTERNAL", path),))
+        assert graphql.parse_lists(answer, 3, [0]) == found
+    broken = GraphQLAnswer(
+        {"repository": {"list0": whole, "entries0": {"entries": None}, "list1": whole}},
+        (GraphQLIssue("INTERNAL", ("repository", "entries0", "entries")),),
+    )
+    assert graphql.parse_lists(broken, 2, [0]) == (None, healthy)
+
+
 def test_a_file_and_its_folder_have_one_id() -> None:
     assert (lists.identity(None, SHA), lists.identity(SHA, None)) == (None, SHA)
     both = lists.identity(SHA, "b" * 40)
@@ -361,6 +381,26 @@ def test_the_entries_of_a_list_count_and_are_read_when_they_change(held: Scene) 
     assert held.operations().count("lists") == 2
     assert _rows(held, "develop", TESTS) == [failed, ("b", "run", AT + timedelta(hours=3), 4.0, 1, "pass", None)]
     assert _files(held)["develop", TESTS][0] != seen
+
+
+def test_an_entry_github_failed_to_read_is_asked_for_again(held: Scene) -> None:
+    """The list waits under the same ID and is not refused; the other list of the query is taken over."""
+    github = held.github.repos[NAME]
+    line = "0011aabb,2026-11-20T12:00:00Z,3.000,1,fail,,a\n"
+    github.files["develop", f"{TEST_PATH.removesuffix('.csv')}/{ENTRY}"] = line
+    github.lost.add(blob_id(line))
+    path = ["repository", "entries0", "entries", 0, "object"]
+    held.github.list_errors = [{"type": "INTERNAL", "message": "Something went wrong.", "path": path}]
+    held.run()
+    seen, _, written, *_, refused, _ = _files(held)["develop", TESTS]
+    assert seen is not None
+    assert (written, refused) == (None, None)
+    assert _files(held)["develop", TIMES][2] is not None
+    github.lost.clear()
+    held.github.list_errors = []
+    held.run(300)
+    assert _files(held)["develop", TESTS][0] == _files(held)["develop", TESTS][2] == seen
+    assert _rows(held, "develop", TESTS)[0][:2] == ("a", "run")
 
 
 def test_a_list_that_vanishes_keeps_its_rows_and_says_so(held: Scene) -> None:

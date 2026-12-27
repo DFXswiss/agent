@@ -1076,7 +1076,8 @@ def files_found(committed: Any) -> dict[str, str]:
 def test_the_committed_file_has_one_row_per_run(committed: Any) -> None:
     text = results.RESULTS.read_text(encoding="utf-8")
     rows = results.table(text)
-    assert sorted(rows) == sorted(run.name for run in committed.runs)
+    # a run comes and goes with an entry, and the file gets its line with the next measuring run (ADR-3245)
+    assert sorted(results.held(results.RESULTS)) == sorted(run.name for run in committed.runs)
     assert results.text_of(rows, every=results.times.full(text, results.HEADER)) == text, (
         "one blank line between two rows, none elsewhere"
     )

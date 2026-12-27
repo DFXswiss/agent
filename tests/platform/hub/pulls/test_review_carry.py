@@ -233,8 +233,9 @@ def test_a_removed_file_the_later_change_does_not_name_is_removed_by_both_or_cam
     app.compared(OTHER, OLD_BASE, file(), file(name, "@@ -1 +0,0 @@\n-x", "removed"))
     kept = Judged("patch", None, OLD_BASE, MAIN)
     assert (judge(app) == kept) is ("test-results" in name)
-    app.content(name, MAIN, "x\n")  # the merge brought the file of develop back
-    assert judge(app) == Judged(None, "own_change", OLD_BASE, MAIN)
+    for text in ("x\n", ""):  # the merge brought the file of develop back, also an empty one
+        app.content(name, MAIN, text)
+        assert judge(app) == Judged(None, "own_change", OLD_BASE, MAIN)
 
 
 @pytest.mark.parametrize(("head", "proof"), [("both", "lists"), ("reverted", None), ("lost", None)])

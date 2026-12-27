@@ -514,11 +514,16 @@ def _guard(repository: Any) -> tuple[str, ...]:
     return one_review_authors(None if blob is None else _optional_text(blob, "text"))
 
 
+def _failed(answer: GraphQLAnswer) -> set[str | int | None]:
+    """The parts of `repository` GitHub names an error for, None for an error that does not say which part."""
+    return {issue.path[1] if len(issue.path) > 1 else None for issue in answer.issues}
+
+
 def _object_ids(answer: GraphQLAnswer, repository: Any, kind: str, count: int) -> dict[int, str | None]:
     """The IDs of `Page.lists` (`kind` `list`) or `Page.entries` (`entries`). GitHub answers null for one the branch
     does not have and for a part that failed; only the second one has an error, on its path or, when GitHub does not say
     which part, on none."""
-    failed = {issue.path[1] if len(issue.path) > 1 else None for issue in answer.issues}
+    failed = _failed(answer)
     found: dict[int, str | None] = {}
     for index in range(count):
         named = _get(repository, f"{kind}{index}")
@@ -551,24 +556,27 @@ def _entry_texts(tree: Any) -> tuple[dict[str, str] | None, bool]:
 def parse_lists(answer: GraphQLAnswer, files: int, folders: Collection[int] = ()) -> tuple[ListText | None, ...]:
     """The contents of the blobs of a `lists_query` answer. `repository` must be present, as for `parse_page`. An ID of
     something else (a directory) has no text; a blob GitHub answers null for is None: the next reconciliation names
-    the current one, and the other files are taken over. The same holds for the tree of a file in `folders`."""
+    the current one, and the other files are taken over. The same holds for the tree of a file in `folders`, and for a
+    file or tree GitHub failed to read a part of: what is null then says nothing about the content."""
     repository = _get(answer.data, "repository")
+    failed = _failed(answer)
     found: list[ListText | None] = []
     for index in range(files):
         blob = _get(repository, f"list{index}")
         tree = _get(repository, f"entries{index}") if index in folders else {"entries": []}
-        if blob is None or tree is None:
+        if blob is None or tree is None or failed & {f"list{index}", f"entries{index}"}:
             found.append(None)
             continue
+        no_text = None if None in failed else ListText(None)
         if blob == {}:  # the fragment on a blob matched nothing
-            found.append(ListText(None))
+            found.append(no_text)
             continue
         text = _get(blob, "text")
         if text is not None and not isinstance(text, str):
             raise AnswerInvalid("text")
         entries, cut = _entry_texts(tree)
         cut = cut or bool(_get(blob, "isTruncated"))
-        found.append(ListText(None) if entries is None else ListText(text, cut, entries))
+        found.append(no_text if text is None or entries is None else ListText(text, cut, entries))
     return tuple(found)
 
 

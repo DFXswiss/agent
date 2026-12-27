@@ -400,6 +400,15 @@ def test_new_rows_come_and_others_go(tmp_path: Path) -> None:
     assert entries.held(place) == before
 
 
+def test_a_name_comes_and_goes_with_an_entry_alone(made: List) -> None:
+    """So whoever compares the names of a list with its inventory reads the entries as well."""
+    before, base = made.file.read_bytes(), made.held()
+    rows = {name: row for name, row in base.items() if name != "a"} | {"new": made.form.never}
+    entries.write(made.form, made.file, base, rows, at(5))
+    assert made.file.read_bytes() == before
+    assert sorted(made.held()) == sorted({*made.rows, "new"} - {"a"})
+
+
 def test_a_call_removes_a_few_files_no_row_needs(tmp_path: Path) -> None:
     place = tmp_path / "list.csv"
     folder = entries.folder(place)

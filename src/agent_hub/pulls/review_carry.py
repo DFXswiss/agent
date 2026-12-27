@@ -321,15 +321,28 @@ class Reads:
                 found[file.name] = (one, two, three, four)
         return found
 
-    async def text(self, path: str, ref: str) -> str:
-        """The text of a file at a commit, empty where it is absent."""
+    async def _contents(self, path: str, ref: str) -> object:
+        """GitHub's answer for a path at a commit, None where it is absent."""
         address = f"/repos/{self.item.repo}/contents/{quote(path, safe='/')}"
         try:
-            found = (await self.app.rest(address, {"ref": ref}, keep=False)).data
+            found: object = (await self.app.rest(address, {"ref": ref}, keep=False)).data
         except GitHubAppError as error:
             if error.code == "not_found":
-                return ""
+                return None
             raise
+        if found is None:
+            raise Unproven(UNREADABLE)
+        return found
+
+    async def absent(self, path: str, ref: str) -> bool:
+        """Whether a commit has nothing at a path; an empty file is there."""
+        return await self._contents(path, ref) is None
+
+    async def text(self, path: str, ref: str) -> str:
+        """The text of a file at a commit, empty where it is absent."""
+        found = await self._contents(path, ref)
+        if found is None:
+            return ""
         if not isinstance(found, dict):  # a directory
             raise Unproven(UNREADABLE)
         content = found.get("content")
@@ -432,7 +445,7 @@ async def judge(app: GitHubApp, item: Due) -> Judged:
             same = same and await _automatic(reads, name, places)
         for name in found.removed if same else ():
             # the head has what its merge base has, since its own change does not name the file
-            same = same and not await reads.text(name, after.base)
+            same = same and await reads.absent(name, after.base)
         if not same:
             return Judged(None, OWN_CHANGE, before.base, after.base)
         if await reads.retargeted():

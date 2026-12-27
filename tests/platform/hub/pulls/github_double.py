@@ -194,6 +194,8 @@ class GitHub:
     queries: list[tuple[str, dict[str, Any]]] = field(default_factory=list)
     part_errors: list[dict[str, Any]] = field(default_factory=list)
     """Errors of parts of the reconciliation, which GitHub answers beside its data."""
+    list_errors: list[dict[str, Any]] = field(default_factory=list)
+    """The same of the query for the contents of lists."""
     remaining: int = 4990
     reset_at: str = "2026-11-21T13:00:00Z"
     page: int = 100
@@ -249,7 +251,8 @@ class GitHub:
                     ],
                 },
             )
-        errors = {"errors": self.part_errors} if self.part_errors and operation == "reconcile" else {}
+        failed = {"reconcile": self.part_errors, "lists": self.list_errors}.get(operation)
+        errors = {"errors": failed} if failed else {}
         return httpx.Response(200, json={"data": {"rateLimit": rate, "repository": data}, **errors})
 
     def _reconcile(self, repo: FakeRepo, variables: dict[str, Any]) -> dict[str, Any]:
@@ -292,7 +295,12 @@ class GitHub:
         trees = {
             tree_id(folder): {
                 "entries": [
-                    {"name": name, "object": {"isTruncated": blob_id(text) in repo.truncated, "text": text}}
+                    {
+                        "name": name,
+                        "object": None
+                        if blob_id(text) in repo.lost
+                        else {"isTruncated": blob_id(text) in repo.truncated, "text": text},
+                    }
                     for name, text in folder.items()
                 ]
             }

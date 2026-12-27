@@ -151,17 +151,18 @@ def test_a_conflict_in_any_csv_file_keeps_the_review_when_a_side_gives_each_row(
     ]
 
 
-def test_an_entry_both_sides_removed_keeps_the_review_and_one_brought_back_voids_it(clone: Clone) -> None:
+@pytest.mark.parametrize("text", ["x\n", ""], ids=["a line", "empty"])
+def test_an_entry_both_sides_removed_keeps_the_review_and_one_brought_back_voids_it(clone: Clone, text: str) -> None:
     name = "docs/platform/test-results/20261227T080000Z-0011aabb.csv"
     clone.git("switch", "-q", "--detach", "pull~1")
-    fork = clone.commit({name: "x\n"})
+    fork = clone.commit({name: text})
     clone.git("rm", "-q", name)
     clone.reviewed = clone.commit({"code.py": OWN})
     clone.git("switch", "-q", "--detach", fork)
     clone.git("switch", "-qC", "develop")
     clone.commit({"new.py": "x\n"})
     assert clone.judge(clone.merge())[1]["valid"] is True
-    assert clone.judge(clone.merge({name: "x\n"}))[1]["files"] == [name]
+    assert clone.judge(clone.merge({name: text}))[1]["files"] == [name]
     clone.git("switch", "-q", "develop")
     clone.git("rm", "-q", name)
     clone.commit({})
