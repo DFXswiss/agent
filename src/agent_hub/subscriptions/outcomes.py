@@ -60,6 +60,11 @@ INCOMPLETE = "login_incomplete"
 ADDRESS_UNKNOWN = "address_unknown"
 UNSHOWN = (INCOMPLETE, ADDRESS_UNKNOWN)
 """The needs of a record that is in no list, so no answer names them (`agent_hub.subscriptions.unfinished`)."""
+NEVER = (
+    "EXISTS (SELECT 1 FROM hub.subscription_need un WHERE un.credential_id = c.id"
+    f" AND un.cause = '{INCOMPLETE}' AND un.record_version = c.version)"
+)
+"""Over a record `c`: its login never completed, so it never served anything."""
 UNFINISHED = (
     "EXISTS (SELECT 1 FROM hub.subscription_need un WHERE un.credential_id = c.id"
     f" AND ((un.cause = '{INCOMPLETE}' AND un.record_version = c.version)"
@@ -69,6 +74,9 @@ UNFINISHED = (
 person (`agent_hub.subscriptions.unfinished`); a probe of the primary key of the needs."""
 LISTED = f"({HAS_OUTCOME} AND NOT {UNFINISHED})"
 """Over a record `c`: it is listed and counted."""
+COSTED = f"({HAS_OUTCOME} AND NOT {NEVER})"
+"""Over a record `c`: its cost counts. A record from before without an address is in no list (`UNFINISHED`), but its use
+stays in every sum, so its cost stays beside it."""
 PRIMARY = "SELECT id FROM hub.credential WHERE owner_id = %s AND kind = %s AND is_primary"
 PENDING = "SELECT c.id FROM hub.credential c WHERE c.id = ANY(%s::uuid[]) AND NOT " + LISTED
 FAIL = (

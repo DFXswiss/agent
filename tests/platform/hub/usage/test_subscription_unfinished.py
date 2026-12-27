@@ -11,6 +11,7 @@ import psycopg
 import pytest
 
 from agent_hub.subscriptions import need, outcomes
+from agent_hub.subscriptions.jobs import name_unaddressed
 from agent_hub.subscriptions.unfinished import remove
 from tests.platform.hub import subscription_addresses as scenes
 from tests.platform.hub.usage.support import Meter, window
@@ -86,6 +87,15 @@ def test_a_late_report_about_the_version_before_removes_nothing_whatever_its_clo
     assert _stored(meter, record)
 
 
+def test_a_report_without_the_id_of_the_record_removes_nothing(meter: Meter) -> None:
+    """It may be about the record its owner replaced since, which had the same version."""
+    record = _record(meter, meter.scene.writer, primary=True)
+    _report(meter, INCOMPLETE, None, at=meter.time())
+    assert meter.rows("SELECT 1 FROM hub.subscription_need WHERE credential_id = %s", record) == []
+    assert remove(meter.hub.app.state.hub) == 0
+    assert _stored(meter, record)
+
+
 @pytest.mark.parametrize(
     "wanted",
     [{"cause": outcomes.INCOMPLETE, "blocker": "manual"}, {**EXPIRED, "version": 1}, {**INCOMPLETE, "version": None}],
@@ -123,3 +133,25 @@ def test_a_working_login_nobody_names_asks_its_owner_and_stays_stored(
     assert _told(meter) == [f"manual:{record}:{outcomes.ADDRESS_UNKNOWN}"]
     assert remove(meter.hub.app.state.hub) == 0
     assert _stored(meter, record)
+
+
+def test_the_owner_of_a_record_that_leaves_the_lists_is_told_once(
+    meter: Meter, owner: psycopg.Connection[Any]
+) -> None:
+    """Also when an older notification, long read, named the same blocker."""
+    writer, context = meter.scene.writer, meter.hub.app.state.hub
+    record, fine = _record(meter, writer), _record(meter, writer)
+    _report(meter, EXPIRED, record, at=meter.time(-5))
+    meter.execute("UPDATE hub.notification SET read_at = created_at")
+    old = f"manual:{record}:token_expired"
+    assert _told(meter) == [old]
+    scenes.legacy(owner, record)
+    scenes.legacy(owner, fine)  # needs nobody: its device stores the address
+    _report(meter, EXPIRED, record, at=meter.time())
+    assert _told(meter) == [old]
+    assert name_unaddressed(context) == 2
+    told = [f"manual:{record}:{outcomes.ADDRESS_UNKNOWN}", old]
+    assert _told(meter) == told
+    meter.execute("UPDATE hub.notification SET read_at = created_at")
+    assert name_unaddressed(context) == 2
+    assert _told(meter) == told

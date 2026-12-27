@@ -21,8 +21,9 @@ state carries `subscriptions.api >= API`) and keeps them for the monitoring (`Wa
     of the platform or an alert of the monitoring: the record may well be measurable;
   - `login_incomplete` (ADR-1892 section 6e, `with_address`; `manual`): the record is no subscription - its login never
     completed (`unfinished`). **The hub removes such a record** while the version the need names, the one this device
-    opened, is still the stored one, so it is reported on proof alone and before every other cause; it goes only to a
-    hub that takes it, like `address_unknown`. A login that completed and has ended since is never one, whatever its
+    opened, is still the stored one, so it is reported on proof alone and before every other cause, always by the ID of
+    the record; it goes only to a hub that takes it, like `address_unknown`. A record that was written again since is
+    never one (`Facts.empty_since`). A login that completed and has ended since is never one, whatever its
     age and whoever names its account: its record keeps its name, use and history, and its owner's next login brings
     it back.
 - **blocker** (what stops the platform; `None`: the platform renews the login itself, `login.unattended`):
@@ -107,8 +108,9 @@ class Facts:
     mailbox: bool
     """The record holds a well-formed mailbox of its own."""
     empty_since: float | None = None
-    """When this version was written, for a record that holds no login and nothing a login left (`LEFT`); None for every
-    other record, and for one whose time is not known."""
+    """When the record was written, for one that is still its first version and holds no login and nothing a login left
+    (`LEFT`); None for every other record, and for one whose time is not known. A later version proves nothing: its
+    writer may have taken a completed login away (`relay.secrets.import_pool` of a withdrawn secret)."""
 
 
 def _time(value: object) -> float | None:
@@ -123,7 +125,8 @@ def facts(body: Mapping[str, Any], record: Mapping[str, Any] | None = None) -> F
     token = body.get("token")
     expires = _time(body["expires_at"]) if "expires_at" in body else None
     header = None if record is None else record.get("header")
-    empty = body.get("kind", FULL_LOGIN) == FULL_LOGIN and not any(name in body for name in LEFT)
+    first = isinstance(header, Mapping) and header.get("version") == 1
+    empty = first and body.get("kind", FULL_LOGIN) == FULL_LOGIN and not any(name in body for name in LEFT)
     box = body.get("mailbox")
     return Facts(
         token=isinstance(token, str) and bool(token),

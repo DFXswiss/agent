@@ -362,7 +362,8 @@ class SubscriptionPoller:
         record = (owner, record_id, opened)
         wanted = need.with_address(self.context, self.desired, record, None, found=found, now=now)
         if wanted is not None:
-            item = {"owner_id": owner, "unavailable": True, "fetched_at": time_text(now), "need": wanted.body()}
+            item = {"owner_id": owner, "unavailable": True, "fetched_at": time_text(now)}
+            item |= self._named(wanted, record_id)
             await self.enqueue(item)
             self.line(f"need owner={owner} cause={wanted.cause} blocker={wanted.blocker}")
 
@@ -383,7 +384,13 @@ class SubscriptionPoller:
         if wanted is None:
             return item
         self.line(f"need owner={owner} cause={wanted.cause} blocker={wanted.blocker}")
-        return {**item, "need": wanted.body()}
+        return {**item, **self._named(wanted, record_id)}
+
+    @staticmethod
+    def _named(wanted: need.Need, record_id: str) -> dict[str, Any]:
+        """`need` of an item; `login_incomplete` with the ID of its record, which the hub removes by it alone."""
+        named = {"subscription_id": record_id} if wanted.cause == need.LOGIN_INCOMPLETE else {}
+        return {**named, "need": wanted.body()}
 
     async def enqueue(self, item: dict[str, Any]) -> bool:
         """One `quota` outbox item; False without a sync runtime (not enrolled)."""

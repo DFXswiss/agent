@@ -33,7 +33,7 @@ No client writes a record before its login completed: `claude.login` takes the s
 - The overview of an organization's subscription value lists no subscription whose address the organization does not hold; its cost stays in the sums.
 - `GET /v1/device/subscription-addresses` carries both; `PUT /v1/device/subscriptions/{id}/addresses` and `PUT /v1/subscriptions/{id}/addresses` take the optional `address`, and `addresses` may be empty with it.
 - `quota.need.cause` gains `address_unknown` (a record from before whose account nobody names, whether its login works or has ended; its owner is told to log it in again) and `login_incomplete` (a record whose login never completed; the hub removes it).
-  `login_incomplete` carries `version`, the version of the record the device opened; the hub removes nothing while another version is stored.
+  `login_incomplete` carries `version`, the version of the record the device opened; the hub removes nothing while another version is stored, and nothing without the record's `subscription_id` beside it.
   No answer names either: such a record is in no list.
 - `shared_subscription_row` gains `need`, as the owner reads it in `subscriptions[].need`; absent from an older hub.
 - The cause `unreadable` of `subscription_need` is now stored by the hub for every reading the provider refused without a need of the device, with the time of the first refusal; such a record is not usable in any answer (ADR-1892 section 6f).

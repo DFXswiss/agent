@@ -740,7 +740,7 @@ REFUSED = {"email": None, "kind": "oauth_login", "relogin": "renewal_refused"}
 
 
 def test_only_a_record_without_any_trace_of_a_login_never_completed_one() -> None:
-    record = {"header": {"ts": time_text(NOW)}}
+    record = {"header": {"ts": time_text(NOW), "version": 1}}
     empty = need.facts(EMPTY, record)
     assert empty.empty_since == NOW
     # a login may still run for it: a client from before writes the record first
@@ -760,8 +760,17 @@ def test_only_a_record_without_any_trace_of_a_login_never_completed_one() -> Non
     ]
     for fields in left:
         assert need.facts({**EMPTY, **fields}, record).empty_since is None, fields
-    # a record whose time is not known proves nothing
-    unknown: list[dict[str, Any] | None] = [None, {}, {"header": {}}, {"header": {"ts": "soon"}}, {"header": 1}]
+    # a record whose time is not known proves nothing, and none that was written again: its writer may have taken a
+    # completed login away
+    unknown: list[dict[str, Any] | None] = [
+        None,
+        {},
+        {"header": {"version": 1}},
+        {"header": {"ts": "soon", "version": 1}},
+        {"header": 1},
+        {"header": {"ts": time_text(NOW)}},
+        {"header": {"ts": time_text(NOW), "version": 2}},
+    ]
     for found in unknown:
         assert not need.unfinished(need.facts(EMPTY, found), NOW + 10 * need.LOGIN_S)
 
@@ -774,7 +783,7 @@ def test_only_a_login_that_never_completed_is_incomplete() -> None:
 
     context = Context()
     record = (ALICE, "r", 1)
-    empty = need.facts(EMPTY, {"header": {"ts": time_text(NOW - need.LOGIN_S)}})
+    empty = need.facts(EMPTY, {"header": {"ts": time_text(NOW - need.LOGIN_S), "version": 1}})
 
     def wanted(token: Need | None, found: Facts, *, state: Any = ADDRESSES) -> Need | None:
         return need.with_address(context, state, record, token, found=found, now=NOW)
@@ -859,7 +868,7 @@ def test_only_an_incomplete_login_names_a_version() -> None:
     """The hub removes a record by it, so no other cause carries one."""
     context, desired = type("Context", (), {})(), ADDRESSES
     need.unnamed(context)[ALICE] = {"r": 7}
-    empty = need.facts(EMPTY, {"header": {"ts": time_text(NOW - need.LOGIN_S)}})
+    empty = need.facts(EMPTY, {"header": {"ts": time_text(NOW - need.LOGIN_S), "version": 1}})
     fine = need.facts(login_token(NOW + 86_400))
     cases: list[tuple[Need | None, Facts]] = [(None, fine), (None, empty)]
     cases += [(Need(cause, None), fine) for cause in need.CAUSES[:4]]
@@ -892,9 +901,9 @@ def test_a_primary_record_names_the_version_whose_body_was_judged(store_dsn: str
         env.hub.records[(ALICE, kind)] = make_record(EMPTY, kind=kind, version=2, record_id=record)
         await cache.fetch(env.context, ALICE, kind)
         assert await told() == INCOMPLETE
-        # stored before the body was opened: the need names what was opened, never the version the read began with
+        # stored before the body was opened: judged by what was opened, and a record written again proves nothing
         primary.facts.clear()
-        assert await told() == {**INCOMPLETE, "version": 2}
+        assert await told() is None
 
     run(store_dsn, body)
 
@@ -956,7 +965,29 @@ def test_a_primary_record_without_a_completed_or_living_login_is_reported(
         await primary.tick(DESIRED, at)
         assert await quota_items(env) == []
         await primary.tick(ADDRESSES, at + POLL_S)
-        assert needs(await quota_items(env)) == [("unavailable", told)]
+        items = await quota_items(env)
+        assert needs(items) == [("unavailable", told)]
+        # the hub removes a record by its ID alone, so the report names it; no other one of a primary record does
+        assert [item.get("subscription_id") for item in items] == [record if told == INCOMPLETE else None]
+
+    run(store_dsn, body)
+
+
+def test_the_record_of_a_withdrawn_pool_secret_is_never_incomplete(store_dsn: str) -> None:
+    """Its login completed, though the import of the withdrawal leaves no trace of it."""
+
+    async def body(env: Env, hub: SubscriptionHub, double: UsageDouble) -> None:
+        login = {"token": "t", "kind": "setup_token", "email": "team@example.com", "name": "pool-a"}
+        record = hub.add({**login, "use": {"pool": True, "orgs": []}}, owner=ALICE)
+        fields = {"name": "pool-a", "use": {"pool": False, "orgs": []}}
+        assert await records.store_login(env.context, ALICE, record, fields, None) == 2
+        assert not need.LEFT & set(hub.opened(record))
+        polls = poller(env, double, Logins())
+        await polls.tick(ADDRESSES, NOW)
+        await polls.tick(ADDRESSES, NOW + 100 * need.LOGIN_S)
+        assert all(wanted != INCOMPLETE for _kind, wanted in needs(await quota_items(env)))
+        found = hub.served[record].record
+        assert not need.unfinished(need.facts(hub.opened(record), found), NOW + 10**9)
 
     run(store_dsn, body)
 

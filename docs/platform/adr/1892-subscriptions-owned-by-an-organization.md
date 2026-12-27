@@ -383,6 +383,7 @@ This section replaces every sentence of sections 6c and 6d that names a missing 
   Where the record names no address the device asks the provider with the record's own login.
 - A marked record without an address whose login needs a person is in no list, count or figure from the start of the new hub; the address its body names brings it back with the device's first round.
 - When neither the record nor the provider names an address, the record stays with its name, use and history, and its owner is told to log it in again: with the need of its token when its login has ended, else with the cause `address_unknown` (blocker `manual`).
+  The job `subscriptions.addresses` tells the owner of each such record once that it left the lists, also when an earlier notification named the same blocker.
   A login that works keeps serving its sessions; the record is listed once the next login stored the address.
 - An address sealed under an older epoch of the owner's key is opened with that epoch's key and sealed again, so a rotation never makes a record nameless, whatever became of its login.
 
@@ -390,7 +391,8 @@ This section replaces every sentence of sections 6c and 6d that names a missing 
 
 - A record that holds no login and nothing a login left, older than any login that could still fill it, is no subscription (`login_incomplete`), and the job `subscriptions.unfinished` removes it within seconds, with the audit row `credential.delete` of the hub.
 - A login that completed is never one, also after it ended or was refused: nothing it left is ever removed by the platform.
-- `login_incomplete` holds for every record, not only a marked one, and names the version of the record the device opened: the hub compares versions, never times, so a login stored meanwhile stays.
+  Only the first version of a record proves that no login completed; one that was written again since - for example by the withdrawal of a pool secret - stays.
+- `login_incomplete` holds for every record, not only a marked one, and names the ID and the version of the record the device opened: the hub compares versions, never times, so a login stored meanwhile stays.
   A provider that does not answer, or a record the device cannot open, is never a reason to remove one.
 - The job `subscriptions.addresses` logs the ID of each record that still has no address and their count, never an address.
 

@@ -21,7 +21,11 @@ reads no quota of them:
   (`ref` = `<blocker>:<record ID>:<cause>`), unless the same notification is still unread. The row stays until the
   subscription can be measured again; it never expires.
 - `login_incomplete` (ADR-1892 section 6e) names the version of the record the device opened; about another version than
-  the stored one it changes nothing.
+  the stored one, or without the ID of its record, it changes nothing: a report without an ID may be about a record its
+  owner replaced since.
+- a record from before without an address that needs a person leaves every list, whatever its need was before. Its owner
+  is told so once (`unlisted`, the job `subscriptions.addresses`), also when an older notification named the same
+  blocker.
 
 `of_owner(connection, owner)` gives every row of an owner for `GET /v1/me/subscriptions` (`need` of each row), and
 `of_records(connection, records)` those of the records named, also of other owners (`shared` of the same answer).
@@ -39,7 +43,7 @@ import psycopg
 from agent_hub.crypto.encoding import format_time
 from agent_hub.notifications import rules
 from agent_hub.notifications.rules import Notification
-from agent_hub.subscriptions.outcomes import INCOMPLETE, UNSHOWN
+from agent_hub.subscriptions.outcomes import ADDRESS_UNKNOWN, INCOMPLETE, UNSHOWN
 
 Connection = psycopg.Connection[Any]
 KIND = "subscription.attention"
@@ -108,6 +112,8 @@ def store(
         connection.execute(CLEAR if readable else CLEAR_REPORTED, (record, owner, fetched_at))
         return []
     cause, blocker, version = need
+    if cause == INCOMPLETE and subscription is None:
+        return []
     before = connection.execute(
         "SELECT blocker FROM hub.subscription_need WHERE credential_id = %s FOR UPDATE", (record,)
     ).fetchone()
@@ -149,6 +155,25 @@ def refused(
     return _tell(connection, owner, f"{MANUAL}:{record}:{UNREADABLE}", now)
 
 
+UNLISTED = (
+    "SELECT c.id, c.owner_id FROM hub.credential c JOIN hub.subscription_need n ON n.credential_id = c.id"
+    f" WHERE c.address_legacy AND n.blocker IS NOT NULL AND n.cause <> '{INCOMPLETE}' ORDER BY c.id LIMIT %s"
+)
+"""The records from before in no list until their owner acts, by the partial index `credential_address_legacy`."""
+TOLD = "SELECT 1 FROM hub.notification WHERE recipient_id = %s AND kind = %s AND ref = %s"
+
+
+def unlisted(connection: Connection, now: datetime, most: int) -> list[Notification]:
+    """Tell everybody who can act on a record of `UNLISTED`, once per person and record (module docstring)."""
+    written = []
+    for record, owner in connection.execute(UNLISTED, (most,)).fetchall():
+        ref = f"{MANUAL}:{record}:{ADDRESS_UNKNOWN}"
+        for person in _recipients(connection, UUID(str(owner))):
+            if connection.execute(TOLD, (person, KIND, ref)).fetchone() is None:
+                written += rules.write_account(connection, person, KIND, now, ref=ref)
+    return written
+
+
 def read(connection: Connection, *, owner: UUID, record: UUID, fetched_at: datetime) -> None:
     """A reading of a second-program record that worked ends the hub's own need of it."""
     connection.execute(CLEAR_UNREADABLE, (record, owner, fetched_at))
@@ -156,9 +181,12 @@ def read(connection: Connection, *, owner: UUID, record: UUID, fetched_at: datet
 
 def _tell(connection: Connection, owner: UUID, ref: str, now: datetime) -> list[Notification]:
     """The notifications of a new blocker to everybody who can act on it."""
-    # an organization's subscription (ADR-1892): every active admin of it is told, alike
-    admins = [UUID(str(row[0])) for row in connection.execute(_ORG_ADMINS, (owner,))]
-    return [row for person in admins or [owner] for row in notify(connection, person, ref, now)]
+    return [row for person in _recipients(connection, owner) for row in notify(connection, person, ref, now)]
+
+
+def _recipients(connection: Connection, owner: UUID) -> list[UUID]:
+    """The owner; for an organization's subscription (ADR-1892) every active admin of it, alike."""
+    return [UUID(str(row[0])) for row in connection.execute(_ORG_ADMINS, (owner,))] or [owner]
 
 
 _ORG_ADMINS = (

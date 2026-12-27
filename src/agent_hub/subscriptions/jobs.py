@@ -33,7 +33,8 @@ key can use any more (`agent_hub.subscriptions.orgowned.prune_uploads`). `subscr
 rollback, stored samples without them, and deleted samples without their rows.
 `subscriptions.outcomes` gives every subscription whose measurement no device reported in time the failure `no_device`
 (`agent_hub.subscriptions.outcomes`, ADR-1892 section 6d), so none stays out of the lists.
-`subscriptions.addresses` logs every subscription from before that still has no address (section 6e), and
+`subscriptions.addresses` logs every subscription from before that still has no address and tells the owner of
+one that needs a person (section 6e), and
 `subscriptions.unfinished` removes every record whose login never completed (`agent_hub.subscriptions.unfinished`)."""
 
 from __future__ import annotations
@@ -47,7 +48,8 @@ from uuid import UUID
 from agent_hub.db.pool import transaction
 from agent_hub.jobs import Job
 from agent_hub.jobs.runner import OFFSET_WINDOW_MIN_SECONDS
-from agent_hub.subscriptions import orgowned, outcomes, steps, unfinished, usagedays, usagehours, verdict
+from agent_hub.notifications.rules import publish_rows
+from agent_hub.subscriptions import need, orgowned, outcomes, steps, unfinished, usagedays, usagehours, verdict
 from agent_hub.subscriptions.history import SAMPLE_SECONDS, prune
 
 LOG = logging.getLogger("agent_hub")
@@ -323,9 +325,11 @@ def expire_outcomes(context: Any) -> int:
 def name_unaddressed(context: Any) -> int:
     """Log the subscriptions from before that still have no address of their owner (ADR-1892 section 6e), by record ID
     and program, never an address: the measuring device stores it with its first round, and what stays here waits for a
-    new login. The number of records."""
+    new login, which its owner is asked for once (`need.unlisted`). The number of records."""
     with transaction(context.pool) as connection:
         found = connection.execute(UNADDRESSED, (UNADDRESSED_NAMED,)).fetchall()
+        told = need.unlisted(connection, context.clock(), UNADDRESSED_NAMED) if found else []
+    publish_rows(told, context.pool)
     for record, kind in found:
         LOG.warning("subscription_without_address record=%s kind=%s", record, kind)
     LOG.info("subscriptions_without_address count=%d", len(found))

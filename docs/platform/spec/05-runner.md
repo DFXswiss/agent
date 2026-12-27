@@ -4199,10 +4199,10 @@ from the usage endpoint's answer (`quota/need.py`):
   `address_unknown` (ADR-1892 §6e): the hub marks the record `owner_due`, and neither the record nor the provider names its account's address (§10.6); its owner logs it in once.
   Its blocker is `manual`; it yields to every cause of the token, and starts neither a login of the platform nor an alert.
   `login_incomplete` (ADR-1892 §6e, blocker `manual`, before every other cause): the record is no subscription, and **the hub removes it**.
-  It names the `version` of the record the device opened, and no other cause does: the hub removes nothing while another version is stored, whatever the device's clock says.
+  It names the `version` of the record the device opened, and no other cause does, and its item always names the `subscription_id`, also of a primary record: the hub removes nothing while another version is stored, whatever the device's clock says.
   The version and the judged body are of one cached row, read once: a login stored before the report leaves the older number in it, so the report changes nothing.
   Without a known version there is no such report.
-  - Its login never completed: the opened record holds no login and nothing a login left (no `relogin`, `expires_at`, `scopes`, plan or account, and no kind of a pasted token), and it is older than 30 minutes, so no login that could fill it still runs.
+  - Its login never completed: the opened record is still its first version, holds no login and nothing a login left (no `relogin`, `expires_at`, `scopes`, plan or account, and no kind of a pasted token), and it is older than 30 minutes, so no login that could fill it still runs.
     A record logged out by its owner keeps what its login left, so it is never one.
   - A login that completed and has ended since - its renewal refused, its token over - is never one, also when nobody names its address: the record keeps its name, use and history and waits for its owner's login.
 - **blocker** - what stops the platform: none (the platform logs it in again itself, §11.7), `mailbox_missing`,

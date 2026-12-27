@@ -16,11 +16,13 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID
 
+import psycopg
 import pytest
 
 from agent_hub.costs import kept, periods, value
 from agent_hub.crypto.encoding import b64u_encode, format_time
 from tests.platform.contracts.harness import CONTRACTS
+from tests.platform.hub import subscription_addresses as scenes
 from tests.platform.hub.billing.support import Bill
 from tests.platform.hub.conftest import switched_off
 from tests.platform.hub.costs.support import OPUS, SONNET, Costs
@@ -231,9 +233,38 @@ def test_the_admin_tells_the_subscriptions_apart(ai: Value) -> None:
     assert "view_only_not_counted" in body["assumptions"]
     # a record without an address in the organization is no row; its use and its price stay in the sums
     ai.hidden(pooled)
-    left = ai.read(period="range", **{"from": format_time(top - 2 * H), "to": format_time(top)})
+    span = {"from": format_time(top - 2 * H), "to": format_time(top)}
+    left = ai.read(period="range", **span)
     assert [row["subscription_id"] for row in left["subscriptions"]] == [own]
     assert left["subscription"] == body["subscription"]
+    page = ai.read(part="subscriptions", period="range", **span)
+    assert ([row["subscription_id"] for row in page["subscriptions"]], page["total"]) == ([own], 1)
+
+
+def test_a_record_from_before_that_needs_a_person_is_no_row_and_keeps_its_cost(
+    ai: Value, owner: psycopg.Connection[Any]
+) -> None:
+    """Its use stays in the sums, so its cost stays beside it."""
+    top = ai.hour()
+    _task, session = ai.costs.session()
+    ai.tokens(session, top - H, 10, 10)
+    record = ai.subscription(top - 30 * H)
+    ai.use(record, ai.org)
+    ai.served(record, session, top - H)
+    span = {"from": format_time(top - 2 * H), "to": format_time(top)}
+    before = ai.read(period="range", **span)
+    assert [row["subscription_id"] for row in before["subscriptions"]] == [record]
+    scenes.legacy(owner, record)
+    ai.costs.execute(
+        "INSERT INTO hub.subscription_need (credential_id, owner_id, cause, blocker, since, fetched_at,"
+        " device_id) SELECT id, owner_id, 'token_expired', 'manual', updated_at, updated_at, id"
+        " FROM hub.credential WHERE id = %s",
+        record,
+    )
+    left = ai.read(period="range", **span)
+    assert (left["subscriptions"], left["subscription"]) == ([], before["subscription"])
+    page = ai.read(part="subscriptions", period="range", **span)
+    assert (page["subscriptions"], page["total"]) == ([], 0)
 
 
 def _counted(ai: Value, params: dict[str, str]) -> dict[str, tuple[str, str | None, bool]]:
