@@ -19,8 +19,9 @@ from psycopg.types.json import Jsonb
 
 from agent_hub.credentials.records import SUBSCRIPTION
 from agent_hub.crypto.encoding import format_time
+from agent_hub.db.pool import transaction
 from agent_hub.errors import HubError
-from agent_hub.subscriptions import hours
+from agent_hub.subscriptions import hours, usagedays
 from agent_hub.subscriptions import verdict as verdict_rule
 from agent_hub.subscriptions.shared import Shared
 from agent_hub.subscriptions.store import KIND_FAMILIES, provider_of
@@ -316,7 +317,15 @@ def test_each_provider_has_a_line_of_its_own_in_a_category(meter: Meter) -> None
     ]
     assert _course(writer) == [("workspace", "claude"), ("workspace", "openai")]
     assert _overview(writer, _at(9), _at(12)) == 7360
-    assert _lines(writer, **span, partial="true") == _lines(writer, **span)
+    # the same from the summed hours, also for the web client, which takes a partial answer (SUB-HOURS-PREPARED)
+    found = _lines(writer, **span)
+    left: bool | None = True
+    while left:
+        with transaction(meter.hub.pool) as connection:
+            left = usagedays.step(connection, usagedays.SUBSCRIPTION_USAGE, meter.hub.clock())
+    assert left is False
+    assert _get(writer, "/v1/me/subscriptions/usage/hours", **span, partial="true")["prepared"] is True
+    assert _lines(writer, **span, partial="true") == _lines(writer, **span) == found
 
 
 def test_the_lines_are_ordered_by_category_and_provider() -> None:

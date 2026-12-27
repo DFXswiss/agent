@@ -1,6 +1,6 @@
 # SUB-HOURS-PROVIDER – contract changes
 
-ADR-027 section 3 (additive); [ADR-896](../../docs/platform/adr/896-workspace-members-see-the-use-of-the-workspace.md) section 6 as amended on 2026-12-27.
+ADR-027 section 3 (additive); [ADR-896](../../docs/platform/adr/896-workspace-members-see-the-use-of-the-workspace.md) section 6.
 The token use per hour names the provider of the subscriptions it counts: before, the hub wrote `claude` on every line, also on the tokens of an `openai_subscription`.
 
 - `api/subscriptions-usage-hours.response.json`: `lines[].provider` is a provider family (`objects.json#/$defs/provider_family`) instead of the one value `claude`.
