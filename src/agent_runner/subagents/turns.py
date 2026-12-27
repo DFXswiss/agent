@@ -13,7 +13,8 @@ answers of `get_subagent_result`.
   suspended child is resumed first (`prompts.resume.Resumer`, with the child's limits and harness line,
   `controller.Subagents.resume_request`). The prompt is registered at the child's guest with the child's sender line
   (`speaker.for_child`: written by the parent, which works on an instruction of the operation's acting user) and
-  prompt ID = operation ID, so a repeated delivery never types twice (`state_conflict` = registered before). The
+  prompt ID = operation ID, so a repeated delivery never types twice (`state_conflict` = registered before), also
+  after a restart of the daemon, which takes the operation up again (PR 3021). The
   result is `{session_id, instruction_id}` once registered. A child that ended (or is stopping) while the instruction
   waited fails it `not_found`; a guest that cannot be reached, or a resume to try again, fails it retryable
   (`upstream_error`: the pipeline retries); a resume that ended the child fails it `not_found`. An instruction to a
@@ -26,7 +27,8 @@ answers of `get_subagent_result`.
   first seen and the VM's journal read up to the guest's head of that moment, at the latest `SETTLE_MAX_S`), the
   parent - when it has not ended - gets
   the ping `subagent.finished` with a ping ID stable per child and instruction (`ping_id`; `ref` stays the child). A
-  restart pings the last turn again with the same ID, which the guest recognises.
+  restart pings the last turn again with the same ID, which the guest recognises. An instruction the guest took and
+  could not hand to the agent (`Instruction.not_taken`) ends without a turn and is pinged the same way.
 - **Idle -> suspend**: a child `idle` for the device's idle time (the hub's `idle.session_s`, ADR-820, as a main
   session) whose newest instruction's turn ended gets the guest control `suspend` and becomes `suspended`; never while
   an instruction is waiting or being handed over (the same per-child lock), and never while a person's terminal is on
@@ -44,7 +46,7 @@ answers of `get_subagent_result`.
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
 from datetime import UTC, datetime
 from typing import Any
 
@@ -204,6 +206,9 @@ class Turns:
             child_id = await retries.current(conn, child_id)
             placed = await remote.get(conn, child_id)
             if placed is None:
+                mine = await instructions.get(conn, op.id) if ctx.resumed else None
+                if mine is not None and (mine.accepted_at or mine.ended_at):  # handed over before the restart
+                    return {"session_id": child_id, "instruction_id": op.id}
                 own_child(await records.get(conn, child_id), parent)
                 await instructions.add(
                     conn,
@@ -217,16 +222,19 @@ class Turns:
             # ADR-631 section 7: a child on another device gets the instruction through the hub
             routed: dict[str, Any] = await self.c.remote.instruct(ctx, placed, prompt)
             return routed
-        return await self.hand_over_waiting(op, parent.id, child_id, prompt)
+        return await self.hand_over_waiting(op, parent.id, child_id, prompt, resumed=ctx.resumed)
 
-    async def hand_over_waiting(self, op: Any, parent_id: str, child_id: str, prompt: str) -> dict[str, Any]:
+    async def hand_over_waiting(
+        self, op: Any, parent_id: str, child_id: str, prompt: str, *, resumed: bool = False
+    ) -> dict[str, Any]:
         """Hand the recorded instruction `op` (its `id` and `actor_id`) over when it is its turn, waiting for it
         (module docstring): of a local parent's `subagent.instruct`, and of a parent on another device whose
-        instruction the hub routed here (`remote.Remote`)."""
+        instruction the hub routed here (`remote.Remote`). `resumed`: the operation was found `executing` after a
+        restart of the daemon."""
         while True:
             changed = self.changed
             async with self.lock(child_id):
-                handed = await self._hand_over(op, parent_id, child_id, prompt)
+                handed = await self._hand_over(op, parent_id, child_id, prompt, resumed=resumed)
             if handed is not None:
                 return handed
             await self._wait(changed)
@@ -240,18 +248,24 @@ class Turns:
                 waiter.cancel()
             await asyncio.gather(*waiters, return_exceptions=True)
 
-    async def _hand_over(self, op: Any, parent_id: str, child_id: str, prompt: str) -> dict[str, Any] | None:
-        """Hand the instruction over when it is its turn (module docstring); None: not yet."""
+    async def _hand_over(
+        self, op: Any, parent_id: str, child_id: str, prompt: str, *, resumed: bool = False
+    ) -> dict[str, Any] | None:
+        """Hand the instruction over when it is its turn (module docstring); None: not yet. After a restart
+        (`resumed`) one that is `delivered` but that the child has not accepted may never have reached the guest - it
+        is written ahead of the registration -, so it is registered again: its prompt ID is the operation's, and a guest
+        that has it answers `state_conflict`."""
         result = {"session_id": child_id, "instruction_id": op.id}
         async with store_session(self.env.db) as conn:
             child = await records.get(conn, child_id)
             mine = await instructions.get(conn, op.id)
             blocked = await instructions.ahead(conn, child_id, op.id)
-        if mine is not None and mine.delivered_at is not None:
+        delivered = mine is not None and mine.delivered_at is not None
+        if delivered and (not resumed or (mine is not None and (mine.accepted_at or mine.ended_at))):
             return result
         if child is None or child.state in FINAL or child.state == "stopping":
             raise OperationFailed("not_found", message=ENDED)
-        if blocked or (child.state not in HANDABLE and child.state not in SUSPENDED):
+        if not delivered and (blocked or (child.state not in HANDABLE and child.state not in SUSPENDED)):
             return None
         if child.state in SUSPENDED:
             async with self.lock(TASK_LOCK + child.task_id):
@@ -292,7 +306,8 @@ class Turns:
                 await self._undeliver(op.id)
                 raise OperationFailed("upstream_error", message=REFUSED) from None
         except (GuestError, RunnerError):
-            await self._undeliver(op.id)
+            if not delivered:  # one from before a restart may be registered already: its state stays until known
+                await self._undeliver(op.id)
             raise OperationFailed("upstream_error", retryable=True, message=UNREACHABLE) from None
         self.c.line(f"instructed child_session_id={child_id} operation_id={op.id}")
         return result
@@ -443,7 +458,11 @@ class Turns:
 
     @staticmethod
     def key(child_id: str, newest: Instruction | None) -> str:
-        return child_id if newest is None else f"{child_id}:{newest.operation_id}"
+        """The end of a turn in this daemon's memory; an instruction that ended without a turn has one of its own: it
+        may be accepted after all (`instructions.accepted`), and that turn's end is handled as well."""
+        if newest is None:
+            return child_id
+        return f"{child_id}:{newest.operation_id}{':not_taken' if newest.not_taken else ''}"
 
     def due(self, child: LocalSession, newest: Instruction | None, idle_for: float) -> bool:
         """Work for an `idle` child (`GRACE_S` passed): the end of its newest turn to handle, or the suspension."""
@@ -453,13 +472,13 @@ class Turns:
 
     def ended_unhandled(self, child: LocalSession, newest: Instruction | None) -> bool:
         """A `working` child whose newest instruction's turn ended and was not handled: a person typed into its pane
-        before the end was handled (KONZEPT E-56); `work` handles the end at once."""
-        return (
-            child.state == "working"
-            and newest is not None
-            and newest.ended_at is not None
-            and self.key(child.id, newest) not in self.turned
-        )
+        before the end was handled (KONZEPT E-56); `work` handles the end at once. Also a `suspended` one whose agent
+        did not take the instruction: its VM stopped before it was `idle` (`Resumer.rest`); after a restart of the
+        daemon within `store.RECENT_S`, like `ping_earlier`."""
+        if newest is None or newest.ended_at is None or self.key(child.id, newest) in self.turned:
+            return False
+        recent = self.env.wall() - newest.ended_at.timestamp() < store.RECENT_S
+        return child.state == "working" or (child.state == "suspended" and newest.not_taken and recent)
 
     async def work(self, child: LocalSession, newest: Instruction | None) -> None:
         """What `due` found: the end of the newest turn when it was not handled yet, else the suspension."""
@@ -471,6 +490,11 @@ class Turns:
 
     async def _turn_ended(self, child: LocalSession, newest: Instruction | None, key: str) -> None:
         if not await self.settled(key, child.vm_id):
+            return
+        if newest is not None and newest.not_taken:
+            self.turned.add(key)
+            self.c.line(f"instruction_not_taken child_session_id={child.id} instruction_id={newest.operation_id}")
+            await self.c.notify_parent(child, ping_id(child.id, newest.operation_id))
             return
         async with store_session(self.env.db) as conn:
             ended_by = await results.turn_end(conn, self.env.storage_key, child)
@@ -556,6 +580,17 @@ class Turns:
             self.c.idle_since.pop(child.id, None)
             self.c.line(f"suspended child_session_id={child.id}")
 
+    async def rest(self, resuming: list[LocalSession], newest: Mapping[str, Instruction]) -> None:
+        """The `resuming` children without an open instruction - the guest refused the one they were resumed for, at
+        once or later (`session_state`), or its operation ended before the hand-over - leave that state, like a main
+        session (`Resumer.rest`)."""
+        unneeded = [
+            child
+            for child in resuming
+            if (child.id not in newest or newest[child.id].ended_at is not None) and not self.lock(child.id).locked()
+        ]
+        await self.resumer.rest(unneeded)
+
     async def wake_child(self, child_id: str) -> str | None:
         """Resume a suspended child for a person's terminal without an instruction (KONZEPT E-56, change of 2026-12-04;
         `terminal.requests.wake`), as the hand-over of its next instruction would: under the child's lock and the
@@ -565,8 +600,8 @@ class Turns:
         outcome; None when there is nothing to wake (no child, not `suspended`/`resuming`) or when it must stay paused
         - the organization's credit is used up or a model pause holds it (`billing.pause.deferred`, as for a main
         session, `Deliverer.wake_session`). A wake that must be tried again puts the child back to `suspended` only when
-        its request never went to the guest and this wake moved it out of `suspended` (`Resumer.wake`, the same for a
-        main session)."""
+        this process moved it to `resuming` and no request went to a guest since, by any attempt (`Resumer.wake`, the
+        same for a main session)."""
         async with self.lock(child_id):
             async with store_session(self.env.db) as conn:
                 child = await records.get(conn, child_id)
@@ -624,7 +659,9 @@ class Turns:
         (`_turn_ended`), else from the instruction's kept message or its own transcript turn (`results.final` with its
         `result_message`, `turn_floor`, `turn_ceiling` and `ceiling_message`), so a turn typed into the pane later is
         not this instruction's result; an instruction from before these columns has the child's newest message, as
-        before."""
+        before. One the agent did not take has no answer, never the one before it (`texts.NOT_TAKEN`)."""
+        if newest.not_taken:
+            return texts.NOT_TAKEN if row.state in ENDING else f"{texts.NOT_TAKEN} {texts.AGAIN}"
         text = self.texts.get(key)
         if text is None:
             async with store_session(reader(self.env.db)) as conn:

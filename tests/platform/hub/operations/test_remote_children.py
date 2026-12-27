@@ -29,7 +29,13 @@ from agent_hub.audit.chain import AUDIT_LOCK, brief_audit_lock, try_audit_lock
 from agent_hub.capacity import room as capacity_room
 from agent_hub.crypto.encoding import format_time
 from agent_hub.db.pool import transaction
-from agent_hub.device.features import AGENT_CODEX, CAPACITY_MOVE, MODEL_ACCESS_ORDER, SUBAGENT_RETRY
+from agent_hub.device.features import (
+    AGENT_CODEX,
+    CAPACITY_MOVE,
+    MODEL_ACCESS_ORDER,
+    PROGRAM_RECORDS,
+    SUBAGENT_RETRY,
+)
 from agent_hub.operations import placement, remote
 from agent_hub.operations.register import CHILD_VERSION_REFUSAL, DEVICE_WAITING_REFUSAL, TASK_LIVE_REFUSAL
 from agent_hub.scheduler import diskroom, jobs, load
@@ -428,7 +434,7 @@ def test_the_routability_of_a_waiting_child_reads_the_assignments_of_its_workgro
     with ops.hub.pool.connection() as connection:
         assert placement.other_mover(connection, UUID(ops.desk.wg), UUID(ops.device.id)) is True
     [(assigned,)] = ops.desk.rows("SELECT count(*) FROM hub.wg_device WHERE wg_id = %s", ops.desk.wg)
-    params = {"wg": ops.desk.wg, "device": ops.device.id, "feature": CAPACITY_MOVE, "runtime": None}
+    params = {"wg": ops.desk.wg, "device": ops.device.id, "features": [CAPACITY_MOVE]}
     indexes, examined = _examined(ops, load.other_structural_sql(), params, table="wg_device")
     assert "wg_device_pkey" in indexes, indexes
     assert examined <= int(assigned), (examined, assigned)
@@ -443,6 +449,33 @@ def _runs_codex(ops: Ops, device: Actor) -> None:
     ops.desk.execute(
         "UPDATE hub.device SET features = array_append(features, %s) WHERE id = %s", AGENT_CODEX, device.id
     )
+
+
+def test_the_routability_of_a_child_of_its_own_program_asks_for_that_program(ops: Ops) -> None:
+    """ADR-1882, amendment of 2026-12-26: `placement.other_mover` counts another device for a child of its own program
+    only when that one announced the program's runtime and what the child's access needs - whatever its state now:
+    offline and closed for new sessions, it still counts."""
+    other = ops.scene.other_device
+    wg, parent = UUID(ops.desk.wg), UUID(ops.device.id)
+
+    def answers() -> list[bool]:
+        """For the program alone, and for an access that needs a further feature of the device as well."""
+        with ops.hub.pool.connection() as connection:
+            return [
+                placement.other_mover(connection, wg, parent, runtime=AGENT_CODEX, needs=needs)
+                for needs in (None, PROGRAM_RECORDS)
+            ]
+
+    _runs_codex(ops, ops.device)  # the parent's device never counts
+    assert answers() == [False, False]
+    _runs_codex(ops, other)
+    assert answers() == [True, False]
+    ops.desk.execute(
+        "UPDATE hub.device SET features = array_append(features, %s) WHERE id = %s", PROGRAM_RECORDS, other.id
+    )
+    _close(ops, other)
+    ops.desk.offline(other)
+    assert answers() == [True, True]
 
 
 def _pinned(ops: Ops, task: str, monkeypatch: pytest.MonkeyPatch) -> None:

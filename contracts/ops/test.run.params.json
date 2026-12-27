@@ -17,7 +17,8 @@
     "cpus": {},
     "vault": {},
     "files": {},
-    "files_from": {}
+    "files_from": {},
+    "model": {}
   },
   "additionalProperties": false
 }

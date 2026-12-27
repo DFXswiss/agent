@@ -31,7 +31,22 @@ free by the product of its free CPU and free RAM share, and the organization by 
 free shares weighted by their CPU cores (`cpus`), in percent (order of 2026-12-16: the product over the devices fell
 towards 0 % with every device added). This is measured headroom - CPU and memory the devices did not use -, not the
 VMs the scheduler could still place. A step without an available device is null, and so is a step in which an
-available device has no figure: the average without it would claim the rest for the whole.
+available device has no figure: the average without it would claim the rest for the whole. `total_missing` says why
+(`total_missing`): null when every step with an available device has a total, else how many such steps have none,
+whether no step of the window has one (`all`), and at most `MISSING_MAX` devices without a figure in them, most steps
+first, each with its reason - `no_cores` (its reported capacity names no positive number of cores) or `no_measurement`
+(its samples gave no CPU or memory share) - and its count of those steps (`devices_total` before the cut). Both paths
+give it alike: the loop over `device_steps` collects the order numbers of the devices without a figure per step, and
+`device_frees` hands over the same numbers per step from the database.
+
+**No central executor's host.** The central executor's host is no device of this chart (`MEMBERS`, the rule
+`agent_hub.device.features.central_host_sql` that the fleet's `CENTRAL_HOSTS_SQL` uses as well): a device whose runner
+announced `host.central_executor` or that any stored central certificate names is not in `devices`, not counted in
+`available` and not weighed in the total, in no step, past or present, and it takes no place under the cap of the
+device list. Unlike the fleet the rule takes no state: a removed or retired host stays out of the past steps too. It
+is a VM on the hub host that sends samples but reports no cores, so it would make every step null. Nothing stored
+needs a repair: `device_capacity_step`, `metric_rollup` and `metric_rollup_2h` hold one row per device (entity) and
+step or bucket, and the total is computed per request from the devices `MEMBERS` lists.
 
 **Runner capacity per person.** The measured CPU core-seconds of the sessions and work VMs of the organization's
 workgroups the caller reads (`wg:read`), integrated by the rule of a task's consumption (ADR-477 section 2): a raw
@@ -46,14 +61,16 @@ bounded while the pass lags. A session counts for its owner, a work VM for the o
 per-session read (`measured_entities`) a part of the plan that starts more than `SESSION_GRACE` after a session ended
 is not read for it; the work VMs are found by their raw samples that name a session of those workgroups and, from the
 rollups, by the totals folded for such a session (`hub.metric_total`), and then attributed by `owners`. `people_of`
-sums per person. Once the back-fill of `runner_usage_entity`, `runner_usage_last`, `runner_usage_2h` and
-`runner_usage_day` reached the window (`usage_progress`), `measured` reads the same per person and bucket instead of
-per session; it applies the lifetime and `SESSION_GRACE` only in the raw part, so samples stamped later than a
-session's end plus the grace count in its rolled-up parts.
+sums per person; `before` and `limit` answer them page by page (`people_page`). Once the back-fill of
+`runner_usage_entity`, `runner_usage_last`, `runner_usage_2h` and `runner_usage_day` reached the window
+(`usage_progress`), `measured` reads the same per person and bucket instead of per session; it applies the lifetime
+and `SESSION_GRACE` only in the raw part, so samples stamped later than a session's end plus the grace count in its
+rolled-up parts.
 """
 
 from __future__ import annotations
 
+import json
 import math
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
@@ -61,8 +78,12 @@ from datetime import UTC, datetime, timedelta
 from typing import Any, cast
 from uuid import UUID
 
-from agent_hub.crypto.encoding import format_time
+from agent_hub.crypto.encoding import b64u_decode, b64u_encode, canonical, format_time
+from agent_hub.crypto.errors import CryptoError
+from agent_hub.device.features import CENTRAL_HOST, central_host_sql
 from agent_hub.errors import HubError
+from agent_hub.events.paging import LIST_DEFAULT, LIST_MAX
+from agent_hub.events.routes import parse_count
 from agent_hub.monitoring import read
 from agent_hub.monitoring.rollup import (
     BUCKET_SECONDS,
@@ -361,15 +382,21 @@ def _share(used: str, whole: str) -> str:
     )
 
 
-def device_frees(
-    connection: Connection, devices: Sequence[Member], window: Window, plan: Plan
-) -> dict[int, list[Weighted]]:
-    """`step index -> (cores, device-free value) of the devices counted in the step`, in the order of `devices`: what
-    the Python loop of `capacity` collects from `device_steps`, computed in the database - each device's share by the
-    rule of `device_free` (`read.share` in `float8`, as Python's `float`), only in the steps of its memberships
-    (`Member.steps`, one row per membership; they never overlap), each with the cores of its member row - so a window of
-    many devices hands over two arrays per step instead of a row per device and step. The weighted average stays
-    Python's (`total_free`), over the same pairs in the same order, so both give the same figure."""
+Counted = tuple[list[Weighted], list[int]]
+"""The devices counted in one step: their cores and `device_free` values in the order of the devices, and the order
+numbers (positions in the device list) of those of them without a figure (`device_free` None: no positive number of
+cores, or no CPU or memory share), ascending."""
+
+
+def device_frees(connection: Connection, devices: Sequence[Member], window: Window, plan: Plan) -> dict[int, Counted]:
+    """`step index -> Counted`: the cores and device-free values of the devices counted in the step, in the order of
+    `devices`, and the order numbers of those without a figure - what the Python loop of `capacity` collects from
+    `device_steps`, computed in the database - each device's share by the rule of `device_free` (`read.share` in
+    `float8`, as Python's `float`; a device without a positive number of cores has no CPU share), only in the steps of
+    its memberships (`Member.steps`, one row per membership; they never overlap), each with the cores of its member row
+    - so a window of many devices hands over three arrays per step instead of a row per device and step. The weighted
+    average stays Python's (`total_free`), over the same pairs in the same order, so both give the same figure, and
+    `total_missing` reads the same order numbers from either path."""
     if not devices:
         return {}
     query, params = _device_query([device.device_id for device in devices], window, plan)
@@ -391,12 +418,14 @@ def device_frees(
         f"WITH s (id, step, cpu, used, present) AS ({query}),"
         " d AS (SELECT * FROM unnest(%(member_ids)s::text[], %(member_cpus)s::int[], %(member_low)s::int[],"
         " %(member_high)s::int[], %(member_ord)s::int[]) AS d (id, cpus, low, high, ord))"
-        f" SELECT s.step, array_agg(d.cpus ORDER BY d.ord), array_agg({free} ORDER BY d.ord)"
+        f" SELECT s.step, array_agg(d.cpus ORDER BY d.ord), array_agg({free} ORDER BY d.ord),"
+        # only the order numbers of the devices without a figure, none in the usual step
+        f" coalesce(array_agg(d.ord ORDER BY d.ord) FILTER (WHERE {free} IS NULL), '{{}}'::int[])"
         " FROM s JOIN d ON d.id = s.id WHERE s.step >= d.low AND s.step < d.high GROUP BY s.step",
         params,
         binary=True,
     ).fetchall()
-    return {int(row[0]): list(zip(row[1], row[2], strict=True)) for row in rows}
+    return {int(row[0]): (list(zip(row[1], row[2], strict=True)), [int(order) for order in row[3]]) for row in rows}
 
 
 def _device_query(ids: Sequence[str], window: Window, plan: Plan) -> tuple[str, dict[str, Any]]:
@@ -500,11 +529,13 @@ MEMBERS = (
     " LEFT JOIN hub.membership_entry r ON r.org_id = s.org_id AND r.seq = s.removed_seq"
     " WHERE s.org_id = %(org)s AND s.kind = 'device' AND j.received_at < %(end)s"
     " AND (s.removed_seq IS NULL OR r.received_at > %(start)s) AND (d.retired_at IS NULL OR d.retired_at > %(start)s)"
+    f" AND NOT {central_host_sql('d', '%(central)s')}"
     " GROUP BY d.id ORDER BY d.enrolled_at DESC, d.id DESC LIMIT %(limit)s"
 )
 """The device members of an org with their memberships that meet the window `[start, end)`, not retired before it,
 in the order of the device list, at most `limit` (a removal without its stored entry is never taken for none: that
-membership is left out)."""
+membership is left out) - never a central executor's host (`central_host_sql`, whatever its state: a removed or retired
+host stays out of the past steps too), so such a host takes no place under `limit`."""
 
 
 def members(connection: Connection, org: UUID, window: Window) -> tuple[list[Member], bool]:
@@ -512,7 +543,7 @@ def members(connection: Connection, org: UUID, window: Window) -> tuple[list[Mem
     (`agent_hub.workgroups.read.DEVICES_MAX`), and whether there were more."""
     cap = workgroups_read.DEVICES_MAX
     rows = connection.execute(
-        MEMBERS, {"org": org, "start": window.start, "end": window.end, "limit": cap + 1}
+        MEMBERS, {"org": org, "start": window.start, "end": window.end, "central": CENTRAL_HOST, "limit": cap + 1}
     ).fetchall()
     found = [
         Member(row[0], row[1], Capacity.of(row[2]).json().get("cpus"), tuple(zip(row[4], row[5], strict=True)), row[3])
@@ -530,7 +561,7 @@ def capacity(connection: Connection, org: UUID, user: UUID, window: Window) -> d
         plan = device_plan(window, *progress(connection), steps_progress(connection))
         lines = len(devices) <= DEVICE_LINES
         found: dict[str, dict[int, tuple[Any, ...]]] = {}
-        frees: dict[int, list[Weighted]] = {}
+        frees: dict[int, Counted] = {}
         if lines:
             found = device_steps(connection, [device.device_id for device in devices], window, plan)
         else:
@@ -538,26 +569,66 @@ def capacity(connection: Connection, org: UUID, user: UUID, window: Window) -> d
             frees = device_frees(connection, devices, window, plan)
     moments = window.moments()
     shown = []
-    free: list[list[Weighted]] = [frees.get(index, []) for index in range(len(moments))]
-    for device in devices:
+    steps: list[Counted] = [frees.get(index, ([], [])) for index in range(len(moments))]
+    for order, device in enumerate(devices):
         points: list[list[Any]] = [[moment, None] for moment in moments] if lines else []
         counted = device.steps(window)
         # only the steps of its memberships the device sent samples in; each step's list keeps the order of the devices
         # (`found` holds rows only with device lines: without them the database handed over `frees` above)
         for index, values in found.get(device.device_id, {}).items():
-            if any(index in steps for steps in counted):
+            if any(index in span for span in counted):
                 value = device_free(values[0], device.cpus, values[1], values[2])
-                free[index].append((device.cpus, value))
+                steps[index][0].append((device.cpus, value))
+                if value is None:
+                    steps[index][1].append(order)
                 points[index][1] = _percent(value)
         name = {} if device.name_hint is None else {"name_hint": device.name_hint}
         shown.append({"device_id": device.device_id, **name, "cpus": device.cpus, "points": points})
+    totals = [total_free(free) for free, _ in steps]
     return {
         **window.json(),
-        "points": [[moment, total_free(free[index])] for index, moment in enumerate(moments)],
-        "available": [[moment, len(free[index])] for index, moment in enumerate(moments)],
+        "points": [[moment, totals[index]] for index, moment in enumerate(moments)],
+        "available": [[moment, len(steps[index][0])] for index, moment in enumerate(moments)],
+        "total_missing": total_missing(devices, steps, totals),
         "devices": shown,
         "devices_truncated": truncated,
         "device_points": lines,
+    }
+
+
+MISSING_MAX = 10
+"""The most devices `total_missing` names (`devices`, most steps first); `devices_total` counts them all."""
+
+
+def total_missing(
+    devices: Sequence[Member], steps: Sequence[Counted], totals: Sequence[float | None]
+) -> dict[str, Any] | None:
+    """Why the total of a step is missing (`total_missing` of `GET /v1/monitoring/capacity`, module docstring): None
+    when every step with an available device has a total; else how many such steps have none (`steps`), whether no step
+    of the window has a total (`all`), and the devices without a figure in them (at most `MISSING_MAX`, by those steps
+    descending, then in the order of `devices`; `devices_total` before the cut), each with its reason - `no_cores`
+    when its reported capacity names no positive number of cores, else `no_measurement` (its samples gave no CPU or
+    memory share) - and its count of those steps. `steps` holds the counted devices of each step and the order numbers
+    of those without a figure, the same from `device_frees` and from the loop over `device_steps`."""
+    gaps = sum(1 for (free, _), total in zip(steps, totals, strict=True) if free and total is None)
+    if gaps == 0:
+        return None
+    counts: dict[int, int] = {}
+    for _, orders in steps:
+        for order in orders:
+            counts[order] = counts.get(order, 0) + 1
+    named = sorted(counts.items(), key=lambda item: (-item[1], item[0]))
+    listed = []
+    for order, count in named[:MISSING_MAX]:
+        device = devices[order]
+        name = {} if device.name_hint is None else {"name_hint": device.name_hint}
+        reason = "no_measurement" if device.cpus is not None and device.cpus > 0 else "no_cores"
+        listed.append({"device_id": device.device_id, **name, "reason": reason, "steps": count})
+    return {
+        "steps": gaps,
+        "all": all(total is None for total in totals),
+        "devices": listed,
+        "devices_total": len(named),
     }
 
 
@@ -864,9 +935,58 @@ def measured_entities(
     return [Measured(str(row[0]), str(row[1]), float(row[2]), int(row[3]), int(row[4])) for row in rows]
 
 
-def runner_usage(connection: Connection, org: UUID, user: UUID, window: Window, now: datetime) -> dict[str, Any]:
-    """`GET /v1/monitoring/runner-usage` (module docstring) by the hub clock `now`; `404 not_found` for a caller who is
-    no member of `org`."""
+@dataclass(frozen=True)
+class PeoplePage:
+    """One page of the runner usage's people: at most `limit` after the person `(core-seconds, user ID)` of the
+    cursor."""
+
+    limit: int
+    before: tuple[float, str] | None = None
+
+
+def person_cursor(core_seconds: float, user_id: str) -> str:
+    """The opaque cursor of a person in the order of `people_of`; the core-seconds as the exact text of the float, for
+    canonical JSON holds integers only."""
+    return b64u_encode(canonical({"core_seconds": repr(core_seconds), "id": user_id}))
+
+
+def parse_page(before: str | None, limit: str | None) -> PeoplePage | None:
+    """The page a request asks for, None without `before` and `limit`: then the answer holds everybody."""
+    if before is None and limit is None:
+        return None
+    count = parse_count(limit, LIST_DEFAULT, 1, LIST_MAX)
+    if before is None:
+        return PeoplePage(count)
+    try:
+        data = json.loads(b64u_decode(before))
+        found = (float(data["core_seconds"]), str(UUID(data["id"])))
+        if not math.isfinite(found[0]) or person_cursor(*found) != before:
+            raise ValueError("not a cursor")
+    except (CryptoError, ValueError, TypeError, KeyError, AttributeError, OverflowError, RecursionError):
+        raise _invalid("/before") from None
+    return PeoplePage(count, found)
+
+
+def people_page(usage: dict[str, Any], page: PeoplePage) -> dict[str, Any]:
+    """`usage` (`people_of`) with the people of one page and `next_before`; its `total` stays the total of everybody.
+    The figures are measured anew with every request, so between two pages a person whose use grew can move up and be on
+    neither page, and one whose use fell can move down and be on both: a client keeps one row per person and reads the
+    first page again for the present order."""
+    people = usage["people"]
+    if page.before is not None:
+        after = (-page.before[0], page.before[1])
+        people = [person for person in people if (-person["core_seconds"], person["user_id"]) > after]
+    shown = people[: page.limit]
+    more = len(people) > page.limit
+    cursor = person_cursor(shown[-1]["core_seconds"], shown[-1]["user_id"]) if more else None
+    return {**usage, "people": shown, "next_before": cursor}
+
+
+def runner_usage(
+    connection: Connection, org: UUID, user: UUID, window: Window, now: datetime, *, page: PeoplePage | None = None
+) -> dict[str, Any]:
+    """`GET /v1/monitoring/runner-usage` (module docstring) by the hub clock `now`, everybody or one `page`;
+    `404 not_found` for a caller who is no member of `org`."""
     with connection.transaction():
         _no_jit(connection)
         wgs = read.readable_wgs(connection, org, user)
@@ -876,4 +996,9 @@ def runner_usage(connection: Connection, org: UUID, user: UUID, window: Window, 
         found = read_by(connection, org, wgs, window, plan)
     span = plan.pending
     pending = None if span is None else {"from": format_time(span[0]), "to": format_time(span[1])}
-    return {**window.json(), "pending": pending, **people_of(found, window.seconds)}
+    usage_of = people_of(found, window.seconds)
+    return {
+        **window.json(),
+        "pending": pending,
+        **(usage_of if page is None else people_page(usage_of, page)),
+    }

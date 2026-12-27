@@ -1,9 +1,6 @@
 """Review 2 falls back to the base's model whenever its preferred model cannot be used for a task (ADR-1882, amendment
 of 2026-12-23; rule E-76, ADR-820).
 
-The owner's decision of 2026-12-23, in his words: "wenn astra nicht verfügbar, egal welcher grund, dann auf fable
-zurückfallen, zum beispiel wenn zu wenig freies abo kontingent, dann fable".
-
 A base of the approval policy may name a preferred Review 2 model with its program beside its `review2_model`
 (`agent_hub.automerge.rules.policy`). While the preferred model is in effect (`policy.in_effect`), a review subagent of
 a task asks for it (`agent_hub.agents.review_child`); whenever the preferred model cannot be used for that task, the
@@ -22,11 +19,18 @@ the base's `review2_model` instead (`agent_hub.operations.register`). The reason
   hub keeps of it (`limits.EXHAUSTED`, `limits.BLOCKED`, a `limits.REFUSED_MODEL` of the preferred model) or its newest
   reading (`quotas.subscription_state`) - and the owner holds no API key of the family;
 - `start_failed`: a reviewer of the program for this task failed before it worked, within `start_window`
-  (`START_FAILED_SQL`);
-- `no_device`: no device takes the reviewer now - none announces the program's runtime and takes a remote child with
-  room (`agent_hub.operations.placement.device_for` answers None for it), decided before the registration's checks
-  judge the request; and a refused reviewer's next attempt that no device of the program takes now
-  (`agent_hub.sessions.child_retry.start`) runs on the base's model as well.
+  (`START_FAILED_SQL`) - for another reason than a lack of room (`capacity_exhausted`) or a device that gave it no VM
+  (`stalled` before `vm_ready`, ADR-2928), which say nothing about the program or the model;
+- `no_device`: no other device of the workgroup could ever start the reviewer - no active one the scheduler could take
+  announces the program's runtime and takes a remote child (`agent_hub.operations.placement.startable`), decided before
+  the registration's checks judge the request; the next attempt of a refused reviewer falls back by the same rule
+  (`agent_hub.sessions.child_retry.startable`).
+
+**Devices that cannot take the reviewer now are no reason** (ADR-1882 amendment of 2026-12-26): while the devices that
+announce the program's runtime are closed for new sessions (a runner rollout pauses each for minutes), offline or full,
+the reviewer keeps the preferred model and waits like every other child, until the sweep places it on one of them, also
+where the parent's own device, which never starts it, had room for the base's model. The wait has no bound of its own: a
+first child ends once it waited `agent_hub.sessions.child_retry.OVERDUE`, and an attempt waits as every attempt does.
 
 The next attempt of a reviewer a device refused for lack of capacity is judged again by the same access rule before a
 device is sought (`agent_hub.sessions.child_retry.usable`): with no usable access it falls back with `quota` or
@@ -109,16 +113,22 @@ class Fallback:
 START_FAILED_SQL = (
     "SELECT EXISTS (SELECT 1 FROM hub.session s JOIN hub.session_combination sc ON sc.session_id = s.id"
     " WHERE s.task_id = %s AND s.created_at >= %s AND s.state = 'failed' AND s.first_working_at IS NULL"
-    " AND sc.agent_program = %s)"
+    " AND s.state_reason IS DISTINCT FROM 'capacity_exhausted' AND sc.agent_program = %s"
+    " AND (s.state_reason IS DISTINCT FROM 'stalled' OR EXISTS (SELECT 1 FROM hub.session_transition t"
+    " WHERE t.session_id = s.id AND t.state = 'vm_ready')))"
 )
 """A reviewer of the program for the task failed before it worked, created within `start_window`: the task's sessions
 of the window by the index `session_task` (task, creation), each probing `hub.session_combination` by its primary key
-(only a review child of the second program has a row there, `agent_hub.agents.review_child.pin`)."""
+(only a review child of the second program has a row there, `agent_hub.agents.review_child.pin`). One a device had no
+room for (`capacity_exhausted`, `agent_hub.sessions.child_retry.REASON`) is left out, and so is one whose start the hub
+ended because its device gave it no VM (`stalled` without a transition `vm_ready`, read by the primary key of
+`hub.session_transition`; `agent_hub.failover.watchdog.PLACE_SECONDS`, ADR-2928): devices never decide the model of a
+review (module docstring)."""
 
 
 def start_failed(connection: Connection, task: UUID, program: str, now: datetime) -> bool:
-    """Whether a reviewer of `program` for `task` failed before it worked within `start_window`
-    (`START_FAILED_SQL`)."""
+    """Whether a reviewer of `program` for `task` failed before it worked within `start_window`, for another reason
+    than a device without room or without a VM for it (`START_FAILED_SQL`)."""
     row = connection.execute(START_FAILED_SQL, (task, now - start_window(), program)).fetchone()
     return bool(row is not None and row[0])
 

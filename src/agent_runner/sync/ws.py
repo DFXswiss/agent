@@ -307,6 +307,9 @@ CENTRAL_BUILD = "ci.central_build"
 PLACED_CHECK = "ci.placed_check"
 """Announced by a device with a CI area: it runs the CI checks the hub places on it (ML-20, `features`;
 `agent_runner.ci.placed.FEATURE`)."""
+MEASURING = "ci.measuring"
+"""Announced by a device with a CI area: it hosts the VMs of the measuring runs the hub places on it (ADR-2852,
+`features`; `agent_runner.ci.measuring.FEATURE`)."""
 CENTRAL_FEATURES = ("central.requests", "central.measurement", "central.revocation")
 """What a central executor of this release takes (ADR-538 steps P2 and P4; the hub's
 `agent_hub.central.store.FEATURES`): the device requests that need a credential (`claude.login`, `credential.check`,
@@ -426,6 +429,8 @@ def features(context: Any) -> tuple[str, ...]:
         # ML-20: it runs the CI checks the hub places on it from another device's controller (`ci.placed`), in its CI
         # VMs as its own; the hub places one only while the switch `ci_check_anywhere` is on
         found.append(PLACED_CHECK)
+        # ADR-2852: it hosts the VMs of the measuring runs (`ci.measuring`), which the hub places and orders alone
+        found.append(MEASURING)
     from agent_runner.relay.tasks import configured  # noqa: PLC0415 - the relay's task imports the model area
 
     if configured(context):

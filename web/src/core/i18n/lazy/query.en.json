@@ -1,7 +1,7 @@
 {
   "label": "Query",
   "placeholder": "For example: status = todo AND assignee = currentUser()",
-  "help": "Fields, operators, values and functions of the query language; the hub evaluates what it holds, your browser the sealed fields.",
+  "help": "Write the filter with the fields, operators, values and functions of the query language. The hub evaluates what it holds, your browser the sealed fields.",
   "apply": "Apply query",
   "clear": "Clear query",
   "suggestions": "Suggestions",

@@ -66,7 +66,7 @@ Every Python file of the group was read completely at commit `c8fe59380480b3318b
 - `src/agent_runner/prompts/queue.py` | SE-25
 - `src/agent_runner/prompts/reconcile.py` | none - step wiring only
 - `src/agent_runner/prompts/release.py` | SE-33, SE-34
-- `src/agent_runner/prompts/resume.py` | SE-35, SE-36, SE-37, SE-38
+- `src/agent_runner/prompts/resume.py` | SE-29, SE-35, SE-36, SE-37, SE-38
 - `src/agent_runner/prompts/retention.py` | MI-19
 - `src/agent_runner/prompts/session_prompt.py` | none - wiring only
 - `src/agent_runner/prompts/session_state.py` | SE-13
@@ -323,7 +323,7 @@ Every Python file of the group was read completely at commit `c8fe59380480b3318b
 - names: agent_runner.sessions.service:SessionService._interrupted, agent_runner.sessions.service:SessionService.store_lost, agent_runner.sessions.service:INTERRUPTED, agent_runner.sessions.service:NO_LOCAL, agent_runner.subagents.controller:Subagents.reconcile, agent_runner.subagents.controller:Subagents._orphan, agent_runner.subagents.controller:Subagents._interrupted,
   agent_runner.subagents.controller:FRESH_S, agent_runner.subagents.controller:ORPHAN_REASON
 - kind: fallback, threshold, local-state
-- decides: that a start interrupted by a daemon restart fails `device_shutdown` (it is never taken up again), that a session the hub lists but the store does not know is reported `failed` or `stopped`, that an unstarted child fails `agent_start_failed`, and that a child the hub does not list yet is not stopped for 60 s.
+- decides: that a start interrupted by a daemon restart fails `device_shutdown` (only a child whose request is still executing is taken up again, ADR-3021), that a session the hub lists but the store does not know is reported `failed` or `stopped`, that an unstarted child fails `agent_start_failed`, and that a child the hub does not list yet is not stopped for 60 s.
 - inputs: local session rows and start tasks, the desired state, the device wall clock.
 - hub knows today: the outcome; it then starts a successor by its own rules.
 - two devices differ: the outcome of a restart depends on the device release; the 60 s rule guesses at a stale desired state by the device clock.
@@ -508,11 +508,12 @@ Every Python file of the group was read completely at commit `c8fe59380480b3318b
 - risk: medium
 
 ### SE-29  Retries of a prompt hand-over to the guest
-- where: `src/agent_runner/prompts/deliver.py` `Deliverer.backoff` (261, renamed by develop #706, which also calls it from `telegram.inbound`), `_head` (596-602), `_guest_refused` (877), `loop` (1065)
-- names: agent_runner.prompts.deliver:Deliverer.backoff, agent_runner.prompts.deliver:Deliverer._guest_refused, agent_runner.prompts.deliver:BACKOFF_MIN_S, agent_runner.prompts.deliver:BACKOFF_MAX_S, agent_runner.prompts.deliver:TYPED_RETRY_S, agent_runner.prompts.deliver:PERIOD_S, agent_runner.prompts.deliver:REFRESH_TIMEOUT_S, agent_runner.prompts.deliver:GUEST_REFUSED
+- where: `src/agent_runner/prompts/deliver.py` `Deliverer.backoff` (261, renamed by develop #706, which also calls it from `telegram.inbound`), `_head` (596-602), `_guest_refused` (877), `loop` (1065); `src/agent_runner/prompts/resume.py` `Resumer.rest`
+- names: agent_runner.prompts.resume:Resumer.rest, agent_runner.prompts.resume:REST_S, agent_runner.prompts.deliver:Deliverer.backoff, agent_runner.prompts.deliver:Deliverer._guest_refused, agent_runner.prompts.deliver:BACKOFF_MIN_S, agent_runner.prompts.deliver:BACKOFF_MAX_S, agent_runner.prompts.deliver:TYPED_RETRY_S,
+  agent_runner.prompts.deliver:PERIOD_S, agent_runner.prompts.deliver:REFRESH_TIMEOUT_S, agent_runner.prompts.deliver:GUEST_REFUSED
 - kind: retry-policy, fallback
-- decides: when a hand-over is sent again (1-30 s backoff, again after 150 s without a result) and what the guest's refusal means (`state_conflict` kept, `not_found` routable again, anything else refused for good as `prompt_guest_refused`).
-- inputs: guest answers, row ages, the session's backoff state in memory.
+- decides: when a hand-over is sent again (1-30 s backoff, again after 150 s without a result), what the guest's refusal means (`state_conflict` kept, `not_found` routable again, anything else refused for good as `prompt_guest_refused`), and that a session whose prompt fell away reports its agent as ready (`idle`) or not running (`suspended`) after 30 s with nothing to hand over.
+- inputs: guest answers (also the agent's ready report), row ages, the session's backoff state in memory.
 - hub knows today: the outcome of a final refusal (audit).
 - two devices differ: timing only; a repeat never delivers twice (the guest keys by `prompt_id`).
 - verdict: stays
@@ -753,7 +754,7 @@ Every Python file of the group was read completely at commit `c8fe59380480b3318b
 - where: `src/agent_runner/operations/pipeline.py` `_interrupted` (179), `process` (491)
 - names: agent_runner.operations.pipeline:_interrupted, agent_runner.operations.pipeline:INTERRUPTED_ACTIONS, agent_runner.operations.pipeline:INTERRUPTED
 - kind: fallback, policy-check
-- decides: that such an operation ends `failed` / `timeout` and is never run twice, retryable for most types and not retryable for the types of a fixed list (the Pages deploy and rollback types).
+- decides: that such an operation ends `failed` / `timeout` and is never run twice, but for `test.run`, `subagent.request` and `subagent.instruct`, which are taken up again (ADR-3021); retryable for most types and not retryable for the types of a fixed list (the Pages deploy and rollback types).
 - inputs: the local row's state, a list in the installed code.
 - hub knows today: the outcome.
 - two devices differ: a new type with an outside effect is "retryable" on a device whose list does not name it yet, so the agent repeats a deployment.

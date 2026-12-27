@@ -310,6 +310,9 @@ export function RetiredNotices(props: {
       }
       testId="devices.retired"
     >
+      <p className="px-4 text-sm text-gray-700" data-testid="devices.retired.remove-each">
+        {t('devices.retired.remove-each')}
+      </p>
       <ResponsiveTable
         label={t('devices.retired.title')}
         columns={columns}

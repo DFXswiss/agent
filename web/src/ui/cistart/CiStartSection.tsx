@@ -25,6 +25,7 @@ import { loadTarget, type MergeTarget } from '../../core/merges/api';
 import { deepLinkPath } from '../../core/pulls/deeplink';
 import { requestErrorCode } from '../../core/requests/client';
 import { CARD_FORM, CARD_SECTION, CARD_TITLE, FORM_LABEL } from '../calm/Card';
+import { Info, InfoField, InfoRow } from '../calm/Info';
 import { Overview, OverviewList } from '../calm/Overview';
 import { TimeLabel } from '../calm/TimeLabel';
 import { useI18n } from '../i18n';
@@ -152,13 +153,20 @@ export function CiStartSection({
   const workgroup = directory.workgroups.get(wg) ?? t('pulls.wg.unnamed');
   return (
     <section className={CARD_SECTION} aria-labelledby={headingId} data-testid="ci.start.section" data-wg={wg}>
-      <h2 id={headingId} className={`${CARD_TITLE} flex min-w-0 flex-wrap items-baseline gap-x-2`}>
-        {t('ci.start.title')}
-        <span className="min-w-0 text-xs font-normal tracking-normal text-gray-500 [overflow-wrap:anywhere]">
-          {t('ci.start.workgroup', { name: workgroup })}
-        </span>
-      </h2>
-      <p className="m-0 text-sm text-gray-600">{t('ci.start.intro')}</p>
+      <InfoRow
+        info={
+          <Info topic={t('ci.start.title')} testId="ci.start.info">
+            {t('ci.start.intro')}
+          </Info>
+        }
+      >
+        <h2 id={headingId} className={`${CARD_TITLE} flex min-w-0 flex-wrap items-baseline gap-x-2`}>
+          {t('ci.start.title')}
+          <span className="min-w-0 text-xs font-normal tracking-normal text-gray-500 [overflow-wrap:anywhere]">
+            {t('ci.start.workgroup', { name: workgroup })}
+          </span>
+        </h2>
+      </InfoRow>
       {target.kind === 'failed' && (
         <p role="alert" className="text-sm text-red-800" data-testid="ci.start.target.failed" data-code={target.code}>
           {t('ci.start.failed')}
@@ -185,16 +193,24 @@ export function CiStartSection({
               {ready.headSha.slice(0, SHORT)}
             </code>
           </p>
-          <label className={FORM_LABEL}>
-            {t('ci.start.names')}
-            <input
-              className={FIELD}
-              value={names}
-              onChange={(event) => setNames(event.target.value)}
-              placeholder={t('ci.start.every')}
-              data-testid="ci.start.names"
-            />
-          </label>
+          <InfoField
+            info={
+              <Info topic={t('ci.start.names')} testId="ci.start.names.info">
+                {t('ci.start.names.explain')}
+              </Info>
+            }
+          >
+            <label className={FORM_LABEL}>
+              {t('ci.start.names')}
+              <input
+                className={FIELD}
+                value={names}
+                onChange={(event) => setNames(event.target.value)}
+                placeholder={t('ci.start.every')}
+                data-testid="ci.start.names"
+              />
+            </label>
+          </InfoField>
           <button type="submit" className={PRIMARY} disabled={chosen === null || busy} data-testid="ci.start.ask">
             {busy ? t('ci.start.asking') : t('ci.start.ask')}
           </button>

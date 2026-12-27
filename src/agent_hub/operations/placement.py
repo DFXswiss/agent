@@ -12,11 +12,12 @@ already holds the global audit lock (`agent_hub.operations.register`), so two re
   device chosen for the task by hand binds no child to it, rule E-78 point 6) that are eligible as the scheduler
   judges them (`agent_hub.capacity.room.eligible`: online, at or above the minimum runner version, with the keys of
   the workgroup's scope and the owner's credential key, paid, with a fresh load score and a free place), in one order
-  for every candidate (`order`): the least strained first (`agent_hub.scheduler.core.room_key`, ADR-1284: VMs wait in
-  its queue, or it has no free VM slot and no ready pool VM), then the scheduler's order among equals (the smallest
-  occupancy once it takes the child, then the lowest load score - or, while the switch `placement_free_figure` is on
-  and every eligible device has a free figure, that figure, the freer first, ADR-2020 D-2020-15, ML-22 - then the turn
-  of the decision's round, ADR-1452);
+  for every candidate (`order`): a device whose runner is delayed after every other one
+  (`agent_hub.scheduler.core.delayed`), the least strained first (`agent_hub.scheduler.core.room_key`, ADR-1284: VMs
+  wait in its queue, or it has no free VM slot and no ready pool VM), then the scheduler's order among equals (the
+  smallest occupancy once it takes the child, then the lowest load score - or, while the switch
+  `placement_free_figure` is on and every eligible device has a free figure, that figure, the freer first, ADR-2020
+  D-2020-15, ML-22 - then the turn of the decision's round, ADR-1452);
 - the child goes to the first candidate in that order that may take it (`usable`: the parent's device, or another
   device when both runners announced `capacity.move`, below) and has **room** for it - which says that it is not
   **short** either: a short device's capacity warning is on (`agent_hub.capacity.room.is_short`), and a device whose
@@ -42,8 +43,9 @@ already holds the global audit lock (`agent_hub.operations.register`), so two re
   the parent's task holds that many sessions or the parent's device that many waiting first children already
   (`Waits.full`, `agent_hub.operations.register.TASK_LIVE_REFUSAL` and `DEVICE_WAITING_REFUSAL`, as the other
   subagent limits of ADR-088 section 2), so a parent never waits for a child that cannot start.
-  A child of its own program never waits (ADR-1882: `other_mover` does not ask whether another device runs that
-  program): with no device of that program with room now, the registration takes the reviewer's fallback model
+  A child of its own program (ADR-1882) waits by the same rule: `other_mover` asks for that program's runtime as well,
+  so a reviewer waits for a device of its program that is closed for new sessions, offline or full now, and only where
+  no other device could ever run it the registration takes its fallback model
   (`agent_hub.operations.register._review_fallback`, reason `no_device`).
 
 **The parent's location is no condition** (rule E-92, ADR-1774 section 1 point 3, gap V5): the parent's device is one
@@ -69,9 +71,10 @@ answers `Waits`:
   parent without `capacity.move` stay with the parent's device, except below the minimum runner version
   (`below_minimum`) or for a child of its own program (ADR-1882), both None;
 - else the parent's device - never a candidate for a child of its own program - keeps the child while it is a
-  candidate with room, not strained (`room_key`) and its `balance_key` (strain, occupancy once it takes the child, by
-  ML-22 the free figure; a tie keeps it) is at most that of the first other candidate with room whose runner announced
-  `capacity.move`, which takes it otherwise; with none the parent's device, also a full one, or None in both cases.
+  candidate with room, not strained (`room_key`) and its `balance_key` (delayed runner, strain, occupancy
+  once it takes the child, by ML-22 the free figure; a tie keeps it) is at most that of the first other candidate with
+  room whose runner announced `capacity.move`, which takes it otherwise; with none the parent's device, also a full
+  one, or None in both cases.
 
 The sweep places a first child that waits without a device only while the switch is on
 (`agent_hub.scheduler.reschedule`); off, no such child is created, and one left from a time the switch was on is
@@ -83,8 +86,11 @@ for a bound task (test workgroup, dedicated Mac) or a parent without `capacity.m
 starts a kept child from the registration answer, which names no program. Only another candidate that announced the
 program's runtime and `capacity.move`; without another candidate that runs it, and for a bound task or a parent
 without `capacity.move`, `device_for` answers None; with one that runs it but none usable with room now it answers
-`Waits` with `routable` False. In both cases the registration takes the reviewer's fallback model, or refuses it where
-the parent's device cannot start the fallback (`agent_hub.operations.register._review_fallback`).
+`Waits`, which waits like that of any child (`other_mover`): closed for new sessions, offline and full are states of the
+moment and never decide the program or the model of a child. Only where no other device could ever start it
+(`startable`: None, or `Waits` that is neither `routable` nor `full`) the registration takes the reviewer's fallback
+model, or refuses it where the parent's device cannot start the fallback
+(`agent_hub.operations.register._review_fallback`).
 
 **Protocol compatibility** (ADR-1284 decision 6, no switch): a child goes elsewhere only when the parent's device and
 the child's both announced `capacity.move` (`agent_hub.device.features.CAPACITY_MOVE`): an older runner's parser refuses
@@ -157,6 +163,7 @@ from agent_hub.scheduler.core import (
     Fit,
     NoPlacement,
     choose,
+    delayed,
     free_key,
     free_ordered,
     room_key,
@@ -283,10 +290,10 @@ def device_for(
     `agent_hub.agents.review_child`) and goes only to another device that announced that program's runtime and takes a
     remote child (`capacity.move`), never to the parent's device (ADR-1882, amendment "the reviewer never starts on its
     parent's device" of 2026-12-21: the parent's runner would start it without its program); with no other candidate
-    that runs it the answer is None, and such a child never waits without a device (`other_mover` asks only for another
-    device of `capacity.move`, not for one that runs the child's program, so such a child could wait for a device that
-    never starts it), so with candidates that run it but none usable with room the answer is `Waits` with `routable`
-    False; the registration takes the reviewer's fallback for both (`agent_hub.operations.register._review_fallback`).
+    that runs it the answer is None; with candidates that run it but none usable with room now the answer is `Waits`,
+    `routable` while another device could ever start it (`other_mover` with `runtime` and `needs`), and the reviewer
+    waits as any child. The registration takes the reviewer's fallback only where no device could (`startable`,
+    `agent_hub.operations.register._review_fallback`).
     `needs`: a feature the child's access needs of its device besides that runtime (`combinations.Combination.needs`: a
     reviewer whose only usable subscription is a further record of its organization); only such a device is a candidate.
     That is `_by_order` while the switch `child_anywhere` is on; off, the decision is `_beside_parent`'s, never `Waits`
@@ -354,38 +361,54 @@ def _by_order(
     if chosen is not None:
         return UUID(chosen.device_id)
     # no usable eligible device with room: never a full or ineligible device, and never the parent's for want of one.
-    # The child waits only where a device could ever start it: the parent's own, whose session runs there, once its
-    # runner takes a child placed later (`subagent.beside`, ADR-2928), or another device of the workgroup that takes a
-    # remote child, runs the program the task is pinned to and that the scheduler could ever take for it
-    # (`other_mover`), only a child of its task's program (neither asks whether that device runs a child's own program,
-    # ADR-1882), and only below the bounds of the hub settings on waiting children (`waiting_full`, `Waits.full`); else
-    # it is denied
-    could = (
-        moving
-        and runtime is None
-        and (
-            announced(connection, parent_device, SUBAGENT_BESIDE)
-            or other_mover(connection, task.wg_id, parent_device, task.id)
-        )
+    # The child waits only where a device could ever start it: another device of the workgroup that takes a remote
+    # child, runs the program the task is pinned to and the child's own one (ADR-1882) and that the scheduler could ever
+    # take for it (`other_mover`), or for a child of its task's program the parent's own device, whose session runs
+    # there, once its runner takes a child placed later (`subagent.beside`, ADR-2928); and only below the bounds of the
+    # hub settings on waiting children (`waiting_full`, `Waits.full`). Else it is denied, or a reviewer of its own
+    # program that no other device could ever start falls back (`startable`)
+    could = moving and (
+        (runtime is None and announced(connection, parent_device, SUBAGENT_BESIDE))
+        or other_mover(connection, task.wg_id, parent_device, task.id, runtime=runtime, needs=needs)
     )
     full = waiting_full(connection, task.id, parent_device) if could else None
     reason = waiting_reason(candidates, eligible, ordered, now)
     return Waits(reason, routable=could and full is None, full=full)
 
 
-def other_mover(connection: Connection, wg_id: UUID, parent_device: UUID, task_id: UUID | None = None) -> bool:
+def startable(found: UUID | Waits | None) -> bool:
+    """Whether a device of the workgroup starts the child `device_for` answered `found` for, now or once it can: a
+    device, or a wait that some device could end (`Waits.routable`, also one only a bound on waiting children refuses,
+    `Waits.full`). False means no other device could ever run it: only then a reviewer of its own program runs on its
+    fallback model (`agent_hub.operations.register._review_fallback`, reason `no_device`)."""
+    if isinstance(found, Waits):
+        return found.routable or found.full is not None
+    return found is not None
+
+
+def other_mover(
+    connection: Connection,
+    wg_id: UUID,
+    parent_device: UUID,
+    task_id: UUID | None = None,
+    *,
+    runtime: str | None = None,
+    needs: str | None = None,
+) -> bool:
     """Whether a child that waits could ever be placed (`Waits.routable`): another device of the workgroup that
     announced `capacity.move` and that the scheduler's conditions on a candidate that do not depend on the moment let
     through (`agent_hub.scheduler.load.other_structural`: active, assigned, an active member of the organization, not
     named by a central certificate, not self-joined without platform access, of a class that offers the workgroup's
     session VM size) and that runs the program the task `task_id` is pinned to (`agent_hub.scheduler.load.runtime_of`,
-    the announcement `load.with_runtime` asks; none for a task without a pin) - online or not, fresh or not, with room
-    or not: the sweep places the child once it can. With none (a workgroup of one device, no other current runner, only
-    devices the sweep's candidates never hold, such as an M5 for a session VM of 12 cores, or only devices the sweep
-    removes for the task's program) the child would wait for good while its parent's `subagent.request` waits for it,
-    so the request is denied instead (Review 2 of #1845, and of #2046 at 99402563 and at 76f27565)."""
-    runtime = load.runtime_of(connection, task_id)
-    return load.other_structural(connection, wg_id, parent_device, CAPACITY_MOVE, runtime=runtime)
+    the announcement `load.with_runtime` asks; none for a task without a pin) and, for a child of its own program,
+    that program's `runtime` and what its access `needs` (`device_for`) - online or not, closed for new sessions or not,
+    fresh or not, with room or not: the sweep places the child once it can. With none (a workgroup of one device, no
+    other current runner, only devices the sweep's candidates never hold, such as an M5 for a session VM of 12 cores,
+    or only devices the sweep removes for the program) the child would wait for good while its parent's
+    `subagent.request` waits for it, so the request is denied instead (Review 2 of #1845, and of #2046 at 99402563 and
+    at 76f27565), or a reviewer of its own program falls back (`startable`)."""
+    asked = (CAPACITY_MOVE, load.runtime_of(connection, task_id), runtime, needs)
+    return load.other_structural(connection, wg_id, parent_device, [item for item in asked if item is not None])
 
 
 LIVE_OF_TASK_SQL = (
@@ -464,8 +487,8 @@ class Waits:
     follow a child elsewhere, no other device of the workgroup the scheduler could ever take for the task announced it,
     `other_mover`, or `full`) the registration denies the request
     (`agent_hub.operations.register.CHILD_CAPACITY_REFUSAL`, for `full` `TASK_LIVE_REFUSAL` or
-    `DEVICE_WAITING_REFUSAL`); a child of its own
-    program (ADR-1882) is never routable and takes its fallback (`agent_hub.operations.register._review_fallback`)."""
+    `DEVICE_WAITING_REFUSAL`); a child of its own program (ADR-1882) that no device could ever start takes its fallback
+    instead (`startable`, `agent_hub.operations.register._review_fallback`)."""
 
     reason: str
     """Why it waits, in the scheduler's typed reasons (03-api.md section 4.6.2): `capacity_exhausted` while usable
@@ -492,10 +515,16 @@ def waiting_reason(
 
 def order(candidates: list[Candidate], now: datetime) -> list[Candidate]:
     """The eligible candidates of a child in the one order of every candidate (module docstring): the least strained
-    first (`room_key`, ADR-1284), the scheduler's order among equals (`agent_hub.capacity.room.eligible`: the smallest
-    occupancy once it takes the child, the lowest load score, the turn of the round, ADR-1452); the sort is stable.
-    Nothing in it names the parent's device (rule E-92)."""
-    return [item for item, _fit in sorted(capacity_room.eligible(candidates, now), key=lambda pair: room_key(*pair))]
+    first (`strained_last`, ADR-1284), the scheduler's order among equals (`agent_hub.capacity.room.eligible`: the
+    smallest occupancy once it takes the child, the lowest load score, the turn of the round, ADR-1452); the sort is
+    stable. Nothing in it names the parent's device (rule E-92)."""
+    return [item for item, _fit in sorted(capacity_room.eligible(candidates, now), key=strained_last)]
+
+
+def strained_last(pair: tuple[Candidate, Fit]) -> tuple[bool, tuple[int, int, int]]:
+    """The first part of a child's order: a device whose runner is delayed after every other one (`core.delayed`), as
+    in the scheduler's order (`core.order`), then the least strained first (`room_key`)."""
+    return delayed(pair[0]), room_key(*pair)
 
 
 def usable(connection: Connection, ordered: list[Candidate], parent_device: UUID, *, moving: bool) -> list[Candidate]:
@@ -563,9 +592,9 @@ def _beside_parent(
         candidates = [item for item in candidates if item.device_id != str(parent_device)]
     # ADR-1452: the occupancy of now (the registration holds the audit lock already, so the lock costs nothing)
     candidates = load.refreshed(connection, candidates)
-    # the least strained first (`room_key`, ADR-1284), the scheduler's order among equals - the smallest occupancy
-    # once it takes the child (ADR-1452) - (the sort is stable)
-    judged = sorted(capacity_room.eligible(candidates, now), key=lambda pair: room_key(*pair))
+    # the least strained first (`strained_last`, ADR-1284), the scheduler's order among equals - the smallest
+    # occupancy once it takes the child (ADR-1452) - (the sort is stable)
+    judged = sorted(capacity_room.eligible(candidates, now), key=strained_last)
     weights = occupancy.weights({item.device_id: item.cores for item, _fit in judged})
     # ML-22: among equal occupancies the freer device, while every eligible one has a free figure (`core.free_ordered`)
     by_free = free_ordered(item for item, _fit in judged)
@@ -601,12 +630,13 @@ def _beside_parent(
 
 def balance_key(
     pair: tuple[Candidate, Fit], weights: Mapping[str, int], *, by_free: bool = False
-) -> tuple[tuple[int, int, int], Fraction, int]:
-    """How strained a device is for the child (`room_key`), its occupancy once it takes the child (ADR-1452,
-    `occupancy.after`) and, when the decision orders by the free figure (`by_free`, `core.free_ordered`, ADR-2020
-    D-2020-15, ML-22), that figure, the freer first: the parent's device keeps the child unless another device is less
-    strained, less occupied or, at equal occupancy, freer. Without `by_free` the last place is 0 for every device, so
-    the parent keeps the child at equal occupancy, as before."""
-    item, fit = pair
+) -> tuple[tuple[bool, tuple[int, int, int]], Fraction, int]:
+    """Whether the device's runner is delayed and how strained it is for the child (`strained_last`), its occupancy
+    once it takes the child (ADR-1452, `occupancy.after`) and, when the decision orders by the free figure (`by_free`,
+    `core.free_ordered`, ADR-2020 D-2020-15, ML-22), that figure, the freer first: the parent's device keeps the child
+    unless its runner alone is delayed or another device is less strained, less occupied or, at equal occupancy, freer.
+    Without `by_free` the last place is 0 for every device, so the parent keeps the child at equal occupancy, as
+    before."""
+    item, _fit = pair
     free = free_key(item, 0, by_free=by_free)
-    return room_key(item, fit), occupancy.after(item.occupancy, weights.get(item.device_id, 1)), free
+    return strained_last(pair), occupancy.after(item.occupancy, weights.get(item.device_id, 1)), free

@@ -111,7 +111,7 @@ Amended by [ADR-820](820-a-device-decides-nothing.md) (2026-12-21, rule E-76, wo
   interception, pictures inline in the tool answer (the screenshot goes into the workspace and is read with `Read`).
 - The browser VM reaches the internet, not the session's work VM (outside boundary): an app the session runs in its
   work VM is looked at with `workvm_browse` there.
-  A captcha or second factor goes to a person with `human.question`.
+  A captcha or second factor goes to a person as an open step (`person.request` with the reason `sign_in`), which names the session's Browser tab as its link (ADR-2911).
 - `workvm_browse` stays for the work VM and stays unwatched (E-09); its description and the harness say that only
   the platform browser is live and recorded.
 
@@ -119,7 +119,8 @@ Amended by [ADR-820](820-a-device-decides-nothing.md) (2026-12-21, rule E-76, wo
 - Event `browser.action` (scope `wg`, author the device, header `session`/`task`) per tool call: `{browser_id, seq,
   tool, action, target, text, url, title, tab, ok, error, notice, at, duration_ms, image}`.
   `text` is what was typed,
-  replaced by `"••••"` for password fields (a sign-in must not put the password into the record, the picture shows
+  replaced by `"••••"` for password fields and, since 2026-12-26, for a typing that did not succeed
+  (a sign-in must not put the password into the record, the picture shows
   the field masked as well; since 2026-12-12 the session's own `session.tool` record of `browser_type` keeps only
   `target`, `clear` and `submit`, never the typed text - ADR-025 addendum, `agent_guest.contentfree`).
   `image` is the viewport after the action: JPEG `{type, width, height, data}` (at most 960 px wide and

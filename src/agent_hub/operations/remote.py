@@ -54,6 +54,8 @@ from uuid import UUID
 import psycopg
 
 from agent_hub.crypto.ids import uuid7
+from agent_hub.db import kept
+from agent_hub.db.kept import Read
 from agent_hub.device.features import SUBAGENT_RETRY, announced
 from agent_hub.errors import HubError
 from agent_hub.outbox.base import ItemContext
@@ -215,15 +217,20 @@ UNTIL = "infinity"
 """The upper bound of the window of ended children in `LISTING_SQL`: none (module docstring of `LISTING_SQL`)."""
 
 
+def listing_read(device_id: UUID, now: datetime) -> Read:
+    """The read of `listing`."""
+    return Read(
+        LISTING_SQL,
+        {"instruct": INSTRUCT, "max": LIST_MAX, "since": now - RECENT, "until": UNTIL, "device": device_id},
+    )
+
+
 def listing(connection: Connection, device_id: UUID, now: datetime) -> list[dict[str, Any]]:
     """`remote_children` of the device (module docstring, `LISTING_SQL`), oldest first. While the hub switch
     `child_anywhere` is off, a first child left waiting from a time it was on is listed without `reason` until the
     sweep ends it (`agent_hub.scheduler.reschedule`): no pass judges it any more."""
     anywhere = load.child_anywhere()
-    rows = connection.execute(
-        LISTING_SQL,
-        {"instruct": INSTRUCT, "max": LIST_MAX, "since": now - RECENT, "until": UNTIL, "device": device_id},
-    ).fetchall()
+    rows = kept.rows(connection, listing_read(device_id, now))
     retries = bool(rows) and announced(connection, device_id, SUBAGENT_RETRY)
     found = []
     for row in rows:

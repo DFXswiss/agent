@@ -14,6 +14,7 @@ import {
   TESTS,
 } from '../../../core/github/owner';
 import { formatNumber, localTimeZone } from '../../../core/i18n';
+import type { CountedAs } from '../../../core/repos/overview';
 import { StateLabel } from '../../calm/StateLabel';
 import { TimeLabel } from '../../calm/TimeLabel';
 import type { Tone } from '../../calm/tone';
@@ -99,7 +100,11 @@ export function ReadAt({ facts, now }: { readonly facts: ReadFacts; readonly now
 const FILE_TONE: Readonly<Record<string, Tone>> = { refused: 'bad', none: 'neutral' };
 
 /** The words of the states that name the figures of the last list, where the hub never held one. */
-const FIRST: Readonly<Partial<Record<ListFile['state'], string>>> = { waiting: 'unread', refused: 'unreadable' };
+const FIRST: Readonly<Partial<Record<ListFile['state'], string>>> = {
+  waiting: 'unread',
+  refused: 'unreadable',
+  failed: 'silent',
+};
 
 /** The state of a list that is not simply current: that there is none, or which figures the page shows instead. */
 export function FileNote({ file, now }: { readonly file: ListFile; readonly now: number }) {
@@ -202,10 +207,21 @@ export function useResult(): (entry: Entry) => { readonly text: string; readonly
   };
 }
 
-/** The page of a repository's pull requests in the app. */
-export function RepoLink({ org, repo, children }: { org: string; repo: string; children: ReactNode }) {
+/** A count of a repository's open pull requests, as the link to exactly those in the app. */
+export function RepoLink(props: {
+  org: string;
+  repo: string;
+  counted: CountedAs;
+  className?: string;
+  children: ReactNode;
+}) {
+  const { org, repo, counted, className = '', children } = props;
   return (
-    <Link className={`${TOUCH_IN_ROW} ${LINK}`} to={repoPath(org, repo)} data-testid="github-owner.repo.link">
+    <Link
+      className={`${LINK} ${TOUCH} ${className}`.trim()}
+      to={`${repoPath(org, repo)}?counted=${counted}`}
+      data-testid="github-owner.repo.link"
+    >
       {children}
     </Link>
   );

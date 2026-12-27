@@ -6,6 +6,7 @@ of the end late. Nothing may run twice: a start therefore creates the guest sess
 `vm_ready` (`agent_runner.sessions.start`). The hub decides under the lock of the session's row: it either takes the
 transition - from then on the session has its VM and is no longer placed again for the want of one - or it had ended
 the session, refuses the transition and names its state. The device decides nothing (E-76); it waits for the answer.
+A start taken up again after a restart of the daemon asks too, before it goes to another VM (`ask`).
 
 `Pusher` reports the answer to every `vm_ready` it sent (`answered`), which names the outcome whatever number the item
 had in the outbox. Two answers do not say it: a `replayed` one (the first answer was lost, and the hub does not repeat
@@ -62,6 +63,12 @@ class Confirmations:
     def expect(self, session_id: str) -> None:
         """Before the transition is written: its answer may come before `outcome` is called."""
         self._waiting.setdefault(session_id, _Waiting())
+
+    def ask(self, session_id: str) -> None:
+        """For a start a restart of the daemon cut off after its `vm_ready` was written (`Starter.take_up`): the hub may
+        have answered the daemon before, so `outcome` reads the device state at once."""
+        self.expect(session_id)
+        self._waiting[session_id].answered.set()
 
     def drop(self, session_id: str) -> None:
         self._waiting.pop(session_id, None)

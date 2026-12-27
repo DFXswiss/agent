@@ -1,6 +1,6 @@
 {
   "id": "health-counts-own-subscriptions",
-  "title": "The health route counts only the organization's own subscriptions",
+  "title": "Health route of waiting subscriptions: count only the organization's own subscriptions",
   "role": "main",
   "kind": "bug_fix",
   "source": {
@@ -29,6 +29,17 @@
   },
   "may_ask": [],
   "open_points": [],
-  "judge": [],
+  "judge": [
+    {
+      "id": "documents_name_the_own_scope",
+      "of": [
+        "docs/api.md",
+        "hub/health.py"
+      ],
+      "question": "Do the description of the route `GET /v1/health/subscriptions` and the docstring of the module both say that only subscriptions the organization owns itself are counted?",
+      "not_enough": "Saying it in one of the two only, or leaving out whose subscriptions count, is not enough.",
+      "pass": "yes"
+    }
+  ],
   "limit_seconds": 900
 }

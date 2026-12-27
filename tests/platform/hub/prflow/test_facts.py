@@ -290,6 +290,7 @@ def test_the_hub_s_own_status_coming_back_keeps_the_facts_fresh_and_writes_no_se
     assert decide() >= 1
     assert statuses() == ["merge_allowed"]
     _deliver(owner, pull, "status", "agent/hub")
+    _deliver(owner, pull, "status", "agent/light-checks")
     assert facts.FactsAssessor().assess(owner, pull) is not None
     assert decide() == 0
     assert statuses() == ["merge_allowed"]
@@ -330,6 +331,12 @@ def test_the_hub_s_own_status_through_the_webhook_hand_off_moves_no_change_but_c
         return str(found[0]), str(found[1]), found[2]
 
     before = row()
+    # the entry of the light checks (ADR-2915) is stored but is no part of the rollup, whatever it says
+    for seq, state in ((11, "pending"), (12, "failure"), (13, "success")):
+        deliver("agent/light-checks", state, seq)
+        assert row() == before
+    stored = owner.execute("SELECT conclusion FROM hub.core_check WHERE name = 'agent/light-checks'").fetchall()
+    assert stored == [("success",)]
     # the first appearance of the hub's status (always `success`) changes the rollup once: counted as GitHub counts
     # it, and nothing moved
     deliver("agent/hub", "success", 1)
@@ -476,7 +483,8 @@ def test_with_records_a_run_the_columns_name_without_a_record_of_the_head_counts
 ) -> None:
     """Review 2 of #2296, defect 1: the review columns alone authorize nothing while the switch is on. A row whose
     columns the reader counted from comments before the switch reads as missing until a record of exactly the head
-    carries the run with the same result; a record of another head or of another result does not."""
+    carries the run with the same result; a record of another head does not. A record of the head with a merge blocker
+    holds whatever the columns say (ADR-1153, amendment of 2026-12-27)."""
     pull = _seed(owner, built_ago=timedelta(seconds=1))
     owner.execute(RECORDED, (pull.repo_id,))
 
@@ -489,7 +497,7 @@ def test_with_records_a_run_the_columns_name_without_a_record_of_the_head_counts
     record_reviews(owner, pull.repo_id, head="b" * 40)
     assert reviews() == ("missing", "missing")
     record_reviews(owner, pull.repo_id, results=("no_defect", "defects"))
-    assert reviews() == ("clean", "missing")
+    assert reviews() == ("clean", "defects")
 
 
 def test_the_default_assessor_follows_the_switch_of_the_process(
@@ -839,6 +847,7 @@ def test_a_head_is_timed_out_only_when_the_time_limit_ended_every_red_check(owne
     _red_check(owner, pull, "unit 2", 41)
     _red_check(owner, pull, "cancel older runs", 43)
     _red_check(owner, pull, "agent/hub", 44, kind="status")
+    _red_check(owner, pull, "agent/light-checks", 46, kind="status")
     assert limited() == (41, 42)
     assert limited({}) == ()  # a build that names none
     assert limited({"check_details": {"time_limit": [41]}}) == ()  # another red run beside it
@@ -889,3 +898,8 @@ def test_a_review_2_that_follows_the_merge_holds_neither_ready_nor_the_merge() -
     assert (after.review2, after.review2_after, after.merge_allowed) == ("missing", True, True)
     assert facts.assessment_of(replace(unreviewed, draft=True), NOW, review2_after=True).ready_allowed
     assert not facts.assessment_of(unreviewed, NOW).merge_allowed
+    # a merge blocker of a Review 2 that is there holds both (amendment of 2026-12-27)
+    blocked = facts.assessment_of(replace(unreviewed, review2="defects"), NOW, review2_after=True)
+    assert (blocked.merge_allowed, blocked.explanation) == (False, "review2")
+    draft = replace(unreviewed, review2="defects", draft=True)
+    assert not facts.assessment_of(draft, NOW, review2_after=True).ready_allowed

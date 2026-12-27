@@ -36,7 +36,7 @@ there. The hub computes the binding room per volume from the same figures and wh
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 MIB = 1024 * 1024
@@ -75,6 +75,8 @@ class Disk:
     shared_bytes: int | None = None
     """At most this many of `allocated_bytes` are shared with another file: the allocated bytes of the base it was
     cloned from (0: a disk of its own); None: not known, nothing is deducted."""
+    name: str = ""
+    """The Lima name of its work VM or pool entry (`Figures.written_mib`); empty: not named."""
 
     @property
     def own_bytes(self) -> int:
@@ -134,6 +136,9 @@ class Figures:
     yet. Of the device's own check only (`room_mib`), never reported: the hub knows what it granted."""
     work_starting_mib: int = 0
     """The part of it on the work volume."""
+    written_mib: Mapping[str, int] = field(default_factory=dict, compare=False)
+    """What each named disk provably wrote on its own (`Disk.own_bytes`, rounded down): the least its deletion gives
+    back. Of the proof of an update only (`agent_runner.workvm.manager.WorkVms.held_by_runs`), never reported."""
 
     def room_mib(self) -> int:
         """The space a new VM may take now (module docstring): of every volume its free space less its reserve less the
@@ -188,4 +193,5 @@ def figures(
         container_size_mib=None if container_size is None else _down(container_size),
         container_starting_mib=1024 * sum(gib for gib, _on_work in starting),
         work_starting_mib=1024 * sum(gib for gib, on_work_volume in starting if on_work_volume),
+        written_mib={disk.name: _down(disk.own_bytes) for disk in every if disk.name},
     )

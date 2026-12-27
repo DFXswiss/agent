@@ -13,6 +13,8 @@ Amended on 2026-12-23 on production logs (section "Amendment of 2026-12-23: prod
 Amended on 2026-12-24 by the owner's order on several subscriptions of the second program (section "Amendment of 2026-12-24: several subscriptions of the second program per organization"): an organization may hold several of them, treated like its first-program subscriptions; so far the store admits them, the hub chooses among them and its routes manage them by ID.
 Amended on 2026-12-25 on the owner's order to manage them completely (section "Built: the transfer, the commands and the web"): the transfer, the commands of the agent tool and the web handle an organization's subscriptions of both programs alike.
 Amended on 2026-12-26 (section "Built: a limit per program" point 7): the organization's list makes no signature check in its request; a record whose check is not made yet is named as such, and the hub makes the check right after the answer.
+Amended on 2026-12-26 (section "Amendment of 2026-12-26: a reviewer waits for a device of its program"): devices that are closed for new sessions, offline or full are no reason to fall back; `no_device` means that no other device of the workgroup could ever start the reviewer.
+Amended on 2026-12-27 (section "Built: a limit per program" point 5): a rotation in one request takes at most 1 MiB of ciphertext; more comes in parts, like more than 222 records.
 Amends [ADR-1153](1153-a-merge-never-waives-review-2-or-its-fixes.md) decision 3 (the model of Review 2) and, for one narrow case, [ADR-1027](1027-agent-programs-provider-families-and-access-kinds.md) section 6 (the pin of a task's sessions);
 its amendment of 2026-12-21 also amends ADR-1027's amendment of 2026-12-14 point 2, the amendment of 2026-12-14 of [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) and section 1 of [ADR-1892](1892-subscriptions-owned-by-an-organization.md);
 builds on [ADR-021](021-single-agent-software-v1.md) (the attack-suite gate) and keeps [ADR-775](775-production-logs-through-the-hub.md) section 3 (as amended on 2026-12-23: the second program's family is a permitted provider family).
@@ -129,6 +131,42 @@ family like `claude` (`agent_hub.agents.combinations.LOG_PROVIDERS`).
    reviewer then fails before it works, and the parent's next request falls back with `start_failed` - the older side
    keeps the stricter rule until it is updated.
 
+## Amendment of 2026-12-26: a reviewer waits for a device of its program
+
+### Defect
+
+- A runner rollout closes devices for new sessions for some minutes.
+  The hub counts a closed device as offline, and the placement answered "no device now" for the reviewer, so the request fell back with `no_device` in the same second.
+- In a rollout the reviewer waited all the same, because the base's model runs on the same devices and on the parent's own one, which the rollout closes too: a pause of minutes changed the model of the review and saved no time.
+- In ten hours of 2026-12-26 with several rollouts the hub kept 114 fallbacks `no_device`, although the subscription of the second program was usable the whole day.
+
+### Decision
+
+1. **`no_device` means that no other device of the workgroup could ever start the reviewer.**
+   A device could when it is active and assigned, announces the program's runtime, `capacity.move` and what the reviewer's access needs, and passes the scheduler's conditions that do not depend on the moment (`agent_hub.scheduler.load.other_structural`, asked by `agent_hub.operations.placement.other_mover`).
+   The parent's device does not count ("the reviewer never starts on its parent's device").
+   A reviewer that already waits may be placed there all the same once that runner announced `subagent.beside` ([ADR-2928](2928-a-device-takes-work-by-what-its-disk-really-holds.md)): it starts the child from its entry of the device state, which names its program.
+2. **Closed for new sessions, offline, updating and full are states of the moment and no reason to fall back.**
+   While such a device exists, the reviewer keeps the preferred model and its own combination and waits without a device like every other subagent; the sweep places it on a device of its program.
+   At a bound on waiting children the request is denied `limit_exceeded`, as for every subagent; it does not fall back.
+3. **The same holds for the next attempt of a refused reviewer** (`agent_hub.sessions.child_retry.startable`, with `subagent.retry` in place of `capacity.move`), also for one held by the limit of refusals in a row.
+   An attempt whose access is not usable any more still falls back at once with `quota` or `credential`.
+4. **A reviewer a device had no room for is no `start_failed`.**
+   Its failure `capacity_exhausted` says something about the device and nothing about the program or the model (`review2_fallback.START_FAILED_SQL`).
+   The same holds for a start the hub ended `stalled` because the device gave it no VM ([ADR-2928](2928-a-device-takes-work-by-what-its-disk-really-holds.md)).
+5. **The wait has no bound of its own.**
+   A first child that waits ends after 12 hours (`child_retry.OVERDUE`), before the parent's runner drops the request, and an attempt waits by the rules of every attempt.
+   A shorter bound for reviewers would let a long rollout decide the model again.
+   Where only the parent's own device has room, the base's model could start at once and the preferred one waits; that wait is accepted, because room is a state of the moment as well.
+6. With the hub switch `child_anywhere` off no first child waits at all, so there a reviewer without a device now still falls back.
+
+### Not covered
+
+- The last device that announces the program's runtime stops announcing it while a reviewer already waits: a waiting first child keeps its model until it ends as overdue, and the next request falls back with `no_device`.
+  A waiting attempt has no such end, as every attempt: it waits until a device takes it or its parent ends.
+- A device that stays offline for days but remains active and assigned still counts as one that could start the reviewer, as it does for every other session; retiring it or ending its assignment ends that.
+- An access that is used up while the reviewer waits is judged when it is placed, as for every waiting session.
+
 ## Amendment of 2026-12-23: Review 2 falls back to the base's model
 
 ### Owner decision (verbatim)
@@ -153,9 +191,9 @@ family like `claude` (`agent_hub.agents.combinations.LOG_PROVIDERS`).
    - `quota`: every subscription of the family the access walk would take (`agent_hub.models.access._program_order`: the organization's, then the owner's own) is used up by the access decision's own rule, and the owner holds no API key of the family;
    - used up means a limit the hub keeps of the subscription (used up, refused by its provider, or refusing the preferred model) or its newest reading; a free own subscription or an API key keeps the preferred model;
    - a record the reviewer's session cannot open when it starts (the organization's without a relay that serves it) is the access decision's to judge: a reviewer that gets no access before it works fails (`model_quota_exhausted`), and the parent's next request falls back with `start_failed`;
-   - `start_failed`: a reviewer of the program for the task failed before it worked, within the hub's existing window of sessions that failed before they worked (`agent_hub.scheduler.health.START_WINDOW_SECONDS`, 30 minutes, reused);
-   - `no_device`: no device takes the reviewer now (`agent_hub.operations.placement.device_for` finds none that announces the program's runtime and `capacity.move` with room), decided before the registration's checks judge the request;
-   - `no_device` as well for the next attempt of a reviewer a device refused for lack of capacity, when no device of the program takes that attempt at its creation, also one held by the limit of refusals in a row (`agent_hub.sessions.child_retry.start`): the attempt is an ordinary child of the task on the base's model instead of one that waits for a device of the program;
+   - `start_failed`: a reviewer of the program for the task failed before it worked, within the hub's existing window of sessions that failed before they worked (`agent_hub.scheduler.health.START_WINDOW_SECONDS`, 30 minutes, reused), for another reason than a device without room (amendment of 2026-12-26 above);
+   - `no_device`: no other device of the workgroup could ever start the reviewer (amendment of 2026-12-26 above; until then: no device took it at that moment), decided before the registration's checks judge the request;
+   - `no_device` as well for the next attempt of a reviewer a device refused for lack of capacity, when no other device could ever start that attempt (`agent_hub.sessions.child_retry.start`): the attempt is an ordinary child of the task on the base's model;
    - since the amendment of 2026-12-24 below that attempt falls back with `quota` or `credential` when its access is not usable any more at that moment.
 3. **The hub decides, the device carries it out** ([ADR-820](820-a-device-decides-nothing.md)).
    On a fallback the registration starts the reviewer on the base's `review2_model` under the task's own pin, as an ordinary child of the task (`agent_hub.operations.register`, `_review_fallback` and `_child_placement`); its answer names that model (`child_model`), which the parent's runner starts the child with.
@@ -485,9 +523,9 @@ It supersedes the sentence "one record per organization, not a list" of the amen
    Limits, readings, needs, probation and `429` marks are one statement each for all records and the placements two - the live ones and those since each reading (`access.PLACED`, `access.PLACED_SINCE`) -, never one per record (ADR-1191).
 4. **The fallback of Review 2** (`review_child._access`, `review2_fallback.judged`).
    The preferred model stays while one record is usable; the reason is `quota` when none is and at least one is used up, and `credential` when every one needs a login.
-   When only a further record is usable, the reviewer is placed only on a device that announced the feature (`Combination.needs`, `placement.device_for`); without one the reason is `no_device`.
+   When only a further record is usable, the reviewer is placed only on a device that announced the feature (`Combination.needs`, `placement.device_for`); where no other device that announced it could ever start the reviewer, the reason is `no_device`.
    The next attempt of a reviewer a device refused for lack of capacity is judged again at that moment by the same rule (`child_retry.usable`), for an organization with one record too.
-   When no access is usable it falls back at once with that reason, `quota` or `credential`; when only a further record is and no device that opens it takes the attempt, with `no_device`.
+   When no access is usable it falls back at once with that reason, `quota` or `credential`; when only a further record is and no other device that opens it could ever start the attempt, with `no_device`.
    So a used-up primary record beside a free further one that no device of the organization opens gives `quota`, as at the request.
    When every subscription is used up and the owner holds an API key of the family, the attempt runs on that key.
    The reverse holds as well: the attempt of a reviewer that was refused on the owner's API key runs on a subscription once one is usable again.
@@ -656,6 +694,9 @@ The owner decision of 2026-12-24 in point 1 of "Design"; it had to be built befo
    - Each step makes a fixed number of indexed statements, whatever the number of records.
    - A rotation of at most 222 records stays one request, so an agent tool from before works up to that size.
      Beyond it the hub answers `size_exceeded` with the reason `rotation_in_parts`; the agent tool of this change uploads in parts by itself.
+     Amended on 2026-12-27: that request takes at most 1 MiB of ciphertext as well, in characters of base64url over all records (`orgowned.MAX_ROTATED_CHARS`), with the same refusal beyond it, before any signature is checked.
+     With a body of 4 MiB the slowest of ten rotations of test run tr-62b31d3487a5 took 129.5 ms, the longest statement 55.8 ms ([M73](../hub-call-inventory/M73.md)).
+     The agent tool goes in parts above 900 KiB of ciphertext, the bound of one part (`orgsubs.PART_BYTES`), so it never meets the refusal; an older one works up to 1 MiB.
 6. **The list right after a restart.**
    The hub keeps the result of each signature check in its process, by a digest of the exact stored bytes and the key (`verdict._signed_epoch`), and a write keeps the check it made (`verdict.keep`).
    A restart loses them; until now the job `subscriptions.warm_signatures` made them again right after the hub had begun to serve, so the first list of a full organization checked 400 signatures itself (up to 125.7 ms).
@@ -817,6 +858,7 @@ The parent's runner starts a child it keeps before any device state lists it, fr
   It also does not stay there for a task whose children otherwise stay with their parent - a test workgroup (ADR-112) or a task that holds a dedicated Mac (ADR-325) - or for a parent whose runner takes no remote child.
 - It goes only to another device that announces the program's runtime and `capacity.move`; that device's runner starts it from its device state entry, which names the program and the model.
 - Without another device that runs the program, and for a task or parent of the first point, the `subagent.request` is denied with `model_not_allowed`; with another device that runs it but none that can take it now (no `capacity.move` or no room) it is denied with `workvm_unavailable`, and such a child never waits without a device.
+  Since the amendment of 2026-12-26 it waits for such a device.
   In either case no child exists; it never runs on the wrong program, and the merge waits for a Review 2 of the preferred model (decision 9).
 - The rule is a deviation from rule E-92 (ADR-1774 section 1 points 2 and 3), recorded as gap (d) of V5 in [ADR-1774 section 5](1774-every-vm-is-self-contained-and-placed-independently.md#5-implementation-gaps-built-state-at-develop-0e570ae); the owner decides it.
   It can be lifted once the registration answer names the child's program under a feature the runner announces and the runner starts the child with it.

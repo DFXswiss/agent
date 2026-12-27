@@ -41,6 +41,7 @@ each other.
 
 from __future__ import annotations
 
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, fields
 from datetime import datetime, timedelta
 from typing import Any, cast
@@ -51,6 +52,8 @@ import psycopg
 from agent_hub.billing import mac, prices
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
+from agent_hub.db import kept
+from agent_hub.db.kept import Read
 from agent_hub.device.features import MAC_BOOKING
 
 Connection = psycopg.Connection[Any]
@@ -464,21 +467,24 @@ def end(connection: Connection, booking: Booking, user: UUID, now: datetime) -> 
 def on_device(connection: Connection, device_id: UUID, now: datetime) -> list[tuple[Booking, Holder | None]]:
     """The live bookings whose box is in the device's stock with their holders (`holder`), oldest first, in one
     statement; bookings that passed are closed first (once each: only then it is read again)."""
-    found = _on_device(connection, device_id)
+    found = _with_holders(kept.rows(connection, on_device_read(device_id)))
     passed = sorted({booking.wg_id for booking, _held in found if booking.ends_at <= now})
     if not passed:
         return found
     for wg_id in passed:
         close_passed(connection, wg_id, now)
-    return _on_device(connection, device_id)
+    # never the kept rows (`agent_hub.db.kept`): they are those from before the bookings were closed
+    return _with_holders(connection.execute(*on_device_read(device_id)).fetchall())
 
 
-def _on_device(connection: Connection, device_id: UUID) -> list[tuple[Booking, Holder | None]]:
+def on_device_read(device_id: UUID) -> Read:
+    """The read of `on_device`."""
+    return Read(_ON_DEVICE, (device_id,))
+
+
+def _with_holders(rows: Iterable[Sequence[Any]]) -> list[tuple[Booking, Holder | None]]:
     width = len(fields(Booking))
-    return [
-        (Booking(*row[:width]), None if row[width] is None else Holder(*row[width:]))
-        for row in connection.execute(_ON_DEVICE, (device_id,)).fetchall()
-    ]
+    return [(Booking(*row[:width]), None if row[width] is None else Holder(*row[width:])) for row in rows]
 
 
 def device_of_live(connection: Connection, wg_id: UUID | str, now: datetime) -> str | None:

@@ -60,6 +60,9 @@ from tests.platform.hub.quiet import quiet
 CLIENTS = 8
 """Devices' clients that ask for the device state at the same time (`test_the_device_state_answers_within_100_ms_for_
 concurrent_clients`), each with its own connection, signature and nonces."""
+SERVED, LIFETIME = 25.0, 10.0
+"""Seconds `CLIENTS` devices ask without a pause, and the age at which the pool replaces a connection meanwhile
+(`test_the_device_state_answers_within_100_ms_while_connections_are_replaced`; the served hub's pool: an hour)."""
 
 
 @pytest.fixture
@@ -436,6 +439,58 @@ def test_the_device_state_answers_within_100_ms_for_concurrent_devices(
     )
     assert failures == [], failures
     assert len(seen) == CLIENTS * TRIES, len(seen)
+    assert max(seen) < BOUND, sorted(seen)[-10:]
+
+
+@pytest.mark.timing
+@pytest.mark.timeout(900)
+def test_the_device_state_answers_within_100_ms_while_connections_are_replaced(
+    seeded: tuple[Ops, str], hub_pool: HubPool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`CLIENTS` distinct devices ask for their state without a pause for `SERVED` seconds, while the pool replaces
+    every connection of the device lane that is `LIFETIME` seconds old by a new one, whose statements are prepared
+    before it is lent (`agent_hub.device.rehearsal.renew`): every single request at the hub within 100 ms."""
+    ops, _child = seeded
+    clients = [ops.fleet.client(device) for device in (ops.device, *(_third(ops) for _ in range(CLIENTS - 1)))]
+    timer = Timer(ops.hub.app.middleware_stack)
+    monkeypatch.setattr(ops.hub.app, "middleware_stack", timer)
+    failures: list[str] = []
+    start = threading.Barrier(CLIENTS)
+
+    def run(client: Any) -> None:
+        start.wait()
+        ends = time.monotonic() + SERVED
+        while time.monotonic() < ends:
+            response = client.get("/v1/device/state")
+            if response.status_code != 200:
+                failures.append(response.text)
+                return
+
+    def backends() -> set[int]:
+        with hub_pool.lane(30.0) as connections:
+            return {connection.info.backend_pid for connection in connections}
+
+    threads = [threading.Thread(target=run, args=(client,)) for client in clients]
+    _started(ops, hub_pool)
+    hub_pool.max_lifetime = LIFETIME  # of every connection the pool opens from now on
+    with hub_pool.lane(30.0) as connections:
+        for connection in connections:
+            hub_pool._set_connection_expiry_date(connection)
+    before = backends()
+    gc.collect()
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    seen = list(timer.seen)
+    print(
+        f"\nE-87 GET /v1/device/state, {CLIENTS} devices for {SERVED:.0f} s, connections replaced after"
+        f" {LIFETIME:.0f} s: worst {max(seen) * 1000:.1f} ms, {sum(value >= BOUND for value in seen)} of {len(seen)}"
+        " over 100 ms"
+    )
+    assert failures == [], failures
+    assert len(before) == hub_pool.max_size
+    assert before & backends() == set()  # every one was replaced
     assert max(seen) < BOUND, sorted(seen)[-10:]
 
 

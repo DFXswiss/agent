@@ -166,9 +166,9 @@ async def _reviews(github: GitHubClient, repo: str, number: int) -> list[tuple[d
 
 
 def checks_state(runs: list[dict[str, Any]], statuses: list[dict[str, Any]]) -> str:
-    """The one state of a head's checks (module docstring); the hub's own status `HUB_STATUS` is no check of the head
-    and is left out."""
-    statuses = [status for status in statuses if status["context"] != HUB_STATUS]
+    """The one state of a head's checks (module docstring); the hub's own statuses `HUB_STATUSES` are no checks of the
+    head and are left out."""
+    statuses = [status for status in statuses if status["context"] not in HUB_STATUSES]
     if not runs and not statuses:
         return "none"
     failed = any(run["status"] == "completed" and run["conclusion"] not in GOOD_CONCLUSIONS for run in runs) or any(
@@ -436,11 +436,7 @@ async def _decide(
         own = defined | {AGGREGATE}
         state = checks_state(
             [r for r in checks["check_runs"] if r["name"] not in earlier],
-            [
-                s
-                for s in checks["statuses"]
-                if s["context"] not in earlier and s["context"] not in own and s["context"] != HUB_STATUS
-            ]
+            [s for s in checks["statuses"] if s["context"] not in earlier | own | HUB_STATUSES]
             + own_states(found, gate.login, own - earlier),
         )
     approvals: frozenset[str] = frozenset()
@@ -654,6 +650,12 @@ setting `statuses` is `aggregate` posts no `agent/<name>`)."""
 HUB_STATUS = "agent/hub"
 """The status the hub's pull request orchestration writes with its explanation of a head (ADR-1661 step 5): no check
 of the head, so the gate never counts it."""
+LIGHT_STATUS = "agent/light-checks"
+"""The status in which the hub shows the state of the light checks on the page of the pull request (PR-2915, the hub's
+`agent_hub.pulls.derive.LIGHT_STATUS`): it says what the light checks themselves say, so it is no check of the head
+either."""
+HUB_STATUSES = frozenset({HUB_STATUS, LIGHT_STATUS})
+"""The hub's own statuses, left out wherever the checks of a head are judged."""
 GATE = (
     "This repository's merges need green checks of agent CI on head_sha, and they are {state}; wait for the checks or"
     " fix them."
@@ -664,8 +666,8 @@ GATE_UNDEFINED = (
 )
 GATE_NO_APP = (
     "This repository's merges need green checks of agent CI, and the CI controller of this device has not named the"
-    " app that posts them yet; try again shortly, and while it stays so ask a person with human.question and the reason"
-    " missing_access (the operator names the app)."
+    " app that posts them yet; try again shortly, and while it stays so record an open step with person.request and"
+    " the reason missing_access (the operator names the app)."
 )
 
 
@@ -878,7 +880,10 @@ async def merge_check(request: PrecheckRequest) -> PrecheckResult:
                     raise CheckFailed("not_found", message="The pull request does not exist.") from None
                 denied = reach.forbidden(github, repo, error)  # the cause and next step of the repository check
                 if denied is not None:
-                    raise denied from None
+                    try:
+                        raise denied from None
+                    finally:  # no cycle with its traceback (`GitHubClient._ask`)
+                        del denied
                 raise CheckFailed("upstream_error", message="GitHub could not be read for the merge.") from None
     if refused is not None:
         raise CheckFailed("merge_outdated", message=refused)

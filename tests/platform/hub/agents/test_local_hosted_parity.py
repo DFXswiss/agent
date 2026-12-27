@@ -181,6 +181,14 @@ ORIGIN_BRANCHES: dict[str, tuple[int, str]] = {
     "hostbridge/routes.py": (5, "out of scope: the person's own laptop bridge (ADR-1750 section 2)"),
     "hostbridge/service.py": (3, "out of scope: the definition of the laptop bridge's check"),
     "modes/choice.py": (8, "a session rule (E-72): the hosted orchestrator is its user, like a local agent"),
+    "orchestration/delivery.py": (1, "the delivery of a pass to the hosted orchestrator's session, no admission"),
+    "orchestration/holder.py": (
+        2,
+        "who a caller is among its user's orchestrators: a local agent by the name its session declares, the hosted "
+        "orchestrator by its key; both hold a claim and a lead alike",
+    ),
+    "orchestration/routes.py": (1, "a session rule (E-72): the hosted orchestrator is its user, like a local agent"),
+    "orchestration/store.py": (1, "a handover names an agent paired to no session, or the hosted orchestrator"),
     "modes/routes.py": (1, "a session rule (E-72): the hosted orchestrator is its user, like a local agent"),
     "automerge/routes.py": (3, "a session rule (E-72): the hosted orchestrator is its user, like a local agent"),
     "autofix/routes.py": (1, "a session rule (E-72): the hosted orchestrator is its user, like a local agent"),
@@ -201,10 +209,12 @@ ORIGIN_BRANCHES: dict[str, tuple[int, str]] = {
         "(`agents.scope.EXCEPTIONS`)",
     ),
     "credentials/routes.py": (
-        5,
+        7,
         "the organization's KAS login never reaches a session (ADR-418 as amended on 2026-12-23, the owner's order): "
         "every route of `/v1/orgs/{org}/kas` refuses an agent paired to a session (`human_only`), the audit of a shown "
-        "password every agent alike, a local one and the hosted orchestrator; the tool's commands are G1 (`TOOL_GAPS`)",
+        "password every agent alike, a local one and the hosted orchestrator; the tool's commands are G1 (`TOOL_GAPS`);"
+        " and a session rule (E-72): the shared mission of the user's orchestrators is refused to an agent that acts "
+        "as a session (`orchestrator_only`); the hosted orchestrator is its user, like a local agent",
     ),
     "subscriptions/routes.py": (
         4,

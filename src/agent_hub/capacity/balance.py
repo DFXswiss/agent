@@ -38,6 +38,8 @@ other (convergence). The shares count the moves in flight (`inflight`): an open 
 its session still takes a place there, no longer on its source. The targets are tried in the order of their share once
 they take the session (`order_key`), so with devices of different cores no improving target is passed over behind one
 that does not improve; equal shares keep the scheduler's order of the plan (load score, then turn), never a device ID.
+A device whose runner is delayed (`agent_hub.scheduler.core.delayed`) is no target of this step: the move would only
+even out the work, nothing waits for it, and the session's next prompt would wait there.
 
 **How fast**: at most `BALANCE_PER_ROUND` request per source device and round, never while a release was requested on
 the device within the round's interval (`rebalance.requested_lately`, any path), and at most `TRIES_PER_DEVICE`
@@ -63,6 +65,7 @@ from agent_hub.capacity import marks, rebalance, room
 from agent_hub.capacity.steps import Steps
 from agent_hub.db.pool import transaction
 from agent_hub.scheduler import load, occupancy
+from agent_hub.scheduler.core import delayed
 from agent_hub.sessions.effects import Effects
 
 Connection = psycopg.Connection[Any]
@@ -217,9 +220,10 @@ def consider(
     kept = [
         (placement, item)
         for placement, item in zip(chosen.candidates, chosen.judged, strict=True)
-        if placement.device_id in counted.units
+        if placement.device_id in counted.units and not delayed(item)  # nothing waits for this move
     ]
-    # the plan judged its candidates before the lock: the image builds' RAM is read again under it, as the bookings
+    # the plan judged its candidates before the lock: the RAM and the cores of the image builds are read again under it,
+    # as the bookings, and a device whose free CPU no longer holds the session beside them is no target
     fresh = room.with_image_memory(connection, [item for _placement, item in kept])
     pairs = [(placement, item) for (placement, _plan), item in zip(kept, fresh, strict=True)]
     # weighed over the source and its targets only, as the scheduler weighs the candidates of one decision
@@ -229,6 +233,8 @@ def consider(
         target = placement.device_id
         if not improves(current.share(source.device_id), current.units[target], current.weights[target]):
             return False  # in the order of the share once they take it: no later target improves either
+        if item.reserved.image_cpus and item.cpu_short(item.session_cpus):
+            continue
         booked = room.booked_mib(connection, target, now, without=task_id)
         if room.has_room(item, chosen.need_mib, booked):
             marks.request(

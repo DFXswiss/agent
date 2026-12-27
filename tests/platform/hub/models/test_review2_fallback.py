@@ -1,16 +1,14 @@
 """ADR-1882 amendment of 2026-12-23 through the real hub: Review 2 falls back to the base's model whenever the preferred
 model cannot be used for the task, and that Review 2 counts.
 
-The owner's decision, in his words: "wenn astra nicht verfügbar, egal welcher grund, dann auf fable zurückfallen, zum
-beispiel wenn zu wenig freies abo kontingent, dann fable".
-
 Each reason the hub decides (`agent_hub.agents.review2_fallback.DECIDED`) is produced with the hub's own rows (no record
 of the family, a used-up mark of the subscription, a reviewer that failed before it worked, no device with the
 program's runtime); the session asks for the preferred model as the coordinator's job tells it, and the registration
 starts the reviewer on the base's model, keeps the fallback, names it in the device state, and every gate counts that
-Review 2 for the task's pull request. `test_a_required_review_2_model_can_always_be_started_for_its_task` is the
-guard the task asked for: it fails as soon as one reason leaves a pull request's task without a reviewer whose Review 2
-counts.
+Review 2 for the task's pull request. Devices of the program that are closed for new sessions, offline or full are no
+reason: the reviewer keeps the preferred model and waits (amendment of 2026-12-26).
+`test_a_required_review_2_model_can_always_be_started_for_its_task` is the guard the task asked for: it fails as soon as
+one reason leaves a pull request's task without a reviewer whose Review 2 counts.
 """
 
 from __future__ import annotations
@@ -26,17 +24,22 @@ from agent_hub.automerge.rules import policy as hub_policy
 from agent_hub.automerge.rules import review as hub_review
 from agent_hub.device.features import CAPACITY_MOVE, MODEL_ACCESS_ORDER
 from agent_hub.models import limits
+from agent_hub.operations import placement
 from agent_hub.pulls import a38_reviews
 from agent_hub.pulls import store as pulls_store
+from agent_hub.scheduler import jobs
+from agent_hub.usage import binding
 from agent_runner.github import review_rule
 from tests.platform.hub.models.support import Keys
-from tests.platform.hub.models.test_pinned import _desk, _obeying, _record
+from tests.platform.hub.models.test_pinned import _desk, _obeying, _order, _record
 from tests.platform.hub.models.test_review_child import (
     ASTRA,
     CODEX,
     FABLE,
     HEAD,
+    ROOM,
     _accepted,
+    _closed,
     _features,
     _instructed,
     _main,
@@ -72,15 +75,16 @@ def _used_up(keys: Keys) -> None:
     )  # fmt: skip
 
 
-def _start_failed(keys: Keys, ops: Any, task: str, session: str) -> None:
-    """A reviewer of the preferred model started for the task and failed before it worked."""
+def _start_failed(keys: Keys, ops: Any, task: str, session: str, why: str = "sandbox_failed", *steps: str) -> None:
+    """A reviewer of the preferred model started for the task and failed before it worked, for the reason `why`, in
+    `vm_assigning` or after the further `steps`."""
     operation, answer = _review(ops, session, ASTRA)
     assert ops.operation(operation)[:2] == ("accepted", None)
     child = str(answer["child_session_id"])
     desk = _desk(keys)
     keys.bill.scene.sessions[child] = (task, desk.wg)
-    desk.walk(child, "vm_assigning", device=keys.issuer)
-    desk.transition(child, "failed", "capacity_exhausted", device=keys.issuer)
+    desk.walk(child, "vm_assigning", *steps, device=keys.issuer)
+    desk.transition(child, "failed", why, device=keys.issuer)
 
 
 def _no_device(keys: Keys) -> None:
@@ -152,6 +156,119 @@ def test_without_a_reason_the_preferred_model_runs_and_nothing_is_kept(
     assert keys.rows("SELECT model_id FROM hub.session_combination WHERE session_id = %s", child) == [(ASTRA,)]
     assert _fallbacks(keys, task) == []
     assert keys.state(keys.device)["review2_fallbacks"] == {}
+
+
+def _away(keys: Keys, state: str) -> None:
+    """The one device that could take the reviewer (`keys.issuer`; never its parent's) cannot take it now: `closed` for
+    new sessions as during a runner rollout, `offline` as during its update, or `full`."""
+    if state == "closed":
+        _closed(keys, keys.issuer)
+    elif state == "offline":
+        _desk(keys).offline(keys.issuer)
+    else:
+        _desk(keys).set_capacity(keys.issuer, {**ROOM, "memory_free_mib": placement.CHILD_MIB // 2})
+
+
+@pytest.mark.parametrize(
+    ("state", "waits_for"),
+    [("closed", "device_offline"), ("offline", "device_offline"), ("full", "capacity_exhausted")],
+)
+def test_a_reviewer_keeps_the_preferred_model_and_waits_while_its_devices_cannot_take_it_now(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch, state: str, waits_for: str
+) -> None:
+    """Amendment of 2026-12-26: a device that runs the program exists but is closed, offline or full - the reviewer
+    waits without a device on the preferred model, as any child, no fallback is kept, and the sweep places it there
+    with its own access and program once the device can take it."""
+    _accepted(monkeypatch, accepted=True)
+    task, session, ops = _main(keys)
+    _record(keys, keys.bill.scene.writer.id, "openai_subscription")
+    _away(keys, state)
+    operation, answer = _review(ops, session, *_instructed())
+    assert ops.operation(operation)[:2] == ("accepted", None)
+    assert answer.get("child_elsewhere") is True
+    child = str(answer["child_session_id"])
+    placed = "SELECT device_id::text, state, requested_model FROM hub.session WHERE id = %s"
+    combination = "SELECT agent_program, model_id FROM hub.session_combination WHERE session_id = %s"
+    assert keys.rows(placed, child) == [(None, "requested", ASTRA)]
+    assert keys.rows(combination, child) == [(CODEX, ASTRA)]
+    assert keys.rows("SELECT reason FROM hub.session_transition WHERE session_id = %s", child) == [(waits_for,)]
+    assert _fallbacks(keys, task) == []
+    jobs.sweep(keys.hub.app.state.hub)
+    assert keys.rows(placed, child) == [(None, "requested", ASTRA)]  # still waiting, never on another model
+    _closed(keys, keys.issuer, closed=False)
+    _desk(keys).online(keys.issuer, ROOM)
+    _desk(keys).set_capacity(keys.issuer, ROOM)
+    jobs.sweep(keys.hub.app.state.hub)
+    [(device, _state, model)] = keys.rows(placed, child)
+    assert (device, model) == (keys.issuer.id, ASTRA)
+    assert _order(keys, child)[:2] == ("subscription", "own")
+    entries = {item["session_id"]: item for item in keys.state(keys.issuer)["sessions"]}
+    assert entries[child]["agent_program"] == CODEX
+    assert entries[child]["program"]["model_id"] == ASTRA
+    assert _fallbacks(keys, task) == []
+
+
+def test_a_closed_device_without_the_program_is_no_device_to_wait_for(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No device but the parent's announces the program's runtime: whatever the state of the others, the reviewer falls
+    back with `no_device` at once."""
+    _accepted(monkeypatch, accepted=True)
+    task, session, ops = _main(keys)
+    _record(keys, keys.bill.scene.writer.id, "openai_subscription")
+    _features(keys, keys.issuer, MODEL_ACCESS_ORDER, CAPACITY_MOVE)
+    _away(keys, "closed")
+    operation, _answer = _review(ops, session, ASTRA)
+    assert ops.operation(operation)[1] is None
+    assert _fallbacks(keys, task) == [(CODEX, ASTRA, FABLE, review2_fallback.NO_DEVICE)]
+
+
+def test_a_reviewer_at_the_bound_of_waiting_children_is_denied_and_does_not_fall_back(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The hub's bounds on waiting children hold for a reviewer as for any child (`placement.Waits.full`): the request
+    is denied `limit_exceeded`, no child exists and no fallback is kept."""
+    _accepted(monkeypatch, accepted=True)
+    task, session, ops = _main(keys)
+    _record(keys, keys.bill.scene.writer.id, "openai_subscription")
+    _away(keys, "closed")
+    monkeypatch.setattr(binding, "task_live_max", lambda: 1)
+    operation, _answer = _review(ops, session, ASTRA)
+    assert ops.operation(operation)[:2] == ("denied", "limit_exceeded")
+    assert keys.rows("SELECT count(*) FROM hub.session WHERE origin_operation_id = %s", operation) == [(0,)]
+    assert _fallbacks(keys, task) == []
+
+
+def test_a_reviewer_refused_for_lack_of_room_is_no_failed_start(keys: Keys, monkeypatch: pytest.MonkeyPatch) -> None:
+    """`START_FAILED_SQL`: a reviewer a device had no room for says nothing about the model, so the task's next one
+    keeps the preferred model; any other failure before it worked falls back (`start_failed`)."""
+    _accepted(monkeypatch, accepted=True)
+    task, session, ops = _main(keys)
+    _record(keys, keys.bill.scene.writer.id, "openai_subscription")
+    _start_failed(keys, ops, task, session, "capacity_exhausted")
+    operation, answer = _review(ops, session, ASTRA)
+    assert ops.operation(operation)[:2] == ("accepted", None)
+    child = str(answer["child_session_id"])
+    assert keys.rows("SELECT model_id FROM hub.session_combination WHERE session_id = %s", child) == [(ASTRA,)]
+    assert _fallbacks(keys, task) == []
+
+
+@pytest.mark.parametrize(("steps", "reasons"), [((), []), (("vm_ready",), [review2_fallback.START_FAILED])])
+def test_a_reviewer_whose_device_gave_it_no_vm_is_no_failed_start(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch, steps: tuple[str, ...], reasons: list[str]
+) -> None:
+    """`START_FAILED_SQL` (ADR-2928): a start the hub ended `stalled` before its VM was ready says something about the
+    device alone, so the task's next reviewer keeps the preferred model; one that stalled in its ready VM falls back."""
+    _accepted(monkeypatch, accepted=True)
+    task, session, ops = _main(keys)
+    _record(keys, keys.bill.scene.writer.id, "openai_subscription")
+    _start_failed(keys, ops, task, session, "stalled", *steps)
+    operation, answer = _review(ops, session, ASTRA)
+    assert ops.operation(operation)[:2] == ("accepted", None)
+    child = str(answer["child_session_id"])
+    kept = keys.rows("SELECT model_id FROM hub.session_combination WHERE session_id = %s", child)
+    assert kept == ([] if reasons else [(ASTRA,)])
+    assert [row[3] for row in _fallbacks(keys, task)] == reasons
 
 
 def test_the_preferred_model_is_tried_again_once_the_reason_has_passed(

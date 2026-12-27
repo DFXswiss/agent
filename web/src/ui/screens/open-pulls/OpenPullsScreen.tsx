@@ -92,7 +92,7 @@ export const allReposPath = (org: string, person = '', age = ''): string =>
 
 /** The address of the open pull requests of one repository of the setting (`owner/name` as the hub answers it); an
  *  identifier without an owner has no page. */
-export function repoPullsPath(org: string, repo: string, person = '', age = ''): string | null {
+export function repoPullsPath(org: string, repo: string, person: string, age: string): string | null {
   const { owner, name } = splitRepo(repo);
   if (owner === '') return null;
   return withPerson(
@@ -217,7 +217,7 @@ interface ReadControl<T> {
  *  `usePersonChoice`) nothing is read. */
 export function useOpenCounts(
   org: string,
-  person: string | null = null,
+  person: string | null,
   age: string | null = null,
   ready = true,
 ): OpenCountsRead {
@@ -598,8 +598,7 @@ export function FormerAllOpenPulls() {
 function OpenPullLine({ item }: RowProps<OpenCount>) {
   const { t } = useI18n();
   const { org } = useParams() as { readonly org: string };
-  const { owner, name } = splitRepo(item.repo);
-  const to = repoPullsPath(org, item.repo, '');
+  const { owner } = splitRepo(item.repo);
   return (
     <div className="flex min-h-11 min-w-0 flex-wrap items-center gap-x-4 gap-y-1" data-testid="open-pulls.all.row">
       <span
@@ -611,7 +610,7 @@ function OpenPullLine({ item }: RowProps<OpenCount>) {
       </span>
       <span className="min-w-0 flex-1 [overflow-wrap:anywhere]" data-testid="open-pulls.all.name">
         <span className="sr-only">{t('repos.open.column.repo')}: </span>
-        {to === null ? name : <RepoName org={org} repo={item.repo} testId="open-pulls.all.link" />}
+        <RepoName org={org} repo={item.repo} testId="open-pulls.all.link" />
       </span>
       <span className="ml-auto text-right text-sm tabular-nums text-gray-700" data-testid="open-pulls.all.open">
         <span className="sr-only">{t('repos.open.column.open')}: </span>
