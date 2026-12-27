@@ -302,6 +302,12 @@ entry in `GET /v1/device/state`, announced with the existing hint `reconcile {}`
   announced it (the rule of the task's model, ADR-641 amendment 2026-12-12): such a runner gets no `child_model` and
   would start the child on another model.*
 
+  *Amended 2026-12-27 by #3318 (ADR-1191 section 4): a child the hub places on another device than its parent's starts
+  from that device's state, never from the registration's answer.
+  The hub therefore decides its access right after the answer, on the notification worker
+  (`agent_hub.models.pending`, `agent_hub.sessions.child_retry.begin`).
+  The answer names `child_access: null` for it, and the state of its device lists the child only once the order exists.*
+
   *Amended 2026-12-23 with the Review 2 fallback of [ADR-1882](1882-review-2-prefers-the-accepted-second-program-model.md):
   the model the hub decides for may differ from the request's - the hub puts the base's `review2_model` in place of
   a preferred one it cannot use -, and `child_model` then names the hub's model.

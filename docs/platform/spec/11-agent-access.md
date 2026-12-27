@@ -492,6 +492,7 @@ Where this specification still keeps a step from one side (§11a, ADR-1528 secti
 A user's local sessions and the hosted orchestrator have one mission and share one claim on its passes and the leads per task and per pull request.
 A local session declares its name (`--as`, `AGENT_PLATFORM_LEAD`, header `Agent-Lead`), since the sessions of one computer share one agent; the hub names the hosted orchestrator `hosted` itself.
 While one of them leads a task or a pull request, the request pipeline refuses every write of the others on it (`409 conflict` `led_by_other` with the holder and the end); `agent_hub.orchestration.gate` lists these writes, and a new route on a task or a pull request fails its test until it is listed.
+The write's own transaction judges the lead once more under the audit lock, so a lead handed over in between refuses the write as well.
 A note about a pull request (`pull.note`, ADR-2925) is none of these writes: it is a finding for the responsible task, changes nothing of the pull request and is accepted while another one leads it.
 A pull request's own lead decides, without one that of its task.
 The person in the web, an agent without a name and an ordinary session are never held back by a lead.
@@ -506,6 +507,10 @@ Only the holder of the claim runs passes: a pass takes or renews the claim for t
 An event of a task another orchestrator leads wakes nobody; the next pass only reports it.
 The prompt is fixed text of the platform with task IDs and event kinds.
 The report that a pass was handed over renews the claim, so a late pass still starts with the whole of it.
+A session the model quota suspended in a pass may go on after the claim expired and another orchestrator took it.
+The pass prompt and the session's topic then have it run `mission claim take` first, which takes a free claim, and end the pass without a further write when another orchestrator holds it; the hub does not enforce that rule (ADR-2807 section 6).
+A lead on a task or a pull request still refuses such a write when the hub sees its target in the clear.
+It does not refuse a GitHub operation of that session, whose parameters are sealed: there only the agent's rules hold, as named above.
 A used-up model quota, credit or cost bound stops the passes: `mission passes show` names the reason and the next time, and the notification of the orchestrator's task tells the user as for every task.
 An event stays open meanwhile and goes with the first pass afterwards.
 

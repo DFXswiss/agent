@@ -501,7 +501,7 @@ def test_malformed_values_are_poison_items_not_a_blocked_stream(outbox: Outbox) 
         + outbox.now()
         + '","cpu_ratio":Infinity,"mem_used_bytes":null,"mem_limit_bytes":null,"disk_used_bytes":null,'
         '"disk_limit_bytes":null,"net_rx_bytes":null,"net_tx_bytes":null,"uptime_seconds":null,"reachable":true,'
-        '"state":"up","free_vm_slots":null,"free_mem_bytes":null}]}}]}'
+        '"state":"up","free_mem_bytes":null}]}}]}'
     )
     for content in (surrogate, infinite):
         outbox.hub.clock.advance(0.3)

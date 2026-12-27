@@ -29,12 +29,13 @@ from tests.platform.hub.seeding import storing
 Json = dict[str, Any]
 
 
-def stored_org(world: World, founder: Actor | None = None) -> OrgDraft:
-    """A non-private org (default: with a new founder), stored as `POST /v1/orgs` stores it
+def stored_org(world: World, founder: Actor | None = None, *, private: bool = False) -> OrgDraft:
+    """An org (default: non-private, with a new founder), stored as `POST /v1/orgs` stores it
     (`agent_hub.orgs.routes._create`), but as a test's own data (`storing`): a scene prepares a test and is no request,
     so a stall of the test machine's disk is no slow statement of the route."""
-    draft, hub = world.org(founder), world.hub
-    body = draft.create_body()
+    draft, hub = world.org(founder, private=private), world.hub
+    invite = world.platform_invite(draft.founder) if private else None
+    body = draft.create_body(invite)
     with storing(hub.pool) as connection:
         created = create_org(
             connection,
@@ -42,7 +43,7 @@ def stored_org(world: World, founder: Actor | None = None) -> OrgDraft:
             genesis=body["genesis"],
             wraps=body["wraps"],
             events=body["events"],
-            platform_invite_id=None,
+            platform_invite_id=invite,
             now=hub.clock(),
             root_key=hub.config.platform_root_key,
         )
@@ -173,7 +174,7 @@ class Scene:
     ) -> list[StoredEvent]:
         """`append_events` in its own committed transaction (devices and direct service calls)."""
         hub = self.world.hub
-        with hub.pool.connection() as connection, connection.transaction():
+        with storing(hub.pool) as connection:
             return append_events(
                 connection,
                 list(events),

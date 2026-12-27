@@ -586,12 +586,11 @@ describe('workgroup screen', () => {
       online: false,
       last_seen_at: null,
       agent_version: '0.1.0',
-      capacity: { vm_memory_budget_mib: 1, vm_memory_used_mib: 0, vm_slots_total: 1, vm_slots_free: 1, pool_ready: 0 },
+      capacity: { vm_memory_budget_mib: 1, vm_memory_used_mib: 0, pool_ready: 0 },
       capacity_low: false,
       capacity_reasons: [],
       memory_use: { used_mib: 0, budget_mib: 1, share: 0, short: false, low_below_mib: 0.1 },
       load: null,
-      session_limit: null,
       assigned_wgs: [],
       retired: mark,
     });
@@ -645,8 +644,13 @@ describe('workgroup screen', () => {
     mount(w, at, `/o/${w.org}/workgroups`);
     fireEvent.click(screen.getByTestId('workgroups.create.open'));
     const search = screen.getByTestId('workgroups.create.members.search');
+    expect(screen.queryByTestId('workgroups.create.members.chosen')).toBeNull();
+    const [first] = screen.getAllByTestId(/^workgroups\.create\.member\./);
+    fireEvent.change(first!, { target: { value: 'write' } });
     fireEvent.change(search, { target: { value: 'no such name' } });
     expect(screen.getByTestId('workgroups.create.members.none')).toBeInTheDocument();
+    // the chosen member stays named with the access while the search hides the row
+    expect(screen.getByTestId('workgroups.create.members.chosen')).toHaveTextContent(/^Chosen \(1\): .+ \(.+\)$/);
     expect(screen.queryByTestId(`workgroups.create.member.${bob.id}`)).toBeNull();
     fireEvent.change(search, { target: { value: '' } });
     // everyone again: the first ones, and how many more there are
@@ -912,6 +916,23 @@ describe('org switcher', () => {
     expect(items[1]).toHaveTextContent('private');
     fireEvent.click(items[1]!);
     expect(router.state.location.pathname).toBe('/o/unverified-org');
+  });
+
+  it('searches the organizations by name once there are more than ten', async () => {
+    const w = await switcherWorld();
+    const { orgs } = w.store.getState().me.profile as { orgs: { org_id: string }[] };
+    const further = Array.from({ length: 12 }, (_, index) => ({ ...orgs[1]!, org_id: `further-${index}` }));
+    setProfile(w.store, { orgs: [...orgs, ...further] });
+    names(w, {}, {});
+    mount(w, [{ path: '*', element: <OrgSwitcher /> }], '/');
+    expect(screen.getAllByTestId('org-switcher.item')).toHaveLength(10);
+    expect(screen.getByTestId('org-switcher.more')).toHaveTextContent('Showing 10 of 14');
+    const search = screen.getByTestId('org-switcher.search');
+    expect(search).toHaveAccessibleName('Search organizations');
+    fireEvent.change(search, { target: { value: 'no such organization' } });
+    expect(screen.queryAllByTestId('org-switcher.item')).toEqual([]);
+    // creating one stays offered below the search
+    expect(screen.getByTestId('org-switcher.create.open')).toBeInTheDocument();
   });
 
   it('creates an organization and opens it; a refusal is shown', async () => {

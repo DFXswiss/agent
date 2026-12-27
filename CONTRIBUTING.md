@@ -731,12 +731,13 @@ A person starts it for a staging head whose push run did not end green, and the 
 A manual run of `check` on develop or main still runs every part.
 Every heavy suite runs only on an explicit manual start, on any branch: `gh workflow run <workflow> --ref <branch>`, or on GitHub Actions -> the workflow -> Run workflow -> the branch; a newer commit of a feature branch cancels it.
 Such a run enters no result by itself: `heavy-results.yml` (below) does, and otherwise a pull request with the rows of the run's reports.
+The hub's measuring run is the one start without a person: it runs the heavy test runs of `develop` every night in test VMs, never on GitHub ([ADR-2852](docs/platform/adr/2852-the-hub-measures-develop-every-night.md)).
 On develop, staging or main a newer commit cancels no heavy suite: the suite runs to its end and reports on the commit it started on.
 Staging is no exception: no push and no release gate starts a heavy suite there, and no release needs a heavy run on its head ([ADR-2559](docs/platform/adr/2559-releases-need-fresh-results-of-the-heavy-tests.md)).
 A person's run on a newer staging head replaces a run of an older staging head in the suite's group.
 Each run posts its commit statuses `... (workflow_dispatch)` on the commit it tests, one per suite, one per job for `platform-web` and for `platform-runner` also the one of its guest tests `platform-guest-linux`, each linking its run ([ADR-2111](docs/platform/adr/2111-dispatched-runs-report-a-commit-status.md)); `platform-hub-volume` posts none.
 No pull request event, label, ready for review, Review 1 comment, push or schedule starts one, and an agent starts one only when a person asks for it.
-A user's standing order to their own orchestrators (a local agent or the hosted orchestrator) is such an order: they have the hub start a missing suite on develop, staging or main with `agent-platform workflow-run start`, one heavy run at a time per branch ([WORKFLOW-RUNS](contracts/changes/WORKFLOW-RUNS.md)).
+A user's standing order to their own orchestrators (a local agent or the hosted orchestrator) is such an order only when it names heavy suites: they then have the hub start a missing suite on develop, staging or main with `agent-platform workflow-run start`, one heavy run at a time per branch ([WORKFLOW-RUNS](contracts/changes/WORKFLOW-RUNS.md)).
 The session of a task never does; the hub's list of what may start is `src/agent_hub/workflowruns/catalog.py`, and a new suite of `tests/platform/heavy-suites.json` belongs on it.
 A heavy start without a pull request, for example on `develop`, takes at most one GitHub runner or test VM at a time.
 `tests/platform/test_ci_start_rule.py` enforces the rule for every workflow.
