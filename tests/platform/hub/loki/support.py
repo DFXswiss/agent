@@ -4,7 +4,9 @@ with Basic authentication, every request recorded) and `Logs`, the scene's helpe
 
 from __future__ import annotations
 
+import asyncio
 import base64
+import time
 from dataclasses import dataclass, field
 from datetime import timedelta
 from typing import Any
@@ -46,6 +48,8 @@ class LogStore:
     status: int = 200
     headers: dict[str, str] = field(default_factory=dict)
     raises: BaseException | None = None
+    seconds: float = 0.0
+    """How long the store works on a request before it answers."""
     requests: list[tuple[str, str, dict[str, str], dict[str, str]]] = field(default_factory=list)
     """`(method, path, query, headers)` of every request."""
 
@@ -63,8 +67,12 @@ class LogStore:
             return httpx.Response(self.status, content=body, headers=self.headers)
         return httpx.Response(self.status, json=body, headers=self.headers)
 
+    async def _answer(self, request: httpx.Request) -> httpx.Response:
+        await asyncio.sleep(self.seconds)
+        return self.handle(request)
+
     def transport(self) -> httpx.MockTransport:
-        return httpx.MockTransport(self.handle)
+        return httpx.MockTransport(self._answer)
 
 
 @dataclass
@@ -125,6 +133,20 @@ class Logs:
         response = self.ask(operation, session, params, **options)
         assert response.status_code == 200, response.text
         return dict(response.json())
+
+    def announce(self, *tokens: str) -> None:
+        """The device announces `tokens` beside what it announced."""
+        self.desk.execute("UPDATE hub.device SET features = features || %s::text[]", list(tokens))
+
+    def fetched(self, operation: str, session: str, params: Json | None = None, **options: Any) -> Json:
+        """The answer of an accepted attempt: asked again as the runner does until it is there."""
+        until = time.monotonic() + 20
+        while time.monotonic() < until:
+            answer = self.answer(operation, session, params, **options)
+            if answer != {"outcome": "pending"}:
+                return answer
+            time.sleep(0.02)
+        raise AssertionError("the accepted query never ended")
 
     def earlier(self, *, owner: str, task: str, count: int, finished: bool = False, age: float = 0) -> None:
         """`count` rows of hub.log_query as earlier queries left them, started `age` seconds ago."""

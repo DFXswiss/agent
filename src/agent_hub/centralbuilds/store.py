@@ -29,11 +29,12 @@ decides each next row in one transaction (`decide`, the job `centralbuilds.loop`
    the scheduler offers
    the workgroup of the rule's fixed task (`agent_hub.scheduler.load.candidates`: active, online, not closed for new
    work, no central executor, the organization's credit not used up), that announced `ci.central_build`, meets the
-   minimum runner version and has room for the rule's cores (a free VM slot and 2 GiB of the VM memory budget per
-   core). Without one the build waits `placing`. A build a device gave back with `refused` (`loop.on_refused`, ADR-1774
-   section 1.4: the device refused its VM before it existed) waits `placing` with the reason `refused` and that device
-   in its row, and every placement of its head leaves out each device that refused it within the hold (`refusing`,
-   `refusal_hold`: `AGENT_HUB_REFUSAL_HOLD_SECONDS`, at least two intervals of the loop): just that VM goes to another
+   minimum runner version and has room for a VM of the rule's cores: its CPU, its RAM and its disk fit, by what the
+   device measured less what the hub promised since (`agent_hub.capacity.single.short`, ADR-2928). Without one
+   the build waits `placing`. A build a device gave back with `refused` (`loop.on_refused`, ADR-1774 section 1.4: the
+   device refused its VM before it existed) waits `placing` with the reason `refused` and that device in its row,
+   and every placement of its head leaves out each device that refused it within the hold (`refusing`, `refusal_hold`:
+   `AGENT_HUB_REFUSAL_HOLD_SECONDS`, at least two intervals of the loop): just that VM goes to another
    eligible device, nothing else moves, and while no device can take it, it shows `refused` and is placed as soon as
    one can. The fourth refused placement ends the build `error` with `refused`, and the next poll judges the same head
    again (`loop.judged_again`): that placement ran nothing, and the hold keeps the refusing devices out of the new
@@ -100,7 +101,7 @@ from agent_hub import vm_size
 from agent_hub.audit import recorder
 from agent_hub.audit.chain import AuditRow, hold
 from agent_hub.audit.chain import held as audit_kept
-from agent_hub.capacity import disk
+from agent_hub.capacity import disk, single
 from agent_hub.central import buildrule
 from agent_hub.central import store as central
 from agent_hub.centralbuilds import loop, seams
@@ -118,7 +119,6 @@ NO_SOCKET_EXECUTOR = "no_socket_executor"
 """The reason a waiting build of an external rule shows while no serving executor announces `SOCKET_FEATURE`."""
 DEVICE_FEATURE = "ci.central_build"
 """Announced by a runner device that carries out the builds of `central_builds`."""
-MIB_PER_CORE = 2048
 LOAD_UNKNOWN_SCORE = 100
 """The load score a candidate without a stored measurement counts with in the order of the builds (the highest)."""
 RULE_REMOVED = "rule_removed"
@@ -141,11 +141,11 @@ COLUMNS = (
     " sha256, digest, tag"
 )
 NEWEST = (
-    f"SELECT b.* FROM unnest(%s::uuid[]) AS r(id) CROSS JOIN LATERAL (SELECT {COLUMNS}, seq FROM hub.central_build"
+    f"SELECT b.* FROM unnest(%s::uuid[]) AS r(id) CROSS JOIN LATERAL (SELECT {COLUMNS}, seq, at FROM hub.central_build"
     " WHERE rule_id = r.id ORDER BY n DESC LIMIT 1) AS b"
 )
-"""The newest row of every rule's builds with its `seq`: one build of a rule does not end before the next starts, so it
-is the state of the rule's newest build (`loop.on_head`)."""
+"""The newest row of every rule's builds with its `seq` and its time: one build of a rule does not end before the next
+starts, so it is the state of the rule's newest build (`loop.on_head`)."""
 BUILD = f"SELECT {COLUMNS} FROM hub.central_build WHERE id = %s ORDER BY seq DESC LIMIT 1"
 INSERT = (
     f"INSERT INTO hub.central_build ({COLUMNS}, seq, at)"
@@ -180,7 +180,7 @@ TASK_OWNERS = (
 primary key of `hub.task`, the sessions of each task)."""
 ANNOUNCED = "SELECT id FROM hub.device WHERE id = ANY(%s::uuid[]) AND kind = 'platform' AND %s = ANY(features)"
 CLASSES = "SELECT id, vm_class FROM hub.device WHERE id = ANY(%s::uuid[])"
-"""The stored class of the candidates of a sized placement (`ranked_device` with `sized`, the images of ML-05)."""
+"""The stored class of the candidates of a placement (`ranked_device`), by the primary key."""
 REFUSAL_ROWS = 64
 """The newest rows of a rule `refusing` reads, so the statement reads a fixed number of rows however long the rule's
 history grows. A rule writes at most a few rows per pass of the loop (one placement and its refusal, a step or a retry),
@@ -272,16 +272,17 @@ def _build(row: tuple[Any, ...]) -> loop.Build:
 
 def newest(connection: Connection, rule_ids: Iterable[str]) -> dict[str, loop.Build]:
     """The newest row of each rule's builds, by rule ID (`NEWEST`); no read while there is no rule."""
-    return {rule_id: build for rule_id, (build, _seq) in _newest(connection, rule_ids).items()}
+    return {rule_id: build for rule_id, (build, _seq, _at) in _newest(connection, rule_ids).items()}
 
 
-def _newest(connection: Connection, rule_ids: Iterable[str]) -> dict[str, tuple[loop.Build, int]]:
-    """`newest` with the `seq` of each row, which a pass checks before it changes the build (`Changes.claim`)."""
+def _newest(connection: Connection, rule_ids: Iterable[str]) -> dict[str, tuple[loop.Build, int, datetime]]:
+    """`newest` with the `seq` of each row, which a pass checks before it changes the build (`Changes.claim`), and the
+    row's time, by which a placement tells whether the device's measurement holds the build's VM (`_place`)."""
     wanted = sorted(set(rule_ids))
     if not wanted:
         return {}
     rows = connection.execute(NEWEST, (wanted,)).fetchall()
-    return {str(row[1]): (_build(row), int(row[16])) for row in rows}
+    return {str(row[1]): (_build(row), int(row[16]), row[17]) for row in rows}
 
 
 def lock_build(connection: Connection, build_id: str) -> None:
@@ -440,13 +441,14 @@ def device_for(
     rule: RuleView,
     now: datetime,
     online_seconds: int,
-    placed: Mapping[str, tuple[int, int]] | None = None,
+    placed: Mapping[str, Sequence[tuple[int, datetime]]] | None = None,
     *,
     refused: frozenset[str] = frozenset(),
 ) -> str | None:
     """The device a build is placed on (module docstring, point 4); None while none has room. `rule` is the build's own
-    rule version (`_versions_of`): its fixed task's workgroup and its cores. `placed` are the builds and cores already
-    placed on each device and not ended, which its report may not count yet: they take their room. `refused` are the
+    rule version (`_versions_of`): its fixed task's workgroup and its cores. `placed` are the builds placed on each
+    device and not ended, each with its cores and the time of its newest row: those the device's measurement does not
+    hold yet take their CPU, RAM and disk beside the new one (`agent_hub.capacity.single`). `refused` are the
     devices that refused a VM of the build's head within the hold (`refusing`, `refusal_hold`): no candidates, whatever
     their report says."""
     row = connection.execute(TASK_WG, (rule.field("task"),)).fetchone()
@@ -477,7 +479,7 @@ def ranked_device(
     *,
     now: datetime,
     online_seconds: int,
-    placed: Mapping[str, tuple[int, int]] | None = None,
+    placed: Mapping[str, Sequence[tuple[int, datetime]]] | None = None,
     refused: frozenset[str] = frozenset(),
     sized: Mapping[str, Sequence[int]] | None = None,
     disks: dict[str, int] | None = None,
@@ -502,8 +504,8 @@ def ranked_device(
     builds placed since the measurement, `diskroom.IMAGE_RESERVED_SQL`, this pass's own among them - judged against
     the same disk figures: a device any of whose stored disk figures (`diskroom.STAMPED`) changed between the two
     reads, a heartbeat in between, takes none in this call, `Reserved.measured` in `capacity.disk.judge`), and its
-    room is judged by the class table (`vm_size.memory_mib`, the RAM of each held build and of the new one) and one
-    free slot per held build, instead of `placed` and 2 GiB per core. `disks` takes the disk admitted on each device
+    room is judged by its free CPU (`Candidate.cpu_short`) and the class table (`vm_size.memory_mib`, the RAM of each
+    held build and of the new one), instead of `placed`. `disks` takes the disk admitted on each device
     that has room, in MiB, which the placement records as its reservation (`hub.vm_image_build.disk_mib`);
     `unmeasured` takes the devices that announced `feature` and would be judged but report no measured disk figure, so
     the placement can say why a build waits. `admits` (the images' placement, `agent_hub.images.store._booking`) keeps
@@ -533,11 +535,11 @@ def ranked_device(
         raise ValueError("sized goes only with the reads of the caller's hold of the placement lock")
 
     def room(candidate: Any) -> bool:
+        vm_class = classes.get(candidate.device_id)
         if sized is not None:
-            return sized_room(candidate, classes.get(candidate.device_id), cores, sized.get(candidate.device_id, ()))
-        builds, used = taken.get(candidate.device_id, (0, 0))
-        free = candidate.capacity.vm_memory_budget_mib - candidate.capacity.vm_memory_used_mib - used * MIB_PER_CORE
-        return bool(candidate.capacity.vm_slots_free - builds >= 1 and free >= cores * MIB_PER_CORE)
+            return sized_room(candidate, vm_class, cores, sized.get(candidate.device_id, ()))
+        held = single.unmeasured(candidate.capacity.optional, taken.get(candidate.device_id, ()))
+        return not single.short(candidate, vm_class, cores, held)
 
     def sized_room(candidate: Any, vm_class: str | None, cpus: int, held: Sequence[int]) -> bool:
         if vm_class is None or vm_class not in vm_size.CLASSES or vm_size.CLASSES[vm_class].size(cpus) is None:
@@ -548,13 +550,14 @@ def ranked_device(
         need_disk = disk.clone_mib(candidate.capacity, disk.need_mib(cpus, vm_class))
         # its disk less every promise not yet measured holds no clone of this size now, or a heartbeat came between the
         # reads of its figures and of its reservations (`Reserved.measured`: judged by the next pass)
-        if disk.judge(candidate.capacity, need_disk, reserved=candidate.reserved) != disk.FITS:
+        # the build of an image fills its disk: its whole size, never what an ordinary start is charged
+        if disk.judge(candidate.capacity, need_disk, reserved=candidate.reserved, whole=True) != disk.FITS:
             return False
         budget = candidate.capacity.vm_memory_budget_mib
         used = sum(vm_size.memory_mib(held_cpus, vm_class, budget) for held_cpus in held)
         free = budget - candidate.capacity.vm_memory_used_mib - used
         need = vm_size.memory_mib(cpus, vm_class, budget)
-        fits = bool(candidate.capacity.vm_slots_free - len(held) >= 1 and free >= need)
+        fits = free >= need and not candidate.cpu_short(cpus)
         if fits and disks is not None:
             disks[candidate.device_id] = need_disk
         return fits
@@ -570,14 +573,14 @@ def ranked_device(
     )
     listed = [
         candidate
-        for candidate in load.refreshed(connection, plan, run=run, reads=reads)
+        for candidate in load.refreshed(connection, plan, reads=reads)
         if candidate.online
         and not candidate.below_minimum
         and not candidate.unpaid
         and not candidate.refused
         and candidate.device_id not in refused
     ]
-    if sized is not None and listed:
+    if listed:
         rows = connection.execute(CLASSES, ([candidate.device_id for candidate in listed],)).fetchall()
         classes.update({str(row[0]): None if row[1] is None else str(row[1]) for row in rows})
     fitting = admits([candidate for candidate in listed if room(candidate)], classes)
@@ -615,7 +618,8 @@ class Changes:
     """What one pass wrote: the rows, and the executors and devices whose orders changed (they are told `reconcile`).
     `read` is the `seq` of every build the pass read, by build ID; `claimed` the builds whose lock the pass holds;
     `busy` the builds it leaves to its next pass (`claim`). `first` is every rule's newest row as the pass read it, by
-    rule ID; `kept` the rows the pass decided per rule and appends at its end (`put`, `commit`)."""
+    rule ID; `kept` the rows the pass decided per rule and appends at its end (`put`, `commit`); `times` the time of
+    the newest row of every build the pass read, by build ID (`_place`)."""
 
     rows: int = 0
     told: set[str] = field(default_factory=set)
@@ -624,6 +628,7 @@ class Changes:
     busy: set[str] = field(default_factory=set)
     first: dict[str, loop.Build] = field(default_factory=dict)
     kept: dict[str, list[loop.Build]] = field(default_factory=dict)
+    times: dict[str, datetime] = field(default_factory=dict)
 
     def claim(self, connection: Connection, build_id: str) -> bool:
         """Whether the pass may change the build: a build it read only while it gets the build's lock at once
@@ -731,8 +736,12 @@ def _pass(
 ) -> Changes:
     rules = views(connection)
     found_builds = _newest(connection, rules)
-    builds = {rule_id: build for rule_id, (build, _seq) in found_builds.items()}
-    changes = Changes(read={build.id: seq for build, seq in found_builds.values()}, first=dict(builds))
+    builds = {rule_id: build for rule_id, (build, _seq, _at) in found_builds.items()}
+    changes = Changes(
+        read={build.id: seq for build, seq, _at in found_builds.values()},
+        first=dict(builds),
+        times={build.id: at for build, _seq, at in found_builds.values()},
+    )
     executors = serving(connection, root_key, now, online_seconds)
     _losses(connection, builds, root_key, now=now, online_seconds=online_seconds, changes=changes)
     lasts = last_reads(connection, (rule.id for rule in rules.values() if not rule.removed and rule.id in heads))
@@ -826,12 +835,11 @@ def _place(
     """Step 4 of the module docstring, last in the pass: a placing build to a device with room. The pass took the
     placement's lock, the audit lock, right before its claims (`_audit_lock`), so it is held only for the pass's end
     (module docstring, **Locks**); each placed build is claimed and appended at once (`Changes.place`)."""
-    placed: dict[str, tuple[int, int]] = {}
+    placed: dict[str, list[tuple[int, datetime]]] = {}
     for rule_id, build in builds.items():
         version = own.get(rule_id)
-        if build.state in loop.ON_DEVICE and build.device is not None:
-            count, cores = placed.get(build.device, (0, 0))
-            placed[build.device] = (count + 1, cores + (0 if version is None else int(version.field("cpus"))))
+        if build.state in loop.ON_DEVICE and build.device is not None and version is not None:
+            placed.setdefault(build.device, []).append((int(version.field("cpus")), changes.times[build.id]))
     held = refusing(
         connection,
         [build for build in builds.values() if build.state == loop.PLACING and build.id not in changes.busy],
@@ -849,8 +857,7 @@ def _place(
         started = loop.place(build, device)
         assert started is not None  # the build is placing
         if changes.place(connection, builds, rule_id, started, now):  # a report took the build: no placement
-            count, cores = placed.get(device, (0, 0))
-            placed[device] = (count + 1, cores + int(version.field("cpus")))
+            placed.setdefault(device, []).append((int(version.field("cpus")), now))
 
 
 def refusal_hold() -> int:

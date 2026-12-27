@@ -60,6 +60,8 @@ The cutover to production is a separate plan: [CUTOVER.md](../CUTOVER.md).
   - Covers: A workgroup VM short of disk: what the runner and the guest do by themselves, what to look at, the one manual step for VMs of a guest from before ADR-539
 - Runbook: [profiling.md](profiling.md)
   - Covers: A py-spy profile of a guest VM's control or API process or of the runner, for platform operators: prerequisites, the command, reading the flame graph and the hottest frames, faults (ADR-465)
+- Runbook: [device-state.md](device-state.md)
+  - Covers: The proof that a runner device looks the same after a VM as before it: record, run a VM, record again, compare (E-96)
 - Runbook: [work-vms.md](work-vms.md)
   - Covers: Work VMs on a runner device: rehearsal on a test device, installation (`install --plan`), operation, faults (hook, order, egress), removal (ADR-059)
 - Runbook: [auto-merge.md](auto-merge.md)

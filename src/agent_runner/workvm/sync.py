@@ -470,12 +470,12 @@ def plan_push(previous: Mapping[str, str] | None, export: Export) -> PushPlan:
     manifest = {path: mirror_value(entry) for path, entry in export.manifest.items()}
     changed = sorted(path for path, value in manifest.items() if before.get(path) != value)
     skipped = {str(item["path"]) for item in export.skipped}
-    kept = {path: sha for path, sha in before.items() if path not in manifest and _below_any(path, skipped)}
+    kept = {path: sha for path, sha in before.items() if path not in manifest and below_any(path, skipped)}
     deleted = sorted(path for path in before if path not in manifest and path not in kept)
     return PushPlan(changed, deleted, {**kept, **manifest}, [path for path in changed if path in export.omitted])
 
 
-def _below_any(path: str, roots: set[str]) -> bool:
+def below_any(path: str, roots: set[str]) -> bool:
     """`path` is one of `roots` or lies below one of them."""
     if not roots:
         return False
@@ -687,13 +687,15 @@ class Packed:
     left_out: list[str]
     """Sorted: what the helper excluded or the check skipped (links, special files, protected or git-ignored entries,
     `.git`; a directory ends with `/`)."""
+    executable: frozenset[str] | None = None
+    """The files whose owner may execute them; None from a helper before HOT-62 (no modes)."""
 
 
 def read_pack(tar_path: Path | str) -> Packed:
     """Check a pack tar (the rules of `from_vm` above) and name its files and what it left out."""
     pack = _scan_pack(tar_path)
     left_out = sorted(pack.excluded | {directory + "/" for directory in pack.excluded_dirs})
-    return Packed(dict(pack.files), left_out)
+    return Packed(dict(pack.files), left_out, None if pack.executable is None else frozenset(pack.executable))
 
 
 def _covered(path: str, pack: _Pack) -> bool:

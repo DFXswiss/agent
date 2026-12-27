@@ -1,8 +1,8 @@
-"""Clients of `GET /v1/platform/fleet` in processes of their own (`test_fleet_timing.py`, phases `* (processes)`): the
-same requests as the test's own clients - signed with a browser session key (`agent-request-v1`), the hub's response
-signature verified, every request and answer checked against the contract inside the call by the same hooks
-(`tests.platform.hub.conftest.check_contract_request` and `check_contract_response`) - sent over a real socket to the
-hub's app, so a client's work never shares the hub process (and its interpreter lock), as a browser's never does.
+"""Clients of `GET /v1/platform/fleet` in processes of their own (`test_fleet_timing.py`, phases `concurrent` and
+`mutation`): the same requests as the test client's - signed with a browser session key (`agent-request-v1`), the
+hub's response signature verified, every request and answer checked against the contract inside the call by the same
+hooks (`tests.platform.hub.conftest.check_contract_request` and `check_contract_response`) - sent over a real socket to
+the hub's app, so a client's work never shares the hub process (and its interpreter lock), as a browser's never does.
 
 `run` is the body of one client process (started with `multiprocessing`'s `spawn`); `Spec` is everything it needs,
 picklable: no connection, no key object."""

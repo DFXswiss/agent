@@ -19,6 +19,7 @@ from typing import Any
 from agent_runner.runplace.source import Keys, Source
 from agent_runner.runplace.stream import channel_for
 from agent_runner.runplace.target import Target
+from agent_runner.workvm.placed_source import Party
 
 TARGET_ATTRIBUTE = "_runplace_target"
 SERVED_ATTRIBUTE = "_runplace_served"
@@ -93,6 +94,16 @@ def source_for(context: Any) -> Source | None:
         log=_log(context),
         queue_seconds=float(context.config.workvm_queue_seconds),
     )
+
+
+def party_for(context: Any) -> Party | None:
+    """This device as the source of a placed work VM's calls (ML-18, `agent_runner.workvm.placed_source`), None while
+    the device cannot take part (module docstring)."""
+    found = _parts(context)
+    if found is None:
+        return None
+    device, _post, _kem, signing = found
+    return Party(device=device, client=channel_for(context), peer_keys=_peer_keys(context), signing=signing)
 
 
 def target_for(context: Any) -> Target | None:

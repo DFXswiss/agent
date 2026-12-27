@@ -31,7 +31,10 @@ sample stored before holds `usable` there. Its figure is 0 % free under both sta
   sample; the bucket bounds the rows when a device reports more often (288 a day at most).
 - `prune(connection, now)`: samples older than `RETENTION` (90 days, the retention of the monitoring's rollups) go
   (job `subscriptions.prune_history`), but the newest of each record and of each file a device lists now: the page
-  counts every subscription with its newest reading, whatever its age.
+  counts every subscription with its newest reading, whatever its age. A record's samples (a device's of a token
+  file) stay while one of them waits for the steps the job `subscriptions.fill_gaps` writes from the sample before it
+  (`hub.subscription_step_gap`, `hub.operator_step_gap`, `agent_hub.subscriptions.steps`): they go with the next pass
+  after the job's.
 - `checked(since, until, step, now)`: the span of the course of `GET /v1/me/subscriptions/summary`. The span is that
   of `agent_hub.analysis.reads.period` (`since` required, `until` default now, at most 92 days); `step` in seconds,
   at least `SAMPLE_SECONDS`, at most `MAX_POINTS` steps; else `400 request_invalid` with the pointer.
@@ -102,16 +105,22 @@ CURRENT_FILES = (
 PRUNE_OWN = (
     "DELETE FROM hub.subscription_sample s WHERE s.bucket < %(before)s AND EXISTS (SELECT 1 FROM"
     " hub.subscription_sample n WHERE n.credential_id = s.credential_id AND n.bucket > s.bucket)"
+    " AND NOT EXISTS (SELECT 1 FROM hub.subscription_step_gap g WHERE g.credential_id = s.credential_id)"
 )
 """The samples older than the retention, but the newest of each record: the page counts every subscription with its
-newest reading, whatever its age (the samples go with their record)."""
+newest reading, whatever its age (the samples go with their record). None of a record while it has a gap row
+(`hub.subscription_step_gap`, a probe of the prefix of its primary key): the job `subscriptions.fill_gaps` writes the
+steps of that sample from the owner's sample before it, which after a long pause is older than the retention, so the
+pruning waits for the job's next pass (a gap row lives seconds) and takes those samples with its own next pass."""
 PRUNE_OPERATOR = (
     "DELETE FROM hub.operator_sample o WHERE o.bucket < %(before)s AND (EXISTS (SELECT 1 FROM hub.operator_sample n"
     " WHERE n.device_id = o.device_id AND n.label = o.label AND n.bucket > o.bucket) OR NOT EXISTS (SELECT 1 FROM"
     " hub.operator_quota q CROSS JOIN LATERAL jsonb_array_elements(q.snapshot) e WHERE q.device_id = o.device_id"
-    " AND e.value->>'name' = o.label))"
+    " AND e.value->>'name' = o.label)) AND NOT EXISTS (SELECT 1 FROM hub.operator_step_gap g"
+    " WHERE g.device_id = o.device_id AND g.label = o.label)"
 )
-"""The same per device and token file: the newest stays while the device's current snapshot lists the file."""
+"""The same per device and token file: the newest stays while the device's current snapshot lists the file, and none
+of a device's file goes while it has a gap row (`hub.operator_step_gap`, the prefix of its primary key)."""
 PRUNE_NEWEST_OWN = (
     "DELETE FROM hub.subscription_newest w WHERE w.at < %(before)s AND NOT EXISTS (SELECT 1 FROM"
     " hub.subscription_sample s WHERE s.credential_id = w.credential_id AND s.owner_id = w.owner_id"
@@ -182,7 +191,10 @@ def store_sample(
 ) -> bool:
     """Keep the sample of a record of the owner (`UPSERT_SAMPLE`: nothing for a record of another owner or kind, nor
     for an older measurement of its bucket) and, when it was kept, write its steps in the same transaction under the
-    owner the stored row keeps (`agent_hub.subscriptions.steps.write_record`); whether it was kept."""
+    owner the stored row keeps (`agent_hub.subscriptions.steps.write_record`); whether it was kept. The record's lock
+    of the steps comes first (`steps.lock_record`): a step of the job `subscriptions.fill_gaps` that holds it ends
+    before this sample is stored, and none starts on the record before this transaction commits."""
+    steps.lock_record(connection, record)
     stored = connection.execute(
         UPSERT_SAMPLE,
         {
@@ -244,7 +256,8 @@ def store_file_sample(connection: Connection, device: UUID, label: str, at: date
     """Keep the sample of a device's token file (`UPSERT_OPERATOR`: nothing for an older measurement of its bucket) and,
     when it was kept, write its steps in the same transaction (`agent_hub.subscriptions.steps.write_file`); whether it
     was kept. A sample never read that replaces a read one of its bucket names it, so its steps follow the stored
-    samples (`STORED_FILE`)."""
+    samples (`STORED_FILE`). The file's lock of the steps comes first (`steps.lock_file`), as in `store_sample`."""
+    steps.lock_file(connection, device, label)
     bucket = bucket_start(at)
     replaced = None
     if entry["fetched_at"] is None:

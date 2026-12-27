@@ -24,6 +24,9 @@ with `visual_recorded` while the visual record decides (`agent_hub.operations.re
 hub cannot route, `rejected` with `params_lost` (`agent_hub.central.store.route_operation`, ADR-538 section 4b point
 1). Tags of different epochs never
 match: a key rotation inside a window allows one duplicate (documented limitation of 04-crypto.md section 4.10).
+
+A `github.comment` of the task of a review a person started asks and takes no slot, although its registration names
+one: the same words may be the result of two reviews (`agent_hub.operations.release_records`, "No dedupe slot").
 """
 
 from __future__ import annotations

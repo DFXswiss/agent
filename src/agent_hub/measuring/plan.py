@@ -1,0 +1,217 @@
+"""The start of a measuring run and the plan of its VMs (ADR-2852), from what the hub keeps of a core repository: the
+head of develop whose lists it knows (`hub.core_branch.lists_sha`, ADR-1137) and these two lists
+(`hub.core_list_row`, ADR-2784).
+
+- `repositories`: the measured repositories (`agent_hub.measuring.repositories`) an organization lists.
+- `begin`: starts a run of one of them or of all, or joins the one under way.
+- `vms`: one VM per test run with the cores and the time of its last run, one per batch of endpoints.
+- `plan_waiting`: the job `measuring.plan`, which plans the started runs one by one, outside of any request. A run
+  measures the head of develop the hub knew with its lists at the start, and is planned from the lists of exactly
+  that commit: it keeps their blob IDs, and it fails when the hub holds other lists before it is planned.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+from typing import Any
+from uuid import UUID
+
+from agent_hub import vm_size
+from agent_hub.db.pool import transaction
+from agent_hub.measuring import repositories as config
+from agent_hub.measuring import rules, settings, store
+from agent_hub.pulls.lists import LISTS, TESTS, TIMES
+
+BRANCH = "develop"
+TIME_CORES = 2
+"""The cores of a VM that measures endpoints one after the other."""
+DEFAULT_CORES = 4
+UNKNOWN_SECONDS = 1800.0
+"""The time of a test run that has none yet: early in the order, because it may be a long one."""
+NOT_READ = "not_read"
+"""The reason of a start that gave no run: the hub does not know the newest head of develop or its lists yet."""
+NO_TASK = "no_task"
+"""The reason of a start that gave no run: the organization has set no task for its measuring runs."""
+NOT_MEASURED = "not_measured"
+LISTS_NOT_READ = "lists_not_read"
+LISTS_MOVED = "lists_moved"
+"""The reason of a run whose lists changed on develop before the hub planned it; the next start measures them."""
+LISTS_WITHIN = timedelta(minutes=15)
+"""How long a run waits for the hub to hold the lists of its commit: the reader asks for the content of a
+changed list at most every five minutes."""
+
+_REPOSITORIES = (
+    "SELECT r.id, r.full_name, r.alias, CASE WHEN b.head_sha = b.lists_sha THEN b.lists_sha END,"
+    " ARRAY(SELECT l.seen_sha FROM hub.core_list l"
+    " WHERE l.repo_id = r.id AND l.branch = 'develop' AND l.list = ANY(%s) AND l.seen_sha IS NOT NULL"
+    " AND l.failed_at IS NULL ORDER BY l.list),"
+    " (SELECT m.id FROM hub.measuring_run m WHERE m.repo_id = r.id AND m.ended_at IS NULL)"
+    " FROM hub.core_repo r"
+    " LEFT JOIN hub.core_branch b ON b.repo_id = r.id AND b.name = 'develop' AND b.unlisted_at IS NULL"
+    " WHERE r.org_id = %s AND r.unlisted_at IS NULL AND r.coordinated"
+    " AND (r.full_name = ANY(%s) OR 'alias:' || r.alias = ANY(%s)) ORDER BY r.listed_at, r.id"
+)
+
+
+@dataclass(frozen=True)
+class Listed:
+    """A measured repository of an organization, with the newest head of its develop, the blob IDs of the lists there
+    and the run under way. The pull reader keeps a head and its lists together; `head` is None while the hub knows a
+    push the reader has not followed yet, whose lists are not known."""
+
+    id: UUID
+    full_name: str | None
+    alias: str | None
+    head: str | None
+    lists: list[str]
+    running: UUID | None
+
+    @property
+    def named(self) -> dict[str, str | None]:
+        return {"repo": self.full_name, "alias": self.alias}
+
+
+@dataclass(frozen=True)
+class Outcome:
+    """What a start gave for one repository: the run, or the reason there is none."""
+
+    repository: Listed
+    started: store.Started | None
+    reason: str | None = None
+
+    @property
+    def described(self) -> dict[str, Any]:
+        run = self.started
+        return {
+            **self.repository.named,
+            "id": None if run is None else str(run.run_id),
+            "joined": run is not None and run.joined,
+            "reason": self.reason,
+        }
+
+
+def repositories(connection: store.Connection, org_id: UUID, name: str | None = None) -> list[Listed]:
+    """The measured repositories the organization lists; with `name` (`owner/name` in any case, or the alias) that one
+    alone."""
+    keys = [repo.key for repo in config.measured()]
+    rows = connection.execute(_REPOSITORIES, (list(LISTS), org_id, keys, keys)).fetchall()
+    found = [Listed(*row) for row in rows]
+    return found if name is None else [repo for repo in found if name.lower() in (repo.full_name, repo.alias)]
+
+
+def begin(connection: store.Connection, org_id: UUID, name: str | None, person: UUID, now: datetime) -> list[Outcome]:
+    """Start a run of every measured repository of the organization by hand, or of the one named; none while the
+    organization has set no task its VMs belong to (`agent_hub.measuring.settings`). A run under way is joined first:
+    it needs neither the task nor the lists of a newer head."""
+    task = settings.read(connection, org_id) is not None
+
+    def of(repo: Listed) -> Outcome:
+        if repo.running is not None:
+            return Outcome(repo, store.Started(repo.running, joined=True))
+        if not task:
+            return Outcome(repo, None, NO_TASK)
+        if repo.head is None or len(repo.lists) != len(LISTS):
+            return Outcome(repo, None, NOT_READ)
+        started = store.start(
+            connection, org_id=org_id, repo_id=repo.id, head=repo.head, lists=repo.lists, now=now, person=person
+        )
+        return Outcome(repo, started)
+
+    return [of(repo) for repo in repositories(connection, org_id, name)]
+
+
+def _cores(cores: int | None) -> int:
+    """The smallest VM with the cores a test run had last, at most the largest one."""
+    wanted = cores or DEFAULT_CORES
+    return next((size for size in vm_size.ALL_SIZES if size >= wanted), vm_size.ALL_SIZES[-1])
+
+
+def vms(
+    repository: config.Repository, rows: Sequence[tuple[str, str, float | None, int | None]]
+) -> list[store.Planned]:
+    """The VMs of a run from the rows `(list, entry, duration, cores)` of its two lists."""
+    tests = [
+        store.Planned(rules.TEST, _cores(cores), UNKNOWN_SECONDS if duration is None else duration, ((TESTS, entry),))
+        for name, entry, duration, cores in rows
+        if name == TESTS
+    ]
+    entries = sorted(entry for name, entry, *_ in rows if name == TIMES)
+    size = repository.endpoints_per_vm
+    batches = [entries[at : at + size] for at in range(0, len(entries), size)]
+    return tests + [
+        store.Planned(
+            rules.TIME,
+            TIME_CORES,
+            float(len(batch) * repository.seconds_per_endpoint),
+            tuple((TIMES, entry) for entry in batch),
+        )
+        for batch in batches
+    ]
+
+
+@dataclass(frozen=True)
+class Waiting:
+    """A run that waits for its plan."""
+
+    id: UUID
+    repo_id: UUID
+    full_name: str | None
+    alias: str | None
+    created_at: datetime
+    lists: list[str]
+
+
+def _held(connection: store.Connection, run: Waiting) -> str | None:
+    """Whether the hub holds the rows of the run's lists: None when it does, else the reason of a run that waited for
+    them too long, or `LISTS_MOVED`.
+
+    The reader keeps the blob IDs of the lists with the head they belong to, and the rows of a list with its ID in
+    another transaction (`agent_hub.pulls.reader`); both write the row of the list. This transaction holds these rows,
+    so until it ends the IDs and the rows it reads belong together. It skips a row that is held, so it never waits."""
+    held = connection.execute(
+        "SELECT seen_sha, blob_sha, failed_at IS NOT NULL FROM hub.core_list"
+        " WHERE repo_id = %s AND branch = %s AND list = ANY(%s) ORDER BY list FOR SHARE SKIP LOCKED",
+        (run.repo_id, BRANCH, list(LISTS)),
+    ).fetchall()
+    if len(held) != len(LISTS):
+        return LISTS_NOT_READ
+    if [row[0] for row in held] != run.lists:
+        return LISTS_MOVED
+    return LISTS_NOT_READ if any(seen != blob or failed for seen, blob, failed in held) else None
+
+
+def _plan(connection: store.Connection, run: Waiting, now: datetime) -> bool:
+    """Plan one run; False while its lists are not there."""
+    keys = (run.full_name, f"alias:{run.alias}")
+    named = next((repo for repo in config.measured() if repo.key in keys), None)
+    if named is None:  # it left the file since the start
+        return store.unplanned(connection, run.id, NOT_MEASURED, now)
+    reason = _held(connection, run)
+    if reason is not None:
+        ends = reason == LISTS_MOVED or now - run.created_at >= LISTS_WITHIN
+        return ends and store.unplanned(connection, run.id, reason, now)
+    rows = connection.execute(
+        "SELECT list, entry, duration, cores FROM hub.core_list_row"
+        " WHERE repo_id = %s AND branch = %s AND gone_at IS NULL ORDER BY list, entry",
+        (run.repo_id, BRANCH),
+    ).fetchall()
+    return store.planned(connection, run.id, vms(named, rows), now)
+
+
+def plan_waiting(context: Any) -> int:
+    """The job `measuring.plan`: every run that waits for its plan, each in a transaction of its own; the number of
+    runs that left `listing`."""
+    with transaction(context.pool) as connection:
+        found = connection.execute(
+            "SELECT m.id, m.repo_id, r.full_name, r.alias, m.created_at, m.lists FROM hub.measuring_run m"
+            " JOIN hub.core_repo r ON r.id = m.repo_id WHERE m.ended_at IS NULL AND m.state = %s"
+            " ORDER BY m.created_at, m.id",
+            (rules.LISTING,),
+        ).fetchall()
+    count = 0
+    for row in found:
+        with transaction(context.pool) as connection:
+            count += _plan(connection, Waiting(*row), context.clock())
+    return count

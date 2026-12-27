@@ -270,24 +270,35 @@ SESSION_OF_WORKVM = (
     " FROM hub.session s WHERE s.id = %s"
 )
 """The session of a work VM sample with its workgroup, device and pull-request link (`session_of_workvm`)."""
-PLACED_ON = "SELECT 1 FROM hub.run_placement WHERE session_id = %s AND target = %s LIMIT 1"
-"""Whether the hub placed a test run of the session on the device (ADR-1776), read only for a sample the first
-statement would refuse: the index `run_placement_session` serves it."""
+_PLACED = " OR ".join(
+    f"(SELECT p.session_id = {{0}} AND p.target = %(device)s FROM hub.{table} p"
+    " WHERE (p.session_id, p.target) >= ({0}, %(device)s) ORDER BY p.session_id, p.target LIMIT 1)"
+    for table in ("run_placement", "work_placement")
+)
+"""Whether a row of the session `{0}` on the device exists in either table: the first entry of the index over (session,
+target) from that pair on (`run_placement_session_target`, `work_placement_session`) is that pair or there is none, so
+each probe reads one entry, however many rows the session or the device has. `EXISTS` would not hold that: where the
+statistics call the pair common, the planner reads the table row by row for every session it asks for (measured with
+200,000 rows of one session in each table: 20 s for 1000 sessions)."""
+PLACED_ON = "SELECT 1 WHERE " + _PLACED.format("%(session)s::uuid")
+"""Whether the hub placed a test run (ADR-1776) or a work VM (ML-18) of the session on the device, read only for a
+sample the first statement would refuse (`_PLACED`)."""
 
 
 def session_of_workvm(item: ItemContext, session_id: str) -> None:
     """The session a work VM sample names: one that runs on the pushing device, one of a workgroup the device is
     assigned to that registered a pull-request link (a CI VM runs on the controller's device under the session that
-    created the pull request, wherever that session runs; spec 16 section 18.6), or one whose test run the hub placed
-    on the pushing device (`PLACED_ON`, ADR-1776: the target holds the run's VM under the run's session, also while it
-    stops after the attempt ended). An unknown session is `404 not_found`, any other `403 forbidden`. The common path
-    is one statement over primary keys; only a sample it would refuse reads the placed runs as well."""
+    created the pull request, wherever that session runs; spec 16 section 18.6), or one whose test run or work VM the
+    hub placed on the pushing device (`PLACED_ON`, ADR-1776 and ML-18: the target holds the VM under its session, also
+    while it goes after the placement ended). An unknown session is `404 not_found`, any other `403 forbidden`. The
+    common path is one statement over primary keys; only a sample it would refuse reads the placements as well."""
     row = item.connection.execute(SESSION_OF_WORKVM, (session_id,)).fetchone()
     if row is None:
         raise HubError("not_found")
     if _allowed(item, row[1], row[0], row[2]):
         return
-    placed = item.connection.execute(PLACED_ON, (session_id, item.device)).fetchone() is not None
+    found = item.connection.execute(PLACED_ON, {"session": session_id, "device": item.device}).fetchone()
+    placed = found is not None
     workvm_session_allowed(item, row[1], row[0], row[2], placed=placed)
 
 
@@ -302,8 +313,8 @@ def workvm_session_allowed(
 ) -> None:
     """The rule of `session_of_workvm` over the session's device, workgroup and pull-request link as read: the session
     runs on the pushing device, or lies in a workgroup the device is assigned to and registered a link, or the hub
-    placed a test run of it on the pushing device (`placed`, read by `PLACED_ON` or `PLACED_MANY` only for a session the
-    other two refuse, ADR-1776); else `403 forbidden`."""
+    placed a test run or a work VM of it on the pushing device (`placed`, read by `PLACED_ON` or `PLACED_MANY` only for
+    a session the other two refuse, ADR-1776 and ML-18); else `403 forbidden`."""
     if not placed and not _allowed(item, device, wg, linked):
         raise HubError("forbidden")
 
@@ -325,16 +336,17 @@ NEWEST_WORKVM = (
 """Per work VM the item samples (`Owners`): device and session of its newest stored sample (per ID a backward primary
 key probe with `LIMIT 1`), and the version (`xmin`) of its `metric_latest` row (by its primary key), which the claim of
 a work VM without a stored sample compares against (`LATEST`); one statement for at most 256 IDs (WORKVM-CAP)."""
-PLACED_MANY = "SELECT DISTINCT session_id FROM hub.run_placement WHERE session_id = ANY(%s::uuid[]) AND target = %s"
+PLACED_MANY = "SELECT e.id FROM unnest(%(sessions)s::uuid[]) AS e(id) WHERE " + _PLACED.format("e.id")
 """`PLACED_ON` for every session of the item's work VM samples the rule of `session_of_workvm` would refuse (`Owners`,
-ADR-1776): one read over the index `run_placement_session` for at most 1000 IDs, none when no session is refused."""
+ADR-1776, ML-18), each once: at most two index probes per session (`_PLACED`) for at most 1000 IDs, none when no session
+is refused."""
 
 
 @dataclass(frozen=True)
 class Owners:
     """What `check_entity` needs to know about the entities of one item, read in three bounded statements before the
     item's checks (`owners`; task 01a298c9, ADR-1191), and a fourth (`PLACED_MANY`) only for work VM samples of a
-    session the rule would refuse, the samples a placed run's target pushes (ADR-1776).
+    session the rule would refuse, the samples the target of a placed run or work VM pushes (ADR-1776, ML-18).
 
     Every read is by key, has no side effect and happens in the item's transaction before any of its writes; the checks
     then run over the samples in their order with the rules of `session_on_device` (`on_device`) and `session_of_workvm`
@@ -348,7 +360,8 @@ class Owners:
     seen: dict[str, Seen]
     """The version of the `metric_latest` row of each work VM of the item without a stored sample (None for no row)."""
     placed: frozenset[UUID] = frozenset()
-    """The sessions of work VM samples the rule would refuse whose test run the hub placed on the pushing device."""
+    """The sessions of work VM samples the rule would refuse whose test run or work VM the hub placed on the pushing
+    device."""
 
 
 def owners(item: ItemContext, body: MetricsBody) -> Owners:
@@ -394,9 +407,10 @@ def owners(item: ItemContext, body: MetricsBody) -> Owners:
         for session in workvm_sessions
         if (row := found_sessions.get(session)) is not None and not _allowed(item, *row)
     )
-    placed = (
-        frozenset(row[0] for row in connection.execute(PLACED_MANY, (refused, item.device))) if refused else frozenset()
-    )
+    placed: frozenset[UUID] = frozenset()
+    if refused:
+        rows = connection.execute(PLACED_MANY, {"sessions": refused, "device": item.device})
+        placed = frozenset(row[0] for row in rows)
     return Owners(found_vms, found_sessions, newest, latest, placed)
 
 

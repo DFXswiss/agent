@@ -22,6 +22,14 @@ together again up to `RECORD_MAX`. Every fragment costs one credit the receiving
 grants `WINDOW` when the phase is paired and one more for each fragment it took, as long as fewer than `HELD_RECORDS`
 whole records wait for its reader - beyond, it grants again only when its reader takes one. A sender without credit
 waits, so a slow receiver slows only its own sender, and neither the hub nor the receiver holds more than that.
+
+**An end that opens a phase again.** An end may leave and open the same phase again at once, while frames of the
+transfer it left are still on their way to this device, under the same key. The hub's frames arrive in order, so
+everything of the earlier transfer comes before the new end's own `run.paired`: until then an end ignores `run.data`,
+`run.credit` and a `run.closed` with a reason that ends a paired transfer (`PAIRED_REASONS`). The hub ends a transfer
+`flow` also before its pairing, when an end sends data or credit too early. No end of this module does: a record goes
+out only after the pairing, and an end that left sends nothing but its `run.close` (`Channel.connect`), so what a caller
+still sends on it breaks at once and never follows the `run.open` of the next end.
 """
 
 from __future__ import annotations
@@ -52,6 +60,10 @@ CREDIT_SECONDS = 60.0
 arrived or a receiver that stopped reading never leaves a sender waiting without end; the caller begins again."""
 PAIR_SECONDS = 60.0
 """How long an end waits for its pairing (the hub's own bound is the same, `agent_hub.runplace.stream.PAIR_SECONDS`)."""
+
+PAIRED_REASONS = frozenset({"source_left", "target_left", "flow", "expired"})
+"""The reasons of a `run.closed` that ends a paired transfer (`agent_hub.runplace.stream`): one that reaches an end of
+this module before its own `run.paired` belongs to the transfer before it (module docstring, also for `flow`)."""
 
 
 class StreamBroken(Exception):
@@ -90,6 +102,10 @@ class End:
     def take(self, frame: Mapping[str, Any]) -> None:
         """A frame of the hub for this end (event loop, never waits)."""
         kind = frame.get("type")
+        if not self.paired.is_set() and (
+            kind in ("run.data", "run.credit") or (kind == "run.closed" and frame.get("reason") in PAIRED_REASONS)
+        ):
+            return  # of the transfer this device left before (module docstring, "An end that opens a phase again")
         if kind == "run.paired":
             self.paired.set()
         elif kind == "run.closed":
@@ -123,7 +139,7 @@ class End:
     def _grant(self) -> None:
         if self.owed and self.broken is None:
             amount, self.owed = self.owed, 0
-            self.channel.post(self._frame("run.credit", n=amount))
+            self.channel.post(self, self._frame("run.credit", n=amount))
 
     def fail(self, reason: str) -> None:
         if self.broken is None:
@@ -195,11 +211,14 @@ class Channel:
         except Exception as error:
             raise StreamBroken(type(error).__name__) from None
 
-    def post(self, frame: Mapping[str, Any]) -> None:
-        """Send a small frame (a credit) without waiting for it; a failure breaks nothing here (the socket's end
-        does)."""
+    def post(self, end: End, frame: Mapping[str, Any]) -> None:
+        """Send a small frame of `end` (a credit) without waiting for it; a failure breaks nothing here (the socket's
+        end does). Once `end` left, the frame is not sent: behind the `run.open` of an end that opened the phase again
+        the hub would take it as that one's."""
 
         async def send() -> None:
+            if self.ends.get((end.placement, end.phase, end.role)) is not end:
+                return
             with suppress(StreamBroken):
                 await self.emit(frame)
 
@@ -228,6 +247,7 @@ class Channel:
             yield end
         finally:
             self.ends.pop(key, None)
+            end.fail("left")  # a sender that still holds the end stops now, also one that waits for credit
             # the hub hears that the end left - also after a break of this device's own (`stalled`, a record of
             # another form), so it frees the role and the socket's place at once; not after the hub's own `run.closed`
             # or once the socket is gone (the hub closes every end of a socket that ends)

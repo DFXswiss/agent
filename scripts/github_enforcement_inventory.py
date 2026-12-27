@@ -43,7 +43,7 @@ PUBLIC_REPOS = ("agent", "app", "front-api", "wallet-api", "packages", "docs")
 only, since nothing in this public repository names a private one (CONTRIBUTING.md)."""
 REPO_NAME = re.compile(r"^[A-Za-z0-9._-]{1,100}$")
 BRANCHES = ("develop", "staging", "main")
-NO_STAGING = frozenset({"docs", "packages"})
+NO_STAGING = frozenset({"docs"})
 """Public repositories without a `staging` branch by design: their release path is `develop` -> `main`."""
 WRITE_ROLES = frozenset({"write", "maintain", "admin", "push"})
 UPDATE_RULESET = "hub-only ref updates"

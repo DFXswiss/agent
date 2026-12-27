@@ -367,6 +367,8 @@ on, no host key or alias names in public repositories.
   plainly:** that device's runner process holds the private key in memory while the job runs, as it holds every other
   credential of that device; the VM's root - the session - can use the agent (have it sign) while the job runs, but
   never read the key.
+  With a work VM the hub placed on another device (ML-18 of [runner-host-inventory.md](../runner-host-inventory.md), behind the switch `work_vm_anywhere`), the device that holds the VM can do the same while the relay of the job is open: it can ask for signatures, and it reads the messages of the agent and the browser's screencast in the clear.
+  It never gets the key, which stays on the session's device; the hub's decision on each use, the hosts of a key and the end of the relay bound that device as they bound the VM's root, and it can open no relay the session's device did not open for the job.
 - **The hub decides each use (rule E-76).**
   Each answer of the hub for the tool `ssh` says how long its decision holds
   (`valid_seconds`, `store.SSH_VALID_SECONDS` = 5); an answer without it is refused by the device (`decision_missing`).

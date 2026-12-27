@@ -312,6 +312,9 @@ jobs:
               fields = [f"{name}={value}" for name, value in (("pr", number), ("head", head)) if name in inputs]
               if reporting:
                   status(repo, head, workflow, "pending", "dispatched after Review 1; waiting for the run")
+              elif workflow == "platform-static.yml":
+                  # ADR-2775: its file names no context; the part `platform` of platform-pr-check posts it
+                  print(f"ci after review 1: {workflow} at {head} posts no commit status itself: the part `platform` of platform-pr-check posts {CONTEXTS[workflow]} (ADR-2775; a branch from before ADR-2111 posts none); no status posted")
               else:
                   print(f"ci after review 1: {workflow} at {head} posts no commit status (a branch from before ADR-2111); no status posted")
               try:

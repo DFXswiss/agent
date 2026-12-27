@@ -624,7 +624,8 @@ def set_value(
     org = None
     if device_id is not None:
         found = connection.execute(
-            "SELECT owner_org, runner_version FROM hub.device WHERE id = %s AND state <> 'removed' FOR UPDATE",
+            # `agent_hub.platform.pause.DEVICE_ROW_LOCK`: the device row before the audit lock, never `FOR UPDATE`
+            "SELECT owner_org, runner_version FROM hub.device WHERE id = %s AND state <> 'removed' FOR NO KEY UPDATE",
             (device_id,),
         ).fetchone()
         if found is None:
@@ -659,8 +660,9 @@ def carry_operator_root(connection: Connection, device: UUID, value: bool, *, no
     platform device); for any other device or value, or once a row exists (also one an admin withdrew), it writes
     nothing, so afterwards only the hub decides. Whether it wrote. Two index lookups and at most one upsert (ADR-1191);
     run by the job `device.decision_carry` (`carry_pass`), never inside the device's push (`ask_carry`)."""
+    # `agent_hub.platform.pause.DEVICE_ROW_LOCK`: the device row before the audit lock, never `FOR UPDATE`
     found = connection.execute(
-        "SELECT owner_org FROM hub.device WHERE id = %s AND kind = %s AND state <> 'removed' FOR UPDATE",
+        "SELECT owner_org FROM hub.device WHERE id = %s AND kind = %s AND state <> 'removed' FOR NO KEY UPDATE",
         (device, CARRIED_KIND[value]),
     ).fetchone()
     if found is None:
@@ -754,7 +756,7 @@ def set_operator_root(
         raise HubError("forbidden")
     found = connection.execute(
         "SELECT runner_version FROM hub.device WHERE id = %s AND kind = 'org' AND owner_org = %s"
-        " AND state <> 'removed' FOR UPDATE",
+        " AND state <> 'removed' FOR NO KEY UPDATE",  # never `FOR UPDATE` (`platform.pause.DEVICE_ROW_LOCK`)
         (device, org),
     ).fetchone()
     if found is None:

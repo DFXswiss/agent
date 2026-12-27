@@ -23,7 +23,7 @@ from agent_hub.credentials.eligibility import owners_by_device
 from agent_hub.crypto.ids import uuid7
 from agent_hub.models import limits
 from agent_hub.scheduler import health, load, reach
-from agent_hub.scheduler.core import NO_SUBSCRIPTION, NoPlacement, Placement, choose
+from agent_hub.scheduler.core import NO_SUBSCRIPTION, Capacity, NoPlacement, Placement, choose
 from agent_hub.sessions import recovery
 from agent_hub.workgroups.read import device_window, org_devices
 from agent_runner.model import orders
@@ -47,7 +47,7 @@ def test_a_device_that_opens_no_subscription_is_left_out_while_another_opens_one
 
 def test_a_session_waits_rather_than_go_to_a_device_that_opens_no_subscription() -> None:
     """The device that opens one is full: the session waits for room there instead of failing on the other."""
-    found = choose([replace(dev(A, load=10), reaches=False), dev(B, load=60, free=0, total=8)], now=NOW)
+    found = choose([replace(dev(A, load=10), reaches=False), dev(B, load=60, host_free=0)], now=NOW)
     assert isinstance(found, NoPlacement)
 
 
@@ -585,7 +585,7 @@ def test_the_placement_asks_only_the_chosen_device_while_it_opens_one(
         assert f"{device}:{NO_SUBSCRIPTION}" in decision.detail
         assert asked == [[device], sorted([device, other_device])]
         asked.clear()
-        full = [replace(item, capacity=replace(item.capacity, vm_slots_free=0)) for item in found]
+        full = [replace(item, capacity=Capacity.of({"memory_measured_free_mib": 0})) for item in found]
         assert isinstance(load.choose_reaching(connection, full, two.wg, writer, task=task, now=NOW), NoPlacement)
         assert isinstance(load.choose_reaching(connection, found, two.wg, None, task=None, now=NOW), Placement)
         assert asked == []

@@ -794,6 +794,66 @@ def test_a_slow_scan_that_passes_the_expiry_signs_and_stores_nothing(
 
 
 @pytest.mark.usefixtures("terminal")
+def test_a_slow_read_of_a_later_target_that_passes_the_expiry_stores_nothing(
+    tool: Tool, hub: HubFake, account: User, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The request is checked at a time taken after the whole scan: when the mailbox of a target read after the
+    request's own takes past its `not-after` while the tool reads again after signing, the signature is not stored."""
+    key = make_key(tmp_path)
+    read, signer = deploy._mailbox, deploy.sign_text
+    signed: list[str] = []
+    order: list[str] = []
+    clock = [datetime.now(UTC).replace(tzinfo=None)]
+    monkeypatch.setattr(deploy, "_now", lambda: clock[0])
+
+    def recording(*args: Any) -> str:
+        signed.append("signed")
+        return signer(*args)
+
+    later = Device(tool, hub, account, label="Later")  # created first, so read after the newer target below
+    device = Device(tool, hub, account, label="Service")
+    # valid for one more minute when the command starts
+    rid = device.propose(request_text(issued=datetime.now(UTC) - timedelta(hours=23, minutes=59)))
+
+    def slow(*args: Any) -> Any:
+        found = read(*args)
+        order.append(str(args[1].target.shown["id"]))
+        if order.count(later.id) == 3:  # the scan after signing
+            clock[0] += timedelta(hours=2)  # the read of the later target took past the request's `not-after`
+        return found
+
+    monkeypatch.setattr(deploy, "sign_text", recording)
+    monkeypatch.setattr(deploy, "_mailbox", slow)
+    code, refused = tool.run("deploy", "sign", rid, f"--key={key}", f"--wg={device.wg}", stdin="yes\n")
+    assert order[:2] == [device.id, later.id]
+    assert (code, refused["reason"]) == (1, "request_expired")
+    assert signed == ["signed"]
+    assert stored_signatures(hub) == []
+
+
+@pytest.mark.usefixtures("terminal")
+def test_a_store_the_person_confirms_with_the_passkey_is_sent_once_more(
+    tool: Tool, hub: HubFake, account: User, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Storing the signature is a step of the person (ADR-1750): the hub's `403 confirmation_required` is waited out
+    while the person confirms it with the passkey in the web client, and the same sealed entry is stored once more."""
+    monkeypatch.setattr("agent_platform.hub.time.sleep", lambda _seconds: None)
+    hub.add_route("GET", r"/v1/me/step-confirmations", lambda request, body: (200, {"confirmations": [], "cut": False}))
+    device = Device(tool, hub, account)
+    rid = device.propose(request_text())
+    key = make_key(tmp_path)
+    detail = {"confirmation_id": "0193d5c4-8f00-7000-8000-000000000001", "expires_at": "2026-12-19T17:05:00.000Z"}
+    state_of(hub).once["signatures"] = [(403, {"error": "confirmation_required", "detail": detail})]
+    code, result = tool.run("deploy", "sign", rid, f"--key={key}", f"--wg={device.wg}", stdin="yes\n")
+    assert code == 0
+    assert (result["stored"], result["seq"]) == (True, 2)
+    sent = [body for name, body in state_of(hub).bodies if name == "signature"]
+    assert len(sent) == 2
+    assert sent[0] == sent[1]
+    assert len(device.entries) == 2  # the proposal and the one signature
+
+
+@pytest.mark.usefixtures("terminal")
 def test_sign_refuses_a_malformed_answer_of_the_hub(tool: Tool, hub: HubFake, account: User, tmp_path: Path) -> None:
     device = Device(tool, hub, account)
     rid = device.propose(request_text())

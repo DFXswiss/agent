@@ -209,6 +209,10 @@ RULES: tuple[TableRule, ...] = (
     # the person's step confirmations of the org's users' agents (ADR-1750 gap G1): bound to one request and expired
     # within minutes, so a restored row admits nothing
     TableRule("step_confirmation", USER_ROWS),
+    # who runs the user's passes, who leads what, and the watched tasks: IDs, names of sessions and times only
+    TableRule("orchestrator_claim", USER_ROWS),
+    TableRule("orchestrator_lead", USER_ROWS),
+    TableRule("orchestrator_watch", USER_ROWS),
     # the nonces of the org's devices, of its users' agents and browser sessions and of its sessions' orchestrator
     # pairings, and those of the hub's own keys (the owner the insert stored, 20261210092541_removed_archives), live and
     # those the replay window moved out (rule E-66)
@@ -461,6 +465,11 @@ RULES: tuple[TableRule, ...] = (
     TableRule("dedupe_slot", WG_ROWS),
     # who repairs an ignored entry of a repository's lists, one target per entry of the org's repositories (ADR-2778)
     TableRule("entry_repair", ORG_ROWS),
+    # the measuring runs of the org's core repositories, then their VMs, then their rows (foreign keys, ADR-2852)
+    TableRule("measuring_run", ORG_ROWS),
+    TableRule("measuring_job", ORG_ROWS),
+    TableRule("measuring_row", ORG_ROWS),
+    TableRule("measuring_setting", ORG_ROWS),
     # the review comments the org's workgroups' operations post or posted, one live claim per pull request, head, kind
     # and result (defects and, for Review 2, blocks_merge and model; ADR-1145, migrations
     # 20261214181503_review_claims and 20261219191839_review_claim_model); a released claim stays
@@ -509,6 +518,8 @@ RULES: tuple[TableRule, ...] = (
     TableRule("release_approval_again", "wg_id = ANY(%(wgs)s)", append_only=True),
     # the canary task of a release request (ADR-1821 section 13, 20261224114757_release_canary)
     TableRule("release_canary", "wg_id = ANY(%(wgs)s)"),
+    # the reviews of a release a person started, after their records (20261226105959_release_review_run)
+    TableRule("release_review_run", "wg_id = ANY(%(wgs)s)"),
     # the update of a runner device in a rollout (ADR-1821 section 14, 20261225105448_release_update)
     TableRule("release_update", "wg_id = ANY(%(wgs)s)"),
     # the merge constraints the hub keeps of each workgroup (ADR-1316 D-7)
@@ -625,6 +636,13 @@ RULES: tuple[TableRule, ...] = (
     TableRule("subscription_sample", "owner_id = ANY(%(users)s) OR owner_id = %(org)s"),
     # its steps per owner (migration 20261224091001_subscription_step)
     TableRule("subscription_step", "owner_id = ANY(%(users)s) OR owner_id = %(org)s"),
+    # the samples among them whose steps the job subscriptions.fill_gaps has still to write (migration
+    # 20261226092037_subscription_step_gap): a restored hub completes them
+    TableRule(
+        "subscription_step_gap",
+        "(credential_id, bucket) IN (SELECT s.credential_id, s.bucket FROM hub.subscription_sample s"
+        " WHERE s.owner_id = ANY(%(users)s) OR s.owner_id = %(org)s)",
+    ),
     # the figures of its newest sample per owner (migration 20261224221700_subscription_newest)
     TableRule("subscription_newest", "owner_id = ANY(%(users)s) OR owner_id = %(org)s"),
     # the tokens per person on each subscription of the org's users and of the org's own (ADR-103, ADR-1892)
@@ -649,6 +667,7 @@ RULES: tuple[TableRule, ...] = (
     TableRule("operator_quota", DEVICE_ROWS),
     TableRule("operator_sample", DEVICE_ROWS),  # the course of the token files' readings (ADR-091 section 3c)
     TableRule("operator_step", DEVICE_ROWS),  # its steps (migration 20261224091001_subscription_step)
+    TableRule("operator_step_gap", DEVICE_ROWS),  # the gaps of its steps (20261226092037_subscription_step_gap)
     TableRule("operator_newest", DEVICE_ROWS),  # its newest figures (migration 20261224221700_subscription_newest)
     TableRule("dfx_issuer", DEVICE_ROWS),
     TableRule("dfx_key", ORG_ROWS),
@@ -826,6 +845,10 @@ EXCLUDED: Mapping[str, str] = {
     "subscription_usage_hour": (
         "the sums of subscription_usage per UTC hour (migration 20261225031248_subscription_usage_hour), derived: the"
         " trigger of subscription_usage fills them again from the restored rows"
+    ),
+    "fleet_answer": (
+        "the newest answer of the platform overview the hub built (migration 20261226085904_fleet_answer), derived:"
+        " the restored hub builds it again for its first reader"
     ),
     "subscription_usage_hour_fill": (
         "the hub-wide mark of the back-fill of subscription_usage_hour (migration"
@@ -1019,6 +1042,15 @@ EXCLUDED: Mapping[str, str] = {
     "session_open_count": (
         "the folded number of open sessions per workgroup and VM (migration 20261222182519_session_active_order),"
         " derived from hub.session: a restore inserts the sessions, and the triggers count them again"
+    ),
+    "session_figure": (
+        "the usage, charges, runtime and operations of each session in one row (migration"
+        " 20261226123000_session_figures), derived from hub.session, hub.usage_counter, hub.charge and hub.operation:"
+        " a restore inserts their rows, and the triggers sum them again"
+    ),
+    "session_figure_delta": (
+        "the changes of the sessions' figures not folded yet (migration 20261226123000_session_figures), derived from"
+        " the same tables: a restore inserts their rows, and the triggers write them again"
     ),
     "session_open_delta": (
         "the open sessions' changes not folded yet (migration 20261222182519_session_active_order), derived from"

@@ -8,9 +8,13 @@ from typing import Any
 
 import pytest
 
+from agent_hub.automerge.rules import gate, light
 from agent_hub.pulls import core_repos
 from agent_hub.pulls.core_repos import CoreRepo, CoreReposInvalid
 
+CI = ".github/workflows/ci.yaml"
+LIGHT: dict[str, Any] = {"lifecycle": {"required_workflows": [CI], "required_checks": {CI: ["Lint", "Tests"]}}}
+"""The light checks as a repository of a second organization names them in its trusted `.github/pr-guard.json`."""
 GOOD: dict[str, Any] = {"repo": "DFXswiss/Agent", "branches": ["develop", "main"], "heavy_suites": ["test"]}
 
 
@@ -19,6 +23,25 @@ def test_the_shipped_file_loads_with_both_aliases() -> None:
     assert {entry.alias for entry in entries if entry.alias is not None} == {"api", "internal"}
     assert all(entry.branches for entry in entries)
     assert core_repos.PATH.name == "core_repos.json"
+
+
+@pytest.mark.parametrize(
+    ("ran", "green"),
+    [((), ()), ((CI,), ()), ((CI,), ("Lint",)), ((), ("Lint", "Tests"))],
+    ids=["no check at all", "a workflow without a job", "one of two jobs", "jobs without their workflow"],
+)
+def test_a_head_without_its_light_checks_is_missing_them_and_never_green(
+    ran: tuple[str, ...], green: tuple[str, ...]
+) -> None:
+    """ADR-2869: a repository whose checks do not run (Actions off) waits; "no checks" is no pass."""
+    done = {"status": "completed", "conclusion": "success"}
+    workflows = [
+        light.workflow_run_of({**done, "id": 1, "path": path, "created_at": "2026-12-26T10:00:00Z"}) for path in ran
+    ]
+    runs = gate.app_runs_of([{**done, "id": index, "name": name} for index, name in enumerate(green, 1)])
+    found = light.refusal(light.light_of(LIGHT, "develop", frozenset()), workflows, runs)
+    assert found is not None
+    assert found.startswith(f"{light.PREFIX}light_missing:")
 
 
 def test_an_entry_is_keyed_by_its_lower_case_name_or_its_alias() -> None:
@@ -31,6 +54,17 @@ def test_parse_keeps_the_order_and_the_values() -> None:
         CoreRepo("DFXswiss/Agent", None, ("develop", "main"), ("test",)),
         CoreRepo(None, "api", ("main",), ()),
     )
+
+
+def test_an_entry_may_wait_for_the_app_to_reach_its_repository() -> None:
+    waiting, always = core_repos.parse({"repositories": [{**GOOD, "when": "reached"}, {**GOOD, "repo": "a/b"}]})
+    assert (waiting.when_reached, always.when_reached) == (True, False)
+
+
+def test_the_repositories_outside_the_organization_of_the_platform_wait_for_the_app() -> None:
+    entries = [entry for entry in core_repos.load() if entry.repo is not None]
+    outside = {entry.key for entry in entries if not entry.key.startswith("dfxswiss/")}
+    assert outside == {"21gifts/app", "21gifts/api"} == {entry.key for entry in entries if entry.when_reached}
 
 
 @pytest.mark.parametrize(
@@ -59,6 +93,9 @@ def test_parse_keeps_the_order_and_the_values() -> None:
         ({"repositories": [{**GOOD, "branches": ["main", "main"]}]}, "named twice"),
         ({"repositories": [{**GOOD, "heavy_suites": ["x" * 201]}]}, "longer than"),
         ({"repositories": [GOOD, {**GOOD, "repo": "dfxswiss/agent"}]}, "listed twice"),
+        ({"repositories": [{**GOOD, "when": "always"}]}, "when is only"),
+        ({"repositories": [{**GOOD, "when": None}]}, "when is only"),
+        ({"repositories": [{"alias": "api", "branches": ["main"], "heavy_suites": [], "when": "reached"}]}, "when is"),
     ],
 )
 def test_parse_refuses_every_form_error(document: object, message: str) -> None:

@@ -5,7 +5,7 @@ Production 2026-12-19: the six M6 devices (APFS container 228.225 GiB) had only 
 the former model (volume size less 40 GiB less the nominal disks) promised 188 GiB. A promise must come from what is
 there.
 
-The device reports measurements only, per volume, never a room or a reserve of its own:
+The device reports measurements only, per volume, never a room or a reserve:
 
 - the free bytes of the APFS container of the VM storage (`container_free`): measured free space, so everything the host
   already holds - macOS, images, the runner's store, every VM's written blocks - is already out of it; nothing of that
@@ -21,18 +21,44 @@ The device reports measurements only, per volume, never a room or a reserve of i
   is not known - the base is gone, or the disk lies in a home the runner may not read - the whole nominal size counts
   as growth: never a promise of blocks a disk may still claim.
 
+`growth` is a worst case: every disk full at the same time. It is reported for display and decides nothing (ADR-2928:
+summed over the many disks of a large device it closed devices with hundreds of GiB really free, 2026-12-26). What
+decides, in the hub and in the device's last check before it makes or starts a VM (`Figures.room_mib`), is one rule: the
+free space really measured less a reserve of the volume (`reserve_mib`) less the VMs being started that the measurement
+does not show yet, each charged what a start is expected to take (`start_gib`). The reserve takes what running disks
+still write, and the device gives space back before it is used up (`agent_runner.workvm.manager.WorkVms.space_pass`).
+
 Bytes are exact; the reported MiB round free space down and growth up, so no rounding promises a byte that is not
-there. The hub computes the binding room per volume from these figures and its own reservations and headroom
-(`agent_hub.capacity.disk`).
+there. The hub computes the binding room per volume from the same figures and what it granted since
+(`agent_hub.scheduler.diskroom`).
 """
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
 MIB = 1024 * 1024
+GIB = 1024 * MIB
+START_GIB = 16
+"""What a VM that starts is charged while it starts, at most (`start_gib`): the largest session VM measured on
+2026-12-26 held 15.8 GiB. The hub charges the same (`agent_hub.scheduler.diskroom.START_MIB`)."""
+RESERVE_DIVISOR = 10
+RESERVE_MIN_MIB = 20 * 1024
+"""The space of a volume no new VM is started into (`reserve_mib`), the hub's figures
+(`agent_hub.scheduler.diskroom`)."""
+
+
+def start_gib(disk_gib: int) -> int:
+    """The disk a VM of `disk_gib` is charged while it starts, whatever it could grow to (`START_GIB`)."""
+    return min(disk_gib, START_GIB)
+
+
+def reserve_mib(size_mib: int | None) -> int:
+    """The reserve of a volume of `size_mib`: a tenth of it, at least `RESERVE_MIN_MIB` (also while its size is not
+    known)."""
+    return max((size_mib or 0) // RESERVE_DIVISOR, RESERVE_MIN_MIB)
 
 
 @dataclass(frozen=True)
@@ -103,6 +129,19 @@ class Figures:
     container_size_mib: int | None = None
     """The size of the container (rounded down; contracts/changes/FREE-FIGURE.md), None when not read: the whole the
     hub relates the disk share of the device's free figure to (ADR-2020 D-2020-15)."""
+    container_starting_mib: int = 0
+    """What the VMs being started are charged in the container (`start_gib` each): the free space does not show them
+    yet. Of the device's own check only (`room_mib`), never reported: the hub knows what it granted."""
+    work_starting_mib: int = 0
+    """The part of it on the work volume."""
+
+    def room_mib(self) -> int:
+        """The space a new VM may take now (module docstring): of every volume its free space less its reserve less the
+        VMs being started there, the smallest of them; negative when the reserve is touched."""
+        rooms = [self.container_free_mib - reserve_mib(self.container_size_mib) - self.container_starting_mib]
+        if self.work_free_mib is not None:
+            rooms.append(self.work_free_mib - reserve_mib(None) - self.work_starting_mib)
+        return min(rooms)
 
     def heartbeat(self) -> dict[str, int]:
         """The heartbeat's capacity keys (contracts/changes/DISK-MEASURED.md, FREE-FIGURE.md); the container's size
@@ -127,11 +166,16 @@ def _up(value: int) -> int:
 
 
 def figures(
-    container_free: int | None, work_free: int | None, disks: Iterable[Disk], container_size: int | None = None
+    container_free: int | None,
+    work_free: int | None,
+    disks: Iterable[Disk],
+    container_size: int | None = None,
+    starting: Sequence[tuple[int, bool]] = (),
 ) -> Figures | None:
     """The figures of the module docstring from measured bytes; None when the container's free space is not known (the
     device then reports none of these figures, like a runner before them). `container_size`: the container's total
-    bytes from the same read as its free space (statfs of the volume), None when not read."""
+    bytes from the same read as its free space (statfs of the volume), None when not read; `starting`: the VMs being
+    started, each with its GiB charged (`start_gib`) and whether it lies on the work volume."""
     if container_free is None:
         return None
     every = list(disks)
@@ -142,4 +186,6 @@ def figures(
         work_free_mib=None if work_free is None else _down(work_free),
         work_growth_mib=_up(sum(disk.growth_bytes for disk in on_work)),
         container_size_mib=None if container_size is None else _down(container_size),
+        container_starting_mib=1024 * sum(gib for gib, _on_work in starting),
+        work_starting_mib=1024 * sum(gib for gib, on_work_volume in starting if on_work_volume),
     )

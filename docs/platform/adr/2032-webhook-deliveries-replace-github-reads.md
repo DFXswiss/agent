@@ -33,7 +33,7 @@ Its parts list every call site with file and function, so each line can be check
 
 | Part | Rows | File |
 |---|---|---|
-| The hub, the CLI of the platform and the legacy hub | H-01 to H-96 | [hub.md](../github-request-inventory/hub.md) |
+| The hub, the CLI of the platform and the legacy hub | H-01 to H-100 | [hub.md](../github-request-inventory/hub.md) |
 | The runner's client and its session operations | R-001 to R-139 | [runner-operations.md](../github-request-inventory/runner-operations.md) |
 | The runner's background work and the CI controller | B-001 to B-096 | [runner-background.md](../github-request-inventory/runner-background.md) |
 | Every other component | X-001 to X-238 | [other-components.md](../github-request-inventory/other-components.md) |
@@ -254,6 +254,9 @@ The read of the commit before it (R-084, R-095 and the first request of R-103) i
 Amended on 2026-12-23 (#2187): S1c asks GitHub to redeliver the missing deliveries of the App's webhooks behind the switch `github_delivery_redelivery`, bounded per App's JWT, the identity GitHub counts them against: 4 a pass and 240 in the estimated rolling hour, which lets a real 60 minutes hold up to 360 at a run every 30 seconds and always fewer than 480, below GitHub's 500 an hour.
 S1c lists and redelivers no organization webhook, since that needs the exception from E-62 and KM-36 that is not granted.
 So the plan's bound of 90 seconds from the listing to the stored redelivery holds for the first 4 of a pass, and a larger burst takes longer ([github-request-inventory.md](../github-request-inventory.md), section 8, S1).
+Amended on 2026-12-26 (#2887): a missing reading of the App's remaining budget no longer slows the ledger to one page and one redelivery a pass, which left missing deliveries of a busy webhook open for hours.
+While GitHub's answers name no budget, the ledger's own bound stands in for the floor: at most 2 040 requests of its own in any 60 minutes per App, the most its design sends, counted in the hub process.
+A missing reading is therefore no reason of an unhealthy webhook any more; a reached bound shows as `throttled` ([github-request-inventory.md](../github-request-inventory.md), section 8, S1).
 
 Amended on 2026-12-24 (#2403): the packages follow [pull-request-records.md](../pull-request-records.md) and are planned for the switch `records_decide` on; while it is off, everything works as today.
 No package adds a mirror, a comparison, a cache or batching for A38 review comments, local CI reports, visual reviews, closing comments or notices; other pull requests (#2345, #2347) convert those places, and no package changes their files.
@@ -293,6 +296,51 @@ Of S10 the moves of B-060 to B-065 and B-067 to B-070 are dropped, and B-056 and
 Amended (#2326), a hardening of step 1 (#2442): a covered link whose title and text the hub asks for is named to the round's `BackgroundPulls` query only once its identity is picked, for that identity's key alone, and a link whose identity is ruled out names nothing.
 The query's answer is taken for that judgement only when GitHub had settled the merge state, the answer holds the title, the text and the changed file count, and the author is a user or a bot; every other answer is read with REST as before (note 16 of [runner-background.md](../github-request-inventory/runner-background.md)).
 It replaces no read by the mirror, so section 3.7 does not apply to it.
+
+Amended on 2026-12-26 (#3032), a slice of S11, step 4 of the order above, without a switch and without the mirror's tables S11 still waits for:
+
+- The outcome round asks the hub for a pull request of a core repository its conflict watch holds no state of, and takes open, merged or closed, GitHub's time, the merged head and the base from the reader's row (B-032, B-033).
+- The hub answers under the rules of the facts of a write (`agent_hub.pulls.device_pull`): a reader that is `ok`, a row at most 120 seconds old and no unread write of the task; every other answer is today's read at GitHub (section 3.5).
+- The conflict watch no longer reads a due title and text with REST because GitHub had not settled the merge state or because the link named itself after the round's first query (B-003, notes 17 and 18 of [runner-background.md](../github-request-inventory/runner-background.md)).
+
+Amended on 2026-12-26 (#3054), by the owner's order of that day: the packages this section named "not built for now" are built now as far as the list below names them: of S9b to S9e, S10 and S11, and of S3c, S5 and S6 exactly what those need.
+The order's reason is the measurement of that evening: the installation's `core` quota of 7850 requests an hour ran out every hour, and 4277 requests were counted in 17 minutes.
+Of these `github.get_pull_request` sent 455 (157 of the pull request, 132 of comments, 128 of files), `keeper` 331 (173 of pull requests), `github.get_checks` 198, the outcomes 166, `github.get_job_logs` 147 and `ci` 108.
+The packages are built without a new switch: a read asks the hub first and stays a read of GitHub whenever the hub does not hold the fact or cannot prove that it is current.
+
+- S9b and S9c, the pull request, its comments and its reviews: three routes `GET /v1/device/github-mirror/...` answer an operation of a session of the core organization from the stored deliveries (`agent_hub.ghmirror.sessionread`).
+  Two witnesses must agree, the mirror and the pull reader that compares with GitHub every 60 seconds, and nothing that had arrived may wait for the projector.
+  The files with their patches stay content at GitHub, asked once per head as the comparison of two commits named by their SHA.
+  What this takes from S3c, S5 and S9 differently than planned is in [session-reads.md](../github-request-inventory/session-reads.md), status.
+- S9e and the checks of S10: `github.get_checks` with its wait and the runs of `github.get_job_logs` take the checks and workflow runs of a commit from the mirror (`agent_hub.ghmirror.sessionchecks`).
+  They are answered only while the mirror's state and counts equal the pull reader's, which is the comparison S4 left open.
+  The jobs of a run are asked at GitHub only for the runs with a failed check run; the logs stay content.
+- The hub's own reads: a facts build takes a pull request's files from the comparison of its base and head SHA, read once per pair (H-16, H-33, H-46), and a file a repository does not have costs no repeated `404` (H-18, H-19, H-36, H-45, H-50).
+  The checks of a draft's head come from the mirror while it is current (`agent_hub.automerge.heldchecks`; H-20 to H-24, H-26, H-29, H-30); a pull request that may merge, and the merge commit, are read from GitHub.
+  The hub's own requests are kept per caller and endpoint in `hub.github_call_hour` as `hub.<job>`, at most 100 rows per pass.
+- S9b, the list: the open pull requests by their creation of `github.list_pull_requests` come from the pull reader while the mirror names the same ones (`agent_hub.ghmirror.sessionlist`).
+- S10, the CI controller: it reads no comments while the hub offers the start of checks as an action, and a file a repository does not have is asked again through the listing of its directory, a request that costs nothing while it is unchanged (`agent_runner.github.absent`).
+- S11, the conflict watch and the outcome round: the watch assignment names the hub's own judgement of a due title and text (`text_kept`) and the reader's count of changed files (`changed_files`), so the device sends no B-001, B-003, B-019 or B-020 for a kept text.
+  The outcome round reads a repository's approval rule once per round and identity (B-034).
+
+Counted requests per hour, before and after.
+"Before" is the count of the 17 minutes from 20:00 UTC of 2026-12-26 times 60/17, so it is a projection of a busy quarter of an hour, not a measured hour.
+"After" is the most the hub's answers can leave when they answer every read, from the count per read of the named test; how often the hub may answer in production is not measured yet.
+
+| Caller | Before | Per read, before → after | After, at best | Test |
+|---|---|---|---|---|
+| `github.get_pull_request` | 1606 | pull 1 → 0, comments 1 → 0, files 1 → 1 per head | 586 | `test_mirror.py` |
+| `keeper` | 1168 | due text 3 → 0 | 558 | `test_watch_hub_text.py` |
+| `github.get_checks` | 699 | 2 → 0 | 0 | `test_mirror.py` |
+| `outcomes` | 586 | rule of three merged pulls 3 → 0 | not derivable | `test_watch_hub_text.py` |
+| `github.get_job_logs` | 519 | head, runs and jobs of good runs → 0 | not derivable | `test_mirror.py` |
+| `ci` | 381 | comments 1 → 0 per poll, missing file 1 → 0 | not derivable | `test_absent.py` |
+| `github.list_pull_requests` | not measured | 1 → 0 | 0 | `test_mirror.py` |
+| the hub, rebuild of a draft | not measured | 6 → 0 | not derivable | `test_hubfacts_requests.py` |
+
+The 586 of `github.get_pull_request` are its 128 file reads and 38 others of the 17 minutes, and the 558 of `keeper` everything but its 173 pull request reads.
+The six measured callers are 1405 of the 4277 counted requests, so this change alone can never save more than a third; the rest is Git data (#3055), writes, and reads this section does not name.
+Not built: `github.list_commits` (R-093), the reads of one issue and of issues, one commit, one run, the jobs of a run, and the controller's other poll reads, most of which GitHub answers `304`.
 
 ## 10. Open decisions of the owner
 

@@ -17,15 +17,18 @@ directories are read - never hooks, settings, commands, agents, MCP servers or a
   the whole set (`size_exceeded`).
 
 `check_skill(planned, contents)` then checks the read files: `SKILL.md` is UTF-8 and starts with a frontmatter of
-exactly `name` (the skill's name) and `description` (1 to `MAX_DESCRIPTION` characters) - any other key (such as
-`allowed-tools`, which would widen what the session may do) is `skill_invalid`, and so is a `SKILL.md` that copies a
-line only the platform writes (`agent_guest.skills.imitates`: the sender line, a session or ping notice), since its text
-reaches the hook context next to the real sender line.
+exactly `name` (the skill's name) and `description` (one line of 1 to `MAX_DESCRIPTION` characters; the guest's own
+parser, `agent_guest.skills.description`) - any other key (such as `allowed-tools`, which would widen what the session
+may do) is `skill_invalid`, and so is a `SKILL.md` that copies a line only the platform writes
+(`agent_guest.skills.imitates`: the sender line, a session or ping notice), since its description reaches the hook
+context next to the real sender line.
 
 `fits_guest(skill_set)` finally runs the guest's own check (`agent_guest.skills.check`, also the size of the harness
-block the guest renders from the `SKILL.md` files, `MAX_BLOCK_CHARS`): a set the guest would refuse fails here as
+block the guest renders from the names and descriptions, `MAX_BLOCK_CHARS`): a set the guest would refuse fails here as
 `size_exceeded` (or `skill_invalid`), so the start fails `skills_unavailable` with the admins told, never as a refused
-`POST /v1/sessions` (`sandbox_failed`).
+`POST /v1/sessions` (`sandbox_failed`). `fits_pasting_guest(skill_set)` is the same for a guest from before the skills
+load on demand, which pastes every `SKILL.md` into the harness and refuses a set over its own bounds
+(`PASTED_BLOCK_CHARS`, `PASTED_BACKTICKS`).
 
 `SkillSet` is the result: the source, the commit SHA and the skills with their files; `body()` is `harness.skills` of
 `POST /v1/sessions`, `to_json`/`from_json` the form kept per commit (`skills.fetch`).
@@ -51,17 +54,18 @@ MAX_FILES_PER_SKILL = 64
 MAX_FILE_BYTES = 256 * 1024
 MAX_SET_BYTES = 1024 * 1024
 MAX_PATH = 255
-MAX_DESCRIPTION = 1024
+MAX_DESCRIPTION = guest_skills.MAX_DESCRIPTION
+PASTED_BLOCK_CHARS = 56 * 1024
+PASTED_BACKTICKS = 64
+"""The bounds of an older guest's harness block, which holds the text of every `SKILL.md` (`fits_pasting_guest`)."""
 SKILL_FILE = "SKILL.md"
 LINK_MODE = "120000"
-FRONTMATTER_KEYS = frozenset({"name", "description"})
 _NAME_RE = re.compile(r"^[a-z0-9]([a-z0-9-]{0,62}[a-z0-9])?$")
 _REPO_RE = re.compile(r"^[A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,100}$")
 _REF_RE = re.compile(r"^(?!/)(?!.*//)(?!.*\.\.)(?!.*@\{)[A-Za-z0-9._/-]{1,255}(?<![./])$")
 _SHA_RE = re.compile(r"^[0-9a-f]{40}$")
 _BAD_CHARS = re.compile(r"[\x00-\x1f\x7f\\]")
 _PRINTABLE_RE = re.compile(r"[\x20-\x7e]+")
-_KEY_RE = re.compile(r"^([A-Za-z0-9_-]+):(.*)$")
 
 
 class SkillError(Exception):
@@ -275,39 +279,13 @@ def _files(entries: Mapping[str, Mapping[str, Any]], directory: str) -> list[tup
     return files
 
 
-def frontmatter(text: str) -> dict[str, str]:
-    """The keys of a `SKILL.md` frontmatter (`---` lines around `key: value` lines; quotes around a value are
-    removed); `skill_invalid` for anything else."""
-    lines = text.split("\n")
-    if lines[0].rstrip("\r") != "---":
-        raise SkillError("skill_invalid")
-    found: dict[str, str] = {}
-    for raw in lines[1:]:
-        line = raw.rstrip("\r")
-        if line == "---":
-            return found
-        match = _KEY_RE.match(line)
-        if match is None or match.group(1) in found:
-            raise SkillError("skill_invalid")
-        value = match.group(2).strip()
-        if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
-            value = value[1:-1]
-        found[match.group(1)] = value
-    raise SkillError("skill_invalid")
-
-
 def check_skill(planned: Planned, contents: Mapping[str, bytes]) -> Skill:
     """The skill of the read files (module docstring)."""
     try:
         text = contents[SKILL_FILE].decode("utf-8")
-    except UnicodeDecodeError:
+        guest_skills.description(planned.name, text)
+    except ValueError:  # also a text that is no UTF-8
         raise SkillError("skill_invalid") from None
-    keys = frontmatter(text)
-    description = keys.get("description", "")
-    if set(keys) != FRONTMATTER_KEYS or keys["name"] != planned.name:
-        raise SkillError("skill_invalid")
-    if not description.strip() or len(description) > MAX_DESCRIPTION:
-        raise SkillError("skill_invalid")
     if guest_skills.imitates(text):
         raise SkillError("skill_invalid")  # a sender line or notice of the platform, the guest's own rule
     return Skill(planned.name, tuple(SkillFile(path, contents[path]) for path, _, _ in planned.files))
@@ -320,3 +298,16 @@ def fits_guest(skill_set: SkillSet) -> SkillSet:
     except ValueError as error:
         raise SkillError("size_exceeded" if str(error) == "size" else "skill_invalid") from None
     return skill_set
+
+
+def fits_pasting_guest(skill_set: SkillSet) -> bool:
+    """Whether a guest that pastes every `SKILL.md` into the harness takes this set too (module docstring)."""
+    lines: list[str] = ["# Organization skills"]
+    for skill in skill_set.skills:
+        text = next(file.content for file in skill.files if file.path == SKILL_FILE).decode("utf-8")
+        run = max((len(found) for found in re.findall(r"`+", text)), default=0)
+        if run > PASTED_BACKTICKS:
+            return False
+        fence = "`" * max(3, run + 1)
+        lines += ["", f"## {skill.name}", "", fence, text.strip("\n"), fence]
+    return len("\n".join(lines)) <= PASTED_BLOCK_CHARS

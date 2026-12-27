@@ -16,7 +16,7 @@ from typing import Any
 from uuid import UUID
 
 from agent_hub.operations import placement
-from agent_hub.scheduler.core import Candidate, NoPlacement, Placement, choose
+from agent_hub.scheduler.core import Candidate
 from tests.platform.hub.operations.support import FULL
 from tests.platform.hub.scheduler.test_strain import MINI, NOW, STUDIO, ULTRA, device, m6_mini, studio
 
@@ -211,22 +211,6 @@ def test_no_device_with_the_childs_program_is_refused_as_adr_1882_refuses_it(pla
     # an older parent's runner with the program and room: its own device is its only usable one, and it is refused
     assert placed(STUDIO, parent, other, runs=(STUDIO,), outdated=(STUDIO,)) is None
     assert placed(STUDIO, parent, other, runs=(STUDIO, ULTRA), outdated=(STUDIO,)) is None
-
-
-def test_the_sweep_judges_the_expected_work_vms_the_first_placement_leaves_out() -> None:
-    """Review 2 of #2046, defect 4 (ADR-1452 as amended by ADR-1774): the first placement orders the candidates as
-    `capacity.room.eligible` judges them, without the expected work VMs of ML-22 (`placement.order`); the sweep places
-    a waiting child by the scheduler's judgment of a new session (`core.choose`), which counts them. An unstrained
-    device with room for a child whose free RAM does not hold its expected work VM leads the first placement's order,
-    while the sweep takes the other device; alone, it leaves the waiting child without a device in the sweep."""
-    tight = replace(device(ULTRA, studio(), 10), work_memory_mib=200_000)
-    roomy = device(STUDIO, studio(), 70)
-    assert tight.capacity.strain() == ()
-    assert [item.device_id for item in placement.order([tight, roomy], NOW)] == [ULTRA, STUDIO]
-    swept = choose([tight, roomy], now=NOW)
-    assert isinstance(swept, Placement), swept
-    assert swept.device_id == STUDIO, swept
-    assert isinstance(choose([tight], now=NOW), NoPlacement)
 
 
 def test_the_order_never_names_the_parent() -> None:

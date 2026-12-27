@@ -36,12 +36,9 @@ export interface AttentionItemProps {
   readonly userId: string;
   readonly directory: Directory;
   readonly now: number;
-  /** The entry is the content of an item of the calm overview list (the first entries of a landing page), which
-   *  frames its items itself; otherwise the content of a row of the shared windowed list, with its own line. */
-  readonly plain?: boolean;
 }
 
-function Item({ org, id, state, userId, directory, now, plain = false }: AttentionItemProps) {
+function Item({ org, id, state, userId, directory, now }: AttentionItemProps) {
   const { app } = useAppEnv();
   const { t, locale } = useI18n();
   const row = useStore((store) => store.attention.rows[id]!, app.store);
@@ -56,7 +53,7 @@ function Item({ org, id, state, userId, directory, now, plain = false }: Attenti
   if (task === undefined)
     return (
       <div
-        className={`text-sm text-gray-600 ${plain ? '' : 'border-b border-gray-100 px-2 py-4'}`}
+        className="border-b border-gray-100 px-2 py-4 text-sm text-gray-600"
         data-testid="attention.item"
         data-task={id}
         data-loading="true"
@@ -74,7 +71,6 @@ function Item({ org, id, state, userId, directory, now, plain = false }: Attenti
   return (
     <TaskEntry
       as="div"
-      plain={plain}
       org={org}
       row={task}
       directory={directory}

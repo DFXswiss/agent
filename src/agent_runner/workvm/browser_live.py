@@ -16,9 +16,11 @@ the hint is ignored). A stream:
    allows (a page that stops changing still shows its last state);
 4. posts an empty body when it posted nothing for `KEEPALIVE_SECONDS`.
 
-It ends on `409 not_watched`, when its browser session closes or loses its VM (`stop`), when the helper's output ends,
-when no post succeeded for `GIVE_UP_SECONDS`, and at the runner's shutdown (`stop_all`); the process is always ended.
-Log line `runner.browser live browser_id= frames= bytes=`.
+It ends on `409 not_watched`, when its browser session closes or loses its VM (`stop`), when the helper does not start
+or its output ends, when the stream to a VM on another device breaks (`workvm.remote`; the VM stays), when no post
+succeeded for `GIVE_UP_SECONDS`, and at the runner's shutdown (`stop_all`); the process is always ended.
+Log lines `runner.browser live browser_id= frames= bytes=` and, before it when the helper did not start,
+`live_start_failed browser_id= code=`.
 """
 
 from __future__ import annotations
@@ -36,6 +38,7 @@ from agent_runner.crypto.browserframe import seal_frame
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.sync.http import HubRefusal, HubTransportError
 from agent_runner.workvm import browser_records as rows
+from agent_runner.workvm import remote
 from agent_runner.workvm.browser_helper import HEADER_LIMIT, parse_header, stream_argv
 from agent_runner.workvm.browser_records import BrowserRow
 from agent_runner.workvm.jobs import WorkVmError
@@ -64,9 +67,12 @@ class Link:
     """Start a long-lived process in the VM (an `asyncio.subprocess.Process` with stdin and stdout pipes)."""
 
 
-async def spawn_process(shell: Any, argv: Sequence[str]) -> asyncio.subprocess.Process:
+async def spawn_process(shell: Any, argv: Sequence[str]) -> Any:
     """`argv` in the VM of a `VmShell` as a process with stdin and stdout pipes (stderr dropped), started through
-    `agent_runner.spawner` (`posix_spawn`)."""
+    `agent_runner.spawner` (`posix_spawn`): an `asyncio.subprocess.Process`. For the `remote.RemoteShell` of a VM on
+    another device it is a `remote.RemoteProcess`, started there and used the same way."""
+    if isinstance(shell, remote.RemoteShell):
+        return await shell.spawn(argv)
     return await spawner.start(
         shell.argv(argv),
         stdin=asyncio.subprocess.PIPE,
@@ -96,7 +102,8 @@ class _Totals:
 
 
 class _Stop(Exception):
-    """The stream ends (`409 not_watched`, or no successful post for `GIVE_UP_SECONDS`)."""
+    """The stream ends (`409 not_watched`, a helper that did not start, or no successful post for
+    `GIVE_UP_SECONDS`)."""
 
 
 class LiveStreams:
@@ -157,7 +164,11 @@ class LiveStreams:
         reader: asyncio.Future[None] | None = None
         try:
             await self._post(row, {}, totals)
-            process = await self.link.spawn(vm, stream_argv())
+            try:
+                process = await self.link.spawn(vm, stream_argv())
+            except (OSError, WorkVmError) as error:  # the next hint of the hub starts the stream again
+                self.browsers.log(f"live_start_failed browser_id={row.browser_id} code={_code(error)}")
+                raise _Stop from None
             reader = asyncio.ensure_future(_read(process.stdout, slot))
             await self._pace(row, slot, totals)
         except _Stop:
@@ -243,6 +254,14 @@ class LiveStreams:
         return False
 
 
+def _code(error: OSError | WorkVmError) -> str:
+    """Why the screencast did not start: the code of the work VM or of the VM's device, else the name of the error's
+    type (the text of an `OSError` of this device may name a path)."""
+    if isinstance(error, WorkVmError):
+        return error.code
+    return str(error) if isinstance(error, remote.SpawnFailed) else type(error).__name__
+
+
 async def _read(stdout: asyncio.StreamReader, slot: _Slot) -> None:
     """Frames of the helper's screencast into `slot` (only the newest is kept)."""
     try:
@@ -255,6 +274,8 @@ async def _read(stdout: asyncio.StreamReader, slot: _Slot) -> None:
             header = parse_header(line[:-1])
             slot.newest = await stdout.readexactly(header.bytes)
             slot.changed.set()
+    except ConnectionResetError:
+        pass  # the stream to a VM on another device broke (`remote`), also within a frame: the helper broke nothing
     except (asyncio.LimitOverrunError, asyncio.IncompleteReadError, WorkVmError, ValueError):
         slot.invalid = True
     finally:
