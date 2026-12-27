@@ -841,7 +841,7 @@ class AppRead:
             answer = await self.app.graphql(methods.SETTINGS_QUERY, {"owner": owner, "name": name})
             return RestAnswer(answer.data.get("repository"))
 
-        kept = self._kept(("settings", path, ()), lambda: self._stands("settings", path, (), ask))
+        kept = self._kept(_key("settings", path), lambda: self._stands("settings", path, (), ask))
         return (await _heard(kept)).data
 
     async def again(self, path: str) -> Any:
