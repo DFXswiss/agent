@@ -27,6 +27,9 @@ export interface Limited {
 export interface OperatorSubscription {
   /** The file name the operator chose. */
   readonly label: string;
+  /** The provider family (`claude`): `providerName` names it; null when the hub names none (an older one, and the entry
+   *  of an account of the summary, whose account names it). */
+  readonly provider: string | null;
   /** One of `SUBSCRIPTION_STATES`; a newer hub may send another one (shown generically). */
   readonly state: string;
   readonly readable: boolean;
@@ -97,6 +100,7 @@ export function operatorSubscription(value: unknown): OperatorSubscription | nul
   const [resetsAt, limitedAt, until, fetchedAt, releaseAt] = times.map(([, at]) => at);
   return {
     label: value.label,
+    provider: typeof value.provider === 'string' ? value.provider : null,
     state: value.state,
     readable: value.readable,
     usedPercent: used,
