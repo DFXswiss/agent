@@ -3750,6 +3750,7 @@ task waits `platform_access_required`, every user with the platform role `operat
 level, `org_id` null, `ref` = `<reason>:<org id>`; once per organization and occasion, not while an earlier request of
 the same reason is unread); while a task waits `no_device`, every admin of the organization except the task owner gets
 `device.needed` (`ref` = the workgroup; once per workgroup while unread).
+The same requests, and `task.attention` to the task owner with the reason `credit_empty`, `device_missing` or `quota_choice`, come when an agent on an open step starts to wait for one of them, although the record stays `needs_decision/assigned` (ADR-2911 decision 5).
 A stored model credential of a user lets the
 user's tasks that failed `model_access_unavailable` continue: the hub creates the next attempt of each, which takes
 over the undelivered prompts (`PUT /v1/me/credentials/{kind}`, `PUT /v1/device/credentials/{owner}/{kind}`); the
@@ -6047,7 +6048,7 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     `builds` are the live builds placed on the calling device (at most 256), each with its commit, cores, limits, task, attempt (`placements`) and the executor's archive channel (null while that executor serves no images).
     A build that has not started is among them only while the device announces `vm.image_build` and its runner meets the minimum runner version; otherwise the job places it anew, while a started build stays named and runs on.
     `stores` are the builds whose image the calling central executor keeps (at most 256, each with its attempt), only while that executor serves images.
-    A device gets builds as long as its CPU, RAM and disk hold them and holds at most 250 work VMs, and an executor gets no more than 256 live builds, so both lists name every assignment.
+    A device gets builds as long as its CPU, RAM and disk hold them; no more than 256 live in the whole hub, so both lists name every assignment and an order supersedes every waiting build of its kind.
     A build whose task is gone is in neither (the job or its next report ends it `failed` with `no_task`, and nothing of it is published).
     A device fetches an image from its `address` with a request it signs and checks the SHA-256 before it uses it; no image passes through the hub (read resource `device.images`).
     An image has an `address` only while its executor serves images (a valid central certificate, online, `central.images` announced, a usable channel reported, by the four conditions of `agent_hub.images.store.usable_channel` listed in `contracts/changes/ML-05.md`), else null.
