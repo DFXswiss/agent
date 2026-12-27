@@ -383,12 +383,15 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
   - Screen: the full list of one collection of the agent vault (`?collection=`, §8.5, ADR-796)
   - Right: user
 - Route: `/subscriptions`
-  - Screen: the overview of the category "AI subscriptions", "My subscriptions": the hub's figures, how many subscriptions wait for the user, the totals per category and provider, one link to the list of the subscriptions and the two charts, no list (owner decision 2026-12-26) (§4.0 "My subscriptions", ADR-091, ADR-796)
+  - Screen: the overview of the category "AI subscriptions", "My subscriptions": the hub's figures, how many subscriptions wait for the user, the totals per category and provider, one link to the list of the subscriptions and the two charts, no list (§4.0 "My subscriptions", ADR-091, ADR-796)
   - Screen: below the hub's figures the line of the urgency rule while its switch is on (ADR-1148).
   - Right: user
 - Route: `/subscriptions/all`
-  - Screen: the one list of the subscriptions, one row each: every subscription of the user and every one of another owner the user's sessions may use, with its state, its login, its row menu and its windows, search, filters and "Sort by", below the totals per category and provider (§4.0 "My subscriptions", ADR-091, ADR-703, ADR-754)
+  - Screen: the one list of the subscriptions, one row each: the user's own and those of another owner the user's sessions may use, each with its state, login, row menu and windows; search, filters and "Sort by" (§4.0 "My subscriptions", ADR-091, ADR-703, ADR-754)
   - Right: user
+- Route: `/subscriptions/orgs`
+  - Screen: the subscriptions of the user's organizations that wait for a login or check, one row each with its login and own mailbox, above them the notices of the organizations; search, "Sort by" and, with several organizations, their filter (§4.0 "My subscriptions", ADR-1892, ADR-796)
+  - Right: active admin of an organization, while the hub has `org_subscriptions` on (else the not-found page; a user who is no admin reads that the page is for admins)
 - Route: `/subscriptions/limits/:subscription`
   - Screen: the refusals and limits of one own subscription, reached from its third level on the full list: every limit the hub made of it, newest first, with what ended it, 50 at a time while scrolling, search and the filters kind and state (`GET /v1/subscriptions/{id}/limits`, SUB-LIMITS, ADR-796)
   - Right: user
@@ -822,7 +825,7 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
   Their hints stand together behind the one i symbol beside "More situations" (C15).
   The other organizations with tasks of the shown situation stand in "In other organizations" (`overview.elsewhere`), each a link to the same sub-page there.
   The switch "By person" leads to `/o/:org/people` (§4.0a).
-  For "Needs a decision" the introduction also holds the link "Show all {n} subscriptions that need you" (`home.situation.subscriptions`) to exactly them on the list of the subscriptions (`/subscriptions/all?waiting=1`) with the hub's number.
+  For "Needs a decision" the introduction also holds the link "Show all {n} subscriptions that need you" (`home.situation.subscriptions`) to exactly them on the list of the subscriptions (`/subscriptions/all?waiting=1`) with the hub's number, and for an admin beside it the link to those of the organizations (`/subscriptions/orgs`, `home.situation.subscriptions.orgs`).
   The list is every task of the situation in this organization: a search over the titles of the loaded entries (sealed, so the browser searches them; `#q=`), the order (the hub's or by title, `?sort=title`) and the shared windowed list (`attention.list`, §12.4) that loads the hub's next page while scrolling.
   An entry is one line: the title once, as the link to the task, the card's one state, and since when as a relative time or a duration (never milliseconds, C7).
   Its detail is closed until it is asked for; its control reads "Next step" when the entry has one, else "Details".
@@ -908,11 +911,16 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
   **A calm page with its list on a page of its own** ([ADR-796](../adr/796-calm-pages.md), §12.3c).
   The navigation entry and the
   heading have one name, "My subscriptions" ("Meine Abos"; the entry said "Overview" before).
-  The overview `/subscriptions` holds no list (owner, 2026-12-26, on the table of subscriptions that stood there: „diese Abos kachel hat auf dieser website nichts verloren, das gehört auf eine eigene website"); every single subscription stands on `/subscriptions/all`.
+  The overview `/subscriptions` holds no list; every single subscription stands on `/subscriptions/all` (ADR-796 §13).
   The overview is the card "Model availability": the "net free" of "DFX Workspace", how many of its subscriptions are usable now and the next release, then the totals of every category with those of its providers (level 1 below), then one link "Show all {n} subscriptions" (`subscriptions.all.link`) to `/subscriptions/all`, then the charts.
   Its {n} is the number of the subscriptions the hub's summary names (`subscriptions` of a variant, complete and never cut).
+  Beside it an active admin of an organization, while the hub has `org_subscriptions` on, has the plain link "Subscriptions of your organizations" (`subscriptions.orgs.link`) to `/subscriptions/orgs`, also while none of them waits, because the notices of the organizations stand there.
+  Without a listed subscription there is no card; such an admin then gets both links as well, the one to the list without a number, "Go to the list of subscriptions".
   While subscriptions wait for the user's login or check, "Waiting for you: {n}" (`subscriptions.waiting.link`) stands right below the heading, outside the card, so also while the figures load or failed and for a user without a subscription, and leads straight to exactly them (`/subscriptions/all?waiting=1`); none waits, no line.
-  Its number is the hub's `subscription_requests` of `GET /v1/me/attention/summary`, the number of the tile "Needs a decision": the own ones and, for an admin, those of the organizations (ADR-1892); while that is not read or names none, the number of `owner_requests` of the page's summary.
+  Its number is the hub's `subscription_requests` of `GET /v1/me/attention/summary`, the number of the tile "Needs a decision"; while that is not read or names none, the number of `owner_requests` of the page's summary.
+  For an admin the hub's number holds the organizations' ones too (ADR-1892), which are no rows of that list (`waitingPlaces` of `core/subscriptions/overview-view.ts`).
+  So "Waiting for you: {n}" then counts the own ones, the keys of `owner_requests` of the summary; when the hub's number is larger, "Subscriptions of your organizations need action" (`subscriptions.waiting.orgs`) stands beside it in the same red and leads to `/subscriptions/orgs`, in place of the plain link.
+  While the summary failed or names no keys, both hints show, the first with the hub's number, so nothing that waits goes unseen.
   The overview reads the hub's summary and no list: neither `GET /v1/me/subscriptions` nor a record, and it stores no address.
   One exception: for the holder of the role `operator` with a granted organization the hub matches a token file to the record of its name by the keys of the sealed names, so for that holder the overview reads and opens the list as well (`useNamedSummary`); otherwise its totals would differ from those of the list.
   Directly
@@ -941,7 +949,9 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
   short (ADR-796 §8 point 5) the table "When free again – without further use" below the course is
   folded behind its line, and the switch "Fable" stands in the head of the page, on the row of "Who used how much".
   The list `/subscriptions/all` ("All subscriptions", `SubscriptionsAllScreen`) is the one place of the single subscriptions.
-  It stands in the shell of every full list (`FullListPage` with a body of its own, §12.3c): way back, heading, search, filters and "Sort by"; above the rows "Fable only", "Add subscription", the totals of level 1 and the number of rows (with a search or a filter "x of y entries").
+  It stands in the shell of every full list (`FullListPage` with a body of its own, §12.3c): way back, heading, search, filters and "Sort by"; above the rows "Fable only", "Add subscription" and the number of rows (with a search or a filter "x of y entries").
+  It holds nothing beside its one list: the totals of level 1 stand on the overview alone, and the organizations' waiting subscriptions with their notices on `/subscriptions/orgs`.
+  An active admin finds the link to that page beside "Add subscription" (`subscriptions.orgs.link`), because an address from outside such as `/subscriptions?waiting=1` leads to this list also when an organization's subscription waits.
   The rows are ONE windowed list (`subscriptions.all`, §12.4), one row per subscription, own ones and those of other owners alike, that loads while the reader scrolls, without a control "show more" and without numbered pages.
   A row shows the name, "usable" or "not usable" (or "view only", "not verifiable", what it needs, "no data", "not measured yet") with the time to its reset or until it is usable again, the share left as a bar with "net 23.5% free" and its (i), and its row menu; a click on the name opens its windows and facts (level 3 below).
   The row menu holds the one login or check the subscription asks for ("Log in now", "Check now") and, for one of another owner, "Copy ID" (C9); a row without either has no menu.
@@ -949,8 +959,8 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
   The search looks through the names and stays in the state of the page, never in the address, because the names are e-mail addresses (`localSearch`, C4).
   "Sort by" (`?sort=`): "alphabetical" (the default, by name), "least free", "usable again" (the two orders of the hub), "most free", "next reset" and "state".
   In every order the own ones come first, then those of other owners by organization, the operator's pool last, as the agent tool lists them ([ADR-703](../adr/703-subscriptions-my-tasks-may-use.md)).
-  The filters: "Action needed" (`?waiting=1`), the category (`?category=`) and the provider (`?provider=`), the last two only while there is more than one to choose from.
-  A search, a filter or an order changes no total and no (i): they stay the hub's figures of all their subscriptions.
+  The filters: "Action needed" (`?waiting=1`), the category (`?category=`) and the provider (`?provider=`), the last two only while there is more than one to choose from or one is chosen.
+  A search, a filter or an order changes no figure and no (i): they stay the hub's.
   The rows that need something are every row that asks its owner for a login or a check, also when it has a figure (one the provider refused, the own subscription only once it has a reading), and a row the platform logs in again by itself while it has no figure.
   A refused subscription has the figure 0 % until a new login or, for a further record whose block is not confirmed, until a reading or an answered request shows its current version works.
   Such a row says so in that word, by its status (the hub's `need`; a token file's from its readability): "Login needed", "Check needed" or "Login being renewed".
@@ -959,19 +969,25 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
   A record that asks its owner for a login or a check has that one action in its row and in its row menu ("Log in now", "Check now"), and so has a further record that holds no token ("Log in now"); a token file, another owner's subscription, a record that does not verify and the own subscription without a token have none.
   A further record's login or check opens on the page, the own subscription's in its credentials on the page "Model access" (`/subscriptions/access#settings-credentials`).
   `/subscriptions/all?waiting=1` is the same list with exactly the subscriptions that ask for a login or a check, titled "Waiting for your login or check" (a chip "Action needed: Waiting for your login or check" with "Reset", which leads to the whole list): the rows whose key the hub names in `owner_requests` of `GET /v1/me/subscriptions/summary`, so the browser adds none of its own.
-  It shows no totals; without a choice it orders the rows as the hub's order "least free first".
+  Without a choice it orders the rows as the hub's order "least free first".
   It says "No subscription is waiting for your login or check." when none waits, and "No entry matches this selection." when a search or a filter finds none of them.
   A subscription the hub names there that the browser cannot verify stands in that list as "not verifiable", without an action.
   With an older hub, which sends no `owner_requests`, they are the rows whose status asks their owner (`asksOwner`).
-  ADR-1892 (switch `org_subscriptions`): an active admin of an organization also finds, on `/subscriptions/all` (the first ten, then "Show all {n}") and with `?waiting=1` (all of them), one section per organization "Waiting for your login or check as an admin of the organization" (`ui/subscriptions/OrgSubscriptions.tsx`).
-  It holds exactly the organization's subscriptions the hub names in `owner_requests` of `GET /v1/orgs/{org}/subscriptions`, the cases the tile "Needs a decision" adds for the admin, each with its name and address opened with the organization's key, what it needs and since when.
-  While the hub has not checked the signature of some records yet (`unchecked`), the section also says how many checks are open and offers "Read again", because one of them can wait as well (ADR-1882, "Built: a limit per program" point 7).
-  Each has "Log in now", one of the first agent program also "Own mailbox": the login goes to a device the hub names for the organization's key and its verified log confirms (`orgLoginDevices`), names the organization (`owner`, `org_id`), and its check for humans is shown and clicked here with the admin's own identity like an own one.
+  ADR-1892 (switch `org_subscriptions`): the organizations' subscriptions that wait for a login or check are a list of their own for an active admin, `/subscriptions/orgs` ("Organization subscriptions that need action", `OrgSubscriptionsScreen`, a `FullListPage` with the list `subscriptions.org-waiting`).
+  It has the way back to the overview, a search over the addresses, the names the admins gave and the organizations (in the state of the page, as above), "Sort by" ("longest waiting", the default, and "alphabetical") and, with more than one organization, the filter of it (`?org=`).
+  Its rows are exactly the subscriptions the hub names in `owner_requests` of `GET /v1/orgs/{org}/subscriptions`, the cases the tile "Needs a decision" adds for the admin, and after them each record whose address could not be stored for the members, which waits for nothing.
+  A row is titled with the address, opened with the organization's key, and shows its own name, its organization, what it needs, since when and its actions (`OrgEntryRow` of `ui/subscriptions/OrgSubscriptions.tsx`).
+  What concerns the records of an organization as a whole stands above the list as a notice per organization that has something to say (`OrgNotices`): a failed read of its subscriptions with its reason, a rotation that is due, open signature checks and addresses that could not be stored for the members.
+  The page says that none waits only once every organization is read and none has an open signature check.
+  Opening it stores the addresses of the organizations' records for their members (`syncOrgAddresses`).
+  `/subscriptions/manage/all?org=<id>` stays another list: every subscription of one organization to manage it, without the hub's set of the waiting ones and without these notices.
+  While the hub has not checked the signature of some records yet (`unchecked`), the notice says how many checks are open and offers "Read again", because one of them can wait as well (ADR-1882, "Built: a limit per program" point 7).
+  Each waiting one has "Log in now", one of the first agent program also "Own mailbox": the login goes to a device the hub names for the organization's key and its verified log confirms (`orgLoginDevices`), names the organization (`owner`, `org_id`), and its check for humans is shown and clicked here with the admin's own identity like an own one.
   The own mailbox is set, removed and checked under the organization's key.
   A subscription of the second agent program is logged in with its link and code, as on "Manage subscriptions" (`OrgProgramLogin`).
   A key whose rotation is due says so in words, with the command that rotates it only behind a copy control (C9); the logins go on meanwhile.
-  A plain member, another organization and a hub with the switch off show nothing of it.
-  The number "action needed: {n}" in the line of every category and provider counts by the same rule (`ownerAsks`): the rows of that line whose key the hub names in `owner_requests`, with an older hub the rows of the list whose status asks, never a status the browser derives for itself while the hub names the set.
+  A plain member and another organization show nothing of it, and with the switch off the address is the not-found page.
+  The number "action needed: {n}" in the line of every category and provider of the overview counts the subscriptions of that line whose key the hub names in `owner_requests`; an older hub names none, so the line then has no such number.
   "Fable" is on both pages and in the address (`?fable=1`); the links between them keep it.
   Both pages read the figures of the variant the switch shows first (`variant`, SUB-VARIANT) and the other variant right after it, with every read, so the switch shows it without waiting; both variants a page holds are of one read, and when the other one of the newest read is not there (on its way or failed) the switch waits for its own read instead of showing an older one.
   A change of the switch reads the variant it shows again, and while that answer is on its way the switch, the search, the order, the range and the preview of the charts and a login running on the page stay; the figures, the charts and the list of the variant show again with its answer, the rows of the list closed and the data tables of the charts hidden.
@@ -1176,7 +1192,7 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
      being renewed" while the platform logs it in by itself (no button) – and below why (the cause and what stops the
      platform; the hub's `need` of `GET /v1/me/subscriptions`; an unreadable reading without one, from an older hub, asks
      for a login); the provider line names how many of them ask their owner ("action needed: 2", the ones the hub names
-     in `owner_requests`, by the rule of this section above, `ownerAsks`) instead of "n not readable", and such a line is never marked old.
+     in `owner_requests`, by the rule of this section above) instead of "n not readable", and such a line is never marked old.
      The button opens the login on the page of the list (`/subscriptions/all`): automatic for a subscription with its own mailbox, so the
      provider's check for humans is shown right there (`HumanCheck`), else link and code; the own subscription's login is
      in its credentials on the page "Model access" (§8.2, `/subscriptions/access#settings-credentials`).
@@ -1186,7 +1202,8 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
      subscriptions that ask for a login or a check stand at the top of the list of the tile "Needs a decision" on the
      sub-page of the situations (§4.0; the longest waiting first, counted in the number of that tile but not in the sum of the open tasks,
      they are no task; at most three of them there, and above the list the link "Show all {n} subscriptions that need you" to
-     exactly them (`/subscriptions/all?waiting=1`) with the hub's number, `home.situation.subscriptions`) as long as the hub names the need; a `subscription.attention`
+     exactly them (`/subscriptions/all?waiting=1`) with the hub's number, `home.situation.subscriptions`, beside it for an
+     admin the link to the organizations' ones, `home.situation.subscriptions.orgs`) as long as the hub names the need; a `subscription.attention`
      notification arriving live (the stream is opened with `account=1`) loads them again at once.
      The list holds the rows whose key the hub names in `owner_requests` of its summary (`ownerAsks`); only while the hub names none (an older hub, or its summary not read) the rows whose status asks.
      The tile's number beside it is the hub's `subscription_requests`, counted by the hub's same rule without the names.
@@ -1801,6 +1818,7 @@ While that feature is on, the pages around it also keep what the start page offe
 - that split line names no tile, which the sub-page has not, in the words of the start page's line without its end: "{here} here, {other} in other organizations – {total} together" (`attention.overview.list.split`), while the start page keeps "…, as in the tile";
 - where none has, it names there the hub's number of the situation's tasks in this organization, which "Show all {n}" named ("{n} in this organization", `mainagent.situation.here`), and nothing while the counters are unknown;
 - on the sub-page of "Needs a decision", below its numbers, "Show all {n} subscriptions that need you" (`attention.subscriptions.all`, `home.situation.subscriptions`, `data-total`) leads to `/subscriptions/all?waiting=1` with the hub's `subscription_requests`, while there is one: the figure "Needs a decision" of the start page counts these subscriptions beside the tasks;
+- for an admin that link names the own ones, and beside it "Show the subscriptions of your organizations that need an admin" (`home.situation.subscriptions.orgs`) leads to `/subscriptions/orgs` while more wait (`waitingPlaces`, as on the overview);
 - the sub-page `/o/:org/people` names above its list the other organizations with open tasks and the hub's `open_total` of each (`overview.elsewhere`), each a link to `/o/<other>/people`, as the view "By person" of the situation view did.
 
 The link of "Finished today" to the tasks of the default workgroup has no replacement on this page.
@@ -6762,7 +6780,7 @@ order, and the sub-page is its one place in full – every row, with the search,
 A row of the
 overview is the row of the full list, with the same fields (a device with its state, its VMs, its notice and CPU and
 memory as bars; a subscription of "Who used how much" with its bar, its reset and its top three people); "My
-subscriptions" shows no rows of its list `/subscriptions/all`, only its totals (owner, 2026-12-26).
+subscriptions" shows no rows of its list `/subscriptions/all`, only its totals.
 The overview is the beginning of the list, not a second form of it: a level of one presentation, as a
 total is.
 No field is rendered twice on one page – "each field on one level only" above is a rule of one page –, and
@@ -6830,7 +6848,7 @@ A **list page** is a sub-page whose single purpose is one list.
   - Criterion: Detail is collapsed by default behind a disclosure: charts, explanations, per-item breakdowns, technical IDs.
     For an explanation the disclosure is the i symbol of C15.
     Deep links keep working (`?tab=`, `?show=`, `?situation=`, `?login=`), and an address that names a disclosure opens it.
-    Exception by the owner's decision of 2026-12-11: on "My subscriptions" (`/subscriptions`) the two charts are the page's main content and stand open; the list is a page of its own (owner, 2026-12-26; §4.0 "My subscriptions", ADR-796 §2 C6).
+    Exception: on "My subscriptions" (`/subscriptions`) the two charts are the page's main content and stand open; the list is a page of its own (§4.0 "My subscriptions", ADR-796 §2 C6 and §13).
     The same exception holds for the chart "Net free over time" on the start page of net free while the feature `start_net_free` is on (§4.0, ADR-1189 §1).
     It holds as well, by the owner's order of 2026-12-19, for the chart "Open pull requests over time" at the top of the open pull request overview (ADR-796 §10, ADR-1516 §8).
 - #: C7

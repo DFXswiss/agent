@@ -1,8 +1,8 @@
 // U-WEB-ui-subscriptions (KOR-68, rule E-30; calm pages ADR-796): the overview `/subscriptions` – the figures first
 // (net free and usable now of DFX Workspace, the next release), the totals of every category, the one way to the list
-// with the hub's number of subscriptions, then the charts open (owner, 2026-12-11; `?charts=1` of older links
+// with the hub's number of subscriptions, then the charts open (ADR-796 section 8; `?charts=1` of older links
 // harmless) –, how many wait for the reader with the way to exactly them, and the switch "Fable" in the address. It
-// holds no list and reads none (owner, 2026-12-26): an address that named something of it leads to `/subscriptions/all`,
+// holds no list and reads none (ADR-796 section 13): an address that named something of it leads to `/subscriptions/all`,
 // whose rows (every state in a word, the login a subscription asks for, the second agent program's login) are the
 // second part of this file; its search, orders and filters are the subject of `subscriptions.test.tsx`.
 // Every figure comes from the fake `GET /v1/me/subscriptions/summary` and `GET /v1/me/attention/summary`.
@@ -14,8 +14,10 @@ import { HubError } from '../../src/core/net/signedFetch';
 import { setPhase } from '../../src/core/store/slices/session';
 import { KIND } from '../../src/core/subscriptions/subscriptions';
 import { CollapseLocksProvider } from '../../src/ui/calm/collapse';
+import { OrgSubscriptionsScreen } from '../../src/ui/screens/subscriptions/OrgSubscriptionsScreen';
 import { SubscriptionsAllScreen } from '../../src/ui/screens/subscriptions/SubscriptionsAllScreen';
 import { SubscriptionsScreen } from '../../src/ui/screens/subscriptions/SubscriptionsScreen';
+import { orgWorld as adminWorld } from '../core/credentials/org-hub';
 import { credWorld, type CredWorld, storedRecord, SUBSCRIPTION } from '../core/credentials/world';
 import { T0 } from '../core/log/world';
 import {
@@ -69,6 +71,7 @@ const read = (unreadable = false) => ({ fetched_at: iso(FRESH), device_id: null,
 const PAGES = [
   { path: '/subscriptions', element: <SubscriptionsScreen /> },
   { path: '/subscriptions/all', element: <SubscriptionsAllScreen /> },
+  { path: '/subscriptions/orgs', element: <OrgSubscriptionsScreen /> },
   { path: '/subscriptions/access', element: <p data-testid="settings">settings</p> },
 ];
 
@@ -158,6 +161,7 @@ const COUNTERS = {
   open_decision: 0,
   open_stuck: 0,
   open_paused: 0,
+  open_pull: 0,
   open_result: 0,
   open_todo: 0,
   open_total: 0,
@@ -175,7 +179,7 @@ const listReads = (t: CredWorld) => [
   ...t.client.calls.filter((call) => call.target.startsWith('/v1/subscriptions/')),
 ];
 
-/** Waits until the list stands with its records opened: the page stands before (owner rule 2026-12-12: within 100 ms),
+/** Waits until the list stands with its records opened: the page stands before (within 100 ms),
  *  the names follow (`subscriptions.opening`). */
 async function listed(): Promise<void> {
   await screen.findByTestId('subscriptions.all.rows');
@@ -305,7 +309,7 @@ describe('My subscriptions: the overview', () => {
     expect(within(charts).getAllByRole('radiogroup', { name: 'Time range' })).toHaveLength(1);
     expect(screen.queryByTestId('subscriptions.charts.toggle')).toBeNull();
     // the one way to the list, named by the hub's number of subscriptions, between the totals and the charts; the list
-    // itself is a page of its own (owner, 2026-12-26)
+    // itself is a page of its own (ADR-796 section 13)
     const link = screen.getByTestId('subscriptions.all.link');
     expect(link).toHaveTextContent(/^Show all 13 subscriptions$/);
     expect(link).toHaveAttribute('data-total', '13');
@@ -335,19 +339,18 @@ describe('My subscriptions: the overview', () => {
     await act(() => new Promise<void>((done) => setTimeout(done, 50)));
     expect(listReads(t)).toEqual([]);
     expect(screen.queryByTestId('subscriptions.load-failed')).toBeNull();
-    // without the names of the list the (i) of a total names none: it says the rule and the counts only
+    // the (i) of a total names no subscription: it says the rule and the counts only
     const why = screen.getByTestId('subscriptions.section.why');
     why.focus();
     fireEvent.click(why);
     const sheet = screen.getByTestId('subscriptions.section.why.sheet');
-    expect(within(sheet).queryAllByTestId('subscriptions.why.item')).toEqual([]);
     expect(sheet.textContent).not.toMatch(UUID);
     expect(listReads(t)).toEqual([]);
   });
 
   it('names how many wait for the reader and leads straight to exactly them', async () => {
     const t = await manyWorld();
-    // one more than the own ones: a subscription of the organization that waits for its admin (ADR-1892)
+    // the hub's number, which the figures' own keys do not change
     across(t, 4);
     const { router } = mount(t, PAGES, '/subscriptions');
     const link = await screen.findByTestId('subscriptions.waiting.link');
@@ -420,7 +423,6 @@ describe('My subscriptions: the overview', () => {
     expect(await screen.findByTestId('subscriptions.availability')).toBeVisible();
     expect(screen.queryByTestId('subscriptions.load-failed')).toBeNull();
     cleanup();
-    // an admin without an own subscription: the organization's ones wait (ADR-1892)
     t.client.on(SUMMARY, () => answer(NOW, variant(NOW, [])));
     mount(t, PAGES, '/subscriptions');
     expect(await screen.findByTestId('subscriptions.empty')).toBeVisible();
@@ -428,6 +430,71 @@ describe('My subscriptions: the overview', () => {
       'href',
       '/subscriptions/all?waiting=1',
     );
+  });
+
+  it.each([
+    ['only an own one', 1, ['own'], '1', false],
+    ['an own one and one of the organization', 2, ['own'], '1', true],
+    ['only one of the organization', 1, [], null, true],
+    ['the hub names no keys', 1, null, '1', true],
+  ])('leads an admin to everything that waits: %s', async (_, total, own, shown, orgs) => {
+    const { t } = await adminWorld();
+    setPhase(t.store, 'unlocked');
+    across(t as CredWorld, total);
+    t.client.on(SUMMARY, () => {
+      const found = variant(NOW, [sub(id(1)), sub(id(2))]);
+      return own === null ? answer(NOW, found) : asked(NOW, own.length === 0 ? [] : [id(1)], found);
+    });
+    const { router } = mount(t, PAGES, '/subscriptions');
+    const hint = await screen.findByTestId('subscriptions.waiting');
+    await screen.findByTestId('subscriptions.overview.figures');
+    await waitFor(() => expect(within(hint).queryByTestId('subscriptions.waiting.orgs') !== null).toBe(orgs));
+    const link = within(hint).queryByTestId('subscriptions.waiting.link');
+    if (shown === null) expect(link).toBeNull();
+    else {
+      expect(link).toHaveAttribute('data-total', shown);
+      expect(link).toHaveAttribute('href', '/subscriptions/all?waiting=1');
+    }
+    // the way to the organizations' ones stands once: in red while one waits, else plain beside the list
+    expect(screen.queryByTestId('subscriptions.orgs.link') === null).toBe(orgs);
+    // from the figures the hub gives already: neither list is read here
+    expect(listReads(t as CredWorld)).toEqual([]);
+    expect(t.client.of(`GET /v1/orgs/${t.org}/subscriptions`)).toEqual([]);
+    const way = within(hint).queryByTestId('subscriptions.waiting.orgs');
+    if (way === null) return;
+    expect(way).toHaveTextContent(/^Subscriptions of your organizations need action$/);
+    expect(way).toHaveClass('text-red-800');
+    fireEvent.click(way);
+    expect(address(router)).toBe('/subscriptions/orgs');
+    expect(await screen.findAllByTestId('orgsubs.row')).toHaveLength(3);
+  });
+
+  it.each([
+    ['an active admin', {}, true],
+    ['a plain member', { member: true }, false],
+    ['an admin while the hub has the switch off', { on: false }, false],
+  ])('offers both lists to %s without a subscription while nobody waits', async (_, options, offered) => {
+    const { t } = await adminWorld(options);
+    setPhase(t.store, 'unlocked');
+    across(t as CredWorld, 0);
+    t.client.on(LIST, () => ({ subscriptions: [] }));
+    t.client.on(SUMMARY, () => answer(NOW, variant(NOW, [])));
+    const { router } = mount(t, PAGES, '/subscriptions?fable=1');
+    expect(await screen.findByTestId('subscriptions.empty')).toBeVisible();
+    expect(screen.queryByTestId('subscriptions.waiting.link')).toBeNull();
+    const link = screen.queryByTestId('subscriptions.all.link');
+    if (!offered) {
+      expect(link).toBeNull();
+      return expect(screen.queryByTestId('subscriptions.orgs.link')).toBeNull();
+    }
+    expect(link).toHaveTextContent(/^Go to the list of subscriptions$/);
+    expect(link).toHaveAttribute('href', '/subscriptions/all?fable=1');
+    // the notices of the organization stand on its page, also while none of its subscriptions waits
+    const orgs = screen.getByTestId('subscriptions.orgs.link');
+    expect(orgs).toHaveTextContent(/^Subscriptions of your organizations$/);
+    fireEvent.click(orgs);
+    expect(address(router)).toBe('/subscriptions/orgs');
+    expect(await screen.findByTestId('orgsubs.rotation')).toBeVisible();
   });
 
   it('says that it loads until the figures are there', async () => {
@@ -623,11 +690,9 @@ describe('All subscriptions: the rows of the list', () => {
     fireEvent.click(shared.getByTestId('subscriptions.row.copy-id'));
     expect(copy).toHaveBeenCalledWith(SHARED);
     expect(screen.getByTestId('subscriptions.all').textContent).not.toMatch(UUID);
-    // adding one is a link beside "Fable only", the totals stand above the list
+    // adding one is a link beside "Fable only"; the totals stand on the overview alone
     expect(screen.getByTestId('subscriptions.add')).toHaveAttribute('href', '/subscriptions/manage');
-    expect(inOrder(screen.getByTestId('subscriptions.sections'), screen.getByTestId('subscriptions.all.rows'))).toBe(
-      true,
-    );
+    expect(screen.queryByTestId('subscriptions.sections')).toBeNull();
     // no chart here
     expect(screen.queryByTestId('subscriptions.charts')).toBeNull();
   });
@@ -827,7 +892,9 @@ describe("My subscriptions: the second agent program's own subscription", () => 
     expect(within(own).getByTestId('subscriptions.account.when')).toHaveTextContent(/\(in 2 hr\)$/);
     // nothing to do: no login
     expect(within(own).queryByTestId('subscriptions.row.actions.more')).toBeNull();
-    expect(screen.getByTestId('subscriptions.section.usable')).toHaveTextContent('usable now: 2 of 2');
+    cleanup();
+    mount(t, PAGES, '/subscriptions');
+    expect(await screen.findByTestId('subscriptions.section.usable')).toHaveTextContent('usable now: 2 of 2');
   });
 
   it('asks for its login like the own subscription and leads to "Model access"', async () => {
@@ -868,8 +935,6 @@ describe("My subscriptions: the second agent program's own subscription", () => 
     });
     mount(t, PAGES, '/subscriptions/all');
     await listed();
-    const workspace = () =>
-      screen.getAllByTestId('subscriptions.section').find((found) => found.dataset.category === 'workspace')!;
     const shown = row(PROGRAM);
     const unreadable = `Address cannot be read: the subscription does not verify (subscription ${PROGRAM}) – log it in again.`;
     expect(shown).toHaveTextContent(unreadable);
@@ -878,13 +943,13 @@ describe("My subscriptions: the second agent program's own subscription", () => 
     expect(within(shown).getByTestId('subscriptions.unverifiable.why')).toHaveTextContent(
       /^Not verifiable – not counted as usable, no session uses it$/,
     );
-    // the (i) of the category names it among the ones left out, with the same word
-    fireEvent.click(within(workspace()).getByTestId('subscriptions.section.why'));
-    for (const text of [shown.textContent!, document.body.textContent!]) {
-      expect(text).not.toContain('()');
-      expect(text).not.toMatch(/error code/i);
-    }
-    expect(document.body).toHaveTextContent(`${unreadable} – not verifiable: never usable`);
+    expect(shown).not.toHaveTextContent('()');
+    expect(shown).not.toHaveTextContent(/error code/i);
+    // the (i) of the category on the overview counts it among the ones left out, with the same word
+    cleanup();
+    mount(t, PAGES, '/subscriptions');
+    fireEvent.click(await screen.findByTestId('subscriptions.section.why'));
+    expect(screen.getByTestId('subscriptions.section.why.sheet')).toHaveTextContent('not verifiable, never usable: 1');
   });
 
   // ADR-1882 as amended on 2026-12-23: once the login is the organization's (moved there, or logged in for it), the hub

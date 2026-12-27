@@ -1,12 +1,13 @@
 // The list of the subscriptions (`/subscriptions/all`, rule E-30, KOR-68): the one place in the app where every single
-// subscription stands (rule E-61; owner, 2026-12-26, on the table that stood on `/subscriptions`: "diese Abos kachel hat
-// auf dieser website nichts verloren, das gehört auf eine eigene website"), in the shell of every full list
-// (`FullListPage`, ADR-796, with a body of its own: the organizations' sections search with it).
+// subscription stands (rule E-61, ADR-796 section 13), in the shell of every full list (`FullListPage`, ADR-796, with a body
+// of its own: its count and its orders are those of the hub's figures). A list page (C3): beside its one list stand
+// only what filters and orders it, its own actions and what its reads have to say. The totals per category and provider
+// stand on the overview `/subscriptions` alone, the subscriptions of the organizations that wait for the reader as their
+// admin on `/subscriptions/orgs` (`OrgSubscriptionsScreen.tsx`), which an admin finds linked here.
 //
 // - ONE windowed list with one row per subscription (`SubscriptionRows.tsx`), loading while the reader scrolls. A row
 //   shows the name, whether it can be used and when, what it needs with its login, and what is left; a click opens its
 //   windows, its reading and its facts. Its menu holds the login or check it asks for and "Copy ID".
-// - Above it the hub's totals of every category and provider (`CategoryTotals`), each with its (i).
 // - The search over the names (in the state of the page only, never in the address: the names are e-mail addresses),
 //   "Sort by" (`?sort=`, `LIST_ORDERS`) and the filters: the waiting ones (`?waiting=1`), the category (`?category=`)
 //   and the provider (`?provider=`), the last two while there is more than one.
@@ -14,15 +15,14 @@
 //   least free first without a choice. The overview's "Waiting for you" and the home page's "Needs a decision" lead here.
 // - `?login=<id>` (a notification, "Needs a decision") opens that login at once and is removed from the address; the own
 //   subscription's opens on "Model access".
-// - ADR-1892: an active admin also finds the organization's subscriptions that wait for a login or check
-//   (`OrgSubscriptions`): the first ten of each organization, with `?waiting=1` all of them.
 //
 // Every figure is the hub's (`useSubscriptionsRead`); the rows add what only the owner can read - name, note, use. The
-// figures come first, the records are opened behind them (owner rule 2026-12-12: within 100 ms).
+// figures come first, the records are opened behind them (within 100 ms).
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Navigate, useNavigate, useSearchParams } from 'react-router-dom';
+import { Link, Navigate, useNavigate, useSearchParams } from 'react-router-dom';
 import { searchMatches } from '../../../core/calm/query';
 import { formatNumber } from '../../../core/i18n';
+import { adminOrgIds } from '../../../core/subscriptions/orgs';
 import { inOrder, LIST_ORDERS, type ListOrder, WAITING_ORDERS } from '../../../core/subscriptions/overview-view';
 import {
   LOGIN_PARAM,
@@ -36,12 +36,13 @@ import type { FilterDef } from '../../calm/FilterBar';
 import { FullListPage, type ListView, type SortChoice } from '../../calm/FullListPage';
 import { Info } from '../../calm/Info';
 import { useQueryParam } from '../../calm/useQuery';
+import { useStore } from '../../hooks/useStore';
 import { WindowedList } from '../../lists/WindowedList';
+import { useAppEnv } from '../../shell/context';
 import { AddressNotes, AddressOutcomes, notesById } from '../../subscriptions/AddressOutcomes';
 import { SubscriptionsLoadState } from '../../subscriptions/LoadState';
 import { useSubscriptionsRead } from '../../subscriptions/NetFree';
-import { OrgSubscriptions } from '../../subscriptions/OrgSubscriptions';
-import { CategoryTotals, type OnLogin } from '../../subscriptions/ProviderList';
+import type { OnLogin } from '../../subscriptions/ProviderList';
 import { SubscriptionLogin } from '../../subscriptions/SubscriptionLogin';
 import {
   itemAttributes,
@@ -52,7 +53,7 @@ import {
   useStateText,
 } from '../../subscriptions/SubscriptionRows';
 import { useTexts } from '../../subscriptions/texts';
-import { AddLink, FABLE_KEY, FableSwitch, useFable, WAITING_KEY } from './parts';
+import { AddLink, FABLE_KEY, FableSwitch, LINK, useFable, WAITING_KEY } from './parts';
 
 const CATEGORY_KEY = 'category';
 const PROVIDER_KEY = 'provider';
@@ -162,17 +163,25 @@ function LoginSection({ state }: { readonly state: ListState }) {
   );
 }
 
-/** What stands above the filters: "Fable only" and "Add subscription", the state of the load, the login that runs, the
- *  addresses that could not be stored and, for the whole list, the hub's totals. */
-function Intro({ state, only }: { readonly state: ListState; readonly only: boolean }) {
+/** What stands above the filters: "Fable only", "Add subscription" and for an admin the way to the subscriptions of the
+ *  organizations, the state of the load, the login that runs and the addresses that could not be stored. */
+function Intro({ state }: { readonly state: ListState }) {
   const { t } = useTexts();
-  const { page, rows, listed, now, fable } = state;
+  const { app } = useAppEnv();
+  // an outside link to the waiting ones (`/subscriptions?waiting=1`) lands here also for those of an organization
+  const admin = useStore((found) => adminOrgIds(found).length > 0, app.store);
+  const { page, rows, listed, fable } = state;
   const shared = page !== null && [...page.entries.values()].some((entry) => entry.row.source === 'shared');
   return (
     <>
       <div className="flex min-w-0 flex-wrap items-center gap-x-6" data-testid="subscriptions.all.tools">
         {listed && <FableSwitch fable={fable} onFable={state.setFable} />}
         {rows !== null && <AddLink />}
+        {admin && (
+          <Link className={LINK} to="/subscriptions/orgs" data-testid="subscriptions.orgs.link">
+            {t('subscriptions.orgs.link')}
+          </Link>
+        )}
         {shared && (
           <span className="flex min-h-11 items-center gap-1 text-sm text-gray-700">
             {t('subscriptions.shared.about')}
@@ -187,15 +196,6 @@ function Intro({ state, only }: { readonly state: ListState; readonly only: bool
       {/* the members' addresses of the own records this load could not store: one line per kind with how many and
           the step, each record's own row says why (ADR-1892 section 6c, `AddressOutcomes`) */}
       <AddressOutcomes outcomes={state.addresses} testId="subscriptions.addresses" />
-      {!only && page !== null && page.entries.size > 0 && (
-        <CategoryTotals
-          sections={page.variant.sections}
-          found={page.entries}
-          asking={page.asking}
-          now={now}
-          fable={fable}
-        />
-      )}
     </>
   );
 }
@@ -238,12 +238,8 @@ function ListBody({
         }));
   const narrowed = query !== '' || category !== '' || provider !== '';
   const count = (value: number) => formatNumber(value, locale);
-  const orgView = only ? { query, order } : null;
   return (
     <>
-      {/* the subscriptions of the user's organizations that wait for an admin's login or check (ADR-1892): with the
-          filter all of them with the search and the order of this page, else the first ten of each organization */}
-      <OrgSubscriptions now={now} view={orgView} />
       {page !== null && page.entries.size === 0 && (
         <p className="text-gray-700" data-testid="subscriptions.empty">
           {t('subscriptions.empty')}
@@ -343,7 +339,7 @@ export function SubscriptionsAllScreen() {
         searchLabel={t('subscriptions.all.search')}
         localSearch
         {...(listed && { sorts, filters })}
-        intro={<Intro state={state} only={only} />}
+        intro={<Intro state={state} />}
         body={(view) => <ListBody state={state} view={view} only={only} />}
         testId="subscriptions.all"
       />

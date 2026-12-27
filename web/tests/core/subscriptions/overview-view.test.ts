@@ -14,6 +14,7 @@ import {
   rowState,
   waiting,
   WAITING_ORDERS,
+  waitingPlaces,
 } from '../../../src/core/subscriptions/overview-view';
 import type { Status, SubscriptionRow } from '../../../src/core/subscriptions/subscriptions';
 import { entries, parseSummary } from '../../../src/core/subscriptions/summary';
@@ -243,6 +244,28 @@ describe('the subscriptions waiting for their owner', () => {
       'asking',
       'operator:file',
     ]);
+  });
+});
+
+describe('the places of what waits for the reader', () => {
+  it("is the hub's number for everybody but an admin", () => {
+    expect(waitingPlaces(3, ['a'], false, true)).toEqual({ own: 3, orgs: false });
+    // before the number is read: the keys of the figures
+    expect(waitingPlaces(0, ['a', 'b'], false, false)).toEqual({ own: 2, orgs: false });
+    expect(waitingPlaces(0, null, false, true)).toEqual({ own: 0, orgs: false });
+  });
+
+  it("splits it for an admin: the keys of the figures are the own ones, more than them are an organization's", () => {
+    expect(waitingPlaces(3, ['a', 'b'], true, true)).toEqual({ own: 2, orgs: true });
+    expect(waitingPlaces(2, ['a', 'b'], true, true)).toEqual({ own: 2, orgs: false });
+    expect(waitingPlaces(1, [], true, true)).toEqual({ own: 0, orgs: true });
+    expect(waitingPlaces(0, ['a'], true, true)).toEqual({ own: 1, orgs: false });
+  });
+
+  it('names both places to an admin while the figures name none, and nothing before they were read', () => {
+    expect(waitingPlaces(2, null, true, true)).toEqual({ own: 2, orgs: true });
+    expect(waitingPlaces(0, null, true, true)).toEqual({ own: 0, orgs: false });
+    expect(waitingPlaces(2, null, true, false)).toEqual({ own: 0, orgs: false });
   });
 });
 

@@ -1460,7 +1460,7 @@ def org_owner_keys(
     """The keys of the organization's subscriptions that ask its admins to act (ADR-1892): `owner_keys` over the
     organization's records (`_records` with the organization as owner), with `programs` (the switch `multi_agent` on)
     those of the second agent program alike (`orgowned.asked_records`) - the rule of the tile (`org_requests`) and of
-    `owner_requests` of `GET /v1/orgs/{org}/subscriptions`, which the page "All subscriptions" lists to every admin
+    `owner_requests` of `GET /v1/orgs/{org}/subscriptions`, which the page `/subscriptions/orgs` lists to every admin
     (`org_asking`)."""
     return owner_keys(_org_records(connection, org, platform, now, programs=programs))
 

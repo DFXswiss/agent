@@ -173,6 +173,7 @@
   "item.next": "Next step",
   "item.since": "Since {time}",
   "subscriptions.all": "Show all {count} subscriptions that need you",
+  "subscriptions.orgs": "Show the subscriptions of your organizations that need an admin",
   "search": "Search title",
   "search.none": "No loaded task matches the search.",
   "sort.hub": "Order of the situation",

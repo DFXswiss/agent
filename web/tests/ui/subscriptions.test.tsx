@@ -1,8 +1,6 @@
 // U-WEB-ui-subscriptions (KOR-68, rule E-30; ADR-091 sections 3b-3d as of 2026-12-04): the list `/subscriptions/all`,
-// the one place of every single subscription (rule E-61, ADR-642; a page of its own by the owner's order of
-// 2026-12-26) – loading, failure and reload of the list and of the figures, empty with "Add subscription", "Fable",
-// "Sort by", the search and the filters, the hub's totals of every category and provider, one row per subscription with
-// its one figure – usable or not, when, net free –, opened to its counted windows and its facts, "Log in now", the (i)
+// the one place of every single subscription (rule E-61, ADR-642; a page of its own, ADR-796 section 13) – loading, failure and reload of the list and of the figures, empty with "Add subscription", "Fable",
+// "Sort by", the search and the filters, one row per subscription with its one figure – usable or not, when, net free –, opened to its counted windows and its facts, "Log in now", the (i)
 // of every figure, the redirect when locked –, its refresh and the guard. The rows come from the fake hub routes of
 // KOR-69 and are opened like in the browser (`loadSubscriptions`); every figure comes from the fake `GET
 // /v1/me/subscriptions/summary` and the page must show exactly that value – it computes none of its own (2026-12-04).
@@ -328,16 +326,20 @@ async function opened(): Promise<void> {
   });
 }
 
-/** The categories of the page once its records are opened (`opened`). */
-async function openedSections(): Promise<HTMLElement[]> {
+/** The rows of the one list once its records are opened (`opened`). */
+async function openedRows(): Promise<HTMLElement> {
+  const rows = await screen.findByTestId('subscriptions.all.rows');
   await opened();
-  return screen.findAllByTestId('subscriptions.section');
+  return rows;
 }
 
-/** The one category of the page once its records are opened (`opened`). */
-async function openedSection(): Promise<HTMLElement> {
+/** The totals of the categories, which stand on the overview alone: opened in place of the page shown before. */
+async function openedTotals(t: CredWorld, language: 'en' | 'de' = 'en', query = ''): Promise<HTMLElement[]> {
+  cleanup();
+  mount(t, ALL, `/subscriptions${query}`, language);
+  const found = await screen.findAllByTestId('subscriptions.section');
   await opened();
-  return screen.findByTestId('subscriptions.section');
+  return found;
 }
 
 const account = (key: string) =>
@@ -448,13 +450,7 @@ describe('one figure per subscription, as the hub gives it', () => {
   it('shows usable or not, when, and net free', async () => {
     const t = await threeWorld();
     mount(t, ALL, '/subscriptions/all');
-    const provider = await openedSection();
-    expect(within(provider).getByTestId('subscriptions.section.usable')).toHaveTextContent('usable now: 1 of 3');
-    expect(within(provider).getByTestId('subscriptions.section.release')).toHaveTextContent(
-      `next release ${clockAt(FIVE_DONE)} (in 1 hr 30 min)`,
-    );
-    expect(within(provider).getByTestId('subscriptions.section.free')).toHaveTextContent('net 24% free');
-    expect(within(provider).queryByTestId('subscriptions.section.asking')).toBeNull();
+    await openedRows();
     expect(shown(id(1))).toEqual([
       'no',
       'yes',
@@ -475,24 +471,32 @@ describe('one figure per subscription, as the hub gives it', () => {
       '72',
       'ok',
     ]);
+    const [total] = await openedTotals(t);
+    expect(within(total!).getByTestId('subscriptions.section.usable')).toHaveTextContent('usable now: 1 of 3');
+    expect(within(total!).getByTestId('subscriptions.section.release')).toHaveTextContent(
+      `next release ${clockAt(FIVE_DONE)} (in 1 hr 30 min)`,
+    );
+    expect(within(total!).getByTestId('subscriptions.section.free')).toHaveTextContent('net 24% free');
+    expect(within(total!).queryByTestId('subscriptions.section.asking')).toBeNull();
   });
 
   it('says it in German', async () => {
     const t = await threeWorld();
     mount(t, ALL, '/subscriptions/all', 'de');
-    const provider = await openedSection();
-    expect(within(provider).getByTestId('subscriptions.section.usable')).toHaveTextContent('jetzt nutzbar: 1 von 3');
-    expect(within(provider).getByTestId('subscriptions.section.release')).toHaveTextContent(
-      `nächste Freigabe ${clockAt(FIVE_DONE, 'de')} (in 1 Std. 30 Min.)`,
-    );
-    expect(within(provider).getByTestId('subscriptions.section.total')).toHaveTextContent('3 Abos');
-    // percentages as the locale writes them (ADR-796): a no-break space before the sign
-    expect(within(provider).getByTestId('subscriptions.section.free')).toHaveTextContent('netto 24 % frei');
+    await openedRows();
     expect(shown(id(1)).slice(2, 5)).toEqual([
       'nicht nutzbar',
       `wieder nutzbar ${clockAt(FIVE_DONE, 'de')} (in 1 Std. 30 Min.)`,
       'netto 0 % frei',
     ]);
+    const [total] = await openedTotals(t, 'de');
+    expect(within(total!).getByTestId('subscriptions.section.usable')).toHaveTextContent('jetzt nutzbar: 1 von 3');
+    expect(within(total!).getByTestId('subscriptions.section.release')).toHaveTextContent(
+      `nächste Freigabe ${clockAt(FIVE_DONE, 'de')} (in 1 Std. 30 Min.)`,
+    );
+    expect(within(total!).getByTestId('subscriptions.section.total')).toHaveTextContent('3 Abos');
+    // percentages as the locale writes them (ADR-796): a no-break space before the sign
+    expect(within(total!).getByTestId('subscriptions.section.free')).toHaveTextContent('netto 24 % frei');
   });
 
   it('shows one not usable without a known release, and one only to look at with when it resets', async () => {
@@ -539,11 +543,7 @@ describe('one figure per subscription, as the hub gives it', () => {
       ),
     );
     mount(t, ALL, '/subscriptions/all');
-    // the category "DFX Workspace" first, then "View only"
-    const [provider] = await openedSections();
-    expect(within(provider!).getByTestId('subscriptions.section.usable')).toHaveTextContent('usable now: 0 of 1');
-    expect(within(provider!).getByTestId('subscriptions.section.usable')).toHaveClass('text-red-800');
-    expect(within(provider!).getByTestId('subscriptions.section.release')).toHaveClass('text-red-800');
+    await openedRows();
     expect(within(account(id(1))).getByTestId('subscriptions.account.when')).toHaveTextContent(
       'not known when usable again',
     );
@@ -558,6 +558,11 @@ describe('one figure per subscription, as the hub gives it', () => {
     );
     expect(within(account(id(2))).getByTestId('subscriptions.account.summary')).toHaveClass('bg-gray-100');
     expect(within(account(id(3))).getByTestId('subscriptions.account.when')).toHaveTextContent(/^$/);
+    // the category "DFX Workspace" first, then "View only"
+    const [total] = await openedTotals(t);
+    expect(within(total!).getByTestId('subscriptions.section.usable')).toHaveTextContent('usable now: 0 of 1');
+    expect(within(total!).getByTestId('subscriptions.section.usable')).toHaveClass('text-red-800');
+    expect(within(total!).getByTestId('subscriptions.section.release')).toHaveClass('text-red-800');
   });
 });
 
@@ -644,12 +649,9 @@ describe('a subscription that does not verify (ADR-082 section 9.14, the inciden
     listWith(t, found, [1, 2]);
     summary(t, found);
     mount(t, ALL, '/subscriptions/all', 'de');
-    await openedSection();
+    await openedRows();
     // the hub decides itself that it does not verify: the browser tells it nothing (owner rule 2026-12-10)
     expect(lastQuery(t).has('skip')).toBe(false);
-    const workspace = category('workspace');
-    expect(within(workspace).getByTestId('subscriptions.section.usable')).toHaveTextContent('jetzt nutzbar: 1 von 1');
-    expect(within(workspace).getByTestId('subscriptions.section.unverifiable')).toHaveTextContent('1 nicht prüfbar');
     const broken = account(id(1));
     expect(broken).toHaveAttribute('data-usable', 'unverifiable');
     // never named by what it claims: its title says that its address cannot be read, with its ID and the repair
@@ -670,9 +672,13 @@ describe('a subscription that does not verify (ADR-082 section 9.14, the inciden
       'nicht prüfbar (author_not_writer)',
     );
     expect(broken.textContent?.split('nicht prüfbar (author_not_writer)')).toHaveLength(2);
-    // the (i) of the category's figure names it among the ones left out
-    fireEvent.click(within(workspace).getByTestId('subscriptions.section.why'));
-    expect(document.body).toHaveTextContent(`(Abo ${id(1)}) – melde es neu an. – nicht prüfbar: nie nutzbar`);
+    // no total counts it as usable, and the (i) of the category's figure says that one is left out
+    await openedTotals(t, 'de');
+    const workspace = category('workspace');
+    expect(within(workspace).getByTestId('subscriptions.section.usable')).toHaveTextContent('jetzt nutzbar: 1 von 1');
+    expect(within(workspace).getByTestId('subscriptions.section.unverifiable')).toHaveTextContent('1 nicht prüfbar');
+    const why = explain(within(workspace).getByTestId('subscriptions.section.why'));
+    expect(texts(why, 'subscriptions.why.left')).toEqual(['nicht prüfbar, nie nutzbar: 1']);
   });
 });
 
@@ -699,11 +705,12 @@ describe('the page', () => {
       ),
     );
     page();
-    expect(await screen.findByTestId('subscriptions.section.none')).toHaveTextContent('not measured yet');
-    await openedSection();
+    await openedRows();
     // logged in, not measured yet; not logged in: its status
     expect(within(account(id(1))).getByTestId('subscriptions.account.none')).toHaveTextContent('not measured yet');
     expect(within(account(id(3))).getByTestId('subscriptions.account.none')).toHaveTextContent(/^not logged in$/);
+    await openedTotals(t);
+    expect(screen.getByTestId('subscriptions.section.none')).toHaveTextContent('not measured yet');
     cleanup();
     // measured, but no figure: "no data" on the line and on the subscription with windows (kept as it was, `unchecked`
     // as above: nothing counted)
@@ -719,8 +726,10 @@ describe('the page', () => {
       ),
     );
     page();
-    expect(await screen.findByTestId('subscriptions.section.none')).toHaveTextContent('no data');
+    await openedRows();
     expect(within(account(id(1))).getByTestId('subscriptions.account.none')).toHaveTextContent('no data');
+    await openedTotals(t);
+    expect(screen.getByTestId('subscriptions.section.none')).toHaveTextContent('no data');
     cleanup();
     // one only to look at, measured: what is left and when it resets in place of "usable", never red
     const later = NOW + 4 * DAY;
@@ -743,7 +752,7 @@ describe('the page', () => {
     listWith(t, viewOnly, [4]);
     summary(t, viewOnly);
     page();
-    await openedSection();
+    await openedRows();
     const look = within(account(id(4)));
     expect(account(id(4)).dataset.usable).toBe('view-only');
     expect(look.queryByTestId('subscriptions.account.state')).toBeNull();
@@ -802,7 +811,7 @@ describe('the page', () => {
     t.client.on(`GET /v1/subscriptions/${id(1)}`, () => record.promise);
     t.context.refreshLog.mockImplementation(() => logs.promise);
     mount(t, ALL, `/subscriptions/all?login=${id(1)}`);
-    expect((await screen.findAllByTestId('subscriptions.section')).length).toBeGreaterThan(0);
+    expect(await screen.findByTestId('subscriptions.all.rows')).toBeInTheDocument();
     expect(screen.getByTestId('subscriptions.opening')).not.toBeVisible();
     // every subscription the hub counts is there, by the hub's figures; no name is known yet and no login started
     expect(shownKeys()).toContain(id(1));
@@ -924,7 +933,7 @@ describe('the page', () => {
   it('never tells the hub what the browser could open and reads the course of the chart with the figures', async () => {
     const t = await fullWorld();
     mount(t, ALL, '/subscriptions/all');
-    await openedSections();
+    await openedRows();
     let query = lastQuery(t);
     // the full list shows no chart: its figures are read without a course
     expect(query.get('since')).toBeNull();
@@ -953,10 +962,9 @@ describe('the page', () => {
     expect(query.get('ahead')).toBe('86400');
   });
 
-  it('shows the totals of both categories and every subscription once below them', async () => {
+  it('shows the totals of both categories on the overview and every subscription once on the list', async () => {
     const t = await fullWorld();
-    mount(t, ALL, '/subscriptions/all');
-    const found = await openedSections();
+    const found = await openedTotals(t);
     expect(found.map((line) => line.dataset.category)).toEqual(['workspace', 'view']);
     const workspace = category('workspace');
     expect(within(workspace).getByRole('heading', { level: 2 })).toHaveTextContent('DFX Workspace · Claude');
@@ -973,7 +981,18 @@ describe('the page', () => {
       expect.stringContaining('Subscriptions sessions may use'),
       expect.stringContaining('Measured only'),
     ]);
-    // one list below the totals: alphabetical, the own subscription first (one that does not verify by its key)
+    // the overview lists none of them; the totals are no controls there
+    expect(shownKeys()).toEqual([]);
+    expect(within(workspace).getAllByRole('button')).toEqual([
+      within(workspace).getByTestId('subscriptions.section.why'),
+    ]);
+    cleanup();
+    // the list has the one list and no totals: alphabetical, the own subscription first (one that does not verify by
+    // its key)
+    mount(t, ALL, '/subscriptions/all');
+    await openedRows();
+    expect(screen.queryByTestId('subscriptions.sections')).toBeNull();
+    expect(document.querySelectorAll('[data-list]')).toHaveLength(1);
     expect(shownKeys()).toEqual([
       id(2),
       id(7),
@@ -997,7 +1016,7 @@ describe('the page', () => {
   it('"Sorted by": alphabetical by default, least free or usable again by the hub\'s orders – sorting only', async () => {
     const t = await fullWorld();
     mount(t, ALL, '/subscriptions/all');
-    await openedSections();
+    await openedRows();
     // the full list stands in the shell of every full list (ADR-796): marker, order and search in the address
     expect(screen.getByRole('main')).toHaveAttribute('data-calm-page', 'full-list');
     const control = screen.getByRole('combobox', { name: 'Sort by' });
@@ -1053,16 +1072,10 @@ describe('the page', () => {
     ).toEqual(['alphabetisch', 'am wenigsten frei', 'wieder nutzbar', 'am meisten frei', 'nächster Reset', 'Zustand']);
   });
 
-  it('searches the subscriptions by name: the rows of the list, never the totals of the hub', async () => {
+  it('searches the subscriptions by name: the rows of the one list', async () => {
     const t = await fullWorld();
     const { router } = mount(t, ALL, '/subscriptions/all');
-    await openedSections();
-    const totals = () =>
-      (['workspace', 'view'] as const).map((name) => [
-        within(category(name)).getByTestId('subscriptions.section.total').textContent,
-        within(category(name)).queryByTestId('subscriptions.section.free')?.textContent ?? null,
-      ]);
-    const before = totals();
+    await openedRows();
     const count = () => screen.getByTestId('subscriptions.all.count');
     expect(count()).toHaveTextContent(/^9 entries$/);
     const search = screen.getByRole('searchbox', { name: 'Search subscriptions' });
@@ -1073,8 +1086,6 @@ describe('the page', () => {
     );
     expect(shownKeys()).toEqual([id(5)]);
     expect(count()).toHaveTextContent(/^1 of 9 entries$/);
-    // the totals stay the hub's figures of all their subscriptions
-    expect(totals()).toEqual(before);
     // whatever its category: one list
     fireEvent.change(search, { target: { value: 'DELTA' } });
     expect(shownKeys()).toEqual([id(6)]);
@@ -1085,18 +1096,17 @@ describe('the page', () => {
     fireEvent.click(screen.getByTestId('calm.filter.reset'));
     expect(shownKeys()).toHaveLength(9);
     expect(router.state.location.hash).toBe('');
-    expect(totals()).toEqual(before);
     cleanup();
     // a link with a search of older pages takes nothing from the address: the field stays empty
     mount(t, ALL, '/subscriptions/all#q=gamma', 'de');
-    await openedSections();
+    await openedRows();
     expect(screen.getByRole('searchbox', { name: 'Abos suchen' })).toHaveValue('');
   });
 
   it('filters by the category and by the waiting ones, in the address, each a chip', async () => {
     const t = await fullWorld();
     const { router } = mount(t, ALL, '/subscriptions/all');
-    await openedSections();
+    await openedRows();
     // one provider only: no filter of it
     expect(screen.queryByRole('combobox', { name: 'Provider' })).toBeNull();
     fireEvent.change(filter('Category'), { target: { value: 'view' } });
@@ -1116,7 +1126,7 @@ describe('the page', () => {
     cleanup();
     // a reload keeps it
     mount(t, ALL, '/subscriptions/all?category=view');
-    await openedSections();
+    await openedRows();
     expect(shownKeys()).toEqual([id(6), id(3)]);
   });
 
@@ -1124,7 +1134,7 @@ describe('the page', () => {
     const t = await fullWorld();
     await serveRecord(t, 5, { ...SUBSCRIPTION, name: 'Gamma', use: { pool: true, orgs: [t.org, id(90)] } });
     mount(t, ALL, '/subscriptions/all');
-    await openedSections();
+    await openedRows();
     toggle(account(id(5)), true);
     expect(fact(id(5), 'use')).toBe('pool, 2 organizations');
   });
@@ -1142,7 +1152,7 @@ describe('the page', () => {
       }),
     );
     mount(t, ALL, '/subscriptions/all');
-    await openedSections();
+    await openedRows();
     fireEvent.change(screen.getByTestId('subscriptions.all.sort'), { target: { value: 'least-free' } });
     expect(shownKeys()[0]).toBe(id(1));
     expect(within(account(id(2))).getByTestId('subscriptions.account.free')).toHaveTextContent('net 40% free');
@@ -1155,7 +1165,6 @@ describe('the page', () => {
     fireEvent.click(screen.getByTestId('subscriptions.fable'));
     expect(screen.getByTestId('subscriptions.fable')).toBeChecked();
     expect(screen.getByTestId('subscriptions.all.sort')).toBeInTheDocument();
-    expect(within(category('workspace')).getByTestId('subscriptions.section.free')).toHaveTextContent('net 44.8% free');
     expect(within(account(id(2))).getByTestId('subscriptions.account.free')).toHaveTextContent('net 24% free');
     expect(shownKeys()[0]).toBe(id(2));
     toggle(within(account(id(2))).getByTestId('subscriptions.account.details'), true);
@@ -1166,6 +1175,9 @@ describe('the page', () => {
     ).toEqual(['five_hour', 'seven_day', 'weekly:Fable']);
     fireEvent.click(screen.getByTestId('subscriptions.fable'));
     expect(within(account(id(2))).getByTestId('subscriptions.account.free')).toHaveTextContent('net 40% free');
+    // the totals of the overview follow the same variant
+    await openedTotals(t, 'en', '?fable=1');
+    expect(within(category('workspace')).getByTestId('subscriptions.section.free')).toHaveTextContent('net 44.8% free');
   });
 
   it('keeps the switch, the search and the order while the variant switched to is still read (SUB-VARIANT)', async () => {
@@ -1179,13 +1191,13 @@ describe('the page', () => {
       return body;
     });
     mount(t, ALL, '/subscriptions/all');
-    await openedSections();
+    await openedRows();
     fireEvent.click(screen.getByTestId('subscriptions.fable'));
     expect(screen.getByTestId('subscriptions.fable')).toBeChecked();
     expect(screen.getByTestId('subscriptions.all.sort')).toBeInTheDocument();
-    expect(screen.queryByTestId('subscriptions.sections')).toBeNull();
+    expect(screen.queryByTestId('subscriptions.all.rows')).toBeNull();
     await act(async () => release());
-    await screen.findByTestId('subscriptions.sections');
+    await screen.findByTestId('subscriptions.all.rows');
     expect(within(account(id(2))).getByTestId('subscriptions.account.free')).toHaveTextContent('net 24% free');
   });
 
@@ -1198,17 +1210,17 @@ describe('the page', () => {
       return body;
     });
     mount(t, ALL, '/subscriptions/all');
-    await openedSections();
+    await openedRows();
     await waitFor(() => expect(shownReads(t, 'fable')).toHaveLength(1));
     await act(async () => {
       await new Promise((resolve) => setTimeout(resolve, 0));
     });
     // no error for the variant not shown: the page stands with its figures
     expect(screen.queryByTestId('subscriptions.load-failed')).toBeNull();
-    expect(screen.getByTestId('subscriptions.sections')).toBeInTheDocument();
+    expect(screen.getByTestId('subscriptions.all.rows')).toBeInTheDocument();
     fails = false;
     fireEvent.click(screen.getByTestId('subscriptions.fable'));
-    await screen.findByTestId('subscriptions.sections');
+    await screen.findByTestId('subscriptions.all.rows');
     expect(within(account(id(2))).getByTestId('subscriptions.account.free')).toHaveTextContent('net 24% free');
     expect(shownReads(t, 'fable').length).toBeGreaterThanOrEqual(2);
   });
@@ -1231,7 +1243,7 @@ describe('the page', () => {
         await new Promise((resolve) => setTimeout(resolve, 100));
       });
     mount(t, ALL, '/subscriptions/all');
-    await openedSections();
+    await openedRows();
     await settle();
     expect(others).toHaveLength(1);
     // the next read (the refresh): its shown answer is there, its other read held as well
@@ -1242,11 +1254,11 @@ describe('the page', () => {
     await act(async () => others[0]!.resolve(body));
     await settle();
     fireEvent.click(screen.getByTestId('subscriptions.fable'));
-    expect(screen.queryByTestId('subscriptions.sections')).toBeNull();
+    expect(screen.queryByTestId('subscriptions.all.rows')).toBeNull();
     // the switch's own read shows the variant
     await settle();
     for (const held of others.slice(1)) await act(async () => held.resolve(body));
-    await screen.findByTestId('subscriptions.sections');
+    await screen.findByTestId('subscriptions.all.rows');
     expect(within(account(id(2))).getByTestId('subscriptions.account.free')).toHaveTextContent('net 24% free');
   });
 
@@ -1263,7 +1275,7 @@ describe('the page', () => {
       return held.promise;
     });
     mount(t, ALL, '/subscriptions/all');
-    await openedSections();
+    await openedRows();
     await act(async () => {
       await new Promise((resolve) => setTimeout(resolve, 100));
     });
@@ -1279,17 +1291,17 @@ describe('the page', () => {
     // the switch now has no variant of this read to show: it reads it, and shows none of the first read meanwhile
     other = 'hold';
     fireEvent.click(screen.getByTestId('subscriptions.fable'));
-    expect(screen.queryByTestId('subscriptions.sections')).toBeNull();
+    expect(screen.queryByTestId('subscriptions.all.rows')).toBeNull();
     expect(screen.getByTestId('subscriptions.fable')).toBeChecked();
     await act(async () => held.resolve(body));
-    await screen.findByTestId('subscriptions.sections');
+    await screen.findByTestId('subscriptions.all.rows');
     expect(within(account(id(2))).getByTestId('subscriptions.account.free')).toHaveTextContent('net 24% free');
   });
 
   it('titles every opened record with its address, and one that names none says so', async () => {
     const t = await fullWorld();
     mount(t, ALL, '/subscriptions/all');
-    await openedSections();
+    await openedRows();
     const title = (key: string) => within(account(key)).getByTestId('subscriptions.account.title');
     const detail = (key: string) => within(account(key)).queryByTestId('subscriptions.account.detail');
     // the own subscription: its address, its use beside it
@@ -1307,7 +1319,7 @@ describe('the page', () => {
   it('shows in its opened rows everything the removed table showed, and "Log in now"', async () => {
     const t = await fullWorld();
     mount(t, ALL, '/subscriptions/all');
-    await openedSections();
+    await openedRows();
     for (const found of screen.getAllByTestId('subscriptions.account.details')) toggle(found, true);
     const facts = (key: string) =>
       within(account(key))
@@ -1431,12 +1443,8 @@ describe('the page', () => {
       ),
     );
     mount(t, ALL, '/subscriptions/all');
-    const workspace = await openedSection();
-    expect(within(workspace).getByTestId('subscriptions.section.total')).toHaveTextContent('1 subscription');
+    await openedRows();
     expect(shownKeys()).toEqual([id(1)]);
-    const why = explain(within(workspace).getByTestId('subscriptions.section.why'));
-    // every subscription by its address (owner order of 2026-12-23)
-    expect(texts(why, 'subscriptions.why.item')).toEqual(['claude@example.com: 50%']);
   });
 
   it("lists the subscriptions of other owners after the own ones with the hub's figures and links the own use to Who used how much (ADR-703, E-61)", async () => {
@@ -1525,12 +1533,7 @@ describe('the page', () => {
     // the organization's member list names the owner (ADR-754) - no longer the title of a row
     names(t as never, { [t.ada.id]: 'Ada' });
     mount(t, ALL, '/subscriptions/all');
-    await openedSections();
-    const workspace = category('workspace');
-    // the hub's total counts the own and the shared ones
-    expect(within(workspace).getByTestId('subscriptions.section.total')).toHaveTextContent('3 subscriptions');
-    expect(within(workspace).getByTestId('subscriptions.section.usable')).toHaveTextContent('usable now: 3 of 3');
-    expect(within(workspace).getByTestId('subscriptions.section.free')).toHaveTextContent('net 66.7% free');
+    await openedRows();
     // the own one first, then the ones of other owners, each with where it comes from: the operator's pool, the
     // organization
     expect(shownKeys()).toEqual([id(1), id(71), id(70)]);
@@ -1557,18 +1560,12 @@ describe('the page', () => {
     fireEvent.click(owned.getByTestId('subscriptions.row.copy-id'));
     await waitFor(() => expect(copy).toHaveBeenCalledWith(id(71)));
     expect(owned.getByTestId('subscriptions.account.bar')).toHaveAccessibleName('team-71@example.com');
-    // its (i) and the (i) of the total name it alike, by its address
+    // its (i) names it by its address
     fireEvent.click(owned.getByTestId('subscriptions.account.why'));
     const sheet = screen.getByTestId('subscriptions.account.why.sheet');
     expect(sheet).toHaveTextContent('team-71@example.com');
     expect(sheet).not.toHaveTextContent(id(71));
     fireEvent.click(screen.getByTestId('subscriptions.account.why.close'));
-    fireEvent.click(within(workspace).getByTestId('subscriptions.section.why'));
-    const total = screen.getByTestId('subscriptions.section.why.sheet');
-    expect(total).toHaveTextContent('team-71@example.com');
-    expect(total).not.toHaveTextContent(id(71));
-    expect(within(total).getByRole('button', { name: 'Copy the ID of team-71@example.com' })).toBeInTheDocument();
-    fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' });
     const pooled = within(account(id(70)));
     // the operator's pool without a stored address: exactly why, with its ID and the step that works - never a name;
     // the operator is a member of none of the reader's organizations here, so only an admin's invitation lets it store
@@ -1607,6 +1604,12 @@ describe('the page', () => {
     toggle(account(id(1)), true);
     expect(within(account(id(1))).getByTestId('subscriptions.account.manage')).toBeInTheDocument();
     expect(within(account(id(1))).queryByTestId('subscriptions.account.mine')).toBeNull();
+    // the hub's total counts the own and the shared ones
+    await openedTotals(t);
+    const workspace = category('workspace');
+    expect(within(workspace).getByTestId('subscriptions.section.total')).toHaveTextContent('3 subscriptions');
+    expect(within(workspace).getByTestId('subscriptions.section.usable')).toHaveTextContent('usable now: 3 of 3');
+    expect(within(workspace).getByTestId('subscriptions.section.free')).toHaveTextContent('net 66.7% free');
     cleanup();
     // only shared ones: no own list above them (an older hub names no owner: the organization's share is then read as
     // one of the pool, and its `shared_truncated` is not read - no note of a cut, ADR-788 section 2 l)
@@ -1614,7 +1617,7 @@ describe('the page', () => {
     t.client.on(LIST, () => ({ subscriptions: [], shared: older, shared_truncated: true }));
     summary(t, figures(others));
     mount(t, ALL, '/subscriptions/all');
-    await openedSections();
+    await openedRows();
     expect(shownKeys()).toEqual([id(71), id(70)]);
     expect(screen.queryByText(/most recently changed/)).toBeNull();
     // the older hub returns no address with its rows: that fact, with the ID and the step that repairs it
@@ -1675,13 +1678,13 @@ describe('the page', () => {
     const { router } = mount(t, ALL, '/subscriptions');
     const all = await screen.findByTestId('subscriptions.all.link');
     expect(all).toHaveTextContent('Show all 150 subscriptions');
-    fireEvent.click(all);
-    expect(router.state.location.pathname).toBe('/subscriptions/all');
-    await openedSections();
-    // every one counts and is listed: no cut, no note of one
     expect(within(category('workspace')).getByTestId('subscriptions.section.total')).toHaveTextContent(
       '150 subscriptions',
     );
+    fireEvent.click(all);
+    expect(router.state.location.pathname).toBe('/subscriptions/all');
+    await openedRows();
+    // every one is listed: no cut, no note of one
     expect(screen.getByTestId('subscriptions.all.count')).toHaveTextContent(/^150 entries$/);
     const list = screen.getByTestId('subscriptions.all.rows');
     // windowed (ADR-086 section 1): not every row is rendered at first
@@ -1834,11 +1837,11 @@ describe('a subscription that needs its owner (2026-12-01: never "not readable")
     fireEvent.click(screen.getByTestId('subscriptions.fable'));
     expect(screen.getByTestId('subscriptions.fable')).not.toBeChecked();
     expect(screen.getByTestId('subscriptions.all.sort')).toBeInTheDocument();
-    expect(screen.queryByTestId('subscriptions.sections')).toBeNull();
+    expect(screen.queryByTestId('subscriptions.all.rows')).toBeNull();
     // the same login, never a second one
     expect(screen.getByTestId('sublogin.flow')).toBe(flow);
     await act(async () => release());
-    await screen.findByTestId('subscriptions.sections');
+    await screen.findByTestId('subscriptions.all.rows');
     expect(screen.getByTestId('sublogin.flow')).toBe(flow);
   });
 
@@ -1868,7 +1871,7 @@ describe('a subscription that needs its owner (2026-12-01: never "not readable")
     const d = device(t);
     mount(t, ALL, '/subscriptions/all');
     const action = async () => within(account(id(1))).getByTestId('subscriptions.need.action');
-    await openedSection();
+    await openedRows();
     fireEvent.click(await action());
     await waitFor(() => expect(d.sent).toHaveLength(1));
     const first = { mode: 'automatic', subscription_id: id(1), extended: true };
@@ -2083,7 +2086,7 @@ describe('a subscription that needs its owner (2026-12-01: never "not readable")
   it('counts "action needed" of a category by the subscriptions the hub names, not by the browser statuses', async () => {
     const t = await apartWorld(true);
     mount(t, ALL, '/subscriptions/all');
-    const category = await openedSection();
+    await openedRows();
     // the browser's statuses differ from the hub's set in both directions
     expect([id(1), id(2), id(3), id(4)].map((key) => account(key).dataset.status)).toEqual([
       'login_needed',
@@ -2091,24 +2094,22 @@ describe('a subscription that needs its owner (2026-12-01: never "not readable")
       'check_needed',
       'unverifiable',
     ]);
-    // the line counts the hub's three, as the overview's "Waiting for you" does
-    expect(within(category).getByTestId('subscriptions.section.asking')).toHaveTextContent(/^action needed: 3$/);
-    cleanup();
-    mount(t, ALL, '/subscriptions');
+    // the total counts the hub's three, as the overview's "Waiting for you" does
+    const [total] = await openedTotals(t);
+    expect(within(total!).getByTestId('subscriptions.section.asking')).toHaveTextContent(/^action needed: 3$/);
     expect(await screen.findByTestId('subscriptions.waiting.link')).toHaveTextContent('Waiting for you: 3');
   });
 
-  it('counts "action needed" of a category by the statuses only from a hub that names none', async () => {
+  it('counts no "action needed" of a category from a hub that names none: the overview has no statuses', async () => {
     const t = await apartWorld(false);
-    mount(t, ALL, '/subscriptions/all');
-    const category = await openedSection();
-    expect(within(category).getByTestId('subscriptions.section.asking')).toHaveTextContent(/^action needed: 2$/);
+    const [total] = await openedTotals(t);
+    expect(within(total!).queryByTestId('subscriptions.section.asking')).toBeNull();
   });
 
   it('keeps the address of a record whose login expired, and shows none for one it cannot open', async () => {
     const t = await apartWorld(true);
     mount(t, ALL, '/subscriptions/all');
-    await openedSection();
+    await openedRows();
     // One: its login expired (`token_expired`, a login needed); its record still names its address, which is shown
     const one = within(account(id(1)));
     expect(account(id(1))).toHaveTextContent('One');
@@ -2272,7 +2273,7 @@ describe('a subscription that needs its owner (2026-12-01: never "not readable")
       [...ALL, { path: '/subscriptions/access', element: <p data-testid="settings">settings</p> }],
       '/subscriptions/all',
     );
-    await openedSection();
+    await openedRows();
     expect(new Set(shownKeys())).toEqual(new Set([id(1), id(2), id(3), id(4)]));
     const refused = account(id(1));
     expect(refused).toHaveTextContent('Refused');
@@ -2351,9 +2352,8 @@ describe('a subscription that needs its owner (2026-12-01: never "not readable")
         key === id(4) ? 'Check now' : 'Log in now',
       );
     }
-    // the totals of the whole list are not shown; the search and "Sort by" stay (ADR-796 C4), the least free first
+    // the search and "Sort by" stay (ADR-796 C4), the least free first
     // without a choice
-    expect(screen.queryByTestId('subscriptions.sections')).toBeNull();
     expect(screen.getByTestId('subscriptions.all.sort')).toHaveValue('least-free');
     expect(screen.getByTestId('calm.filter.search')).toBeInTheDocument();
     // its action opens the login on the page
@@ -2401,10 +2401,9 @@ describe('a subscription that needs its owner (2026-12-01: never "not readable")
     const chip = screen.getByTestId('calm.filter.chip');
     expect(chip).toHaveTextContent('Action needed: Waiting for your login or check');
     expect(chip).toHaveAttribute('data-key', 'waiting');
-    // the chip removes the filter: the whole list with the totals above it
+    // the chip removes the filter: the whole list
     fireEvent.click(chip);
-    expect(await screen.findByTestId('subscriptions.sections')).toBeInTheDocument();
-    expect(router.state.location.search).toBe('');
+    await waitFor(() => expect(router.state.location.search).toBe(''));
     expect(screen.getByTestId('subscriptions.all.title')).toHaveTextContent('All subscriptions');
     expect(shownKeys()).toHaveLength(17);
     // the filter of the list sets it again
@@ -2413,8 +2412,8 @@ describe('a subscription that needs its owner (2026-12-01: never "not readable")
     expect(router.state.location.search).toBe('?waiting=1');
     // "Reset" clears it with the search
     fireEvent.click(screen.getByTestId('calm.filter.reset'));
-    expect(await screen.findByTestId('subscriptions.sections')).toBeInTheDocument();
-    expect(router.state.location.search).toBe('');
+    await waitFor(() => expect(router.state.location.search).toBe(''));
+    expect(shownKeys()).toHaveLength(17);
   });
 
   it('keeps the switch "Fable" on the way to the list of all waiting ones', async () => {
@@ -2463,7 +2462,7 @@ describe('a subscription that needs its owner (2026-12-01: never "not readable")
   it('says on the full list that the provider refused it, with its login', async () => {
     const t = await refusedWorld();
     mount(t, ALL, '/subscriptions/all');
-    await openedSection();
+    await openedRows();
     const need = within(account(id(1))).getByTestId('subscriptions.need');
     expect(need).toHaveAttribute('data-status', 'login_needed');
     expect(within(need).getByTestId('subscriptions.need.status')).toHaveTextContent('Login needed');
@@ -2481,7 +2480,7 @@ describe('a subscription that needs its owner (2026-12-01: never "not readable")
     expect(await screen.findByTestId('subscriptions.waiting.link')).toHaveTextContent('Wartet auf dich: 3');
     cleanup();
     mount(t, ALL, '/subscriptions/all', 'de');
-    await openedSection();
+    await openedRows();
     const refused = account(id(1));
     expect(within(refused).getByTestId('subscriptions.need.status')).toHaveTextContent(/^Anmeldung nötig$/);
     expect(within(refused).getByTestId('subscriptions.account.free')).toHaveTextContent(/netto 0\s?% frei$/);
@@ -2494,28 +2493,19 @@ describe('a subscription that needs its owner (2026-12-01: never "not readable")
 });
 
 describe('the (i) of every figure (2026-12-02), with the numbers of the hub', () => {
-  it('explains a total: the figure of every subscription, the sum, the count and the ones left out', async () => {
+  it('explains a total: the figures, the sum, the count and how many are left out, naming no subscription', async () => {
     const t = await fullWorld();
-    mount(t, ALL, '/subscriptions/all');
-    await openedSections();
+    await openedTotals(t);
     const why = explain(within(category('workspace')).getByTestId('subscriptions.section.why'));
     expect(why).toHaveAttribute('role', 'dialog');
-    // every subscription by its address (the records of this world all name the same one), a token file says that
-    // it has none (owner order of 2026-12-23)
-    const file = (label: string) =>
-      `Token file ${label} (subscription operator:${label}) – it has no address; add the subscription under “Add subscription” to show its address.`;
-    expect(texts(why, 'subscriptions.why.item')).toEqual([
-      'claude@example.com: 5%',
-      'claude@example.com: 40%',
-      'claude@example.com: 90%',
-      `${file('team-a')}: 60%`,
-    ]);
     expect(within(why).getByTestId('subscriptions.why.sum')).toHaveTextContent('(5% + 40% + 90% + 60%) ÷ 4 = 48.8%');
     expect(texts(why, 'subscriptions.why.left')).toEqual([
-      `Address cannot be read: the subscription does not verify (subscription ${id(7)}) – log it in again. – not verifiable: never usable`,
-      `${file('team-b')} – not measured yet`,
-      `No address stored (subscription ${id(4)}) – log the subscription in again, which stores its account's address. – Login needed, no measurement to count yet`,
+      'not verifiable, never usable: 1',
+      'not measured yet: 1',
+      'last measurement not possible, none to count yet: 1',
     ]);
+    // each one's own row on the list says its figure or why it has none
+    for (const named of ['@', 'team-a', 'team-b', id(4), id(7)]) expect(why).not.toHaveTextContent(named);
     // a reading's figure and a token file's: each rule named
     expect(within(why).getByTestId('subscriptions.why.mode')).toHaveTextContent(
       'Each figure from a reading: 5 hours × week.',
@@ -2543,15 +2533,16 @@ describe('the (i) of every figure (2026-12-02), with the numbers of the hub', ()
     const found = answer(NOW, of(), of());
     listWith(t, found, [1]);
     summary(t, found);
-    mount(t, ALL, '/subscriptions/all');
-    await openedSection();
+    await openedTotals(t);
     fireEvent.click(screen.getByTestId('subscriptions.fable'));
     const why = explain(screen.getByTestId('subscriptions.section.why'));
     expect(within(why).getByTestId('subscriptions.why.mode')).toHaveTextContent('with “Fable only”');
     expect(within(why).queryByTestId('subscriptions.why.mode.file')).toBeNull();
     expect(within(why).getByTestId('subscriptions.why.scope')).toHaveTextContent('No session uses these subscriptions');
     expect(within(why).queryAllByTestId('subscriptions.why.left')).toHaveLength(0);
-    fireEvent.click(within(why).getByTestId('subscriptions.section.why.close'));
+    cleanup();
+    mount(t, ALL, '/subscriptions/all?fable=1');
+    await openedRows();
     const one = explain(within(account(id(1))).getByTestId('subscriptions.account.why'));
     expect(within(one).getByTestId('subscriptions.why.view')).toBeVisible();
   });
@@ -2559,7 +2550,7 @@ describe('the (i) of every figure (2026-12-02), with the numbers of the hub', ()
   it('explains a usable subscription: the factors, the formula, the window not multiplied and the ones not counted', async () => {
     const t = await fullWorld();
     mount(t, ALL, '/subscriptions/all');
-    await openedSections();
+    await openedRows();
     const why = explain(within(account(id(2))).getByTestId('subscriptions.account.why'));
     expect(why).toHaveTextContent('“net 40% free” – claude@example.com');
     expect(texts(why, 'subscriptions.why.factor')).toEqual(['5h: 20% used → 80% free', 'Week: 50% used → 50% free']);
@@ -2602,7 +2593,7 @@ describe('the (i) of every figure (2026-12-02), with the numbers of the hub', ()
   it('explains a window: what is used and free, a reset passed, and whether it is multiplied', async () => {
     const t = await fullWorld();
     mount(t, ALL, '/subscriptions/all');
-    await openedSections();
+    await openedRows();
     fireEvent.click(screen.getByTestId('subscriptions.fable'));
     toggle(within(account(id(2))).getByTestId('subscriptions.account.details'), true);
     const windows = within(account(id(2))).getAllByTestId('subscriptions.account.window');
@@ -2675,7 +2666,7 @@ describe('the (i) of every figure (2026-12-02), with the numbers of the hub', ()
       ),
     );
     mount(t, ALL, '/subscriptions/all');
-    await openedSection();
+    await openedRows();
     const ada = explain(within(account(id(1))).getByTestId('subscriptions.account.why'));
     expect(within(ada).getByTestId('subscriptions.why.exhausted')).toBeVisible();
     expect(within(ada).getByTestId('subscriptions.why.release')).toHaveTextContent(
@@ -2719,7 +2710,7 @@ describe('the (i) of every figure (2026-12-02), with the numbers of the hub', ()
       { measured_at: iso(FRESH), state: 'usable', figure: figure(70, true) },
     );
     mount(t, ALL, '/subscriptions/all');
-    await openedSection();
+    await openedRows();
     const found = within(account(id(1)));
     expect(found.getByTestId('subscriptions.account.toggle')).toHaveTextContent(/^▶seat-9@example\.com$/);
     expect(found.getByTestId('subscriptions.account.free')).toHaveTextContent('net 70% free');
@@ -2765,21 +2756,25 @@ describe('the (i) of every figure (2026-12-02), with the numbers of the hub', ()
         ),
       ),
     );
-    mount(t, ALL, '/subscriptions/all');
-    const workspace = await openedSection();
-    expect(within(workspace).getByRole('heading', { level: 2 })).toHaveTextContent(/^DFX Workspace$/);
-    expect(within(workspace).getByTestId('subscriptions.section.free')).toHaveTextContent('net 60% free');
+    const [workspace] = await openedTotals(t);
+    expect(within(workspace!).getByRole('heading', { level: 2 })).toHaveTextContent(/^DFX Workspace$/);
+    expect(within(workspace!).getByTestId('subscriptions.section.free')).toHaveTextContent('net 60% free');
     const providers = screen.getAllByTestId('subscriptions.provider');
     expect(providers.map((found) => [found.dataset.provider, found.textContent])).toEqual([
       ['claude', expect.stringContaining('net 80% free')],
       ['openai', expect.stringContaining('net 40% free')],
     ]);
     expect(providers[1]).toHaveTextContent('ChatGPT');
+    cleanup();
     // one list of both, narrowed by the filter of the provider
+    mount(t, ALL, '/subscriptions/all');
+    await openedRows();
     expect(shownKeys()).toEqual([id(1), id(2)]);
     fireEvent.change(filter('Provider'), { target: { value: 'openai' } });
     expect(shownKeys()).toEqual([id(2)]);
     expect(screen.getByTestId('calm.filter.chip')).toHaveTextContent('Provider: ChatGPT');
+    fireEvent.click(screen.getByTestId('calm.filter.reset'));
+    expect(shownKeys()).toEqual([id(1), id(2)]);
   });
 });
 
@@ -2850,7 +2845,7 @@ describe('the addresses of the own records for the members (ADR-1892 section 6c)
     const { epoch } = memberKey(t.store, t.org);
     addKeys(t.store, t.org, new Map([[epochKey(LOG_ORG, t.org, epoch), Secret.of(new Uint8Array(5))]]));
     mount(t, ALL, '/subscriptions/all');
-    await openedSection();
+    await openedRows();
     expect(within(account(id(1))).getByTestId('subscriptions.account.title')).toHaveTextContent('claude@example.com');
     const reads = t.client.of(LIST).length;
     await act(async () => new Promise((resolve) => setTimeout(resolve, 20)));
@@ -2884,7 +2879,7 @@ describe('the addresses of the own records for the members (ADR-1892 section 6c)
     // `contracts/credentials/claude_subscription.json` enters the writer's records; the stored address stays
     const { t, sent } = await storedWorld(body);
     mount(t, ALL, '/subscriptions/all');
-    await openedSection();
+    await openedRows();
     await act(async () => new Promise((resolve) => setTimeout(resolve, 20)));
     expect(sent).toEqual([]);
   });

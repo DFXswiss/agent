@@ -823,10 +823,10 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
       'are one WindowedList on their page',
   },
   'src/ui/subscriptions/Why.tsx': {
-    count: 3,
+    count: 2,
     reason:
-      'the counted windows of one subscription (at most 3), and the subscriptions of one total – counted or left ' +
-      "out (the user's own, at most 200, subscriptions-list.response.json)",
+      'the counted windows of one subscription (at most 3), and the reasons why one total leaves subscriptions out ' +
+      '(a closed list, each with its number)',
   },
   'src/ui/subscriptions/SubscriptionRequests.tsx': {
     count: 1,
@@ -834,10 +834,10 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
       "the user's own subscriptions that need a login or a check for humans (at most 200, subscriptions-list.response.json)",
   },
   'src/ui/subscriptions/OrgSubscriptions.tsx': {
-    count: 2,
+    count: 1,
     reason:
-      'the organisations the user is an admin of (a handful) and, on the landing page, the first ten waiting ' +
-      'subscriptions of one (OVERVIEW_LIMIT); the full list of all of them is a WindowedList (ADR-1892)',
+      'the notices of the organisations the user is an admin of (a handful); their subscriptions are the WindowedList ' +
+      'of the page (ADR-1892)',
   },
   'src/ui/subscriptions/NotComparedNote.tsx': {
     count: 1,

@@ -413,11 +413,11 @@ web core/agents and chat,2026-12-24T15:57:09Z,8.775,4,pass,2027-01-09T00:00:00Z
 
 web core/basics,2026-12-26T15:22:30Z,5.175,4,pass,
 
-web core/costs and subscriptions,2026-12-26T14:56:29Z,2.897,1,pass,
+web core/costs and subscriptions,2026-12-26T23:56:42Z,4.410,2,pass,
 
-web core/crypto and log,2026-12-26T18:47:33Z,24.127,4,pass,
+web core/crypto and log,2026-12-26T21:54:28Z,16.603,4,pass,
 
-web core/monitoring and release,2026-12-26T17:29:29Z,2.082,4,pass,
+web core/monitoring and release,2026-12-26T23:56:59Z,0.890,2,pass,
 
 web core/net and store,2026-12-26T15:22:46Z,1.287,4,pass,
 
@@ -425,7 +425,7 @@ web core/pulls and records,2026-12-26T14:33:16Z,7.216,2,pass,
 
 web core/tasks,2026-12-26T15:23:01Z,6.648,4,pass,
 
-web core/work management,2026-12-26T18:29:05Z,1.469,4,pass,
+web core/work management,2026-12-26T23:57:13Z,1.392,2,pass,
 
 web e2e devices/agents,2026-12-19T07:26:57Z,525.582,4,pass,2027-01-24T00:00:00Z
 
@@ -441,7 +441,7 @@ web e2e devices/dashboard and home,2026-12-26T17:54:51Z,129.990,2,pass,
 
 web e2e devices/github and pulls,2026-12-26T19:18:36Z,67.605,4,pass,
 
-web e2e devices/models and subscriptions,2026-12-26T20:06:59Z,279.020,2,fail,2027-01-24T00:00:00Z
+web e2e devices/models and subscriptions,2026-12-26T22:43:29Z,208.593,4,pass,
 
 web e2e devices/orchestrator,2026-12-19T07:28:29Z,81.572,4,pass,2027-01-24T00:00:00Z
 
@@ -453,7 +453,7 @@ web e2e volume/automation and boards,2026-12-26T18:29:25Z,203.522,4,pass,
 
 web e2e volume/basics,2026-12-25T00:20:08Z,266.475,4,pass,
 
-web e2e volume/costs and subscriptions,2026-12-26T19:48:35Z,616.164,2,pass,
+web e2e volume/costs and subscriptions,2026-12-26T22:29:55Z,558.963,4,pass,
 
 web e2e volume/devices and monitoring,2026-12-19T07:36:14Z,368.587,4,pass,2027-01-24T00:00:00Z
 
@@ -485,7 +485,7 @@ web e2e/query and tables,2026-12-26T10:34:23Z,105.524,4,pass,
 
 web e2e/release and devices,2026-12-26T17:53:42Z,210.032,2,pass,
 
-web e2e/subscriptions costs and support,2026-12-26T20:03:21Z,147.028,2,pass,
+web e2e/subscriptions costs and support,2026-12-26T21:56:06Z,119.821,4,pass,
 
 web e2e/tasks,2026-12-26T15:34:17Z,1053.713,4,pass,
 
@@ -495,15 +495,15 @@ web e2e/work management,2026-12-19T07:28:30Z,216.247,4,pass,2027-01-24T00:00:00Z
 
 web ui/agents and chat,2026-12-24T15:58:45Z,31.184,4,pass,
 
-web ui/basics,2026-12-26T18:47:48Z,88.154,4,pass,
+web ui/basics,2026-12-26T23:57:28Z,71.070,2,pass,
 
 web ui/calm pages and shell,2026-12-26T16:01:05Z,3.880,4,pass,
 
-web ui/costs and subscriptions,2026-12-26T19:20:45Z,46.046,2,pass,
+web ui/costs and subscriptions,2026-12-26T23:59:27Z,44.265,2,pass,
 
 web ui/monitoring and devices,2026-12-25T12:21:57Z,12.310,4,pass,
 
-web ui/organization and members,2026-12-26T17:03:40Z,25.506,2,pass,
+web ui/organization and members,2026-12-26T21:55:32Z,20.327,4,pass,
 
 web ui/pulls and release,2026-12-26T16:02:23Z,16.824,4,pass,
 

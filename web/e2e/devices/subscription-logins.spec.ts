@@ -122,8 +122,6 @@ test('two subscriptions log in side by side with progress, a check for humans an
   await page.getByTestId('shell.subnav.subscriptions').click();
   await expect(page.getByTestId('subscriptions.all.link')).toHaveText('Show all 2 subscriptions');
   await expect(page.getByTestId('subscriptions.account')).toHaveCount(0);
-  await page.getByTestId('subscriptions.all.link').click();
-  await expect(page.getByTestId('subscriptions.account')).toHaveCount(2);
   await expect
     .poll(async () =>
       (await page.getByTestId('subscriptions.section.total').allTextContents()).reduce(
@@ -132,6 +130,8 @@ test('two subscriptions log in side by side with progress, a check for humans an
       ),
     )
     .toBe(2);
+  await page.getByTestId('subscriptions.all.link').click();
+  await expect(page.getByTestId('subscriptions.account')).toHaveCount(2);
 });
 
 test('one subscription with its own mailbox and a new account is written first and logged in automatically', async ({
@@ -175,8 +175,8 @@ test('one subscription with its own mailbox and a new account is written first a
   });
   // its use names an organization: it counts in DFX Workspace and is listed once
   await page.getByTestId('shell.subnav.subscriptions').click();
-  await page.getByTestId('subscriptions.all.link').click();
   await expect(page.getByTestId('subscriptions.section')).toHaveAttribute('data-category', 'workspace');
+  await page.getByTestId('subscriptions.all.link').click();
   await expect(page.getByTestId('subscriptions.account')).toHaveCount(1);
   expect(await page.content()).not.toContain(PASSWORD);
 });

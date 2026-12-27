@@ -11,17 +11,16 @@ import { openView } from './views.ts';
 export const COVERS = [
   'route:/subscriptions',
   'route:/subscriptions/all',
+  'route:/subscriptions/orgs',
   'route:/subscriptions/usage',
   'list:subscriptions.all',
-  // seeded by no data set yet (gaps.ts UNSEEDABLE): the waiting subscriptions of an organization (ADR-1892)
-  'list:subscriptions.org-waiting',
 ];
 
 test('route:/subscriptions', async ({ volume }, info) => {
   await openView(volume, info, {
     id: 'route:/subscriptions',
     path: '/subscriptions',
-    // the charts open at the top (owner, 2026-12-11), measured once the course is drawn
+    // the charts open at the top (ADR-796 section 8), measured once the course is drawn
     ready: (page) => page.getByTestId('subscriptions.history').getByTestId('monitoring.chart'),
     primary: (page) => page.getByTestId('subscriptions.all.link'),
   });
@@ -31,10 +30,20 @@ test('route:/subscriptions/all', async ({ volume }, info) => {
   await openView(volume, info, {
     id: 'route:/subscriptions/all',
     path: '/subscriptions/all',
-    // the rows stand below the totals: `?waiting=1` is the same list with fewer of them
+    // the one list of the page: `?waiting=1` is the same list with fewer of them
     ready: (page) => page.getByTestId('subscriptions.account').first(),
     primary: (page) => page.getByTestId('subscriptions.all.sort'),
     also: ['list:subscriptions.all'],
+  });
+});
+
+// the page of the organizations' waiting subscriptions; the data set holds none (`gaps.ts`, `subscriptions.org-waiting`)
+test('route:/subscriptions/orgs', async ({ volume }, info) => {
+  await openView(volume, info, {
+    id: 'route:/subscriptions/orgs',
+    path: '/subscriptions/orgs',
+    ready: (page) => page.getByTestId('orgsubs.empty'),
+    primary: (page) => page.getByTestId('orgsubs.back'),
   });
 });
 

@@ -83,7 +83,7 @@ function useFailure(): (code: string) => string {
 }
 
 /** The command that rotates the organization's key, offered after the words of a missing key (`ORG_KEY_MISSING`): only
- *  behind its copy control, as "My subscriptions" offers it (`OrgSubscriptions`; calm rules C9 and C11). Nothing for any
+ *  behind its copy control, as the list of the subscriptions offers it (`OrgNotices`; calm rules C9 and C11). Nothing for any
  *  other code. */
 function RotateCommand({ org, code }: { readonly org: string; readonly code: string | null }) {
   const { t } = useI18n();

@@ -3,13 +3,13 @@
 // die info pro abo / dann klick ich drauf und ich sehe die details mit 5h und 7d aufschlüsselung"). Everything shows
 // what is LEFT ("free"), coloured by it.
 // Every figure is the hub's (`core/subscriptions/summary.ts`, ADR-091 sections 3b-3d as of 2026-12-04).
-// 1. The totals (`CategoryTotals`), on the overview `/subscriptions` and above the list `/subscriptions/all`: ONE line
+// 1. The totals (`CategoryTotals`), on the overview `/subscriptions` alone (ADR-796 section 13): ONE line
 //    per category (2026-12-02: "DFX Workspace" and "View only", by the use) – how many subscriptions ("10
 //    subscriptions"), "net 30% free" with a bar – the mean of the one figure of its subscriptions (unreadable ones
 //    counted apart; in "DFX Workspace" one only to look at not counted) –, "usable now: x of y" and the next release
 //    (both without the ones only to look at). A category with more than one provider has a line per provider below.
-//    The overview has no rows of single subscriptions (`Listed.row` null), so its (i) names none.
-// 2. The single subscriptions, on the list `/subscriptions/all` only (owner, 2026-12-26), each ONE row (`Account`, in
+//    The overview has no rows of single subscriptions, so the (i) of a total names none.
+// 2. The single subscriptions, on the list `/subscriptions/all` only (ADR-796 section 13), each ONE row (`Account`, in
 //    the windowed list of `SubscriptionsAllScreen.tsx`): its name, "usable" or "not usable", when it is usable again
 //    (not usable) or its tightest window resets (usable) as time of day and time to it, a bar and "net x% free" (0 %
 //    while it cannot be used). One only to look at (category `view`, "measure only") says so and shows what is left and
@@ -35,19 +35,18 @@ import {
   asksOwner,
   freeLevel,
   loginPath,
-  ownerAsks,
   providerName,
   sharedOrg,
   startLoginPath,
   type SubscriptionRow,
   unverifiable,
 } from '../../core/subscriptions/subscriptions';
-import type { Entry, Factor, Section, Totals } from '../../core/subscriptions/summary';
+import type { Account as Figures, Entry, Factor, Section, Totals } from '../../core/subscriptions/summary';
 import { useI18n } from '../i18n';
 import { AddressNote } from './AddressOutcomes';
 import { OLD_MS, useTexts, useWhen } from './texts';
 import { OrgName } from './UseEditor';
-import { type Listed, WhyAccount, WhyTotal, WhyWindow } from './Why';
+import { WhyAccount, WhyTotal, WhyWindow } from './Why';
 import '../../core/i18n/lazy/subscription-login';
 import '../../core/i18n/lazy/sublimits';
 
@@ -523,8 +522,8 @@ export function Account({
 
 /** What every total of a page shares. */
 interface TotalsView {
-  /** The subscriptions of the page by key: on the list with their rows, on the overview without. */
-  readonly found: ReadonlyMap<string, Listed>;
+  /** The subscriptions of the page with the hub's figures by key. */
+  readonly found: ReadonlyMap<string, Figures>;
   /** The hub's keys of the subscriptions that ask their owner to act (`Summary.asking`, its `owner_requests`; null from
    *  an older hub): the number "action needed" of a total counts its subscriptions among them. */
   readonly asking: readonly string[] | null;
@@ -562,13 +561,9 @@ function TotalLine({
   const { now } = view;
   // the subscriptions of the total that the page lists (a key the browser has not listed yet is left out)
   const held = totals.parts.flatMap((part) => view.found.get(part.key) ?? []);
-  const measured = held.some((entry) => entry.account.measuredAt !== null);
-  // how many of them ask their owner to act (a login or a check for humans): those the hub names (`asking`), never a
-  // count of the statuses this browser opened - one rule with the figure "Action needed" (`ownerAsks`)
-  const asks = ownerAsks(view.asking);
-  const asking = held.filter(({ account, row }) =>
-    row === null ? (view.asking?.includes(account.key) ?? false) : asks(row),
-  ).length;
+  const measured = held.some((account) => account.measuredAt !== null);
+  // how many of them ask their owner to act (a login or a check for humans): those the hub names (`asking`)
+  const asking = held.filter((account) => view.asking?.includes(account.key) ?? false).length;
   const headlineAt = totals.headline?.measuredAt ?? null;
   // the line stands for every subscription it holds, never for one of them (one may carry its name)
   const total = held.length === 1 ? t('subscriptions.total.one') : t('subscriptions.total.many', { n: held.length });
@@ -632,7 +627,7 @@ function TotalLine({
               <WhyTotal
                 name={label}
                 totals={totals}
-                entries={view.found}
+                found={view.found}
                 free={totals.headline.freePercent}
                 view={only}
                 fable={view.fable}

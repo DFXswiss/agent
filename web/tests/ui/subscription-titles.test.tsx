@@ -111,7 +111,7 @@ describe('the one name of every subscription', () => {
     // Limit 1: a login with a new account cleared it; the next visit of an admin stores the new one
     expect(titleOf(CLEARED)).toBe(
       `Address cleared by a login with a new account (subscription ${CLEARED}) – an admin of the ` +
-        `organization opens “All subscriptions”, which stores the new one for every member.`,
+        `organization opens “Organization subscriptions that need action”, which stores the new one for every member.`,
     );
     // the own record by its address, "own sessions" its second line
     expect(titleOf(OWN)).toBe('mine@example.com');
@@ -145,8 +145,8 @@ describe('the one name of every subscription', () => {
     mount(t, [{ path: '/', element: <Titles rows={rows} /> }], '/');
     await waitFor(() =>
       expect(titleOf(ORG_OWNED)).toBe(
-        `Address not stored yet (subscription ${ORG_OWNED}) – an admin of the organization opens “All ` +
-          `subscriptions”, which stores it for every member.`,
+        `Address not stored yet (subscription ${ORG_OWNED}) – an admin of the organization opens ` +
+          `“Organization subscriptions that need action”, which stores it for every member.`,
       ),
     );
     expect(titleOf(PERSON_SHARE)).toBe(
@@ -192,8 +192,8 @@ describe('the one name of every subscription', () => {
     );
     expect(titleOf(PERSON_SHARE)).toBe(
       `Address cannot be opened (subscription ${PERSON_SHARE}) – reload the page; if it stays, whoever ` +
-        `stores it (an admin for an organization's subscription, else its owner) opens “All subscriptions”, ` +
-        `which stores it anew.`,
+        `stores it opens a page, which stores it anew: an admin “Organization subscriptions that need action” ` +
+        `for an organization's subscription, else its owner “All subscriptions”.`,
     );
     expect(document.body).not.toHaveTextContent('elsewhere@example.com');
     expect(document.body).not.toHaveTextContent('moved@example.com');
@@ -253,7 +253,8 @@ describe('the one name of every subscription', () => {
     mount(t, [{ path: '/', element: <Titles rows={rows} /> }], '/', 'de');
     await waitFor(() =>
       expect(titleOf(ORG_OWNED)).toBe(
-        `Adresse noch nicht hinterlegt (Abo ${ORG_OWNED}) – ein Admin der Organisation öffnet „Alle Abos“, ` +
+        `Adresse noch nicht hinterlegt (Abo ${ORG_OWNED}) – ein Admin der Organisation öffnet ` +
+          `„Organisations-Abos mit Handlungsbedarf“, ` +
           `dann wird sie für alle Mitglieder hinterlegt.`,
       ),
     );

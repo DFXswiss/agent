@@ -62,9 +62,12 @@ const OUTSIDE: Readonly<Record<string, string>> = {
 
 /** Each view and the one module that renders it. */
 const VIEWS: Readonly<Record<string, string>> = {
-  // the subscriptions of the user's organizations that wait for an admin (ADR-1892): on the list of the subscriptions
-  // only, all of them with the waiting ones (`?waiting=1`)
-  OrgSubscriptions: 'src/ui/screens/subscriptions/SubscriptionsAllScreen.tsx',
+  // the subscriptions of the user's organizations that wait for an admin (ADR-1892), with the notices of an
+  // organization above them: a list of their own (ADR-796 section 13)
+  OrgEntryRow: 'src/ui/screens/subscriptions/OrgSubscriptionsScreen.tsx',
+  OrgNotices: 'src/ui/screens/subscriptions/OrgSubscriptionsScreen.tsx',
+  // the totals of the categories (ADR-796 section 13): on the overview "My subscriptions" only, never above the list
+  CategoryTotals: 'src/ui/screens/subscriptions/SubscriptionsScreen.tsx',
   // the course of net free, inside the one section both pages that show it share (`NetFreeChart`, ADR-1189)
   FreeChart: 'src/ui/subscriptions/NetFree.tsx',
   // the token use per hour (SUB-HOURS): its one place is the chooser of WS-HOURS (ADR-896 section 8), which the page
@@ -213,7 +216,7 @@ const ROWS: Readonly<Record<string, string>> = {
   // every responsible person of the old pull requests of a workgroup (PR-STALE-BY-PERSON), one row each
   StalePersonRow: 'src/ui/screens/pulls/PullsPeopleScreen.tsx',
   // one subscription as a row (`subscriptions/SubscriptionRows.tsx`): in the one list of the subscriptions only
-  // (owner, 2026-12-26)
+  // (ADR-796 section 13)
   ListRow: 'src/ui/screens/subscriptions/SubscriptionsAllScreen.tsx',
 };
 
@@ -599,6 +602,8 @@ const LINKS: Readonly<Record<string, readonly string[]>> = {
     'src/ui/screens/home/ModelAvailability.tsx',
     'src/ui/settings/sections/model-quotas/index.tsx',
     'src/ui/screens/subscriptions/SubscriptionUsageScreen.tsx',
+    // the way back of the list of the organizations' subscriptions that wait for an admin
+    'src/ui/screens/subscriptions/OrgSubscriptionsScreen.tsx',
     // a notification that names no subscription
     'src/ui/screens/notifications/useOpen.ts',
     // why a session runs on its subscription: the line names the chosen one and counts the others, whose list is
@@ -751,9 +756,14 @@ const SUB_PAGES: Readonly<
 > = {
   '/subscriptions/all': {
     landing: '/subscriptions',
-    // the shared shell around a body of its own: the totals and the one windowed list (ADR-091 section 3, ADR-796
+    // the shared shell around a body of its own: the one windowed list from two reads (ADR-091 section 3, ADR-796
     // section 13)
     module: 'src/ui/screens/subscriptions/SubscriptionsAllScreen.tsx',
+  },
+  // the subscriptions of the user's organizations that wait for an admin (ADR-1892), linked from the overview
+  '/subscriptions/orgs': {
+    landing: '/subscriptions',
+    module: 'src/ui/screens/subscriptions/OrgSubscriptionsScreen.tsx',
   },
   // the refusals and limits of one own subscription (SUB-LIMITS), from its third level on the full list
   '/subscriptions/limits/:subscription': {

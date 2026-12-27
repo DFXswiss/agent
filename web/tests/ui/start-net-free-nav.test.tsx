@@ -14,6 +14,7 @@ import { createI18n } from '../../src/core/i18n';
 import { putSummary } from '../../src/core/store/slices/attention';
 import { putEvents, type EventEntry } from '../../src/core/store/slices/events';
 import { EMPTY_DIRECTORY } from '../../src/core/tasks/directory';
+import { setProfile } from '../../src/core/store/slices/me';
 import { setLog } from '../../src/core/store/slices/orgs';
 import { setActiveOrg, setPhase } from '../../src/core/store/slices/session';
 import { START_NET_FREE, startNetFreeOn } from '../../src/core/work/features';
@@ -536,6 +537,24 @@ describe('the numbers of a situation on its sub-page', () => {
     mount(t, `/o/${t.org}/situation?show=answer`);
     await screen.findByTestId('home.situation.scope');
     expect(screen.queryByTestId('home.situation.subscriptions')).toBeNull();
+  });
+
+  it('leads an admin beside the own subscriptions to those of the organizations', async () => {
+    const t = await world(true);
+    t.store.update('config', (config) => ({
+      ...config,
+      config: { ...config.config, features: { [START_NET_FREE]: true, org_subscriptions: true } } as never,
+    }));
+    setProfile(t.store, { orgs: [{ org_id: t.org, role: 'admin', private: true, default_wg: t.wg }] });
+    mount(t, `/o/${t.org}/situation?show=decision`);
+    // both of the hub's number may be an organization's while the own ones are not known: both ways
+    const orgs = await screen.findByTestId('home.situation.subscriptions.orgs');
+    expect(orgs).toHaveAttribute('href', '/subscriptions/orgs');
+    expect(orgs).toHaveTextContent(/^Show the subscriptions of your organizations that need an admin$/);
+    cleanup();
+    mount(t, `/o/${t.org}/situation?show=answer`);
+    await screen.findByTestId('home.situation.scope');
+    expect(screen.queryByTestId('home.situation.subscriptions.orgs')).toBeNull();
   });
 
   it('name no subscription where none needs its owner', async () => {

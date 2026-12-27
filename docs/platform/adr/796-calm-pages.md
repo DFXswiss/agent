@@ -8,7 +8,7 @@ The amendment of 2026-12-17 by [ADR-1516](1516-open-pull-request-overview-from-a
 Amended 2026-12-19 by the owner's order of the open pull requests over time ([ADR-1516](1516-open-pull-request-overview-from-an-organization-setting.md) section 8; section 10): that page shows its chart open at the very top, above its summary (C6, C14); every other criterion stays.
 Amended 2026-12-21 by the owner's order of one complete page ([ADR-1516](1516-open-pull-request-overview-from-an-organization-setting.md) section 9): while the feature `pulls_one_page` is on, `/o/:org/pulls` is the owner's exception to C6 and C14 and to the calm overview, the page that shows everything (`data-calm-page="full-list"`), and the workgroup pages lead there.
 Amended 2026-12-26 by the owner's order of at most ten entries per list ([ADR-1516](1516-open-pull-request-overview-from-an-organization-setting.md) section 12; section 12 here): C3 holds for every page that shows anything else beside the list, C4 loads while scrolling, and `/o/:org/pulls` has no exception to C3 any more.
-Amended 2026-12-26 by the owner for `/subscriptions` (section 13): the list of the subscriptions left the page; `/subscriptions/all` is its one place, as one windowed list.
+Amended 2026-12-26 for `/subscriptions` (section 13): the list of the subscriptions left the page; `/subscriptions/all` is its one place, as one windowed list.
 Amended 2026-12-26 by the owner's order on explaining texts (the amendment at the end of the decision): a text that explains how something works stands behind an i symbol beside it, the new criterion C15.
 
 - [KONZEPT](../KONZEPT.md): [E-70](../KONZEPT.md#e-70)
@@ -400,7 +400,10 @@ The sub-pages built here:
 - Landing page: `/subscriptions`
   - Sub-page: `/subscriptions/all`
   - What it is: the one list of the subscriptions (section 13): one windowed list (`subscriptions.all`) with one row per subscription, the user's own and those of other owners, every one and never cut ([ADR-788](788-one-rule-for-the-subscription-list-and-placement.md) §2 l).
-    It stands below the totals per category and provider, with "Fable", "Add subscription", "Sort by", the filters and a search over the names, which narrows the rows and never a total
+    It has "Fable", "Add subscription", "Sort by", the filters and a search over the names, and nothing beside its list
+- Landing page: `/subscriptions`
+  - Sub-page: `/subscriptions/orgs`
+  - What it is: the subscriptions of the reader's organizations that wait for an admin (section 13, [ADR-1892](1892-subscriptions-owned-by-an-organization.md)): one windowed list (`subscriptions.org-waiting`) with the login and the own mailbox in every row, and the notices of the organizations above it
 - Landing page: `/subscriptions`
   - Sub-page: `/subscriptions/limits/:subscription`
   - What it is: the refusals and limits of one own subscription, newest first, with what ended each (SUB-LIMITS); reached from the subscription's third level on the full list, so the landing page stays as it is
@@ -631,15 +634,23 @@ Until that list is empty, an existing list or control that a change neither adds
 
 ### 13. Amendment 2026-12-26: the list of the subscriptions is a page of its own
 
-The owner, 2026-12-26, on the table of the subscriptions on `/subscriptions`: „diese Abos kachel hat auf dieser website nichts verloren, das gehört auf eine eigene website".
+The single subscriptions stand on a page of their own, not on `/subscriptions`.
 
 1. `/subscriptions` holds no list any more: neither the table of the least free ones nor the ones waiting for a login or a check (section 8 points 2 and 3 no longer hold).
    It keeps the figures, the totals per category and provider and the two charts (section 8 points 1, 4 and 6 stay).
 2. One link "Show all {n} subscriptions" leads to `/subscriptions/all`.
-   While subscriptions wait for the reader, an admin's organizations included ([ADR-1892](1892-subscriptions-owned-by-an-organization.md)), "Waiting for you: {n}" below the heading leads straight to exactly them (`/subscriptions/all?waiting=1`), so no expired login goes unseen.
-   Both numbers are the hub's.
+   While subscriptions wait for the reader, "Waiting for you: {n}" below the heading leads straight to exactly them (`/subscriptions/all?waiting=1`), so no expired login goes unseen.
+   When some of what waits is an organization's ([ADR-1892](1892-subscriptions-owned-by-an-organization.md)), a second red link beside it leads its admin to `/subscriptions/orgs`.
+   Both follow from figures the page reads anyway: the hub's number of everything that waits and the own keys its summary names.
+   An active admin always has the way to that page, in the state without a subscription of their own as well, and there also the link to the list, without a number.
 3. `/subscriptions/all` is the one list: one windowed list that loads while the reader scrolls, without "show more" and without numbered pages, with everything the table and the former three levels offered: search, "Sort by", the filters "Action needed", category and provider, "Add subscription", the row menu, and in every row its windows and facts on a click.
-   The category and provider levels are totals above the list and filters of it, no longer lines that open: a list inside a list would have a second paging per group.
+   It holds this list with its search, filters, order and actions and nothing else (criterion C3, [06-web.md §12.3c](../spec/06-web.md#123c-calm-pages)).
+   The totals per category and provider filter nothing, so they stand on the overview alone; the filters of the list narrow it by category and provider.
+   The (i) of a total gives the figures, the sum and how many subscriptions are left out for which reason, and names none: the row of each one on the list says its figure or why it has none.
+   The subscriptions of an organization that wait for its admin are a second list, so they are a page of the same kind, `/subscriptions/orgs`, with its own search, order, filter by organization and row actions.
+   An active admin finds a plain link to it on the list too, because an address from outside (`/subscriptions?waiting=1`) leads there also when an organization's subscription waits.
+   What concerns an organization's records as a whole (a rotation that is due, open signature checks, addresses not stored, a failed read) stands above that list as a notice with its step.
+   The list of one organization on "Manage subscriptions" (`/subscriptions/manage/all?org=<id>`) does not take their place: it names one organization, neither what waits nor since when, and none of these notices.
 4. Former addresses keep working: `/subscriptions` with `?login=`, `?waiting=`, `?sort=` or `?list=` leads to the list with its parameters.
 5. `/subscriptions` reads the hub's summary and no list, and opens no record (exception: the holder of the role `operator`, 06-web.md §4.0).
 

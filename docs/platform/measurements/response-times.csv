@@ -269,6 +269,8 @@ GET /subscriptions/manage,0.5,2026-12-26T09:30:36.601Z,
 
 GET /subscriptions/manage/all,0.6,2026-12-26T09:30:36.602Z,
 
+GET /subscriptions/orgs,0.6,2026-12-26T23:42:26.080Z,
+
 GET /subscriptions/usage,0.5,2026-12-26T09:30:36.597Z,
 
 GET /subscriptions/usage/all,0.5,2026-12-26T09:30:36.599Z,

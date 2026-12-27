@@ -86,13 +86,39 @@ export function countsNeedAttention(counts: OverviewCounts): boolean {
 
 /** The figures of the overview `/subscriptions`, which reads no list: from the hub's summary alone, whose
  *  `subscriptions` and totals name every subscription and are never cut. `requests`: the hub's number of the ones that
- *  wait for the reader (`subscription_requests`, `useOverviewRead`). */
+ *  wait for the reader (`useOverviewRead`). */
 export const hubCounts = (variant: Variant, requests: number): OverviewCounts => ({
   all: variant.accounts.length,
   workspace: variant.sections.find((section) => section.category === 'workspace') ?? null,
   view: variant.sections.find((section) => section.category === 'view')?.parts.length ?? 0,
   asking: requests,
 });
+
+/** Where the ones that wait for the reader stand: `own` on the list `/subscriptions/all`, `orgs`: some on the page of
+ *  the organizations (`/subscriptions/orgs`). */
+export interface WaitingPlaces {
+  readonly own: number;
+  readonly orgs: boolean;
+}
+
+/**
+ * Where the subscriptions that wait for the reader stand, from the hub's figures alone: `total`, its
+ * `subscription_requests` (the own ones and, for an admin, those of the organizations), and `asking`, the own ones of
+ * its summary (`owner_requests`; null while it is not read or names none). For an `admin` a total beyond the own ones
+ * says that an organization's wait. Before the summary is read (`settled` false) nothing is said of them; when it
+ * failed, both places are named, so nothing that waits goes unseen. For everybody else every waiting one is an own one:
+ * the total, or the summary's while the total is not read or names none (the two are read at different moments).
+ */
+export function waitingPlaces(
+  total: number,
+  asking: readonly string[] | null,
+  admin: boolean,
+  settled: boolean,
+): WaitingPlaces {
+  if (!admin) return { own: total > 0 ? total : (asking?.length ?? 0), orgs: false };
+  if (asking !== null) return { own: asking.length, orgs: total > asking.length };
+  return settled ? { own: total, orgs: total > 0 } : { own: 0, orgs: false };
+}
 
 /** The keys of the address that named something of the list while it stood on `/subscriptions`: a login to open, the
  *  waiting ones, the order and the opened list. */

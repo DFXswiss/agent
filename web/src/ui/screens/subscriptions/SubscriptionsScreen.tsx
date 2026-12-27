@@ -1,27 +1,28 @@
 // The page "My subscriptions" (`/subscriptions`, rule E-30, KOR-68), the overview of the category "AI subscriptions", as
 // a calm page (ADR-796). It holds no list: the single subscriptions with their search, order, logins and row menus are
-// the page of their own `/subscriptions/all` (`SubscriptionsAllScreen.tsx`; owner, 2026-12-26: "diese Abos kachel hat
-// auf dieser website nichts verloren, das gehört auf eine eigene website").
+// the page of their own `/subscriptions/all` (`SubscriptionsAllScreen.tsx`, ADR-796 section 13).
 //
 // - The card "Model availability": the time of the hub's figures, "Fable only" and "Who used how much" as its tools, the
 //   hub's free share of "DFX Workspace" as its head figure ("52% free") with its meter, how many of its subscriptions
 //   are usable now and the next release, while the hub has the pause by urgency on one line with how many tasks it holds
 //   now per organization and its thresholds (`UrgencyHoldsLine`, ADR-1148 section 7.3), the totals of every category
-//   with those of its providers (`CategoryTotals`), the one way to the list ("Show all {n} subscriptions"), then, open
-//   (owner, 2026-12-11: "Die Diagramme sind ja das Spannende."), below one row with the range and the preview the course
+//   with those of its providers (`CategoryTotals`), the one way to the list ("Show all {n} subscriptions"), for an
+//   admin beside it the way to the subscriptions of the organizations (`/subscriptions/orgs`), then, open (ADR-796
+//   section 8), below one row with the range and the preview the course
 //   of "net x% free" over time (`FreeChart`, ADR-091 sections 3c and 3d) and the token use per hour over the same range
 //   (`TokenUseChart`: the whole workspace with `workspace_usage`, ADR-896 section 8; else `HoursChart`, SUB-HOURS), both
 //   in one collapsible monitoring section with its lock (`calm/Disclosure.tsx`), opened again by itself while the
 //   figures need attention (`countsNeedAttention`). `?charts=1` of older links is ignored.
-// - "Waiting for you: {n}" below the heading while subscriptions wait for the reader's login or check - the own ones and,
-//   for an admin, those of the organizations (ADR-1892): the hub's number, straight to exactly them
-//   (`/subscriptions/all?waiting=1`).
+// - "Waiting for you: {n}" below the heading while own subscriptions wait for the reader's login or check: the hub's
+//   number, straight to exactly them (`/subscriptions/all?waiting=1`). Beside it, while some of an organization wait for
+//   the reader as its admin (ADR-1892), the way to those (`/subscriptions/orgs`, `waitingPlaces`).
+// - Without a listed subscription no card; an admin of an organization finds both ways here too: what concerns the
+//   organization's subscriptions as a whole stands on their page also while none of them waits (`OrgNotices`).
 // - An address that named something of the list while it stood here (`?login=`, `?waiting=`, `?sort=`, `?list=`) leads to
 //   the list at once with its parameters (`movedToList`).
 //
 // Every figure is the hub's, computed once and shown as it is (`useSummary`, `core/subscriptions/summary.ts`, ADR-091
-// sections 3b-3d as of 2026-12-04: "Ich erwarte nicht von dir, dass du das berechnest. Ich erwarte von dir, dass du das
-// nachguckst."). The page reads the hub's summary and no list of the subscriptions, and opens no record
+// sections 3b-3d). The page reads the hub's summary and no list of the subscriptions, and opens no record
 // (`useOverviewRead`, with its one exception for the holder of the role `operator`). "Fable" (off by default,
 // `?fable=1`; on, every figure is the one of what is left for Fable – the variant `fable` of the summary –, off no Fable
 // information anywhere: ADR-091 section 3a) is kept by the links to the list and back. "Who used how much" (ADR-103) is
@@ -98,7 +99,8 @@ function Figures({ state, variant }: { readonly state: PageState; readonly varia
   );
 }
 
-/** The one way to the list with every subscription, named by the hub's number of them; it keeps the switch "Fable". */
+/** The one way to the list with every subscription, named by the hub's number of them (without one, for an admin, by the
+ *  list alone); it keeps the switch "Fable". */
 function AllLink({ total, fable }: { readonly total: number; readonly fable: boolean }) {
   const { t, locale } = useTexts();
   return (
@@ -108,24 +110,56 @@ function AllLink({ total, fable }: { readonly total: number; readonly fable: boo
       data-testid="subscriptions.all.link"
       data-total={total}
     >
-      {total === 1 ? t('subscriptions.all.link.one') : t('subscriptions.all.link', { n: formatNumber(total, locale) })}
+      {total === 0
+        ? t('subscriptions.all.link.none')
+        : total === 1
+          ? t('subscriptions.all.link.one')
+          : t('subscriptions.all.link', { n: formatNumber(total, locale) })}
     </Link>
   );
 }
 
-/** While subscriptions wait for the reader's login or check: how many, straight to exactly them. */
-function WaitingLink({ requests, fable }: { readonly requests: number; readonly fable: boolean }) {
-  const { t, locale } = useTexts();
-  if (requests === 0) return null;
+/** The ways of the page to the subscriptions: the list and, for an admin, those of the organizations - while some of
+ *  them wait, the hint in red above leads there (`WaitingLinks`), so the plain link does not stand twice. */
+function Ways({ state, total }: { readonly state: PageState; readonly total: number }) {
+  const { t } = useTexts();
   return (
-    <Link
-      className="inline-flex min-h-11 items-center self-start text-sm font-semibold text-red-800 underline"
-      to={`/subscriptions/all?${WAITING_KEY}=1${fable ? `&${FABLE_KEY}=1` : ''}`}
-      data-testid="subscriptions.waiting.link"
-      data-total={requests}
-    >
-      {t('subscriptions.waiting.link', { n: formatNumber(requests, locale) })}
-    </Link>
+    <div className="flex min-w-0 flex-wrap items-center gap-x-6">
+      <AllLink total={total} fable={state.fable} />
+      {state.admin && !state.waiting.orgs && (
+        <Link className={LINK} to="/subscriptions/orgs" data-testid="subscriptions.orgs.link">
+          {t('subscriptions.orgs.link')}
+        </Link>
+      )}
+    </div>
+  );
+}
+
+const WAITING = 'inline-flex min-h-11 items-center text-sm font-semibold text-red-800 underline';
+
+/** While subscriptions wait for the reader's login or check: how many of the own ones, straight to exactly them, and the
+ *  way to those of the organizations. */
+function WaitingLinks({ waiting, fable }: { readonly waiting: PageState['waiting']; readonly fable: boolean }) {
+  const { t, locale } = useTexts();
+  if (waiting.own === 0 && !waiting.orgs) return null;
+  return (
+    <div className="flex min-w-0 flex-wrap items-center gap-x-6" data-testid="subscriptions.waiting">
+      {waiting.own > 0 && (
+        <Link
+          className={WAITING}
+          to={`/subscriptions/all?${WAITING_KEY}=1${fable ? `&${FABLE_KEY}=1` : ''}`}
+          data-testid="subscriptions.waiting.link"
+          data-total={waiting.own}
+        >
+          {t('subscriptions.waiting.link', { n: formatNumber(waiting.own, locale) })}
+        </Link>
+      )}
+      {waiting.orgs && (
+        <Link className={WAITING} to="/subscriptions/orgs" data-testid="subscriptions.waiting.orgs">
+          {t('subscriptions.orgs.waiting.link')}
+        </Link>
+      )}
+    </div>
   );
 }
 
@@ -165,17 +199,16 @@ function Availability({
         {/* how many tasks the pause by urgency holds now, per organization, and its thresholds (ADR-1148 7.3) */}
         <UrgencyHoldsLine holds={state.read.summary?.urgencyHolds ?? null} />
         <CategoryTotals sections={variant.sections} found={state.found} asking={state.asking} now={now} fable={fable} />
-        <AllLink total={variant.accounts.length} fable={fable} />
+        <Ways state={state} total={variant.accounts.length} />
         {children}
       </div>
     </Card>
   );
 }
 
-/** The two charts, open at the top of the landing page (owner, 2026-12-11: "Die Diagramme sind ja das Spannende. Die
- *  müssen nach oben."): below one row with the range and the preview, "net free" per category and provider over time
+/** The two charts, open at the top of the landing page: below one row with the range and the preview, "net free" per category and provider over time
  *  (ADR-091 section 3c) and, below it on the same time axis, the token use per hour (SUB-HOURS), each in the full
- *  width (owner, 2026-12-11, ADR-796 section 8). */
+ *  width (ADR-796 section 8). */
 function Charts({
   state,
   variant,
@@ -201,8 +234,7 @@ function Charts({
   const label = t('subscriptions.charts');
   return (
     // a collapsible monitoring section with its lock (`calm/Disclosure.tsx`), the figures always in sight: open, also
-    // while calm (the owner's decision of 2026-12-11, "Die Diagramme sind ja das Spannende"), and opened again by a
-    // warning in red of the figures (`countsNeedAttention`) after the person closed it
+    // while calm (ADR-796 section 8), and opened again by a warning in red of the figures (`countsNeedAttention`) after the person closed it
     <Disclosure
       summary={label}
       heading={3}
@@ -249,7 +281,7 @@ function OverviewPage() {
   // it stays while a variant just switched to is read
   const [foresee, setForesee] = useState(true);
   const state = useOverviewRead(rangeId, fable);
-  // the token use per hour is read with the figures, not once the charts stand (owner rule 2026-12-12)
+  // the token use per hour is read with the figures, not once the charts stand
   // (the whole workspace's with `workspace_usage`, else the listed subscriptions' - `useTokenUse`)
   const use = useTokenUse(historyRange(rangeId));
   // the charts' code is read beside their data, not after it (06-web.md section 12.2a)
@@ -259,7 +291,7 @@ function OverviewPage() {
   if (state.locked !== null) return <Navigate to={state.locked} replace />;
   return (
     <main className={PAGE} data-testid="subscriptions.page">
-      {/* the design's head: the heading alone (owner, 2026-12-11), no sentence below it. "Who used how much" and "Fable
+      {/* the design's head: the heading alone, no sentence below it. "Who used how much" and "Fable
           only" are tools of the card "Model availability"; while the page shows no card, of the head */}
       <PageHead
         info={
@@ -282,7 +314,7 @@ function OverviewPage() {
       />
       {/* outside the card: also while the figures are read or failed, and without a subscription of one's own (an
           admin's organization, ADR-1892) */}
-      <WaitingLink requests={state.requests} fable={fable} />
+      <WaitingLinks waiting={state.waiting} fable={fable} />
       <SubscriptionsLoadState {...state.load} />
       {variant !== null && !card && (
         <>
@@ -290,6 +322,7 @@ function OverviewPage() {
             {t('subscriptions.empty')}
           </p>
           <AddLink />
+          {state.admin && <Ways state={state} total={0} />}
           <UrgencyHoldsLine holds={state.read.summary?.urgencyHolds ?? null} />
           {/* the page lists no subscription (no course): the token use per hour of other people's subscriptions, with
               the range switch of its own (SUB-HOURS), open like the charts of a page with subscriptions; the page's

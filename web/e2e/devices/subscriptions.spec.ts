@@ -221,7 +221,7 @@ test('the token use per hour: a bar per hour below "net free", its value under t
     subscription_id: listed.subscriptions[0]!.id,
     triggered_by: api.userId,
   });
-  // the charts stand open (owner, 2026-12-11), below the figures and the link to the list
+  // the charts stand open (ADR-796 section 8), below the figures and the link to the list
   await page.goto('/subscriptions');
   await page.getByTestId('login.submit').click();
   const hours = page.getByTestId('subscriptions.hours');
@@ -489,30 +489,43 @@ test('"Fable": on all three levels only what is left for Fable, off no Fable inf
     { window: 'seven_day', used_percent: 40, resets_in_s: 6 * 86400 },
     { window: 'weekly:Fable', used_percent: 100, resets_in_s: 6 * 86400 },
   ]);
-  await page.goto('/subscriptions/all');
-  await page.getByTestId('login.submit').click();
+  // the totals stand on the overview, the row on the list; each page reads the figures anew
+  const openPage = async (path: string) => {
+    await page.goto(path);
+    await page.getByTestId('login.submit').click();
+  };
+  const free = page.getByTestId('subscriptions.section.free');
+  const usable = page.getByTestId('subscriptions.section.usable');
   const fable = page.getByTestId('subscriptions.fable');
-  const providers = page.getByTestId('subscriptions.sections');
+  await openPage('/subscriptions');
   await expect(fable).not.toBeChecked();
-  // the page shows the subscription once: no table
-  await expect(page.getByTestId('subscriptions.table')).toHaveCount(0);
   // off, level 1: no Fable information; usable, 5 hours 80 % × week 60 % = 48 %
-  await expect(page.getByTestId('subscriptions.section.free')).toHaveText('net 48% free');
-  await expect(page.getByTestId('subscriptions.section.usable')).toHaveText('usable now: 1 of 1');
+  await expect(free).toHaveText('net 48% free');
+  await expect(usable).toHaveText('usable now: 1 of 1');
   await expect(page.getByTestId('subscriptions.section.release')).toHaveCount(0);
+  await expect(page.getByTestId('subscriptions.sections')).not.toContainText('Fable');
+  // on: only what is left for Fable – its week used up: 0 %, not usable until it resets
+  await fable.check();
+  await expect(free).toHaveText('net 0% free');
+  await expect(usable).toHaveText('usable now: 0 of 1');
+  await expect(page.getByTestId('subscriptions.section.release')).toContainText('next release');
+  // off again: the figures without Fable
+  await fable.uncheck();
+  await expect(free).toHaveText('net 48% free');
+  await expect(page.getByTestId('subscriptions.sections')).not.toContainText('Fable');
+  await page.getByTestId('subscriptions.all.link').click();
+  // the list shows the subscription once: no table, no totals
+  await expect(page.getByTestId('subscriptions.table')).toHaveCount(0);
+  await expect(page.getByTestId('subscriptions.sections')).toHaveCount(0);
+  await expect(fable).not.toBeChecked();
   // the row and what it opens: still no Fable information; the 5 hours and the week
   const account = page.getByTestId('subscriptions.account');
   await account.getByTestId('subscriptions.account.toggle').click();
   const windows = account.getByTestId('subscriptions.account.window');
   await expect(windows).toHaveCount(2);
   await expect(windows.nth(1)).toHaveAttribute('data-window', 'seven_day');
-  await expect(providers).not.toContainText('Fable');
   await expect(account).toHaveAttribute('data-usable', 'yes');
-  // on: only what is left for Fable – its week used up: 0 %, not usable until it resets, on all three levels
   await fable.check();
-  await expect(page.getByTestId('subscriptions.section.free')).toHaveText('net 0% free');
-  await expect(page.getByTestId('subscriptions.section.usable')).toHaveText('usable now: 0 of 1');
-  await expect(page.getByTestId('subscriptions.section.release')).toContainText('next release');
   await expect(account).toHaveAttribute('data-usable', 'no');
   await expect(account.getByTestId('subscriptions.account.free')).toHaveText('net 0% free');
   await expect(account.getByTestId('subscriptions.account.when')).toContainText('usable again');
@@ -524,34 +537,28 @@ test('"Fable": on all three levels only what is left for Fable, off no Fable inf
   await expect(windows.nth(2).getByTestId('subscriptions.account.window.free')).toHaveText('0% free');
   await page.screenshot({ path: info.outputPath('page-fable.png'), fullPage: true });
   expect(await layoutProblems(page)).toEqual([]);
-  // off again: the figures without Fable
-  await fable.uncheck();
-  await expect(page.getByTestId('subscriptions.section.free')).toHaveText('net 48% free');
-  await expect(providers).not.toContainText('Fable');
   // half of the week of Fable left, the week 70 % free: on, 5 hours 90 % × the fuller week (Fable, 50 %) = 45 %
   await reportQuotas(user.device, api.userId, [
     { window: 'five_hour', used_percent: 10, resets_in_s: 3 * 3600 },
     { window: 'seven_day', used_percent: 30, resets_in_s: 6 * 86400 },
     { window: 'weekly:Fable', used_percent: 50, resets_in_s: 6 * 86400 },
   ]);
-  await page.goto('/subscriptions/all');
-  await page.getByTestId('login.submit').click();
-  await expect(page.getByTestId('subscriptions.section.free')).toHaveText('net 63% free');
+  await openPage('/subscriptions');
+  await expect(free).toHaveText('net 63% free');
   await fable.check();
-  await expect(page.getByTestId('subscriptions.section.free')).toHaveText('net 45% free');
-  await expect(page.getByTestId('subscriptions.section.usable')).toHaveText('usable now: 1 of 1');
-  // the general week fuller than the week of Fable (90 % against 20 % used): before the fix the switch showed 5 hours
-  // 90 % × week of Fable 80 % = 72 % beside the general 9 %; now the week binds Fable too – 90 % × 10 % = 9 % both ways
+  await expect(free).toHaveText('net 45% free');
+  await expect(usable).toHaveText('usable now: 1 of 1');
+  // the general week fuller than the week of Fable (90 % against 20 % used): the week binds Fable too, not 5 hours
+  // 90 % × week of Fable 80 % = 72 % beside the general 9 % – 90 % × 10 % = 9 % both ways
   await reportQuotas(user.device, api.userId, [
     { window: 'five_hour', used_percent: 10, resets_in_s: 3 * 3600 },
     { window: 'seven_day', used_percent: 90, resets_in_s: 6 * 86400 },
     { window: 'weekly:Fable', used_percent: 20, resets_in_s: 6 * 86400 },
   ]);
-  await page.goto('/subscriptions/all');
-  await page.getByTestId('login.submit').click();
-  await expect(page.getByTestId('subscriptions.section.free')).toHaveText('net 9% free');
+  await openPage('/subscriptions');
+  await expect(free).toHaveText('net 9% free');
   await fable.check();
-  await expect(page.getByTestId('subscriptions.section.free')).toHaveText('net 9% free');
+  await expect(free).toHaveText('net 9% free');
   await page.getByTestId('subscriptions.section.why').click();
   await expect(page.getByTestId('subscriptions.why.mode')).toContainText(
     'from a reading with “Fable only”: 5 hours × the fuller of the week and the week of Fable',
@@ -594,12 +601,30 @@ test('the readings: the overview without a list, one link to the list, one row t
   await page.getByTestId('login.submit').click();
   // the home page links the one place of the subscriptions (ADR-642): "AI subscriptions" of "Model availability"
   await page.getByTestId('home.availability.subscriptions').click();
-  // the overview (ADR-796): the figures and the charts, no list of the subscriptions (owner, 2026-12-26)
+  // the overview (ADR-796): the figures and the charts, no list of the subscriptions (section 13)
   await expect(page.getByTestId('subscriptions.overview.figure.usable')).toContainText('1 of 1');
   await expect(page.getByTestId('subscriptions.overview.figure.free')).toContainText('10.6%');
   await expect(page.getByTestId('subscriptions.history')).toBeVisible();
   await expect(page).toHaveURL(/\/subscriptions$/);
-  await expect(page.getByTestId('subscriptions.section.free')).toHaveText('net 10.6% free');
+  const card = page.getByTestId('subscriptions.section');
+  // level 1: the total – one subscription, net its product 5 hours 59 % × week 18 % = 10.6 %
+  await expect(card.getByTestId('subscriptions.section.total')).toHaveText('1 subscription');
+  await expect(card.getByTestId('subscriptions.section.usable')).toHaveText('usable now: 1 of 1');
+  await expect(card.getByTestId('subscriptions.section.free')).toHaveText('net 10.6% free');
+  await expect(card.getByTestId('subscriptions.section.bar')).toHaveAttribute('data-level', 'warn');
+  await expect(card.getByTestId('subscriptions.section.release')).toHaveCount(0);
+  // the own subscription serves the own sessions: DFX Workspace, its own total with its (i)
+  await expect(card).toHaveCount(1);
+  await expect(card).toHaveAttribute('data-category', 'workspace');
+  await expect(card.getByRole('heading', { level: 2 })).toHaveText('DFX Workspace · Claude');
+  await card.getByTestId('subscriptions.section.why').click();
+  const total = page.getByTestId('subscriptions.section.why.sheet');
+  await expect(total).toBeVisible();
+  await expect(total.getByTestId('subscriptions.why.sum')).toHaveText('(10.6%) ÷ 1 = 10.6%');
+  await page.keyboard.press('Escape');
+  await expect(total).toHaveCount(0);
+  await expect(card.getByTestId('subscriptions.section.why')).toBeFocused();
+  await card.screenshot({ path: info.outputPath('category.png') });
   await expect(page.getByTestId('subscriptions.account')).toHaveCount(0);
   await expect(page.getByTestId('calm.filter.search')).toHaveCount(0);
   await expect(page.getByTestId('subscriptions.add')).toHaveCount(0);
@@ -627,14 +652,8 @@ test('the readings: the overview without a list, one link to the list, one row t
   await page.getByTestId('subscriptions.all.link').click();
   await expect(page).toHaveURL(/\/subscriptions\/all$/);
   await expect(page.getByTestId('subscriptions.add')).toBeVisible();
-  const card = page.getByTestId('subscriptions.section');
-  // level 1: the total – one subscription, net its product 5 hours 59 % × week 18 % = 10.6 %
-  await expect(card.getByTestId('subscriptions.section.total')).toHaveText('1 subscription');
-  await expect(card.getByTestId('subscriptions.section.usable')).toHaveText('usable now: 1 of 1');
-  await expect(card.getByTestId('subscriptions.section.free')).toHaveText('net 10.6% free');
-  await expect(card.getByTestId('subscriptions.section.bar')).toHaveAttribute('data-level', 'warn');
-  await expect(card.getByTestId('subscriptions.section.release')).toHaveCount(0);
-  // the subscription as one row of the list below the totals, with its one line
+  // the subscription as one row of the list, with its one line; the totals stay on the overview
+  await expect(page.getByTestId('subscriptions.sections')).toHaveCount(0);
   await expect(page.getByTestId('subscriptions.all.count')).toHaveText('1 entry');
   const account = page.getByTestId('subscriptions.account');
   await expect(account).toHaveCount(1);
@@ -658,7 +677,6 @@ test('the readings: the overview without a list, one link to the list, one row t
   await expect(windows.nth(1)).toHaveAttribute('data-window', 'seven_day');
   await expect(windows.nth(1).getByTestId('subscriptions.account.window.free')).toHaveText('18% free');
   await expect(account.getByTestId('subscriptions.account.age')).toContainText('platform device');
-  await card.screenshot({ path: info.outputPath('category.png') });
   await onTablet(page, async () => {
     await page.screenshot({ path: info.outputPath('page-tablet.png'), fullPage: true });
     expect(await layoutProblems(page)).toEqual([]);
@@ -669,19 +687,6 @@ test('the readings: the overview without a list, one link to the list, one row t
   // the switch "detailed" is gone: the clicks replace it; the table is gone: every subscription is shown once
   await expect(page.getByTestId('subscriptions.detailed')).toHaveCount(0);
   await expect(page.getByTestId('subscriptions.table')).toHaveCount(0);
-  // the own subscription serves the own sessions: DFX Workspace, its own total with its (i)
-  const workspace = page.getByTestId('subscriptions.section');
-  await expect(workspace).toHaveCount(1);
-  await expect(workspace).toHaveAttribute('data-category', 'workspace');
-  await expect(workspace.getByRole('heading', { level: 2 })).toHaveText('DFX Workspace · Claude');
-  await expect(workspace.getByTestId('subscriptions.section.free')).toHaveText('net 10.6% free');
-  await workspace.getByTestId('subscriptions.section.why').click();
-  const total = page.getByTestId('subscriptions.section.why.sheet');
-  await expect(total).toBeVisible();
-  await expect(total.getByTestId('subscriptions.why.sum')).toHaveText('(10.6%) ÷ 1 = 10.6%');
-  await page.keyboard.press('Escape');
-  await expect(total).toHaveCount(0);
-  await expect(workspace.getByTestId('subscriptions.section.why')).toBeFocused();
   await page.getByTestId('subscriptions.account.toggle').click();
   await expect(page.getByTestId('subscriptions.account.window')).toHaveCount(2);
   // what the table showed: its status and its facts on the third level
@@ -721,12 +726,13 @@ test('the readings: the overview without a list, one link to the list, one row t
     { window: 'five_hour', used_percent: 100, resets_in_s: 90 * 60 },
     { window: 'seven_day', used_percent: 13, resets_in_s: 4 * 86400 },
   ]);
-  await page.goto('/subscriptions/all');
+  await page.goto('/subscriptions');
   await page.getByTestId('login.submit').click();
   await expect(page.getByTestId('subscriptions.section.usable')).toHaveText('usable now: 0 of 1');
   await expect(page.getByTestId('subscriptions.section.release')).toContainText('next release');
   // the total counts the subscription with what its binding window has left: the 5 hours are used up, so 0 %
   await expect(page.getByTestId('subscriptions.section.free')).toHaveText('net 0% free');
+  await page.getByTestId('subscriptions.all.link').click();
   const used = page.getByTestId('subscriptions.account');
   await expect(used).toHaveAttribute('data-usable', 'no');
   await expect(used.getByTestId('subscriptions.account.state')).toHaveText('not usable');
@@ -747,10 +753,11 @@ test('the readings: the overview without a list, one link to the list, one row t
     { window: 'five_hour', used_percent: 0, resets_in_s: 2 * 3600 },
     { window: 'seven_day', used_percent: 100, resets_in_s: 5 * 3600 },
   ]);
-  await page.goto('/subscriptions/all');
+  await page.goto('/subscriptions');
   await page.getByTestId('login.submit').click();
   await expect(page.getByTestId('subscriptions.section.free')).toHaveText('net 0% free');
   await expect(page.getByTestId('subscriptions.section.usable')).toHaveText('usable now: 0 of 1');
+  await page.getByTestId('subscriptions.all.link').click();
   await expect(used).toHaveAttribute('data-usable', 'no');
   await expect(used.getByTestId('subscriptions.account.when')).toContainText(
     /^usable again .+ \(in (4 hr 59 min|5 hr|5 hr 1 min)\)$/,
@@ -769,9 +776,10 @@ test('the readings: the overview without a list, one link to the list, one row t
       { window: 'five_hour', used_percent: five, resets_in_s: 2 * 3600 },
       { window: 'seven_day', used_percent: week, resets_in_s: 5 * 86400 },
     ]);
-    await page.goto('/subscriptions/all');
+    await page.goto('/subscriptions');
     await page.getByTestId('login.submit').click();
     await expect(page.getByTestId('subscriptions.section.free')).toHaveText(free);
+    await page.getByTestId('subscriptions.all.link').click();
     await expect(used).toHaveAttribute('data-usable', 'yes');
     await expect(used.getByTestId('subscriptions.account.free')).toHaveText(free);
   }
@@ -888,7 +896,7 @@ test('an organization-owned subscription: its ID sentence, then its admin-stored
 }) => {
   // The row of the bug (owner order of 2026-12-23, ADR-1892 section 6c): a subscription the organization owns showed
   // "Name not known yet" to a member who may only use it. Now the member first sees exactly that its address is not
-  // stored yet, with its ID and the admins' step; after an admin's visit of "All subscriptions" (which opens the record
+  // stored yet, with its ID and the admins' step; after an admin's visit of `/subscriptions/orgs` (which opens the record
   // with the organization's key and seals its address for the members) it is titled with its address, a long one
   // wrapping on every viewport of the run; a person of another organization sees neither the row nor the address. The
   // move to the organization goes through the Agent API the agent tool uses (`helpers/orgsubs.ts`).
@@ -943,8 +951,8 @@ test('an organization-owned subscription: its ID sentence, then its admin-stored
   // before an admin opened it: the precise sentence with its ID, never a placeholder or a person's name
   const unnamed = await orgRow();
   await expect(unnamed.getByTestId('subscriptions.account.title')).toHaveText(
-    `Address not stored yet (subscription ${record}) – an admin of the organization opens “All ` +
-      `subscriptions”, which stores it for every member.`,
+    `Address not stored yet (subscription ${record}) – an admin of the organization opens ` +
+      `“Organization subscriptions that need action”, which stores it for every member.`,
   );
   await expect(memberPage.getByTestId('subscriptions.all')).not.toContainText('Name not known yet');
   // its title alone: the row also names the organization, which is called after its founder ("Privat <name>")
@@ -953,10 +961,14 @@ test('an organization-owned subscription: its ID sentence, then its admin-stored
   await expect(memberPage.getByTestId('subscriptions.all')).not.toContainText(ORG_ADDRESS);
   expect(await layoutProblems(memberPage)).toEqual([]);
 
-  // the admin's visit of "All subscriptions" seals the address for the members into the record's addresses (the
-  // organization's list names it sealed)
-  await page.goto('/subscriptions/all');
+  // the admin's visit of the page of the organizations' subscriptions seals the address for the members into the
+  // record's addresses (the organization's list names it sealed); none waits, so the way there is the plain link
+  await page.goto('/subscriptions');
   await page.getByTestId('login.submit').click();
+  await page.getByTestId('subscriptions.orgs.link').click();
+  await expect(page).toHaveURL(/\/subscriptions\/orgs$/);
+  await expect(page.getByTestId('orgsubs.empty')).toBeVisible();
+  expect(await layoutProblems(page)).toEqual([]);
   await expect
     .poll(async () => {
       const found = (await api.request('GET', `/v1/orgs/${admin.org}/subscriptions?records=sealed`)) as {

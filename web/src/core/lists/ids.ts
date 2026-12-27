@@ -125,8 +125,8 @@ export const LIST_IDS = [
   // the list of the subscriptions, `/subscriptions/all`: the own ones and those of other owners the sessions of the
   // user may use, every one, never cut (ADR-788 section 2 l); with `?waiting=1` those waiting for a login or a check
   'subscriptions.all',
-  // on the same page the waiting subscriptions of an organization the user is an active admin of (ADR-1892), one
-  // list per organization (at most 200)
+  // `/subscriptions/orgs`: the subscriptions of the organizations the user is an active admin of that wait for a login or
+  // a check or whose address could not be stored (ADR-1892), one list over the organizations
   'subscriptions.org-waiting',
   // the items of one collection of the agent vault (ADR-904 S1e; no fixed count)
   'settings.vault',

@@ -27,6 +27,8 @@ import { Link, Navigate, useNavigate, useParams, useSearchParams } from 'react-r
 import { FIRST_TILE, isTile, type Tile, tileList } from '../../../core/attention/tiles';
 import { selectNoTask } from '../../../core/attention/view';
 import { formatNumber } from '../../../core/i18n';
+import { adminOrgIds } from '../../../core/subscriptions/orgs';
+import { type WaitingPlaces, waitingPlaces } from '../../../core/subscriptions/overview-view';
 import { ownerRequests } from '../../../core/subscriptions/subscriptions';
 import { withFiles } from '../../../core/subscriptions/summary';
 import { writableWorkgroups } from '../../../core/tasks/send';
@@ -272,14 +274,24 @@ export function HomeScreen() {
  * tile's number into this organization and the others where the others have some (`tileScope`), else the hub's number
  * of the situation's tasks here (nothing while the counters are unknown). The other organizations with tasks of it
  * stand in the overview's own list (`ElsewhereList`). For "Needs a decision" the link to the user's subscriptions that
- * need their owner with the hub's number of them.
+ * need their owner with the hub's number of them, and the one to those of the organizations that need the user as their
+ * admin.
  */
-function SituationScope({ org, show }: { readonly org: string; readonly show: Tile }) {
+function SituationScope({
+  org,
+  show,
+  waiting,
+}: {
+  readonly org: string;
+  readonly show: Tile;
+  /** Where the subscriptions that wait for the user stand (`waitingPlaces`). */
+  readonly waiting: WaitingPlaces;
+}) {
   const { t, locale } = useI18n();
   const across = useAcross();
   const { line, here } = tileScope(t, locale, show, org, across, true);
   const text = line ?? (here === null ? null : t('mainagent.situation.here', { count: formatNumber(here, locale) }));
-  const requests = show === 'decision' ? (across?.subscription_requests ?? 0) : 0;
+  const { own, orgs } = show === 'decision' ? waiting : { own: 0, orgs: false };
   return (
     <>
       {text !== null && (
@@ -287,16 +299,25 @@ function SituationScope({ org, show }: { readonly org: string; readonly show: Ti
           {text}
         </p>
       )}
-      {/* "Needs a decision" also counts the user's subscriptions that need their owner: the way to all of them at their
-          one place (rule E-61), with the hub's number */}
-      {requests > 0 && (
+      {/* "Needs a decision" also counts the user's subscriptions that need their owner and those of the organizations that
+          need an admin: the way to all of them at their one place (rule E-61), the own ones with the hub's number */}
+      {own > 0 && (
         <Link
           className="flex min-h-11 items-center self-start text-sm text-blue-800 underline"
           to="/subscriptions/all?waiting=1"
           data-testid="home.situation.subscriptions"
-          data-total={requests}
+          data-total={own}
         >
-          {t('attention.subscriptions.all', { count: formatNumber(requests, locale) })}
+          {t('attention.subscriptions.all', { count: formatNumber(own, locale) })}
+        </Link>
+      )}
+      {orgs && (
+        <Link
+          className="flex min-h-11 items-center self-start text-sm text-blue-800 underline"
+          to="/subscriptions/orgs"
+          data-testid="home.situation.subscriptions.orgs"
+        >
+          {t('attention.subscriptions.orgs')}
         </Link>
       )}
     </>
@@ -314,8 +335,9 @@ const SITUATION_SORTS = ['hub', 'title'] as const;
  * loaded entries (sealed, so the browser searches them) and the order (the hub's or by title). The list keeps its
  * window and loads the hub's next page on request. The list of "Needs a decision" starts with the user's subscriptions
  * that need a login or a check for humans (`SubscriptionRequests`, 2026-12-01), counted in that tile's number: at most
- * `REQUESTS_LIMIT` of them, the longest waiting first; the way to all of them at their one place, "My subscriptions"
- * (rule E-61), stands above in the intro (`SituationScope`).
+ * `REQUESTS_LIMIT` of them, the longest waiting first; the way to all of them at their one place, the list
+ * `/subscriptions/all` and for an organization's `/subscriptions/orgs` (rule E-61), stands above in the intro
+ * (`SituationScope`).
  */
 export function HomeSituationScreen() {
   const { org } = useParams() as { readonly org: string };
@@ -329,6 +351,7 @@ export function HomeSituationScreen() {
   const sorts = useMemo(() => SITUATION_SORTS.map((id) => ({ id, label: t(`attention.sort.${id}`) })), [t]);
   const { app } = useAppEnv();
   const across = useStore((store) => store.attention.across, app.store);
+  const admin = useStore((store) => adminOrgIds(store).length > 0, app.store);
   // the open deploy requests that lead "Needs a decision" (ADR-849 section 7), as `DeployApprovalList` read them
   const [deploys, setDeploys] = useState(0);
   // loaded for "Needs a decision" (the subscriptions that need their owner): the own records and, from the hub's
@@ -351,6 +374,7 @@ export function HomeSituationScreen() {
   const requests = across?.subscription_requests ?? 0;
   const named = summary.summary?.asking ?? null;
   const asking = owned === null ? [] : ownerRequests(owned, named);
+  const settled = summary.summary !== null || summary.error !== null;
   // a tile shows its tasks; "By person" leads to every person
   const choose = (next: Tile) => {
     const params = new URLSearchParams(search);
@@ -376,7 +400,7 @@ export function HomeSituationScreen() {
             open
           />
           <TileHint name={show} testId="home.situation.hint" />
-          <SituationScope org={org} show={show} />
+          <SituationScope org={org} show={show} waiting={waitingPlaces(requests, named, admin, settled)} />
         </>
       }
       search

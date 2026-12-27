@@ -79,7 +79,8 @@ Tasks                                   (category `work`)
 Orchestrator                            /orchestrator
 AI subscriptions ("KI-Abos")            (category `ai`)
   ├─ My subscriptions                   /subscriptions              (the entry said "Overview" until ADR-796)
-  │    └─ every subscription             /subscriptions/all          the one list (ADR-796 §13)
+  │    ├─ every subscription             /subscriptions/all          the one list (ADR-796 §13)
+  │    └─ the organizations' that wait   /subscriptions/orgs         for an admin (ADR-1892)
   ├─ Who used how much                  /subscriptions/usage        one row per person (ADR-103 §7)
   │    ├─ every person                   /subscriptions/usage/people
   │    ├─ every subscription             /subscriptions/usage/all

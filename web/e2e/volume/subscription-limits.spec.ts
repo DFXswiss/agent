@@ -14,7 +14,7 @@ test('route:/subscriptions/limits/:subscription', async ({ volume }, info) => {
   await openView(volume, info, {
     id: 'route:/subscriptions/all',
     path: '/subscriptions/all',
-    ready: (page) => page.getByTestId('subscriptions.sections'),
+    ready: (page) => page.getByTestId('subscriptions.all.rows'),
     primary: (page) => page.getByTestId('subscriptions.all.sort'),
   });
   const page = volume.page;

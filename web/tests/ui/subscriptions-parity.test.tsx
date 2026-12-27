@@ -7,7 +7,7 @@
 // the same keys, and reads the rendered page.
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { formatClock, localTimeZone } from '../../src/core/i18n/format';
 import { HubError } from '../../src/core/net/signedFetch';
@@ -19,6 +19,7 @@ import { setPlatform } from '../../src/core/store/slices/orgs';
 import { KIND, OPERATOR_ROLE } from '../../src/core/subscriptions/subscriptions';
 import { nameKey } from '../../src/core/subscriptions/summary';
 import { SubscriptionsAllScreen } from '../../src/ui/screens/subscriptions/SubscriptionsAllScreen';
+import { SubscriptionsScreen } from '../../src/ui/screens/subscriptions/SubscriptionsScreen';
 import { credWorld, type CredWorld, storedRecord, SUBSCRIPTION } from '../core/credentials/world';
 import { assertHubAnswer, assertServedPair, listedReading, SUMMARY } from '../core/subscriptions/answer';
 import { actor, seed } from '../core/log/world';
@@ -141,9 +142,9 @@ async function world(): Promise<CredWorld> {
   return t;
 }
 
-/** What the page shows, in the form of `shown.json`. */
-function rendered(): Shown {
-  const sections = screen.getAllByTestId('subscriptions.section').map((line) => {
+/** The totals the overview shows, in the form of `shown.json`. */
+function renderedSections(): Shown['sections'] {
+  return screen.getAllByTestId('subscriptions.section').map((line) => {
     const usable = within(line).queryByTestId('subscriptions.section.usable');
     const counts = /(\d+) of (\d+)/.exec(usable?.textContent ?? '0 of 0')!;
     const release = within(line).queryByTestId('subscriptions.section.release');
@@ -157,11 +158,14 @@ function rendered(): Shown {
       next_release: release?.textContent ?? null,
     };
   });
-  const accounts = screen.getAllByTestId('subscriptions.account').map((line) => {
+}
+
+/** The subscriptions the list shows, in the form of `shown.json`. */
+function renderedAccounts(): Shown['accounts'] {
+  return screen.getAllByTestId('subscriptions.account').map((line) => {
     const free = within(line).queryByTestId('subscriptions.account.free');
     return { key: line.dataset.key!, net: free === null ? null : /^net (.+) free$/.exec(free.textContent!)![1]! };
   });
-  return { sections, accounts };
 }
 
 /** `shown.json` as the page writes it: the next release as a time of day with the time to it. */
@@ -190,6 +194,11 @@ function order(choice: string): (string | undefined)[] {
     .filter((key) => key === undefined || !view.has(key));
 }
 
+const PAGES = [
+  { path: '/subscriptions', element: <SubscriptionsScreen /> },
+  { path: '/subscriptions/all', element: <SubscriptionsAllScreen /> },
+];
+
 beforeEach(() => {
   vi.useFakeTimers({ now: NOW, toFake: ['Date'] });
 });
@@ -198,24 +207,25 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-describe('the page shows the figures of the hub as they are', () => {
+describe('the pages show the figures of the hub as they are', () => {
   it('with the switch "Fable" off and on', async () => {
     const t = await world();
-    mount(t, [{ path: '/subscriptions/all', element: <SubscriptionsAllScreen /> }], '/subscriptions/all');
-    await screen.findAllByTestId('subscriptions.section');
+    mount(t, PAGES, '/subscriptions/all');
     await screen.findAllByTestId('subscriptions.account');
-    const general = rendered();
-    expect(general).toEqual(expected(SHOWN.general));
-    expect(general.accounts).toHaveLength(SHOWN.general.accounts.length);
+    expect(renderedAccounts()).toEqual(expected(SHOWN.general).accounts);
+    expect(renderedAccounts()).toHaveLength(SHOWN.general.accounts.length);
     // the other variant is read behind the shown one (SUB-VARIANT): the switch shows it at once once it is there
-    await waitFor(() => expect(t.client.of(SUMMARY).some((call) => call.target.includes('variant=fable'))).toBe(true));
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 0));
-    });
+    const fable = () => t.client.of(SUMMARY).filter((call) => call.target.includes('variant=fable'));
+    const settled = async (reads: number) => {
+      await waitFor(() => expect(fable().length).toBeGreaterThanOrEqual(reads));
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+    };
+    await settled(1);
     fireEvent.click(screen.getByTestId('subscriptions.fable'));
-    const fable = rendered();
-    expect(fable).toEqual(expected(SHOWN.fable));
-    expect(fable.accounts).toHaveLength(SHOWN.fable.accounts.length);
+    expect(renderedAccounts()).toEqual(expected(SHOWN.fable).accounts);
+    expect(renderedAccounts()).toHaveLength(SHOWN.fable.accounts.length);
     // the browser never tells the hub what it could open or load (owner rule 2026-12-10): the figures are the
     // database's, also of the record it could not load and of the one that does not open here
     const query = new URLSearchParams(t.client.of(SUMMARY).at(-1)!.target.split('?')[1]);
@@ -223,11 +233,20 @@ describe('the page shows the figures of the hub as they are', () => {
     expect(query.has('skip')).toBe(false);
     // the key of the name `seat-a` (as `name_key` of the hub): the token file "Seat-A" is that record
     expect(query.get('names')!.split(',')).toContain(`${SEAT_A}:${await nameKey('seat-a')}`);
+    // the totals stand on the overview
+    cleanup();
+    const before = fable().length;
+    mount(t, PAGES, '/subscriptions');
+    await screen.findAllByTestId('subscriptions.section');
+    expect(renderedSections()).toEqual(expected(SHOWN.general).sections);
+    await settled(before + 1);
+    fireEvent.click(screen.getByTestId('subscriptions.fable'));
+    expect(renderedSections()).toEqual(expected(SHOWN.fable).sections);
   });
 
   it('orders "DFX Workspace" for every choice of "Sorted by" exactly as the tool does', async () => {
     const t = await world();
-    mount(t, [{ path: '/subscriptions/all', element: <SubscriptionsAllScreen /> }], '/subscriptions/all');
+    mount(t, PAGES, '/subscriptions/all');
     await screen.findAllByTestId('subscriptions.account');
     // the orders of `tests/platform/tool/test_subsummary.py`, "Fable" off
     expect(order('name')).toEqual([a(1), a(5), a(3), 'operator:seat-b', a(2)]);
@@ -268,7 +287,7 @@ describe('the page shows the figures of the hub as they are', () => {
     }));
     t.client.on(SUMMARY, () => withShared);
     await assertServedPair(t.client);
-    mount(t, [{ path: '/subscriptions/all', element: <SubscriptionsAllScreen /> }], '/subscriptions/all');
+    mount(t, PAGES, '/subscriptions/all');
     await screen.findAllByTestId('subscriptions.account');
     expect(order('name')).toEqual([a(1), a(5), a(3), 'operator:seat-b', a(2), other]);
     expect(order('least-free')).toEqual(['operator:seat-b', a(2), a(3), a(1), a(5), other]);
