@@ -28,6 +28,7 @@ from psycopg import sql
 from psycopg.types.json import Jsonb
 
 from agent_hub.mailboxes import store as mailboxes_store
+from agent_hub.sessions.child_retry import KEEP_REASON_SQL
 from agent_hub.storage import history
 from agent_hub.storage.history import (
     ARCHIVED,
@@ -433,6 +434,34 @@ def test_a_session_keeps_only_the_changes_its_trigger_watches_and_its_delete(wri
     assert [row[:2] for row in kept] == [("update", {"id": str(session)}), ("delete", {"id": str(session)})]
     assert kept[0][2:] == ({"estimate_ms": None}, "session", session)
     assert (kept[1][2]["state"], kept[1][2]["estimate_ms"], kept[1][3:]) == ("stopped", 5, ("session", session))
+
+
+def test_a_waiting_child_keeps_the_reason_a_judgement_replaces_and_a_placement_clears(writer: Connection) -> None:
+    """E-66 (20261227221201_session_history_state_reason): the next judgement of a child without a device replaces why
+    it waits (`sessions/child_retry.py` `keep_reason`) and its placement clears it (`place`); the history keeps both
+    old reasons. A judgement that names the same reason again keeps nothing."""
+    org, owner, task, session = _org(writer), _principal(writer), uuid7(), uuid7()
+    writer.execute(
+        "INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at)"
+        " SELECT %s, id, default_wg, %s, 'idle', %s, %s, %s FROM hub.org WHERE id = %s",
+        (task, owner, FIXED_NOW, FIXED_NOW, FIXED_NOW, org),
+    )
+    writer.execute(
+        "INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, depth, state, state_reason, created_at)"
+        " SELECT %s, t.id, t.org_id, t.wg_id, t.owner_id, 0, 'requested', 'no_device', %s FROM hub.task t"
+        " WHERE t.id = %s",
+        (session, FIXED_NOW, task),
+    )
+    writer.execute(KEEP_REASON_SQL, ("no_device", session, "no_device"))
+    writer.execute("UPDATE hub.session SET state_reason = state_reason, active_at = now() WHERE id = %s", (session,))
+    assert _history(writer, "session") == []
+    writer.execute(KEEP_REASON_SQL, ("capacity_exhausted", session, "capacity_exhausted"))
+    writer.execute("UPDATE hub.session SET placed_at = %s, state_reason = NULL WHERE id = %s", (FIXED_NOW, session))
+    key = {"id": str(session)}
+    assert _history(writer, "session") == [
+        ("update", key, {"state_reason": "no_device"}, "session", session),
+        ("update", key, {"placed_at": None, "state_reason": "capacity_exhausted"}, "session", session),
+    ]
 
 
 def test_a_work_start_keeps_the_grant_and_its_time_that_a_judgement_voids(writer: Connection) -> None:

@@ -168,7 +168,7 @@
   "recorded": "measured {age}",
   "checked": "checked {age}",
   "source.record": "listed",
-  "source.program": "your own login of the second agent program",
+  "source.program": "your own login",
   "use.own": "own sessions",
   "use.measure": "measure only",
   "use.pool": "pool",

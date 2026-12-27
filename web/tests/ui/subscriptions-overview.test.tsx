@@ -11,6 +11,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Prefs } from '../../src/core/account/prefs';
 import { type CollapseLocks, prefsCollapseLocks } from '../../src/core/calm/collapse';
 import { HubError } from '../../src/core/net/signedFetch';
+import { notificationTarget } from '../../src/core/notifications/text';
 import { setLog } from '../../src/core/store/slices/orgs';
 import { setPhase } from '../../src/core/store/slices/session';
 import { KIND } from '../../src/core/subscriptions/subscriptions';
@@ -1027,6 +1028,29 @@ describe('All subscriptions: the rows of the list', () => {
     }
   });
 
+  it('keeps the waiting rows after a failed refresh and says in the same live region that their number is unknown', async () => {
+    byMinutes();
+    const t = await manyWorld();
+    asking(t, 4);
+    const figures = t.client.routes.get(SUMMARY)!;
+    mount(t, PAGES, '/subscriptions/all?waiting=1');
+    await listed();
+    const region = screen.getByTestId('subscriptions.all.count').parentElement!;
+    expect(region).toHaveAttribute('role', 'status');
+    expect(region).toHaveTextContent(/^4 entries$/);
+    t.client.on(SUMMARY, unavailable);
+    await minute();
+    expect(screen.getByTestId('subscriptions.load-failed')).toBeVisible();
+    expect(keys()).toHaveLength(4);
+    expect(region).toBeInTheDocument();
+    expect(region).toHaveTextContent(UNKNOWN);
+    expect(screen.queryByTestId('subscriptions.all.count')).toBeNull();
+    t.client.on(SUMMARY, figures);
+    await minute();
+    await waitFor(() => expect(region).toHaveTextContent(/^4 entries$/));
+    expect(region).toBeInTheDocument();
+  });
+
   it.each([
     ['an older hub names none at all', undefined],
     ['the hub names one the list does not hold', named([id(77)])],
@@ -1336,8 +1360,38 @@ describe("My subscriptions: the second agent program's own subscription", () => 
     openMenu(PROGRAM);
     fireEvent.click(within(own).getByTestId('subscriptions.row.login'));
     expect(await screen.findByTestId('settings')).toBeInTheDocument();
-    expect(address(router)).toBe('/subscriptions/access');
+    // the mark that opens this login there at once (`credentials.test.tsx`)
+    expect(address(router)).toBe('/subscriptions/access?renew=openai');
   });
+
+  it.each([
+    { provider: 'claude', key: id(1), renew: '1' },
+    { provider: 'openai', key: PROGRAM, renew: 'openai' },
+  ])(
+    'opens the login of the own subscription of $provider on "Model access" from its notification',
+    async ({ key, renew }) => {
+      const t = await world();
+      t.client.on(LIST, () => ({ subscriptions: [item(1, { primary: true, need: refused })] }));
+      const record = await storedRecord(t, KIND, SUBSCRIPTION, { id: id(1) });
+      t.client.on(`GET /v1/subscriptions/${id(1)}`, () => ({ owner_id: t.me.id, primary: true, record }));
+      const login = program({ state: 'exhausted', figure: figure(0, false), program: { need: refused } });
+      t.client.on(SUMMARY, () => asked(NOW, [id(1), PROGRAM], variant(NOW, [sub(id(1)), login])));
+      await assertServedPair(t.client);
+      const { router } = mount(
+        t,
+        PAGES,
+        notificationTarget({
+          kind: 'subscription.attention',
+          org_id: null,
+          target: { kind: 'subscriptions', subscription: key },
+        } as never),
+      );
+      expect(await screen.findByTestId('settings')).toBeInTheDocument();
+      // the mark that opens this login there at once (`credentials.test.tsx`)
+      expect(address(router)).toBe(`/subscriptions/access?renew=${renew}`);
+      expect(router.state.location.hash).toBe('#settings-credentials');
+    },
+  );
 
   it('names it in German', async () => {
     const t = await programWorld({});

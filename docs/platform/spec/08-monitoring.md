@@ -1403,7 +1403,7 @@ Nothing measured is null, never 0: a person without a measured CPU value is not 
 
 ### 6.3a Used device capacity per hour (feature `start_device_capacity`, ADR-1291)
 
-Below the chart "Net free over time" of the devices, on the start page and on the monitoring page, two hourly bar charts show the used device capacity: per UTC hour the measured CPU in core hours, one stacked by person and one by kind - Claude sessions (`session`), Ubuntu VMs (`workvm`) and CI runs (`ci`).
+Below the chart "Net free over time" of the devices, on the start page and on the monitoring page, two hourly bar charts show the used device capacity: per UTC hour the measured CPU in core hours, one stacked by person and one by kind - agent sessions (`session`), Ubuntu VMs (`workvm`) and CI runs (`ci`).
 They belong to the hub switch `start_device_capacity` of `src/agent_hub/features.json`; while it is off, the hub is built without the route `GET /v1/monitoring/runner-hours` (`03-api.md` §4.11), and the web client shows neither chart.
 The ranges are those of §6.3; the bars are the UTC hours the range's window touches, from the hour holding its start to the hour holding its end.
 

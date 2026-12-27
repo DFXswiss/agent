@@ -118,20 +118,27 @@ def _record_name(entry: dict[str, Any]) -> str | None:
 ORDER_PAUSES = (0.1, 0.15, 0.25, 0.4, 0.5)
 """The pauses before the figures are asked for again in seconds, the last one for every later time
 (SUB-SUMMARY-ORDER, SUB-HOURS-ORDER, SUB-USAGE-ORDER)."""
+ORDER_SECONDS = 60.0
+"""How long the figures are asked for again, from the first request on, however long the answers take."""
 ORDER_ASKS = 120
-"""How often the figures are asked for again: for about a minute."""
+"""How often they are asked for again at most: the pauses of about a minute."""
 SLEEP: Callable[[float], None] = time.sleep
+ELAPSED: Callable[[], float] = time.monotonic
 
 
 def ordered(account: Account, route: str, params: dict[str, str], *, waiting: str) -> dict[str, Any]:
     """The answer of `route` with its figures (SUB-SUMMARY-ORDER, SUB-USAGE-ORDER; SUB-HOURS-ORDER,
     `agent_platform.subhours`): the hub makes them after the request and names an `order` until they are there, by which
     they are asked for again - with every answer's own one, as the hub starts a new order for one it no longer keeps.
-    `hub_refused` (`waiting`) after `ORDER_ASKS` times."""
+    `hub_refused` (`waiting`) after `ORDER_SECONDS` or `ORDER_ASKS` times."""
     order: dict[str, str] = {}
+    end = ELAPSED() + ORDER_SECONDS
     for turn in range(ORDER_ASKS + 1):
         if turn:
-            SLEEP(ORDER_PAUSES[min(turn, len(ORDER_PAUSES)) - 1])
+            pause = ORDER_PAUSES[min(turn, len(ORDER_PAUSES)) - 1]
+            if ELAPSED() + pause > end:
+                break
+            SLEEP(pause)
         query = urlencode({**params, **order})
         # no `?` without a query: the hub signs and checks the target as received, where an empty query has no `?`
         answer: dict[str, Any] = account.call("GET", route + (f"?{query}" if query else ""))

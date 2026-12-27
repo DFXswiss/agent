@@ -129,7 +129,7 @@ packages that add them.
 - Code: `agent_exited`
   - Where: session failure
   - Class: `technical`
-  - Why it is needed: Claude Code ended unexpectedly
+  - Why it is needed: the agent program (either one) ended unexpectedly
   - Handling: the step the platform starts (E-05): the hub starts the session again by itself with the unanswered instruction (HOT-51, ADR-371, at most three times in a row); after that "Try again" or a follow-up prompt resumes the conversation (ADR-072)
   - Started by: hub, user
 - Code: `agent_gen_mismatch`
@@ -141,7 +141,7 @@ packages that add them.
 - Code: `agent_start_failed`
   - Where: session failure
   - Class: `technical`
-  - Why it is needed: Claude Code did not start in the guest
+  - Why it is needed: the agent program (either one) did not start in the guest
   - Handling: the step the platform starts (E-05): the hub starts the session again by itself with the unanswered instruction (HOT-51, ADR-371, at most three times in a row); after that "Try again" starts a new session
   - Started by: hub, user
 - Code: `already_assigned`

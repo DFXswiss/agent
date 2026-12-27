@@ -227,6 +227,11 @@ history keeps what a new request or a clearing replaces on the row itself."""
 SESSION_OUTSIDE_CLAIM = ("outside_claimed_at", "outside_claim_position")
 """The newest claim of a start outside the permitted model access (0108_outside_claims, loki/claims.py): a new claim
 replaces it and a later transition clears its position; the history keeps every value replaced or cleared."""
+SESSION_REASON = ("state_reason",)
+"""Why a session is in its state (20261227221201_session_history_state_reason): why a child waits without a device is
+replaced by the next judgement and cleared by its placement (`sessions/child_retry.py` `keep_reason`, `place`) without a
+transition or an audit row, so only the history keeps it."""
+SESSION_WATCHED = SESSION_PLACEMENT + SESSION_RELEASE + SESSION_OUTSIDE_CLAIM + SESSION_REASON
 
 HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
     {
@@ -508,20 +513,20 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
                 changed=True,
             ),
         ),
-        # an update fires only for a change of what is watched (`changed`): most updates of a session - its state, its
-        # transitions, a stop - change none of these columns; a delete keeps the whole row, as before
+        # an update fires only for a change of what is watched (`changed`): a transition that leaves the reason of the
+        # state as it is changes none of these columns; a delete keeps the whole row, as before
         "session": (
             Kept(
                 (("session", "id"),),
                 ("id",),
-                watched=SESSION_PLACEMENT + SESSION_RELEASE + SESSION_OUTSIDE_CLAIM,
+                watched=SESSION_WATCHED,
                 events="UPDATE",
                 changed=True,
             ),
             Kept(
                 (("session", "id"),),
                 ("id",),
-                watched=SESSION_PLACEMENT + SESSION_RELEASE + SESSION_OUTSIDE_CLAIM,
+                watched=SESSION_WATCHED,
                 events="DELETE",
                 suffix="history_delete",
             ),

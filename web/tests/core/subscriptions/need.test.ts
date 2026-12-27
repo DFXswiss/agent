@@ -153,13 +153,18 @@ describe('the need of a subscription', () => {
     );
     // a click that starts a login opens the own subscription's login at once ("Log in again"); every other way is
     // `loginPath`
-    expect(startLoginPath({ key: 'own', source: 'record', primary: true })).toBe(
-      `/subscriptions/access?${RENEW_PARAM}=1#settings-credentials`,
-    );
-    expect(startLoginPath({ key: 'a b', source: 'record', primary: false })).toBe('/subscriptions/all?login=a%20b');
-    expect(startLoginPath({ key: 'p', source: 'program', primary: false })).toBe(
-      '/subscriptions/access#settings-credentials',
-    );
+    // of either provider: the mark names the login to open
+    const own = (provider: string, renew: string, source: 'record' | 'program' = 'record') =>
+      expect(startLoginPath({ key: 'own', source, primary: source === 'record', provider })).toBe(
+        `/subscriptions/access?${RENEW_PARAM}=${renew}#settings-credentials`,
+      );
+    own('claude', '1');
+    own('openai', 'openai');
+    own('openai', 'openai', 'program');
+    for (const provider of ['claude', 'openai'])
+      expect(startLoginPath({ key: 'a b', source: 'record', primary: false, provider })).toBe(
+        '/subscriptions/all?login=a%20b',
+      );
   });
 });
 
