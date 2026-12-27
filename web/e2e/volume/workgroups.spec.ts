@@ -24,6 +24,7 @@ test('route:/o/:org/workgroups/:wg/vms', async ({ volume }, info) => {
     id: 'route:/o/:org/workgroups/:wg/vms',
     path: orgPath(volume.data, `/workgroups/${volume.data.wg}/vms`),
     ready: (page) => page.getByTestId('workgroups.vms.empty').or(page.getByTestId('workgroups.vms.item').first()),
+    primary: (page) => page.getByTestId('workgroups.vms.back'),
     also: ['list:workgroups.vms'],
   });
 });

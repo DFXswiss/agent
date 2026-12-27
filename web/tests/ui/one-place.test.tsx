@@ -839,6 +839,9 @@ const SUB_PAGES: Readonly<
     landing: '/settings/connections',
     module: 'src/ui/settings/sections/vault/VaultView.tsx',
   },
+  // every agent ever connected to the account and every row of its audit, from the two cards of the page "Account"
+  '/settings/agents': { landing: '/settings', module: 'src/ui/settings/sections/agents/AgentsScreen.tsx' },
+  '/settings/activity': { landing: '/settings', module: 'src/ui/settings/sections/agents/SecurityActivityScreen.tsx' },
   // the outdated VMs of one workgroup, from its row and the confirmation of "Switch now"
   '/o/:org/workgroups/:wg/vms': {
     landing: '/o/:org/workgroups',

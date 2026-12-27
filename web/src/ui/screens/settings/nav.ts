@@ -9,6 +9,8 @@ export const nav: NavEntry[] = [
     id: 'settings',
     order: 90,
     to: '/settings',
+    // the list pages of its cards "Connected agents" and "Security activity"
+    also: ['/settings/agents', '/settings/activity'],
     // the design's name of the tab: the account's profile, passkeys and agents
     labelKey: 'shell.page.profile',
     category: 'account',

@@ -404,6 +404,12 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
 - Route: `/settings`
   - Screen: account and security: the account ID, passkeys and recovery code, connected agents, sign out (§3.6, §8.3; ADR-642: a former anchor `/settings#<section>` leads to the page of that section)
   - Right: user
+- Route: `/settings/agents`
+  - Screen: every agent ever connected to the account, `?state=live|ended` the orchestrators or the earlier agents (§8.3)
+  - Right: user
+- Route: `/settings/activity`
+  - Screen: every row of the account's audit, newest first (§8.3)
+  - Right: user
 - Route: `/settings/preferences`
   - Screen: personal rules, push notifications, language, and the appearance – the theme (§2.5, §8.2a, §10.6, §12.3a)
   - Right: user
@@ -5029,6 +5035,7 @@ read names no source and says so).
   all access at once and keeps what it has already read.
   The notice after a pairing (`?agent=connected|failed`) is
   only a hint; the state shown is always the hub's list.
+  The card shows the newest ten orchestrators and the newest ten earlier agents (`state=live`, `state=ended`, `limit=10`), each with "Show all {n}" and the hub's total to `/settings/agents`, which keeps that half as its filter `state`.
 - An agent that runs in a session on DFX hardware (`session_id`) is shown "On DFX hardware, in a session of one of your
   tasks"; it is revoked with the reason `session_ended` when the session ends (`11-agent-access.md` §11).
 - "Organizations to confirm" (ADR-082 §9.1 as amended, `core/org/trust.ts`): the orgs an agent the user replaced or
@@ -5037,8 +5044,7 @@ read names no source and says so).
   Until then
   the org's devices are no readers of the user's credential key; the catch-up job then wraps it to them.
 - The audit view (§9.2) marks rows with `agent_id` "by agent <name>" ("by agent" when the name is not the user's).
-- "Security activity" (`GET /v1/me/audit`) shows the first ten rows, and "Show all" leads to its list page (§12.3c C3).
-  The list page is a windowed list like §9.2 (100 rows at first, 50 per move or page, at most 200 rendered, further pages by the hub's cursor while scrolling).
+- "Security activity" (`GET /v1/me/audit`) shows the newest ten rows, and "Show all {n}" with the hub's total leads to its list page `/settings/activity` (§12.3c C3), which reads on by the hub's cursor while it is scrolled.
 
 ### 8.4 Telegram (ADR-706)
 

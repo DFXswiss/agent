@@ -26,6 +26,7 @@ test('route:/o/:org/w/:wg/settings/logs', async ({ volume }, info) => {
     id: 'route:/o/:org/w/:wg/settings/logs',
     path: orgPath(volume.data, `/w/${volume.data.wg}/settings/logs`),
     ready: (page) => page.getByTestId('wg-settings.logs.query').first(),
+    primary: (page) => page.getByTestId('wg-settings.logs.all.back'),
     also: ['list:wg-settings.logs'],
   });
 });
@@ -35,6 +36,7 @@ test('route:/o/:org/w/:wg/settings/profiles', async ({ volume }, info) => {
     id: 'route:/o/:org/w/:wg/settings/profiles',
     path: orgPath(volume.data, `/w/${volume.data.wg}/settings/profiles`),
     ready: (page) => page.getByTestId('wg-settings.profile').first(),
+    primary: (page) => page.getByTestId('wg-settings.profiles.all.back'),
     also: ['list:wg-settings.profiles'],
   });
 });

@@ -68,6 +68,8 @@ export const VIEW_PATTERNS = {
   audit: ['/o/:org/audit'],
   settings: [
     '/settings',
+    '/settings/agents',
+    '/settings/activity',
     '/settings/preferences',
     '/settings/connections',
     '/settings/connections/vault',

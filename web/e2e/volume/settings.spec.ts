@@ -1,8 +1,8 @@
 // Volume gate (ADR-086 §4): the pages of the settings registry (ADR-642: the category "Account", the pages "Manage
 // subscriptions" and "Model access" of the category "AI subscriptions", "Organization skills" (ADR-433) and
 // "Credit and usage" of the organization, and the organization's "Task handling" of ADR-1012) and every settings
-// section on its page, for a member of a large org (the security activity of the agents section reads the user's
-// audit).
+// section on its page, for a member of a large org (the security activity reads the user's audit), and the list
+// pages of the cards of the page "Account".
 import type { Locator, Page } from '@playwright/test';
 import { orgPath, test } from './fixtures.ts';
 import type { VolumeData } from './data.ts';
@@ -111,6 +111,8 @@ const PAGES: readonly {
 // literal ids: the completeness check reads them from this file (`coversOf`)
 export const COVERS = [
   'route:/settings',
+  'route:/settings/agents',
+  'route:/settings/activity',
   'route:/settings/preferences',
   'route:/settings/connections',
   'route:/subscriptions/manage',
@@ -139,6 +141,7 @@ export const COVERS = [
   'settings:telegram',
   'settings:vault',
   'settings:work-notifications',
+  'list:settings.agents',
   'list:settings.agents.activity',
 ];
 
@@ -161,8 +164,27 @@ for (const view of PAGES) {
         id: `settings:${id}`,
         ready: () => section,
         primary: () => SECTIONS[id]!(page),
-        ...(id === 'activity' && { also: ['list:settings.agents.activity'] }),
       });
     }
   });
 }
+
+test('route:/settings/agents', async ({ volume }, info) => {
+  await openView(volume, info, {
+    id: 'route:/settings/agents',
+    path: '/settings/agents',
+    ready: (page) => page.locator('[data-testid="agents.all"]:not(:has([data-testid="agents.loading"]))'),
+    primary: (page) => page.getByTestId('agents.all.back'),
+    also: ['list:settings.agents'],
+  });
+});
+
+test('route:/settings/activity', async ({ volume }, info) => {
+  await openView(volume, info, {
+    id: 'route:/settings/activity',
+    path: '/settings/activity',
+    ready: (page) => page.getByTestId('agents.activity.row').first(),
+    primary: (page) => page.getByTestId('agents.activity.all.back'),
+    also: ['list:settings.agents.activity'],
+  });
+});

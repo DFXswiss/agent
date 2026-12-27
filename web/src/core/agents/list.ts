@@ -4,7 +4,9 @@
 //   opened with the user's identity key (`crypto/agent.ts`), one that does not open is an unknown agent (label null).
 //   Malformed rows are left out. `replaces` names the agent a row replaced at its confirmation (only rows from before ADR-432, else null);
 //   `remote` marks an agent paired from another computer (ADR-067; a row without it, from a hub of before KOR-42, is
-//   not remote). `own_identity`, `held_identity`, `gen`, `revoked_reason` and `session_id` (ADR-082; the orchestrator
+//   not remote). `loadAgentPage`: one page of the live or the ended agents with the hub's total, as the settings list
+//   them (`state`, `before`, `limit`); it leaves the slice alone.
+//   `own_identity`, `held_identity`, `gen`, `revoked_reason` and `session_id` (ADR-082; the orchestrator
 //   session on DFX hardware) are false/null in a row of a hub that does not send them; `pub` and `cert` (when the hub sends them) only for the job. `fetchAgentRows` is the checked list without labels (the background job `agents`).
 // - `revokeAgent` (`revoke.ts`, loaded when somebody disconnects): `DELETE /v1/me/agents/{id}`; `revokeAllAgents`: `DELETE /v1/me/agents` (→ the number revoked).
 //   Both take effect at once at the hub; the list is loaded again afterwards, then the log clean-up runs at once
@@ -18,6 +20,7 @@ import { openLabel } from '../crypto/agent';
 import { isUuid7 } from '../encoding/ids';
 import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
+import { LIMIT, type ListPage, pageTotal } from '../org/pages';
 import { RequestError, requestErrorCode } from '../requests/client';
 import { ACCOUNT_KIND, detailText, type NotificationRow } from '../store/slices/notifications';
 import {
@@ -104,35 +107,76 @@ export async function fetchAgentRows(client: Context['client']): Promise<Row[]> 
   return body.agents.filter(isRow);
 }
 
+/** The entries of `rows`, their labels opened with the identity key of the signed-in user. */
+async function openRows(context: Context, rows: () => Promise<readonly Row[]>): Promise<AgentEntry[]> {
+  const { userId, identity } = context.store.getState().me;
+  if (userId === null || identity === null) throw new RequestError('unauthorized');
+  const entries: AgentEntry[] = [];
+  for (const row of await rows()) {
+    const label = await openLabel(identity.kem, row.agent_id, userId, row.label_ct).catch(() => null);
+    entries.push({
+      agentId: row.agent_id,
+      state: row.state,
+      label,
+      createdAt: row.created_at,
+      confirmedAt: row.confirmed_at,
+      claimedAt: row.claimed_at,
+      lastUsedAt: row.last_used_at,
+      revokedAt: row.revoked_at,
+      replaces: row.replaces,
+      remote: row.remote === true,
+      ownIdentity: row.own_identity === true,
+      heldIdentity: row.held_identity === true,
+      gen: row.gen ?? null,
+      revokedReason: row.revoked_reason ?? null,
+      sessionId: row.session_id ?? null,
+    });
+  }
+  return entries;
+}
+
+/** The halves of the list the hub pages: the agents with access (or about to get it), and the ended ones. */
+export const AGENT_HALVES = ['live', 'ended'] as const;
+export type AgentHalf = (typeof AGENT_HALVES)[number];
+
+/** One page of the agents of `half` (null: all of them) newest first, below `before` (null: the newest). */
+export interface AgentPage extends ListPage<AgentEntry> {
+  /** Whether any live agent of the user holds a copy of the account key, whatever the page holds. */
+  readonly liveHeld: boolean;
+}
+
+export async function loadAgentPage(
+  context: Context,
+  half: AgentHalf | null,
+  before: string | null,
+  limit = LIMIT,
+): Promise<AgentPage> {
+  const query = new URLSearchParams({ limit: String(limit) });
+  if (half !== null) query.set('state', half);
+  if (before !== null) query.set('before', before);
+  let body: Readonly<Record<string, unknown>> = {};
+  const rows = await openRows(context, async () => {
+    const answer = await context.client.request('GET', `/v1/me/agents?${query.toString()}`);
+    if (!isRecord(answer) || !Array.isArray(answer.agents)) throw new HubError('unavailable', 200);
+    body = answer;
+    return answer.agents.filter(isRow);
+  });
+  return {
+    rows,
+    nextBefore: typeof body.next_before === 'string' ? body.next_before : null,
+    truncated: false,
+    ...pageTotal(body),
+    liveHeld: body.live_held === true,
+  };
+}
+
 /** Loads and opens the list (module comment); failures land in the slice with their code. */
 export async function loadAgents(context: Context): Promise<void> {
   const { store } = context;
   const generation = store.generation;
-  const { userId, identity } = store.getState().me;
   setAgentsLoading(store);
   try {
-    if (userId === null || identity === null) throw new RequestError('unauthorized');
-    const entries: AgentEntry[] = [];
-    for (const row of await fetchAgentRows(context.client)) {
-      const label = await openLabel(identity.kem, row.agent_id, userId, row.label_ct).catch(() => null);
-      entries.push({
-        agentId: row.agent_id,
-        state: row.state,
-        label,
-        createdAt: row.created_at,
-        confirmedAt: row.confirmed_at,
-        claimedAt: row.claimed_at,
-        lastUsedAt: row.last_used_at,
-        revokedAt: row.revoked_at,
-        replaces: row.replaces,
-        remote: row.remote === true,
-        ownIdentity: row.own_identity === true,
-        heldIdentity: row.held_identity === true,
-        gen: row.gen ?? null,
-        revokedReason: row.revoked_reason ?? null,
-        sessionId: row.session_id ?? null,
-      });
-    }
+    const entries = await openRows(context, () => fetchAgentRows(context.client));
     if (store.generation === generation) setAgents(store, entries);
   } catch (error) {
     if (store.generation === generation) setAgentsError(store, requestErrorCode(error));

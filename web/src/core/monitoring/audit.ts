@@ -841,8 +841,8 @@ export function parseAuditPage(body: unknown): AuditPage {
 }
 
 /** `GET /v1/me/audit` (the user's account audit, 11-agent-access.md section 7) for a page. */
-export function accountAuditTarget(before: string | null): string {
-  const query = new URLSearchParams({ limit: String(AUDIT_PAGE) });
+export function accountAuditTarget(before: string | null, limit = AUDIT_PAGE): string {
+  const query = new URLSearchParams({ limit: String(limit) });
   if (before !== null) query.set('before', before);
   return `/v1/me/audit?${query.toString()}`;
 }

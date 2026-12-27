@@ -187,6 +187,8 @@ SPA_ROUTES = (
     "/support/{org}/{wg}",
     "/support/{org}/{wg}/{task}",
     "/settings",
+    "/settings/agents",
+    "/settings/activity",
     "/settings/preferences",
     "/settings/connections",
     "/settings/connections/vault",

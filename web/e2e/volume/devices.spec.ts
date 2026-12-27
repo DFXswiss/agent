@@ -27,6 +27,7 @@ test('route:/o/:org/devices/all', async ({ volume }, info) => {
     id: 'route:/o/:org/devices/all',
     path: orgPath(volume.data, '/devices/all'),
     ready: (page) => page.getByTestId('devices.item').first(),
+    primary: (page) => page.getByTestId('devices.all.back'),
     also: ['list:devices'],
   });
 });
@@ -36,6 +37,7 @@ test('route:/o/:org/devices/invites', async ({ volume }, info) => {
     id: 'route:/o/:org/devices/invites',
     path: orgPath(volume.data, '/devices/invites'),
     ready: (page) => page.getByTestId('devices.invites.item').first(),
+    primary: (page) => page.getByTestId('devices.invites-all.back'),
     also: ['list:devices.invites'],
   });
 });
@@ -45,6 +47,7 @@ test('route:/o/:org/devices/:device', async ({ volume }, info) => {
     id: 'route:/o/:org/devices/:device',
     path: orgPath(volume.data, `/devices/${volume.data.device}`),
     ready: (page) => page.getByTestId('devices.vms.title'),
+    primary: (page) => page.getByTestId('devices.vms.back'),
     also: ['list:devices.vms'],
   });
 });

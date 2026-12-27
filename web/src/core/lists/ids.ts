@@ -50,6 +50,8 @@ export const LIST_IDS = [
   // the VMs of one group of a device on its page (ADR-796)
   'platform.fleet.vms',
   'settings.agents.activity',
+  // every agent ever connected to the account, the list page of the card "Connected agents"
+  'settings.agents',
   'monitoring.tree',
   // the full list of "Who used how much" of the monitoring page, the runner capacity per person (08-monitoring.md
   // section 6.3)

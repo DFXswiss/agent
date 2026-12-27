@@ -47,13 +47,6 @@
     "count": 1
   },
   { "file": "src/ui/settings/ReleaseChoice.tsx", "kind": "markup", "what": "list-markup.test.ts", "count": 1 },
-  { "file": "src/ui/settings/sections/agents/index.tsx", "kind": "limit", "what": "entries.length", "count": 1 },
-  {
-    "file": "src/ui/settings/sections/agents/SecurityActivity.tsx",
-    "kind": "list",
-    "what": "WindowedList",
-    "count": 1
-  },
   {
     "file": "src/ui/settings/sections/billing/index.tsx",
     "kind": "limit",
