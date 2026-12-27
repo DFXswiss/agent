@@ -16,6 +16,7 @@ import pytest
 
 from agent_hub.movedtarget import texts
 from agent_runner.github import watch
+from tests.platform import harness_text
 
 ROOT = Path(__file__).resolve().parents[2]
 TEXTS = ("images/harness/RULES.md", "CONTRIBUTING.md", "docs/pull-request-lifecycle.md")
@@ -38,7 +39,9 @@ the answer as well."""
 
 
 def flat(path: str) -> str:
-    return " ".join((ROOT / path).read_text(encoding="utf-8").split())
+    """The text on one line; the session rules together with their reference, which a session reads on demand."""
+    text = harness_text.whole() if path == TEXTS[0] else (ROOT / path).read_text(encoding="utf-8")
+    return " ".join(text.split())
 
 
 @pytest.mark.parametrize("path", TEXTS)

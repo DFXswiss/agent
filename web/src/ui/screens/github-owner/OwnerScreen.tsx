@@ -13,8 +13,8 @@
 // `pulls` of one of them; it computes no figure. An owner without a repository the user may see, and one of an
 // organization the user is no member of, read the same.
 import '../../../core/i18n/lazy/github-owner';
-import { type ReactNode, useCallback, useEffect, useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
+import { Link, useLocation, useParams } from 'react-router-dom';
 import { meOrgs } from '../../../core/account/session';
 import {
   type Entry,
@@ -107,7 +107,8 @@ const TONES: Readonly<Partial<Record<Total, Tone>>> = {
   times_due: 'warn',
   times_slow: 'bad',
 };
-const REPOS_ID = 'repositories';
+/** The cards of the repositories of an organization: the page may show several of them. */
+const reposId = (org: string): string => `repositories-${org}`;
 
 function useFigures(page: OwnerPage): (names: readonly Total[]) => Figure[] {
   const { t, locale } = useI18n();
@@ -129,7 +130,9 @@ function useFigures(page: OwnerPage): (names: readonly Total[]) => Figure[] {
             // the whole tile is the target, not only its number
             <Link
               className="hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-700 after:absolute after:inset-0"
-              to={behind === undefined ? `#${REPOS_ID}` : entriesPath(page.owner, { ...behind, org: page.org })}
+              to={
+                behind === undefined ? `#${reposId(page.org)}` : entriesPath(page.owner, { ...behind, org: page.org })
+              }
             >
               {text}
             </Link>
@@ -266,6 +269,12 @@ function Facts(props: { label: string; children: ReactNode; testId: string; link
   );
 }
 
+/** The hub holds nothing of it: neither "none" nor a zero. */
+function NeverRead() {
+  const { t } = useI18n();
+  return <span className="text-gray-600">{t('github-owner.read.never')}</span>;
+}
+
 function Pulls({ org, repo }: { readonly org: string; readonly repo: OwnerRepo }) {
   const { t } = useI18n();
   const count = useCount();
@@ -273,7 +282,7 @@ function Pulls({ org, repo }: { readonly org: string; readonly repo: OwnerRepo }
   return (
     <Facts label={t('github-owner.pulls')} testId="github-owner.pulls">
       {pulls === null ? (
-        <span className="text-gray-600">{t('github-owner.read.never')}</span>
+        <NeverRead />
       ) : pulls.open === 0 ? (
         <span className="text-gray-600">{t('github-owner.pulls.none')}</span>
       ) : (
@@ -366,6 +375,7 @@ function RepoCard({ page, repo, now }: { readonly page: OwnerPage; readonly repo
       <dl className="flex min-w-0 flex-col gap-3 px-4 pb-4">
         <Pulls org={page.org} repo={repo} />
         <Facts label={t('github-owner.ci')} testId="github-owner.ci">
+          {repo.pulls === null && repo.branches.length === 0 && <NeverRead />}
           {inFlow(repo.branches).map((branch) => (
             <span key={branch.name} className="inline-flex items-center gap-2" data-branch={branch.name}>
               {branch.name}
@@ -374,7 +384,9 @@ function RepoCard({ page, repo, now }: { readonly page: OwnerPage; readonly repo
           ))}
         </Facts>
         <Facts label={t('github-owner.releases')} testId="github-owner.releases">
-          {repo.releases.length === 0 ? (
+          {repo.pulls === null && repo.releases.length === 0 ? (
+            <NeverRead />
+          ) : repo.releases.length === 0 ? (
             <span className="text-gray-600">{t('github-owner.release.none')}</span>
           ) : (
             <span className="flex min-w-0 flex-col gap-3">
@@ -407,8 +419,10 @@ function Owner({ page }: { readonly page: OwnerPage }) {
       <Summary page={page} />
       <Ignored page={page} now={now} />
       <section
-        id={REPOS_ID}
-        className="flex min-w-0 scroll-mt-4 flex-col gap-4"
+        id={reposId(page.org)}
+        // the figures of the head lead here: the next Tab goes on from the cards, as after every link to a place
+        tabIndex={-1}
+        className="flex min-w-0 scroll-mt-4 flex-col gap-4 outline-none"
         aria-label={t('github-owner.repos.title')}
       >
         {/* two cards side by side where both have room; a single one takes the whole width, as the cards above it */}
@@ -422,28 +436,54 @@ function Owner({ page }: { readonly page: OwnerPage }) {
   );
 }
 
-/** The answer of the read asked last (`request`); the former one stays on the page while a live frame reads again. */
-function useOwner(
-  owner: string,
-  orgs: string | null,
-): { readonly found: OwnerFound | null; readonly retry: () => void } {
+/** What the page shows: `kept` are the organizations whose last read failed and whose page is the one before. */
+interface Shown extends OwnerFound {
+  readonly kept: readonly string[];
+}
+
+/** `found` with the page `before` of each organization whose read failed now, in the order of `orgs`. */
+function keep(found: OwnerFound, before: OwnerFound | null, orgs: readonly string[]): Shown {
+  const kept = (before?.pages ?? []).filter((page) => found.failed.some((item) => item.org === page.org));
+  const pages = [...found.pages, ...kept].sort((a, b) => orgs.indexOf(a.org) - orgs.indexOf(b.org));
+  return { pages, failed: found.failed, kept: kept.map((page) => page.org) };
+}
+
+/** The newest answer for the owner; it stays on the page while a live frame reads again and when that read fails. Each
+ *  answer counts that is newer than the one shown, so frames in quick succession never hold every one back. */
+function useOwner(owner: string, orgs: string | null): { readonly found: Shown | null; readonly retry: () => void } {
   const { app } = useAppEnv();
   const changes = useAnyChange(orgs);
   const [attempt, setAttempt] = useState(0);
   const subject = `${owner} ${orgs ?? ''}`;
-  const [answer, setAnswer] = useState<{ readonly subject: string; readonly found: OwnerFound } | null>(null);
+  const [answer, setAnswer] = useState<{ subject: string; asked: number; found: Shown } | null>(null);
+  const newest = useRef({ subject, asked: 0 });
   useEffect(() => {
-    if (orgs === null) return undefined;
-    let live = true;
-    void findOwner(app.tasks, orgs === '' ? [] : orgs.split(' '), owner).then((found) => {
-      if (live) setAnswer({ subject, found });
+    if (orgs === null) return;
+    const asked = newest.current.asked + 1;
+    newest.current = { subject, asked };
+    const each = orgs === '' ? [] : orgs.split(' ');
+    void findOwner(app.tasks, each, owner).then((found) => {
+      if (newest.current.subject !== subject) return;
+      setAnswer((last) => {
+        const before = last !== null && last.subject === subject ? last : null;
+        if (before !== null && before.asked > asked) return last;
+        return { subject, asked, found: keep(found, before?.found ?? null, each) };
+      });
     });
-    return () => {
-      live = false;
-    };
   }, [app, owner, orgs, subject, changes, attempt]);
   const retry = useCallback(() => setAttempt((value) => value + 1), []);
   return { found: answer !== null && answer.subject === subject ? answer.found : null, retry };
+}
+
+/** Shows the cards an address names (`#repositories-<org>`) once they stand, and again for every such link opened. */
+function useSection(ready: boolean): void {
+  const { hash, key } = useLocation();
+  useEffect(() => {
+    if (!ready || hash === '') return;
+    const section = document.getElementById(hash.slice(1));
+    section?.scrollIntoView?.({ block: 'start' });
+    section?.focus({ preventScroll: true });
+  }, [ready, hash, key]);
 }
 
 /** An owner this user sees nothing of, in the frame of the error pages (module comment). */
@@ -468,6 +508,7 @@ export function OwnerScreen() {
   const { owner = '' } = useParams();
   const { t, error } = useI18n();
   const { found, retry } = useOwner(owner, useOrgs());
+  useSection(found !== null);
   if (found !== null && found.pages.length === 0 && found.failed.length === 0) return <NoOwner owner={owner} />;
   return (
     <Page
@@ -509,7 +550,9 @@ export function OwnerScreen() {
         >
           {found.failed.map((item) => (
             <p key={item.org} data-code={item.code}>
-              {t('github-owner.failed', { error: error(item.code).title })}
+              {t(found.kept.includes(item.org) ? 'github-owner.failed.kept' : 'github-owner.failed', {
+                error: error(item.code).title,
+              })}
             </p>
           ))}
           <button type="button" className={BUTTON} onClick={retry} data-testid="github-owner.retry">
