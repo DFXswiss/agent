@@ -31,6 +31,7 @@ from agent_runner.sync import ws as runner_ws
 from tests.platform.hub.conftest import HubDatabase, start_hub
 from tests.platform.hub.fleet_beat import builds, built, idle
 from tests.platform.hub.monitoring.support import Watch
+from tests.platform.hub.monitoring.test_overview import ROOMY
 from tests.platform.hub.monitoring.test_stream import MEMORY
 from tests.platform.hub.orgs.support import Actor
 
@@ -1643,7 +1644,7 @@ def test_a_cut_list_keeps_the_state_totals_of_restricted_devices(
     reader = admin(watch)
     low, failing, unreachable = (watch.world.device("platform") for _ in range(3))
     watch.desk.online(low, M6)  # two VMs waiting in its queue: `capacity_low`
-    watch.desk.online(failing)
+    watch.desk.online(failing, ROOMY)  # its free RAM reported: no `unreported`, only its starts could restrict
     watch.desk.online(unreachable)
     watch.sample("device", unreachable.id, unreachable, reachable=False)
     stored = health.failures

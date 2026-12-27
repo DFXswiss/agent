@@ -9,6 +9,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta
 from typing import Any
 
+import psycopg
 import pytest
 
 from agent_hub.crypto.encoding import format_time
@@ -515,18 +516,20 @@ def test_the_late_work_reads_in_bounded_slices(watch: Watch, monkeypatch: pytest
     assert reached == clock - timedelta(minutes=38)
 
 
-def test_a_missing_cursor_row_reads_as_nothing_computed(watch: Watch) -> None:
-    """Review 2 of #3035, point 7: the migration seeds the cursor's row and no writer may delete it, but the reader
-    keeps its guard as its neighbours do (`agent_hub.monitoring.capacity.progress`, `runner_hours`): without the row
-    every step reads as not computed, through the real read of both routes."""
+def test_a_missing_cursor_row_reads_as_nothing_computed(watch: Watch, owner: psycopg.Connection[Any]) -> None:
+    """Review 2 of #3035, point 7: the migration seeds the cursor's row and the writer may not delete it (only the
+    owner can, as here), but the reader keeps its guard as its neighbours do (`agent_hub.monitoring.capacity.progress`,
+    `runner_hours`): without the row every step reads as not computed, through the real read of both routes."""
     run(watch, watch.now())
-    watch.desk.execute("DELETE FROM hub.fleet_step_cursor")
-    reader = admin(watch)
-    for path in (ROUTE, f"/v1/platform/fleet/{watch.own.id}/series"):
-        found = answer(reader, path, "1h")
-        assert found["computed_through"] is None
-        assert not any(point["computed"] for point in found["points"])
-    watch.desk.execute("INSERT INTO hub.fleet_step_cursor (id) VALUES (1)")
+    owner.execute("DELETE FROM hub.fleet_step_cursor")
+    try:
+        reader = admin(watch)
+        for path in (ROUTE, f"/v1/platform/fleet/{watch.own.id}/series"):
+            found = answer(reader, path, "1h")
+            assert found["computed_through"] is None
+            assert not any(point["computed"] for point in found["points"])
+    finally:
+        owner.execute("INSERT INTO hub.fleet_step_cursor (id) VALUES (1)")
 
 
 def test_the_computed_flag_follows_the_cursor() -> None:
