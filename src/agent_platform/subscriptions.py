@@ -1848,7 +1848,7 @@ def session_served(block: object, names: OwnNames) -> dict[str, Any] | None:
     return shown
 
 
-CANDIDATE_TEXTS = ("subscription_id", "label", "reason", "measured_at", "until")
+CANDIDATE_TEXTS = ("provider", "subscription_id", "label", "reason", "measured_at", "until")
 DECISION_FLAGS = ("applied", "most_free", "in_flight")
 DECISION_SHOWN = ("seq", "trigger", "decided_at", "kind", "source", "wait", "reason", *DECISION_FLAGS)
 DECISION_TEXTS = {
@@ -1950,7 +1950,8 @@ def _candidate(item: dict[str, Any], names: OwnNames) -> dict[str, Any]:
     """A subscription of a decision as the tool shows it, named as `list` names it: an own record by its `name`,
     another owner's by its `label` (`shared-` and the last eight characters of its ID), a token file by its label and
     one the hub sent without a name by none; its figure as `subscriptions summary` writes it (`net_free`, with
-    `net_free_percent` the hub's number). `address_fallback` stands beside the title when that is the stored address
+    `net_free_percent` the hub's number) and its `provider` as the hub names it, null when it names none (an older hub,
+    a record that is gone). `address_fallback` stands beside the title when that is the stored address
     of an undecodable token (`subaddresses.address_fallback`)."""
     record, free = item.get("subscription_id"), item.get("free_percent")
     own = {} if record is None else names.get(record)
@@ -1959,6 +1960,7 @@ def _candidate(item: dict[str, Any], names: OwnNames) -> dict[str, Any]:
     naming: dict[str, Any] = {} if record is None else names.title(str(record))
     return {
         **{key: value for key, value in item.items() if key != "free_percent"},
+        "provider": item.get("provider"),
         "own": bool(own),
         "name": own.get("name"),
         # an own record's address (null: none) and what the page shows for it (`email_text`): it or nothing
@@ -2072,6 +2074,15 @@ def _usage_entry(item: object) -> dict[str, Any]:
     ):
         raise unverified("response_invalid")
     return item
+
+
+def _provided(person: dict[str, Any]) -> dict[str, Any]:
+    """The `subscriptions` of a person of `usage`, each with its `provider` (null when the hub names none, an older
+    one); empty for a person whose answer lists none."""
+    uses = person.get("subscriptions")
+    if not isinstance(uses, list):
+        return {}
+    return {"subscriptions": [{"provider": None, **use} if isinstance(use, dict) else use for use in uses]}
 
 
 def _by_session_valid(rows: object) -> bool:
@@ -2223,7 +2234,9 @@ def usage_overview(
             }
             for person in entry["people"]
         ]
-        row: dict[str, Any] = {**entry, "name": named.get("name"), "email": named.get("email"), "people": people}
+        # null: an older hub names no provider, and its figures are of both programs' subscriptions, so none is guessed
+        row: dict[str, Any] = {"provider": None, **entry, "people": people}
+        row.update(name=named.get("name"), email=named.get("email"))
         if named.get("status") == "unverifiable":
             # a record that does not verify says so here too, with its code and repair (ADR-082 section 9.14)
             row.update({key: named[key] for key in ("status", "code", "next") if key in named})
@@ -2233,7 +2246,12 @@ def usage_overview(
         found.append({**(row if entry["own"] else foreign_label(row)), **title})
     # per person across subscriptions, the most consumed first (the owner's decision of 2026-12-11), as the hub sends it
     overall = [
-        {**person, "name": people_names.get(person["user_id"]), "you": person["user_id"] == account.user_id}
+        {
+            **person,
+            **_provided(person),
+            "name": people_names.get(person["user_id"]),
+            "you": person["user_id"] == account.user_id,
+        }
         for person in answer.get("people") or []
         if isinstance(person, dict) and isinstance(person.get("user_id"), str)
     ]

@@ -185,9 +185,10 @@ def test_the_notice_record_of_the_sweep_stays_below_100_ms(
         UUID(str(ops.desk.org)),
         "invented-org/invented-records",
         "c" * 40,
-        ("waits-for:dev-one",),
+        True,
         UUID(task),
         UUID(pull_id),
+        waits_login="dev-one",
         records=kinds.level(ops.hub.app.state.hub.config.features, "notice"),
     )
     assert pull.records != kinds.OFF  # the test hub's switches: every one on

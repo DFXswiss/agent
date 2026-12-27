@@ -1,0 +1,53 @@
+<!-- when: before you start a check or a heavy test run of a pull request, or push after its Review 1 -->
+# The order of the runs
+
+This is the whole rule; every other text links to it.
+It holds for every pull request and every way to start a run, and it binds a session, a platform job and a person alike.
+
+1. Review 1 of the current head comes first.
+   Until it stands without a defect that holds the merge, nothing starts: no light check, no heavy run, no label `ci`.
+2. Then the light checks of exactly that head start, by themselves (topic `ci`).
+3. A heavy run starts only when every light check of that head is green.
+   A red, cancelled, missing or still running one means: no heavy run.
+4. A new head starts again at 1.
+
+Forbidden are a heavy run before green light checks, a light check before a Review 1 without a defect, and a start by
+hand that goes around the order: `gh workflow run`, `test.run`, `github.workflow_dispatch`, a comment such as
+`/agent-ci run`, or the label `ci`.
+A person's order to start a run means its place in this order, not an earlier one.
+
+- The whole way is: Review 1, light checks fully green, heavy runs, their rows, the check of the rows.
+  No light check asks for the row of a heavy run, so there is no exception to "fully green".
+  Where a repository has a check of the rows, such as `heavy test rows` in `DFXswiss/agent`, it is no light check: it is
+  red until each touched heavy run has a renewed row that passed or is ignored, and holds Ready and the merge through
+  the hub.
+  A branch whose workflow file is older than that check takes the base branch in first: its light checks still ask for
+  the rows and cannot turn green before the heavy runs.
+- Review 1 carries over to a new head in three cases only, and in each the light checks must be green again there before
+  a heavy run starts:
+  - the head only takes the base branch in, also with a conflict in nothing but CSV files, and the reviews are records
+    (topic `reduced-review`);
+  - it changes only screenshot baselines that a visual review approved;
+  - the hub recorded the carry in the working mode `coordinator`.
+- Every other head needs its own Review 1, also one that only enters rows or changes only Markdown.
+  The reduced review of a conflict resolution is such a Review 1.
+- So the rows of the heavy runs make a new head that carries nothing over.
+  Do all heavy runs at the reviewed head, one after the other, and push their rows together in one commit.
+  The new head needs Review 1 and green light checks again, then Review 2; the heavy runs do not run again for it.
+- Where nobody orders a Review 1, the light checks start without one: a release pull request that a bot opened, the
+  pull request of a measuring run, and one that no task leads.
+  A heavy run waits for green light checks there too.
+- Before Review 1 you check your own files: lint, format, types, the light tests you name by file, and the measurement
+  of a single endpoint or page.
+  These are neither the light checks of the head nor a heavy run, and neither is a workflow that only makes files, such
+  as visual baselines.
+
+## Heavy runs
+
+- A heavy run is every test that is no light check: a run of the list of test runs, a workflow that starts such runs, a
+  heavy suite and a heavy check of the platform.
+  Not counted are the light checks and the measurement of a single endpoint or page.
+- At most one heavy run at a time per pull request, whoever starts it: the next one starts when the last has ended.
+  It takes at most one test VM or GitHub runner, also for several suites of one start, for the shards of one suite and
+  for a run without a pull request.
+  Do not spread work over several pull requests, branches or tasks to get around this.

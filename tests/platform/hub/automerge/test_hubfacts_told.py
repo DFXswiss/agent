@@ -33,6 +33,7 @@ from agent_hub.pulls import ready as ready_job
 from agent_hub.pulls.github_app import GitHubAppError, RateGuard, RestAnswer
 from agent_hub.pulls.queue import DirtyQueue, Key
 from agent_hub.pulls.told import AGAIN_S, KEYS_MAX, TOLD, Told
+from agent_hub.pulls.told import again as told_again
 from tests.platform.hub.automerge import support
 from tests.platform.hub.automerge.test_executor_handover import kept
 from tests.platform.hub.automerge.test_hubdecide import requests
@@ -235,6 +236,40 @@ def test_a_delivery_announces_the_pull_requests_it_changed_and_wakes_the_job(mon
     assert woken == ["pulls.ready"]
     handoff.enqueue([handoff.Read(Key.repo(repo), "issues")], DirtyQueue())
     assert woken == ["pulls.ready"]
+    queue = DirtyQueue()
+    assert handoff.enqueue(handoff.Reads(unread=[(repo, 3)]), queue) == 0  # a check ended, the CI state stayed
+    assert set(TOLD.known()) == {(repo, 1), (repo, 3)}
+    assert woken == ["pulls.ready"] * 2
+
+
+def test_a_build_asked_for_once_more_wakes_the_job_when_it_is_due(monkeypatch: pytest.MonkeyPatch) -> None:
+    woken: list[float] = []
+    monkeypatch.setattr("agent_hub.pulls.told._monotonic", lambda: 100.0)
+    monkeypatch.setattr("agent_hub.pulls.told.wake", lambda _job, after: woken.append(after))
+    key = (uuid4(), 1)
+    for _ in AGAIN_S:
+        told_again(key)
+        TOLD.served(key, TOLD.last)
+    told_again(key)  # every wait was used
+    assert tuple(woken) == AGAIN_S
+
+
+@pytest.mark.parametrize(
+    ("changes", "woken"),
+    [
+        ([], []),
+        (["waiting", "merged"], []),
+        (["readied"], ["prflow.ready"]),
+        (["waiting", "ordered"], ["merging.execute"]),
+    ],
+)
+def test_a_decision_from_a_devices_report_wakes_its_writer(
+    monkeypatch: pytest.MonkeyPatch, changes: list[str], woken: list[str]
+) -> None:
+    found: list[str] = []
+    monkeypatch.setattr(hubdecide, "wake", found.append)
+    hubdecide.wake_writers(changes)
+    assert found == woken
 
 
 # ------------------------------------------------------------------------------------------------------ the builds
@@ -404,6 +439,58 @@ def test_a_budget_that_runs_low_leaves_one_builder(checkpoints: Checkpoints, mon
     monkeypatch.setattr(hubfacts, "build", build)
     assert lane(scene, *[built() for _ in range(9)]) == 9
     assert max(flying) == 1
+
+
+def while_one_builds(monkeypatch: pytest.MonkeyPatch, takes: list[Any], during: Any) -> list[Any]:
+    """`_next_told` while another build is in flight: `takes` is what each take finds, `during` runs at each poll; what
+    was taken and, last, the answer."""
+    state = hubfacts._Lane(began=time.monotonic())
+    taken: list[Any] = []
+    state.now_at.add((uuid4(), 99))
+
+    def take(*_args: Any) -> Any:
+        taken.append(takes[len(taken)])
+        return taken[-1]
+
+    allowed = [True]
+
+    async def poll(_seconds: float) -> None:
+        during(state, allowed)
+
+    monkeypatch.setattr(hubfacts, "_take_told", take)
+    monkeypatch.setattr(asyncio, "sleep", poll)
+    found = asyncio.run(hubfacts._next_told(None, {}, state, lambda: allowed[0]))
+    return [*taken, found]
+
+
+def test_an_idle_builder_takes_nothing_once_the_budget_ran_low(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Red on the old state: the budget was asked before the wait only, so the event during it was built all the
+    same."""
+
+    def during(_state: Any, allowed: list[bool]) -> None:
+        allowed[0] = False
+        TOLD.tell([(uuid4(), 1)])
+
+    assert while_one_builds(monkeypatch, [None, "job"], during) == [None, None]
+
+
+def test_an_idle_builder_takes_a_retry_when_it_is_due(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Red on the old state: only an event ended the wait, so the retry waited for the end of the other build."""
+    now = [100.0]
+    monkeypatch.setattr("agent_hub.pulls.told._monotonic", lambda: now[0])
+    key, polls = (uuid4(), 1), []
+    assert TOLD.again(key)  # the first one is due at once
+    TOLD.served(key, TOLD.last)
+    assert TOLD.again(key)
+
+    def during(state: Any, _allowed: list[bool]) -> None:
+        polls.append(now[0])
+        now[0] += 1.0
+        if len(polls) > AGAIN_S[1]:  # the other build ends, too late
+            state.now_at.clear()
+
+    assert while_one_builds(monkeypatch, [None, "job"], during) == [None, "job", "job"]
+    assert len(polls) == AGAIN_S[1]
 
 
 @pytest.mark.parametrize(
@@ -655,6 +742,77 @@ def test_a_wake_begins_the_next_pass_at_once() -> None:
         assert not job_runner.wake("test.woken")
 
     asyncio.run(run())
+
+
+@pytest.mark.parametrize("after", [0.0, 0.2])
+def test_a_wake_ends_the_delay_before_the_first_pass(after: float) -> None:
+    """Red on the old state: the job took wakes only after its first delay, so a merge ordered right after a start of
+    the hub waited it out."""
+    passes: list[float] = []
+
+    async def run() -> float:
+        job = job_runner.Job(
+            "test.woken",
+            3600,
+            lambda _context: passes.append(time.monotonic()),
+            initial_delay_seconds=3600,
+            wakeable=True,
+        )
+        jobs = job_runner.JobRunner([job], None, workers=1, start_offsets=job_runner.no_offsets)
+        jobs.start()
+        await asyncio.sleep(0.05)
+        assert not passes
+        began = time.monotonic()
+        assert job_runner.wake("test.woken", after=after)
+        async with asyncio.timeout(MERGE_SECONDS):
+            while not passes:
+                await asyncio.sleep(0.01)
+        await jobs.stop()
+        return passes[0] - began
+
+    assert asyncio.run(run()) >= after - 0.05
+
+
+def test_the_last_check_reaches_the_executor_through_the_jobs_in_time(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The whole way in the running jobs: the hand-off of the last check wakes `pulls.ready`, its build is decided, and
+    the order wakes the merge executor, all within 5 seconds and without a pass of either job by its interval."""
+    scene = told_scene(checkpoints, monkeypatch)
+    kept(checkpoints)
+    policy.set_hand_over(True)
+    reader_app: Any = scene.reader.app
+    own = SimpleNamespace(guard=None, rest=reader_app.rest)
+    monkeypatch.setattr("agent_hub.github_access.client_for", lambda _config, **_named: own)
+    monkeypatch.setattr(ready_job._Lane, "app", None)
+    monkeypatch.setattr(ready_job._Lane, "loop", None)
+    monkeypatch.setitem(pull_reader._state, "reader", scene.reader)
+    changed(scene, **FINISHED)
+    scene.builds = [built()]
+    began: list[int] = []
+    execute = job_runner.Job(
+        merge_requests.EXECUTE_JOB, 3600, lambda _context: began.append(requests(checkpoints)), wakeable=True
+    )
+    jobs = [
+        replace(job, interval_seconds=3600, initial_delay_seconds=3600)  # neither runs without a wake
+        for job in (ready_job.JOB, execute)
+    ]
+
+    async def run() -> float:
+        runner = job_runner.JobRunner(jobs, scene.context, workers=2, start_offsets=job_runner.no_offsets)
+        runner.start()
+        await asyncio.sleep(0.05)
+        started = time.monotonic()
+        handoff.enqueue([handoff.Read(Key.pull(scene.repo.id, support.NUMBER), "check", throttled=True)], DirtyQueue())
+        async with asyncio.timeout(3 * MERGE_SECONDS):
+            while not began:
+                await asyncio.sleep(0.01)
+        took = time.monotonic() - started
+        await runner.stop()
+        return took
+
+    assert asyncio.run(run()) < MERGE_SECONDS
+    assert began == [1]
 
 
 # --------------------------------------------------------------------------------------------- the waiting reason

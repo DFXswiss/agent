@@ -1219,7 +1219,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Die Plattform umgeht nie eine Prüfung.
 - **Umsetzung:** teils – Live-Bild mit Klickweitergabe für die Abo-Anmeldung (KOR-73); echte VNC-Verbindung zur
   Anmelde- und Browser-Sandbox für die eigene Identität des Inhabers über das Agentenwerkzeug
-  ([ADR-106](adr/106-vnc-when-a-human-is-needed.md)); die Fernsteuerung direkt auf agent.dfx.swiss folgt.
+  ([ADR-106](adr/106-vnc-when-a-human-is-needed.md)) oder mit dem Knopf „Bildschirm übernehmen“ auf agent.dfx.swiss (ADR-106 Abschnitt 3a).
   **Neu
   gefasst durch [E-55](#e-55)** (2026-12-04): Die Regel gilt für den handelnden Client, nicht für eine Art von Konto –
   die Prüfung löst der Inhaber des Kontos in einem Client, den er selbst bedient, mit welcher Anmeldemethode auch
@@ -2327,6 +2327,12 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Ein grüner Status bleibt bis zum nächsten Lauf stehen, auch wenn ein Ergebnis inzwischen zu alt ist (ADR-2559 Punkt 14).
   Seit 2026-12-26 läuft das Release-Gate wie eine gewöhnliche Prüfung: beim Öffnen und Wiederöffnen, bei jedem Push des Release-Pull-Requests und über den Re-run-Knopf von GitHub, nie nach Zeitplan ([ADR-1065](adr/1065-a38-test-and-review-protocol.md) Abschnitt 13).
   Release-Review und Cloudflare-Security-Review bleiben Pflicht.
+- **Since 2026-12-27 [ADR-3478](adr/3478-review-1-then-the-light-checks-then-the-heavy-runs.md)** (owner order of the same day): the order of the runs of a pull request is fixed.
+  Review 1 of the current head comes first; only without a defect do its light checks start; only when all of them are green may a heavy run start.
+  No start by hand goes around it.
+  Their rows follow, and the check `heavy test rows`, which is no light check, holds every Ready and merge through the hub until they are there.
+  The sentences above that put targeted runs before Review 1 hold for quick checks and light tests only.
+  The whole rule stands in [`images/harness/topics/run-order.md`](https://github.com/DFXswiss/agent/blob/develop/images/harness/topics/run-order.md).
 
 <a id="e-60"></a>
 
@@ -4563,6 +4569,12 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   A step with `reserved_approval` names the sentence of the rule that reserves it for a person; without such a sentence the session does it itself.
   Each person sees their open steps of every organization in one list until each is closed.
   A session started only to talk answers in the chat ([ADR-2911](adr/2911-sessions-ask-nothing-open-steps-for-a-person.md)).
+- **Amendment of 2026-12-27:** The open step of a session is gone as well.
+  A session hands nothing to a person and waits for none: the hub refuses `person.request` of a session like a question, and it sends a session back to work whose last answer offers a choice or parks work on a person.
+  The session works its order to the end by its own recommendation and records its decisions.
+  What a protection makes technically impossible for it (a merge grant, the release route into `main`, a passkey) stays undone; it finishes everything else and says in one plain sentence what it did not do and why.
+  Nothing waits for that sentence.
+  The list of a person shows the tasks people assign to them and the steps recorded before; no session adds one.
 
 <a id="e-99"></a>
 
