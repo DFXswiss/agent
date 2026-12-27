@@ -201,9 +201,9 @@ def test_a_document_created_again_right_before_the_write_stays(tool: Tool, hub: 
     assert stored(hub, account, "repositories") == [OTHER, "example-org/third"]
 
 
-@pytest.mark.parametrize(("family", "kind"), sorted(API_KEY_KINDS.items()))
+@pytest.mark.parametrize(("family", "key_kind"), sorted(API_KEY_KINDS.items()))
 def test_an_api_key_created_again_right_before_a_write_is_kept(
-    tool: Tool, hub: HubFake, account: User, family: str, kind: str
+    tool: Tool, hub: HubFake, account: User, family: str, key_kind: str
 ) -> None:
     """A write without a guard judges nothing, so it is not made again on a record another client created after a
     deletion: the hub's refusal is the answer, and the replacement key stays."""
@@ -212,17 +212,17 @@ def test_an_api_key_created_again_right_before_a_write_is_kept(
     write = hub.r_credential_put
     writes: list[str] = []
 
-    def raced(request: Any, body: Any, found: str) -> tuple[int, Any]:
+    def raced(request: Any, body: Any, kind: str) -> tuple[int, Any]:
         if not writes:
-            seal(hub, account, found, {"key": "sk-test-replacement"})
-        writes.append(found)
-        return write(request, body, found)
+            seal(hub, account, kind, {"key": "sk-test-replacement"})
+        writes.append(kind)
+        return write(request, body, kind)
 
     hub.override("r_credential_put", raced)
     code, answer = tool.run(*store, stdin="sk-test-late")
     assert (code, answer["error"], answer["hub_error"]) == (1, "hub_refused", "request_invalid")
-    assert writes == [kind]
-    record = hub.credentials[(account.id, kind)]["record"]
+    assert writes == [key_kind]
+    record = hub.credentials[(account.id, key_kind)]["record"]
     kept = open_credential(account.cred_keys[record["header"]["epoch"]], record, account.identity.sig_public())
     assert parse_json(kept) == {"key": "sk-test-replacement"}
 

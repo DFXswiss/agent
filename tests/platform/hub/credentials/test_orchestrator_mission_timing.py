@@ -177,13 +177,15 @@ def test_the_calls_of_the_mission_answer_within_100_ms(
 
     def created(record_id: str) -> Json:
         """A first version of the state under `record_id`, with no state stored."""
-        writer.browser.delete(f"{path}/{STATE}")
+        assert writer.browser.delete(f"{path}/{STATE}").status_code in (200, 404)
         return desk.record(writer, STATE, epoch=current[0], record_id=record_id, body=BODIES[STATE])
 
     status(writer.browser.delete(f"{path}/{STATE}"), 200)
     figures[f"DELETE {path}/{STATE}"] = slowest_sent(
         again, lambda _stored: status(writer.browser.delete(f"{path}/{STATE}"), 200)
     )
+    # the clock of the test stands still, so the writer's bucket never refills and the calls so far nearly emptied it
+    desk.hub.app.state.hub.limiter._buckets["session"].clear()
     figures[f"PUT {path}/{STATE} (created)"] = slowest_sent(
         lambda: created(uuid7()), lambda record: status(desk.put(writer, record, 0), 200)
     )
@@ -193,6 +195,9 @@ def test_the_calls_of_the_mission_answer_within_100_ms(
     figures.update(_at_hub(at_hub))
     print(f"\n{TRIES} calls each")
     report(figures)
+    for item in sorted(at_hub.snapshot().statements, key=lambda kept: kept.largest, reverse=True)[:3]:
+        print(f"long statement: {item.largest * 1000:.1f} ms of {item.count}, {item.owner}: {item.shape.text[:120]!r}")
+    print(f"machine at the end: {statement_budget.pressure()}")
     # the look for a deleted record's ID is one probe of its index, whatever the number of versions (`written_before`)
     plan = "\n".join(
         str(line) for (line,) in desk.world.rows(f"EXPLAIN {records.WRITTEN_BEFORE}", uuid.UUID(writer.id), state)

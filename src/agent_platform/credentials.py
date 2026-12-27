@@ -590,7 +590,13 @@ def read_record(account: Account, kind: str) -> tuple[dict[str, Any] | None, dic
 
 
 def _put(
-    account: Account, kind: str, body: dict[str, Any], guard: Guard | None, plain: Fields | None, new_id: str | None
+    account: Account,
+    kind: str,
+    body: dict[str, Any],
+    guard: Guard | None,
+    plain: Fields | None,
+    *,
+    new_id: str | None,
 ) -> dict[str, Any]:
     record, current = read_record(account, kind)
     if record is not None and not _names_kind(record, kind):
@@ -645,9 +651,9 @@ def put_record(
     (`_another_record`) is written over by no retry, except with `judges_record`: the caller's `guard` holds the ID of
     the stored record against its base or builds `body` from that record's content (`agent_platform.mission`)."""
     try:
-        return _put(account, kind, body, guard, plain, new_id)
+        return _put(account, kind, body, guard, plain, new_id=new_id)
     except PlatformError as error:
         conflict = error.fields.get("hub_error") == "version_conflict"
         if not conflict and not (judges_record and _another_record(error)):
             raise
-    return _put(account, kind, body, guard, plain, new_id)
+    return _put(account, kind, body, guard, plain, new_id=new_id)
