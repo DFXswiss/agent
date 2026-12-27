@@ -1213,7 +1213,7 @@ SUMMARY_BOTH = "summary_both"
 its repository requires, the English and the German one (`rules.text.wording`). False holds Ready alone
 (`conditions.ready_wanted`, `agent_hub.operations.readying.refusal_of`); a merge never asks it, so it is no part of the
 facts key (`facts_of`). Kept facts built before it lack it, which holds nothing."""
-TEXT_VERSION = "summary-marks"
+TEXT_VERSION = "summary-links"
 """The version of the text check (`rules.text`): a new one has the title and text of every open pull request judged
 once more (`agent_hub.contexts.watch.text_mark`), so the task of one that breaks a new rule is told although nothing
 of the pull request moved (ADR-702, amendment of 2026-12-26)."""

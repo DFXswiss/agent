@@ -1272,10 +1272,20 @@ punctuation (`-`, `...`, `?`), `TODO`, `TBD`, `TBA` or `n/a`. One run of punctua
 a long run in every way before they failed (quadratic time)."""
 _REFERENCE = re.compile(r"&(?:#[xX]?[0-9a-fA-F]{1,7}|[A-Za-z][A-Za-z0-9]{1,31});")
 """An HTML character reference (`&nbsp;`, `&#160;`): alone it is no word (`_worded`)."""
-_TARGET = re.compile(r"!?\[([^\[\]]*)\]\([^()]*(?:\([^()]*\)[^()]*)*\)")
-"""A link or an image with its address, which nobody sees; its text is group 1 (`_worded`)."""
-_MARKERS = re.compile(r"^(?:(?:[-+>]|#{1,6}|\d{1,9}[.)]|\[[ xX]\])(?:\s+|$))+")
-"""The marks a line starts with: list items, block quotes, headings and check boxes, also nested (`_worded`)."""
+_PLAIN = r"(?:[^\s()\\]|\\[()\\]?)*+"
+"""The characters of an address without a bare parenthesis; possessive, so a long one is read once."""
+_NESTED = 32
+"""How deep the parentheses of an address may nest, the bound of GitHub's own Markdown."""
+_ADDRESS = rf"{_PLAIN}(?:\(" * _NESTED + _PLAIN + rf"\){_PLAIN})*+" * _NESTED
+"""An address with balanced parentheses and without a space, as Markdown reads it."""
+_TARGET = re.compile(
+    rf"!?\[([^\[\]]*)\]\(\s*+(?:<[^<>]*>|{_ADDRESS})" + r"""(?:\s++(?:"[^"]*"|'[^']*'|\([^()]*\)))?\s*+\)"""
+)
+"""A link or an image with its address and title, which nobody sees; its text is group 1 (`_worded`). Other words in
+the parentheses (`[](Two words.)`) make no link, so a person reads them."""
+_MARKERS = re.compile(r"^(?:(?:>|(?:[-+]|#{1,6}|\d{1,9}[.)]|\[[ xX]\])(?=\s|$))\s*)+")
+"""The marks a line starts with: list items, block quotes (also without a space, `>Text`), headings and check boxes,
+also nested (`_worded`)."""
 _NONE = re.compile(
     r"^[\W_]*(?:none|nope|nothing|nobody|no|nein|keiner|keine?|nichts|not\s+applicable|not\s+needed)(?![^\W_])",
     re.IGNORECASE,
