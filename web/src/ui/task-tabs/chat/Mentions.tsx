@@ -4,7 +4,8 @@
 //   (`core/work/watchers.ts` `nameable`, from the verified log - nobody else, invariant 2; a support person is no person
 //   of the log; the writer is left out). The arrow keys move through the list, Enter inserts `@[<name>](user:<id>)` at
 //   the caret of the prompt and gives the prompt the focus after it; Escape closes the picker and gives the focus back
-//   to its button. At most `SHOWN` people stand in the list, with the shared picker's note of how many match.
+//   to its button. At most `SHOWN` people stand in the list, with the shared picker's note of how many match, its
+//   order of the matches and its numbers for people of one name (`lists/choices.ts`).
 //   It is not `lists/Picker.tsx` (REVIEW.md "Deviation", named in ADR-906 section 13): that picker is a dialog's list of
 //   choices, its search shown only beyond its bound and each row a control of its own; this one completes at the caret
 //   of the prompt - a combobox whose search field keeps the focus while the arrow keys move the active option
@@ -51,6 +52,7 @@ import { byName, mentionText, nameable } from '../../../core/work/watchers';
 import { useFocusAfter } from '../../a11y/focusAfter';
 import { LiveRegion } from '../../a11y/LiveRegion';
 import { useI18n } from '../../i18n';
+import { useChoices } from '../../lists/choices';
 import { personName } from '../../names/names';
 import { useDirectory, useOrgView } from '../../screens/tasks/hooks';
 import '../../../core/i18n/lazy/lists';
@@ -210,6 +212,10 @@ export function heldLatest(held: HeldNotices, event: string | null): void {
 /** The most people the list shows at once (a search narrows it). */
 const SHOWN = 8;
 
+type Nameable = ReturnType<typeof byName>[number];
+const personKey = (person: Nameable): string => person.user;
+const personText = (person: Nameable): string => person.name;
+
 export function MentionPicker({
   task,
   text,
@@ -240,10 +246,8 @@ export function MentionPicker({
     () => byName(nameable(state, task.wg_id, userId), (user) => personName(t, directory, user)),
     [state, task.wg_id, userId, directory, t],
   );
-  const matches = useMemo(() => {
-    const needle = search.trim().toLowerCase();
-    return people.filter((person) => person.name.toLowerCase().includes(needle));
-  }, [people, search]);
+  const choices = useChoices(people, personKey, personText);
+  const matches = useMemo(() => choices.find(search), [choices, search]);
   const found = matches.slice(0, SHOWN);
   useEffect(() => {
     if (open) input.current?.focus();
@@ -378,7 +382,7 @@ export function MentionPicker({
                   data-testid="chat.mention.person"
                   data-user={person.user}
                 >
-                  {person.name}
+                  {choices.named(person, person.name)}
                 </li>
               ))}
             </ul>

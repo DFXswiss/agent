@@ -132,6 +132,24 @@ describe('the parent picker', () => {
     expect(change()).toHaveFocus();
   });
 
+  it('puts the task titled exactly so first, although more titles before it hold the words', async () => {
+    const { t, row } = await world();
+    const rows = Array.from({ length: 11 }, (_, n) =>
+      task(
+        t,
+        `0190f000-0000-7000-8000-00000000d1${String(n).padStart(2, '0')}`,
+        { issue_type: 'epic', number: 40 + n },
+        n === 10 ? 'Release 1' : `Release 1${n}`,
+      ),
+    );
+    t.client.on(`GET /v1/workgroups/${t.wg}/tasks`, () => ({ tasks: rows, next_before: null }));
+    mountWork(t, <ParentField row={row} writer />);
+    await openPicker();
+    fireEvent.change(search(), { target: { value: 'release 1' } });
+    expect(candidates()).toHaveLength(8);
+    expect(candidates()[0]).toHaveTextContent('#50 Release 1');
+  });
+
   it('finds the parent by number through the hub', async () => {
     const { t, row } = await world();
     mountWork(t, <ParentField row={row} writer />);

@@ -32,6 +32,7 @@ import {
 import { loadTypes } from '../../../../core/work/types';
 import { useStore } from '../../../hooks/useStore';
 import { useI18n } from '../../../i18n';
+import { matching } from '../../../lists/choices';
 import { useAppEnv } from '../../../shell/context';
 import { LiveRegion } from '../../../a11y/LiveRegion';
 import { PendingMark, RefusalBox } from '../../../work/DragDrop';
@@ -211,7 +212,6 @@ export function ParentPicker({
     app.store,
   );
   useTitles(numberRows);
-  const words = text.trim().toLowerCase();
   const candidates: readonly TaskRow[] =
     lookup.status === 'found'
       ? lookup.row.wg_id === row.wg_id && lookup.row.task_id !== row.task_id && levelIn(lookup.row, types) === level
@@ -221,12 +221,15 @@ export function ParentPicker({
         ? numberRows
         : lookup.status !== 'none'
           ? []
-          : pageRows
-              .filter((candidate) => {
+          : matching(
+              pageRows,
+              (candidate) => {
                 const title = info.get(candidate.task_id)?.title;
-                return words === '' || (title?.status === 'verified' && title.text.toLowerCase().includes(words));
-              })
-              .slice(0, 8);
+                return title?.status === 'verified' ? [title.text] : [];
+              },
+              text,
+              locale,
+            ).slice(0, 8);
   const notAbove = lookup.status === 'found' && candidates.length === 0;
   const searching = lookup.status === 'resolving' || (number !== null && mine === null);
   const busy = searching || (candidates.length === 0 && page.status === 'loading');

@@ -1,7 +1,8 @@
 // U-WEB-ui-picker-select (ADR-086 section 1): the one choice of a form field – a native select up to ten options, beyond
 // that a combobox that is searched: at most ten matches, their number said, the chosen name kept in view, by mouse,
 // touch and keyboard, closing with Escape without closing the dialog around it, marking the chosen option as it opens,
-// keeping the marked one in the window and through a live update, and taking a pasted text as the search.
+// keeping the marked one in the window and through a live update, taking a pasted text as the search, showing the best
+// match first and telling options of one name apart by a number.
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
@@ -136,10 +137,10 @@ describe('PickerSelect', () => {
     expect(key('Enter')).toBe(false);
     expect(seen).toHaveBeenCalledExactlyOnceWith('v1');
     expect(field()).toHaveValue('Name 1');
-    // the chosen one again closes only
+    // the chosen one again closes only: opened, the field marks it
     key('ArrowUp');
     expect(screen.getAllByTestId('pick.option')[1]).toHaveAttribute('aria-selected', 'true');
-    key('ArrowDown');
+    expect(marked()).toBe('Name 1');
     key('Enter');
     expect(shown()).toEqual([]);
     expect(seen).toHaveBeenCalledTimes(1);
@@ -389,5 +390,57 @@ describe('PickerSelect', () => {
     expect(shown()).toEqual(['Name 1', 'Name 10', 'Name 12', 'Name 13']);
     key('ArrowDown');
     expect(marked()).toBe('Name 1');
+  });
+
+  const teams = Array.from({ length: 10 }, (_, index) => ({ value: `t${index}`, label: `Team ${10 + index}` }));
+
+  it('marks and shows the option named exactly so first, although ten names before it hold the text', () => {
+    const { seen } = mount([...teams, { value: 'one', label: 'Team 1' }], { first: 't0' });
+    fireEvent.change(field(), { target: { value: 'team 1' } });
+    expect(shown()).toHaveLength(10);
+    expect(shown()[0]).toBe('Team 1');
+    expect(marked()).toBe('Team 1');
+    key('Enter');
+    expect(seen).toHaveBeenCalledExactlyOnceWith('one');
+  });
+
+  it('finds an option of a group by its own name before the longer names of the group', () => {
+    const grouped = [...teams, { value: 'one', label: 'Team 1' }].map((option) => ({ ...option, group: 'Acme' }));
+    mount(grouped, { first: 't0' });
+    fireEvent.change(field(), { target: { value: 'team 1' } });
+    expect(shown()[0]).toBe('Acme – Team 1');
+  });
+
+  it('reaches every option of one name by its number, also beyond ten of them', () => {
+    const same = Array.from({ length: 12 }, (_, index) => ({
+      value: `v${String(index + 1).padStart(2, '0')}`,
+      label: 'Ops',
+    }));
+    const { seen } = mount(same, { first: 'v01' });
+    expect(field()).toHaveValue('Ops – no. 1');
+    fireEvent.click(field());
+    expect(screen.getByTestId('pick.chosen')).toHaveTextContent('Chosen (1): Ops – no. 1');
+    expect(shown()).toEqual(Array.from({ length: 10 }, (_, index) => `Ops – no. ${index + 1}`));
+    fireEvent.change(field(), { target: { value: 'ops – no. 12' } });
+    expect(shown()).toEqual(['Ops – no. 12']);
+    key('Enter');
+    expect(seen).toHaveBeenCalledExactlyOnceWith('v12');
+    expect(field()).toHaveValue('Ops – no. 12');
+  });
+
+  it('numbers options of one name in the native select, but not the same name in two groups', () => {
+    const two = (group?: string): PickerOption[] => [
+      { value: 'b', label: 'Ops' },
+      { value: 'a', label: 'Ops', ...(group !== undefined && { group }) },
+    ];
+    const { show } = mount(two(), { first: 'a' });
+    const labels = () =>
+      within(field())
+        .getAllByRole('option')
+        .map((node) => node.textContent);
+    // counted by the values, whatever the order of the options
+    expect(labels()).toEqual(['Ops – no. 2', 'Ops – no. 1']);
+    show(two('Acme'));
+    expect(labels()).toEqual(['Ops', 'Ops']);
   });
 });
