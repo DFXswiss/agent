@@ -1,0 +1,4 @@
+{
+  "summary": "The guest takes a hosted orchestrator's import while its session waits for its first prompt and types no prompt before the relaunched agent listed the orchestrator's tools.",
+  "parts": []
+}
