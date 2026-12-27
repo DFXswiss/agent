@@ -32,6 +32,7 @@ from tests.platform.hub.agents.support import (
 from tests.platform.hub.auth.authenticator import FakeBrowser, Session, seed_invite
 from tests.platform.hub.conftest import HubHarness, uuid7
 from tests.platform.hub.lock_waits import until_waiting
+from tests.platform.hub.seeding import seeding
 
 NO_CONTRACT = {"contract": False}
 
@@ -153,7 +154,7 @@ def test_the_per_source_limit_counts_an_ipv6_network_and_mapped_addresses_togeth
 
 def test_the_global_limit_of_open_pairings(hub: HubHarness) -> None:
     now = hub.clock()
-    with hub.pool.connection() as connection:
+    with seeding(hub.pool) as connection:  # the test's own bulk rows, off the hub's timed pool
         connection.execute(
             "INSERT INTO hub.agent (id, kem_pub, sig_pub, state, source, created_at, expires_at)"
             " SELECT gen_random_uuid(), decode(lpad(to_hex(i), 64, '0'), 'hex'), decode(lpad(to_hex(i), 64, '0'),"

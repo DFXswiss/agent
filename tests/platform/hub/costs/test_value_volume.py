@@ -15,6 +15,7 @@ from agent_hub.crypto.keys import Identity
 from tests.platform.hub.billing.support import Bill
 from tests.platform.hub.costs.support import Costs
 from tests.platform.hub.costs.value_support import Value
+from tests.platform.hub.seeding import SeedingPool
 from tests.platform.hub.test_volume_cache import Director, script
 
 H = timedelta(hours=1)
@@ -55,7 +56,8 @@ def test_the_volume_seed_fills_the_ai_value_overview(ai: Value, monkeypatch: pyt
     volume: Any = script("hub_test_volume")
     scene = ai.scene
     monkeypatch.setattr(volume, "now", ai.costs.now)  # the seed writes at the hub's clock
-    seeder = volume.Seeder(Director(ai.costs.hub.pool))
+    # the seed's own bulk rows (`Seeder.value`, `Seeder.value_usage`: SQL alone), off the hub's timed pool
+    seeder = volume.Seeder(Director(SeedingPool(ai.costs.hub.pool)))
     founder = volume.Actor(scene.admin.id, "user", Identity.generate())
     seeder.org = volume.Org(ai.org, scene.wg, founder)
     seeder.device = volume.Actor(scene.device.id, "device", Identity.generate())

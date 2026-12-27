@@ -107,7 +107,7 @@ class Desk:
         further measurement at the hub's clock is stored one microsecond after the device's newest one (a measurement
         at a given `at` that is stored already stays as it is). Returns the time it was stored with."""
         when = at or self.hub.clock()
-        with self.hub.pool.connection() as connection, connection.transaction():
+        with storing(self.hub.pool) as connection:
             newest = connection.execute(
                 "SELECT max(measured_at) FROM hub.device_load WHERE device_id = %s", (device.id,)
             ).fetchall()[0][0]
@@ -199,10 +199,11 @@ class Desk:
         at: datetime | None = None,
         **details: Any,
     ) -> Applied:
-        """A transition as the outbox applies it (reported by `device`, default the scene's device)."""
+        """A transition as the outbox applies it (reported by `device`, default the scene's device), in a transaction of
+        the test itself (`storing`): the outbox's own commit is timed where a test sends through it."""
         reporter = device or self.scene.device
         now = self.hub.clock()
-        with self.hub.pool.connection() as connection, connection.transaction():
+        with storing(self.hub.pool) as connection:
             applied = apply(
                 connection,
                 session,

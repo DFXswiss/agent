@@ -15,7 +15,7 @@ the wait. The hub's own commits, those of its routes and jobs, keep theirs."""
 from __future__ import annotations
 
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import AbstractContextManager, contextmanager
 from typing import Any
 
 import psycopg
@@ -31,6 +31,17 @@ def seeding(pool: Any) -> Iterator[psycopg.Connection[Any]]:
     parameters of the connection (`agent_hub.db.opener.ServedConnection`), which PostgreSQL does not know."""
     with psycopg.connect(**{name: value for name, value in pool.kwargs.items() if name != "lane"}) as connection:
         yield connection
+
+
+class SeedingPool:
+    """What the seeder of the volume data set (`scripts/hub_test_volume.py`) uses of a pool, with `seeding` connections
+    of the hub's `pool`: only for a seed that runs its own SQL and no code of the hub (module docstring)."""
+
+    def __init__(self, pool: Any) -> None:
+        self._pool = pool
+
+    def connection(self) -> AbstractContextManager[psycopg.Connection[Any]]:
+        return seeding(self._pool)
 
 
 @contextmanager
