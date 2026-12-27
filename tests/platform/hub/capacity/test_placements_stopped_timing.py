@@ -3,7 +3,8 @@
 `POST /v1/device/work-placements/cancel`) and the job `workplace.kept` at a volume like production's.
 
 The estate is the one of `test_placements_held_timing.py` (`_volume`): 200,000 ended and 600 running placements, of
-which `OWN` belong to the caller; those get a live session and one target that is online.
+which `OWN` belong to the caller; those get a live session and one target that is online and announces
+`work.placed`.
 
 Every call of `PATHS` is measured at the hub around the whole request (`HubTime`), `TRIES` times without a held lock and
 `TRIES` times while another connection holds the audit lock and the placement lock, there each as the write log's first
@@ -54,6 +55,10 @@ _LIVE_PLACEMENTS = (
     " task_id = (SELECT task_id FROM hub.session WHERE id = %(session)s) WHERE id = ANY(%(own)s::uuid[])"
 )
 """The caller's running placements belong to a session that lives, on a target that is online."""
+_ANNOUNCED = (
+    "UPDATE hub.device SET features = array_append(array_remove(features, 'work.placed'), 'work.placed')"
+    " WHERE id = %(target)s"
+)
 _RUNS = "UPDATE hub.work_placement SET state = 'running', kept_until = NULL, expires_at = %(lease)s WHERE id = %(id)s"
 _ALL_STOPPED = (
     "UPDATE hub.work_placement SET state = 'stopped', kept_until = %(now)s WHERE state IN ('placed', 'running')"
@@ -76,7 +81,7 @@ def switches() -> Switches | None:
 
 
 def _estate(desk: Desk, migrated_db: HubDatabase) -> tuple[list[str], str]:
-    """The caller's running placements at the volume, on a target that is online, and their live session."""
+    """The caller's running placements at the volume, on a target that may resume them, and their live session."""
     scene = desk.scene
     own = _volume(desk, migrated_db)
     desk.online(scene.device)
@@ -86,6 +91,7 @@ def _estate(desk: Desk, migrated_db: HubDatabase) -> tuple[list[str], str]:
         values = {"own": own, "session": session, "target": scene.other_device.id}
         connection.execute(_LIVE_TICKETS, values)
         connection.execute(_LIVE_PLACEMENTS, values)
+        connection.execute(_ANNOUNCED, values)
         connection.execute("ANALYZE hub.work_placement, hub.work_start")
     quiet(migrated_db, "hub.work_placement", "hub.work_start")
     return own, str(session)
