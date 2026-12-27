@@ -29,7 +29,7 @@ describe('the state of a repeated read', () => {
     expect(refused(newer, read(1), 'unavailable')).toBe(newer);
     expect(shown(answered(newer, read(3), to('newest')))).toEqual(['newest', false, null]);
     // the pages of one read follow each other
-    expect(shown(answered(newer, read(2), (held) => `${held} and more`))).toEqual(['new and more', false, null]);
+    expect(shown(answered(newer, read(2), (held) => `${String(held)} and more`))).toEqual(['new and more', false, null]);
   });
 
   it('keeps the value after a failure, marked until that read or a later one answers', () => {
@@ -53,7 +53,7 @@ describe('the state of a repeated read', () => {
     const before = refused(answered(none, read(1), to('old')), read(2), 'unavailable');
     expect(readFor(before, true)).toBe(before);
     expect(shown(readFor(before, false))).toEqual([null, false, null]);
-    const now = answered(before, read(3, false), (held) => `${held}`);
+    const now = answered(before, read(3, false), (held) => String(held));
     expect(shown(now)).toEqual(['null', false, null]);
     expect(shown(refused(before, read(3, false), null))).toEqual([null, true, null]);
     // late answers of the earlier right come back over neither an answer nor a failure of the right of now
