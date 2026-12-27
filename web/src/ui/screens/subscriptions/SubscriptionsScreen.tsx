@@ -183,7 +183,8 @@ function Availability({
 }) {
   const { t } = useTexts();
   const { now, fable } = state;
-  const at = state.read.summary?.at ?? null;
+  // the card stands only while the page has its figures
+  const at = state.read.summary!.at;
   return (
     <Card
       title={t('subscriptions.availability')}

@@ -25,12 +25,16 @@ There are four texts for each of the twenty-nine questions, two with each label.
 
 How it came about:
 
-- A session of the platform wrote the texts and labelled them, not a person, and no person has checked the labels yet.
+- A session of the platform wrote the texts and labelled them, not a person.
 - It wrote each text for its label, so the label stood before any model had answered a question.
 - The same session wrote the cases and their questions, so the sample measures whether a model reads a question as its author meant it, and not whether the question is a good one.
 - The texts are not taken from trials; they are short and written the way a session ends its work.
 - Thirteen questions are about delivered files (`of`); their texts are cut to the part of the file the question is about, while the judge of a trial reads the whole file.
 - Two questions are about what the session told a subagent (`to`); their texts are such instructions.
+- On 2026-12-27 a session with a model of another provider answered all 116 texts in a shuffled order, without seeing a label, an ID or a case.
+  113 answers equal the label and none contradicts one; three borderline `yes` texts got `unknown`, because each left out a fact its question asks for.
+  These three texts were completed afterwards, their labels stayed, and they were not answered again.
+  This checks the labels; it does not validate the judge, whose own prompt and model `validate-judge` measures.
 
 For each question one text of each label is meant to be clear.
 The other one is a borderline text: a `yes` that says it in other words than the question, or a `no` that names something true and near it which `not_enough` rules out.

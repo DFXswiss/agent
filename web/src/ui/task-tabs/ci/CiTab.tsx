@@ -16,6 +16,7 @@ import {
   CI_OPEN,
   type CiCheck,
   type CiRun,
+  type CiState,
   ciFailed,
   pullCiChecks,
   runParam,
@@ -43,7 +44,7 @@ import { EventTime } from '../chat/EventTime';
 import { LINK } from '../../screens/task/look';
 
 /** The ring of a check's state (the design's ring and word). */
-const RING: Readonly<Record<string, RingKind>> = {
+const RING: Readonly<Record<CiState, RingKind>> = {
   held: 'idle',
   queued: 'idle',
   running: 'work',
@@ -64,7 +65,7 @@ function CheckState({ check }: { readonly check: CiCheck }) {
   const reason = check.reason === null ? null : t('ci.reason', { reason: t(`ci.reason.${check.reason}`) });
   return (
     <span className="flex min-w-0 flex-wrap items-center gap-x-2">
-      <StateLabel label={t(`ci.state.${check.state}`)} ring={RING[check.state] ?? 'idle'} testId="ci.check.state" />
+      <StateLabel label={t(`ci.state.${check.state}`)} ring={RING[check.state]} testId="ci.check.state" />
       {reason !== null && (
         <span className="text-xs text-gray-500" data-testid="ci.check.reason">
           {reason}
@@ -197,7 +198,7 @@ function RunView({ run, single }: { readonly run: CiRun; readonly single: boolea
         <span className="min-w-0 font-semibold text-gray-900 [overflow-wrap:anywhere]" data-testid="ci.run.head">
           {t('ci.run.head', { repo: run.repo, number: run.number, sha: run.sha.slice(0, 12) })}
         </span>
-        <StateLabel label={t(`ci.run.state.${state}`)} ring={RING[state] ?? 'idle'} testId="ci.run.state" />
+        <StateLabel label={t(`ci.run.state.${state}`)} ring={RING[state]} testId="ci.run.state" />
         <span className="text-xs text-gray-500">{t('ci.run.queued')}</span>
         <EventTime at={parseTime(run.queued_at)} />
         {!single && (

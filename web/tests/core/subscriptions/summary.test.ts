@@ -897,6 +897,11 @@ describe('what the page shows', () => {
       need: null,
       mailbox: false,
     });
+    // once its record is opened the row names its address
+    const login = program!.program!;
+    expect(programRow({ ...login, address: { status: 'found', email: 'own-gpt@example.com' } }).email).toBe(
+      'own-gpt@example.com',
+    );
     // before its first reading it has none
     const unread = parseSummary(
       answer(NOW, variant(NOW, [programAccount(null, { measured_at: null, state: null, figure: null })])),

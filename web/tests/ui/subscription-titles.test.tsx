@@ -225,6 +225,22 @@ describe('the one name of every subscription', () => {
       expect(hubAddress(malformed)).toBeNull();
   });
 
+  it('says why a row that lacks its part names no address: another owner, a login, a record', async () => {
+    const t = await credWorld({ member: true });
+    setPhase(t.store, 'unlocked');
+    const row = (key: string, extra: Partial<SubscriptionRow>) =>
+      ({ ...base, key, source: 'record', use: 'own', ...extra }) as SubscriptionRow;
+    const rows = [row(ORG_OWNED, { source: 'shared' }), program(undefined), row(OWN, { status: 'unverifiable' })];
+    mount(t, [{ path: '/', element: <Titles rows={rows} /> }], '/');
+    await waitFor(() =>
+      expect(titleOf(ORG_OWNED)).toBe(`Address not loaded (subscription ${ORG_OWNED}) – reload the page.`),
+    );
+    expect(titleOf(PROGRAM)).toBe('Loading the address …');
+    expect(titleOf(OWN)).toBe(
+      `Address cannot be read: the subscription does not verify (subscription ${OWN}) – log it in again.`,
+    );
+  });
+
   it('titles a served subscription of another owner by the address its entry carried', async () => {
     const t = await credWorld({ member: true });
     setPhase(t.store, 'unlocked');
