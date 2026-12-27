@@ -11,7 +11,8 @@ decision on; there is no second machine. A pull request qualifies (`_WANTED`) wh
   its title, so the machine decides it (`store._TASK_LINK`), and is not closed;
 - the task has no row of the mode yet, or one that ended because its chooser lost the right to write (`chooser_left`):
   a mode a person switched off stays off, which is how a person takes a task out of the hub's hands;
-- the task does not have the mode `monitor` on, whose turns are its check's.
+- the task does not have the mode `monitor` on, whose turns are its check's;
+- the task is no running review of a release (`agent_hub.release.review_runs`), which takes no working mode.
 
 The mode is recorded with the way `hub` and the task's owner as its chooser, audited `task.mode_on` with the hub as its
 actor, and the task's devices are told as for every other change of a mode (`modes.choice.announce`). At most `LIMIT`
@@ -51,6 +52,8 @@ _WANTED = (
     + store.UNCHANGED
     + " AND NOT EXISTS (SELECT 1 FROM hub.task_mode m WHERE m.task_id = t.id AND ((m.mode = %(mode)s"
     " AND NOT (m.state = 'off' AND m.reason = %(left)s)) OR (m.mode = %(monitor)s AND m.state = 'on')))"
+    " AND NOT EXISTS (SELECT 1 FROM hub.release_review_run v WHERE v.task_id = t.id"
+    " AND (v.state = 'running' OR v.closing))"
     " ORDER BY t.id LIMIT %(limit)s"
 )
 """The tasks to switch the mode on for (module docstring), from the open pull requests (`core_pull_open_number`)."""

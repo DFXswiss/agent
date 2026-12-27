@@ -117,7 +117,7 @@ sudo AGENT_RUNNER=<path>/agent-runner images/workvm/host-rehearsal.sh \
    - the APFS volume of the slot homes, without a quota (#1855: it shares the container's free space, the hub
      allocates by what the device measures), and its `/etc/fstab` entry by volume UUID, so it hangs at
      `/var/agent-workvm` after every restart (a volume that hangs elsewhere is mounted back, never added twice);
-   - the slot accounts `<prefix>wvm00 …` and their group: as many work VMs of 4 cores as the device's admission could
+   - the slot accounts `<prefix>wvm00 …` and their group: as many work VMs of 1 core as the device's admission could
      admit - the RAM above `MEMORY_RESERVE_MIB` times the overcommit, at most 250 (ADR-059 addendum 4, amended
      2026-12-03);
    - the `limactl` wrapper and the sudoers rule;
@@ -156,6 +156,9 @@ sudo AGENT_RUNNER=<path>/agent-runner images/workvm/host-rehearsal.sh \
    Check its exit code: since HOT-57 it ends with `result=ok` only after
    the reloaded watcher runs and the loaded anchor matches (`step=watcher state=ok egress=…`); otherwise exit 1 and
    `runner.error code=workvm_firewall_install name=<reason>` - new work VMs wait until the boundary holds again.
+   After every installation by hand restart the runner when the number of slots changed, then prove it as the runner account: `agent-runner workvm prove` starts one work VM and deletes it, `state=proven`.
+   The release command does both by itself ([platform-release.md §2.5](platform-release.md#25-the-slots-and-the-proof-of-the-work-vms)): it installs before the new runner starts.
+   With **more** slots than before the runner that runs on does not know the new rules either (`anchor_mismatch`): it starts no work VM until its restart (2026-12-26, every device).
    With
    fewer slots than before (`step=retired count=<n>`) the processes of the accounts beyond the new number were ended
    and the anchor blocks them; restart the runner right afterwards.

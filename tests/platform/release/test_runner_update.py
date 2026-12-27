@@ -29,6 +29,8 @@ answers of `agent-runner` per release. Every command the script runs goes throug
 | a plan without a decision | `release.plan.output <cause>`, then `plan_failed`; 1 |
 | the caller's working directory | every command runs in `/` |
 | the update service of a Mac | installed once a release command names the approval keys, kept current without them |
+| the release changes the number of work VM slots | installed before the new runner starts, or it starts again |
+| the runner cannot prove its boundary or start a work VM | exit 4, `workvm_proof_<cause>` |
 | usage | exit 64 |
 """
 
@@ -290,6 +292,17 @@ class FakeDevice:
         self.service_loaded = False
         self.service_calls: list[str] = []
         """The `launchctl` actions on the update service that change something."""
+        self.wrapper = base.parent / "wrapper"
+        """The installed `limactl` wrapper, whose table names the slot accounts (`System.workvm_wrapper`)."""
+        self.release_slots: dict[str, int] = {}
+        """How many slots the `workvm install` of a release sets up (default 6, as installed)."""
+        self.install_slots(6)
+        self.counted = 6
+        """The slots the running daemon counted at its start."""
+        self.unproven: str | None = None
+        """Why the running daemon cannot prove its work VMs, beside a boundary it does not know."""
+        self.proof_text: str | None = None
+        self.proofs: list[str] = []
         self.python_foreign = True
         self.path_foreign = True
 
@@ -303,6 +316,14 @@ class FakeDevice:
         """The daemon's last hub connection, kept in its store as the runner keeps `hub_ws_last_connect` (a store clone
         and its restore take it along)."""
         return self.home / "pg" / "data" / "LAST_CONNECT"
+
+    def install_slots(self, count: int) -> None:
+        table = "\n".join(f"  {600 + index}) user=wvm{index:02d} ;;" for index in range(count))
+        self.wrapper.write_text(f'case "$uid" in\n{table}\n  *) exit 126 ;;\nesac\n', encoding="utf-8")
+
+    @property
+    def slots(self) -> int:
+        return self.wrapper.read_text(encoding="utf-8").count("user=")
 
     def connect(self) -> None:
         """The running daemon connects to the hub: a new time in its store."""
@@ -327,6 +348,7 @@ class FakeDevice:
             system_name=lambda: "Darwin",
             host_tools=self.tools,
             mounted=lambda path: path in self.mounts,
+            workvm_wrapper=self.wrapper,
             update_base=self.service,
             update_plist=self.service.with_suffix(".plist"),
             foreign_python=lambda _python, _home, _admin: self.python_foreign,
@@ -409,6 +431,9 @@ class FakeDevice:
                     return ru.Done(0)
                 return ru.Done(self.check_rc, "", self.check_stderr)
             self.installs.append(argv[argv.index(sys.executable) if own else argv.index("agent_runner") + 1 :])
+            if self.workvm_rc == 0 and not own:
+                python = next(arg for arg in argv if arg.endswith("/.venv/bin/python"))
+                self.install_slots(self.release_slots.get(Path(python).parents[2].name, 6))
             return ru.Done(self.workvm_rc, "", self.workvm_stderr)
         assert argv[0] == "launchctl"
         return self.launchctl(argv[1:])
@@ -436,6 +461,7 @@ class FakeDevice:
         self.loaded = True
         target = Path(os.readlink(self.base / "current")).name
         self.started = target
+        self.counted = self.slots
         self.pid.write_text("1\n", encoding="utf-8")
         if self.healthy[target]:
             self.connect()
@@ -469,6 +495,8 @@ class FakeDevice:
             elif sub == "worktree" and argv[4] == "add":  # a release of this change: it has the drain
                 (Path(argv[-2]) / ru.DRAIN_MODULE).parent.mkdir(parents=True)
                 (Path(argv[-2]) / ru.DRAIN_MODULE).touch()
+                (Path(argv[-2]) / ru.PROOF_MODULE).parent.mkdir(parents=True)
+                (Path(argv[-2]) / ru.PROOF_MODULE).touch()
                 self.versions(Path(argv[-2]))
             elif sub == "fetch" and self.fetch_delivers:
                 self.known.add(argv[-1])
@@ -632,6 +660,15 @@ class FakeDevice:
             if self.drain_state == "busy":
                 fact.update(executing=1, types="test.run")
             return ru.Done(1 if self.drain_state == "busy" else 0, document(True, fact))
+        if args[:2] == ["workvm", "prove"]:
+            assert self.loaded  # the running daemon answers
+            assert self.started == release
+            self.proofs.append(release)
+            if self.proof_text is not None:
+                return ru.Done(1, self.proof_text)
+            cause = self.unproven or (None if self.counted == self.slots else "boundary")
+            fact = {"fact": "runner.workvm.proof", "state": "failed" if cause else "proven", "cause": cause or "-"}
+            return ru.Done(1 if cause else 0, document(cause is None, fact))
         if args[:3] == ["workvm", "image", "list"]:
             self.work_image_lists.append(argv)
             if self.work_images_text is not None:
@@ -746,6 +783,7 @@ def test_all_updates_the_device_and_drains_before_the_restart(device: FakeDevice
         "release.images.golden state=ready",
         "release.images.workvm state=ready",
         f"release.images commit={NEW[:12]} state=built",
+        "release.proof workvm=proven",
         "release.host workvm=installed claude=current program=current",
         "release.cleanup removed=1",
         "release.green phase=all",
@@ -961,19 +999,22 @@ def test_the_host_follows_the_runner_and_the_pin(device: FakeDevice) -> None:
 
 def test_the_host_follows_a_runner_switched_in_separate_phases(device: FakeDevice) -> None:
     """The release command runs prepare, switch and images as separate calls: after the switch the plan keeps the
-    runner it switched to, and a release that changes the installation's code but no image still installs for the new
-    `current`; a call again after an exit 4 does what is left."""
+    runner it switched to. The switch ran the work VM installation; without its record `images` runs it for the new
+    `current`, and a call again after an exit 4 does what is left."""
     with_workvms(device)
     (device.base / ru.WORKVM_INSTALLED).write_text(OLD, encoding="utf-8")  # installed with the running release
     device.changes = {"runner": True, "golden": False, "workvm": False, "workvm_host": True}
     assert main(device, "prepare", "--commit", NEW) == 0
     assert main(device, "switch", "--commit", NEW) == 0
+    assert len(device.installs) == 1
+    assert (device.base / ru.WORKVM_INSTALLED).read_text(encoding="utf-8") == NEW
+    (device.base / ru.WORKVM_INSTALLED).unlink()
     device.workvm_rc = 1
     assert main(device, "images", "--commit", NEW) == 4
     assert device.lines[-1] == "release.red phase=images reason=workvm_install exit=4"
     device.workvm_rc = 0
     assert main(device, "images", "--commit", NEW) == 0
-    assert len(device.installs) == 2
+    assert len(device.installs) == 3
     assert (device.base / ru.WORKVM_INSTALLED).read_text(encoding="utf-8") == NEW
 
 
@@ -1146,6 +1187,7 @@ def test_a_failed_image_build_stays_the_red_line_and_the_host_part_installs(devi
     (device.base / ru.WORKVM_INSTALLED).unlink()
     assert main(device, "prepare", "--commit", NEW) == 0
     assert main(device, "switch", "--commit", NEW) == 0
+    (device.base / ru.WORKVM_INSTALLED).unlink()  # else the switch installed it already
     device.image_rc["image"] = 1
     assert main(device, "images", "--commit", NEW) == 4
     assert "release.host workvm=installed claude=current program=current" in stripped(device)
@@ -1224,6 +1266,7 @@ def test_a_host_part_red_after_a_failed_image_build_is_named_on_its_own_line(dev
     with_workvms(device)
     assert main(device, "prepare", "--commit", NEW) == 0
     assert main(device, "switch", "--commit", NEW) == 0
+    (device.base / ru.WORKVM_INSTALLED).unlink()  # else the switch installed it already
     device.image_rc["image"] = 1
     device.workvm_rc = 1
     assert main(device, "images", "--commit", NEW) == 4
@@ -1285,6 +1328,7 @@ def test_a_failed_host_step_is_exit_4_and_the_runner_runs(device: FakeDevice, tr
     device.claude = "2.0.9"  # an installed older version: the release moves it to the pin
     assert main(device, "prepare", "--commit", NEW) == 0
     assert main(device, "switch", "--commit", NEW) == 0
+    (device.base / ru.WORKVM_INSTALLED).unlink()  # else the switch installed it already
     if trouble == "workvm":
         device.workvm_rc = 1
     elif trouble == "record":
@@ -1395,6 +1439,146 @@ def test_a_device_that_updates_itself_runs_no_file_of_the_runner_account_as_root
     assert not any(str(device.base) in word for word in [*source, *install])
     assert not Path(folder).exists()
     assert "workvm=installed" in line(device, "release.host workvm=")
+
+
+@pytest.mark.parametrize("slots", [25, 3])
+@pytest.mark.parametrize("apart", [False, True])
+def test_a_release_with_other_slots_installs_them_before_its_runner_starts(
+    device: FakeDevice, slots: int, apart: bool
+) -> None:
+    """2026-12-26: `workvm install` after the new runner's start gave the device other slots than that runner had
+    counted, and no work VM started on any device until the next restart."""
+    with_workvms(device)
+    device.release_slots[NEW] = slots
+    for phase in ("prepare", "switch", "images") if apart else ("all",):
+        assert main(device, phase, "--commit", NEW) == 0
+    assert (device.slots, device.counted) == (slots, slots)
+    install = next(i for i, call in enumerate(device.calls) if call[-3:-1] == ["install", "--runner-account"])
+    launchd = [(i, call[1]) for i, call in enumerate(device.calls) if call[0] == "launchctl" and "boot" in call[1]]
+    assert [step for _, step in launchd] == ["bootout", "bootstrap"]  # one restart alone
+    assert launchd[0][0] < install < launchd[1][0]
+    assert len(device.installs) == 1
+    assert (device.base / ru.WORKVM_INSTALLED).read_text(encoding="utf-8") == NEW
+    assert device.proofs == [NEW] * (2 if apart else 1)
+
+
+def test_other_slots_beside_a_runner_that_runs_on_restart_it(device: FakeDevice) -> None:
+    """The release again after its record was lost: the installation runs beside the runner."""
+    with_workvms(device)
+    assert main(device, "all", "--commit", NEW) == 0
+    device.bootouts.clear()
+    device.resumed.clear()
+    (device.base / ru.WORKVM_INSTALLED).unlink()
+    assert main(device, "images", "--commit", NEW) == 0
+    assert device.bootouts == []  # the same slots: the runner runs on
+    (device.base / ru.WORKVM_INSTALLED).unlink()
+    device.release_slots[NEW] = 25
+    assert main(device, "images", "--commit", NEW) == 0
+    assert (device.counted, device.slots, len(device.bootouts), device.resumed) == (25, 25, 1, [NEW])
+    assert f"release.restart commit={NEW[:12]} drain=drained state=running" in stripped(device)
+
+
+@pytest.mark.parametrize(
+    ("trouble", "reason", "code"),
+    [("drain", "runner_operations_unreadable", 4), ("start", "bootstrap", 3), ("connection", "restart_unhealthy", 3)],
+)
+def test_a_restart_for_other_slots_that_fails_is_red(device: FakeDevice, trouble: str, reason: str, code: int) -> None:
+    with_workvms(device)
+    assert main(device, "all", "--commit", NEW) == 0
+    (device.base / ru.WORKVM_INSTALLED).unlink()
+    device.release_slots[NEW] = 25
+    if trouble == "drain":
+        device.drain_text = "not json\n"
+    elif trouble == "start":
+        device.fail["bootstrap"] = 5
+    else:
+        device.healthy[NEW] = False
+    assert main(device, "images", "--commit", NEW) == code
+    assert device.lines[-1] == f"release.red phase=images reason={reason} exit={code}"
+    assert device.proofs == [NEW]  # of the first run alone
+
+
+def test_the_way_back_installs_the_slots_of_the_previous_release(device: FakeDevice) -> None:
+    with_workvms(device)
+    device.release_slots[NEW] = 25
+    device.healthy[NEW] = False
+    assert main(device, "all", "--commit", NEW) == 2
+    assert (current(device), device.started, device.slots, device.counted) == (OLD, OLD, 6, 6)
+    assert (device.base / ru.WORKVM_INSTALLED).read_text(encoding="utf-8") == OLD
+
+
+def test_an_installation_that_fails_before_the_start_goes_back(device: FakeDevice) -> None:
+    """Also the previous release's installation fails here: its runner runs, but nobody knows its boundary."""
+    with_workvms(device)
+    device.workvm_rc, device.workvm_stderr = 1, "runner.error code=workvm_sudoers_invalid\n"
+    assert main(device, "all", "--commit", NEW) == 3
+    assert "release.host workvm_install_output runner.error code=workvm_sudoers_invalid" in device.lines
+    assert device.lines[-1] == "release.red phase=all reason=way_back_workvm exit=3"
+    assert (current(device), device.started, device.loaded) == (OLD, OLD, True)
+
+
+@pytest.mark.parametrize("exact", [[], ["--exact"]])
+@pytest.mark.parametrize("cause", [*sorted(ru.PROOF_CAUSES), "other", "unreadable"])
+def test_a_device_whose_runner_starts_no_work_vm_stops_the_release(
+    mac: FakeDevice, cause: str, exact: list[str]
+) -> None:
+    """The runner is healthy and connected, as on 2026-12-26; the release must not go to the next device."""
+    with_workvms(mac)
+    mac.service.mkdir(exist_ok=True)
+    mac.unproven = cause
+    if cause == "unreadable":
+        mac.proof_text = "not json\n"
+    assert main(mac, "all", "--commit", NEW, *exact) == 4
+    shown = cause if cause in ru.PROOF_CAUSES else "unanswered"
+    assert mac.lines[-1] == f"release.red phase=all reason=workvm_proof_{shown} exit=4"
+    assert (current(mac), mac.proofs) == (NEW, [NEW])
+    mac.unproven = mac.proof_text = None
+    assert main(mac, "all", "--commit", NEW, "--exact") == 0
+
+
+def test_the_switch_alone_proves_the_work_vms_before_the_next_device(device: FakeDevice) -> None:
+    """The release command switches every device before the first `images`: the first one's proof cannot wait for it."""
+    with_workvms(device)
+    device.unproven = "boundary"
+    assert main(device, "prepare", "--commit", NEW) == 0
+    assert main(device, "switch", "--commit", NEW) == 4
+    assert device.lines[-1] == "release.red phase=switch reason=workvm_proof_boundary exit=4"
+    assert (current(device), device.proofs) == (NEW, [NEW])  # the switch itself was green: no way back
+    assert main(device, "switch", "--commit", NEW) == 4  # nor does the release again pass it by
+    device.unproven = None
+    assert main(device, "switch", "--commit", NEW) == 0
+    assert "release.proof workvm=proven" in stripped(device)
+
+
+def test_a_boundary_the_running_runner_does_not_know_is_found(mac: FakeDevice) -> None:
+    """Installed by hand without the restart: the files on the disk are right, only the daemon knows better."""
+    with_workvms(mac)
+    assert main(mac, "all", "--commit", NEW) == 0
+    mac.install_slots(25)
+    assert main(mac, "all", "--commit", NEW, "--exact") == 4
+    assert mac.lines[-1] == "release.red phase=all reason=workvm_proof_boundary exit=4"
+
+
+def test_a_release_from_before_the_proof_and_a_device_without_work_vms_prove_nothing(device: FakeDevice) -> None:
+    with_workvms(device, "")
+    assert main(device, "all", "--commit", NEW) == 0
+    assert device.proofs == []
+    with_workvms(device)
+    (device.base / "releases" / NEW / ru.PROOF_MODULE).unlink()
+    assert main(device, "images", "--commit", NEW) == 0
+    assert "release.proof workvm=unsupported" in stripped(device)
+    assert device.proofs == []
+
+
+def test_what_the_script_reads_of_the_runner_is_what_the_runner_has() -> None:
+    from agent_runner.workvm import accounts, proof  # noqa: PLC0415
+
+    assert str(ru.WORKVM_WRAPPER) == accounts.WRAPPER_PATH
+    text = accounts.wrapper_script({"agent-wvm00": 601, "agent-wvm01": 602})
+    assert set(ru.WORKVM_SLOT.findall(text)) == {("601", "agent-wvm00"), ("602", "agent-wvm01")}
+    assert frozenset(proof.CAUSES) == ru.PROOF_CAUSES
+    assert ru.PROOF_S > proof.WAIT_S
+    assert (ROOT / ru.PROOF_MODULE).is_file()
 
 
 @pytest.mark.parametrize("code", ["workvm_slots_busy name=wvm02", "workvm_sudoers_invalid"])
@@ -2009,7 +2193,8 @@ def test_a_connection_of_the_old_daemon_during_its_stop_is_no_sign_of_the_new_on
     assert main(device, "switch", "--commit", NEW) == 2
     assert device.lines[-1] == "release.red phase=switch reason=unhealthy exit=2"
     assert device.timeouts
-    assert all(1.0 <= timeout <= ru.PROBE_S for timeout in device.timeouts)  # every probe ends in time
+    probes = [timeout for timeout in device.timeouts if timeout != ru.WORKVM_INSTALL_S]
+    assert all(1.0 <= timeout <= ru.PROBE_S for timeout in probes)  # every probe ends in time
 
 
 def test_a_slow_probe_ends_the_health_check_at_its_deadline(device: FakeDevice) -> None:
@@ -2516,7 +2701,7 @@ def test_a_failed_image_build_is_built_again_by_the_next_release(device: FakeDev
     # no further image after the failed build, but the host parts still follow the switched runner
     assert not any(call[-3:] == ["workvm", "image", "build"] for call in device.calls)
     assert device.installs == [["workvm", "install", "--runner-account", "runner"]]
-    assert "release.host workvm=installed claude=current program=current" in stripped(device)
+    assert "release.host workvm=current claude=current program=current" in stripped(device)  # by the switch
     assert device.lines[-1] == "release.red phase=images reason=image_golden_failed exit=4"
     assert json.loads((device.base / ru.BUILT).read_text(encoding="utf-8"))["golden"] == OLD  # not recorded
     device.image_rc["image"] = 0
@@ -4037,6 +4222,26 @@ def test_a_newer_release_started_meanwhile_stops_an_update_the_device_began(mac:
     assert (mac.service / "floor").read_text(encoding="ascii") == OTHER
 
 
+@pytest.mark.parametrize("passes", [True, False])
+def test_git_without_an_answer_calls_no_release_older(
+    mac: FakeDevice, monkeypatch: pytest.MonkeyPatch, passes: bool
+) -> None:
+    assert main(mac, "all", "--commit", NEW) == 0
+    own_git = ru.own_git
+
+    def fatal(device: Any, *args: str, **kwargs: Any) -> Any:
+        return ru.Done(128) if args[0] == "merge-base" else own_git(device, *args, **kwargs)
+
+    if passes:
+        mac.fail["merge-base"] = 128
+        assert main(mac, "all", "--commit", OTHER, "--exact") == 0
+        return
+    monkeypatch.setattr(ru, "own_git", fatal)
+    assert main(mac, "all", "--commit", OTHER, "--exact") == 1
+    assert "reason=update_floor" in line(mac, "release.red ")
+    assert current(mac) == NEW
+
+
 def test_a_release_that_cannot_be_noted_changes_nothing(mac: FakeDevice) -> None:
     assert main(mac, "all", "--commit", NEW) == 0
     (mac.service / "floor").unlink()
@@ -4062,8 +4267,9 @@ def test_a_changed_key_list_alone_is_work_for_the_host(mac: FakeDevice) -> None:
     assert mac.service_loaded
 
 
-def test_a_key_of_another_form_stops_the_release_command(mac: FakeDevice) -> None:
-    names(mac, KEY, "SHA256:short")
+@pytest.mark.parametrize("keys", [[KEY, "SHA256:short"], [KEY] * 101], ids=["another form", "too many"])
+def test_keys_the_service_could_not_read_stop_the_release_command(mac: FakeDevice, keys: list[str]) -> None:
+    names(mac, *keys)
     assert main(mac, "all", "--commit", NEW) == 1
     assert "reason=conf_invalid" in line(mac, "release.red ")
     assert current(mac) == OLD

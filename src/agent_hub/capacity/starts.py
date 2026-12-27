@@ -1023,26 +1023,34 @@ def _foreign(
     return req.kind == "work" and ((target is not None and target != device) or live_placement or memory != need)
 
 
+PLACED_SQL = "SELECT 1 FROM hub.work_placement WHERE work_start=%s LIMIT 1"
+"""Whether the hub ever placed the ticket (`_unoffered_placed`; one probe of `work_placement_ticket`)."""
+
+
 def _unoffered_placed(
     db: room.Connection, device: UUID, req: Request, now: datetime, key: tuple[Any, ...]
 ) -> dict[str, Any] | None:
     """A ticket of the kind `work` whose size the caller's class does not offer, on the judged path of today's answers
-    (`dispatch`): when it has a live placement the hub made while `work_vm_anywhere` was on, it is settled, not refused
-    - its unstarted placement is withdrawn (`work.withdraw`: its target deletes the VM), its grant goes back and the
-    ticket ends with the final answer `impossible` (reason `disk`), since no device of its session may hold that size
-    without the switch. None for every other ticket: its size is `request_invalid` as before. The live placement alone
-    decides: every end of a placement clears the ticket's target in the same transaction (`work.close`, `withdraw`,
-    `settle`, `report`, `cancel`, `ACCEPTED`), so a grant on another device without a live placement does not occur.
+    (`dispatch`): when the hub placed it while `work_vm_anywhere` was on, it is settled, not refused - its unstarted
+    placement is withdrawn (`work.withdraw`: its target deletes the VM), its grant goes back and the ticket ends with
+    the final answer `impossible` (reason `disk`), since no device of its session may hold that size without the switch.
+    None for every other ticket, and for a poll of another size than the ticket's: `request_invalid` as before.
+    The evidence that the hub placed it is any placement of the ticket (`PLACED_SQL`), live or ended: the job
+    `workplace.switched_off` ends the unstarted placement of a silent source and leaves its ticket open, and a refusal
+    or a lapsed lease ends one as well, so the source's late poll finds only the ended row, which the hub keeps (E-66).
     The caller holds the task's and the session's rows; this takes the ticket's (`TICKET_SQL`)."""
     if req.kind != "work":
         return None
     row = db.execute(TICKET_SQL, key).fetchone()
     if row is None:
         return None
-    seq, *_rest, closed, _expires, _retry, _created, _yielding, live_placement = row
-    if closed is not None or not live_placement:
+    seq, cpus, *_rest, closed, _expires, _retry, _created, _yielding, live_placement = row
+    if closed is not None or cpus != req.cpus:
         return None
-    work.withdraw(db, seq, now)
+    if live_placement:
+        work.withdraw(db, seq, now)
+    elif db.execute(PLACED_SQL, (seq,)).fetchone() is None:
+        return None
     db.execute("UPDATE hub.work_start SET target=NULL,granted_at=NULL WHERE seq=%s", (seq,))
     answer = impossible(source_max(db, device), work.sizes(req.cpus)[1], req.cpus)
     return _end(db, seq, DISK, answer, now)
