@@ -503,7 +503,7 @@ POST /v1/device/operations,7.1,2026-12-27T03:18:32.691Z,
 
 POST /v1/device/orchestrator-pairings,5.1,2026-12-26T11:05:25.061Z,
 
-POST /v1/device/outbox,179.0,2026-12-27T04:57:44.050Z,2027-01-10T00:00:00Z
+POST /v1/device/outbox,99.5,2026-12-27T05:54:48.941Z,
 
 GET /v1/device/personal-rules/{owner},2.4,2026-12-26T09:25:35.423Z,
 
