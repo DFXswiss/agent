@@ -34,9 +34,9 @@ whose user watches no task any more is cancelled and its events are open again; 
 `YIELD`, so another orchestrator can take over. A session that ended is placed again for an open pass by
 `agent_hub.monitorops.orchestrator`, with its bounds.
 
-`turn_pass` is the pass whose turn the orchestrator is in (`delivery.began`), also when that pass was cancelled before
-the hub learned of the turn: the ID of a pass follows from its user and its time (`key_of`), so its prompt is known
-without a row. A turn a person begins clears it.
+`turn_pass` is the pass whose turn the orchestrator is in, or was in last (`delivery.began`), also when that pass was
+cancelled before the hub learned of the turn: the ID of a pass follows from its user and its time (`key_of`), so its
+prompt is known without a row. A turn a person begins clears it, and it counts only while the session works (`gate`).
 
 The global audit lock comes first, then the row, then the claim and the watched tasks; the routes keep the same order.
 """

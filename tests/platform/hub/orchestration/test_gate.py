@@ -293,7 +293,7 @@ def test_a_pass_that_goes_on_after_its_claim_was_taken_writes_nothing(
 ) -> None:
     """The model quota suspends the session in a pass, the claim expires, and the runner lets the turn go on later. The
     session writes while nobody holds the claim and is refused once another orchestrator does, also when that one takes
-    it between the two checks, until a person begins a turn."""
+    it between the two checks, while it works on the pass."""
     hosted = Hosted(crew)
     assert close(crew) == (200, None, None)  # it had no pass yet
     hosted.sweep()
@@ -371,6 +371,90 @@ def test_a_pass_after_a_persons_turn_in_one_request_is_refused(crew: Crew) -> No
     assert close(crew) == (409, "claim_held", crew.main.holder)
     reported(hosted, IDLE, PERSON, IDLE, on_pass(uuid7()))
     assert close(crew) == (200, None, None)
+
+
+QUOTA = (("suspended", "model_quota_exhausted", None), ("resuming", None, None))
+ON = ("working", "platform_prompt", "another")
+"""The turn of a platform prompt that is no pass's: a continuation, a wake or another notice."""
+
+
+@pytest.mark.parametrize(
+    ("before", "after", "held"),
+    [
+        pytest.param((), (IDLE,), False, id="the pass ended"),
+        pytest.param((), QUOTA[:1], False, id="paused"),
+        pytest.param((), (*QUOTA, IDLE), False, id="resumed at rest"),
+        pytest.param((), (*QUOTA, IDLE, ON), True, id="goes on after the pause"),
+        pytest.param((), (IDLE, *QUOTA, IDLE, ON), True, id="goes on after an interrupt and the pause"),
+        pytest.param((), (IDLE, ON), True, id="goes on after an error, or a notice"),
+        pytest.param((), (*QUOTA, PERSON), False, id="resumed for a person"),
+        pytest.param((), (IDLE, TYPED), False, id="a person typed"),
+        pytest.param((), (IDLE, PERSON, IDLE, ON), False, id="a notice after a person"),
+        pytest.param((PERSON, IDLE), (), True, id="after a person"),
+    ],
+)
+def test_the_claim_holds_the_orchestrator_back_only_in_the_turn_of_a_pass(
+    crew: Crew, before: tuple[Any, ...], after: tuple[Any, ...], held: bool
+) -> None:
+    """Every order of the turns in one request of the device. At rest a write comes from a turn the device has not
+    reported yet, as the first one a person ordered."""
+    hosted = Hosted(crew)
+    hosted.sweep()
+    [found] = hosted.listed()
+    named = [(state, reason, uuid7() if prompt == "another" else prompt) for state, reason, prompt in after]
+    reported(hosted, *before, on_pass(found["prompt_id"]), *named)
+    crew.hub.clock.advance(46 * 60)
+    assert crew.main.claim("take")[0] == 200
+    assert close(crew) == ((409, "claim_held", crew.main.holder) if held else (200, None, None))
+
+
+def prompt(crew: Crew, task: str, *, telegram: bool = True) -> tuple[int, Any, Any]:
+    """The hosted orchestrator's agent sends a prompt to the task, as the guest does with a Telegram text."""
+    crew.hub.clock.advance(1)
+    scene = crew.checkpoints.scene
+    body = {"event": scene.prompt(scene.writer, task), **({"running_only": True} if telegram else {})}
+    return refusal(crew.hosted.send("POST", f"/v1/tasks/{task}/prompts", body, contract=False))
+
+
+def test_a_telegram_text_after_a_pass_is_accepted_and_its_turn_ends_the_refusals(crew: Crew) -> None:
+    hosted = Hosted(crew)
+    hosted.sweep()
+    [found] = hosted.listed()
+    reported(hosted, on_pass(found["prompt_id"]), IDLE)
+    crew.hub.clock.advance(46 * 60)
+    assert crew.main.claim("take")[0] == 200
+    assert prompt(crew, hosted.task) == (200, None, None)
+    reported(hosted, PERSON)
+    assert hosted.row().turn_pass is None
+    assert close(crew) == (200, None, None)
+
+
+def test_a_telegram_text_in_the_turn_of_a_pass_gives_the_pass_nothing(
+    crew: Crew, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The claim is taken between the two checks of the text, and neither holds it back. The pass still writes nowhere:
+    not to another task, whatever the prompt says, and not to its own without the mark of such a text."""
+    hosted = Hosted(crew)
+    hosted.sweep()
+    [found] = hosted.listed()
+    reported(hosted, on_pass(found["prompt_id"]))
+    crew.hub.clock.advance(46 * 60)
+
+    def taken(connection: Any) -> None:
+        now = crew.hub.clock()
+        holder = Holder(UUID(str(crew.main.agent)), "orchestrator")
+        take_claim(connection, UUID(crew.user), holder, now + timedelta(minutes=45), now)
+
+    with monkeypatch.context() as patched:
+        meanwhile(patched, taken)
+        assert prompt(crew, hosted.task) == (200, None, None)
+    lost = (409, "claim_held", crew.main.holder)
+    assert close(crew) == lost
+    assert prompt(crew, crew.task()) == lost
+    assert prompt(crew, hosted.task, telegram=False) == lost
+    assert prompt(crew, hosted.task) == (200, None, None)
+    assert crew.main.lead("set", {"task_id": hosted.task}, until=crew.later(hours=1))[0] == 200
+    assert prompt(crew, hosted.task) == (409, "led_by_other", crew.main.holder)
 
 
 @pytest.mark.parametrize("earlier", [False, True])

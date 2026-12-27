@@ -28,6 +28,9 @@ A pass is one platform prompt to the session of the user's hosted orchestrator, 
 - The events of a pass may be named twice only when that transition comes after the claim expired or the user paused, or from an older runner, which names no prompt; none is lost.
 - A session that goes on with a pass after a pause for the model quota is refused its writes on tasks and pull requests (`claim_held`) while another orchestrator holds the claim ([ORCHESTRATOR-CLAIM](ORCHESTRATOR-CLAIM.md)).
 - Whose turn it is lies in `turn_pass` of `hub.orchestrator_passes`: the prompt of a pass sets it, also of a pass cancelled meanwhile, a turn a person begins clears it, and any other platform prompt leaves it.
+- `turn_pass` counts only while the device reports the session `working`: at rest no claim holds the orchestrator back, so a person's first writes after a pass are accepted before the device's report of that turn.
+- Limits: a person's turn that begins before the end of the pass has reached the hub is refused these writes until the device reports it, and the first writes of a pass that goes on after a pause are accepted until then.
+- Limit: a platform prompt after a pass, for example a wake or a monitor notice, counts as the pass going on until a person begins a turn, also when it serves an older order of a person: the pass may have started what it waits for, and the hub cannot tell.
 - The hub takes the turns in the order the device reports them, never by their times, and recognises the prompt of a cancelled pass because the ID of a pass follows from its user and its time.
 - A session that ended is placed again for it as for a monitor notice (`monitor.orchestrator`), at most 3 times an hour, never after a person stopped it.
 

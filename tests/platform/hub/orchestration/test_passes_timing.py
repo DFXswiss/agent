@@ -9,8 +9,8 @@ other tasks; 20 earlier sessions of the measured orchestrator with 1,000 turns e
 The paths beside the routes: the transitions with which the orchestrator's session begins a turn (`delivery.began`) - of
 the largest pass, which it delivers, of a pass cancelled meanwhile, of a person after a pass and of a person after a
 person - and the hosted orchestrator's writes while another orchestrator holds the claim: a write refused by the first
-check, the second check alone under the audit lock, and, after a person began a turn, a write that goes on after both
-checks.
+check, the second check alone under the audit lock, a Telegram text to the orchestrator's own task, and, after a person
+began a turn, a write that goes on after both checks.
 """
 
 from __future__ import annotations
@@ -298,6 +298,7 @@ def lost(hosted: Hosted, owner: psycopg.Connection[Any], bench: Bench, traced: T
     """The hosted orchestrator's writes while another orchestrator holds the claim (module docstring)."""
     crew, tasks = hosted.crew, [hosted.crew.task()]
     owner.execute(MARK, (uuid7(), hosted.user))
+    hosted.state("working")
     route, path = ("POST", "/v1/tasks/{task}/close"), {"task": tasks[0]}
     again = gate.check(crew.hub.app.state.hub, hosted.user, HOSTED, route, path, b"{}")  # nobody holds the claim
     assert again is not None
@@ -327,12 +328,26 @@ def lost(hosted: Hosted, owner: psycopg.Connection[Any], bench: Bench, traced: T
         crew.hub.clock.advance(1)
         tasks.append(crew.task())
 
+    scene = crew.checkpoints.scene
+    text: dict[str, Any] = {}
+
+    def texted() -> None:
+        answer = crew.hosted.send("POST", f"/v1/tasks/{hosted.task}/prompts", text, contract=False)
+        assert answer[0] == 200, answer
+
+    def sealed() -> None:
+        crew.hub.clock.advance(1)
+        text.update(event=scene.prompt(scene.writer, hosted.task), running_only=True)
+
     first, on = "check: a write of a pass whose claim is lost", "a write after both checks of the claim"
-    bench.routes |= {first: refused, on: closed}
-    bench.resets |= {first: lambda: crew.hub.clock.advance(1), on: fresh}
+    telegram = "a Telegram text in the turn of a pass whose claim is lost"
+    bench.routes |= {first: refused, telegram: texted, on: closed}
+    bench.resets |= {first: lambda: crew.hub.clock.advance(1), telegram: sealed, on: fresh}
     found = {first: traced.measure(bench, first)}
     found["second check alone: a write of a pass whose claim is lost"] = [judged() for _ in range(110)][10:]
+    found[telegram] = traced.measure(bench, telegram)
     crew.hub.clock.advance(1)
+    hosted.rest()
     begin(hosted, None)  # a person's prompt
     return found | {on: traced.measure(bench, on)}
 

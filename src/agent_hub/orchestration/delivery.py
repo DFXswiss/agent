@@ -18,7 +18,8 @@ be named twice. None is ever lost.
 The same transitions say whose turn it is (`turn_pass`, read by `gate`), in the order the device wrote them and never by
 their times, as all of one request carry the same: the prompt of a pass sets it, also of one cancelled meanwhile; a turn
 a person began clears it; any other platform prompt leaves it, as after a pause for the model quota the runner lets the
-pass go on. A report alone sets it too, for a runner that names no prompt.
+pass go on. It outlives the turn for that reason alone: `gate` reads it only while the session works. A report alone
+sets it too, for a runner that names no prompt.
 
 The text names the cause, the IDs of the tasks and the kinds of their events (`text`). It carries no title and no text
 of a task, of GitHub or of a log.
