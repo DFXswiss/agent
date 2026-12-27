@@ -198,7 +198,7 @@ def test_an_idle_task_with_an_open_pull_request_wakes_at_once(hosted: Hosted) ->
 
 
 def test_an_open_question_of_a_watched_task_wakes_at_once(hosted: Hosted) -> None:
-    """From the question as the session's device registers and finishes it, over the end of the turn, to the wake."""
+    """From a question a hub before ADR-2911 accepted, over the end of the turn, to the wake."""
     outbox = hosted.crew.checkpoints.outbox
     ops = Ops(outbox, outbox.fleet)
     task, session = ops.session()
@@ -207,9 +207,7 @@ def test_an_open_question_of_a_watched_task_wakes_at_once(hosted: Hosted) -> Non
     hosted.sweep()
     hosted.passed()
     assert hosted.sweep(1) == 0
-    question, answer = ops.decide(session, "human.question")
-    assert answer == {"state": "accepted"}
-    ops.finish(question)
+    ops.finish(ops.asked(session))
     [(_seq, status, error)] = outbox.statuses(outbox.transition(outbox.position() + 1, session, "idle"))
     assert (status, error) == ("ok", None)
     assert hosted.seen()["events"] == 1

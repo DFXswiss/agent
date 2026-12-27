@@ -1,9 +1,9 @@
 """Timing (ADR-1191): the calls of the passes answer within 100 ms in the hub's process on a real PostgreSQL, and so
 does every step the job, the fetch of the notices and the attention record take for them.
 
-Volume: 1,000 users with a hosted orchestrator and 200 watched tasks each, none of which works, so the look at a page of
-them reads every one; 200,000 leads of other users; the measured user with 5,600 watched tasks, each with an open event,
-5,000 of them led by another orchestrator.
+Volume: 1,000 users with a hosted orchestrator and 200 watched tasks each, none of which works; 2,000 tasks that work,
+each watched by another user, which every look reads; 200,000 leads of other users; the measured user with 5,600 watched
+tasks, each with an open event, 5,000 of them led by another orchestrator.
 """
 
 from __future__ import annotations
@@ -32,18 +32,21 @@ SEED = f"""
 CREATE TEMP TABLE others AS SELECT {V7} AS usr, {V7} AS task FROM generate_series(1, 1000);
 CREATE TEMP TABLE looked AS SELECT usr, {V7} AS task FROM others, generate_series(1, 200);
 INSERT INTO looked SELECT %(user)s, {V7} FROM generate_series(1, 5600);
-CREATE TEMP TABLE made AS SELECT task, row_number() OVER () AS n
-  FROM (SELECT task FROM others UNION ALL SELECT task FROM looked) t;
+CREATE TEMP TABLE works AS SELECT {V7} AS usr, {V7} AS task FROM generate_series(1, 2000);
+CREATE TEMP TABLE made AS SELECT task, state, row_number() OVER () AS n
+  FROM (SELECT task, 'idle' AS state FROM others UNION ALL SELECT task, 'idle' FROM looked
+    UNION ALL SELECT task, 'working' FROM works) t;
 INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at, number, status_at,
   rank)
-SELECT task, %(org)s, %(wg)s, {V7}, 'idle', %(old)s, %(old)s, %(old)s, 1000000 + n, %(old)s,
+SELECT task, %(org)s, %(wg)s, {V7}, state, %(old)s, %(old)s, %(old)s, 1000000 + n, %(old)s,
   'i' || lpad(n::text, 9, '0') || 'i'
   FROM made;
 INSERT INTO hub.hosted_orchestrator_task (task_id, user_id, created_at, number)
 SELECT task, usr, %(old)s, 1 FROM others;
 INSERT INTO hub.orchestrator_passes (user_id, last_pass, last_cause, last_at, last_session)
 SELECT usr, {V7}, 'schedule', %(last)s, {V7} FROM others;
-INSERT INTO hub.orchestrator_watch (user_id, task_id, since) SELECT usr, task, %(old)s FROM looked;
+INSERT INTO hub.orchestrator_watch (user_id, task_id, since) SELECT usr, task, %(old)s FROM looked
+  UNION ALL SELECT usr, task, %(old)s FROM works;
 UPDATE hub.orchestrator_watch SET event = 'idle', event_at = %(last)s WHERE user_id = %(user)s;
 INSERT INTO hub.orchestrator_lead (user_id, target, task_id, holder_agent, holder_name, since, until, way)
 SELECT user_id, task_id::text, task_id, user_id, 'release-lead', %(old)s, %(end)s, 'set'

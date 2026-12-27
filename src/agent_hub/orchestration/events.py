@@ -38,7 +38,7 @@ started has none."""
 EVENTS_MAX = 100
 """The events one pass names; the rest stay for the next one."""
 SCAN_MAX = 500
-"""The watched tasks and the open events one look at a user reads at most."""
+"""The open events one look at a user reads at most."""
 
 
 def kind_of(category: str, reason: str) -> str | None:
@@ -83,11 +83,12 @@ def waking(user: str) -> str:
 
 
 def working(user: str) -> str:
-    """The SQL whether one of the user's watched tasks (the newest `SCAN_MAX`) works or is about to."""
+    """The SQL whether one of the user's watched tasks works or is about to. It starts from the tasks that work (index
+    `task_working`), which the devices bound, and reads them once per statement: to read every watched task of a page of
+    users took 66 ms with all of them in memory and up to 146 ms."""
     return (
-        "EXISTS (SELECT 1 FROM (SELECT w.task_id FROM hub.orchestrator_watch w"
-        f" WHERE w.user_id = {user} AND w.ended_at IS NULL ORDER BY w.since DESC, w.task_id LIMIT {SCAN_MAX}) e"
-        " JOIN hub.task t ON t.id = e.task_id WHERE t.state IN ('scheduling', 'starting', 'working'))"
+        f"{user} IN (SELECT w.user_id FROM hub.task t JOIN hub.orchestrator_watch w ON w.task_id = t.id"
+        " WHERE w.ended_at IS NULL AND t.state IN ('scheduling', 'starting', 'working'))"
     )
 
 

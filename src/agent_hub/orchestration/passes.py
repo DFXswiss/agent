@@ -404,9 +404,8 @@ _CANDIDATES = (
 PAGE = 50
 """The users one statement looks at, so it stays far below 100 ms however many there are and however much they watch."""
 NO_JIT = "SET LOCAL jit = off"
-"""The look runs without JIT compilation: the planner expects every watched task to be read, close to the server's JIT
-threshold, and once its estimate passes it, compiling takes longer than the 10 ms of the look (`agent_hub.pulls.read`
-and `agent_hub.models.access` found the same for theirs)."""
+"""The look runs without JIT compilation: once the planner's estimate passes the server's JIT threshold, compiling takes
+longer than the look (`agent_hub.pulls.read` and `agent_hub.models.access` found the same for theirs)."""
 
 
 def candidates(connection: Connection, now: datetime, after: UUID) -> tuple[list[UUID], UUID | None]:
