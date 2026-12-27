@@ -8,10 +8,16 @@ A subscription has one of two: `claude` for a `claude_subscription` record, `ope
 
 - `objects.json#/$defs/subscription_row`: optional `provider`, in every row of `subscriptions` of `GET /v1/me/subscriptions` and of `GET /v1/orgs/{org}/subscriptions`.
 - `api/org-subscriptions.response.json`: optional `provider` in every row of `program_records` that is a subscription; the `kas` record is none and has no provider.
+- `objects.json#/$defs/session_subscriptions`: optional `provider` in every entry of `served` and in `current`, so in `GET /v1/sessions/{session}` and in every session row of `GET /v1/tasks/{task}/consumption`.
+- `api/org-subscription-transfer-create.response.json` and `api/org-subscription-transfer-get.response.json`: optional `provider` in every entry of `items`, null when the record no longer exists.
 - `api/subscriptions-usage.response.json`: optional `provider` in every entry of `subscriptions`, also of another owner's subscription.
 - `objects.json#/$defs/subscription_meta`: optional `provider`, in every row of `GET /v1/device/subscriptions`.
+- `api/org-costs-value.response.json`: optional `provider` in every entry of `subscriptions`.
+- `api/org-costs-value-settings.response.json` and `api/org-costs-value-settings-put.response.json`: optional `provider` in every entry of `assignments`, null when the record no longer exists.
+- The usage page and the AI value overview of the web say "Provider not reported" when an older hub names none: they guess no provider.
 
 An older hub sends none of them.
 The agent tool then names `claude` for an own row, whose list holds records of the first program only, and `null` for a shared one; the web shows `Claude`, as before.
+For a subscription that served a session the tool then names `null`, whoever owns it, and the web says that the provider is not reported: an older hub counts the use of both programs' subscriptions, so neither guesses one.
 Older clients and runners ignore the field: every agent tool since `shared` exists (ADR-703) checks named fields of a row only, so it takes a row with `provider`.
 So neither side has to be updated first.

@@ -29,7 +29,9 @@ Every figure, share and order is the hub's; the tool computes nothing. It adds o
 integers), the member name of each person (`name` of a person, `responsible` of a task, `set_by_name` of a setting,
 `owner_name` of a subscription's `owner_id`; from the organization's verified member list, null when the list does not
 name them or cannot be read, or the hub names no owner) and the `label` of a subscription (`shared-` and the last eight
-characters of its ID, ADR-703). The assumption codes (`assumptions`) are printed as the hub sends them.
+characters of its ID, ADR-703). Each subscription names its `provider` as the hub sends it: `claude`, `openai` or, in
+the settings, null for a record that no longer exists. The assumption codes (`assumptions`) are printed as the hub
+sends them.
 
 The function is behind the hub's feature switch `ai_value` (ADR-1164 section 6), independent of `cost_monitoring`:
 asked once per run, before the first request to a route of the feature, with the signed `GET /v1/config`. While the
