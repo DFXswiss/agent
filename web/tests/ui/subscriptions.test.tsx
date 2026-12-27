@@ -1169,7 +1169,7 @@ describe('the page', () => {
     ['?provider=openai', ['Provider: ChatGPT']],
     ['?waiting=1', ['Action needed: Waiting for your login or check']],
     ['?category=workspace&provider=claude', ['Category: DFX Workspace', 'Provider: Claude']],
-  ])('keeps the chosen filters shown and resettable while there is no subscription at all: %s', async (search, chips) => {
+  ])('keeps the chosen filters shown and resettable while there is no subscription: %s', async (search, chips) => {
     const t = await world();
     t.client.on(LIST, () => ({ subscriptions: [] }));
     summary(t, answer(NOW, variant(NOW, [])));
