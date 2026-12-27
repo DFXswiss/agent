@@ -109,6 +109,19 @@ def test_every_assistant_text_once_in_order_without_tool_output(
     run(store_dsn, monkeypatch, body)
 
 
+def test_the_fixed_answer_of_a_pass_without_news_goes_to_no_chat(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def body(rig: Rig) -> None:
+        await ready(rig)
+        await rig.output(mirror.NOTHING_NEW, "m1")
+        await rig.output(f"{mirror.NOTHING_NEW} But task #7 asks.", "m2", ts="2026-11-25T10:01:00.000Z")
+        assert await once(rig) == 2.0
+        assert rig.bot.sent == [(CHAT, f"{mirror.NOTHING_NEW} But task #7 asks.")]
+
+    run(store_dsn, monkeypatch, body)
+
+
 def test_a_pass_needs_one_pool_connection_at_a_time(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
     """HOT-42 (`Lent`, 05-runner `STORE_CONNECTIONS`): the read of the drafts and of the rows that settle them shares
     one connection, so a pass runs through on a pool of one connection (two at once would wait for themselves)."""

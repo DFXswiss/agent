@@ -19,6 +19,7 @@ from harness_evals.repository import Repository
 from harness_evals.trial import CONTRACTS, Setup
 
 from agent_doubles.model.scenario import Scenario, parse_scenario
+from agent_guest import skills as guest_skills
 from agent_guest.apisock import ApiClient
 from agent_guest.mcp import ToolCall
 
@@ -122,6 +123,7 @@ class Bench:
 
     def __init__(self, root: Path) -> None:
         self.root = root
+        self.skills: candidate.Skills = ()
 
     def platform(self, case: Case) -> Platform:
         workspace, private = self.root / "work", self.root / "private"
@@ -130,9 +132,19 @@ class Bench:
         repository = Repository(case, private / "remote.git", workspace)
         machines = Machines(Open(), workspace, private)
         session = candidate.SAMPLE_SESSION
-        harness = candidate.build(case, session, MODEL)
+        harness = candidate.build(case, session, MODEL, self.skills)
+        guest = private / "guest"
+        guest.mkdir()
+        guest_skills.install(str(guest), self.skills)
         return Platform(
-            case, harness, session, model_id=MODEL, repository=repository, machines=machines, contracts=CONTRACTS
+            case,
+            harness,
+            session,
+            model_id=MODEL,
+            repository=repository,
+            machines=machines,
+            contracts=CONTRACTS,
+            guest=guest,
         )
 
     def setup(self, url: str, **changes: Any) -> Setup:
@@ -153,6 +165,15 @@ class Bench:
             "graders": self.root / "graders",
         }
         return Setup(**(facts | changes))
+
+
+def write_skill(root: Path, name: str = "shop-rules", **files: str) -> Path:
+    """A skill of an organization in the directory `root`, with more files by their name without the ending `.md`."""
+    text = f"---\nname: {name}\ndescription: How the shop is changed.\n---\n\n# Shop rules\n\nSell.\n"
+    for path, content in ({"SKILL": text} | files).items():
+        (root / name).mkdir(parents=True, exist_ok=True)
+        (root / name / f"{path}.md").write_text(content, encoding="utf-8")
+    return root
 
 
 def checkout(platform: Platform) -> Path:
@@ -272,6 +293,8 @@ def replay(case: Case) -> Scenario:
         children.clear()
 
     for item in case.reference_operations:
+        if item["type"] == "get_subagent_result":
+            continue  # `read` does it at the same place
         kind, params = item["type"], literal(item["params"])
         turn = (kind, params.get("profile")) if kind in ("subagent.request", "subagent.instruct") else None
         if turn != together:

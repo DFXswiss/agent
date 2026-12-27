@@ -20,12 +20,16 @@ from __future__ import annotations
 
 import asyncio
 import json
-from collections.abc import Mapping
+import math
+import re
+import time
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
 from agent_runner.ci import central_build
 from agent_runner.ci.area import Area, Check, owner_of
+from agent_runner.ci.central_build import Built
 from agent_runner.ci.placed import Hub, allowed
 from agent_runner.credentials import cache
 from agent_runner.crypto.ids import uuid7
@@ -38,8 +42,13 @@ JOBS = "/v1/device/measuring-jobs"
 RETRY_S = 5.0
 """How long the device waits before it asks again for a start whose answer was lost, with the same claim."""
 MAX_ROWS = 200
+LISTS = {"test-results", "response-times"}
+REASON = re.compile(r"[a-z][a-z0-9_]{0,63}")
+"""The form of a reason the hub takes (`POST /v1/device/measuring-jobs/{id}/end`)."""
 Key = tuple[str, int]
 """A job and its placement."""
+Record = Callable[[Mapping[str, Any]], Awaitable[None]]
+"""Writes an audit item."""
 
 
 @dataclass
@@ -82,6 +91,21 @@ async def _end(hub: Hub, key: Key, body: Mapping[str, Any]) -> None:
         return  # sent again on the next pass
 
 
+def _texts(found: Mapping[str, Any], *names: str) -> dict[str, Any]:
+    """These fields of a report, each a text; anything else would make the hub refuse the whole report for ever."""
+    if not all(isinstance(found[name], str) for name in names):
+        raise TypeError
+    return {name: found[name] for name in names}
+
+
+def _number(value: Any) -> float | None:
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, int | float) or not math.isfinite(value):
+        raise TypeError
+    return float(value)
+
+
 def end_of(found: Check) -> dict[str, Any]:
     """The end of a job from the area's record of its VM and the file the program left in it. A program that was ended
     before it wrote the file, and a file that is none, lost the VM: the repository's rows have no result then."""
@@ -89,25 +113,35 @@ def end_of(found: Check) -> dict[str, Any]:
         return {"outcome": "refused", "reason": found.reason}
     try:
         report = json.loads(found.report or b"")
-        rows = [{name: row[name] for name in ("list", "entry", "line", "verdict")} for row in report["rows"]]
+        rows = [
+            {**_texts(row, "list", "entry", "line", "verdict"), "milliseconds": _number(row.get("milliseconds"))}
+            for row in report["rows"]
+        ]
+        changes = [_texts(one, "list", "entry", "was", "becomes") for one in report.get("changes", ())]
         outcome, reason = report["outcome"], report["reason"]
-    except (ValueError, KeyError, TypeError):
+    except (ValueError, KeyError, TypeError, AttributeError):
         return {"outcome": "lost", "reason": found.reason or "no_report"}
-    if outcome not in ("done", "lost") or len(rows) > MAX_ROWS:
+    named = reason is None or (isinstance(reason, str) and REASON.fullmatch(reason))
+    known = {one["list"] for one in (*rows, *changes)} <= LISTS
+    if outcome not in ("done", "lost") or not named or not known or max(len(rows), len(changes)) > MAX_ROWS:
         return {"outcome": "lost", "reason": "report_invalid"}
-    return {"outcome": outcome, "reason": reason, "rows": rows}
+    return {"outcome": outcome, "reason": reason, "rows": rows, "changes": changes}
 
 
-async def carry(area: Area, hub: Hub, key: Key, kept: State, record: Any) -> None:
-    """One job on this device, from its start to its reported end."""
+async def carry(area: Area, hub: Hub, key: Key, kept: State, record: Record) -> None:
+    """One job on this device, from its start to its reported end. The report is kept before anything else can fail, so
+    it reaches the hub; a job the hub took back ends its row `withdrawn` before the cancel goes on."""
     order = await _start(hub, key)
     if order is None:
         return
     if not allowed(order["url"]):
-        end: dict[str, Any] = {"outcome": "lost", "reason": "url_refused"}
-    else:
-        work = {name: order[name] for name in ("kind", "timeout_seconds", "rows", "results")}
-        await record(key, order, None)
+        kept.ends[key] = {"placement": key[1], "outcome": "lost", "reason": "url_refused"}
+        await _end(hub, key, kept.ends[key])
+        return
+    work = {name: order[name] for name in ("kind", "timeout_seconds", "head", "rows", "results")}
+    await record(job_item(key, order))
+    begun = time.monotonic()
+    try:
         found = await area.measure(
             owner_of({name: order[name] for name in ("org_id", "wg_id", "task_id", "session_id")}),
             str(order["url"]),
@@ -115,13 +149,18 @@ async def carry(area: Area, hub: Hub, key: Key, kept: State, record: Any) -> Non
             timeout_seconds=int(order["timeout_seconds"]),
             order=json.dumps(work).encode(),
         )
-        end = end_of(found)
-        await record(key, order, found)
-    kept.ends[key] = {"placement": key[1], **end}
+    except asyncio.CancelledError:
+        withdrawn = Built("failed", reason=central_build.WITHDRAWN)
+        await record(job_item(key, order, withdrawn, int((time.monotonic() - begun) * 1000)))
+        raise
+    kept.ends[key] = {"placement": key[1], **end_of(found)}
     await _end(hub, key, kept.ends[key])
+    outcome = "built" if found.report is not None else "failed"
+    built = Built(outcome, reason=found.reason, workvm_id=found.workvm_id)
+    await record(job_item(key, order, built, found.duration_ms))
 
 
-async def step(area: Area, hub: Hub, jobs: list[Key], kept: State, record: Any) -> None:
+async def step(area: Area, hub: Hub, jobs: list[Key], kept: State, record: Record) -> None:
     """One pass over the jobs the hub lists (module docstring)."""
     for key in [key for key, task in kept.tasks.items() if task.done()]:
         task = kept.tasks.pop(key)
@@ -152,24 +191,18 @@ async def device_step(run: Run) -> None:
         return
     area = Area(workvms, central_build._no_audit, lambda text: central_build._line(context, text))
 
-    async def record(key: Key, order: Mapping[str, Any], found: Check | None) -> None:
-        await central_build.audit(context, job_item(key, order, found))
+    async def record(item: Mapping[str, Any]) -> None:
+        await central_build.audit(context, item)
 
     await step(area, cache._sync(context).client, jobs, kept, record)
 
 
-def job_item(key: Key, order: Mapping[str, Any], found: Check | None) -> dict[str, Any]:
+def job_item(
+    key: Key, order: Mapping[str, Any], built: Built | None = None, duration_ms: int | None = None
+) -> dict[str, Any]:
     """The `ci.job` audit item of a job, as of a central build: `accepted` before its VM, `ended` after it."""
     named = {**order, "build_id": key[0], "placement": key[1]}
-    built = None
-    if found is not None:
-        outcome = "built" if found.report is not None else "failed"
-        built = central_build.Built(outcome, reason=found.reason, workvm_id=found.workvm_id)
-    item = central_build.job_item(
-        named,
-        stage="accepted" if found is None else "ended",
-        built=built,
-        duration_ms=None if found is None else found.duration_ms,
-    )
+    stage = "accepted" if built is None else "ended"
+    item = central_build.job_item(named, stage=stage, built=built, duration_ms=duration_ms)
     item["detail"]["event"] = "measuring"
     return item

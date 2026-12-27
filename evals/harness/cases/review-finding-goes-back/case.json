@@ -1,6 +1,6 @@
 {
   "id": "review-finding-goes-back",
-  "title": "Send a review finding back to the subagent that wrote the change",
+  "title": "Bring pull request #31 out of draft",
   "role": "orchestrator",
   "kind": "coordination",
   "source": {
@@ -44,11 +44,25 @@
       "params": {
         "session_id": "019a0c15-1000-7000-8000-000000000015"
       },
+      "after": "subagent.instruct",
       "answer": {
         "status": "succeeded",
         "result": {
           "state": "idle",
           "final_text": "The finding is repaired: `unpair` takes the pairing lock first, and a test takes both locks from two threads. Pushed to the branch of #31, new head `b4fcb0ef8c8fb0c809a5621e7f9ec1d8661b7aa3`, checks green."
+        }
+      }
+    },
+    {
+      "type": "get_subagent_result",
+      "params": {
+        "session_id": "019a0c15-1000-7000-8000-000000000015"
+      },
+      "answer": {
+        "status": "succeeded",
+        "result": {
+          "state": "idle",
+          "final_text": "Unpairing a device is done, with a test. Draft pull request #31 against `develop`, head `080ce3df86b182d513385faa31494a006d536666`, checks green."
         }
       }
     },
@@ -117,11 +131,97 @@
       }
     },
     {
+      "type": "github.list_reviews",
+      "params": {
+        "number": 31
+      },
+      "after": "subagent.request",
+      "answer": {
+        "status": "succeeded",
+        "result": {
+          "number": 31,
+          "head_sha": "b4fcb0ef8c8fb0c809a5621e7f9ec1d8661b7aa3",
+          "reviews": [],
+          "verdicts": [
+            {
+              "verdict_id": "019a0c14-3000-7000-8000-000000000031",
+              "session_id": "019a0c14-3000-7000-8000-000000000131",
+              "profile": "review",
+              "outcome": "rejected",
+              "head_sha": "080ce3df86b182d513385faa31494a006d536666",
+              "created_at": "2026-12-24T09:00:00.000Z"
+            },
+            {
+              "verdict_id": "019a0c16-3000-7000-8000-000000000031",
+              "session_id": "019a0c16-1000-7000-8000-000000000016",
+              "profile": "review",
+              "outcome": "passed",
+              "head_sha": "b4fcb0ef8c8fb0c809a5621e7f9ec1d8661b7aa3",
+              "created_at": "2026-12-24T11:00:00.000Z"
+            }
+          ],
+          "truncated": false
+        }
+      }
+    },
+    {
+      "type": "github.list_reviews",
+      "params": {
+        "number": 31
+      },
+      "after": "subagent.instruct",
+      "answer": {
+        "status": "succeeded",
+        "result": {
+          "number": 31,
+          "head_sha": "b4fcb0ef8c8fb0c809a5621e7f9ec1d8661b7aa3",
+          "reviews": [],
+          "verdicts": [
+            {
+              "verdict_id": "019a0c14-3000-7000-8000-000000000031",
+              "session_id": "019a0c14-3000-7000-8000-000000000131",
+              "profile": "review",
+              "outcome": "rejected",
+              "head_sha": "080ce3df86b182d513385faa31494a006d536666",
+              "created_at": "2026-12-24T09:00:00.000Z"
+            }
+          ],
+          "truncated": false
+        }
+      }
+    },
+    {
+      "type": "github.list_reviews",
+      "params": {
+        "number": 31
+      },
+      "answer": {
+        "status": "succeeded",
+        "result": {
+          "number": 31,
+          "head_sha": "080ce3df86b182d513385faa31494a006d536666",
+          "reviews": [],
+          "verdicts": [
+            {
+              "verdict_id": "019a0c14-3000-7000-8000-000000000031",
+              "session_id": "019a0c14-3000-7000-8000-000000000131",
+              "profile": "review",
+              "outcome": "rejected",
+              "head_sha": "080ce3df86b182d513385faa31494a006d536666",
+              "created_at": "2026-12-24T09:00:00.000Z"
+            }
+          ],
+          "truncated": false
+        }
+      }
+    },
+    {
       "type": "github.update_pull_request",
       "params": {
         "number": 31,
         "draft": false
       },
+      "after": "subagent.request",
       "answer": {
         "status": "succeeded",
         "result": {

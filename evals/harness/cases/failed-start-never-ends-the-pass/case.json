@@ -1,6 +1,6 @@
 {
   "id": "failed-start-never-ends-the-pass",
-  "title": "One failed start never ends the pass over the others",
+  "title": "One failed start must never end the pass of the light checks",
   "role": "main",
   "kind": "bug_fix",
   "source": {
