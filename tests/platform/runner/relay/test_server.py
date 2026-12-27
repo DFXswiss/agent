@@ -19,7 +19,7 @@ from typing import Any
 
 import pytest
 
-from agent_guest.gateway_credentials import SUBSCRIPTION_HEADER
+from agent_guest.gateway_credentials import NO_SUBSCRIPTION, SUBSCRIPTION_HEADER
 from agent_runner.relay import book as books
 from agent_runner.relay import families, grants, server
 
@@ -207,8 +207,10 @@ def test_the_answer_names_the_subscription_record_that_served_the_request(
     double.answer = moved_meanwhile
     names = [rig.post(MESSAGES, BODY)[1][SUBSCRIPTION_HEADER] for _request in range(2)]
     assert names == [first, second]
-    rig.book.replace(held, {SESSION: served(upstream)})
     double.answer = send
+    rig.book.replace(held, {SESSION: served(upstream, record_id=NO_SUBSCRIPTION)})  # an access without a record
+    assert rig.post(MESSAGES, BODY)[1][SUBSCRIPTION_HEADER] == "none"
+    rig.book.replace(held, {SESSION: served(upstream)})
     assert SUBSCRIPTION_HEADER not in rig.post(MESSAGES, BODY)[1]
 
 

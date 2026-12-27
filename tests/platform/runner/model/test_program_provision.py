@@ -17,7 +17,7 @@ import pytest
 from agent_guest.schema import SchemaSet
 from agent_runner.config import PROGRAM_API_UPSTREAM, PROGRAM_SUBSCRIPTION_UPSTREAM
 from agent_runner.credentials import cache
-from agent_runner.model import access, ordered, orders, provision, selection
+from agent_runner.model import access, ordered, orders, provision, selection, served
 from agent_runner.model.selection import load_catalog
 from agent_runner.sessions import records as session_records
 from agent_runner.sessions.desired import Desired, Program
@@ -1054,6 +1054,9 @@ def _renewal_env(monkeypatch: pytest.MonkeyPatch, given: orders.Order | None) ->
     access the renewal's row follows (`taken`) is left out."""
     from agent_runner.model import gateways  # noqa: PLC0415
 
+    async def noted(_env: Any, _session_id: str, *_held: str) -> None:
+        return None  # the records the session held (`runner.session.held_records`; no store here)
+
     env, session = _switch_env(monkeypatch)
     env.log, env.wall, env.clock = (lambda _text: None), (lambda: 0.0), (lambda: 0.0)
     session.vm_id = "01930001-0000-7000-8000-0000000000v1"
@@ -1081,6 +1084,7 @@ def _renewal_env(monkeypatch: pytest.MonkeyPatch, given: orders.Order | None) ->
     monkeypatch.setattr(access, "held", held)
     monkeypatch.setattr(access, "held_access", held_access)
     monkeypatch.setattr(access, "backfilled", unguessed)
+    monkeypatch.setattr(served, "note", noted)
     monkeypatch.setattr(gateways, "_ended_misbound", misbound)
     monkeypatch.setattr(gateways, "read_order", lambda _env, _session: (desired(), given))
     monkeypatch.setattr(gateways, "taken", taken)

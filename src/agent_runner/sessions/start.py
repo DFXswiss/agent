@@ -841,7 +841,7 @@ class Starter:
                     credential = await relay.ready(self.env, session_id, credential, reported)
                 except relay.NoGrant:
                     raise StartFailed(access.UNAVAILABLE) from None
-            credential = await served.marked(self.env, vm_id, stamp, credential)
+            credential = await served.marked(self.env, session_id, vm_id, stamp, credential)
             # the write-ahead of every delivery (`access.before_delivery`, as `model.gateways._deliver`): the holder and
             # access kind the session's row keeps are true whatever the outcome - also when the guest takes it and the
             # daemon stops before its record, or the record fails; a renewal without a stamp compares with them

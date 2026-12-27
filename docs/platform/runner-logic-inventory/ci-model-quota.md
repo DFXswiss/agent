@@ -648,13 +648,13 @@
 - risk: low
 
 ### MQ-46  Which subscription and origin a request is booked to
-- where: `src/agent_runner/model/served.py` `record_of`, `marked`, `named`; `src/agent_runner/model/usage.py` `handle`
-- names: `agent_runner.model.served:record_of`, `agent_runner.model.served:marked`, `agent_runner.model.served:named`, `agent_runner.model.usage:handle`
+- where: `src/agent_runner/model/served.py` `record_of`, `marked`, `note`, `attributed`, `of_request`; `src/agent_runner/model/usage.py` `handle`
+- names: `agent_runner.model.served:record_of`, `agent_runner.model.served:marked`, `agent_runner.model.served:note`, `agent_runner.model.served:attributed`, `agent_runner.model.served:of_request`, `agent_runner.model.usage:handle`
 - kind: estimate, fallback
-- decides: the `subscription_id` (and through `billing.origin`, outside this group, the `access_origin`) of a usage item: the record each delivered credential was opened from, as the guest's usage record names it.
-- inputs: the stamp of the delivery, the guest's usage record; for the origin `runner.session` and `runner.operator_binding`.
+- decides: the `subscription_id` (and through `billing.origin`, outside this group, the `access_origin`) of a usage item: the record each delivered credential was opened from, as the guest's usage record names it; for a record that names none the only one the session ever held.
+- inputs: the stamp of the delivery, the guest's usage record, `runner.session.held_records`, the session's access order; for the origin `runner.session` and `runner.operator_binding`.
 - hub knows today: what the device reports; it charges by it.
-- two devices differ: a guest without the change `USAGE-SERVED-BY` names no record, so its usage is booked to none.
+- two devices differ: a guest without the change `USAGE-SERVED-BY` names no record, so its usage after a move is booked to none and its access kind is `unknown`.
 - verdict: moves
 - why: the party that chose the access (MQ-21, MQ-25) knows it and should stamp the usage.
 - adr538: P3

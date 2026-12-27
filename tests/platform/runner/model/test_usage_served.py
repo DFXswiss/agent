@@ -2,9 +2,11 @@
 item names the subscription record that served the request (`model.served`): the one the guest's record names, which
 every delivered credential carries for a guest with the change `USAGE-SERVED-BY` - the owner's own record, the record of
 a shared pool entry `sub-<id>` or of the second program's order. The usage of a subscription a session left meanwhile
-still counts for it (Review 2 of #3249). Nothing is guessed: a record that names none - a token file of the operator,
-another access, an older guest, an entry from before the change - is attributed to no subscription; an older hub gets no
-`subscription_id`."""
+still counts for it (Review 2 of #3249). An older guest or relay names nothing: its usage counts for the
+session's record while the session held exactly one (`runner.session.held_records`, also over a restart of the daemon),
+else for none, and a record the session never held is not taken from a guest (Review 1 of #3329). Nothing is guessed:
+where the runner cannot name the subscription, the item says so (`subscription_unknown`); an older hub gets neither
+field."""
 
 from __future__ import annotations
 
@@ -16,6 +18,7 @@ from typing import Any
 
 import pytest
 
+from agent_runner.credentials import cache
 from agent_runner.model import access, gateways, operator, ordered, orders, served
 from agent_runner.model.operator import Entry, Use
 from agent_runner.subagents import guest_features
@@ -63,31 +66,36 @@ def stamp(**fields: Any) -> access.Stamp:
         (stamp(opened=RECORD), RECORD),  # the owner's own of the first program
         (stamp(record=RECORD), RECORD),  # a login of the second program, the owner's or the organization's
         (stamp(operator=(SHARED, (0, 0, 1, 0))), RECORD),  # a shared subscription of the pool
-        (stamp(operator=("sub-x", (0, 0, 1, 0))), None),
-        (stamp(operator=("team", (0, 0, 1, 0)), opened=RECORD), None),  # a token file of the operator is no record
-        (stamp(opened="own-a"), None),
-        (stamp(), None),
-        (stamp(access="api_key", opened=RECORD), None),
-        (stamp(access="platform"), None),
+        (stamp(operator=("sub-x", (0, 0, 1, 0))), served.UNKNOWN),
+        (stamp(operator=("team", (0, 0, 1, 0)), opened=RECORD), served.NONE),  # a token file of the operator
+        (stamp(opened="own-a"), served.UNKNOWN),
+        (stamp(), served.UNKNOWN),
+        (stamp(access="api_key", opened=RECORD), served.NONE),
+        (stamp(access="platform"), served.NONE),
     ],
 )
-def test_the_record_a_provisioning_was_opened_from(given: access.Stamp, expected: str | None) -> None:
+def test_the_record_a_provisioning_was_opened_from(given: access.Stamp, expected: str) -> None:
     assert served.record_of(given) == expected
 
 
 def test_a_credential_names_its_record_only_to_a_guest_that_knows_the_field(monkeypatch: pytest.MonkeyPatch) -> None:
     asked: list[tuple[Any, Any]] = []
     knows = [True]
+    noted: list[tuple[str, ...]] = []
 
     async def current_guest(_db: Any, vm_id: str | None, change: Any) -> bool:
         asked.append((vm_id, change))
         return knows[0]
 
+    async def note(_env: Any, session: str, *held: str) -> None:
+        noted.append((session, *held))
+
     monkeypatch.setattr(guest_features, "current_guest", current_guest)
+    monkeypatch.setattr(served, "note", note)
     env, body = SimpleNamespace(db=None), {"access": "subscription"}
 
     def marked(given: access.Stamp, credential: dict[str, Any]) -> Any:
-        return asyncio.run(served.marked(env, "vm-1", given, credential))
+        return asyncio.run(served.marked(env, "s1", "vm-1", given, credential))
 
     assert marked(stamp(opened=RECORD), body) == {**body, "subscription_id": RECORD}
     assert body == {"access": "subscription"}  # the given body stays as it is
@@ -95,17 +103,60 @@ def test_a_credential_names_its_record_only_to_a_guest_that_knows_the_field(monk
     knows[0] = False
     assert marked(stamp(opened=RECORD), body) is body
     knows[0] = True
-    assert marked(stamp(), body) is body
+    assert marked(stamp(), body) is body  # a subscription whose record is not known
+    assert marked(stamp(access="platform"), body) == {**body, "subscription_id": None}
+    # what the session holds is noted before every delivery, whatever the guest knows
+    assert noted == [("s1", RECORD), ("s1", RECORD), ("s1", served.UNKNOWN), ("s1", served.NONE)]
     # the relay form: the relay names the record with every answer, since its order may change under one grant
     relayed = {"relay": {"grant_id": RECORD}}
     assert marked(stamp(opened=RECORD, grant=RECORD), relayed) is relayed
+    assert len(noted) == 4
 
 
-def test_the_record_a_usage_record_names() -> None:
-    assert served.named({"subscription_id": RECORD}) == RECORD
-    for malformed in (None, 5, "", "own-a", RECORD.upper() + "\n", [RECORD]):
-        assert served.named({"subscription_id": malformed}) is None
-    assert served.named({}) is None
+OTHER = "01930050-0000-7000-8000-000000000051"
+
+
+@pytest.mark.parametrize(
+    ("named", "held", "kind", "expected"),
+    [
+        # a new guest or relay names the record: taken while the session may have held it
+        (RECORD, [OTHER, RECORD], "subscription", (RECORD, True)),
+        (RECORD, [OTHER], "subscription", (None, False)),
+        (RECORD, [], "subscription", (None, False)),
+        (RECORD, None, "subscription", (RECORD, True)),  # the set is not known
+        (RECORD, [OTHER, served.UNKNOWN], "subscription", (RECORD, True)),
+        (RECORD, [OTHER, served.RELAY], "subscription", (RECORD, True)),  # the relay may be ahead
+        # it says that there is none
+        (None, [OTHER, RECORD], "subscription", (None, True)),
+        (None, None, "platform", (None, True)),
+        # it does not know the field: the only record the session ever held
+        ("absent", [RECORD], "subscription", (RECORD, True)),
+        ("absent", [RECORD, served.RELAY], "subscription", (RECORD, True)),
+        ("absent", [served.NONE], "subscription", (None, True)),  # a token file of the operator
+        ("absent", [served.NONE], "api_key", (None, True)),
+        ("absent", [RECORD, OTHER], "subscription", (None, False)),
+        ("absent", [RECORD, served.NONE], "platform", (None, False)),  # the request may be from before the move
+        ("absent", [served.UNKNOWN], "subscription", (None, False)),
+        ("absent", None, "subscription", (None, False)),
+        ("absent", [], "subscription", (None, False)),
+        ("absent", [], "platform", (None, True)),  # nothing was delivered: the session's own access
+        # malformed: never taken
+        (5, [RECORD], "subscription", (None, False)),
+        ("own-a", [RECORD], "subscription", (None, False)),
+        (RECORD.upper() + "\n", [RECORD], "subscription", (None, False)),
+        ([RECORD], [RECORD], "subscription", (None, False)),
+    ],
+)
+def test_the_record_of_a_usage_record(named: Any, held: list[str] | None, kind: str, expected: Any) -> None:
+    body = {} if named == "absent" else {"subscription_id": named}
+    assert served.attributed(body, held, kind) == expected
+
+
+def test_the_hub_says_that_it_takes_an_unknown_subscription() -> None:
+    assert served.takes_unknown({"subscriptions": {"usage_unknown": True}})
+    assert not served.takes_unknown({"subscriptions": {"usage_unknown": 1}})
+    assert not served.takes_unknown(USAGE_API)
+    assert not served.takes_unknown(None)
 
 
 def test_api_needs_version_two() -> None:
@@ -130,6 +181,42 @@ def names(found: FKit) -> list[str | None]:
     return [credential.get("subscription_id") for _sid, credential in found.credentials()]
 
 
+def shares(found: FKit, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
+    """`RECORD`, a subscription of the organization: an entry of the pool for the first program, the ordered record for
+    the second one. The section `subscriptions` of a hub that takes an unknown one."""
+
+    async def read(_context: Any, _pool: Any, shared: str, _owner: str) -> bool:
+        return shared == RECORD
+
+    async def org_opened(_context: Any, _org: str, _kind: str, _record: str) -> tuple[str, str, int]:
+        return token(8), OPENAI_ACCOUNT, 1
+
+    monkeypatch.setattr(operator, "_shared_entry", read)
+    monkeypatch.setattr(ordered, "_org_opened", org_opened)
+    found.pool.shared[SHARED] = Entry((0, 0, 1, 0), token(7), None)
+    found.pool.uses[SHARED] = Use(ALICE, False, frozenset({ORG}), 1)
+    row = {"subscription_id": RECORD, "owner_id": ALICE, "orgs": [ORG]}
+    return {"api": 6, "shared": [row], "usage_unknown": True}
+
+
+def restart(found: FKit) -> None:
+    """A restart of the daemon: what only its memory keeps of the provisionings is gone."""
+    access.provisions(found.context).stamps.clear()
+    found.pool.bindings.clear()
+    found.pool.loaded = False
+
+
+async def held(found: FKit) -> list[str] | None:
+    rows = await found.env.rows("SELECT held_records FROM runner.session")
+    kept: list[str] | None = rows[0][0]
+    return kept
+
+
+async def unknown(found: FKit) -> list[bool]:
+    """Whether each `usage` item says that its subscription is not known, in order."""
+    return [item.get("subscription_unknown", False) for item in await found.kit.of_kind("usage")]
+
+
 @pytest.mark.parametrize("program", [None, SECOND])
 def test_late_usage_counts_for_the_subscription_that_served_the_request(
     store_dsn: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, program: str | None
@@ -142,19 +229,7 @@ def test_late_usage_counts_for_the_subscription_that_served_the_request(
         await found.guest_knows(guest_features.SERVED_BY)
         own_records(found.env, program)
         a = found.env.hub.records[(ALICE, RECORD_KINDS[program]["subscription"])]["header"]["id"]
-        # B, the organization's: an entry of the pool for the first program, the ordered record for the second one
-
-        async def read(_context: Any, _pool: Any, shared: str, _owner: str) -> bool:
-            return shared == RECORD
-
-        async def org_opened(_context: Any, _org: str, _kind: str, _record: str) -> tuple[str, str, int]:
-            return token(8), OPENAI_ACCOUNT, 1
-
-        monkeypatch.setattr(operator, "_shared_entry", read)
-        monkeypatch.setattr(ordered, "_org_opened", org_opened)
-        found.pool.shared[SHARED] = Entry((0, 0, 1, 0), token(7), None)
-        found.pool.uses[SHARED] = Use(ALICE, False, frozenset({ORG}), 1)
-        shared = {"api": 6, "shared": [{"subscription_id": RECORD, "owner_id": ALICE, "orgs": [ORG]}]}
+        shared = shares(found, monkeypatch)  # B, the organization's
         fields, sid = program_fields(program), session_id()
         first, second = order(), order(2, "subscription", "shared", subscription_id=RECORD)
         found.set_desired(state(listed(1, first, **fields), subscriptions=shared))
@@ -171,7 +246,110 @@ def test_late_usage_counts_for_the_subscription_that_served_the_request(
         found.guest.emit(sid, "usage", record(model, input_tokens=7))
         await found.consume()
         assert await totals(found) == {a: 1500, RECORD: 23, None: 7}
+        assert await unknown(found) == [False, False, False, False, True]
+        # a record the session never held is not taken from the guest, and "none" is an answer
+        found.guest.emit(sid, "usage", record(model, input_tokens=1, subscription_id=OTHER))
+        found.guest.emit(sid, "usage", record(model, input_tokens=1, subscription_id=None))
+        await found.consume()
+        assert await totals(found) == {a: 1500, RECORD: 23, None: 9}
+        assert (await unknown(found))[-2:] == [True, False]
         await found.env.sync.pusher.drain()  # the hub checks the items against contracts/outbox/usage.json
+
+    case(store_dsn, tmp_path, body)
+
+
+@pytest.mark.parametrize("program", [None, SECOND])
+def test_an_older_guest_on_a_shared_subscription_counts_for_it_until_the_session_moves(
+    store_dsn: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, program: str | None
+) -> None:
+    """Review 1 of #3329: a guest without the change names no record. While the session held only the organization's
+    subscription, its usage names it (else the hub stores the use as the pool's or the owner's), also after a restart
+    of the daemon; once the session held a second one, nobody can tell, and the item says so."""
+
+    async def body(found: FKit) -> None:
+        own_records(found.env, program)
+        a = found.env.hub.records[(ALICE, RECORD_KINDS[program]["subscription"])]["header"]["id"]
+        shared = shares(found, monkeypatch)
+        fields, sid = program_fields(program), session_id()
+        first, second = order(1, "subscription", "shared", subscription_id=RECORD), order(2)
+        found.set_desired(state(listed(1, first, **fields), subscriptions=shared))
+        assert (await found.start(1, access=orders.parse(first), **fields)).started
+        await found.state(sid, "working")
+        assert names(found) == [None]  # its contract is closed: no field
+        model = FLASH if program is None else PROGRAM_MODEL
+        found.guest.emit(sid, "usage", record(model, input_tokens=20))
+        await found.consume()
+        restart(found)
+        found.guest.emit(sid, "usage", record(model, input_tokens=3))
+        await found.consume()
+        assert await totals(found) == {RECORD: 23}
+        assert await held(found) == [RECORD]
+        await cache.refresh_owner(found.context, ALICE)
+        found.set_desired(state(listed(1, second, **fields), subscriptions=shared))
+        await gateways.refresh(found.kit.session_env, await found.stored(sid))
+        assert await held(found) == [RECORD, a]
+        restart(found)
+        found.guest.emit(sid, "usage", record(model, input_tokens=7))
+        await found.consume()
+        assert await totals(found) == {RECORD: 23, None: 7}
+        assert await unknown(found) == [False, False, True]
+        # a hub from before the field does not get it
+        found.set_desired(state(listed(1, second, **fields), subscriptions={"api": 6, "shared": shared["shared"]}))
+        found.guest.emit(sid, "usage", record(model, input_tokens=7))
+        await found.consume()
+        assert await unknown(found) == [False, False, True, False]
+        await found.env.sync.pusher.drain()
+
+    case(store_dsn, tmp_path, body)
+
+
+@pytest.mark.parametrize(
+    ("given", "expected"),
+    [
+        (order(1, "subscription", "shared", subscription_id=RECORD), RECORD),
+        (order(2, "subscription", "shared", subscription_id=RECORD), None),  # it ran on another order before
+    ],
+)
+def test_a_session_from_before_the_set_was_kept_counts_only_on_its_first_order(
+    store_dsn: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, given: dict[str, Any], expected: str | None
+) -> None:
+    async def body(found: FKit) -> None:
+        shared, sid = shares(found, monkeypatch), session_id()
+        found.set_desired(state(listed(1, given), subscriptions=shared))
+        assert (await found.start(1, access=orders.parse(given))).started
+        await found.state(sid, "working")
+        async with found.env.pool.connection() as conn:
+            await conn.execute("UPDATE runner.session SET held_records = NULL")
+        found.guest.emit(sid, "usage", record(FLASH, input_tokens=5))
+        await found.consume()
+        assert await totals(found) == {expected: 5}
+        assert await unknown(found) == [expected is None]
+        # the next delivery keeps the set, with what is known of the time before
+        await served.note(found.kit.session_env, sid, OTHER)
+        assert await held(found) == [expected or served.UNKNOWN, OTHER]
+
+    case(store_dsn, tmp_path, body)
+
+
+def test_the_relay_form_keeps_the_record_of_every_order(store_dsn: str, tmp_path: Path) -> None:
+    """Through the relay this device opens nothing: the orders name the records, and the set is never the whole one."""
+
+    async def body(found: FKit) -> None:
+        sid, env = session_id(), found.kit.session_env
+        assert (await found.start(1, access=orders.parse(order()))).started
+        async with found.env.pool.connection() as conn:
+            await conn.execute("UPDATE runner.session SET held_records = '{}'")
+        for given in (order(1, "subscription", "shared", subscription_id=RECORD), order(2, "api_key"), order(3)):
+            await served.note_order(env, sid, ALICE, orders.parse(given), program=None)
+        a = found.env.hub.records[(ALICE, "claude_subscription")]["header"]["id"]
+        assert await held(found) == [RECORD, served.RELAY, served.NONE, a]
+        # a full set is not known any more and grows no further
+        for number in range(2 * served.MAX_RECORDS):
+            await served.note(env, sid, f"01930050-0000-7000-8000-{number:012x}")
+        kept = await held(found)
+        assert kept is not None
+        assert len(kept) <= served.MAX_RECORDS + 2
+        assert {served.UNKNOWN, served.RELAY} <= set(kept)
 
     case(store_dsn, tmp_path, body)
 
@@ -180,8 +358,6 @@ def test_a_renewal_names_the_record_it_was_opened_from(store_dsn: str, tmp_path:
     """The renewal of the owner's own first-program record (`gateways._opened_target`) names it as the start does."""
 
     async def body(found: FKit) -> None:
-        from agent_runner.credentials import cache  # noqa: PLC0415
-
         await found.guest_knows(guest_features.SERVED_BY)
         own = (ALICE, "claude_subscription")
         former = found.env.hub.records[own]["header"]["id"]
@@ -195,11 +371,12 @@ def test_a_renewal_names_the_record_it_was_opened_from(store_dsn: str, tmp_path:
     case(store_dsn, tmp_path, body)
 
 
-def test_an_older_guest_gets_no_record_and_its_usage_names_none(store_dsn: str) -> None:
+def test_an_older_guest_gets_no_record_and_its_usage_names_the_only_one(store_dsn: str) -> None:
     async def body(env: Env) -> None:
         found, reader = await started(env, "subscription")
         found.session_env.desired = USAGE_API
         [credential] = [value for name, value in found.guest.calls if name == "put_credential"]
+        own = env.hub.records[(ALICE, "claude_subscription")]["header"]["id"]
         assert "subscription_id" not in credential[1]  # its contract is closed: the field would refuse the credential
         found.guest.emit(session_id(), "usage", record(FLASH, **TOKENS))
         await consume(found, reader)
@@ -207,7 +384,7 @@ def test_an_older_guest_gets_no_record_and_its_usage_names_none(store_dsn: str) 
         found.guest.emit(session_id(), "usage", record(FLASH, **TOKENS, subscription_id=RECORD))
         await consume(found, reader)
         items = await found.of_kind("usage")
-        assert [item.get("subscription_id", "absent") for item in items] == [None, "absent"]
+        assert [item.get("subscription_id", "absent") for item in items] == [own, "absent"]
         await env.sync.pusher.drain()
 
     run(store_dsn, body)

@@ -765,10 +765,10 @@ def test_the_usage_names_the_subscription_whose_credential_served_the_request(
 ) -> None:
     """Review 2 of #3249: subscription A serves a request; while its answer still runs, the session gets the
     credential of subscription B, which serves the next one. A's record comes last and still names A. A credential
-    that names no record leaves the field out."""
+    without a record says so (null); one that says nothing leaves the field out."""
 
-    def put(upstream: str, record: str | None) -> None:
-        body = credential_body("subscription", upstream) | ({} if record is None else {"subscription_id": record})
+    def put(upstream: str, *record: str | None) -> None:
+        body = credential_body("subscription", upstream) | ({"subscription_id": record[0]} if record else {})
         reply = control_client.request("PUT", f"/v1/sessions/{SESSION_ID}/credential", body)
         assert (reply.status, reply.json()) == (200, {}), reply.body
 
@@ -780,7 +780,7 @@ def test_the_usage_names_the_subscription_whose_credential_served_the_request(
     )
     response = connection.getresponse()
     assert b"message_start" in response.read1(65536)
-    other = start_double("subscription", text_step("B."), text_step("None."))
+    other = start_double("subscription", text_step("B."), text_step("None."), text_step("Unsaid."))
     put(other.url, SERVED_B)
     assert api.request("POST", MESSAGES, messages(OPUS)).status == 200
     assert [usage["subscription_id"] for usage in wait_for_usage(context, 1)] == [SERVED_B]
@@ -791,7 +791,10 @@ def test_the_usage_names_the_subscription_whose_credential_served_the_request(
     assert (late["subscription_id"], late["output_tokens"]) == (SERVED_A, 7)
     put(other.url, None)
     assert api.request("POST", MESSAGES, messages(OPUS)).status == 200
-    assert "subscription_id" not in wait_for_usage(context, 3)[-1]
+    assert wait_for_usage(context, 3)[-1]["subscription_id"] is None
+    put(other.url)
+    assert api.request("POST", MESSAGES, messages(OPUS)).status == 200
+    assert "subscription_id" not in wait_for_usage(context, 4)[-1]
 
 
 def test_an_api_key_answer_the_client_stops_reading_is_closed_unread(

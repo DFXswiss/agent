@@ -13,9 +13,11 @@
    headers of `families.upstream_headers` (the session's own credential-like headers removed, the injection added)
    and `Accept-Encoding: identity`; a provider that cannot be reached is `502`.
 5. **Stream back unchanged** - status, the end-to-end headers and the body in chunks of at most 64 KiB as they
-   arrive. An error answer (`>= 400`) is also kept, up to `ERROR_BYTES`, for the wire's refusal check. The answer of a
-   subscription also names, for the gateway, the record whose credential served the request (`SUBSCRIPTION_HEADER`,
-   `book.Served.record_id`): the order may change under one grant, so only the relay knows it per request.
+   arrive. An error answer (`>= 400`) is also kept, up to `ERROR_BYTES`, for the wire's refusal check. The answer to
+   a session also names, for its gateway, the subscription record whose credential served the request, or that there is
+   none (`SUBSCRIPTION_HEADER`, `book.Served.record_id`): the order may change under one grant, so only the relay knows
+   it per request. The gateway keeps it back since the guest change `USAGE-SERVED-BY`; an older one passes it on to the
+   program (an ID, no secret). An answer to a placed test run, which has no gateway, never names one.
 6. **Report** - every `401`, `403`, `429`, `402` and refused model becomes an observation of the session's order, and
    the quota windows an answer carries become a reading of the access (`book.Reports`, written by the loop).
 

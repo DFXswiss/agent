@@ -52,7 +52,8 @@ gateway is the only way to a model provider (nftables lets only the ``platform``
    provisioned list (never blocked, 05 §10.2); ``gateway_refusal: true`` when the gateway answered the request itself
    (refusals 3-6: ``_refuse``), so the runner never takes its status for an answer of the provider about the access;
    ``subscription_id`` names the subscription record of the credential that served this very request, also when the
-   session's credential was replaced before the response ended (``Credential.served_by``).
+   session's credential was replaced before the response ended, null when it has none; left out when that is not known
+   (``Credential.served_by``).
    OpenRouter ``usage.cost`` is charged against the budget. An error answer of the provider whose message says the
    subscription does not cover the model ("Usage credits are required for this model", ``refusal_of``) adds
    ``refusal: "model_not_in_plan"`` (HOT-26: no used-up quota). An error answer whose message says the prompt is too
@@ -562,8 +563,8 @@ class _Call:
     """The parsed body (``body`` is what is forwarded: a window request replaces it, ``window_body``)."""
     window: bool = False
     """Forwarded in the session's compaction window outside a confirmed turn (``Gateway._gate``)."""
-    subscription: str | None = None
-    """The subscription record that serves the request (``Credential.served_by``), None when it is not known."""
+    subscription: dict[str, str | None] = field(default_factory=dict)
+    """The field that names the subscription record that serves the request (``Credential.served_by``)."""
 
 
 class Gateway:
@@ -992,8 +993,7 @@ class Gateway:
             body["refusal"] = meter.refusal
         if meter.provider_wait is not None and status >= 400:
             body["retry_after"] = meter.provider_wait
-        if call.subscription is not None:
-            body["subscription_id"] = call.subscription
+        body.update(call.subscription)
         return self._journal_usage(call, status, body)
 
     def _append(self, kind: str, body: dict[str, Any], session_id: str) -> int | None:

@@ -17,6 +17,7 @@ import psycopg
 import pytest
 from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
 
+from agent_guest.gateway_credentials import NO_SUBSCRIPTION
 from agent_runner.relay import book as books
 from agent_runner.relay import families, grants, loop
 
@@ -170,7 +171,7 @@ def test_a_grant_is_issued_posted_and_served_for_a_listed_session(store_dsn: str
         (order(), SESSION, SESSION),  # the owner's own: the one the resolver opened, no matter what a device caches
         (order(), None, None),
         (order(), "no record", None),
-        (order(kind="api_key"), SESSION, None),  # no subscription
+        (order(kind="api_key"), SESSION, NO_SUBSCRIPTION),  # no subscription: the answer says so
     ],
 )
 def test_the_record_the_relay_serves_a_session_from(

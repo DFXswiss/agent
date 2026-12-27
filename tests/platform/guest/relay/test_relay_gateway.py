@@ -593,6 +593,7 @@ def test_the_relay_form_of_the_second_program_journals_the_usage_of_each_request
 
 SERVED_A = "01a269d0-0000-7000-8000-0000000000a1"
 SERVED_B = "01a269d0-0000-7000-8000-0000000000b2"
+ABSENT = "absent"
 
 
 @pytest.mark.parametrize(
@@ -600,10 +601,12 @@ SERVED_B = "01a269d0-0000-7000-8000-0000000000b2"
     [
         ("direct", SERVED_A, None, SERVED_A),
         ("direct", SERVED_A, SERVED_B, SERVED_A),  # a provider names no record of ours
-        ("direct", None, SERVED_B, None),
-        ("relay", None, SERVED_B, SERVED_B),  # the relay follows the session's order under one grant
-        ("relay", None, None, None),  # an older relay
-        ("relay", None, "sub-1", None),
+        ("direct", None, SERVED_B, None),  # an access without a record
+        ("direct", ABSENT, SERVED_B, ABSENT),  # an older runner, or one that does not know the record
+        ("relay", ABSENT, SERVED_B, SERVED_B),  # the relay follows the session's order under one grant
+        ("relay", ABSENT, "none", None),  # the relay says that the access has none
+        ("relay", ABSENT, None, ABSENT),  # an older relay
+        ("relay", ABSENT, "sub-1", ABSENT),
     ],
 )
 def test_the_usage_names_the_subscription_that_served_the_request(
@@ -622,7 +625,10 @@ def test_the_usage_names_the_subscription_that_served_the_request(
     header is the platform's own and never reaches the program."""
     relayed.served_by = named
     if form == "direct":
-        credential = replace(direct(relayed.port, "subscription"), subscription_id=own)
+        known = own != ABSENT
+        credential = replace(
+            direct(relayed.port, "subscription"), subscription_id=own if known else None, names_subscription=known
+        )
     else:
         credential = provisioning(relayed.port, "openai-responses")
     gateway(monkeypatch, credential)
@@ -630,8 +636,7 @@ def test_the_usage_names_the_subscription_that_served_the_request(
     assert status == 200
     assert SUBSCRIPTION_HEADER not in {name.lower() for name, _value in headers}
     [(_sid, body)] = usage_records(context)
-    assert body.get("subscription_id") == expected
-    assert ("subscription_id" in body) is (expected is not None)
+    assert body.get("subscription_id", ABSENT) == expected
 
 
 def test_the_relay_form_of_the_relay_only_program_journals_no_usage_known_gap(

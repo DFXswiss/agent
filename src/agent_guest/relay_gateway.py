@@ -203,9 +203,7 @@ def usage_body(
         body[GATEWAY_REFUSAL] = True
     if meter.refusal is not None and status >= 400:
         body["refusal"] = meter.refusal
-    subscription = credential.served_by(named)
-    if subscription is not None:
-        body["subscription_id"] = subscription
+    body.update(credential.served_by(named))
     return body
 
 
