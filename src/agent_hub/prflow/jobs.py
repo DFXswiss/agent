@@ -68,7 +68,7 @@ from agent_hub.features import (
 from agent_hub.jobs import Job
 from agent_hub.pulls import core_repos
 
-from . import cistatus, dispatch, handoff, live, measured, plan, ready, routes, start, store
+from . import cistatus, dispatch, handoff, live, measured, parity_store, plan, ready, routes, start, store
 from .assessors import Assessor
 from .facts import FactsAssessor
 
@@ -197,9 +197,9 @@ def _start(
                 if deciding is not None and deciding.review1 == "clean" and done.dispatched_at is None:
                     view = pull.view
                     begun = plan.record_dispatch(
-                        view, chain, view.head_sha, deciding, now=now, light_seen=pull.light_seen
+                        view, chain, view.head_sha, deciding, now=now, light_seen=pull.light_seen, done=done
                     )
-                    if begun is not None and begun.key not in done.keys:
+                    if begun is not None:
                         return [begun]
             else:
                 deciding = start.settled(pull, assessment)
@@ -337,7 +337,9 @@ JOBS = (
     *ready.JOBS,
     *dispatch.JOBS,
     *cistatus.JOBS,
+    *parity_store.JOBS_OF_PARITY,
 )
 """The shadow job of step 2, the live job of step 5 (`live`), the hub's own Ready writes (`ready`, WP-29b of
-ADR-1932), its own start of the light checks while the records decide (`dispatch`) and the entry that shows their state
-on the page of a pull request (`cistatus`); the hub discovers jobs only here."""
+ADR-1932), its own start of the light checks while the records decide (`dispatch`), the entry that shows their state on
+the page of a pull request (`cistatus`) and the parity comparison of step 3 (`parity_store`); the hub discovers jobs
+only here."""

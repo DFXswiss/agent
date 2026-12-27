@@ -7,7 +7,8 @@ subscriptions, the own mailbox included; the other `subscriptions` commands (`lo
 (`agent_platform.subscriptions.owner_keys`).
 
 - `subscriptions org --org <org>`: `GET /v1/orgs/{org}/subscriptions?records=sealed` (one request: every record sealed
-  as stored comes with the rows), each row with its label and address opened with the organization's key and its one
+  as stored comes with the rows), `providers` (how many of both lists each provider has), each row with its `provider`
+  (`claude` or `openai`), its label and address opened with the organization's key and its one
   name `title` (`subaddresses.own_title`: its address, else why there is none with its ID), the organization's
   subscriptions of the second agent program (`program_subscriptions`, ADR-1882 as amended on 2026-12-24: the primary
   one first, each with its name, note, status, state and need, `same_account_as` for a second login of one account;
@@ -157,6 +158,8 @@ PROGRAM_KIND = subscriptions.PROGRAM_KIND
 """The kind of the second agent program's subscription login: a person's one primary record of it moves to the
 organization - its primary record, or a further one beside it - and back (`agent_hub.subscriptions.orgowned.
 PROGRAM_KINDS`)."""
+PROGRAM_PROVIDER = "openai"
+"""The provider family of the second program's records, for a row of a hub that names none."""
 RENEW_BEFORE_S = 1800.0
 """How long before its access token expires the elected device renews the login (`agent_runner.quota.renewal.
 RENEW_BEFORE_S`, which a test keeps equal)."""
@@ -544,6 +547,7 @@ def org_list(account: Account, args: Any, _context: Context) -> dict[str, Any]:
         record_id = str(row.get("id"))
         entry: dict[str, Any] = {
             "id": record_id,
+            "provider": row.get("provider", subscriptions.FIRST_PROVIDER),
             "version": row.get("version"),
             "state": row.get("state"),
             "need": row.get("need"),
@@ -576,10 +580,12 @@ def org_list(account: Account, args: Any, _context: Context) -> dict[str, Any]:
         header = record.get("header") if isinstance(record, dict) else {}
         header = header if isinstance(header, dict) else {}
         kas = {"id": header.get("id"), "version": header.get("version")}
+    program = _program_list(account, org, answer, keys)
     listed: dict[str, Any] = {
         "org_id": org,
+        "providers": subscriptions.provider_counts([*shown, *program]),
         "subscriptions": shown,
-        "program_subscriptions": _program_list(account, org, answer, keys),
+        "program_subscriptions": program,
         "rotation_due": answer.get("rotation_due") is True,
     }
     if kas is not None:  # only while the organization holds a KAS login: without one the answer of before
@@ -624,7 +630,12 @@ def _program_list(account: Account, org: str, answer: dict[str, Any], keys: dict
         record, header = item.get("record"), _header(item)
         # a record without an ID is named by the placeholder of an unknown one in its sentence
         record_id = str(header["id"]) if isinstance(header.get("id"), str) else "unknown"
-        entry: dict[str, Any] = {"kind": item.get("kind"), "id": header.get("id"), "version": header.get("version")}
+        entry: dict[str, Any] = {
+            "kind": item.get("kind"),
+            "id": header.get("id"),
+            "provider": item.get("provider", PROGRAM_PROVIDER),
+            "version": header.get("version"),
+        }
         entry.update({name: item[name] for name in ("primary", "state", "need") if name in item})
         try:
             owned = (header.get("owner"), header.get("kind")) == (org, PROGRAM_KIND)
@@ -1039,7 +1050,7 @@ def _rotate(account: Account, org: str, epoch: int, opened: list[tuple[str, int,
     return epoch, key
 
 
-ROTATED_AT_ONCE = 222
+ROTATED_AT_ONCE = 100
 """The most records of one `POST .../credentials/rotate`; more go in parts (ADR-1882, "Built: a limit per program")."""
 PART_RECORDS = 100
 """The most records of one part (`org-credentials-rotation-records.request.json`)."""
@@ -1158,7 +1169,8 @@ def register(tree: Tree, group: Any) -> None:
         group,
         "org",
         org_list,
-        "the subscriptions of an organization you are an admin of (every admin sees and manages them alike)",
+        "the subscriptions of an organization you are an admin of, Claude and ChatGPT, and how many per provider (every"
+        " admin sees and manages them alike)",
         example="agent-platform subscriptions org --org <org_id>",
         words="organisation abos firma admin verwalten organization subscriptions company admin manage",
     )

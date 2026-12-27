@@ -165,8 +165,8 @@ read once with `GET /app`), so the merge gate counts only the statuses of `<slug
   that the A38 guard's own check counts as the first run on that head (`AppGitHub.first_review`, at most once per
   `poll_seconds`; spec 16 section 18.6). Until then its status says "waiting for the defect-free Review 1 comment of
   this head" and it stays queued (`agent_ci_checks_held_total`); a runner or GitHub that does not answer holds it as
-  well. A new head needs its own Review 1. The head of a release rule's pull request is not held (step 2): its
-  commits were each reviewed in their own pull request.
+  well. A new head needs its own Review 1, or one the hub carried over to it (ADR-2930). The head of a release rule's
+  pull request is not held (step 2): its commits were each reviewed in their own pull request.
 - **queued**: started only while a CI VM of its cores (`cpus`) would start now (`capacity`, the device's admission):
   the controller takes a check only for capacity there is (spec 16 section 6.6); otherwise it waits
   (`agent_ci_checks_deferred_total`). Since ML-20 (spec 16 section 18.1a, `agent_runner.ci.placed`,

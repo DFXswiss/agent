@@ -73,10 +73,11 @@ SET_SCHEMA = re.compile(r"\bSET\s+SCHEMA\b", re.IGNORECASE)
 DYNAMIC = re.compile(r"\bEXECUTE\s+(?!FUNCTION\b|PROCEDURE\b|ON\b)[^;]*", re.IGNORECASE)
 """Dynamic SQL up to the end of its statement; not a trigger's `EXECUTE FUNCTION` or a `GRANT EXECUTE ON`."""
 ALTER_TABLE = re.compile(r"\bALTER\s+TABLE\b", re.IGNORECASE)
-DYNAMIC_TABLE = re.compile(r"TABLE|RENAME|SCHEMA", re.IGNORECASE)
+DYNAMIC_TABLE = re.compile(r"TABLE(?!_name\b)|RENAME|SCHEMA", re.IGNORECASE)
 """Dynamic SQL is read as no table statement when, without its `ALTER TABLE`s, it holds none of these words: it then
 changes a constraint, a trigger or a column of a table (the migrations rebuild a check constraint and pause a trigger
-this way), but never creates, drops, renames or moves one - also not with the words split over joined strings."""
+this way), but never creates, drops, renames or moves one - also not with the words split over joined strings.
+`table_name` is the column of `hub.row_history`, which a trigger function names in a dynamic `INSERT`."""
 
 
 def plain(text: str) -> str:
@@ -176,7 +177,9 @@ def test_a_form_the_replay_does_not_read_is_named() -> None:
         "execute",
     ]
     assert unread("DO $$ BEGIN EXECUTE 'DR' || 'OP TABLE hub.' || name; END $$;") == ["execute"]
+    assert unread("DO $$ BEGIN EXECUTE 'DROP TABLE ' || table_name; END $$;") == ["drop", "execute"]
     # what the migrations do with dynamic SQL and triggers today is read as no table statement
+    assert unread("BEGIN EXECUTE format('INSERT INTO hub.row_history (table_name) VALUES (%L)', t); END") == []
     assert unread("DO $$ BEGIN EXECUTE 'ALTER TABLE hub.n ADD CONSTRAINT c CHECK (k IN (' || a || '))'; END $$;") == []
     assert unread("DO $$ BEGIN EXECUTE format('ALTER TABLE %s DISABLE TRIGGER %I', t, g); END $$;") == []
     assert unread("DO $$ BEGIN EXECUTE format('ALTER TABLE %s RENAME TO %I', t, n); END $$;") == [

@@ -22,6 +22,7 @@ import pytest
 from agent_hub import features
 from agent_hub.automerge.rules import checks
 from agent_hub.coordinator import light, machine
+from agent_hub.coordinator import store as coordinator
 from agent_hub.coordinator.writes import RATE_LIMITED, SENT
 from agent_hub.crypto.ids import uuid7
 from agent_hub.dfx_app.provider import DfxAppError
@@ -293,7 +294,7 @@ def test_a_head_its_own_task_works_on_gets_no_entry_until_it_waits_for_something
     _coordinated(owner, task, {**works, "wait_reason": machine.MERGE_UNKNOWN})
     assert _shown(hub_pool, now)[1] == "waits for a person"
     owner.execute("UPDATE hub.core_pull SET labels = '{waits-for: }'")  # names nobody
-    assert _shown(hub_pool, now)[1] == "not started: Review 1 is not ordered yet"
+    assert _shown(hub_pool, now)[1] == "not started: no clean Review 1 yet"
     _coordinated(owner, task, works)
     assert _pass(hub_pool, now, Posting()) == {}
     _coordinated(owner, task, works, state="off")
@@ -340,6 +341,71 @@ def test_the_task_in_the_mode_leads_before_a_newer_one_without_it(
     _coordinated(owner, first, {**newest, "others": {f"{REPO}#7": kept}})
     _coordinated(owner, _task(owner, repo), None, state="off")
     assert _shown(hub_pool, clock())[1] == "Review 1 runs"
+
+
+def test_a_task_that_handed_the_pull_request_back_works_on_it_itself_and_hides_no_task_that_drives_it(
+    hub_pool: Pool, owner: Connection, clock: FixedClock, repo: UUID
+) -> None:
+    drives, handed = _task(owner, repo), _task(owner, repo)
+    owner.execute("UPDATE hub.core_pull SET responsible_task = %s", (handed,))
+    # the state it kept of the pull request before it handed it back says nothing any more
+    before = _kept_state(clock, step=machine.ASKED, wait_reason=machine.PERSON_ASKED)
+    back = {f"{coordinator.HANDED}1:invented": _kept_state(clock, step=machine.HANDED_BACK)}
+    _coordinated(owner, handed, {**before, "others": back})
+    assert _pass(hub_pool, clock(), Posting()) == {}
+    _coordinated(owner, drives, _kept_state(clock, step=machine.OBSERVE, wait_reason=machine.REVIEW_RUNNING))
+    assert _shown(hub_pool, clock())[1] == "Review 1 runs"
+
+
+@pytest.mark.parametrize("step", [machine.QUICK, machine.FIXING, machine.CONFLICT, machine.OBSERVE])
+def test_a_wait_for_a_person_shows_once_no_session_of_the_task_works(
+    hub_pool: Pool, owner: Connection, clock: FixedClock, repo: UUID, step: str
+) -> None:
+    """The coordinator keeps the step of the last job, and names the wait for a person also during a turn."""
+    task = _task(owner, repo, state="working")
+    owner.execute("UPDATE hub.core_pull SET labels = '{waits-for:dev-two}'")
+    _coordinated(owner, task, _kept_state(clock, step=step, wait_reason=machine.PERSON_WAIT))
+    assert _pass(hub_pool, clock(), Posting()) == {}
+    owner.execute("UPDATE hub.task SET state = 'idle'")
+    assert _shown(hub_pool, clock())[1] == "waits for a person"
+    owner.execute("UPDATE hub.task SET state = 'working'")
+    assert _pass(hub_pool, clock(), Posting()) == {}  # the entry that is there stays true and costs no request
+
+
+def test_an_entry_never_turns_into_a_wait_for_a_person_while_the_task_works(
+    hub_pool: Pool, owner: Connection, clock: FixedClock, repo: UUID
+) -> None:
+    """Review 2 of #3297: the entry of a merge blocker the session is fixing keeps saying so beside the label."""
+    task = _task(owner, repo, state="working")
+    _reviewed(owner, repo, "defects")
+    _coordinated(owner, task, _kept_state(clock, step=machine.FIXING, wait_reason=machine.PERSON_WAIT))
+    owner.execute(
+        "INSERT INTO hub.core_head_light (repo_id, head_sha, org_id, number, workflows, state, description, target_url,"
+        " posted_at) VALUES (%s, %s, %s, 7, '{ci.yml}', 'pending', %s, %s, now())",
+        (repo, HEAD, ORG, "not started: Review 1 found a merge blocker", PAGE_URL),
+    )
+    owner.execute("UPDATE hub.core_pull SET labels = '{waits-for:dev-two}'")
+    assert _pass(hub_pool, clock(), Posting()) == {}
+    owner.execute("UPDATE hub.task SET state = 'idle'")
+    assert _shown(hub_pool, clock())[1] == "waits for a person"
+
+
+@pytest.mark.parametrize("mode", ["never", "off", "handed back"])
+def test_the_label_shows_a_wait_only_after_the_work_also_without_the_coordinator(
+    hub_pool: Pool, owner: Connection, clock: FixedClock, repo: UUID, mode: str
+) -> None:
+    task = _task(owner, repo, state="working")
+    if mode == "off":
+        _coordinated(owner, task, None, state="off")
+    elif mode == "handed back":
+        back = {f"{coordinator.HANDED}1:invented": _kept_state(clock, step=machine.HANDED_BACK)}
+        _coordinated(owner, task, {**_kept_state(clock, number=9, step=machine.OBSERVE), "others": back})
+    owner.execute("UPDATE hub.core_pull SET labels = '{waits-for:dev-two}'")
+    assert _pass(hub_pool, clock(), Posting()) == {}
+    owner.execute("UPDATE hub.task SET state = 'idle'")
+    assert _shown(hub_pool, clock())[1] == "waits for a person"
+    owner.execute("UPDATE hub.task SET state = 'working'")
+    assert _pass(hub_pool, clock(), Posting()) == {}  # the entry that is there stays
 
 
 def test_a_running_review_1_is_named_with_the_time_its_job_reached_the_session_and_posted_once(
@@ -394,6 +460,36 @@ def test_each_wait_of_the_coordinator_has_its_words_or_no_entry(
     lead = cistatus.Lead(clock(), mode="on", head=HEAD, step=step, wait=wait)
     found = cistatus.waiting(_head(lead=lead), clock(), PAGE_URL)
     assert (None if found is None else found.description) == said
+
+
+def test_a_head_whose_leader_or_order_is_not_known_gets_no_entry(clock: FixedClock) -> None:
+    untimed = cistatus.Lead(clock(), mode="on", head=HEAD, step=machine.REVIEW_1, job=machine.REVIEW_1)
+    for lead in (None, untimed):
+        assert cistatus.waiting(_head(lead=lead), clock(), PAGE_URL) is None
+
+
+def test_one_pass_reads_no_more_than_its_pages(
+    hub_pool: Pool, owner: Connection, clock: FixedClock, repo: UUID, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(cistatus, "PAGE", 1)
+    monkeypatch.setattr(cistatus, "PAGES", 1)
+    owner.execute(
+        "INSERT INTO hub.core_pull (id, org_id, repo_id, number, title, author, draft, state, base, head, head_sha,"
+        " created_at, updated_at, class, counted, merge_ready, release, read_at, written_by) SELECT %s, org_id,"
+        " repo_id, 8, title, author, draft, state, base, 'other', %s, created_at, now(), class, counted, merge_ready,"
+        " release, now(), written_by FROM hub.core_pull",
+        (uuid7(), NEXT),
+    )
+    owner.execute(
+        "INSERT INTO hub.core_pull_facts (repo_id, number, org_id, head_sha, base_ref, facts, checks_read, built_at,"
+        " source_read_at) SELECT repo_id, 8, org_id, %s, base_ref, facts, true, now(), now() FROM hub.core_pull_facts",
+        (NEXT,),
+    )
+    assert _shown(hub_pool, clock())[2] == PAGE_URL
+    monkeypatch.setattr(cistatus, "PAGES", 2)
+    writer = Posting()
+    _pass(hub_pool, clock(), writer)
+    assert [sha for sha, _ in writer.posts] == [NEXT]
 
 
 def test_the_true_reason_of_a_reviewed_head_without_a_run(

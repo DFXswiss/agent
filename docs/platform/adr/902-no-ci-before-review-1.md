@@ -25,7 +25,7 @@ Changed by [ADR-2559](2559-releases-need-fresh-results-of-the-heavy-tests.md): t
 Amended narrowly by [ADR-1478](1478-coordinator-light-checks-on-push.md) (the owner's decision it records with its date): the light checks of a task in the working mode `coordinator` start on push, in parallel with Review 1, behind the switch `coordinator_light_on_push`; section "Addendum: light checks on push for tasks in the working mode coordinator".
 That amendment is withdrawn by the amendment "the light checks start only after Review 1" of ADR-1478: the light checks of such a task start only after a Review 1 without a defect as well, and the code of the start on push runs only while that switch is on.
 Amended by [ADR-2111](2111-dispatched-runs-report-a-commit-status.md): the gate posts a commit status `pending` right before each dispatch, and each light job posts one after its first step and its result in a last step pinned whole, the one later step that runs after a failure.
-Amended on 2026-12-27 by [ADR-2930](2930-a-review-stays-valid-when-the-head-only-takes-develop-in.md): a Review 1 record the hub carried over to a new head names that head, so its light checks start without a new Review 1.
+Amended by [ADR-2930](2930-a-review-stays-valid-when-the-head-only-takes-develop-in.md): a Review 1 record the hub carried over to a new head names that head, so its light checks start without a new Review 1.
 
 - [KONZEPT](../KONZEPT.md): [E-59](../KONZEPT.md#e-59)
 - Deviates from DESIGN.md: no
@@ -62,8 +62,9 @@ review and local-report comments (`<!-- A38-REVIEW:v1 -->`, `<!-- DFX-LOCAL-CI:v
 pull request through the API, check out no code of it and build or test nothing.
 The first exception to the Review 1 hold: the bot-opened release pull requests (`develop` -> `staging`, `staging` -> `main`, head repository
 = the repository), which by the repository's rule get no review comments; they keep only light checks automatically.
-Since [ADR-2852](2852-the-hub-measures-develop-every-night.md) the head a measuring run wrote is a second exception, on the owner's order of 2026-12-26: it changes values of the two lists alone, no model may take part in it, and the hub dispatches its light checks itself.
-A task in the working mode `coordinator` is no second exception (ADR-1478, amendment "the light checks start only after Review 1").
+The pull request of a measuring run is the second exception: the hub dispatches the light checks of exactly the head it wrote itself, without any review ([ADR-2852](2852-the-hub-measures-develop-every-night.md) points 16 and 17).
+That head changes values of the two lists alone, and no model may take part in it.
+A task in the working mode `coordinator` is no exception (ADR-1478, amendment "the light checks start only after Review 1").
 
 Combined with ADR-889: draft or not, no CI until the Review 1 comment for the head; then only light checks
 automatically (a draft additionally needs the label `ci`); heavy suites only by manual start; a newer commit cancels
@@ -119,7 +120,7 @@ and the pull request through the API, check out no code of it and build or test 
    ```
 
    and a first step, before the checkout, that fails a dispatch whose `inputs.head != github.sha`.
-   A dispatch whose head is no longer the branch's tip (a push between the gate's check and the dispatch) runs and fails in its first step, without checkout ("the branch moved after the gate's check; post Review 1 for the new head"): a skipped job would count as passed, so it fails closed, which costs seconds of a runner only in that race.
+   A dispatch whose head is no longer the branch's tip (a push between the gate's check and the dispatch) runs and fails in its first step, without checkout ("the branch moved after the gate's check; the new head needs its own dispatch"): a skipped job would count as passed, so it fails closed, which costs seconds of a runner only in that race.
    The first step's failure cannot be bypassed: it has exactly the keys `name`, `if`, `env` and `run`, the light jobs carry no `continue-on-error`, the light workflows and jobs carry no `defaults` (no default `shell` or `working-directory`) and exactly the pinned `env`,
    and the `if:` of a later step either names no status function (GitHub's implicit `success() &&` then holds) or is exactly `success()` or a top-level conjunction starting with `success() &&` (function names compared without case, one `${{ }}` unwrapped only when it is exactly the whole value, nothing trimmed);
    a condition that then still contains `${{` or `}}` anywhere, also inside a string or because a space or a block scalar's newline stands before or after the template, is refused, since GitHub splits such a template into `format(...)` and drops the implicit `success() &&`, a condition with unbalanced parentheses is refused, and so is every other condition, whatever the event.
@@ -171,7 +172,7 @@ and the pull request through the API, check out no code of it and build or test 
    A light
    job of a dispatch whose head moved fails in its first step (point 1).
    Before each dispatch the gate reads the light workflow's file at the head SHA and dispatches only a file that declares the input `head`, with `head` and, where declared, `pr`: its first step then checks the head, and its run is in the group a newer commit's canceller joins.
-   Any other file - one without inputs (a branch created before this rule carries the old light workflows, which would run without head check, and no newer commit of that branch cancels them), one without `workflow_dispatch`, or a missing one - is skipped with the notice "take develop once, then Review 1 for the new head".
+   Any other file - one without inputs (a branch created before this rule carries the old light workflows, which would run without head check, and no newer commit of that branch cancels them), one without `workflow_dispatch`, or a missing one - is skipped with the notice "take develop once; the new head needs its own dispatch".
    There is no dispatch without inputs and no second try: any dispatch or read error fails the gate.
    **Order on a draft (binding):** a draft without `ci` gets nothing, and the label alone starts nothing later - no `labeled` trigger (it would take a runner when the label comes before Review 1) and no schedule sweep (it would run all day).
    On a draft, a person sets the label `ci` first, then the Review 1 comment is posted.
@@ -339,7 +340,7 @@ That merge commit can still hold the old workflow files for a while after this r
 Once the merge commit carries `develop`'s new files, an event of such a pull request starts none of them, and its pull request starts no run of the required check `check` until the branch takes `develop` and gets a Review 1 comment for the new head.
 Check runs belong to the commit, not to the pull request: only a run dispatched by the gate or started by a person for that head counts.
 The cancellers of its close run as well, from the merge commit, once it carries the new files.
-Only a push to such a branch fires no canceller, since a push runs the workflow files of the pushed commit, which has none, and the gate skips the branch's old light workflows, which declare no input `head`, with the notice "take develop once, then Review 1 for the new head".
+Only a push to such a branch fires no canceller, since a push runs the workflow files of the pushed commit, which has none, and the gate skips the branch's old light workflows, which declare no input `head`, with the notice "take develop once; the new head needs its own dispatch".
 Remedy: take `develop` in once - merge it into the branch - so its next head and the merge commit GitHub computes for it follow this rule, and post a Review 1 comment for that head; nobody dispatches the branch's old light workflows by hand, which run without the head check.
 
 **Comments that start a job.**

@@ -4,6 +4,7 @@
   release grant of its own.
 - `requests`: one pinned merge (organization, workgroup, repository, number, base, head, actor, grant, policy version),
   idempotent per actor and key, at most one live request per pull request; `enqueue_automatic` for the hub's own paths.
+- `pages`: the pages and totals of the lists of grants, requests and managers.
 - `freeze`: the emergency stop of every merge of an organization.
 - `executor`: one pass of the executor - serialized per base, leased, revalidated right before the single write; the
   assessor and the writer are fail-closed until the decision engine and the hub's write credential exist.

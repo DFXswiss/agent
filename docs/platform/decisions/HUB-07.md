@@ -44,13 +44,26 @@ ADR-013, ADR-016 and ADR-027 were silent or ambiguous.
 ## Bus between processes
 
 5. **Events through `hub_events`, everything else through `hub_stream`.**
-   Events are announced by HUB-06 inside the
-   storing transaction on `hub_events` (identifiers only).
+   The bus of the process that stored an event announces it on `hub_events` (identifiers only) right after the commit
+   (HUB-06, decision 14).
    Every process - the storing one included - reads the
    committed event once from `hub.event` when it has a stream of that org open and offers it to its streams; the
    `event`/`terminal` frames that `announce` publishes in-process are ignored by the live service.
-   One source keeps
-   the commit order and needs no de-duplication between a local and a remote path.
+   One source
+   needs no de-duplication between a local and a remote path.
+   The notifications of one scope may overtake each other, and a process that dies between a commit and its notification
+   sends none, so the listener orders by `scope_seq` (since #3300): it keeps its place in every scope, reads what lies
+   between that place and the event it learns of, ignores what it has passed, and sends the streams of the scope
+   `resync {buffer_overflow}` for an event before the first one it saw or more than 100 events ahead.
+   Of what lies between, the database leaves out an event of a watched kind whose session no local stream watches, so
+   its content is not read there either (13-work-vm.md, 13.6).
+   A batch the bus cannot send is logged; its event notifications are sent again, 0.2 s doubling to 5 s apart, until
+   they are out, and the other frames of the batch are dropped (since #3347).
+   At an orderly shutdown the streams and sockets close first and the bus stops last, after the jobs, so it also sends
+   the notifications of the events they stored last; what a job that outlives the stop stores is notified on a
+   connection of its own.
+   What that connection cannot send either is lost and logged; the event is stored, and the next event of its scope
+   closes the gap.
    All other frames and hints are
    delivered locally at once and sent as JSON on `hub_stream` (`{"i","a","f","d","w"}`); a process skips its own
    messages by its instance ID.

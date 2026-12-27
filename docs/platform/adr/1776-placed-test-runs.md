@@ -52,7 +52,8 @@ At most one live attempt of an operation and at most one that ever started (two 
 The target starts the command only after `started` with a fresh token answers `go: true`, which the hub gives once per operation and again to the same token (a lost answer).
 The hub judges a lease only once it has had signs of its devices (heartbeats and frames on their sockets, the requests of placed runs) without a gap of more than 20 s for one whole lease.
 After a restart, or after its devices could not reach it, it waits one lease before it judges any target silent, so a run goes on while the hub is away (E-78); a target reports its lease from the first moment, also while its VM starts.
-A lease that runs out after the start ends the attempt `lost`, and the run is never started again; a repeated `accepted` of a running attempt (a restarted target) never renews that lease, and a restarted target never takes up an attempt that runs.
+A lease that runs out after the start ends the attempt `lost`, and the run is never started again; a repeated `accepted` of a running attempt (a target that lost its run) never renews that lease.
+A restarted target never starts an attempt again that runs; it goes on with the job of one whose VM still runs, and its reports `alive` renew the lease as before (amended by [ADR-3021](3021-a-restart-never-throws-away-a-test-run.md) point 9).
 
 ### 4. The stream: frames on the devices' own sockets, kept nowhere (rules E-67, E-87)
 
@@ -81,7 +82,9 @@ An attempt that stays accepted for the transfer window (1 h) without starting en
 A source offers the workspace whenever the hub answers that the attempt waits for it, also after its target's `S` (a target that lost it asks again); a target waits for the workspace while the hub keeps the attempt and keeps a sealed result until the hub's `keep_until`, its answer to `ended` - no time of a device decides these waits (E-76, ADR-820), and nothing starts without the hub's one `go`.
 A result is open for 30 minutes after the end; after that the hub answers `result_expired`, and the source ends the run `result_lost`; a silent target's lease ends its attempt `lost` (`vm_lost`).
 A result the source already checked and whose result files alone were still on their way stands instead, without the files ([ADR-2488](2488-a-test-run-hands-over-result-files.md)).
-A restart of the session's device ends its placed run `error` (`restart`), as every run, and cancels the attempt at the hub.
+A restart of the session's device leaves its placed run alone: the next runner follows the attempt by the ticket the one before it kept, and cancels it at the hub when it cannot (amended by [ADR-3021](3021-a-restart-never-throws-away-a-test-run.md) point 8).
+When a run ends before its result, also by a stop of its session, the source sends one close of its ticket, whether it knows the attempt or not: the hub may place the run right after an answer that named no attempt, and the close ends that attempt as well (#3315).
+The close is a single try: after a crash of the source, a failed close, a close that overtakes the ticket's first ask, or a daemon stop that already closed its hub client, the ticket's lease and the hub's end of an attempt without its source (next sentence, `source_gone`) end what is left.
 The hub ends a live attempt whose source no longer holds it on the target's next report, whether or not that cancel arrived: its session ends (`stopping`, `stopped`, `failed`), its task closed or its operation ended (before and after the start), or before the start its ticket's time lapsed past the hub's grace (`source_gone`).
 The source renews that time with every ask, also after the ticket gave its grant back at `accepted`.
 A session suspended for being idle, or one that resumes into a new sandbox, keeps its placed run, as a run on its own device went on.

@@ -167,12 +167,13 @@ CONTROL_PINS = {
 runner or job fails until the owner's rule covers it and the pin is updated here."""
 CONTROL_SCRIPTS = {
     "scripts/release-ancestry.sh": "4c4beee89914e9cf149ad5b603d83dfab8402876c178db0bc32a364779b54d6c",
-    "scripts/heavy_results_check.py": "3b66ba85ecc28d398036d1a0412872154b772cdb6808aa2087f5c258f42ce41a",
+    "scripts/heavy_results_check.py": "dac67212cc70c50c06a79a854fcc00395d93f535fcf6ea2ba9608b7d9479e2e9",
     "scripts/heavy_tests.py": "d74b82d9a50aa4b4917fe19ea4145044f6aa40dede17d17a6d3ef361e79f4b77",
-    "scripts/last_test_results.py": "770755bf605d973c3de63eb50ee550302f6189c49f32d9e3dc3ad113f20b167e",
+    "scripts/last_test_results.py": "4c3e77eb3189b9f5fd192bb600bc8806f8712f733d479fa8e839eedebb2c3ab4",
+    "scripts/list_entries.py": "6a7c6f6054768892c6da056fcb20f0875eafc1be1afed6a0f98c256a8d10874d",
     "scripts/measure_response_time.py": "e2b0fea77b1b418610f8cc5fdcec6255e2046bbc77409070cd516ff050ba0a66",
-    "scripts/response_times.py": "9de03fdaefbe24185c8a11ef821324c046ad93e4f5d9cc4443f2987ef2d4c7b3",
-    "scripts/response_times_check.py": "46a7f3ce88e9e9f63d36f8e608c0761b79c9285441602b0e4b68dd9f542a7d3d",
+    "scripts/response_times.py": "a8058766d6f6dd9fbf1d40bd7cd97ca18f027dc29b41dd8c70aa8d54f325db41",
+    "scripts/response_times_check.py": "596dcfb8950e87a53fe486503a56ddcbebb662c00ff38f740607b36659027464",
     "scripts/response_times_recorder.py": "29c0dc827adfc8fdb1283a9217da2361bede03b558ce17805e19436963decbb2",
     "tests/platform/hub_call_inventory.py": "a2c7f131311035e4c2af899f091b4d363050bab5eb095dad7fb5cdc5d29e317f",
 }
@@ -193,7 +194,7 @@ SCRIPT = re.compile(
 """A path of a repository script in a command."""
 WF = ".github/workflows/"
 CONTROL_FILE_PINS = {
-    f"{WF}ci-after-review-1.yml": "9281e6acb5b22d60b9e7a85c931f6d548d23194604a8d176ed02bf33079bfd23",
+    f"{WF}ci-after-review-1.yml": "e559235a915e25bcc0d643907bd47f3f52e2aa2d6ad0cc5bd93b3b93f581c0bb",
     f"{WF}ci-cancel.yml": "fd670803a0737b160a50c2133b68332ba166e8092f55e4a4ea2843efb803dde6",
     f"{WF}ci-cancel-test.yml": "c235e196adcce7163a125049754cce0d9492f04497aa64299f6876d8fb48dbcf",
     f"{WF}ci-cancel-platform-runner.yml": "a4b1e28bbccec9b0c7306e7cd03d699c425f76c8f53770ed64d6ab682775c14e",
@@ -215,7 +216,7 @@ pin here is updated, so every change shows as a visible pin update in the pull r
 `platform-static` and `platform-pr-check` are not pinned whole; their structural checks stay."""
 RUNNERS = frozenset({"ubuntu-latest"})
 """The only runner of an automatically started light, control or gate job: a standard GitHub runner, no larger size."""
-GATE_SCRIPT_SHA256 = "cd8ca46eb2045df4831baffbfd93a2c0b3856521e1468f22e2fbd0bf0ad23a10"
+GATE_SCRIPT_SHA256 = "503e05ede04b553551ebb9390019e33cafff3e27b84c4437654f159a0d4d3170"
 """SHA-256 of the exact text of the gate step's script (`run`, ADR-902): the whole script is pinned, so no part of it
 - its light-workflow list, its one dispatch, its checks of the review, the draft, the state and the head - can change
 without the owner's review and a new pin here. Its behaviour is tested by running it with a fake `gh`."""
@@ -2589,7 +2590,7 @@ BREACHES: list[tuple[str, str, Any, str]] = [
     (
         "G2-remedy-dropped",
         GATE_FILE,
-        lambda d: _gate_script(d, 'REMEDY = "take develop once, then Review 1 for the new head"', 'REMEDY = ""'),
+        lambda d: _gate_script(d, 'REMEDY = "take develop once; the new head needs its own dispatch"', 'REMEDY = ""'),
         GATE_SCRIPT_CHANGED,
     ),
     (
@@ -4399,7 +4400,7 @@ def test_the_committed_light_workflows_declare_pr_and_head(name: str) -> None:
 
 SKIPPED = (
     "declares no input head (a branch from before ADR-902, no workflow_dispatch or no file); skipped: "
-    "take develop once, then Review 1 for the new head"
+    "take develop once; the new head needs its own dispatch"
 )
 """The notice of a light workflow file the gate does not dispatch (ADR-902), with its remedy."""
 PR_ONLY = "on:\n  workflow_dispatch:\n    inputs:\n      pr:\n        required: true\n"
@@ -4607,7 +4608,7 @@ RACE_RUN = "\n".join(
         "  workflow_dispatch)",
         '    if [ "$HEAD_INPUT" != "$BRANCH_TIP" ]; then',
         "      echo \"::error title=ci after review 1::the branch moved after the gate's check (${HEAD_INPUT} -> "
-        '${BRANCH_TIP}); post Review 1 for the new head"',
+        '${BRANCH_TIP}); the new head needs its own dispatch"',
         "      exit 1",
         "    fi",
         "    ;;",
@@ -5480,8 +5481,8 @@ FALLBACK_RULE = (
     "run is in the group a newer commit's canceller joins. Any other file - one without inputs (a branch created "
     "before this rule carries the old light workflows, which would run without head check, and no newer commit of "
     "that branch cancels them), one without `workflow_dispatch`, or a missing one - is skipped with the notice "
-    '"take develop once, then Review 1 for the new head". There is no dispatch without inputs and no second try: any '
-    "dispatch or "
+    '"take develop once; the new head needs its own dispatch". There is no dispatch without inputs and no second try: '
+    "any dispatch or "
     "read error fails the gate."
 )
 """ADR-902: the gate dispatches only light workflow files that declare `head`; a branch whose light workflows predate
@@ -5646,10 +5647,10 @@ OLD_BRANCH_RULE = (
     "person for that head counts. The cancellers of its close run as well, from the merge commit, once it carries the "
     "new files. Only a push to such a branch fires no canceller, since a push runs the workflow files of the pushed "
     "commit, which has none, and the gate skips the branch's old light workflows, which declare no input `head`, with "
-    'the notice "take develop once, then Review 1 for the new head". Remedy: take `develop` in once - merge it into '
-    "the branch - so its next head and the merge commit GitHub computes for it follow this rule, and post a Review 1 "
-    "comment for that head; nobody dispatches the branch's old light workflows by hand, which run without the head "
-    "check."
+    'the notice "take develop once; the new head needs its own dispatch". Remedy: take `develop` in once - merge it '
+    "into the branch - so its next head and the merge commit GitHub computes for it follow this rule, and post a "
+    "Review 1 comment for that head; nobody dispatches the branch's old light workflows by hand, which run without the "
+    "head check."
 )
 """Review 1 of #902: a pull request's runs use its merge commit's workflow files, so an old branch's pull request into
 develop starts nothing once that merge commit carries the new files and its required check is missing, not skipped;
@@ -6101,8 +6102,8 @@ ASSOC_RULE = (
 )
 RACE_RULE = (
     "A dispatch whose head is no longer the branch's tip (a push between the gate's check and the dispatch) runs and "
-    "fails in its first step, without checkout (\"the branch moved after the gate's check; post Review 1 for the new "
-    'head"): a skipped job would count as passed, so it fails closed, which costs seconds of a runner only in that '
+    "fails in its first step, without checkout (\"the branch moved after the gate's check; the new head needs its own "
+    'dispatch"): a skipped job would count as passed, so it fails closed, which costs seconds of a runner only in that '
     "race."
 )
 
@@ -6162,6 +6163,11 @@ CANCEL_EXCEPTIONS_RULE = (
 """A review of another repository of the rule: the cancellers' exceptions, all five, where the cancel rule is stated
 (the fifth is the path filter of ADR-957, addendum "No canceller run on a release commit": no loss of coverage stays
 unstated)."""
+MEASURING_EXCEPTION_RULE = (
+    "The pull request of a measuring run is the second exception: the hub dispatches the light checks of exactly the "
+    "head it wrote itself, without any review"
+)
+"""ADR-2852 points 16 and 17, in the same words in CONTRIBUTING and ADR-902."""
 CI_START_SENTENCES: dict[str, tuple[str, ...]] = {
     "CONTRIBUTING.md": (
         "(2) the label `ci` does not lift that gate, and a new commit voids it until a Review 1 comment names the new "
@@ -6171,9 +6177,10 @@ CI_START_SENTENCES: dict[str, tuple[str, ...]] = {
         "(5) a newer commit cancels everything of the older one at once (the canceller `ci-cancel.yml`, one run per "
         "push whose jobs only call a skipped job and take no runner, ADR-957), and closing a pull request ends its "
         "runs the same way; a heavy suite a person started by hand on develop, staging or main runs to its end;",
-        "The only exception to the Review 1 hold: the bot-opened release pull requests (`develop` -> `staging`, "
+        "The first exception to the Review 1 hold: the bot-opened release pull requests (`develop` -> `staging`, "
         "`staging` -> `main` from this repository's own branch) get no review comments by this repository's rule and "
         "keep their light checks without a Review 1 comment.",
+        MEASURING_EXCEPTION_RULE,
         CANCEL_EXCEPTIONS_RULE,
         # the Review 1 definition of point 1: a bot's association never counts (Review 1 pass 6)
         "A Review 1 comment for the head is an issue comment on the pull request by an `OWNER`, `MEMBER`, "
@@ -6182,7 +6189,9 @@ CI_START_SENTENCES: dict[str, tuple[str, ...]] = {
     ),
     "docs/a38.md": (
         "The label `ci` does not lift the gate; a new commit voids it.",
-        "A newer commit cancels everything of the older one at once, without a runner (`ci-cancel.yml`, one run per "
+        "In every repository a newer commit of a pull request cancels the runs of the older one.",
+        "The runs of an older commit ([Start and budget of the checks](#start-and-budget-of-the-checks)) are cancelled "
+        "here at once and without a runner (`ci-cancel.yml`, one run per "
         "push, [ADR-957](platform/adr/957-fewer-ci-runs-per-head.md)), apart from the "
         "five cases CONTRIBUTING.md states: the close of a pull request that GitHub reports as conflicting, a newer "
         "commit of a release pull request (the `pull_request` runs of `release source branch` and the release gate "
@@ -6205,17 +6214,20 @@ CI_START_SENTENCES: dict[str, tuple[str, ...]] = {
         "to a "
         "branch created before this rule, a push that changes no file); a heavy suite a person started by hand on "
         "develop, staging or main runs to its end; the deploy workflows keep their serialization.",
-        "Only the bot-opened release pull requests keep their light checks without a Review 1 comment.",
+        "Only the bot-opened release pull requests keep their light checks without a Review 1 comment, and the head a "
+        "measuring run wrote gets them from the hub without a review "
+        "([ADR-2852](2852-the-hub-measures-develop-every-night.md) point 17).",
         "a newer commit cancels everything of the older one at once (apart from the five cases of section 1 point 3; a "
         "heavy suite a person started by hand on develop, staging or main runs to its end);",
-        "The only exception to the Review 1 hold: the bot-opened release pull requests",
+        "The first exception to the Review 1 hold: the bot-opened release pull requests",
+        MEASURING_EXCEPTION_RULE,
         CANCEL_EXCEPTIONS_RULE,
     ),
 }
 """The CI start rule itself, pinned word for word in CONTRIBUTING and the ADR's summary: the label `ci` does not lift
 the gate, a new commit voids it, a draft also needs `ci`, heavy suites only by hand, a newer commit cancels the older
-one apart from the four cases of the cancellers' limits, and the release pull requests are the only exception to the
-Review 1 hold."""
+one apart from the five cases of the cancellers' limits, and the release pull requests and the pull request of a
+measuring run (ADR-2852) are the two exceptions to the Review 1 hold."""
 EXCEPTION_WRONG = (
     "The only exception: the bot-opened",
     "The only exception are the bot-opened",

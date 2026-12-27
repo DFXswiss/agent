@@ -18,7 +18,6 @@ export function sample(ts: string, extra: Partial<MetricSample> = {}): MetricSam
     uptime_seconds: 3600,
     reachable: true,
     state: 'active',
-    free_vm_slots: null,
     free_mem_bytes: null,
     net_rx_rate: null,
     net_tx_rate: null,
@@ -31,7 +30,7 @@ export function sample(ts: string, extra: Partial<MetricSample> = {}): MetricSam
   };
 }
 
-const capacity = { vm_memory_budget_mib: 1, vm_memory_used_mib: 0, vm_slots_total: 4, vm_slots_free: 4, pool_ready: 1 };
+const capacity = { vm_memory_budget_mib: 1, vm_memory_used_mib: 0, pool_ready: 1 };
 
 /** The hub's counts of a device's VMs per group (none). */
 export const NO_GROUPS = { agent: 0, pool: 0, work: 0, ci: 0, test_run: 0, stopped: 0, broken: 0 };
@@ -51,7 +50,6 @@ export function deviceJson(extra: Record<string, unknown> = {}): Record<string, 
     capacity_reasons: [],
     memory_use: { used_mib: 0, budget_mib: 1, share: 0, short: false, low_below_mib: 0.1 },
     load: null,
-    session_limit: null,
     name_hint: 'Mac Studio M5 Ultra',
     latest: sample('2026-12-01T10:00:00.000Z'),
     stale: false,

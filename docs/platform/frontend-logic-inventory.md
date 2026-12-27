@@ -150,7 +150,9 @@ end tracks them.
 - Where (web): `core/subscriptions/subscriptions.ts:108,112,118,667` `needStatus`, `asksOwner`, `ownerAsks`, `ownerRequests`
   - What: status from `need`, "asks the owner", the decision list (its count in the tile is the hub's `subscription_requests` since #898; the need of an unreadable reading is the hub's, `store.need_of`)
   - Moved by #1143: the figure "Action needed" of "My subscriptions" and its list "Waiting for your login or check" (with the full list `/subscriptions/all?waiting=1`) are the page's rows whose key the hub names in `owner_requests` of `GET /v1/me/subscriptions/summary` (`core/subscriptions/overview-view.ts` `waiting`); `asksOwner` decides them only for an older hub without that field.
-  - Moved by #1233: by the same rule (`ownerAsks`) the number "action needed" of every category and provider line of `/subscriptions/all` (`ui/subscriptions/ProviderList.tsx` `TotalLine`) and the subscriptions of "Needs a decision" on the home page (`ownerRequests`) are the rows the hub names in `owner_requests`; `asksOwner` decides them only while the hub names none.
+  - Changed by #2859: `/subscriptions` lists nothing; its number of the waiting ones is the hub's `count` of `owner_requests`, and the rule above decides the rows of `/subscriptions/all?waiting=1` alone.
+    Whether an organization's wait for its admin says the hub's `org_subscription_requests` (`GET /v1/me/attention/summary`); the page counts no keys or rows and compares no counters (SUB-OVERVIEW-COUNTS).
+  - Moved by #1233: by the same rule (`ownerAsks`) the number "action needed" of every category and provider line of `/subscriptions` (`TotalLine`; since #2859 the hub's `asking`) and the subscriptions of "Needs a decision" on the home page (`ownerRequests`) are the rows the hub names in `owner_requests`; `asksOwner` decides them only while the hub names none.
   - Hub data: `need` (`hub/subscriptions/need.py`)
   - CLI twin: `cli/subscriptions.py:340`
   - Target: `need.status`, `need.asks_owner` per item
@@ -191,16 +193,16 @@ end tracks them.
 
 - Where (web): `core/org/capacity.ts:56,61,71`
   - What: why capacity is low: the client reads the reasons the hub names and judges none itself.
-    The reasons are the memory, the promise, the queue and an older runner's slots (`memory`, `promised`, `queued`, `slots`, `hub/scheduler/core.py:134,247-273`); the CPU is no reason of the warning any more (ADR-819)
+    The reasons are the memory, the promise, the queue and a runner's missing report (`memory`, `promised`, `queued`, `unreported`, `hub/scheduler/core.py:134,247-273`); the CPU is no reason of the warning any more (ADR-819)
   - Hub data: `capacity_reasons`
   - CLI twin: no
   - Target: served: `capacity_reasons` on device rows
 - Where (web): `core/org/capacity.ts:112,120,129`
-  - What: memory use, the device's load score and the session limit per VM, read as the hub serves them.
+  - What: memory use and the device's load score, read as the hub serves them.
     The load score is a figure of its own beside the warning (ADR-819: the larger of CPU use and RAM use, what the hub places new sessions by; `hub/scheduler/core.py:285,302`, `hub/scheduler/load.py:111`); `cpu_use` is gone
-  - Hub data: `memory_use`, `load`, `session_limit`
+  - Hub data: `memory_use`, `load`
   - CLI twin: no
-  - Target: served: `memory_use`, `load`, `session_limit`
+  - Target: served: `memory_use`, `load`
 - Where (web): `core/monitoring/overview.ts:409`, `core/store/slices/monitoring.ts:202`
   - What: VM of each session by one request per session
   - Hub data: overview + sessions

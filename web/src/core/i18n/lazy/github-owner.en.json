@@ -172,5 +172,21 @@
   "entry.at": "Run",
   "entry.measured": "Measured",
   "entry.ignored-until": "Ignored until",
-  "entry.due-at": "Due"
+  "entry.due-at": "Due",
+  "by-repo.title": "Ignored per repository",
+  "by-repo.table.info": "Ignored measurements are response times. Ignored tests are test runs of the list and tests the code itself skips; a skipped group counts once, a test skipped only under a condition does not count. The lists are those of develop. The hub counts the skipped tests in the background on develop, or on the default branch where there is no develop.",
+  "by-repo.measurements": "Ignored measurements",
+  "by-repo.tests": "Ignored tests",
+  "by-repo.measurements.link": "{count} ignored measurements of {repo}",
+  "by-repo.tests.link": "{count} ignored tests of {repo}",
+  "by-repo.none": "none kept here",
+  "by-repo.unread": "not read yet",
+  "by-repo.running": "being read",
+  "by-repo.waiting": "newer state to follow",
+  "by-repo.failed": "last read failed",
+  "marker.skip": "skipped in the code",
+  "marker.todo": "only planned in the code",
+  "marker.fixme": "skipped as broken in the code",
+  "marker.failing": "expected to fail in the code",
+  "entry.skipped": "ignored, also in the code"
 }

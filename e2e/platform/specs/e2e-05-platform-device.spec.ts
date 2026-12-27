@@ -71,7 +71,7 @@ test('@E2E-05 @R-0.5 @R-1.3 @R-1.12 @R-3.4 @R-5.5 @R-P.5 @R-P.12 @needs-vm a cer
   test.setTimeout(720_000);
   await orchestrator.loadScenario('model', scenario);
   // The run's platform device (runner-1) for the entitlement step; the new one gets more free capacity (no memory
-  // reserve), so the browser's first candidate is the new device (03-api.md section 4.5: online, then free slots).
+  // reserve), so the browser's first candidate is the new device (03-api.md section 4.5: online, then free memory).
   const shared = await platformDevice(orchestrator);
   const RUNNER = (await spawnRunner(orchestrator, { pool_size: 1, memory_reserve_mib: 0 })).name;
   try {
@@ -86,7 +86,7 @@ test('@E2E-05 @R-0.5 @R-1.3 @R-1.12 @R-3.4 @R-5.5 @R-P.5 @R-P.12 @needs-vm a cer
       .poll(
         async () => {
           const rows = await orchestrator.hubQuery<Capacity>(
-            `SELECT id, (capacity->>'vm_slots_free')::int AS free FROM hub.device
+            `SELECT id, (capacity->>'memory_free_mib')::int AS free FROM hub.device
               WHERE id IN ('${uuid(device)}', '${uuid(shared)}')`,
           );
           const free = (id: string) => rows.find((row) => row.id === id)?.free ?? -1;

@@ -1,6 +1,7 @@
 # ADR-042: The VM slot total is exported as `agent_runner_device_vm_slots`
 
 Status: Accepted (2026-11-22)
+Amended by [ADR-2928](2928-a-device-takes-work-by-what-its-disk-really-holds.md) and DFXswiss/agent#3088 (2026-12-27, `contracts/changes/VM-SLOTS.md`): both gauges of VM slots are gone from the runner's textfile, the dashboards and the alert rules; the rule that only a counter ends in `_total` stays.
 
 - [KONZEPT](../KONZEPT.md): 08 §3, §7
 - Deviates from DESIGN.md: no

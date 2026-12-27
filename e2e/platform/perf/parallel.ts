@@ -51,6 +51,8 @@ export interface Load {
     running_memory_mib: number;
     budget_mib: number;
     vm_memory_mib: number;
+    /** The RAM one VM takes on the host: its memory and its host share (05-runner.md section 3.4). */
+    vm_footprint_mib: number;
   } | null;
 }
 

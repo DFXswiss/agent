@@ -340,6 +340,10 @@ A person may release with checks that did not pass where a GitHub admin could me
   - the migrations `main` does not have yet, by series, and the feature switches whose production value goes on.
 - The job `release.overview` reads the pull requests, migrations and switches from GitHub once per such pair and keeps numbers and names only (`hub.release_overview`), never a file's text; titles are those the hub keeps of its pull requests.
 - `GET /v1/workgroups/{wg}/release-overview` answers from the hub's own tables with the head the facts belong to and the time they were read; facts of another head or base are never answered.
+- Since 2026-12-26 the hub also answers these lists in short, at most `limit` entries each with their totals (a page asks for 10), and page by page.
+  The short list of the checks begins with those that did not pass and names how many there are and how many an exception has to name.
+  The page of the complete list of the checks names every open check, the exception and the lock, so an approval with an exception can be confirmed there with nothing hidden.
+  The hub decides over every check, never over a short list.
 - One function of the hub decides whether the release takes an approval and names exactly one reason (`agent_hub.release.overview`); the page shows it in one sentence and locks the button.
 - `POST .../release-approvals` asks the same function before it verifies the signature, so the page is never the only guard.
 - What the page alone knows comes on top of it there: no approval key, no target, no proposal, an expired or another commit's proposal.
@@ -556,6 +560,10 @@ There is no feature switch.
   The first device of the rollout updates, runs the canary task of section 13 and only then the next device is ordered.
 - **Installed once by an operator.**
   A device gets the service with the first release command that names the approval keys (`RELEASE_APPROVERS`, [platform-release.md](../runbooks/platform-release.md) section 2.4); a device without it answers `service_missing`, and one whose service cannot read or trust its own files `service_not_ready`.
+  That command also installs the Python the service runs with, a build pinned by its SHA-256 in the command's own script, in the service's root-owned directory (amendment of 2026-12-27, #3362).
+  The build comes from its publisher's server and not from GitHub, because rule [E-93](../KONZEPT.md#e-93) point 11 lets a device get nothing but its own release there.
+  Before, the service took the Python of the runner's release, which on every production device belongs to the runner account, so root refused it and no device could get the service.
+  An update the device installs by itself never downloads a Python; it keeps the one the service runs with.
   Every later release keeps the script current; whom a device trusts changes only with an operator's release command, never with a release the service installs.
   A release command that names no keys keeps the list only from a configuration the service itself would trust (`update_config_untrusted`).
 - **Speed.**
@@ -563,10 +571,11 @@ There is no feature switch.
 - **Limits, stated plainly:**
   - the update runs as root and starts programs of the runner's environment as the runner account, as the operator's command always did; the service adds no new reach, it only starts the same script without a person;
   - what the runner account says about itself (which Claude Code it finds, whether it has a login browser) still decides whether the approved version is installed there;
-  - the environment of the runner's release names the Python of the service's LaunchDaemon, which root takes only when nobody but root or the administrator can change it;
+  - the Python of the service changes only with an operator's release command, so a release that needs a newer one than the devices have goes through that command first; root starts it only while nobody but root or the administrator can change it;
   - a changed LaunchDaemon of the service counts from the next start of the Mac, because the service cannot replace the process it runs in;
   - an operator who takes a device over in the minute after it fetched its order may still see that update run;
   - the exception covers the runner's own software alone: no build, test or session runs on macOS because of it, and the CI controller of one device is not part of it.
+- Not chosen for the service's Python: the one of the Command Line Tools (3.9, below the 3.11 this package needs); a copy of the runner's (the runner account wrote it); one an operator installs on each device (a step by hand, and devices that differ).
 - Not chosen: an SSH key of the hub's host to the devices (one key that opens every device); a dispatcher of the runner account (the account that runs sessions could then install software as root); a signature of the hub as the proof (a hub that was taken over could then install anything).
 
 ## Settled points

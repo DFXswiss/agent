@@ -2,26 +2,48 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/device-work-placements-cancel.request.json",
   "title": "POST /v1/device/work-placements/cancel request",
-  "description": "The source ends its placed work VM with its reason: the VM's release or stop, the end of its session or task, or the source's restart (03-api.md section 6.1, ML-18).",
-  "type": "object",
-  "properties": {
-    "placement_id": {
-      "$ref": "../common.json#/$defs/uuid"
+  "description": "The source of placed work VMs ends one with its reason (the VM's release or stop, the end of its session or task, or the source's restart), or lists every placement it still holds, so that the hub ends a running one the source no longer knows (03-api.md section 6.1, ML-18).",
+  "oneOf": [
+    {
+      "description": "One placement ends with its reason.",
+      "type": "object",
+      "properties": {
+        "placement_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "reason": {
+          "type": "string",
+          "enum": [
+            "released",
+            "stopped",
+            "session_ended",
+            "task_closed",
+            "restart"
+          ]
+        }
+      },
+      "required": [
+        "placement_id",
+        "reason"
+      ],
+      "additionalProperties": false
     },
-    "reason": {
-      "type": "string",
-      "enum": [
-        "released",
-        "stopped",
-        "session_ended",
-        "task_closed",
-        "restart"
-      ]
+    {
+      "description": "Every placement the source still holds, also none; sent once a minute per device (contracts/changes/ML-18-ORPHANED-PLACEMENTS.md). A list of more items is refused whole and ends nothing.",
+      "type": "object",
+      "properties": {
+        "held": {
+          "type": "array",
+          "maxItems": 1000,
+          "items": {
+            "$ref": "../common.json#/$defs/uuid"
+          }
+        }
+      },
+      "required": [
+        "held"
+      ],
+      "additionalProperties": false
     }
-  },
-  "required": [
-    "placement_id",
-    "reason"
-  ],
-  "additionalProperties": false
+  ]
 }

@@ -4,7 +4,8 @@
 of v1, `triggered_by` = the author of the prompt it is created for, ADR-083 section 2) with its first transition and
 the audit row `session.requested` - a session that continues another one with its marks (`Continues`: `failover_of`,
 `restore_object`, `moved_from`), which the decision of its model access reads -, then `place` applies the scheduler's
-decision: with a device it sets `device_id`, `estimate_ms` and `placed_at` (the hub time of the placement, from which
+decision: with a device it sets `device_id`, `join_vm_id` (the running session VM it joins there,
+`agent_hub.scheduler.sessionvms`, ADR-3028), `estimate_ms` and `placed_at` (the hub time of the placement, from which
 the watchdog measures a placed `requested` session, `agent_hub.failover.watchdog`), records the hint
 `session.start {session_id}` for that device and writes the placement log line `scheduler.placed session= device=`
 with the scores of all candidates (`Placement.detail`, ADR-819 section 11), and the hub decides the model access of the
@@ -32,6 +33,7 @@ import psycopg
 
 from agent_hub.consumption.totals import usage_totals
 from agent_hub.models import access
+from agent_hub.scheduler import sessionvms
 from agent_hub.scheduler.core import CAPACITY_EXHAUSTED, LOAD_UNKNOWN, Decision, Placement
 from agent_hub.sessions import rows
 from agent_hub.sessions.effects import Effects
@@ -60,9 +62,12 @@ def place(
     carries the task's `task_usage`)."""
     reason = None
     if isinstance(decision, Placement):
+        # the running session VM of its workgroup and program it joins there, None for a new one (ADR-3028)
+        program = sessionvms.program_of(connection, task.id, session_id)
+        joins = sessionvms.join(connection, task.wg_id, decision.device_id, program, now)
         connection.execute(
-            "UPDATE hub.session SET device_id = %s, estimate_ms = %s, placed_at = %s WHERE id = %s",
-            (decision.device_id, decision.estimate_ms, now, session_id),
+            "UPDATE hub.session SET device_id = %s, estimate_ms = %s, placed_at = %s, join_vm_id = %s WHERE id = %s",
+            (decision.device_id, decision.estimate_ms, now, joins, session_id),
         )
         effects.hint(decision.device_id, START_HINT, {"session_id": str(session_id)})
         LOG.info("scheduler.placed session=%s device=%s %s", session_id, decision.device_id, decision.detail)
