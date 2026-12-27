@@ -928,6 +928,10 @@ def test_a_category_with_a_line_per_provider_shows_every_line_by_its_provider(
         {"reason": "blocked", "count": 1, "subscriptions": [named]}
     ]
     assert workspace["preview_lines"][0]["not_recovering"] == []
+    # the count of the category is told apart per provider
+    claude_ones, second_ones = (len(group["subscriptions"]) for group in general["sections"][0]["groups"])
+    counted = f"{claude_ones + second_ones} subscriptions ({claude_ones} Claude + {second_ones} ChatGPT)"
+    assert workspace["line"].startswith(f"DFX Workspace: {counted}")
     # the line names each provider before what is its own
     assert (
         "ChatGPT: not recovering without an action (left out of the preview): 1 refused by the provider"

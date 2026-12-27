@@ -80,6 +80,9 @@ def test_only_the_subscriptions_the_callers_sessions_may_use_are_listed(meter: M
         (both, {"pool": False, "orgs": [org]}, reader.id),
         (shared, {"pool": False, "orgs": [org]}, reader.id),
     ]
+    # each names its provider, although the caller can open none of these records
+    assert [row["provider"] for row in _shared(writer)] == ["claude", "claude"]
+    assert writer.browser.get(f"/v1/subscriptions/{shared}").status_code == 404
     # the caller's own record is another member's shared one
     assert own in {row["id"] for row in _shared(reader)}
     # somebody who is no member of the organization sees none of them

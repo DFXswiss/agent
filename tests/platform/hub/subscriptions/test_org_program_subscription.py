@@ -32,6 +32,7 @@ from agent_hub.crypto.ids import uuid7
 from agent_hub.requests import store as request_store
 from agent_hub.requests.store import expire_due
 from agent_hub.subscriptions import orgowned as transfers
+from agent_hub.subscriptions.outbox import slot_of
 from tests.platform.hub.credentials.test_device import (
     LOGIN_BODY,
     PROGRAM_LOGIN,
@@ -389,6 +390,21 @@ def test_the_moved_login_is_shown_as_a_subscription_of_the_organization(desk: An
         [entry] = [item for item in listed if item["id"] == record_id]
         assert (entry["via"], entry["owner_id"]) == ({"pool": False, "orgs": [studio.org]}, studio.org)
         assert entry["provider"] == "openai"
+    # who used how much of it (`GET /v1/me/subscriptions/usage`) names the provider in the same field
+    studio.execute(
+        "INSERT INTO hub.subscription_usage (credential_id, owner_id, user_id, org_id, session_id, slot, requests,"
+        " input_tokens, output_tokens, cache_read_tokens, cache_write_tokens)"
+        " VALUES (%s, %s, %s, %s, %s, %s, 1, 7, 0, 0, 0)",
+        record_id,
+        studio.org,
+        scene.writer.id,
+        studio.org,
+        str(uuid7()),
+        slot_of(studio.hub.clock() - timedelta(minutes=10)),
+    )
+    for person in (admin, scene.writer):
+        [used] = person.browser.get("/v1/me/subscriptions/usage?period=week").json()["subscriptions"]
+        assert (used["subscription_id"], used["workspace"], used["provider"]) == (record_id, True, "openai")
 
 
 def test_a_person_of_no_organization_is_offered_no_subscription_of_one(desk: Any) -> None:

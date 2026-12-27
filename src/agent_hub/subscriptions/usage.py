@@ -105,7 +105,7 @@ from agent_hub.subscriptions import addresses
 from agent_hub.subscriptions.outbox import SLOT, slot_of
 from agent_hub.subscriptions.sessions import figures
 from agent_hub.subscriptions.shared import LOG, SHARED_ANSWER, usable_by, without_device
-from agent_hub.subscriptions.store import owner_records, reading_of, readings_of
+from agent_hub.subscriptions.store import owner_records, provider_of, reading_of, readings_of
 from agent_hub.subscriptions.usagehours import USED_SPANS, hour_of, whole_from
 
 Connection = psycopg.Connection[Any]
@@ -157,7 +157,7 @@ USED = (
 BY_SESSION_MAX = 500
 """The sessions of one person in one entry, the latest use first (`by_session_truncated` when more were cut)."""
 FOREIGN = (
-    "SELECT DISTINCT u.credential_id, u.owner_id, c.is_primary FROM hub.subscription_usage u"
+    "SELECT DISTINCT u.credential_id, u.owner_id, c.is_primary, c.kind FROM hub.subscription_usage u"
     " JOIN hub.credential c ON c.id = u.credential_id"
     " WHERE u.user_id = %s AND u.owner_id <> %s AND u.slot >= %s AND u.slot < %s ORDER BY u.owner_id, u.credential_id"
 )
@@ -278,6 +278,7 @@ def subscription_usage(
     record: UUID,
     owner: UUID,
     primary: bool,
+    provider: str,
     span: Span,
     caller: UUID,
     narrow: Narrow = Narrow(),
@@ -285,7 +286,8 @@ def subscription_usage(
     pairs: dict[str, set[str]] | None = None,
 ) -> dict[str, Any]:
     """One entry of the answer (module docstring): `workspace` the caller's workspace organizations of a subscription of
-    another owner in the caller's workspace (ADR-896), None for one outside it. `pairs` collects per person the
+    another owner in the caller's workspace (ADR-896), None for one outside it; `provider` the provider family of its
+    record. `pairs` collects per person the
     sessions of the rows the caller sees, for `people_of`."""
     own = owner == caller
     seen = {
@@ -331,6 +333,7 @@ def subscription_usage(
         "subscription_id": str(record),
         "owner_id": str(owner),
         "primary": primary,
+        "provider": provider,
         "own": own,
         "workspace": not own and workspace is not None,
         "since": format_time(span.since),
@@ -366,6 +369,7 @@ def answer(
             record=identity.id,
             owner=caller,
             primary=identity.primary,
+            provider=provider_of(identity.kind),
             span=span,
             caller=caller,
             narrow=narrow,
@@ -390,6 +394,7 @@ def answer(
                 record=shared.id,
                 owner=shared.owner,
                 primary=False,
+                provider=shared.family or PROVIDER,
                 span=span_of(shared.id, shared.owner, False),
                 caller=caller,
                 narrow=narrow,
@@ -398,7 +403,8 @@ def answer(
             )
             if entry["people"]:
                 found.append(entry)
-    for record, owner, primary in connection.execute(FOREIGN, (caller, caller, slot_of(earliest), latest)).fetchall():
+    foreign = connection.execute(FOREIGN, (caller, caller, slot_of(earliest), latest)).fetchall()
+    for record, owner, primary, kind in foreign:
         if record in listed:
             continue
         span = span_of(record, owner, primary)
@@ -407,6 +413,7 @@ def answer(
             record=record,
             owner=owner,
             primary=primary,
+            provider=provider_of(kind),
             span=span,
             caller=caller,
             narrow=narrow,

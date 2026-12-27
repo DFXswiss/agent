@@ -26,13 +26,14 @@ COUNTS = {"input_tokens": 100, "output_tokens": 20, "cache_read_tokens": 1000, "
 FIGURES = ("requests", "input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens")
 
 
-def _record(meter: Meter, owner: Actor, *, primary: bool) -> str:
+def _record(meter: Meter, owner: Actor, *, primary: bool, kind: str = "claude_subscription") -> str:
     record = new_id()
     meter.execute(
         "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at,"
-        " created_at, is_primary) VALUES (%s, %s, 'claude_subscription', 1, 1, 'h', %s, %s, %s, %s, %s)",
+        " created_at, is_primary) VALUES (%s, %s, %s, 1, 1, 'h', %s, %s, %s, %s, %s)",
         record,
         owner.id,
+        kind,
         secrets.token_bytes(32),
         secrets.token_bytes(64),
         meter.hub.clock(),
@@ -168,6 +169,7 @@ def test_the_owner_sees_every_person_with_the_estimated_share(meter: Meter) -> N
         True,
         True,
     )
+    assert entry["provider"] == "claude"
     reset = datetime.fromisoformat(resets.replace("Z", "+00:00"))
     assert entry["since"] == format_time(reset - timedelta(hours=5))
     assert entry["until"] <= meter.time()
@@ -209,6 +211,7 @@ def test_a_member_sees_the_whole_use_of_the_workspace(meter: Meter) -> None:
     tokens = sum(COUNTS.values())
     [theirs] = _usage(writer, "period=week")["subscriptions"]
     assert (theirs["own"], theirs["workspace"], theirs["owner_id"]) == (False, True, reader.id)
+    assert theirs["provider"] == "claude"
     assert theirs["total"] == {
         "requests": 2,
         **{name: value * 2 for name, value in COUNTS.items()},
@@ -297,6 +300,32 @@ def test_the_use_of_another_organization_and_outside_the_workspace_stays_hidden(
     [seen] = _usage(admin, "period=week")["subscriptions"]
     assert (seen["subscription_id"], seen["total"]["tokens"]) == (shared, 100)
     assert [p["user_id"] for p in seen["people"]] == [reader.id]
+
+
+def test_every_entry_names_the_provider_also_of_a_record_the_caller_cannot_open(meter: Meter) -> None:
+    """ADR-1882 as amended on 2026-12-27: `provider` is the family of the record's kind, also of another owner's record
+    outside the workspace (`FOREIGN`), which `GET /v1/subscriptions/{id}` answers the caller with `404`."""
+    writer, reader = meter.scene.writer, meter.scene.reader
+    records = {
+        _record(meter, reader, primary=True): "claude",
+        _record(meter, reader, primary=True, kind="openai_subscription"): "openai",
+    }
+    for record in records:
+        meter.execute(
+            "INSERT INTO hub.subscription_usage (credential_id, owner_id, user_id, org_id, session_id, slot, requests,"
+            " input_tokens, output_tokens, cache_read_tokens, cache_write_tokens)"
+            " VALUES (%s, %s, %s, %s, %s, %s, 1, 7, 0, 0, 0)",
+            record,
+            reader.id,
+            writer.id,
+            meter.desk.org,
+            new_id(),
+            slot_of(meter.hub.clock() - timedelta(minutes=10)),
+        )
+        assert writer.browser.get(f"/v1/subscriptions/{record}").status_code == 404
+    listed = _usage(writer, "period=week")["subscriptions"]
+    assert {entry["subscription_id"]: entry["provider"] for entry in listed} == records
+    assert [(entry["own"], entry["workspace"], entry["total"]) for entry in listed] == [(False, False, None)] * 2
 
 
 def test_another_persons_window_counts_from_its_start(meter: Meter) -> None:
@@ -562,6 +591,7 @@ def test_an_entry_of_nobody(meter: Meter) -> None:
             record=UUID(record),
             owner=UUID(writer.id),
             primary=False,
+            provider="claude",
             span=usage.Span(now - timedelta(hours=1), now, {"used_percent": 1.0, "resets_at": "", "fetched_at": ""}),
             caller=UUID(writer.id),
         )

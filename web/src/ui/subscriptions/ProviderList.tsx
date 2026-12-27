@@ -10,7 +10,7 @@
 //    the next release (both without the ones only to look at). A category with more than one provider lists a line
 //    per provider inside.
 // 2. A click opens the list of its subscriptions, in the order of "Sort by" (`sorted`): per subscription ONE line –
-//    its name, "usable" or "not usable", when it is usable again (not usable) or its tightest window resets (usable) as
+//    its name and its provider, "usable" or "not usable", when it is usable again (not usable) or its tightest window resets (usable) as
 //    time of day and time to it, a bar and "net x% free" (0 % while it cannot be used). One only to look at (category
 //    `view`, "measure only") shows what is left and when it resets in place of "usable"; it is never red. One that does
 //    not verify (`unverifiable`, ADR-082 section 9.14) is named "not verifiable" with its code and why – never a
@@ -372,6 +372,11 @@ function Account({
             {more}
           </span>
         )}
+        {/* the provider of every entry, also where the line above names it for all of them (SUB-PROVIDER) */}
+        <span className="text-gray-600" data-testid="subscriptions.account.provider" data-provider={row.provider}>
+          {' '}
+          · {providerName(row.provider)}
+        </span>
       </span>
     </button>
   );

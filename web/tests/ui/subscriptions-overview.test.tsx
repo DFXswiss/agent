@@ -740,6 +740,29 @@ describe("My subscriptions: the second agent program's own subscription", () => 
     expect(screen.queryByText('Your ChatGPT subscription')).toBeNull();
   });
 
+  it('names the provider of every entry of the full list, own and shared, and counts them per provider', async () => {
+    const t = await orgWorld();
+    mount(t, PAGES, '/subscriptions/all');
+    await opened();
+    const provider = (key: string) =>
+      screen
+        .queryAllByTestId('subscriptions.account')
+        .find((found) => found.dataset.key === key)
+        ?.querySelector('[data-testid="subscriptions.account.provider"]');
+    // the category, then each provider's group in it
+    await waitFor(() => {
+      const section = screen
+        .getAllByTestId('subscriptions.section')
+        .find((found) => found.dataset.category === 'workspace')!;
+      for (const button of section.querySelectorAll<HTMLButtonElement>('[aria-expanded="false"]'))
+        fireEvent.click(button);
+      expect(provider(id(1))).toBeTruthy();
+      expect(provider(PROGRAM)).toBeTruthy();
+    });
+    expect(provider(id(1))).toHaveTextContent(/^· Claude$/);
+    expect(provider(PROGRAM)).toHaveTextContent(/^· ChatGPT$/);
+  });
+
   it("names the organization's login in German as a shared one, never as the person's own", async () => {
     const t = await orgWorld();
     mount(t, PAGES, '/subscriptions?list=1', 'de');

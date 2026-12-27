@@ -1,0 +1,16 @@
+# SUB-PROVIDER – contract changes
+
+ADR-027 section 3 (additive); ADR-1882 as amended on 2026-12-27.
+Every list of subscriptions names the provider of each entry in the one field `provider`, as the summary and `shared` of `GET /v1/me/subscriptions` already did.
+
+The value is a provider family (`objects.json#/$defs/provider_family`).
+A subscription has one of two: `claude` for a `claude_subscription` record, `openai` for an `openai_subscription` record.
+
+- `objects.json#/$defs/subscription_row`: optional `provider`, in every row of `subscriptions` of `GET /v1/me/subscriptions` and of `GET /v1/orgs/{org}/subscriptions`.
+- `api/org-subscriptions.response.json`: optional `provider` in every row of `program_records` that is a subscription; the `kas` record is none and has no provider.
+- `api/subscriptions-usage.response.json`: optional `provider` in every entry of `subscriptions`, also of another owner's subscription.
+- `objects.json#/$defs/subscription_meta`: optional `provider`, in every row of `GET /v1/device/subscriptions`.
+
+An older hub sends none of them.
+The agent tool then names `claude` for an own row, whose list holds records of the first program only, and `null` for a shared one; the web shows `Claude`, as before.
+Older clients and runners ignore the field.

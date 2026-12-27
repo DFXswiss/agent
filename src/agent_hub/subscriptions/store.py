@@ -8,7 +8,8 @@ and delete it. Further records are created without the mark and never get it.
 An organization's records of the second program (`openai_subscription`, ADR-1882) are read by the same functions: their
 readings are kept with the record (`subscription_quota`), those of its primary one too.
 
-- `subscription_meta(identity)`: the `subscription_meta` object.
+- `subscription_meta(identity)`: the `subscription_meta` object, with the provider family of the record's kind
+  (`provider_of`; no statement of its own).
 - `answer(identity)`: the body of `GET /v1/subscriptions/{id}` and `GET /v1/device/subscriptions/{id}`.
 - `own(connection, record_id, user)`: the caller's record, `404 not_found` for anything else (the existence of
   another person's record does not leak).
@@ -77,10 +78,16 @@ from agent_hub.usage.routes import quota_rows
 Connection = psycopg.Connection[Any]
 
 
+def provider_of(kind: str) -> str:
+    """The provider family of a subscription record by its kind, as every list names it (`provider`)."""
+    return PROVIDER if kind == SUBSCRIPTION else KIND_FAMILIES[kind]
+
+
 def subscription_meta(identity: Identity) -> dict[str, Any]:
     """The `subscription_meta` object."""
     return {
         "id": str(identity.id),
+        "provider": provider_of(identity.kind),
         "owner_id": str(identity.owner.id),
         "primary": identity.primary,
         "version": identity.version,
@@ -332,6 +339,8 @@ FAMILY_READING = (
 FAMILY_KINDS = {"openai": "openai_subscription"}
 """A further program's family -> the kind of its owner's subscription login (`QuotaBody.family`)."""
 KIND_FAMILIES = {kind: family for family, kind in FAMILY_KINDS.items()}
+PROVIDER = "claude"
+"""The provider family of the first program's records (`SUBSCRIPTION`)."""
 
 
 def store_family_reading(

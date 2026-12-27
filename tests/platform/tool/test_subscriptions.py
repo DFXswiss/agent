@@ -11,7 +11,7 @@ from typing import Any, cast
 
 import pytest
 
-from agent_platform import devicereq, subaddresses, subscriptions
+from agent_platform import cli, devicereq, subaddresses, subscriptions
 from agent_platform.account import Account
 from agent_platform.errors import PlatformError
 from agent_platform.resign import Resigner
@@ -240,6 +240,7 @@ def test_list_shows_status_use_and_reading_never_a_token(tool: Tool, hub: HubFak
     assert [item["id"] for item in listed["subscriptions"]][:2] == [full, primary["header"]["id"]]
     assert entries[full] | {"measured_at": None, "device_id": None} == {
         "id": full,
+        "provider": "claude",
         "primary": False,
         "week_percent": 10.0,
         "week_resets_at": None,
@@ -538,6 +539,7 @@ def _shared_row(
     org: str = ORG,
     owner: str | None = None,
     address: Json | None = None,
+    provider: str | None = None,
 ) -> Json:
     measured = None if reading is None else {"used_percent": 40.0, "resets_at": "2026-12-03T11:00:00.000Z",
                                              "fetched_at": "2026-12-03T09:00:00.000Z"}  # fmt: skip
@@ -546,6 +548,8 @@ def _shared_row(
         "id": record,
         "via": {"pool": pool, "orgs": [] if pool else [org]},
         **({} if owner is None else {"owner_id": owner}),
+        # an older hub names no provider
+        **({} if provider is None else {"provider": provider}),
         "reading": reading,
         "state": None if reading is None else {"usable": True, "binding": "seven_day", "release": None},
         "fable_state": None if reading is None else {"usable": True, "binding": "seven_day", "release": None},
@@ -666,6 +670,7 @@ def test_list_shows_the_subscriptions_of_other_owners_apart(
         {"subscriptions": [], "shared": {}},
         {"subscriptions": [], "shared": [{"id": pooled}]},
         {"subscriptions": [], "shared": [{**row, "tasks_truncated": "no"}]},
+        {"subscriptions": [], "shared": [{**row, "provider": 7}]},
         {"subscriptions": [], "shared": [{**row, "via": {"pool": "yes", "orgs": []}}]},
         {"subscriptions": [], "shared": [{**row, "via": {"pool": True, "orgs": "all"}}]},
         {"subscriptions": [], "shared": [{**row, "via": {"pool": True, "orgs": [7]}}]},
@@ -675,6 +680,57 @@ def test_list_shows_the_subscriptions_of_other_owners_apart(
     ):
         state_of(hub).raw_list = broken
         assert tool.run("subscriptions", "list")[1]["reason"] == "response_invalid"
+
+
+def test_list_names_the_provider_of_every_subscription_and_counts_them(
+    tool: Tool, hub: HubFake, account: User
+) -> None:
+    """ADR-1882 as amended on 2026-12-27: `provider` of every entry as the hub names it, own and shared, and
+    `providers` counts exactly the entries beside it, so "how many ChatGPT subscriptions" needs one command."""
+    hub.anchor_user(account)
+    acme, beta = team(tool, "Acme"), team(tool, "Beta")
+    owner = uuid7()  # another person, whose records the user cannot open
+    add(hub, account.id, sealed(hub, account, body(name="Team")), reading(10.0))
+    second = uuid7()
+    pooled = _shared_row(uuid7(), None, pool=True, provider="claude")
+    state_of(hub).shared = [
+        _shared_row(second, None, pool=False, org=acme, owner=acme, provider="openai"),
+        _shared_row(uuid7(), None, pool=False, org=acme, owner=acme, provider="claude"),
+        _shared_row(uuid7(), None, pool=False, org=acme, owner=owner, provider="claude"),
+        _shared_row(uuid7(), None, pool=False, org=beta, owner=owner, provider="claude"),
+        pooled,
+    ]
+    code, listed = tool.run("subscriptions", "list")
+    assert code == 0, listed
+    assert ([item["provider"] for item in listed["subscriptions"]], listed["providers"]) == (["claude"], {"claude": 1})
+    assert [(group["org_id"], group["providers"]) for group in listed["shared"]] == [
+        (acme, {"claude": 2, "openai": 1}),
+        (beta, {"claude": 1}),
+        (None, {"claude": 1}),
+    ]
+    assert [item["id"] for item in _entries(listed) if item["provider"] == "openai"] == [second]
+    for group in listed["shared"]:
+        assert sum(group["providers"].values()) == len(group["subscriptions"])
+    # the counts of `summary` are another set, which the answer says
+    assert "`providers` counts exactly the entries listed beside it" in listed["summary_counts"]
+    # an older hub names none: an own record is the first program's, a shared one of either is not known
+    state_of(hub).shared = [_shared_row(uuid7(), None, pool=False, org=acme, owner=acme)]
+    older = tool.run("subscriptions", "list")[1]
+    assert ([item["provider"] for item in _entries(older)], older["shared"][0]["providers"]) == ([None], {"unknown": 1})
+    assert older["providers"] == {"claude": 1}
+
+
+def test_the_help_of_a_list_of_both_programs_names_both() -> None:
+    """The group and `list` hold subscriptions of both agent programs, so neither says "Claude" alone."""
+
+    def commands(parser: Any) -> Any:
+        return next(found for found in parser._actions if isinstance(getattr(found, "choices", None), dict))
+
+    top = commands(cli.build_parser())
+    listed = commands(top.choices["subscriptions"])
+    texts = {found.dest: found.help for group in (top, listed) for found in group._choices_actions}
+    for text in (texts["subscriptions"], texts["list"]):
+        assert "Claude" in text and "ChatGPT" in text, text
 
 
 def test_the_names_of_shared_subscriptions_are_read_only_for_list_and_never_break_it(

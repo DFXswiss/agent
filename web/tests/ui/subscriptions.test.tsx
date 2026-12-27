@@ -1335,7 +1335,7 @@ describe('the page', () => {
         .queryAllByTestId(/^subscriptions\.account\.fact\./)
         .map((found) => [found.dataset.testid!.slice('subscriptions.account.fact.'.length), found.textContent]);
     const own = within(account(id(2)));
-    expect(own.getByTestId('subscriptions.account.toggle')).toHaveTextContent('claude@example.com own sessions');
+    expect(own.getByTestId('subscriptions.account.toggle')).toHaveTextContent('claude@example.com own sessions · Claude');
     expect(facts(id(2))).toEqual([
       ['status', 'logged in'],
       ['note', '—'],
@@ -1582,7 +1582,7 @@ describe('the page', () => {
     // control beside the title (ADR-796, C9)
     const owned = within(account(id(71)));
     await waitFor(() =>
-      expect(owned.getByTestId('subscriptions.account.toggle')).toHaveTextContent(/^▶team-71@example\.com$/),
+      expect(owned.getByTestId('subscriptions.account.toggle')).toHaveTextContent(/^▶team-71@example\.com · Claude$/),
     );
     expect(screen.getByTestId('subscriptions.sections')).not.toHaveTextContent('Subscription of');
     const copy = vi.fn(() => Promise.resolve());
@@ -2811,7 +2811,7 @@ describe('the (i) of every figure (2026-12-02), with the numbers of the hub', ()
     mount(t, ALL, '/subscriptions/all');
     toggle(await openedSection(), true);
     const found = within(account(id(1)));
-    expect(found.getByTestId('subscriptions.account.toggle')).toHaveTextContent(/^▶seat-9@example\.com$/);
+    expect(found.getByTestId('subscriptions.account.toggle')).toHaveTextContent(/^▶seat-9@example\.com · Claude$/);
     expect(found.getByTestId('subscriptions.account.free')).toHaveTextContent('net 70% free');
     fireEvent.click(found.getByTestId('subscriptions.account.login'));
     expect(await screen.findByTestId('subscriptions.login')).toHaveAttribute('data-key', id(1));
