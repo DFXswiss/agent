@@ -109,6 +109,9 @@ SENTENCES = {
     "tree_mismatch": "The device refused the release: its files are not the approved ones.",
     "installed_unknown": "The device could not tell which release it runs.",
     "older_than_installed": "The device refused the release: it is older than the installed one.",
+    "check_unanswered": "The device could not finish its checks of the release.",
+    "start_failed": "The device could not start the update.",
+    "busy": "Another release run held the device for too long.",
     "interrupted": "The update of the device was interrupted; its state is not known.",
 }
 """One sentence for each reason of the hub and of the update service; the reasons of `runner_update.py` are named."""
