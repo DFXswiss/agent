@@ -100,7 +100,7 @@ def _ran() -> dict[str, tuple[int, int, float]]:
 
 
 def _since(before: dict[str, tuple[int, int, float]]) -> dict[str, tuple[int, int, float]]:
-    """The statements of the job since `before` (`_ran`): their runs and runs over 100 ms since then, and the slowest."""
+    """The statements of the job since `before` (`_ran`): their runs and runs over 100 ms since then, the slowest."""
     found = {}
     for shape, (count, over, largest) in _ran().items():
         earlier = before.get(shape, (0, 0, 0.0))
