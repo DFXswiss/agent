@@ -6,6 +6,7 @@ from __future__ import annotations
 import contextlib
 import gc
 import json
+import threading
 import time
 import tracemalloc
 import uuid
@@ -242,6 +243,91 @@ def test_a_left_out_log_that_does_not_verify_is_refused_by_the_requests(world: W
     idle()
     refused = draft.founder.browser.get(path)
     assert (refused.status_code, refused.headers.get("retry-after")) == (503, None)
+
+
+@pytest.mark.usefixtures("later")
+def test_no_request_reads_a_left_out_text_longer_than_the_hub_can_have_stored(
+    world: World, migrated_db: HubDatabase
+) -> None:
+    draft = three_orgs(world)[1]
+    with migrated_db.admin() as admin:
+        admin.execute("SET session_replication_role = replica")
+        admin.execute("ALTER TABLE hub.membership_entry DISABLE TRIGGER USER")
+        admin.execute(
+            "UPDATE hub.membership_entry SET entry_text = '[' || repeat('{},', 4000000) || '{}]' WHERE org_id = %s",
+            (draft.id,),
+        )
+    path = f"/v1/orgs/{draft.id}/catch-up"
+    assert draft.founder.browser.get(path).headers["retry-after"] == "1"
+    idle()
+    tracemalloc.start()
+    try:
+        refused = draft.founder.browser.get(path)
+        peak = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+    assert (refused.status_code, refused.headers.get("retry-after")) == (503, None)
+    assert peak < 8 * 2**20
+
+
+def test_a_verification_that_cannot_start_is_started_by_a_later_request(
+    world: World, later: logs.LaterLogs, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    draft = three_orgs(world)[1]
+    with world.hub.pool.connection() as connection:
+        row = logs.org_row(connection, uuid.UUID(draft.id))
+    assert row is not None
+
+    def refused(_thread: threading.Thread) -> None:
+        raise RuntimeError("can't start new thread")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(logs.LaterLogs, "_for_a_request", staticmethod(lambda: True))
+        patched.setattr(threading.Thread, "start", refused)
+        with pytest.raises(RuntimeError, match="new thread"):
+            later.ask([row])
+    path = f"/v1/orgs/{draft.id}/catch-up"
+    assert draft.founder.browser.get(path).headers["retry-after"] == "1"
+    idle()
+    assert draft.founder.browser.get(path).status_code == 200
+
+
+def test_a_lock_holds_neither_the_verification_nor_the_stop_up(
+    world: World,
+    later: logs.LaterLogs,
+    migrated_db: HubDatabase,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    draft = three_orgs(world)[1]
+    path = f"/v1/orgs/{draft.id}/catch-up"
+    monkeypatch.setattr(logs, "LATER_LIMITS", "SET LOCAL lock_timeout = '100ms'")
+    with migrated_db.admin() as admin, admin.transaction():
+        admin.execute("LOCK TABLE hub.membership_entry IN ACCESS EXCLUSIVE MODE")
+        assert draft.founder.browser.get(path).headers["retry-after"] == "1"
+        later.stop()  # returns while the lock is held
+        assert not kept(world, draft.id)
+    assert "the next request asks again" in caplog.text
+
+
+def test_a_log_verified_meanwhile_is_not_verified_again(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The log is kept, also at a later head than the request's row, between the look into the cache and the question to
+    `LATER`: the request takes it, cut to its row."""
+    long, other, _ = three_orgs(world)
+    with world.hub.pool.connection() as connection:
+        rows = [logs.org_row(connection, uuid.UUID(draft.id)) for draft in (long, other)]
+        newest, second = (row for row in rows if row is not None)
+        whole = logs.verified_log(connection, newest, None)
+        logs.verified_log(connection, second, None)
+        older = logs.replace_head(newest, 1, whole.states[1].head)
+        monkeypatch.setattr(logs.ORG_LOGS, "get", lambda *_: None)
+        monkeypatch.setattr(logs, "_verified", None)  # nothing is verified again
+        assert logs.verified_log(connection, newest, None) is whole
+        cut = logs.verified_log(connection, older, None)
+        assert (cut.head.seq, cut.head.hash, cut.entries) == (1, older.head_hash, whole.entries[:2])
+        assert set(logs.verified_logs(connection, [older, second], None)) == {newest.id, second.id}
+    assert logs.ORG_LOGS.upto(newest.id, 1, "x") is None
+    assert logs.ORG_LOGS.upto(newest.id, 9, "x") is None
 
 
 def test_a_left_out_log_that_cannot_be_read_is_asked_for_again(

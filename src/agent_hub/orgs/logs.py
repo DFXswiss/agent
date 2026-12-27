@@ -8,7 +8,7 @@ log can never disagree with the stored one (also not for an append that was roll
 platform log never disappear, so a cached membership log stays valid while the platform log grows. The hub verifies the
 stored membership logs once before it serves, the longest first and within limits of time and memory (`warm_org_logs`).
 A log these limits left out is verified outside the requests once one needs it; that request is refused with
-`503 unavailable` and `Retry-After: 1` and sent again (`LaterLogs`).
+`503 unavailable` and `Retry-After: 1`, and its client may send it again (`LaterLogs`).
 
 The verified platform state is cached per process at the newest heads (`PlatformStates`). A request whose stored head
 is further on verifies only the entries after the newest kept state before it, each on top of that state with every
@@ -95,6 +95,11 @@ WARM_FETCH = 100
 WARM_LIMITS: LiteralString = "SET LOCAL lock_timeout = '10ms'; SET LOCAL statement_timeout = '90ms'"
 """The longest one of its statements waits for a lock and runs (as `agent_hub.device.rehearsal`), so that the database
 never holds the start of the hub up beyond `WARM_SECONDS`; both end with the transaction."""
+LATER_LIMITS: LiteralString = "SET LOCAL lock_timeout = '1s'; SET LOCAL statement_timeout = '5s'"
+"""The same for the verification outside the requests (`LaterLogs`), so that a lock never holds the stop of the hub
+up: more room than at the start, as no other log and no request waits for its statements."""
+LATER_POOL_SECONDS = 5.0
+"""How long that verification waits for a connection of the pool."""
 monotonic = time.monotonic
 """The clock of its limit (the tests set their own)."""
 
@@ -136,6 +141,17 @@ class OrgLogs:
             found = self._items.get(org_id)
             if found is None or found.head.seq <= log.head.seq:
                 self._items[org_id] = log
+
+    def upto(self, org_id: UUID, seq: int, entry_hash: str) -> VerifiedLog | None:
+        """The cached log of the org at exactly this head, or cut to it when the cached one goes on after it, else
+        None: a request may have read its row before an append that the kept log has already."""
+        with self._lock:
+            found = self._items.get(org_id)
+        if found is None or found.head.seq < seq or found.states[seq].head != entry_hash:
+            return None
+        if found.head.seq == seq:
+            return found
+        return VerifiedLog(found.entries[: seq + 1], found.states[: seq + 1])
 
     def known(self, org_id: UUID) -> bool:
         """Whether a log of the org is kept, at any head."""
@@ -513,15 +529,18 @@ class LaterLogs:
     head asks for it here and is refused with `503 unavailable` and `Retry-After: 1` (`agent_hub.errors.busy`), so it
     never waits for the verification of a whole log (ADR-1191). One thread verifies what is asked for, a log after the
     other, and ends when nothing is left. Its memory has no bound of its own, as the log is needed, but a text longer
-    than the hub can have stored (`ENTRY_BYTES`) is never read. A log that does not verify is given back to the
-    requests, which refuse it as before; after any other error (logged) the next request asks again. Work that is no
-    request - the jobs, a stream already open - verifies the log itself."""
+    than the hub can have stored (`ENTRY_BYTES`) is never read, and its statements wait and run within `LATER_LIMITS`.
+    A log that does not verify, or has such a text, is refused at that head without reading it again (`refuses`),
+    until its head changes or the hub starts again; after any other error (logged) the next request asks again. Work
+    that is no request - the jobs, a stream already open - verifies the log itself.
+
+    A step of a person that spends a single-use confirmation asks before it spends it (`require_known`)."""
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
         self._source: tuple[Pool, bytes] | None = None
         self._asked: dict[UUID, None] = {}
-        self._refused: set[UUID] = set()
+        self._refused: dict[UUID, tuple[int, str]] = {}
         self._worker: threading.Thread | None = None
 
     def begin(self, pool: Pool, root_key: bytes) -> None:
@@ -531,7 +550,8 @@ class LaterLogs:
             self._refused.clear()
 
     def stop(self) -> None:
-        """Take no more logs and wait for the one being verified: the pool may close afterwards."""
+        """Take no more logs and wait for the one being verified, whose statements end in time (`LATER_LIMITS`): the
+        pool may close afterwards."""
         with self._lock:
             self._source = None
             self._asked.clear()
@@ -541,37 +561,69 @@ class LaterLogs:
 
     def ask(self, orgs: Iterable[OrgRow]) -> bool:
         """Have the logs of these organizations verified that this process keeps at no head; whether there is one, so
-        that the request is refused for now. Never for work that is no request, nor for a log given back."""
-        owner = timing.CURRENT.get()
-        if owner is None or not owner.method or owner.answered:
+        that the request is refused for now. Never for work that is no request, nor for a log that `refuses` names."""
+        if not self._for_a_request():
             return False
         with self._lock:
             if self._source is None:
                 return False
-            later = [org.id for org in orgs if org.id not in self._refused and not ORG_LOGS.known(org.id)]
+            later = [org.id for org in orgs if not self._bad(org) and not ORG_LOGS.known(org.id)]
             self._asked.update(dict.fromkeys(later))
             if later and self._worker is None:
-                self._worker = threading.Thread(target=self._run, args=self._source, name="org-logs", daemon=True)
-                self._worker.start()
+                worker = threading.Thread(target=self._run, args=self._source, name="org-logs", daemon=True)
+                worker.start()  # it waits for the lock; one that does not start is tried again by the next request
+                self._worker = worker
         return bool(later)
+
+    def refuses(self, org: OrgRow) -> bool:
+        """Whether a request is refused this log, as it was found here not to verify at this head."""
+        if not self._for_a_request():
+            return False
+        with self._lock:
+            return self._source is not None and self._bad(org)
+
+    def require_known(self, connection: Connection, principal_id: UUID | str) -> None:
+        """Refuse the request for now while a log of an organization of this principal is left to verify: called
+        before the request spends what it can spend only once (`agent_hub.stepconfirm.gate.admit`). A log once kept
+        stays kept, so the request is not refused for it afterwards."""
+        if self._source is not None and self.ask(member_orgs(connection, principal_id)):
+            raise busy()
+
+    def _bad(self, org: OrgRow) -> bool:
+        return self._refused.get(org.id) == (org.head_seq, org.head_hash)
+
+    @staticmethod
+    def _for_a_request() -> bool:
+        owner = timing.CURRENT.get()
+        return owner is not None and bool(owner.method) and not owner.answered
 
     def _run(self, pool: Pool, root_key: bytes) -> None:
         while (org_id := self._next()) is not None:
-            given_back = False
+            bad: OrgRow | None = None
             try:
-                with timing.attributed("orgs.later_logs", "thread"), pool.connection() as connection:
-                    org = org_row(connection, org_id)
-                    if org is not None:
-                        platform = platform_state(connection, root_key)
-                        _verified_within(connection, org, platform, math.inf, math.inf, longest=ENTRY_BYTES)
-            except (*_NOT_VERIFIED, _LeftOut):
-                given_back = True
+                with timing.attributed("orgs.later_logs", "thread"):
+                    bad = self._verify(pool, root_key, org_id)
             except Exception:
                 LOG.warning("membership logs: org_id=%s left out; the next request asks again", org_id, exc_info=True)
             with self._lock:
                 self._asked.pop(org_id, None)
-                if given_back:
-                    self._refused.add(org_id)
+                if bad is not None:
+                    self._refused[org_id] = (bad.head_seq, bad.head_hash)
+
+    @staticmethod
+    def _verify(pool: Pool, root_key: bytes, org_id: UUID) -> OrgRow | None:
+        """Verify and keep the log of one organization; its row when the log does not verify."""
+        with pool.connection(timeout=LATER_POOL_SECONDS) as connection, connection.transaction():
+            connection.execute(LATER_LIMITS)
+            org = org_row(connection, org_id)
+            if org is None:
+                return None
+            platform = platform_state(connection, root_key)
+            try:
+                _verified_within(connection, org, platform, math.inf, math.inf, longest=ENTRY_BYTES)
+            except (*_NOT_VERIFIED, _LeftOut):
+                return org
+            return None
 
     def _next(self) -> UUID | None:
         """The log to verify next; None ends the thread."""
@@ -603,12 +655,24 @@ def verified_log(connection: Connection, org: OrgRow, platform: PlatformState | 
     cached = ORG_LOGS.get(org.id, org.head_seq, org.head_hash)
     if cached is not None:
         return cached
-    if LATER.ask([org]):
-        raise busy()
+    later = _from_later([org]).get(org.id)
+    if later is not None:
+        return later
     founder = identity_keys(connection, org.created_by)
     if founder is None:
         raise StoredLogInvalid(NO_FOUNDER)
     return _verified(org, founder[1], entries(connection, org.id, limit=org.head_seq + 1), platform)
+
+
+def _from_later(orgs: Sequence[OrgRow]) -> dict[UUID, VerifiedLog]:
+    """The logs of these organizations, not kept a moment ago, that were verified outside the requests meanwhile. A
+    request is refused for now when one is left to verify there, and refused when one was found not to verify."""
+    if LATER.ask(orgs):
+        raise busy()
+    if any(LATER.refuses(org) for org in orgs):
+        raise StoredLogInvalid("a stored membership log does not verify")
+    found = {org.id: ORG_LOGS.upto(org.id, org.head_seq, org.head_hash) for org in orgs}
+    return {org_id: log for org_id, log in found.items() if log is not None}
 
 
 def verified_logs(
@@ -625,8 +689,9 @@ def verified_logs(
             missing.append(org)
         else:
             found[org.id] = cached
-    if missing and LATER.ask(missing):  # all of them at once, so that the request is refused once
-        raise busy()
+    if missing:  # all of them at once, so that the request is refused once
+        found |= _from_later(missing)
+        missing = [org for org in missing if org.id not in found]
     if len(missing) < 2:
         return found | {org.id: verified_log(connection, org, platform) for org in missing}
     founders = {

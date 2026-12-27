@@ -24,8 +24,8 @@ its line like any statement. `executemany` is one statement also where psycopg r
 Each statement adds to the figures of its shape and its owner (`CURRENT`): the request whose clock runs in the
 context, named `(open)` or `(late)` once its line is written, or the work named where it leaves the context
 (`attributed`, `owned`, `owned_context`) - `job <name>`, `signal <area>`, `thread live_bus.listen`, `thread
-live_bus.send`, `thread pool`, `task lifespan`, `task read_log`, `task live.leases`. A statement of no owner counts
-under `UNATTRIBUTED`; the running hub has none. A statement over `BUDGET_SECONDS` writes one line `hub.statement`
+live_bus.send`, `thread pool`, `thread orgs.later_logs`, `task lifespan`, `task read_log`, `task live.leases`. A
+statement of no owner counts under `UNATTRIBUTED`; the running hub has none. A statement over `BUDGET_SECONDS` writes one line `hub.statement`
 (WARNING). Its shape (`shape_of`) is the text of the query without its parameters, its quoted and numeric constants
 replaced by `?`.
 

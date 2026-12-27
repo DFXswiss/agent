@@ -20,7 +20,9 @@ A log with an entry over 64 KiB (`WARM_ENTRY_BYTES`) is left out as well.
 A log the start left out by one of its limits or by an error is verified outside the requests, once a request needs it (`LaterLogs`).
 That request, and every other one that needs the log before it is verified, is refused with `503 unavailable` and `Retry-After: 1`, as the hub refuses other answers it is still preparing.
 Work that is no request, such as a job, verifies the log itself.
-A log that does not verify is still refused by the request that needs it.
+Its statements wait at most 1 second for a lock and run at most 5 seconds each (`LATER_LIMITS`), so a lock never holds the stop of the hub up.
+A log that does not verify, or holds an entry longer than the hub can have stored, is refused without reading it again, until its head changes or the hub starts again.
+A step that spends a person's single-use confirmation is refused before it spends it while a log of the person's organizations is left to verify.
 
 (Numbered after its pull request, `adr/README.md`.)
 
