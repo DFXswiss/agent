@@ -677,6 +677,7 @@ def test_a_task_of_the_second_program_takes_the_ordinary_path(keys: Keys, monkey
     assert keys.rows("SELECT count(*) FROM hub.session_combination") == [(0,)]
     entries = {item["session_id"]: item for item in keys.state(keys.device)["sessions"]}
     assert entries[child]["agent_program"] == CODEX  # the task's pin
+    assert entries[child]["program"]["model_id"] == ASTRA  # the request's model, not the family's default
 
 
 def test_a_registration_decides_the_review_child_once(keys: Keys, monkeypatch: pytest.MonkeyPatch) -> None:

@@ -106,17 +106,20 @@ def state_tools(program: str) -> dict[str, list[str]]:
     return {"permitted_kinds": list(tools.permitted_kinds), "disabled_tools": list(tools.disabled_tools)}
 
 
-def session_model(family: str, model: str | None) -> str | None:
-    """The model a session of `family` runs: the task's `model` when the family's list holds it, else the family's
-    named default (`FAMILY_DEFAULTS`; None only for a family that leaves the choice to its program)."""
-    return model if model is not None and allows(family, model) else FAMILY_DEFAULTS.get(family)
+def session_model(family: str, *models: str | None) -> str | None:
+    """The model a session of `family` runs: the first of the `models` named for it that the family's list holds - a
+    subagent's own request, its owner's setting for subagents, its task (the order of the first program,
+    `agent_hub.models.access.DECIDED_MODEL`) -, else the family's named default (`FAMILY_DEFAULTS`; None only for a
+    family that leaves the choice to its program)."""
+    named = (model for model in models if model is not None and allows(family, model))
+    return next(named, FAMILY_DEFAULTS.get(family))
 
 
-def state_entry(program: str, family: str, model: str | None) -> dict[str, Any]:
-    """`program` of a session of a further agent program (module docstring); `model` is the task's model, which the
-    pin allowed (`combinations.model_allowed`) - anything else runs the family's default (`session_model`)."""
+def state_entry(program: str, family: str, *models: str | None) -> dict[str, Any]:
+    """`program` of a session of a further agent program (module docstring); `models` are the models named for it, the
+    first one first - without one of the family's list it runs the family's default (`session_model`)."""
     return {
-        "model_id": session_model(family, model),
+        "model_id": session_model(family, *models),
         "models_allowed": [
             {"model_id": item.model_id, "context_window": item.context_window} for item in FAMILY_MODELS[family]
         ],

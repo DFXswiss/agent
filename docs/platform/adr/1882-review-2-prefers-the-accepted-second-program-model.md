@@ -18,6 +18,7 @@ Amended on 2026-12-27 (section "Built: a limit per program" point 5): a rotation
 Amended on 2026-12-27 (section "Built: every list names the provider"): every list of subscriptions names the provider of each entry in the one field `provider`, and the agent tool and the web show it.
 Amended on 2026-12-27 by the owner's decision that no subscription is a primary one (section "Amendment of 2026-12-27: every subscription is an equal record"): every record of the second program is measured by its ID, at once after its login.
 Amended a second time on 2026-12-27 by the owner's order that both programs' subscriptions are treated the same (section "Built: the need of every login"): a person's login reports what it needs like an organization's and like one of the first program.
+Amended on 2026-12-27 (section "Amendment of 2026-12-27: Review 2 of a task of the second program"): such a task's reviewer runs the model it names and falls back to the base's model for the same reasons.
 Amends [ADR-1153](1153-a-merge-never-waives-review-2-or-its-fixes.md) decision 3 (the model of Review 2) and, for one narrow case, [ADR-1027](1027-agent-programs-provider-families-and-access-kinds.md) section 6 (the pin of a task's sessions);
 its amendment of 2026-12-21 also amends ADR-1027's amendment of 2026-12-14 point 2, the amendment of 2026-12-14 of [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) and section 1 of [ADR-1892](1892-subscriptions-owned-by-an-organization.md);
 builds on [ADR-021](021-single-agent-software-v1.md) (the attack-suite gate) and keeps [ADR-775](775-production-logs-through-the-hub.md) section 3 (as amended on 2026-12-23: the second program's family is a permitted provider family).
@@ -937,6 +938,21 @@ The owner's order of 2026-12-27: the subscriptions of both programs are treated 
 - While the program is not accepted, Review 2 into `develop` requires `claude-fable-5-2` exactly as before, and nothing else changes for `staging`, `main`, Review 1, task defaults or other repositories.
 - The release that accepts the program makes every gate require `gpt-6.3-astra`, and the reviewer of a first-program task runs on the second program, without an operator step.
 - A Review 2 of the wrong model, of mixed models or without a model never counts, and its refusal names the model to run.
+
+## Amendment of 2026-12-27: Review 2 of a task of the second program
+
+Since [ADR-1027](1027-agent-programs-provider-families-and-access-kinds.md) section 5 the hub gives ordinary tasks the second program, so a task's own program may be the one of the preferred Review 2 model.
+
+- A subagent of a task of the second program runs the model its request names, else the one of its owner's setting for subagents, else its task's, as in the first program; a model the family does not list is passed over, and without any the family's default applies.
+  The registration answer (`child_program`, `child_model`) and the device state name the same model.
+- A reviewer of the preferred model of such a task is an ordinary child on the task's combination: it needs no own one and may stay beside its parent.
+- It falls back to the base's `review2_model` for the reasons `credential`, `quota` and `start_failed`, judged for the access kind its task keeps.
+  `no_device` cannot hold: the program runs where its task does.
+- The task's pin does not allow the base's model, so on a fallback, or when the reviewer asks for the base's `review2_model` itself, the child gets its own combination of the first program (`hub.session_combination`).
+  Its access kind is the task's: an own API key only while the owner holds one, else a subscription under the crossing rule of the access decision; never DFX access.
+- Every gate counts that Review 2 as for a first-program task, because the fallback is recorded for the task (decision 4 of the amendment of 2026-12-23).
+- The next attempt of a reviewer on the task's own combination is an ordinary attempt: its access is not judged again before it starts.
+  When it gets none, it fails, and the parent's next request falls back with `start_failed`.
 
 ## Amendment of 2026-12-21: the runner passes the reviewer request on to the hub
 

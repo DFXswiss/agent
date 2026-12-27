@@ -195,7 +195,7 @@ Sections 4 to 7 correct the other four points; each holds for every later remova
 
 - `hub.wg_agent_default.model_id` is checked only when an admin sets it (`checked` and `set_default`, `defaults.py:165-177`, `:180-230`).
 - `defaults.of` reads it back without a check (`defaults.py:73-81`), and `defaults.within` gives it to a new task (`defaults.py:128-140`).
-- A new task reads the default only through `pinning.for_new_task`, which the hub calls only while the feature `multi_agent` is on (`src/agent_hub/tasks/service.py:719-731`); its configuration per environment is `src/agent_hub/features.json`.
+- A new task reads the default only through `pinning.for_new_task`, which the hub calls only while the feature `multi_agent` is on: for a new task (`src/agent_hub/tasks/service.py:719-731`) and for a task a session captures with `person.request` or `task.capture` (`combination` in `src/agent_hub/tasks/requests.py`); its configuration per environment is `src/agent_hub/features.json`.
 - While the feature is off, a new task gets no pin and no default, and only the model its request names is checked against the catalog (`service.py:718`, `:732-733`).
 - While it is on:
   - a new task that names no combination and no model takes the default, and `pinning.for_new_task` refuses it with `400 request_invalid` at `/model_id` (`pinning.py:143-147`); no task is created;

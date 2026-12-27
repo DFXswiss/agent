@@ -278,7 +278,9 @@ def for_child(connection: Connection, asked: Asked, pinned: Combination) -> Comb
     if not pinned.by_hub or pinned.kind == combinations.PLATFORM:
         return None
     asked = replace(asked, kind=pinned.kind)
-    kind, choice = _chosen(connection, asked, _ahead(connection, asked), pinned.kind)
+    # a task of the first program needs no look at it: that program without a rival is the one the child runs anyway
+    alone = pinned.program == FIRST
+    kind, choice = _chosen(connection, asked, _ahead(connection, asked), pinned.kind, alone=alone)
     if choice.program == pinned.program or not choice.free:
         return None
     return replace(_of(choice.program, kind), needs=PROGRAM_RECORDS if choice.further else None)
@@ -375,8 +377,12 @@ def _kind(
     return combinations.SUBSCRIPTION if pooled else rest
 
 
-def _chosen(connection: Connection, asked: Asked, ahead: Ahead, preference: str) -> tuple[str, Choice]:
-    """The access kind and the program chosen among both (module docstring)."""
+def _chosen(
+    connection: Connection, asked: Asked, ahead: Ahead, preference: str, *, alone: bool = True
+) -> tuple[str, Choice]:
+    """The access kind and the program chosen among both (module docstring). `alone`: with no access of the second
+    program left the first one is the answer without a look at what is free there; False for a subagent of a task of the
+    second program, which leaves its task's program only for one that has something free (`for_child`)."""
     first, facts = Choice(FIRST, True), ahead.facts
     if preference == combinations.PLATFORM:
         return preference, first
@@ -385,7 +391,7 @@ def _chosen(connection: Connection, asked: Asked, ahead: Ahead, preference: str)
     if preference != combinations.API_KEY:
         served = shared.serving(connection, asked.org, asked.user, on=asked.admin_on)
         logins = [*ahead.logins, *_admin_logins(connection, asked, served[1:])]
-    if not (logins or own or keys):
+    if alone and not (logins or own or keys):
         return _first_kind(connection, asked, facts, preference), first
     devices = ahead.devices
     owners = {asked.user, *(item.owner for item in logins)}
@@ -396,7 +402,7 @@ def _chosen(connection: Connection, asked: Asked, ahead: Ahead, preference: str)
     if kind == combinations.API_KEY:
         opened = seen.opening(keys, asked.user)
         return kind, Choice(_api_key(connection, asked.user, opened or keys), bool(opened))
-    if kind == combinations.PLATFORM or (not logins and SECOND not in own):
+    if kind == combinations.PLATFORM or (alone and not logins and SECOND not in own):
         return kind, first
     return kind, _subscription(connection, asked, facts, own, Shared(served, logins, seen))
 

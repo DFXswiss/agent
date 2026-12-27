@@ -178,7 +178,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, cast
 from uuid import UUID
@@ -372,12 +372,13 @@ def _moves(request: StateRequest, mains: list[dict[str, Any]]) -> set[str]:
     return marks.held(request.connection, ids)
 
 
-def _program(item: dict[str, Any], program: str | None, family: str | None, model: str | None) -> None:
+def _program(item: dict[str, Any], program: str | None, family: str | None, models: Sequence[str | None]) -> None:
     """`program` of a session of a further agent program (module docstring; `agents.programs`, rule E-76): the hub's
-    model - `model_id_pref` and `model_required` follow it -, the family's allow-list and the tool lists."""
+    model - `model_id_pref` and `model_required` follow it -, the family's allow-list and the tool lists. `models`: what
+    the session's request, its owner's setting for subagents and its task name (`programs.session_model`)."""
     if program is None or family is None or program not in programs.PROGRAM_TOOLS:
         return
-    item["program"] = programs.state_entry(program, family, model)
+    item["program"] = programs.state_entry(program, family, *models)
     item["model_id_pref"] = item["program"]["model_id"]
     item.pop("model_required", None)
     if item["model_id_pref"] is not None:
@@ -467,7 +468,8 @@ SESSIONS_SQL = (
     " COALESCE(sc.agent_program, (SELECT c.agent_program FROM hub.task_combination c WHERE c.task_id = s.task_id)),"
     " COALESCE(sc.provider_family,"
     " (SELECT c.provider_family FROM hub.task_combination c WHERE c.task_id = s.task_id)),"
-    f" CASE WHEN {access.OWN_PROGRAM} THEN sc.model_id ELSE t.model_id END,"
+    f" ARRAY[s.requested_model, {SETTING_MODEL}, CASE WHEN {access.OWN_PROGRAM} THEN sc.model_id"
+    " ELSE t.model_id END],"
     " (SELECT w.session_vm_cpus FROM hub.wg w WHERE w.id = s.wg_id),"
     f" (SELECT {vm_size.class_sql('dv')} FROM hub.device dv WHERE dv.id = s.device_id),"
     # the running VM the hub named with the placement, until the session's VM is known (ADR-3028)

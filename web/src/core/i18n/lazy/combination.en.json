@@ -43,7 +43,7 @@
   "unavailable.waiting": "This task's agent waits",
   "unavailable.generic": "The combination of agent, provider and access this task is pinned to cannot run now. Nothing is tried with another agent.",
   "unavailable.device_runtime": "No execution device of this workgroup can run this agent program yet. The task starts once a device with it is available.",
-  "unavailable.credential": "The task owner has no stored access of the pinned kind for this provider. Add it under “AI subscriptions”; the task then starts.",
+  "unavailable.credential": "The task owner has no stored access of the pinned kind for this provider. Add it under “AI subscriptions”; the task then starts. An access of another provider does not run this task.",
   "unavailable.relay": "This provider runs only through the central model relay, which cannot carry this access yet: either the relay is not available on this platform, or it does not serve this kind of access (such as a subscription login of this provider) yet.",
   "unavailable.owner_decision_open": "This combination awaits an owner decision and cannot be chosen yet; choose an API key access meanwhile.",
   "unavailable.feature_off": "Further agent programs are switched off on this platform; this task's agent cannot run.",

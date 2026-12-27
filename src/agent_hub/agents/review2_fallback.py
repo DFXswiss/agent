@@ -36,6 +36,10 @@ The next attempt of a reviewer a device refused for lack of capacity is judged a
 device is sought (`agent_hub.sessions.child_retry.usable`): with no usable access it falls back with `quota` or
 `credential`, as a request at that moment would.
 
+**A task of the preferred model's own program** falls back for the same reasons: its reviewer is an ordinary child of
+the task on the preferred model while its access is usable, and on a fallback a child of the first program with its own
+combination (`Fallback.combination`). `no_device` never holds for it: the program runs where its task does.
+
 A fallback counts: every gate that judges the model of a Review 2 - the merge executor's and auto-merge's facts
 (`agent_hub.automerge.hubfacts`), the Ready rule, the hub's pull request rows (`agent_hub.pulls.store`), the
 coordinator, the guard of open pull requests and the merge obligations - accepts a Review 2 of the base's
@@ -69,6 +73,7 @@ from uuid import UUID
 
 import psycopg
 
+from agent_hub.agents.combinations import Combination
 from agent_hub.crypto.ids import uuid7
 
 Connection = psycopg.Connection[Any]
@@ -108,28 +113,34 @@ class Fallback:
     preferred: str
     program: str
     reason: str
+    combination: Combination | None = None
+    """The reviewer's own combination, of the first program, for a task that runs the preferred model's program itself:
+    the task's pin does not allow the base's model. None for a first-program task, whose own pin does."""
 
 
 START_FAILED_SQL = (
-    "SELECT EXISTS (SELECT 1 FROM hub.session s JOIN hub.session_combination sc ON sc.session_id = s.id"
+    "SELECT EXISTS (SELECT 1 FROM hub.session s LEFT JOIN hub.session_combination sc ON sc.session_id = s.id"
+    " LEFT JOIN hub.task_combination c ON c.task_id = s.task_id"
     " WHERE s.task_id = %s AND s.created_at >= %s AND s.state = 'failed' AND s.first_working_at IS NULL"
-    " AND s.state_reason IS DISTINCT FROM 'capacity_exhausted' AND sc.agent_program = %s AND sc.model_id IS NOT NULL"
+    " AND s.state_reason IS DISTINCT FROM 'capacity_exhausted'"
+    " AND COALESCE(sc.agent_program, c.agent_program) = %s AND s.requested_model = %s"
     " AND (s.state_reason IS DISTINCT FROM 'stalled' OR EXISTS (SELECT 1 FROM hub.session_transition t"
     " WHERE t.session_id = s.id AND t.state = 'vm_ready')))"
 )
 """A reviewer of the program for the task failed before it worked, created within `start_window`: the task's sessions
-of the window by the index `session_task` (task, creation), each probing `hub.session_combination` by its primary key
-(a review child of the second program is the only row there with a model, `agent_hub.agents.review_child.pin`). One a
+of the window by the index `session_task` (task, creation) that asked for the preferred model, each probing its own and
+its task's combination by their primary keys: a reviewer of a first-program task has its own one
+(`agent_hub.agents.review_child.pin`), one of a task of the program runs the task's. One a
 device had no room for (`capacity_exhausted`, `agent_hub.sessions.child_retry.REASON`) is left out, and so is one whose
 start the hub ended because its device gave it no VM (`stalled` without a transition `vm_ready`, read by the primary key
 of `hub.session_transition`; `agent_hub.failover.watchdog.PLACE_SECONDS`, ADR-2928): devices never decide the model of a
 review (module docstring)."""
 
 
-def start_failed(connection: Connection, task: UUID, program: str, now: datetime) -> bool:
-    """Whether a reviewer of `program` for `task` failed before it worked within `start_window`, for another reason
-    than a device without room or without a VM for it (`START_FAILED_SQL`)."""
-    row = connection.execute(START_FAILED_SQL, (task, now - start_window(), program)).fetchone()
+def start_failed(connection: Connection, task: UUID, program: str, model: str, now: datetime) -> bool:
+    """Whether a reviewer of `program` on `model` for `task` failed before it worked within `start_window`, for
+    another reason than a device without room or without a VM for it (`START_FAILED_SQL`)."""
+    row = connection.execute(START_FAILED_SQL, (task, now - start_window(), program, model)).fetchone()
     return bool(row is not None and row[0])
 
 

@@ -714,12 +714,13 @@ def _answer(
 
 CHILD_PROGRAM_SQL = (
     "SELECT COALESCE(sc.agent_program, c.agent_program), COALESCE(sc.provider_family, c.provider_family),"
-    " CASE WHEN sc.session_id IS NULL THEN t.model_id ELSE sc.model_id END"
+    " ARRAY[s.requested_model, s.subagent_setting_model,"
+    " CASE WHEN sc.session_id IS NULL THEN t.model_id ELSE sc.model_id END]"
     " FROM hub.session s JOIN hub.task t ON t.id = s.task_id"
     " LEFT JOIN hub.task_combination c ON c.task_id = s.task_id"
     " LEFT JOIN hub.session_combination sc ON sc.session_id = s.id WHERE s.id = %s"
 )
-"""The program, family and model of a child as its entry of the device state reads them (`agent_hub.sessions.
+"""The program, family and named models of a child as its entry of the device state reads them (`agent_hub.sessions.
 device_state.SESSIONS_SQL`): its own combination, else its task's; four probes of primary keys."""
 
 
@@ -728,10 +729,10 @@ def _child_program(connection: Connection, child: UUID, *, with_model: bool) -> 
     child's entry of the next device state names as `agent_program` and `program`; with `with_model` the `child_model`
     of that program, which the family's list decides and no default model of the first program
     (`programs.session_model`). Empty for a child of the first program, which the runner starts without a name."""
-    program, family, model = _one(connection, CHILD_PROGRAM_SQL, (child,))
+    program, family, models = _one(connection, CHILD_PROGRAM_SQL, (child,))
     if program not in programs.PROGRAM_TOOLS:
         return {}
-    decision = programs.state_entry(program, family, model)
+    decision = programs.state_entry(program, family, *models)
     found: dict[str, Any] = {"child_program": {"agent_program": program, "program": decision}}
     if with_model:
         named = decision["model_id"]
@@ -1395,10 +1396,10 @@ def _combination_refusal(connection: Connection, request: RegistrationRequest, t
     held = pinning.effective(pinning.of_task(connection, task.id), known.features).combination
     # ADR-1882: a review subagent of the accepted second program for a first-program task has its own combination
     reviewed = _review_decision(connection, request, task, held, known.features)
-    if isinstance(reviewed, review_child.Refused | combinations.Combination):
+    if isinstance(reviewed, review_child.Refused) or _own_combination(reviewed) is not None:
         return ("rejected", combinations.UNAVAILABLE) if isinstance(reviewed, review_child.Refused) else None
     # a fallback (ADR-1882 amendment of 2026-12-23) carries the base's `review2_model` in the request already
-    # (`_review_fallback`): the ordinary checks below judge that model under the task's own pin
+    # (`_review_fallback`): the ordinary checks below judge that model under the pin of a first-program task
     if held is not None and combinations.limit(held.program, depth=1, profile=False, continues=False) is not None:
         # ADR-1027 section 13 (detail `subagents`): the third program runs no subagent yet - refused before any device
         # is asked, never a child that would fail at its guest; the first and the second program run them (the
@@ -1452,6 +1453,16 @@ def _review_decision(
 
 Reviewed = combinations.Combination | review_child.Refused | review2_fallback.Fallback | None
 """The review-child decision of a registration (`_review_decision`)."""
+
+
+def _own_combination(reviewed: Reviewed) -> combinations.Combination | None:
+    """The own combination the decision gives the child: the reviewer's, or that of its fallback for a task of the
+    preferred model's program (`review2_fallback.Fallback.combination`)."""
+    if isinstance(reviewed, review2_fallback.Fallback):
+        return reviewed.combination
+    return reviewed if isinstance(reviewed, combinations.Combination) else None
+
+
 _REVIEWED: ContextVar[dict[str, Reviewed] | None] = ContextVar("reviewed", default=None)
 """The review-child decision of the registration under way, by operation (`_review_decision`, ADR-1882): `register`
 starts each registration with an empty one, so the decision and its reads (the task's production logs, the owner's
@@ -1482,7 +1493,7 @@ def _review_fallback(
         return request
     held = pinning.effective(pinning.of_task(connection, task.id), known.features).combination
     found = _review_decision(connection, request, task, held, known.features, now=now)
-    if isinstance(found, combinations.Combination):
+    if isinstance(found, combinations.Combination) and found.further:
         device = _place(connection, task, parent, request, now=now, reviewer=found)
         # a state of the moment (closed for new sessions, offline, full) never decides the model: the reviewer keeps
         # its own and waits, or is denied at a bound on waiting children, as any child (`_child_placement`)
@@ -1696,7 +1707,7 @@ def _review_child(
     else:
         held = pinning.effective(pinning.of_task(connection, task.id), known.features).combination
         found = _review_decision(connection, request, task, held, known.features)
-    return found if isinstance(found, combinations.Combination) else None
+    return _own_combination(found)
 
 
 def _dispatch_refusal(dispatched: dispatch.Decision | None) -> tuple[str, str] | None:
@@ -1801,10 +1812,13 @@ def _child_placement(
     if state != "accepted" or request.type != SUBAGENT_REQUEST:
         return state, error_code, None
     reviewer = _review_child(connection, request, task)
-    # a reviewer with its own combination was placed by `_review_fallback` (else it fell back there)
+    # a reviewer of the second program was placed by `_review_fallback` (else it fell back there); one of the first
+    # program, for a task of the second, is placed here like a subagent the hub chose the program for
     device: UUID | placement.Waits | None
     if reviewer is not None:
-        device = _placed()[request.operation_id]
+        device = _placed().get(request.operation_id)
+        if device is None:
+            device = _place(connection, task, parent, request, now=now, reviewer=reviewer)
     else:
         device = _place_chosen(connection, task, parent, request, now=now)
         if device is None:
@@ -1834,7 +1848,8 @@ def _place(
     now: datetime,
     reviewer: combinations.Combination | None,
 ) -> UUID | placement.Waits | None:
-    """The child's device (`children.child_device`) for the request's model, with the reviewer's own program."""
+    """The child's device (`children.child_device`) for the request's model, with the reviewer's own program; one of the
+    first program may stay beside its parent, whose runner starts it without a name (`placement.parent_starts`)."""
     return children.child_device(
         connection,
         task,
@@ -1843,6 +1858,7 @@ def _place(
         requested_model=_requested(connection, task, parent, request)["requested_model"],
         runtime=None if reviewer is None else reviewer.runtime_feature,
         needs=None if reviewer is None else reviewer.needs,
+        own=reviewer is not None and not reviewer.further,
     )
 
 
@@ -2275,14 +2291,20 @@ def _captures(
     root_key: bytes,
     switches: Switches,
     now: datetime,
-) -> tuple[list[Any], dict[str, str], tuple[combinations.Combination | None, str | None]]:
+) -> tuple[list[Any], dict[str, str], tuple[combinations.Combination | None, str | None] | HubError]:
     """The events the registration stores, the task it may capture with its workgroup, and what that task runs
-    (`requests.combination`), read here before the audit lock, so that no other registration waits for it (ADR-1191)."""
+    (`requests.combination`), read here before the audit lock, so that no other registration waits for it (ADR-1191).
+    A refusal of that combination is answered, not raised: the repetition of a registration the hub holds already
+    captures nothing anew and gets its first answer, whatever the workgroup's default says since."""
     asked = _new_task(request)
     if asked is None or request.local_check != "passed":
         return [request.params_event], {}, (None, None)
     requests.check_meta(asked, session.wg_id)
-    chosen = requests.combination(connection, session.task_id, root_key=root_key, switches=switches, now=now)
+    chosen: tuple[combinations.Combination | None, str | None] | HubError
+    try:
+        chosen = requests.combination(connection, session.task_id, root_key=root_key, switches=switches, now=now)
+    except HubError as refused:
+        chosen = refused
     return [request.params_event, asked.meta_event], {asked.task_id: str(session.wg_id)}, chosen
 
 
@@ -2459,6 +2481,8 @@ def _register(
         replayed = _replay(connection, request, params_event_id, session, now, switches=switches, origin=origin)
         store_params()
         return replayed
+    if isinstance(chosen, HubError):
+        raise chosen  # a new registration only: nothing of it is kept
     add_transition(connection, operation, "received", None, at=requested_at, by_id=device)
     task, responsible = _held_tasks(connection, request, session, switches=switches)
     session_state = _held_state(connection, request, task, device)

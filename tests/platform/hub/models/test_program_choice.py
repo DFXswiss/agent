@@ -17,7 +17,7 @@ from uuid import UUID
 
 import pytest
 
-from agent_hub.agents import choice, combinations, defaults, pinning
+from agent_hub.agents import choice, combinations, defaults, pinning, review2_fallback
 from agent_hub.crypto.encoding import format_time
 from agent_hub.device.features import (
     CAPACITY_MOVE,
@@ -33,13 +33,25 @@ from agent_hub.models import limits
 from agent_hub.models.access import SHARED
 from agent_hub.scheduler import settings
 from agent_hub.tasks import requests
+from agent_runner.github import a38_models
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_access import LATER, T0, _file, _files, _further, _kind, _read, _settings
 from tests.platform.hub.models.test_binding import _dfx
 from tests.platform.hub.models.test_org_program_records import _further as _login
 from tests.platform.hub.models.test_org_program_records import _mark, _needs_login
 from tests.platform.hub.models.test_pinned import CODEX_LOGIN, _desk, _order, _put, _record
-from tests.platform.hub.models.test_review_child import CODEX, CODEX_RUNTIME, ROOM, _features
+from tests.platform.hub.models.test_review2_fallback import _fallbacks
+from tests.platform.hub.models.test_review_child import (
+    ASTRA,
+    CODEX,
+    CODEX_RUNTIME,
+    FABLE,
+    ROOM,
+    _accepted,
+    _features,
+    _gates,
+    _record_of,
+)
 from tests.platform.hub.models.test_review_child_org import _holds_key, _no_relay, _org_record
 from tests.platform.hub.operations import test_person_request, test_task_capture
 from tests.platform.hub.operations.test_task_todos import _repo
@@ -397,6 +409,16 @@ def test_a_task_of_the_first_program_alone_keeps_the_crossing_rule_of_both(
     assert (found.program, found.kind) == (PROGRAM[FIRST], expected)
 
 
+def test_a_task_of_the_first_program_without_an_access_of_it_names_what_is_missing(keys: Keys) -> None:
+    """The owner holds an access of the second program alone and does not allow the crossing: the pin of the first
+    program has no record, and the session says so (`unavailable.credential` in the web)."""
+    _own(keys, SECOND, 0)
+    task, session = _new(keys, model_id=MODEL[FIRST])
+    assert _pin(keys, task) == (PROGRAM[FIRST], "subscription", False)
+    missing = {"trigger": "start", "reason": "combination_unavailable", "detail": "credential"}
+    assert _order(keys, session) == (None, None, None, missing)
+
+
 @both
 def test_an_own_access_a_device_opens_comes_before_one_none_opens(keys: Keys, kind: str) -> None:
     """No device runs the program of the own subscription: the own key of the other program serves, no crossing."""
@@ -660,6 +682,26 @@ def test_a_captured_task_never_keeps_a_model_the_catalog_no_longer_has(keys: Key
     assert keys.rows("SELECT count(*) FROM hub.task") == before
 
 
+@pytest.mark.parametrize("operation", ["person.request", "task.capture"])
+def test_a_repeated_capture_gets_its_first_answer_whatever_the_default_says_since(keys: Keys, operation: str) -> None:
+    """The hub holds the registration already: its repetition captures nothing anew, so nothing is chosen for it."""
+    ops = keys.bill.meter.ops
+    _repo(ops)
+    _asking, session = ops.session()
+    if operation == "person.request":
+        body, task = test_person_request._body(ops, session, keys.bill.scene.admin.id)
+    else:
+        body, task = test_task_capture._body(ops, session, f"hub/{new_id()}")
+    assert ops.register(body).json()["state"] == "accepted"
+    kept = _pin(keys, task)
+    assert _put(keys, {**CODEX_LOGIN, "model_id": MODEL[SECOND]}).status_code == 200
+    keys.execute("UPDATE hub.wg_agent_default SET model_id = 'gone-model' WHERE wg_id = %s", keys.bill.scene.wg)
+    response = ops.register(body)
+    assert response.status_code == 200, response.text
+    assert (response.json()["state"], response.json()["replayed"]) == ("accepted", True)
+    assert _pin(keys, task) == kept
+
+
 def test_while_the_switch_is_off_a_captured_task_is_not_pinned(keys: Keys) -> None:
     root, now = keys.hub.config.platform_root_key, keys.hub.clock()
     with keys.hub.pool.connection() as connection:
@@ -810,3 +852,141 @@ def test_the_next_attempt_of_a_chosen_subagent_keeps_its_program_while_a_device_
     [(attempt,)] = keys.rows("SELECT id::text FROM hub.session WHERE retry_of = %s", child)
     program, model, _device = _runs(keys, attempt)
     assert (program, model) == ((PROGRAM[OTHER[kind]] if runs or beside else None), None)
+
+
+@both
+def test_a_subagent_leaves_its_tasks_program_only_for_one_that_has_something_free(keys: Keys, kind: str) -> None:
+    """Neither program is a default: with no access left at all the subagent stays with its task's program."""
+    scene, config = keys.bill.scene, keys.hub.config
+    asked = choice.Asked(
+        UUID(scene.writer.id), UUID(keys.org), UUID(scene.wg), config.platform_root_key, keys.hub.clock()
+    )
+    family = combinations.OPENAI if kind == SECOND else combinations.CLAUDE
+    found = combinations.find(PROGRAM[kind], family, "subscription")
+    assert found is not None
+    pinned = dataclasses.replace(found, by_hub=True)
+
+    def chosen() -> str | None:
+        with keys.hub.pool.connection() as connection:
+            other = choice.for_child(connection, asked, pinned)
+        return None if other is None else other.program
+
+    assert chosen() is None
+    record = _shared(keys, OTHER[kind], 10)
+    assert chosen() == PROGRAM[OTHER[kind]]
+    _mark(keys, record)
+    assert chosen() is None
+
+
+# --- the model and the Review 2 of a subagent ---
+
+
+def _elsewhere(keys: Keys) -> None:
+    """The other device runs both programs too: the reviewer of a first-program task starts there (ADR-1882)."""
+    _features(keys, keys.issuer, *RUNS)
+    _desk(keys).online(keys.issuer, ROOM)
+
+
+def _entry(keys: Keys, session: str) -> dict[str, Any]:
+    """The session's entry in the state of the device it runs on."""
+    on = keys.issuer if _runs(keys, session)[2] == keys.issuer.id else keys.device
+    return dict({item["session_id"]: item for item in keys.state(on)["sessions"]}[session])
+
+
+@both
+def test_a_review_subagent_runs_the_model_it_names_and_the_gates_count_it(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch, kind: str
+) -> None:
+    """The requested model is the one of the answer, of the device state and of the record the merge gates count, for a
+    task of either program the hub chose."""
+    _accepted(monkeypatch, accepted=True)
+    _elsewhere(keys)
+    _shared(keys, kind, 10)
+    _shared(keys, OTHER[kind], 60)
+    task, session = _new(keys)
+    assert _pin(keys, task) == (PROGRAM[kind], "subscription", True)
+    _working(keys, session)
+    answer = _subagent(keys, session, child_model=ASTRA, child_profile="review")
+    child = answer["child_session_id"]
+    # its own combination only beside a task of the other program
+    own, _model, device = _runs(keys, child)
+    assert own == (CODEX if kind == FIRST else None)
+    entry = _entry(keys, child)
+    assert (entry["agent_program"], entry["program"]["model_id"], entry["model_required"]) == (CODEX, ASTRA, True)
+    if "child_program" in answer:
+        assert answer["child_program"]["program"]["model_id"] == ASTRA
+        assert answer["child_model"] == {"model_id": ASTRA, "required": True}
+    ran_on = keys.issuer if device == keys.issuer.id else keys.device
+    desk, ops = _desk(keys), keys.bill.meter.ops
+    desk.walk(child, "vm_assigning", "prompt_delivering", device=ran_on)
+    desk.transition(child, "working", device=ran_on, model_access="subscription", model_id=ASTRA)
+    sessions = ops.fleet.client(ops.device).get(f"/v1/device/tasks/{task}").json()["sessions"]
+    ran = [item["model_id"] for item in sessions if item["session_id"] == child]
+    assert ran == [ASTRA]
+    assert a38_models.verdict(_record_of(ASTRA), ran)[0] == []
+    _gates(keys.state(keys.device), ASTRA)
+    assert _fallbacks(keys, task) == []
+
+
+@both
+@pytest.mark.parametrize("reason", ["credential", "quota", "start_failed"])
+def test_review_2_falls_back_for_a_task_of_either_program_by_the_same_reasons(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch, kind: str, reason: str
+) -> None:
+    """The reviewer runs the base's model on the first program and the task keeps why, so every gate counts it."""
+    _accepted(monkeypatch, accepted=True)
+    _elsewhere(keys)
+    _shared(keys, FIRST, 10)
+    family = "openai" if kind == SECOND else "claude"
+    named = {"agent_program": PROGRAM[kind], "provider_family": family, "access_kind": "subscription"}
+    login = None if reason == "credential" else _shared(keys, SECOND, 10)
+    task, session = _new(keys, **named)
+    _working(keys, session)
+    review = {"child_model": ASTRA, "child_profile": "review"}
+    if reason == "quota":
+        assert login is not None
+        _mark(keys, login)
+    elif reason == "start_failed":
+        failed = _subagent(keys, session, **review)["child_session_id"]
+        on = keys.issuer if _runs(keys, failed)[2] == keys.issuer.id else keys.device
+        _desk(keys).walk(failed, "vm_assigning", device=on)
+        _desk(keys).transition(failed, "failed", "sandbox_failed", device=on)
+    child = _subagent(keys, session, **review)["child_session_id"]
+    # the pin of a first-program task allows the base's model, beside the other program the reviewer has its own
+    assert _runs(keys, child)[:2] == ((PROGRAM[FIRST], FABLE) if kind == SECOND else (None, None))
+    assert keys.rows("SELECT requested_model FROM hub.session WHERE id = %s", child) == [(FABLE,)]
+    entry = _entry(keys, child)
+    assert (entry["agent_program"], entry["model_id_pref"], entry["model_required"]) == (PROGRAM[FIRST], FABLE, True)
+    assert "program" not in entry
+    assert _order(keys, child)[:2] == ("subscription", SHARED)
+    assert _fallbacks(keys, task) == [(CODEX, ASTRA, FABLE, reason)]
+    with keys.hub.pool.connection() as connection:
+        assert review2_fallback.models_of_tasks(connection, [task]) == {task: FABLE}
+
+
+@pytest.mark.parametrize("accepted", [False, True])
+@pytest.mark.parametrize("access", ["subscription", "api_key"])
+@pytest.mark.parametrize("key", [False, True])
+def test_a_reviewer_on_the_bases_model_runs_the_first_program_beside_a_task_of_the_second(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch, accepted: bool, access: str, key: bool
+) -> None:
+    """The hub names the base's model where no reviewer can run the preferred one: the request then names it itself.
+    The reviewer keeps the access kind of its task while the owner holds an API key of the first program, and is never
+    on DFX access; any other model of the first program and any other subagent stay refused."""
+    _accepted(monkeypatch, accepted=accepted)
+    _dfx(keys)
+    _features(keys, keys.device, *RUNS)
+    if key:
+        _record(keys, keys.bill.scene.writer.id, KEYS[FIRST])
+    _task, session = _new(keys, agent_program=CODEX, provider_family="openai", access_kind=access)
+    _working(keys, session)
+    child = _subagent(keys, session, child_model=FABLE, child_profile="review")["child_session_id"]
+    expected = "api_key" if key and access == "api_key" else "subscription"
+    assert keys.rows(
+        "SELECT agent_program, access_kind, model_id FROM hub.session_combination WHERE session_id = %s", child
+    ) == [(PROGRAM[FIRST], expected, FABLE)]
+    ops = keys.bill.meter.ops
+    for model, profile in ((MODEL[FIRST], "review"), (FABLE, "development")):
+        body = {**ops.request(session, "subagent.request"), "child_model": model, "child_profile": profile}
+        answer = ops.register(body).json()
+        assert (answer["state"], answer["error_code"]) == ("rejected", "params_invalid")

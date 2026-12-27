@@ -184,6 +184,7 @@ The accesses of the first and of the second agent program are treated the same: 
 - **When the hub chooses**: for a new task that names no combination in a workgroup without an admin-set default.
   A task a session captures with `person.request` or `task.capture` is such a task: it is pinned at its creation like one captured with `POST /v1/tasks`.
   An admin-set default is checked for it as for every new task: a default whose model the catalog no longer has is refused.
+  A repeated registration captures nothing anew and gets its first answer, whatever the default says since.
   A combination a person names and an admin-set default stay as they are.
   A `model_id` the request names decides the program by its family; the person's default model in the settings is a preference inside the first program's catalog and decides no program.
 - **The access kind** follows the creator's preference.
@@ -209,7 +210,9 @@ The accesses of the first and of the second agent program are treated the same: 
 - **What is stored**: `hub.task_combination.by_hub` says whether the hub chose the program among both; it is false for every task created before the column and for a task whose program a person, an admin or a named model decided.
 - **Subagents**: a subagent that names no model, of a task with `by_hub`, takes part in the same choice with the access kind of its task, at every depth.
   It runs the other program only when that one's access wins this choice - for a task on a subscription the better free subscription, for a task on an API key the key with fewer live sessions - and a device can take the child now; otherwise it runs its task's program.
+  Neither program is a default there: without a free access of the other program the subagent stays with its task's.
   Its combination is stored in `hub.session_combination` and is read before the task's at every place.
+  A subagent that names a model of its task's family runs that model, in either program.
   A task whose program was decided by a person, an admin or a model keeps it for its subagents.
   So does a task of a test workgroup: its sessions share the one VM of the task ([ADR-112](112-test-workgroup-vm-per-task.md)), and a VM holds the sessions of one program ([ADR-3028](3028-a-new-session-joins-a-running-session-vm-of-its-program.md)).
 - **A session keeps its program**: a restart, a resume, a recovery and a failover successor continue a checkpoint, which belongs to one program.
