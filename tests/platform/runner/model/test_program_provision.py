@@ -491,9 +491,13 @@ def test_a_renewal_under_the_organizations_order_keeps_the_label_its_start_store
     """Review 1 of #1979: a start on the organization's subscription stores the label `subscription` (`_program_own`),
     and the renewal under the same order (`gateways.taken`) keeps it - never the label of the first program's pool
     (`operator`); `outcome` names the same label. The first program's shared order keeps `operator`."""
-    from agent_runner.model import gateways, operator  # noqa: PLC0415
+    from agent_runner.model import gateways, operator, served  # noqa: PLC0415
 
     remembered: list[tuple[Any, ...]] = []
+    kept_records: list[tuple[Any, ...]] = []
+
+    async def keep(_env: Any, *args: Any, program: str | None) -> None:
+        kept_records.append((*args, program))
 
     async def remember(_env: Any, *args: Any, program: str | None = None) -> None:
         remembered.append(args)
@@ -507,6 +511,7 @@ def test_a_renewal_under_the_organizations_order_keeps_the_label_its_start_store
     monkeypatch.setattr(access, "remember", remember)
     monkeypatch.setattr(access, "stored_access", stored)
     monkeypatch.setattr(operator, "unbind", unbind)
+    monkeypatch.setattr(served, "keep", keep)
     given = orders.Order(seq=4, kind="subscription", source=orders.SHARED, subscription_id=ORG_RECORD)
     env = SimpleNamespace(context=SimpleNamespace(), log=lambda _text: None, wall=lambda: 5000.0, catalog=None)
     stamp = access.Stamp(access="subscription", owner_id=desired().org_id, version=2)
@@ -517,9 +522,11 @@ def test_a_renewal_under_the_organizations_order_keeps_the_label_its_start_store
     # the guest confirmed the delivery: the proposed stamp is installed (`sessions.start.Starter._provision`)
     kept = access.provisions(env.context)
     kept.stamps[desired().session_id] = kept.proposed.pop(desired().session_id)
-    session = SimpleNamespace(id=desired().session_id, model_access="subscription")
+    session = SimpleNamespace(id=desired().session_id, model_access="subscription", owner_id=desired().owner_id)
     asyncio.run(gateways.taken(env, session, stamp, (desired(), given), None))  # type: ignore[arg-type]
     assert [args[1] for args in remembered] == ["subscription", "subscription"]
+    # the start and the renewal keep the record the session's use names (`model.served.keep`)
+    assert kept_records == [(desired().session_id, desired().owner_id, given, stamp, desired().agent_program)] * 2
     assert ordered.label_of(desired(), given) == "subscription"
     assert ordered.label_of(desired(None, with_program=False), given) == orders.OPERATOR
 
@@ -545,17 +552,21 @@ def test_a_provisioning_keeps_the_program_of_the_session(
 ) -> None:
     """The rule of production logs reads the program the session was provisioned for
     (`runner.session.agent_program`, `loki.reads.task_outside`): `_resolved` hands it to `access.remember`."""
-    from agent_runner.model import operator  # noqa: PLC0415
+    from agent_runner.model import operator, served  # noqa: PLC0415
 
     remembered: list[tuple[Any, ...]] = []
 
     async def remember(_env: Any, *args: Any, program: str | None = None) -> None:
         remembered.append((*args, program))
 
+    async def keep(_env: Any, *_args: Any, program: str | None) -> None:
+        return None
+
     async def unbind(_context: Any, _session_id: str) -> None:
         return None
 
     monkeypatch.setattr(access, "remember", remember)
+    monkeypatch.setattr(served, "keep", keep)
     monkeypatch.setattr(operator, "unbind", unbind)
     env = SimpleNamespace(context=SimpleNamespace(), log=lambda _text: None, wall=lambda: 5000.0)
     found = access.Resolved(
