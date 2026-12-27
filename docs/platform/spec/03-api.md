@@ -4409,7 +4409,7 @@ No profile = every right
 (A1, E-11); nothing assigns one by default.
 Built-in roles `read_only`, `development`, `security`, `review`, `merge` are
 derived from the class of every type (`contracts/ops/classes.json`), and `analysis` (KOR-53, ADR-097 §2: the classes of
-`read_only`; an analysis task gets it at creation, and the harness names the analysis brief to a main session with it), and
+`read_only`; an analysis task gets it at creation, and a main session with it reads the rules of the role `analysis`, `05-runner.md` §8), and
 `orchestrator` (ADR-320 §3, ADR-912, ADR-2807: only `profiles.model.ORCHESTRATOR_OPERATIONS` - the lookups: GitHub
 reads, `github.checkout`, `browser.open`, `browser.close`, without the right `browser.input`; and the coordinating writes
 `github.comment`, `github.create_issue`, `github.update_issue`, `github.update_pull_request` - besides

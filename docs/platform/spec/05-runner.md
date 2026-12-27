@@ -3158,6 +3158,10 @@ registry of what a move closes is `agent_runner.sessions.moving`.
 - Core and reference ([ADR-2944](../adr/2944-session-rules-are-a-core-with-a-reference-on-demand.md)): `RULES.md` is what every session reads at its start, the reference beside it what a session reads when it needs it, with the tool `get_reference` (`03-api.md` §8.1).
   - Files: `/opt/agent-guest/harness/topics/<topic>.md` and `/opt/agent-guest/harness/operations/<operation type>.md`, one per type of `contracts/ops/INDEX.json`, owned by root and read-only like the rules.
     The first line `<!-- when: <when to read it> -->` is the line an unknown name is answered with.
+  - Index: after the rules stands `## Topics`, one line per topic this session can read with its `when` line (`agent_guest.harness.topics_block`), by the same filter as the answer of `get_reference`; without a readable topic there is none.
+  - Roles: what holds only for a process analysis, a hosted orchestrator or the orchestrator session of a task stands in a `for` block of the core and in a topic only that role reads (`process-analysis`, `hosted-orchestrator`, `orchestrator-session`); the context block has no brief of its own.
+  - Working modes: the section "Working modes" of the core maps every mode name of the runner's line to its topic (`mode-coordinator`, `mode-monitor`, `working-modes`) or, for `auto_merge`, to its section.
+  - [session-rules-mapping.md](../session-rules-mapping.md) names for every statement that moved where it stands now.
   - Marks: the lines between `<!-- for: <terms> -->` and `<!-- for end -->` reach only the sessions for which every term holds; `!` negates a term, and an alternative is a second block.
     A `for` block may hold switch blocks (`<!-- switch: … -->`), never the other way round, and blocks of one kind do not nest.
   - Terms: `main`, `subagent`, `hosted`, `orchestrator`, `analysis`, `op:<operation type>` (the profile allows the type, or there is no profile) and `tool:<name>` (one of `Edit`, `NotebookEdit`, `Write`, `AskUserQuestion` is not withheld).
@@ -6352,7 +6356,7 @@ not offer the excluded tools and records an excluded operation as locally reject
 profile.
 The guest offers no file tool that writes (`Write`, `Edit`, `NotebookEdit`) to a session with the profile
 `orchestrator` or with a profile whose `withheld_tools` names one of them, and gives a main session whose profile
-carries `brief: "orchestrator_session"` the brief "Orchestrator session" of the rules (ADR-1012 §2).
+carries `brief: "orchestrator_session"` the rules of the role `orchestrator` (§8, ADR-1012 §2).
 What a device applies beyond the types is the hub's decision (rule E-76): to a runner that announced `profile.tools`
 a profile of the section `agent_profiles` and of `child_profile` carries `withheld_tools`, `brief` and
 `children_at_hub` where the hub set them (`contracts/common.json#/$defs/device_agent_profile`; for the computed
@@ -6375,7 +6379,7 @@ identical reads within 300 s in one `audit.repeat` row instead of a row each, AD
 The runner announces
 `platform.analysis` (`Agent-Features`), which the hub requires for analysis tasks.
 A session with the profile
-`analysis` is restricted like any other profile; its main session's harness names the analysis brief.
+`analysis` is restricted like any other profile; its main session reads the rules of the role `analysis` (§8).
 
 > Target of [ADR-538](../adr/538-a-runner-is-only-hardware.md) §4a (rule [E-62](../KONZEPT.md#e-62), last steps of
 > P7): the central executor answers every platform read tool of a session on a platform device - these four and

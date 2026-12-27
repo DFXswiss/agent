@@ -1355,7 +1355,7 @@ machine-id at first boot (cloud-init new instance-id).
 - Both kinds are new in `enums/event-kinds.json` (hub before runner).
 
 ## 9. Harness
-RULES.md says (KOR-43): tests, lint and formatting checks go through `test.run` (a fresh VM with a copy of the
+The section "Your work VM" of RULES.md and the topic `work-vm` of the reference (`05-runner.md` §8) say (KOR-43): tests, lint and formatting checks go through `test.run` (a fresh VM with a copy of the
 workspace; bring files changed in the work VM back with `workvm_sync from_vm` first); everything else runs in the work
 VM without asking.
 Further: the session never executes anything in its own sandbox; for everything that needs execution it has a

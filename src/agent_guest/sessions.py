@@ -15,8 +15,8 @@
   old login file kept in a resumed or restored sandbox would win over it ("OAuth access token has expired")
 * the organization's skills of ``harness.skills`` at ``/srv/sessions/<id>/skills``, root's alone, replacing any earlier
   set at every create, resume and restore of every agent program (``skills.py``, ADR-433)
-* the harness file ``/run/agent-guest/harness/<id>.md`` (``harness.py``; the name of the start's ``profile`` decides
-  about its block ``## Process analysis``, ADR-097)
+* the harness file ``/run/agent-guest/harness/<id>.md`` (``harness.py``; the start's ``profile`` decides
+  which rules and topics it holds, ADR-2944)
 * journal ``session.state sandbox_ready`` with ``harness_version``
 
 The agent starts (``SessionManager.start``, 05 section 6.1 step 5) once the runner provisioned the model credential:
