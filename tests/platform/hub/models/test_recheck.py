@@ -13,7 +13,7 @@ import pytest
 
 from agent_hub.crypto.encoding import format_time
 from agent_hub.models import access, limits
-from agent_hub.models.access import FILE, FREE, USED_UP, Order, Step
+from agent_hub.models.access import FILE, FREE, SHARED, USED_UP, Order, Step
 from agent_hub.scheduler import settings
 from tests.platform.hub.models import programs
 from tests.platform.hub.models.support import Keys
@@ -28,6 +28,7 @@ from tests.platform.hub.models.test_access import (
     _log,
     _session,
     _settings,
+    _task,
 )
 from tests.platform.hub.models.test_choice import _record
 from tests.platform.hub.models.test_quotas import _grant_operator_subscriptions
@@ -79,6 +80,29 @@ def test_two_passes_inside_the_recheck_time_record_nothing(keys: Keys, bound: No
     assert _decide(keys, session, at, applied=True, again=True) == again
     assert _decide(keys, session, at + SECOND, applied=True, again=True) == again
     assert (_current(keys, session)[0], len(_log(keys, session))) == (2, 2)
+
+
+@programs.both
+def test_an_own_subscription_no_device_opens_still_asks_for_the_consent(
+    keys: Keys, bound: None, program: programs.Program
+) -> None:
+    """An own subscription no device can open serves nothing, but its owner still has one: a free subscription of the
+    organization serves only with the setting `fallback_own_to_dfx` or the task's consent. Until then the session waits
+    for the next try and is offered the choice."""
+    program.own(keys)
+    shared = program.shared(keys)
+    _settings(keys, "subscription")
+    keys.execute("UPDATE hub.org_member SET consented = false WHERE principal_id = %s", keys.bill.scene.writer.id)
+    session, now = program.session(keys), keys.hub.clock()
+    waits = Order(wait_until=now + access.RECHECK, dfx_choice=True, reason=access.UNAVAILABLE)
+    crossed = Order("subscription", SHARED, shared)
+    assert _decide(keys, session, now) == waits
+    _task(keys, session, model_consent=True)
+    assert _decide(keys, session, now) == crossed
+    _task(keys, session, model_consent=False)
+    assert _decide(keys, session, now) == waits
+    _settings(keys, "subscription", own_to_dfx=True)
+    assert _decide(keys, session, now) == crossed
 
 
 def test_two_passes_inside_a_deferral_without_an_end_record_nothing(keys: Keys) -> None:
