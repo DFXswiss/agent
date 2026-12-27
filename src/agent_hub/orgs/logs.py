@@ -61,10 +61,10 @@ two logs."""
 WARM_ORGS = 5000
 """The organizations whose logs it verifies at most."""
 WARM_WEIGHT = 10_000_000
-"""The sum of the squared lengths of the logs it verifies at most, so that a start never fills the memory: a verified log
-keeps the state after each entry, and each of those names every key epoch before it. Of key rotations alone, the worst
-case, a log of 1,000 entries held 20 MiB and one of 5,000 held 452 MiB, so this is about 200 MiB, or one log of 3,162
-entries (measured 2026-12-27, #3155)."""
+"""The sum of the squared lengths of the logs it verifies at most, so that a start never fills the memory: a verified
+log keeps the state after each entry, and each of those names every key epoch before it. Of key rotations alone, the
+worst case, a log of 1,000 entries held 20 MiB and one of 5,000 held 452 MiB, so this is about 200 MiB, or one log of
+3,162 entries (measured 2026-12-27, #3155)."""
 monotonic = time.monotonic
 """The clock of its limit (the tests set their own)."""
 
