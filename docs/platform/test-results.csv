@@ -109,7 +109,7 @@ hub/early stop,2026-12-25T14:38:40Z,203.858,2,pass,
 
 hub/evaluation and glance,2026-12-26T16:39:20Z,122.719,2,pass,
 
-hub/failover,2026-12-27T06:11:12Z,104.813,2,pass,
+hub/failover,2026-12-27T08:14:35Z,129.487,2,pass,
 
 hub/github,2026-12-27T06:18:44Z,228.525,4,fail,2027-01-10T00:00:00Z
 
@@ -355,7 +355,7 @@ runner/sessions,2026-12-27T05:46:27Z,71.969,2,pass,
 
 runner/store pool,2026-12-25T20:33:09Z,80.890,2,pass,
 
-runner/subagents,2026-12-27T07:49:22Z,103.782,2,pass,
+runner/subagents,2026-12-27T08:09:46Z,98.998,2,pass,
 
 runner/sync,2026-12-27T02:41:09Z,143.151,4,pass,
 
