@@ -125,3 +125,8 @@ The decision, as the task's order states it:
 - **A table of its own for the records**: the driver state already keeps the head's state with its history; a table would add a migration and nothing the measurement needs.
 - **Blob SHAs of the changed files instead of patches**: the head's blobs alone do not prove the own diff unchanged after a base move inside a changed file, and the base's blobs need further reads; the patch-id is the owner's evidence.
 - **A carry-over comment on GitHub**: the hub's writes of D-1 (extended on 2026-12-21) hold no carry-over record, and a session posting an A38 record of a review it did not run would misstate who reviewed the head.
+
+## Amendment (2026-12-26): a head whose conflict resolution changed the own diff
+
+While the review records decide, "today's reduced review" of such a head is the one of [ADR-3099](3099-the-review-of-a-conflict-resolution-reads-only-the-resolution.md): Review 1 and Review 2 each read the conflict resolution and give a record of the new head.
+The carry-over itself does not change.

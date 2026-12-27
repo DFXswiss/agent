@@ -2,7 +2,8 @@
 the course of each range of the page - 24 hours, 7, 30 and 90 days, with the page's lead step - answers within 100 ms
 on every single request, and every statement of it within 100 ms, for 80 and for 200 subscriptions of another owner
 shared with the caller's organization, each measured every 15 minutes over the retention of 90 days. The course comes
-in pages (SUB-COURSE-PAGED, ADR-2469): every page of it is a request of its own, timed and bounded on its own.
+whole from an order (SUB-SUMMARY-ORDER, ADR-2721 point 10): the request that leaves it and every one that asks for its
+answer are timed and bounded on their own, and so is every statement of the hub's thread that makes the answer.
 
 The volume: the records of the reader (`hub.credential`, signed as the hub stores them) shared with the organization
 (`hub.subscription_use`), their samples (`hub.subscription_sample`, 8,640 each: 1.7 million rows for 200), and the steps
@@ -32,7 +33,6 @@ statements are timed and bounded as well."""
 
 from __future__ import annotations
 
-import math
 import os
 import random
 import subprocess
@@ -278,51 +278,39 @@ def test_the_course_of_every_range_answers_within_100_ms_for_shared_subscription
     over: list[str] = []
 
     def timed(turn: int, seconds: int | None, step: int | None, cold: bool) -> None:
-        """Every page of the course one after the other (SUB-COURSE-PAGED), each request timed on its own."""
+        """The order and every request for its answer, each timed on its own."""
         params = {} if seconds is None or step is None else _window(keys.hub.clock(), seconds, step)
-        cursor: str | None = None
-        pages = 0
-        while True:
-            before = _cold(keys, captured) if cold else ""
-            captured["requests"].clear()
-            captured["statements"].clear()
-            answer = writer.browser.get(SUMMARY, params=params if cursor is None else {**params, "cursor": cursor})
-            assert answer.status_code == 200, answer.text
-            body = answer.json()
-            general = body["general"]
-            assert len(general["subscriptions"]) == count
-            page = body.get("history_page")
-            pages += 1
-            if seconds is not None and step is not None:
-                [line] = general["history"]["lines"]
-                assert len(line["values"]) == seconds // step + 1
-                assert line["values"][-2] is not None
-                assert page is not None
-                assert not page["restarted"]
-                assert page["counted"] == min(pages * coursepages.PAGE, count)
-            [(route, took)] = [item for item in captured["requests"] if item[0].endswith("/summary")]
-            ranked = sorted(captured["statements"], key=lambda item: -item[1])
-            counted = "" if page is None else f" page={pages} counted={page['counted']}/{page['total']}"
-            text = (
-                f"STEP-COURSE subscriptions={count} round={turn} range={seconds}s step={step}s{counted}"
-                f" {'cold' if cold and COLD else 'warm'}: {route} {took * 1000:.1f} ms,"
-                f" header {answer.headers.get('server-timing')}, statements {len(ranked)}"
-                f" ({sum(item[1] for item in ranked) * 1000:.1f} ms), slowest"
-                + "".join(f" | {item[1] * 1000:.1f} ms {item[0]}" for item in ranked[:3])
-                + before
-            )
-            lines.append(text)
-            if took >= BOUND or ranked[0][1] >= BOUND:
-                over.append(text)
-            if page is None or page["next"] is None:
-                break
-            cursor = page["next"]
-        if seconds is not None:
-            assert pages == math.ceil(count / coursepages.PAGE)
+        before = _cold(keys, captured) if cold else ""
+        captured["requests"].clear()
+        captured["statements"].clear()
+        answer = writer.browser.get(SUMMARY, params=params)
+        assert answer.status_code == 200, answer.text
+        body = answer.json()
+        general = body["general"]
+        assert len(general["subscriptions"]) == count
+        if seconds is not None and step is not None:
+            [line] = general["history"]["lines"]
+            assert len(line["values"]) == seconds // step + 1
+            assert line["values"][-2] is not None
+            assert body["history_page"]["counted"] == count
+        requests = [took for name, took in captured["requests"] if name.endswith("/summary")]
+        assert len(requests) >= 2
+        took = max(requests)
+        ranked = sorted(captured["statements"], key=lambda item: -item[1])
+        text = (
+            f"STEP-COURSE subscriptions={count} round={turn} range={seconds}s step={step}s"
+            f" {'cold' if cold and COLD else 'warm'}: {len(requests)} requests, slowest {took * 1000:.1f} ms,"
+            f" statements {len(ranked)} ({sum(item[1] for item in ranked) * 1000:.1f} ms), slowest"
+            + "".join(f" | {item[1] * 1000:.1f} ms {item[0]}" for item in ranked[:3])
+            + before
+        )
+        lines.append(text)
+        if took >= BOUND or ranked[0][1] >= BOUND:
+            over.append(text)
 
     for turn in range(ROUNDS):
         _arrive(keys, ids, rng)
-        # each page cold (`_cold`), then the same course again, page by page, on what the first pass read
+        # each answer cold (`_cold`), then the same one again on what the first read
         timed(turn, None, None, cold=True)
         timed(turn, None, None, cold=False)
         for seconds, step in RANGES:
@@ -349,7 +337,7 @@ def _plans(keys: Keys, database: HubDatabase, ids: list[str]) -> None:
         span = summary.checked(_window(now, seconds, step), now).span
         assert span is not None
         params = stepcourse._params(span)
-        # the rows of one page (`coursepages.PAGE`), as each request of the course reads them
+        # the rows of one page (`coursepages.PAGE`), as each statement of the course reads them
         page = ids[: coursepages.PAGE]
         values = {**params, "ids": [UUID(record) for record in page], "owners": [None] * len(page)}
         values["times"] = [False] * len(page)
