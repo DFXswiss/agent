@@ -3750,6 +3750,7 @@ task waits `platform_access_required`, every user with the platform role `operat
 level, `org_id` null, `ref` = `<reason>:<org id>`; once per organization and occasion, not while an earlier request of
 the same reason is unread); while a task waits `no_device`, every admin of the organization except the task owner gets
 `device.needed` (`ref` = the workgroup; once per workgroup while unread).
+The same requests, and `task.attention` to the task owner with the reason `credit_empty`, `device_missing` or `quota_choice`, come when an agent on an open step starts to wait for one of them, although the record stays `needs_decision/assigned` (ADR-2911 decision 5).
 A stored model credential of a user lets the
 user's tasks that failed `model_access_unavailable` continue: the hub creates the next attempt of each, which takes
 over the undelivered prompts (`PUT /v1/me/credentials/{kind}`, `PUT /v1/device/credentials/{owner}/{kind}`); the
