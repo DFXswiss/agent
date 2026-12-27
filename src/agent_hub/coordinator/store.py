@@ -804,8 +804,8 @@ def reviewed_of(connection: Connection, pull: Any, kept: dict[str, Any] | None) 
     while the newest record of either run names a merge blocker or no result: then the review is the full one. A
     Review 2 record counts only as one of the model the approval policy asks for (`carry.record_counts`, ADR-1882);
     one that does not count is no earlier Review 2, so Review 2 is the full one. A head counts only while the base is
-    proved unchanged and not rewritten since it came, and is named with its base commit and the proved tip of the base
-    (`basehold.held`).
+    proved unchanged and not rewritten since it came, and is named with the merge base of the present head the hub's
+    comparison read and the proved tip of the base (`basehold.held`).
 
     GitHub's review decision is empty also where the repository asks for no review, so a person's change request is
     read from `kept` as well, the usable facts of the present head: only `changes_requested` false proves that nobody

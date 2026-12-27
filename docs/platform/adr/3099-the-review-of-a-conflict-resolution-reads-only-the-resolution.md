@@ -37,8 +37,10 @@ Amends [ADR-1193](1193-reduced-review-of-merge-only-and-markdown-only-heads.md),
    A review record keeps no base, so the hub reads it from the stored deliveries of GitHub (`agent_hub.coordinator.basehold`): the delivery that brought the reviewed head names the present base, and no `edited` event since names a previous one.
    Every push to the base since then must have followed the one before it without force (`hub.core_branch.linear_since`, ADR-1661); a base whose pushes the hub does not follow is not proved.
    The newest of these pushes must have left the head the hub keeps for the base: `pushed_sha` moves only with a delivered push, `head_sha` also with a read of GitHub, and only when both are known and equal is that commit the proved tip.
-   The job names the base commit of the delivery and the proved tip, and the command takes them as `--reviewed-base` and `--base-tip`.
+   The job names a base commit and the proved tip, and the command takes them as `--reviewed-base` and `--base-tip`.
    It proves from the clone that the tip holds the base commit and that the present base holds the tip.
+   The base commit is the merge base of the present head that the comparison below read before GitHub's history (`new_base`).
+   It holds every commit of the base the pull request had at that time, so a base reset after the read lacks it, also when the hub got neither the push that brought the commit nor the reset.
    So a single force-push whose delivery is late or lost shows in the clone, whatever the hub knew when it wrote the job.
    Two missing deliveries that undo each other show in none of this.
    Therefore the hub names a reviewed head only when its comparison of that very record with the present head ended with `own_change` and with `base_kept` (`hub.pull_record_comparison`, ADR-2930).

@@ -21,12 +21,13 @@ sent (the mirror, `hub.gh_*`, and the stored deliveries, `hub.github_delivery_ra
   both heads). Any other answer, none, one of the other run's record and one stored before the hub kept `base_kept`
   are no proof.
 
-The result names two commits of the base: the one that delivery names and the proved tip, the newest push. The job hands
-both to `agent a38 review-scope` (`--reviewed-base`, `--base-tip`), and the command gives the reduced review only when
-the present base of the clone still holds them: whatever the hub knows the base had since the reviewed head came lies in
-the proved tip, so a forced push off that tip the hub does not know yet, late or lost, shows in the clone as a base
-without it. GitHub may name an older commit of the base in the delivery, so that one is evidence
-beside the tip and not in its place.
+The result names two commits of the base: the merge base of the present head the comparison read before that history
+(`new_base`) and the proved tip, the newest push. The job hands both to `agent a38 review-scope` (`--reviewed-base`,
+`--base-tip`), and the command gives the reduced review only when the present base of the clone still holds them:
+whatever the hub knows the base had since the reviewed head came lies in the proved tip, so a forced push off that tip
+the hub does not know yet, late or lost, shows in the clone as a base without it. The merge base holds every commit of
+the base the pull request had when GitHub's history was read, so a base reset after that read lacks it as well, also
+when the hub got neither the push that brought the commit nor the reset.
 
 A lost delivery: without the one that brought the head there is no proof. A lost push breaks the history at the next
 push, and until then the tip disagrees with the reader's head or with the clone. A single lost `edited` is seen, since
@@ -42,7 +43,6 @@ Nothing is written, and GitHub is not asked.
 from __future__ import annotations
 
 import json
-import re
 from collections.abc import Mapping
 from typing import Any
 from uuid import UUID
@@ -50,7 +50,7 @@ from uuid import UUID
 import psycopg
 
 HELD = (
-    "SELECT x.record, x.sha, w.body, EXISTS (SELECT 1 FROM hub.gh_pull_event b WHERE b.pull_id = g.id"
+    "SELECT x.record, x.sha, w.body, y.new_base, EXISTS (SELECT 1 FROM hub.gh_pull_event b WHERE b.pull_id = g.id"
     " AND b.action = 'edited' AND b.detail IS NOT NULL AND b.at >= e.at), (SELECT CASE"
     " WHEN c.pushed_sha = c.head_sha THEN c.pushed_sha WHEN c.pushed_sha <> c.head_sha THEN '' END"
     " FROM hub.core_branch c WHERE c.repo_id = r.id AND c.name = g.base_ref"
@@ -58,21 +58,20 @@ HELD = (
     " FROM hub.core_repo r JOIN hub.gh_pull g ON g.repository_id = r.github_id AND g.number = %(number)s"
     " AND g.owner = split_part(lower(r.full_name), '/', 1) CROSS JOIN unnest(%(records)s::uuid[],"
     " %(heads)s::text[]) AS x(record, sha)"
+    " JOIN hub.pull_record_comparison y ON y.record_id = x.record AND y.head_sha = %(head)s"
+    " AND y.reviewed_head = x.sha AND y.reason = 'own_change' AND y.base_kept"
     " JOIN hub.gh_pull_event e ON e.pull_id = g.id AND e.owner = g.owner"
     " AND (e.action = 'opened' OR (e.action = 'synchronize' AND e.detail = x.sha))"
     " JOIN hub.github_delivery_raw w ON w.seq = e.seq"
     " WHERE r.id = %(repo)s AND g.head_sha = %(head)s AND g.base_ref = %(base)s"
     " AND NOT EXISTS (SELECT 1 FROM hub.gh_sync_reason s WHERE s.kind = 'pull' AND s.object_id = g.id"
     " AND s.owner = g.owner AND s.closed_at IS NULL)"
-    " AND EXISTS (SELECT 1 FROM hub.pull_record_comparison y WHERE y.record_id = x.record AND y.head_sha = %(head)s"
-    " AND y.reviewed_head = x.sha AND y.reason = 'own_change' AND y.base_kept)"
     " ORDER BY e.at, e.seq"
 )
-"""The deliveries that may have brought the head of each record, the earliest first, each with whether the base changed
-since and the proved tip of the base (none without one, empty while only the two heads the hub keeps differ): the pull
-request and the base branch by their unique keys, the events by `gh_pull_event_once`, each delivery and each record's
-comparison with the present head by its primary key."""
-_SHA = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
+"""The deliveries that may have brought the head of each record, the earliest first, each with the merge base of the
+present head the comparison read, whether the base changed since and the proved tip of the base (none without one, empty
+while only the two heads the hub keeps differ): the pull request and the base branch by their unique keys, the events by
+`gh_pull_event_once`, each delivery and each record's comparison with the present head by its primary key."""
 
 
 def held(
@@ -85,7 +84,7 @@ def held(
     base: str,
 ) -> dict[str, tuple[str, str | None]]:
     """The records of `reviewed` (review record to the head it names) whose head the pull request had with its present
-    base, unchanged since (module docstring), each with the commit of the base GitHub named when that head came and the
+    base, unchanged since (module docstring), each with the merge base of the present head the comparison read and the
     proved tip of the base; `head` and `base` are the present ones the reader holds. The tip is None while it alone is
     not proved: the hub's two heads of the base are known and differ, as for a moment after each push, so the head may
     not be named yet (`store.reviewed_of`)."""
@@ -95,19 +94,18 @@ def held(
     heads = [reviewed[record] for record in records]
     values = {"repo": repo_id, "number": number, "head": head, "base": base, "records": records, "heads": heads}
     found: dict[str, tuple[str, str | None] | None] = {}
-    for key, sha, body, moved, tip in connection.execute(HELD, values).fetchall():
+    for key, sha, body, started, moved, tip in connection.execute(HELD, values).fetchall():
         record, named = str(key), _named(bytes(body))
         if record not in found and (named is None or named[0] == sha):
-            proved = named is not None and named[1] == base and not moved and tip is not None
-            found[record] = (named[2], tip or None) if named is not None and proved else None
+            proved = named is not None and named[1] == base and not moved and None not in (started, tip)
+            found[record] = (started, tip or None) if proved else None
     return {record: commits for record, commits in found.items() if commits is not None}
 
 
-def _named(body: bytes) -> tuple[object, object, str] | None:
-    """The head, the base and the commit of the base a delivery's pull request names; None for a body out of form."""
+def _named(body: bytes) -> tuple[object, object] | None:
+    """The head and the base a delivery's pull request names; None for a body out of form."""
     try:
         pull = json.loads(body)["pull_request"]
-        head, base, started = pull["head"]["sha"], pull["base"]["ref"], pull["base"]["sha"]
+        return pull["head"]["sha"], pull["base"]["ref"]
     except (ValueError, KeyError, TypeError):
         return None
-    return (head, base, started) if isinstance(started, str) and _SHA.fullmatch(started) else None
