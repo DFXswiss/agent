@@ -1,15 +1,18 @@
-// The first use of the one-step production release against the real hub with Chromium's virtual authenticators
-// (ADR-849 section 5, `ui/release`): the card "Production release" shows only with a live release grant of
-// DFXswiss/agent into `main`; a person with no approval key creates the one a release needs in one step, after a
-// confirmation with the sign-in passkey and with user verification; the key never signs in, and its fingerprint and
-// line sit under the operator's details. The two key steps of a deploy request: `deploy-approval.spec.ts`.
+// The keys of the one-step production release against the real hub with Chromium's virtual authenticators (ADR-849
+// section 5, `ui/release`): the card "Production release" shows only with a live release grant of DFXswiss/agent into
+// `main`; the passkey the person signs in with is their key without any step. A person who wants one creates a separate
+// key in addition, after a confirmation with the sign-in passkey and with user verification; that key never signs in.
+// The kind, the fingerprint and the line of each sit under the operator's details.
 import { expect, test } from './fixtures/test.ts';
 import { addAuthenticator } from './helpers/authenticator.ts';
 import { onboard } from './helpers/onboard.ts';
 import { PageUser } from './helpers/user.ts';
 import { visit } from './helpers/whiteboard.ts';
 
-test('a person with a release grant sets up the one approval key in one step', async ({ page, baseURL }) => {
+test('a person with a release grant approves with their sign-in passkey and may add a separate key', async ({
+  page,
+  baseURL,
+}) => {
   const platform = await addAuthenticator(page);
   const done = await onboard(page, { origin: baseURL! });
   const user = await PageUser.open(page, done.recoveryCode);
@@ -20,7 +23,7 @@ test('a person with a release grant sets up the one approval key in one step', a
   // the one Pull Requests page with the workgroup, where the workgroup's former page `/o/:org/w/:wg/pulls` leads
   // (ADR-1516 section 9)
   const pulls = `/o/${done.org}/pulls?wg=${wg}`;
-  // every reload locks the identity again and signs in with the platform passkey (before any approval key exists)
+  // every reload locks the identity again and signs in with the platform passkey (before any separate key exists)
   await visit(page, pulls);
   await expect(page.getByTestId('pulls.screen')).toBeVisible();
   await expect(page.getByTestId('pulls.lookup')).toBeVisible();
@@ -46,37 +49,43 @@ test('a person with a release grant sets up the one approval key in one step', a
   await visit(page, pulls);
   await page.getByTestId('release.keys.open').click();
   const keys = page.getByTestId('release.keys');
-  await expect(keys).toHaveAttribute('data-step', 'only');
-  await expect(keys).toHaveAttribute('data-count', '0');
-  await expect(page.getByTestId('release.keys.details')).toHaveCount(0);
-
-  // the one step, on this device; the platform passkey confirms, then the same authenticator creates the key
-  await page.getByTestId('release.keys.create').click();
+  // the sign-in passkey is the key: no step, and nothing was created
   await expect(keys).toHaveAttribute('data-step', 'done');
   await expect(keys).toHaveAttribute('data-count', '1');
   await expect(page.getByTestId('release.keys.ready')).toBeVisible();
   await expect(page.getByTestId('release.keys.create')).toHaveCount(0);
-  expect(await platform.credentials()).toHaveLength(2);
+  expect(await platform.credentials()).toHaveLength(1);
 
-  // the operator's details: closed by default, the key's fingerprint and line
+  // the operator's details: closed by default, the key's kind, fingerprint and line
   const details = page.getByTestId('release.keys.details');
   await expect(details).toHaveAttribute('data-open', 'false');
-  await expect(page.getByTestId('release.keys.notice')).toHaveCount(0);
   await page.getByTestId('release.keys.details.toggle').click();
   await expect(details).toHaveAttribute('data-open', 'true');
   const item = page.getByTestId('release.keys.list.item');
   await expect(item).toHaveCount(1);
+  await expect(item).toHaveAttribute('data-kind', 'sign-in');
   await expect(item).toHaveAttribute('data-fingerprint', /^SHA256:[A-Za-z0-9+/]{43}$/);
   await expect(page.getByTestId('release.keys.line')).toContainText(
     'namespaces="dfx-deploy-prd" sk-ecdsa-sha2-nistp256@openssh.com ',
   );
 
-  // the key is no sign-in passkey of the account
+  // the quiet option: a separate key on this device, created by the same authenticator after the sign-in passkey confirms
+  await page.getByTestId('release.keys.further').click();
+  await expect(keys).toHaveAttribute('data-step', 'further');
+  await page.getByTestId('release.keys.create').click();
+  await expect(keys).toHaveAttribute('data-count', '2');
+  await expect(keys).toHaveAttribute('data-step', 'done');
+  await expect(page.getByTestId('release.keys.notice')).toBeVisible();
+  expect(await platform.credentials()).toHaveLength(2);
+
+  // the separate key is no sign-in passkey of the account, and the hub names each key once with its kind
   const listed = (await user.request('GET', '/v1/me')) as { passkeys: { credential_id: string }[] };
   const approval = (await user.request('GET', '/v1/me/approval-passkeys')) as {
     approval_passkeys: { credential_id: string }[];
+    sign_in_passkeys: { credential_id: string }[];
   };
-  const signIn = new Set(listed.passkeys.map((item) => item.credential_id));
+  const signIn = listed.passkeys.map((row) => row.credential_id);
+  expect(approval.sign_in_passkeys.map((key) => key.credential_id)).toEqual(signIn);
   expect(approval.approval_passkeys).toHaveLength(1);
-  for (const key of approval.approval_passkeys) expect(signIn.has(key.credential_id)).toBe(false);
+  expect(signIn).not.toContain(approval.approval_passkeys[0]!.credential_id);
 });

@@ -260,10 +260,7 @@ class Placing:
     def place(self) -> int | None:
         """The placement of a pass after the job's verification of the executors, which comes first in every pass."""
         verify(self.hub)
-        with self.hub.pool.connection() as connection, connection.transaction():
-            return store.place_pass(
-                connection, now=self.hub.clock(), online_seconds=self.hub.config.device_online_seconds
-            )
+        return jobs.place(self.hub.pool, self.hub.clock, self.hub.config.device_online_seconds)
 
     def run(self, *, launcher: bool = True) -> store.Pass | None:
         with self.hub.pool.connection() as connection, connection.transaction():

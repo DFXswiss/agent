@@ -31,6 +31,7 @@ from agent_cli.a38_review import (
 from agent_cli.local_ci import parse_comment
 from agent_runner.github import a38_local_ci, approval_gate, approval_policy, attribution
 from agent_runner.github.client import GitHubError
+from agent_runner.github.quota import ResponseCache
 
 REPO = "DFXswiss/agent"
 NUMBER = 5
@@ -131,6 +132,9 @@ class World:
     api_url: str = "https://api.github.com"
     bot_id: int | None = 77
     company_app: str | None = "dfx-agent"
+    cache_key: str = "gate"
+    cache: ResponseCache = field(default_factory=ResponseCache)
+    """What the device keeps of missing files (`agent_runner.github.absent`), new with every world."""
 
     # -- the commit graph ---------------------------------------------------------------------------------------------
 

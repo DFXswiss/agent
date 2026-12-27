@@ -744,7 +744,7 @@ Until then this section holds as written and is not extended.
   A pass whose evidence is complete before its first deletion (the slot pass, the start
   reconciliation, the sweep) looks once per pass, the sweep outside the VM locks.
   The one exception is the boundary
-  guard (`guard_pass`, §6.4): a boundary that no longer holds tears every VM down at once, whatever the volume.
+  guard (`guard_pass`, §6.4): a boundary that no longer holds ends every VM at once, whatever the volume.
   Not
   passes, and not held: the teardowns of one VM that its own event decides (a release, a pause or the end of its
   session, the end of its task, test run, login or CI job, the failed start of a new VM, a resize, a start that makes
@@ -765,8 +765,10 @@ Until then this section holds as written and is not extended.
   when a fresh look finds the volume in place and its slot listed again lacks the instance (`instance_gone`; else
   `deletion_held step=resume`, the VM stopped again).
   A start of it that fails otherwise, for no transient reason,
-  deletes it only with the volume in place: while the cached answer or a fresh look says the volume is away, the VM
-  is stopped again as well (`deletion_held step=resume`, `cause=volume_away` for the cached answer).
+  deletes it only with the volume in place and when it held nothing unsaved at its stop (§7): while the cached answer
+  or a fresh look says the volume is away, the VM
+  is stopped again as well (`deletion_held step=resume`, `cause=volume_away` for the cached answer), and so is one that
+  may hold unsaved work (`resume_kept cause=unsaved`).
   The row goes back
   from `starting` to `stopped`, shielded, also when the caller is cancelled (or a step fails) after the queue set it
   `starting` and before the start (the admission, the removal from the queue's mirror, the wait for the VM's lock),
@@ -889,8 +891,8 @@ refused address-independently; private ranges are in the table.
   A VM of a slot beyond the daemon's count that the anchor does not name as retired (an account lookup
   that failed at the start, a larger reserve without a new install) may still run: it stays `deleting` with its RAM
   and slot counted (`runner.workvm slot_unavailable`, logged once) until a daemon that has the slot again deletes it.
-  The running daemon keeps its slot number until it restarts: its check then finds `anchor_mismatch` and tears its
-  work VMs down (fail-closed), so the runner is restarted right after such an install.
+  The running daemon keeps its slot number until it restarts: its check then finds `anchor_mismatch` and ends its
+  work VMs (fail-closed, §6.4), so the runner is restarted right after such an install.
   `uninstall` removes the
   retired accounts too.
 - `agent-runner workvm uninstall [--keep-volume]` stops the watcher (and waits until launchd forgot it), flushes the
@@ -949,14 +951,24 @@ refused address-independently; private ranges are in the table.
 
 ### 6.4 Fail-closed and test mode
 - Outside `TEST_MODE`, `workvm.request` succeeds only when `firewall check` passes; otherwise `workvm_unavailable`.
-  The daemon task checks every minute and tears down every live VM when the check fails (`guard_pass`).
+  The daemon task checks every minute and ends every live VM when the check fails (`guard_pass`).
   Without the client the check still passes (fail-closed anchor) and the VM runs without internet.
-  A failing check
-  while work VMs run stops them (teardown, reason `failed`) – the host filter is the boundary to the device and the other
-  VMs, not only to the internet.
+  The host filter is the boundary to the device and the other VMs, not only to the internet, so no VM runs without it.
+- What the guard does with a VM, all of them side by side:
+  - the work VM of a session or task, and one the hub placed here: it gets at most 5 seconds to write its page cache to its disk, then its processes on the host are ended by force (`limactl stop -f`), and its network with them.
+    It stays `stopped` with its disk (log `runner.workvm stopped … reason=failed unsaved=not_looked`): a look for unsaved work would keep it running, so it counts as unsaved.
+    Its running jobs and processes end (`lost`).
+    One that Lima cannot end stays `stopping`, closed to every call, and the next round tries again: the slot pass sets no VM `running` while the boundary does not hold;
+  - a pool entry, a new VM that never ran, the VM of a test run, CI check, browser or login, and a VM of a slot the daemon cannot act as (§6.1): deleted (reason `failed`).
+  - The log line `runner.workvm boundary_failed stopped=<n> deleted=<n>` counts both.
+  - The pool entries are taken out of the pool before the live VMs are read, so a VM assigned from the pool meanwhile ends too.
+  - Once begun, the ending goes on to its end also when the daemon stops meanwhile.
+- A stopped VM does not start while the boundary does not hold: the call or request is refused with the reason and the sentence that the VM is kept with its files.
+  It starts again with its disk on the next call once the boundary holds (§7).
+  The time a stopped VM is kept (`decisions.idle.workvm_keep_stopped_s`) does not run meanwhile, since no session can fetch its files.
 - HOT-57: the runner's check includes the watcher: without a fresh `ok` state no new work VM starts (`watcher_down`)
   even when the anchor loaded once still looks right.
-  Running work VMs are torn down at once on every other problem;
+  Running work VMs are ended at once on every other problem;
   a watcher that is only missing (the filter itself matches; the pf anchor stays loaded without the watcher) is borne
   for 3 minutes - the reload of every `workvm install` leaves a gap of seconds without a fresh state, and an update
   must not end the running work VMs - and the check is repeated every 10 s meanwhile.
@@ -1035,13 +1047,13 @@ machine-id at first boot (cloud-init new instance-id).
 - **Teardown** (`limactl delete -f`, row `deleted`, `workvm.state` `deleted` with reason and runtime): `released`
   (`workvm.release`; also a main session's own start in flight that `workvm.request` of the task VM gives up, §7),
   `idle` (a stopped VM after `decisions.idle.workvm_keep_stopped_s`, default 86400, or the oldest stopped
-  VM when the measured disk room is short for a waiting request), `session_ended`
+  VM when the measured disk room is short for a waiting request, one that held nothing unsaved first), `session_ended`
   (scope `session`: its session reached a final state or `stopped`; scope `task`: no session of the task is in an
   active state any more), `task_closed` (the device state names the session's task closed, `task_closed: true`: the
   reconcile step `workvm` deletes every VM of the task at once, KOR-43; when the stop hint ends the task's session
   first, its VMs go with the session, `task_closed` when the runner already knew the task closed, else `session_ended`), `failed` (start failure, unhealthy helper),
-  `restart` (the runner started and found a run, browser or login VM, a start or deletion the restart cut off, or a VM
-  without instance; the work VMs of the sessions go on, HOT-42), `run_ended` (the VM of one test run, §12),
+  `restart` (the runner started and found a run, browser or login VM, the start of a new VM or a deletion the restart cut off, or a VM
+  without instance; the cut start of a stopped VM keeps it with its disk; the work VMs of the sessions go on, HOT-42), `run_ended` (the VM of one test run, §12),
   `credit_exhausted` (a run VM whose run the credit ended), `browser_closed`, `browser_idle` and `vm_lost` (browser VMs,
   §13.2), `session_paused` (the stopped VM of a suspended session that held nothing unsaved, "Paused sessions" below), `resized` (the VM was smaller than the resource declaration of a
   job's script and was replaced by a larger one, §2.1), `placement_ended` (the hub's placement of the VM on this
@@ -1081,7 +1093,8 @@ machine-id at first boot (cloud-init new instance-id).
   or incomplete checkpoint, a session VM that is gone or was replaced since (the work VM may then hold the only copy), a
   file that only the workspace of an ended session holds, a subagent's own VM (it has no checkpoint of its own).
   A VM the hub placed here (§12.2d) is never given back this way: its placement ends it.
-  The log line `runner.workvm stopped` names the cause (`unsaved=none|in_use|git_directory|odd_name|outside_workspace|changed_files|deleted_files|left_out_files|unknown_mirror|unreadable|owned`; `owned`: a VM whose owner ends it, such as a placed one).
+  The log line `runner.workvm stopped` names the cause (`unsaved=none|in_use|git_directory|odd_name|outside_workspace|changed_files|deleted_files|left_out_files|unknown_mirror|unreadable|not_looked|owned`; `not_looked`: ended by the boundary guard, §6.4; `owned`: a VM whose owner ends it, such as a placed one).
+  When Lima fails to stop a VM that may hold unsaved work, its processes are ended by force and it stays stopped with its disk; one that still runs then goes on as `running`, and the next stop tries again.
   After the resume the next call gets a new VM with the workspace; installed packages and the output of old jobs are
   gone with the old one.
   The VM of an idle session stays, since it may wait for a test run or a review.
@@ -1095,7 +1108,11 @@ machine-id at first boot (cloud-init new instance-id).
   homes as a new start does (a `workvm.request` up to 90 s, a call not), and the VM stays stopped: a `workvm.request`
   is answered `workvm_unavailable` with the volume's sentence, a call the tool error `unavailable` with "The stopped
   work VM could not start yet: " and that sentence (§6.1).
-  A VM that does not start is deleted (`failed`) and a new one obtained -
+  A VM that does not start and may hold unsaved work stays stopped with its disk: the call or request is refused (`workvm_unavailable` or `unavailable`) with a sentence that says so and that `workvm.release` gives it and its files up.
+  Without that it goes as every stopped VM does: after `decisions.idle.workvm_keep_stopped_s` since its last stop (a failed start does not renew it), when the disk is short and no VM without unsaved work is left, or with its session.
+  When neither `limactl stop` nor the end by force is confirmed after a failed start and Lima names the instance as running or cannot list its slot, the row is `stopping`, not `stopped`, so its slot stays taken and the guard and the slot pass go on with it.
+  An instance Lima does not name (the volume went away) leaves the row `stopped`; should it run after all, the next slot pass that finds it running makes the row `stopping`.
+  One that held nothing unsaved at its stop, or whose instance is gone, is deleted (`failed`) and a new one obtained -
   unless Lima's start failed for a reason of a busy device (its host agent came up too late or ended during the start,
   already tried three times by `Lima.start`): then the VM stays stopped with its disk and the call or request is
   answered `upstream_error` (retryable) with that reason, up to three times in a row (HOT-42); and unless Lima found
@@ -1366,7 +1383,7 @@ machine-id at first boot (cloud-init new instance-id).
 - Both kinds are new in `enums/event-kinds.json` (hub before runner).
 
 ## 9. Harness
-RULES.md says (KOR-43): tests, lint and formatting checks go through `test.run` (a fresh VM with a copy of the
+The section "Your work VM" of RULES.md and the topic `work-vm` of the reference (`05-runner.md` §8) say (KOR-43): tests, lint and formatting checks go through `test.run` (a fresh VM with a copy of the
 workspace; bring files changed in the work VM back with `workvm_sync from_vm` first); everything else runs in the work
 VM without asking.
 Further: the session never executes anything in its own sandbox; for everything that needs execution it has a
