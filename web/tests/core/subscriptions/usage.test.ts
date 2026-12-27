@@ -260,6 +260,29 @@ describe('periods and days', () => {
       '/v1/me/subscriptions/usage?period=range&since=2026-11-01T00%3A00%3A00.000Z&until=2026-11-08T00%3A00%3A00.000Z',
     );
     expect(usageTarget('range')).toBe('/v1/me/subscriptions/usage?period=range');
+    expect(usageTarget('week', undefined, 'sub')).toBe('/v1/me/subscriptions/usage?period=week&subscription=sub');
+  });
+
+  it('asks a hub that refuses the subscription once more without it, and passes every other failure on', async () => {
+    const calls: string[] = [];
+    let failure = new HubError('request_invalid', 400);
+    const context = {
+      client: {
+        request: async (_method: string, target: string) => {
+          calls.push(target);
+          if (target.includes('subscription=')) throw failure;
+          return body('week', []);
+        },
+      },
+    } as unknown as RequestsContext;
+    expect((await loadUsage(context, 'week', undefined, 'sub')).subscriptions).toEqual([]);
+    expect(calls).toEqual([
+      '/v1/me/subscriptions/usage?period=week&subscription=sub',
+      '/v1/me/subscriptions/usage?period=week',
+    ]);
+    failure = new HubError('unavailable', 503);
+    await expect(loadUsage(context, 'week', undefined, 'sub')).rejects.toBe(failure);
+    expect(calls).toHaveLength(3);
   });
 
   it('turns chosen days into a span of local midnights', () => {

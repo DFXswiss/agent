@@ -212,7 +212,8 @@ The second review of this ADR's first pull request found seven defects, and the 
 - Step 3 was planned as an adapter of `agent_hub.mergepolicy.assess`; as built in pull request #1674 it is the assessor of the hub's own facts (`facts.FactsAssessor`, the addendum below), and the decision engine keeps its own shadow comparison until it shows parity.
 - Step 4, now that #1660 is on `develop`: a recorded `merge_request` enters the executor's queue with `agent_hub.merging.requests.enqueue_automatic` (origin `coordinator`, the intent's key as the idempotency key), only after the parity of section 6 step 3, and still in the shadow while the executor's switch `merge_executor` is off.
 - The queue takes a workgroup, which a core pull request has only through its linked task: an unlinked pull request is never enqueued automatically and stays with a person's request.
-  Since 2026-12-27 a pull request whose linked tasks are all closed counts as unlinked as well.
+  Since 2026-12-27 a pull request counts as unlinked as well while it has no link auto-merge would still take: one owned by an open task, without an outcome and not ended.
+  A task that only read the pull request or commented on it owns no link, so its workgroup orders no merge.
 - The queue refuses a release base, so a merge request with `needs_person` never enters it automatically; it stays a person's request through the Agent.
 - The executor revalidates every request with its own assessor, which stays `Unassessed` (every request refused `assessment_unavailable`) until the decision engine of ADR-1658 is wired into it.
 - As built in pull request #1674: the switch `hub_pr_merge_handoff` (set in `src/agent_hub/features.json`, read only while `hub_pr_orchestration` is on) makes the job hand each merge request it has just recorded to the queue (`agent_hub.prflow.handoff`), in a savepoint of the pull request's transaction.
@@ -227,7 +228,7 @@ The second review of this ADR's first pull request found seven defects, and the 
 - The facts count only while auto-merge itself may decide on them (`hubfacts.fresh`); otherwise there is no assessment and the job plans only what needs none.
 - The merge is allowed when `first_missing` names nothing under the link's default conditions, with the switch and the merge account taken as given; a head in no class stays a person's request through the Agent.
 - A person's merge order, the link's own conditions, the workgroup's switch and the merge account are not read by the assessor: the executor of ADR-1660 revalidates every request against them before it merges.
-  Since 2026-12-27 it does so for the link's own conditions and the merge account as well, and for a closed task (`link_conditions`, `no_merge_account`, `task_closed`; ADR-1660 section 4); a pull request whose link has conditions of its own stays with auto-merge.
+  Since 2026-12-27 it does so for the link's own conditions and the merge account as well, and for a pull request without a link auto-merge would still take (`link_conditions`, `no_merge_account`, `task_closed`; ADR-1660 section 4); a pull request whose link has conditions of its own stays with auto-merge.
 - `light` follows the facts the CI gate of ADR-902 decides by (`red_checks`, `light_missing`, `checks`), and only a person's hold (`draft_hold` `held`) is a hold; an unread timeline never sends a pull request back to draft.
 - The hub's own status `agent/hub` is no check of the head (`hubfacts.HUB_STATUS`), so the explanation never counts against the head it explains.
 - Its delivery back to the hub moves no `hub.core_pull.changed_at`, so the facts stay fresh after the hub's own write and the explanation is not followed by `assessment_pending` and back again.
