@@ -600,6 +600,13 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     reason: 'the ready rules of the catalog as radio buttons of the dialog of a new rule (at most 20)',
   },
 
+  'src/ui/screens/merge-rules/MergeRulesScreen.tsx': {
+    count: 3,
+    reason:
+      'native <option>s of the form of one rule: the coordinated core repositories (a handful, at most 100), the two ' +
+      'times of the merge and the two choices of whose pull requests; the rules themselves are a ' +
+      'ResponsiveTable of ten and the windowed list `merge-rules`',
+  },
   'src/ui/screens/members/MembersScreen.tsx': { count: 1, reason: 'native <option>s of the org workgroups' },
   'src/ui/screens/messages/MessagesScreen.tsx': {
     count: 1,

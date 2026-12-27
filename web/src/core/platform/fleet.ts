@@ -37,6 +37,7 @@ import {
   count,
   isCapacity,
 } from '../org/capacity';
+import { type DeviceFeatureDifference, isDeviceFeatureDifference } from '../org/feature-difference';
 import { type DeviceRunnerVersion, isDeviceRunnerVersion } from '../org/runner-version';
 import { type DeviceStartFailures, isDeviceStartFailures } from '../org/start-failures';
 import { withHostName, withNameHint } from '../org/name-hint';
@@ -112,6 +113,9 @@ export interface FleetDevice extends CapacityFigures {
   /** The share of the resource that binds most on the host (`fleet-status.ts`, the hub's `load_use`); null or absent
    *  when the hub has no figure or is older. */
   readonly load_use?: LoadUse | null;
+  /** The features by which the device differs from the other runner devices (rule E-78); null or absent when it does
+   *  not differ, is not compared, or an older hub sent none. */
+  readonly feature_difference?: DeviceFeatureDifference | null;
 }
 
 /** The runner version of a device when the hub judged it below the minimum (the badge "Outdated"), else null. */
@@ -508,6 +512,7 @@ function device(item: unknown): FleetDevice | null {
     start_failures: isDeviceStartFailures(item.start_failures) ? item.start_failures : null,
     status: statusOf(item.status),
     load_use: loadUseOf(item.load_use),
+    feature_difference: isDeviceFeatureDifference(item.feature_difference) ? item.feature_difference : null,
   };
 }
 

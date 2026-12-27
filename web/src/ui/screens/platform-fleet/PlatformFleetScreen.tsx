@@ -125,6 +125,7 @@ import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
 import { type RowProps, WindowedList } from '../../lists/WindowedList';
 import { useAppEnv } from '../../shell/context';
+import { FeaturesDiffer } from '../devices/FeaturesDiffer';
 import { NotAvailable } from '../errors/pages';
 import { ActionDialog, BUTTON, DANGER } from '../members/ActionDialog';
 import { MemoryBadge, MemoryInside } from '../monitoring/memory';
@@ -407,7 +408,7 @@ function useDeviceItems(fleet: Fleet | null, names: KnownNames): readonly Device
 
 /** The name of a device as the way to its page, in the plain look of a table's title (the copy control of its ID is
  *  the row menu's "Copy ID"), with its hardware model smaller below it where the name is not already the hardware
- *  name. A label shown without the hardware it also writes (`shortLabel`) keeps its whole text as the link's title. */
+ *  name, and below that the features by which it differs from the other runner devices (rule E-78). A label shown without the hardware it also writes (`shortLabel`) keeps its whole text as the link's title. */
 function DeviceName({ item }: { readonly item: DeviceItem }) {
   const { full } = item.shown;
   return (
@@ -430,6 +431,9 @@ function DeviceName({ item }: { readonly item: DeviceItem }) {
           {item.model}
         </span>
       )}
+      {/* rule E-78: the hub names the features by which this runner device differs from the others; that describes the
+          device and is no state, so it stands with its name, never beside its one state */}
+      <FeaturesDiffer difference={item.device.feature_difference} testId="platform-fleet.device.features-differ" />
     </span>
   );
 }
@@ -1478,6 +1482,7 @@ function Group(props: {
             size={VM_FIRST}
             page={VM_PAGE}
             maxRows={VM_MAX_ROWS}
+            byHand
             testId={`platform-fleet.vms.${entry.group}`}
             className="flex min-w-0 flex-col divide-y divide-gray-100"
             rowClassName="min-w-0 py-2"

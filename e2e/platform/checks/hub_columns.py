@@ -290,6 +290,7 @@ platform_entry: logs | seq:number entry_text:json entry_hash:code type:code subj
 platform_policy: logs | name:code on:flag seq:number
 platform_role: logs | user_id:uuid role:code granted_seq:number revoked_seq:number
 support_access: support | wg_id:uuid user_id:uuid granted_seq:number first_at:time
+support_access_due: support | id:uuid org_id:uuid user_id:uuid wg_ids:uuids at:time
 support_person: support | user_id:uuid active:flag name:operator changed_at:time
 support_release: support | wg_id:uuid org_id:uuid access:code granted_seq:number granted_at:time
 pr_link: contexts | wg_id:uuid@ids epoch:number tag:code task_id:uuid@ids session_id:uuid@ids created_at:time
@@ -395,6 +396,7 @@ task_follow: tasks | task_id:uuid org_id:uuid wg_id:uuid topic_id:uuid requested
   rule_id:uuid run_id:uuid
 task_mode: modes | task_id:uuid mode:code version:number state:code chosen_by:uuid way:code op_id:uuid
   origin_task:uuid changed_at:time changed_by:uuid reason:code driver_state:json settings_sealed:json@ciphertext
+  wg_id:uuid
 task_attention: attention | task_id:uuid org_id:uuid wg_id:uuid owner_id:uuid category:code reason:code
   ref_kind:code ref_id:uuid since:time seq:number subagents_total:number subagents_active:number updated_at:time
   wait_until:time asked_since:time need:code

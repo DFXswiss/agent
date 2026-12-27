@@ -45,6 +45,12 @@ describe('the rows of a table', () => {
     view.update(table(columns, [...ROWS, { id: 'c', name: 'Gamma' }]));
     expect(cell).toHaveBeenCalledTimes(3);
     expect(names()).toEqual(['Alpha', 'Beta', 'Gamma']);
+    // each row names its key, by which the windowed list finds it
+    expect([...document.querySelectorAll('[data-key]')].map((row) => row.getAttribute('data-key'))).toEqual([
+      'a',
+      'b',
+      'c',
+    ]);
   });
 
   it('render again when a row is a new object, unless the caller names it the same by `same`', () => {

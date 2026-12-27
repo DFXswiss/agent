@@ -13,7 +13,8 @@ only that of an admin of the organization.
   the shared account or the App, and the hub never sees which login belongs to a person (`agent_hub.github.identities`).
 
 Such a pull request is not merged and not taken out of draft by the hub itself (`conditions.NOT_ADMIN`); an admin's
-merge order (`agent_hub.automerge.orders`) or a person's own request still merges it.
+merge order (`agent_hub.automerge.orders`) or a person's own request still merges it. A merge rule whose `pulls` is
+`admins` (`agent_hub.automerge.mergerules`, ADR-1153, amendment of 2026-12-26) asks the same of a pull request.
 """
 
 from __future__ import annotations

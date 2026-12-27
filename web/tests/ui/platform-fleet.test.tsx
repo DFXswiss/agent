@@ -51,6 +51,7 @@ import {
 } from '../core/platform/fleet-fixtures';
 import { infoTexts } from './explained';
 import { mount, names } from './org-world';
+import { readOn } from './reach';
 
 const at = [
   {
@@ -1264,7 +1265,7 @@ describe('platform overview: one device', () => {
     expect(odd).toHaveAttribute('data-tone', 'neutral');
     expect(busy).toHaveTextContent(/^Assigning$/);
     expect(busy).toHaveAttribute('data-tone', 'busy');
-    fireEvent.click(within(group('agent')).getByTestId('platform-fleet.vms.agent.older'));
+    readOn('platform-fleet.vms.agent', group('agent'));
     expect(list).toHaveAttribute('data-shown', String(VM_FIRST + VM_PAGE - 1));
     // the organization of the fixture is not the admin's and the hub did not describe it
     openValues(within(list).getAllByTestId('platform-fleet.vm')[0]!);
@@ -3425,5 +3426,45 @@ describe('platform overview: device monitoring judges the physical host only (08
     expect(within(room).getByTestId('platform-fleet.device.room.promised')).toHaveTextContent(
       /^Arbeitsspeicher den VMs zugesagt \(reserviert\)16 GiB von 24 GiB$/,
     );
+  });
+});
+
+describe('platform overview: a device that differs from the other runner devices (rule E-78)', () => {
+  const UNKNOWN = '01930014-0000-7000-8000-000000000017';
+  const OLDER_HUB = '01930014-0000-7000-8000-000000000018';
+  const row = (device: string) => devices().find((item) => item.dataset.device === device)!;
+
+  it('names the features by which a device differs below its name, never beside its one state', async () => {
+    for (const path of ['/platform/fleet', '/platform/fleet/all']) {
+      const w = await adminWorld();
+      w.client.on(GET, () =>
+        fleetBody(w, {
+          devices: [
+            deviceJson({ feature_difference: { extra: ['ci.checks', 'github.operator'], missing: ['vnc'] } }),
+            deviceJson({ device_id: OTHER_DEVICE, feature_difference: { extra: [], missing: ['vnc'] } }),
+            deviceJson({ device_id: UNKNOWN, feature_difference: null }),
+            deviceJson({ device_id: OLDER_HUB }),
+          ],
+          vms: [],
+          summary: { devices: 4, online: 4, paused: 0, vms: 0, memory_alarms: 0, active_vms: 0, active_sessions: 0 },
+        }),
+      );
+      mount(w, at, path);
+      await waitFor(() => expect(devices()).toHaveLength(4));
+      const badge = (device: string) => within(row(device)).queryByTestId('platform-fleet.device.features-differ');
+      expect(badge(DEVICE)).toHaveTextContent(
+        /^Differs from the other devicesonly here: ci\.checks, github\.operator · missing here: vnc$/,
+      );
+      expect(within(row(DEVICE)).getByTestId('platform-fleet.device.features-differ.state')).toHaveAttribute(
+        'data-tone',
+        'warn',
+      );
+      // with the name, below the model: the row keeps exactly one state
+      expect(within(row(DEVICE)).getByTestId('platform-fleet.device.name')).toContainElement(badge(DEVICE));
+      expect(within(row(DEVICE)).getAllByTestId('platform-fleet.device.status')).toHaveLength(1);
+      expect(badge(OTHER_DEVICE)).toHaveTextContent(/^Differs from the other devicesmissing here: vnc$/);
+      for (const device of [UNKNOWN, OLDER_HUB]) expect(badge(device)).toBeNull();
+      cleanup();
+    }
   });
 });

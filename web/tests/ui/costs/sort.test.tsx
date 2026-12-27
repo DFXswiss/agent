@@ -7,6 +7,7 @@ import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ADA, BOB, ORG, overview, person, personAnswer, personTask, topTask } from '../../core/costs/fixtures';
 import { open, paramsOf } from './world';
+import { readOn } from '../reach';
 
 vi.mock('../../../src/ui/charts/UPlotChart', () => ({ default: () => <p data-testid="uplot" /> }));
 vi.mock('../../../src/ui/pulls/hooks', () => ({ useTaskTitle: () => ({ status: 'missing' }) }));
@@ -136,7 +137,7 @@ describe("one person's tasks, in another order", () => {
         : personAnswer(ADA, [personTask(task(1), 1, true)], 'c2');
     });
     await waitFor(() => expect(numbers()).toEqual(['1']));
-    fireEvent.click(screen.getByTestId('costs.person.page.rows.load-more'));
+    readOn('costs.person.page.rows');
     await waitFor(() => expect(numbers()).toEqual(['1', '2']));
     await orderBy('number');
     await waitFor(() => expect(numbers()).toEqual(['9']));
@@ -144,7 +145,7 @@ describe("one person's tasks, in another order", () => {
     expect(last.sort).toBe('number_desc');
     expect(last.before).toBeUndefined();
     // the next page of the new order goes on from the new order's cursor
-    expect(screen.getByTestId('costs.person.page.rows.load-more')).toBeVisible();
+    expect(screen.getByTestId('costs.person.page.rows.older')).toBeInTheDocument();
   });
 });
 
@@ -158,7 +159,7 @@ describe("one person's tasks", () => {
     await waitFor(() => expect(numbers()).toEqual(['4']));
     expect(paramsOf(targets()[0]!).sort).toBe('real_asc');
     expect(head('real')).toHaveAttribute('data-sorted', 'asc');
-    fireEvent.click(screen.getByTestId('costs.person.page.rows.load-more'));
+    readOn('costs.person.page.rows');
     await waitFor(() => expect(numbers()).toEqual(['4', '5']));
     expect(paramsOf(targets()[1]!)).toMatchObject({ sort: 'real_asc', before: 'c2' });
     fireEvent.change(screen.getByRole('searchbox', { name: 'Search by task number' }), {

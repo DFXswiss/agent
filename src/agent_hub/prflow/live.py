@@ -68,7 +68,9 @@ Each intent is carried out at most once:
    then gets what it names from kept data only (`_filled`): the node ID the central reader keeps, and the runs `runs.py`
    picks from the mirror (`agent_hub.ghmirror.runs`). While either is missing or not current the intent is `deferred` as
    well, never guessed. A write that needs the repository's light workflows (`LIGHT_KINDS`) while the hub knows none is
-   held without a record, counted as `held:no_light_workflows`. An approval nothing kept proves is claimed and refused
+   held without a record, counted as `held:no_light_workflows`, and so is one to a repository of an account GitHub did
+   not answer for yet, as `held:scope_unknown` (`OrgWriters.undecided`, ADR-2842): neither holds the next writes. An
+   approval nothing kept proves is claimed and refused
    with the reason. A stale intent is recorded at once; any other is claimed (`claimed`), and the transaction commits.
 2. The job hands the claimed write to the writer outside every database transaction, so a call to GitHub holds no row
    and no lock a request waits for (ADR-1191 section 3).
@@ -378,6 +380,18 @@ class OrgWriters:
         found = None if org is None else self._writers.get(org)
         return found if found is not None and found.available() else None
 
+    def decides(self, org: UUID | None, repo: str) -> bool:
+        """Whether the available writer of `org` can say now if it reaches `repo` (`ready_writer.ReadyWriter.decides`);
+        a writer without that question always can."""
+        found = self.writer_of(org)
+        asked = getattr(found, "decides", None)
+        return found is not None and (asked is None or bool(asked(repo)))
+
+    def undecided(self, org: UUID | None, repo: str) -> bool:
+        """`org` has an available writer that cannot say yet if it reaches `repo` (`decides`): a write there waits
+        without a record. Without an available writer the write itself is refused (`ORG_REFUSED`)."""
+        return self.writer_of(org) is not None and not self.decides(org, repo)
+
     def registered(self, org: UUID) -> bool:
         """The hub's start registered a writer of `org`, whether or not it can write now."""
         return org in self._writers
@@ -433,6 +447,9 @@ _NODE_ID = re.compile(r"[A-Za-z0-9_=+/-]{1,128}")
 """The form of a node ID the central reader keeps (`hub.core_pull.node_id`)."""
 _ENDED = 409
 """GitHub's answer to a cancellation or re-run of a run that already ended or already runs again: nothing left to do."""
+SCOPE_UNKNOWN = "scope_unknown"
+"""The refusal of a write to a repository on which GitHub's answer does not decide yet (`github_access.Scope.decides`,
+ADR-2842): it passes by itself, so the write is never refused for good."""
 PLATFORM_CI = "platform_ci"
 """The refusal of a start or re-run of GitHub workflows of a repository whose light checks the platform runs itself
 (`light.PLATFORM`): the CI controller starts them on the Review 1 record, and no runner takes its GitHub jobs."""
@@ -771,12 +788,19 @@ def _revalidated(
 
 
 def _claim(
-    connection: Any, row: Sequence[Any], now: datetime, assessor: Assessor, *, mirror: bool = False
+    connection: Any,
+    row: Sequence[Any],
+    now: datetime,
+    assessor: Assessor,
+    *,
+    mirror: bool = False,
+    undecided: Callable[[UUID | None, str], bool] | None = None,
 ) -> tuple[str | None, Write | None]:
     """Step 1 of the module docstring: (`stale`, None) for an intent recorded stale, (`FOREIGN`, None) for one recorded
     refused because its repository belongs to another organization, (`DEFERRED` or `HELD` with a reason, None) for one
     left for the next pass without a record, (`claimed`, its write) for one claimed, (None, None) when another process
-    holds its lock or claimed it first."""
+    holds its lock or claimed it first. `undecided` (`OrgWriters.undecided`) holds a write to a repository on which
+    GitHub's answer does not decide yet."""
     org, key = cast(UUID, row[0]), str(row[5])
     locked = connection.execute("SELECT pg_try_advisory_xact_lock(%s, hashtext(%s))", (LOCK, key)).fetchone()
     if not locked or not locked[0]:
@@ -788,6 +812,8 @@ def _claim(
     if isinstance(found, str) and (found == DEFERRED or found.startswith(HELD)):
         return found, None
     write = found if isinstance(found, Write) else None
+    if write is not None and undecided is not None and undecided(write.org, write.repo):
+        return f"{HELD}{SCOPE_UNKNOWN}", None
     outcome = found if isinstance(found, str) else CLAIMED
     connection.execute(_RUN, (uuid7(), org, key, outcome, now))
     return outcome, write
@@ -795,14 +821,16 @@ def _claim(
 
 def _carried_out(row: Sequence[Any], write: Write, writer: Writer) -> tuple[str, bool]:
     """Step 2 of the module docstring, outside every transaction: the outcome of the write, and whether the job sends
-    nothing for a while (`HOLD`): a rate limit, or a failure before anything was sent. A marked start is
-    `prflow.dispatch`'s, whose recovery follows its own rule, so it is never `store.AGAIN`."""
+    nothing for a while (`HOLD`): a rate limit, or a failure before anything was sent. A write to a repository on which
+    GitHub's answer stopped deciding after the claim (`SCOPE_UNKNOWN`) concerns that account alone and holds nothing. A
+    marked start is `prflow.dispatch`'s, whose recovery follows its own rule, so it is never `store.AGAIN`."""
     try:
         writer.write(write)
     except WriteRefused as refused:
         again = refused.passes and write.detail.get(RECORDS) != "true"
         start = store.UNSENT if refused.unsent else store.AGAIN if again else "refused:"
-        return f"{start}{refused.code}"[: len("refused:") + 40], refused.limited or refused.unsent
+        rest = refused.limited or (refused.unsent and refused.code != SCOPE_UNKNOWN)
+        return f"{start}{refused.code}"[: len("refused:") + 40], rest
     except Exception:  # an error the writer did not name is recorded as `failed` and never stops the pass
         LOG.exception("prflow.live key=%s org=%s failed", row[5], row[0])
         return "failed", False
@@ -822,11 +850,13 @@ def _one(
 ) -> str:
     """Steps 1 to 3 of the module docstring for one pending intent, whose requests `pace` counts; the name it is counted
     by. `clock` gives the time of its outcome (None: `now`)."""
-    if isinstance(writer, OrgWriters) and writer.waits(cast(UUID, row[0])):
+    orgs = writer if isinstance(writer, OrgWriters) else None
+    if orgs is not None and orgs.waits(cast(UUID, row[0])):
         return DEFERRED  # registered but not ready, or held by a rate limit: the write waits without a record
+    undecided = None if orgs is None else orgs.undecided
     try:
         with transaction(pool) as connection:
-            outcome, write = _claim(connection, row, now, assessor, mirror=mirror)
+            outcome, write = _claim(connection, row, now, assessor, mirror=mirror, undecided=undecided)
         if write is not None:
             if pace is not None:
                 pace.spend(requests_of(write))
