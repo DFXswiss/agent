@@ -235,7 +235,6 @@ export function OpenStepsPage({ org }: { readonly org: string }) {
       loading={loading}
       onLoadMore={next}
       failed={error !== null}
-      byScroll
     />
   );
 }

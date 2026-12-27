@@ -232,7 +232,7 @@ def inputs_of(
     conditions = Conditions(
         merge_order=origin == ORDER,
         self_merge=selfmerge.on(),
-        review2_after=selfmerge.review2_after(request.repo, request.base),
+        review2_after=selfmerge.review2_after(facts, request.base),
     )
     found = None
     if fresh:

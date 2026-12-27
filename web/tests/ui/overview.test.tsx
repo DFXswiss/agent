@@ -19,6 +19,7 @@ import { idOf } from '../core/log/world';
 import { taskRow, type TaskWorld, taskWorld } from '../core/tasks/world';
 import { appStandIn } from './app-stand-in';
 import { explained } from './explained';
+import { readOn } from './reach';
 
 /** The full list (`/o/:org/tasks/all`); by default with "More filters" opened by the address (`?filters=1`). */
 function mount(t: TaskWorld, locale: 'en' | 'de' = 'en', query = '?filters=1') {
@@ -410,12 +411,12 @@ describe('task overview', () => {
     );
     mount(t);
     fireEvent.click(screen.getByTestId('tasks.mode.board'));
-    await screen.findByTestId('tasks.more');
+    await screen.findByTestId('tasks.board.window.older');
     expect(screen.getAllByTestId('tasks.board.card')).toHaveLength(1);
     expect(screen.getByTestId('tasks.board.empty.working')).toHaveTextContent('No tasks in this column');
-    fireEvent.click(screen.getByTestId('tasks.more'));
+    readOn('tasks.board.window');
     await waitFor(() => expect(screen.getAllByTestId('tasks.board.card')).toHaveLength(2));
-    expect(screen.queryByTestId('tasks.more')).toBeNull();
+    expect(screen.queryByTestId('tasks.board.window.older')).toBeNull();
   });
 
   it('keeps one overview list row within its element budget', async () => {
@@ -787,9 +788,9 @@ describe('task overview', () => {
     fireEvent.click(screen.getByText('Try again'));
     await waitFor(() => expect(screen.getAllByTestId('tasks.row')).toHaveLength(1));
     expect(screen.getByTestId('tasks.row.wg')).toHaveTextContent('Workgroup');
-    fireEvent.click(screen.getByTestId('tasks.more'));
+    readOn('tasks.list');
     await waitFor(() => expect(screen.getAllByTestId('tasks.row')).toHaveLength(2));
-    expect(screen.queryByTestId('tasks.more')).toBeNull();
+    expect(screen.queryByTestId('tasks.list.older')).toBeNull();
   });
 
   it('loads older pages on its own (bounded) while the title search finds too few rows', async () => {
@@ -814,7 +815,7 @@ describe('task overview', () => {
     // no "Load more" click: the match on the next page appears, and the end of the lists ends the loading
     await waitFor(() => expect(titles()).toEqual(['Hidden invoice']));
     expect(pages).toHaveLength(2);
-    expect(screen.queryByTestId('tasks.more')).toBeNull();
+    expect(screen.queryByTestId('tasks.list.older')).toBeNull();
     fireEvent.change(screen.getByTestId('tasks.filter.search'), { target: { value: 'nothing' } });
     expect(await screen.findByTestId('tasks.empty')).toHaveTextContent('No task matches the filters.');
     expect(screen.queryByTestId('tasks.list-loading')).toBeNull();
