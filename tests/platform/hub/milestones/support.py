@@ -242,8 +242,8 @@ class Board:
         if connection is not None:
             connection.execute(query, params)
             return
-        with self.hub.pool.connection() as connection, connection.transaction():
-            connection.execute(query, params)
+        with self.hub.pool.connection() as own, own.transaction():
+            own.execute(query, params)
 
     def transitions(self, milestone: str) -> list[tuple[Any, ...]]:
         """`(seq, state, reasons, cause, notified is not null)` of every recorded transition."""
