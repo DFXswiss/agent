@@ -180,9 +180,10 @@ def _seed(database: HubDatabase, clock: FixedClock) -> UUID:
         )
         run(
             "INSERT INTO hub.merge_request (id, org_id, wg_id, repo, number, base, head_sha, actor_kind, origin,"
-            " idempotency_key, state, created_at, updated_at, ended_at) SELECT gen_random_uuid(), %s, %s, %s,"
+            " idempotency_key, state, merge_sha, created_at, updated_at, ended_at)"
+            " SELECT gen_random_uuid(), %s, %s, %s,"
             f" CASE WHEN n <= %s THEN %s ELSE n END, 'develop', {_sha('n %% %s')}, 'hub', 'auto_merge',"
-            " 'invented-' || n, 'merged', %s, %s, %s FROM generate_series(1, %s::integer) n",
+            f" 'invented-' || n, 'merged', {_sha('n')}, %s, %s, %s FROM generate_series(1, %s::integer) n",
             (ORG, WG, REPO, ROWS, NUMBER, HEADS, now, now, now, 10 * ROWS),
         )
         # the coordinator's rows of the task, the repository's earlier results, and the rest of the audit

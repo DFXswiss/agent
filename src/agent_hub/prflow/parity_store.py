@@ -203,7 +203,7 @@ def _runs(
         params = (mirror[0], list(heads[start : start + HEADS]), mirror[1], files)
         # a run that names other pull requests alone belongs to them
         rows = _all(connection, RUNS, params)
-        found += [parity.Run(*row[:6], bool(row[6]), *row[7:9]) for row in rows if not row[9] or number in row[9]]
+        found += [parity.Run(*row[:9]) for row in rows if not row[9] or number in row[9]]
     return tuple(found)
 
 

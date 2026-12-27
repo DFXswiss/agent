@@ -33,7 +33,7 @@ from tests.platform.hub.conftest import FixedClock, HubDatabase
 Pool = ConnectionPool[psycopg.Connection[Any]]
 OWN = "invented-org/invented-core"
 """A repository whose light workflows its trusted file names, with automatic retries."""
-AGENT = "DFXswiss/agent"
+AGENT = "dfxswiss/agent"
 """The repository whose retries are a person's (`light.manual_retry`), which the merge queue knows as well."""
 A, B, C = "a" * 40, "b" * 40, "c" * 40
 FLOW = ".github/workflows/ci.yml"
@@ -54,7 +54,7 @@ class Scene:
     def __init__(self, database: HubDatabase, owner: Any, writer: Any, name: str) -> None:
         self.owner, self.writer, self.name = owner, writer, name
         self.org, self.wg, self.task, self.repo = (UUID(str(uuid7())) for _ in range(4))
-        self.login = name.lower().split("/")[0]
+        self.login = name.split("/", maxsplit=1)[0]
         with database.admin(autocommit=False) as admin, admin.transaction():
             admin.execute("SET LOCAL session_replication_role = replica")
             admin.execute(
@@ -79,7 +79,7 @@ class Scene:
             "INSERT INTO hub.gh_repo (id, owner, owner_id, owner_login, full_name, private, fork, archived,"
             " default_ref, fact_digest, seq, as_of, written_at, source) VALUES (70, %s, 70, %s, %s, false, false,"
             " false, 'develop', %s, 1, now(), now(), 'delivery')",
-            (self.login, self.login, name.lower(), b"\x00" * 32),
+            (self.login, self.login, name, b"\x00" * 32),
         )
 
     def pull(self, number: int = 7, *, state: str = "open", closed_at: datetime | None = None, head: str = A) -> None:
@@ -232,18 +232,19 @@ class Scene:
         user = origin == "api"
         self.owner.execute(
             "INSERT INTO hub.merge_request (id, org_id, wg_id, repo, number, base, head_sha, actor_kind, actor_id,"
-            " grant_id, origin, idempotency_key, state, created_at, updated_at, ended_at)"
-            " VALUES (%s, %s, %s, %s, 7, 'develop', %s, %s, %s, %s, %s, 'invented-key', 'merged', %s, %s, %s)",
+            " grant_id, origin, idempotency_key, state, merge_sha, created_at, updated_at, ended_at)"
+            " VALUES (%s, %s, %s, %s, 7, 'develop', %s, %s, %s, %s, %s, 'invented-key', 'merged', %s, %s, %s, %s)",
             (
                 uuid7(),
                 self.org,
                 self.wg,
-                self.name.lower(),
+                self.name,
                 head,
                 "user" if user else "hub",
                 uuid7() if user else None,
                 uuid7() if user else None,
                 origin,
+                C,
                 at,
                 at,
                 at,
@@ -263,14 +264,12 @@ class Scene:
 
 def _pass(pool: Pool, now: datetime, enabled: frozenset[str] = SWITCHES) -> dict[str, int]:
     switches = features.Switches("local", enabled)
-    return parity_store.run(
-        SimpleNamespace(pool=pool, clock=lambda: now, config=SimpleNamespace(features=switches))  # type: ignore[arg-type]
-    )
+    return parity_store.run(SimpleNamespace(pool=pool, clock=lambda: now, config=SimpleNamespace(features=switches)))
 
 
 @pytest.fixture
 def scene(migrated_db: HubDatabase, owner: Any, writer: Any) -> Callable[[str], Scene]:
-    return lambda name=OWN: Scene(migrated_db, owner, writer, name)
+    return lambda name: Scene(migrated_db, owner, writer, name)
 
 
 def _cases(details: list[dict[str, Any]]) -> set[tuple[str, str, str]]:
@@ -297,8 +296,8 @@ AGREEMENTS: dict[str, tuple[str, Build, set[tuple[str, str, str]]]] = {
     "the coordinator's jobs": (
         OWN,
         _steps(
-            *(lambda s, k=k: s.intent(k) for k in ("review_2", "fix_review", "fix_checks", "conflict")),  # type: ignore[misc]
-            *(lambda s, k=k: s.job(k, _at(5)) for k in ("review_2", "fix_review", "fix_checks", "conflict")),  # type: ignore[misc]
+            *(lambda s, k=k: s.intent(k) for k in ("review_2", "fix_review", "fix_checks", "conflict")),
+            *(lambda s, k=k: s.job(k, _at(5)) for k in ("review_2", "fix_review", "fix_checks", "conflict")),
         ),
         {(kind, "agree", "matched") for kind in ("review_2", "fix_review", "fix_checks", "conflict")},
     ),
