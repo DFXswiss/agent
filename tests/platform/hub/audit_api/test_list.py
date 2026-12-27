@@ -38,6 +38,7 @@ from tests.platform.contracts.audit_details import valid_detail
 from tests.platform.hub.agents.support import stored_agent
 from tests.platform.hub.monitoring.support import Watch
 from tests.platform.hub.orgs.support import Actor, new_id
+from tests.platform.hub.walking import refused
 
 EVERY_TIME = Window()
 

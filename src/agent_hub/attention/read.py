@@ -289,9 +289,7 @@ COUNTERS = ("needs_decision", "needs_decision_mine", "blocked", "working", "done
 MINE_TASKS = "needs_decision_mine_tasks"
 """The tasks of `needs_decision_mine`, without the deploy requests (module docstring)."""
 SUMMARY_FIELDS = tuple(
-    dict.fromkeys(
-        (*COUNTERS, MINE_TASKS, *(f"open_{name}" for name in (*SITUATIONS, *OVERVIEW)), "open_total")
-    )
+    dict.fromkeys((*COUNTERS, MINE_TASKS, *(f"open_{name}" for name in (*SITUATIONS, *OVERVIEW)), "open_total"))
 )
 """Every field of `summary` (`open_working` is both a situation and an overview)."""
 

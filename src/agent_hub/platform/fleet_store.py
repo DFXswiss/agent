@@ -12,8 +12,9 @@ statement returns the answer's bytes only when the stored number or `built_at` d
 reader's orgs alone. The builder keeps the answer it stored as that copy (`Builds._built`), so no request of its process
 reads the bytes of its builds, the first one after a build neither; only an answer another process stored is read once.
 So a request holds its pooled connection for a read of one small row and decodes nothing large while no other process
-stored an answer, and the database still decides every time which answer is current. Whether a listed device holds other `fleet.Marks` now than in the build is compared by the
-database in the same statement (`fleet.MARK_SQL`); only the values of the changed ones come.
+stored an answer, and the database still decides every time which answer is current. Whether a listed device holds
+other `fleet.Marks` now than in the build is compared by the database in the same statement (`fleet.MARK_SQL`); only
+the values of the changed ones come.
 
 **Pages read only their rows.** The build also prepares the index of the answer - where each row begins, every order and
 what the filters compare (`fleet_pages.prepared`) - and stores it in the same statement (`pages`, migration
@@ -189,12 +190,12 @@ class Copy:
 
 
 class Copies:
-    """The copy of the newest stored answer one hub process built (`Builds._built`) or read (`read`): a request reads only the number and the
-    `built_at` of the stored answer with the right and takes the bytes from here while both are the same (a conditional
-    read, as an HTTP client with its `ETag`), so no request transfers or decodes the answer of a build another request
-    of the process read already. The database decides each time: a copy of another number or another `built_at` is
-    never served. Also the answer laid over with the `fleet.Marks` the database holds now, for the next request that
-    finds the same ones."""
+    """The copy of the newest stored answer one hub process built (`Builds._built`) or read (`read`): a request reads
+    only the number and the `built_at` of the stored answer with the right and takes the bytes from here while both are
+    the same (a conditional read, as an HTTP client with its `ETag`), so no request transfers or decodes the answer of
+    a build another request of the process read already. The database decides each time: a copy of another number or
+    another `built_at` is never served. Also the answer laid over with the `fleet.Marks` the database holds now, for
+    the next request that finds the same ones."""
 
     def __init__(self) -> None:
         self.copy: Copy | None = None
@@ -268,11 +269,13 @@ def read(pool: Any, user: UUID, copies: Copies) -> Stored | None:
     return Stored(row[3], known, copies, marks, frozenset(str(org) for org in row[1]))
 
 
-def store(connection: Any, built_at: datetime, body: dict[str, Any], pulls: list[dict[str, Any]], marks: str) -> Copy | None:
+def store(
+    connection: Any, built_at: datetime, body: dict[str, Any], pulls: list[dict[str, Any]], marks: str
+) -> Copy | None:
     """Store the answer `body` built for `built_at` (`fleet.overview` without `fleet.CI_PULLS`, which is `pulls`) with
     what its devices held of their `fleet.Marks` in the build's snapshot (`fleet.raw_marks`) and the index of its pages
     (`fleet_pages.prepared`, `STORE_SQL`). The stored answer as a copy of this process, None without the row."""
-    answer, places = fleet.written(body)
+    answer, places = fleet.encoded(body)
     pages = fleet_pages.prepared(body, places, pulls)
     row = connection.execute(STORE_SQL, (built_at, answer, Jsonb(pulls), marks, pages)).fetchone()
     return None if row is None else Copy(int(row[0]), built_at, answer, pages, None)
@@ -292,9 +295,7 @@ class Builds:
     """The builder of one hub app (`builds_of`, module docstring): one task at a time, started by a reader's `ask` or
     the hub's `start`, each step on the builder's own worker thread."""
 
-    def __init__(
-        self, pool: Any, clock: Callable[[], datetime], build: Build, copies: Copies | None = None
-    ) -> None:
+    def __init__(self, pool: Any, clock: Callable[[], datetime], build: Build, copies: Copies | None = None) -> None:
         self._pool, self._clock, self._build = pool, clock, build
         self._copies = Copies() if copies is None else copies
         self._asked = False

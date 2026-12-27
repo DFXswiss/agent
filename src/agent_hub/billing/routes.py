@@ -70,7 +70,8 @@ _TASK_PAGE = (
     f"WITH g AS MATERIALIZED (SELECT GROUPING(session_id) AS per_person, session_id, triggered_by, {CHARGE_SUMS}"
     " FROM hub.charge WHERE task_id = %(task)s GROUP BY GROUPING SETS ((session_id), (triggered_by))),"
     " s AS (SELECT session_id AS id, tokens_usd, runtime_usd, tokens, runtime_ms FROM g WHERE per_person = 0)"
-    " SELECT 0, p.* FROM (SELECT * FROM s WHERE %(before)s::uuid IS NULL OR id < %(before)s::uuid"
+    " SELECT 0, p.id, p.tokens_usd, p.runtime_usd, p.tokens, p.runtime_ms"
+    " FROM (SELECT * FROM s WHERE %(before)s::uuid IS NULL OR id < %(before)s::uuid"
     " ORDER BY id DESC LIMIT %(limit)s) p"
     " UNION ALL SELECT 1, NULL, count(*), coalesce(sum(tokens_usd + runtime_usd), 0), 0, 0 FROM s"
     " UNION ALL SELECT 2, triggered_by, tokens_usd, runtime_usd, tokens, runtime_ms FROM g WHERE per_person = 1"
@@ -283,9 +284,7 @@ async def get_task_charges(
     return await asyncio.to_thread(_task, context, user, task_id, read)
 
 
-@router.get(
-    "/v1/tasks/{task}/charges/people", auth="browser", right="task:read", read_resource="task.charges.people"
-)
+@router.get("/v1/tasks/{task}/charges/people", auth="browser", right="task:read", read_resource="task.charges.people")
 async def get_task_charges_people(
     context: Context, principal: CurrentPrincipal, task: str, *, before: str | None = None, limit: str | None = None
 ) -> dict[str, Any]:

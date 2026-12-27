@@ -39,7 +39,7 @@ from tests.platform.hub.models.test_quotas import _subscription
 from tests.platform.hub.orgs.support import Actor, PlatformLog, insert_platform_entries, new_id
 from tests.platform.hub.tasks.support import audit_rows
 from tests.platform.hub.usage.support import Meter, window
-from tests.platform.hub.walking import refused
+from tests.platform.hub.walking import refused, walk
 
 FIXTURES = Path(__file__).resolve().parents[4] / "contracts" / "fixtures" / "api" / "subscriptions-summary.response"
 SHOWN = Path(__file__).with_name("subscriptions-summary.shown.json")

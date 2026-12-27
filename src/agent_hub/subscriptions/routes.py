@@ -68,7 +68,7 @@ from __future__ import annotations
 
 import asyncio
 import json
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from datetime import datetime
 from typing import Annotated, Any, Literal
 from uuid import UUID
@@ -290,6 +290,7 @@ async def get_subscriptions(
     def own(connection: Any, page_of: ordered.Wanted) -> dict[str, Any]:
         # every record of this list is one of the first program
         held = store.owner_records(connection, user) if which.provider in (None, usage.PROVIDER) else []
+        rows: Sequence[Mapping[str, Any]]
         if asked.judges:
             judged = asked.chosen(held, lambda records: store.rows_for(connection, user, now, records))
             found = ordered.page(
@@ -508,7 +509,7 @@ async def get_subscription_limits(
 
     def work(connection: Any) -> dict[str, Any]:
         identity = orgowned.manageable(connection, record_id, user, enabled=enabled, programs=programs)
-        return refusals.answer(connection, identity, identity.owner.id, after, now, size)
+        return refusals.answer(connection, identity, identity.owner.id, after, now, size=size)
 
     if size is not None:
         return await asyncio.to_thread(snapshot.read, context.pool, work)

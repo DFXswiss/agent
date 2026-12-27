@@ -27,7 +27,17 @@
       "type": "array",
       "maxItems": 200,
       "items": {
-        "type": "object"
+        "anyOf": [
+          {
+            "$ref": "#/$defs/passkey"
+          },
+          {
+            "$ref": "#/$defs/agent"
+          },
+          {
+            "$ref": "#/$defs/session"
+          }
+        ]
       }
     },
     "next_before": {
@@ -48,69 +58,66 @@
     "total"
   ],
   "additionalProperties": false,
-  "allOf": [
+  "anyOf": [
     {
-      "if": {
-        "properties": {
-          "kind": {
-            "const": "passkey"
+      "type": "object",
+      "description": "the entries of the kind `passkey`",
+      "properties": {
+        "user_id": {},
+        "kind": {
+          "const": "passkey"
+        },
+        "restricted": {},
+        "entries": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/passkey"
           }
         },
-        "required": [
-          "kind"
-        ]
+        "next_before": {},
+        "total": {}
       },
-      "then": {
-        "properties": {
-          "entries": {
-            "items": {
-              "$ref": "#/$defs/passkey"
-            }
-          }
-        }
-      }
+      "additionalProperties": false
     },
     {
-      "if": {
-        "properties": {
-          "kind": {
-            "const": "agent"
+      "type": "object",
+      "description": "the entries of the kind `agent`",
+      "properties": {
+        "user_id": {},
+        "kind": {
+          "const": "agent"
+        },
+        "restricted": {},
+        "entries": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/agent"
           }
         },
-        "required": [
-          "kind"
-        ]
+        "next_before": {},
+        "total": {}
       },
-      "then": {
-        "properties": {
-          "entries": {
-            "items": {
-              "$ref": "#/$defs/agent"
-            }
-          }
-        }
-      }
+      "additionalProperties": false
     },
     {
-      "if": {
-        "properties": {
-          "kind": {
-            "const": "session"
+      "type": "object",
+      "description": "the entries of the kind `session`",
+      "properties": {
+        "user_id": {},
+        "kind": {
+          "const": "session"
+        },
+        "restricted": {},
+        "entries": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/session"
           }
         },
-        "required": [
-          "kind"
-        ]
+        "next_before": {},
+        "total": {}
       },
-      "then": {
-        "properties": {
-          "entries": {
-            "items": {
-              "$ref": "#/$defs/session"
-            }
-          }
-        }
-      }
+      "additionalProperties": false
     }
   ],
   "$defs": {

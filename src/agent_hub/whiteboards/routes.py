@@ -55,7 +55,7 @@ def check_filters(connection: Any, user: UUID, filters: read.Filters) -> None:
 
 
 def _list(
-    context: HubContext, user: UUID, filters: read.Filters, before: str | None, limit: int, events: bool
+    context: HubContext, user: UUID, filters: read.Filters, before: str | None, *, limit: int, events: bool
 ) -> dict[str, Any]:
     def work(connection: Any) -> dict[str, Any]:
         check_filters(connection, user, filters)
@@ -82,7 +82,7 @@ async def get_whiteboards(
     if events not in (None, "true"):
         raise HubError("request_invalid", detail={"pointers": ["/events"]})
     user = cast(UUID, principal.principal_id)
-    return await asyncio.to_thread(_list, context, user, filters, before, count, events is not None)
+    return await asyncio.to_thread(_list, context, user, filters, before, limit=count, events=events is not None)
 
 
 def _history(context: HubContext, user: UUID, entry_id: UUID, before: int | None, limit: int | None) -> dict[str, Any]:

@@ -129,7 +129,7 @@ def place_of(before: str | None) -> int | None:
 
 
 def _rows(
-    connection: Connection, user: UUID, now: datetime, kind: str, after: int | None, limit: int
+    connection: Connection, user: UUID, now: datetime, kind: str, *, after: int | None, limit: int
 ) -> tuple[list[tuple[Any, ...]], int]:
     """At most `limit` + 1 rows of the list behind the place `after`, and the number of all its rows."""
     side, order = ("<", " DESC") if kind == SESSION else (">", "")
@@ -162,7 +162,7 @@ def page(
     if found is None:
         raise HubError("not_found")
     own = user == viewer
-    rows, total = _rows(connection, user, now, kind, after, limit) if found[0] else ([], 0)
+    rows, total = _rows(connection, user, now, kind, after=after, limit=limit) if found[0] else ([], 0)
     kept, more = paging.cut(rows, limit)
     return {
         "user_id": str(user),

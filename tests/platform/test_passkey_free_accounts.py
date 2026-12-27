@@ -34,11 +34,16 @@ REVIEWED = {
     "auth/recovery.py": "excludes the active passkeys from new options (an empty list for an agent account)",
     "auth/register.py": "inserts the passkey of a person's registration",
     "auth/sessions.py": "ends a browser session (an agent ends its access with agents revoke)",
+    "me/passkeys.py": "pages of the caller's own passkeys (an agent account has none: an empty list, total 0)",
     "me/recovery_code.py": "the browser's proof for a code replacement; an agent's signed request is its own proof",
     "me/routes.py": "lists the passkeys in GET /v1/me (an empty list for an agent account)",
     "orgs/access.py": (
         "counts a member's passkeys and valid sessions for the admins (ADR-1811): an agent account counts once,"
         " with 0 passkeys and 0 sessions and its agents as its permanent access, never left out"
+    ),
+    "orgs/access_entries.py": (
+        "pages of a member's passkeys, agents or valid sessions for the admins: an agent account has an empty list of"
+        " passkeys and of sessions and its agents in theirs"
     ),
     "orgs/access_totals.py": (
         "the job's count of the same figures for the whole organization (ADR-1811 section 5): an agent account counts"

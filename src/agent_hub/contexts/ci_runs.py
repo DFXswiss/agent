@@ -23,13 +23,12 @@ one probe per run, whatever the number of events of the task or of the platform.
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, cast
 from uuid import UUID
 
 import psycopg
 
 from agent_hub.crypto.encoding import format_time
-from agent_hub.errors import HubError
 from agent_hub.events.read import stored_json
 
 Connection = psycopg.Connection[Any]
@@ -76,15 +75,12 @@ def task_runs(
 ) -> dict[str, Any]:
     """The answer of the route for a task of the workgroup `scope` (module docstring)."""
     of_task = {"task": task, "scope": scope}
-    counted = connection.execute(
-        f"SELECT count(*) FROM ({_RUNS}) counted", {**of_task, "before": _FIRST, "count": RUNS_COUNTED + 1}
-    ).fetchone()
-    if counted is None:  # an aggregate always answers a row
-        raise HubError("internal")
+    statement = f"SELECT count(*) FROM ({_RUNS}) counted"
+    counting = {**of_task, "before": _FIRST, "count": RUNS_COUNTED + 1}
+    counted = cast(tuple[int], connection.execute(statement, counting).fetchone())  # an aggregate always answers a row
     below = _FIRST if before is None else str(before)
     found = [
-        str(row[0])
-        for row in connection.execute(_RUNS, {**of_task, "before": below, "count": limit + 1}).fetchall()
+        str(row[0]) for row in connection.execute(_RUNS, {**of_task, "before": below, "count": limit + 1}).fetchall()
     ]
     runs = sorted(found, reverse=True)[:limit]
     listed: dict[str, list[dict[str, Any]]] = {run: [] for run in runs}

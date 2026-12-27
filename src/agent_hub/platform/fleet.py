@@ -481,7 +481,7 @@ def _item_json(item: dict[str, Any]) -> str:
     return parts[0] + latest.text + parts[1] if isinstance(latest, Latest) else written
 
 
-def written(body: dict[str, Any]) -> tuple[bytes, dict[str, list[int]]]:
+def encoded(body: dict[str, Any]) -> tuple[bytes, dict[str, list[int]]]:
     """The answer as JSON, byte for byte `json.dumps` of it with `_ENCODER`'s arguments, each `Latest` replaced by the
     sample's JSON text, and where each row of its `LISTS` begins: row `n` of a list is
     `answer[at[n] : at[n + 1] - 1]`, so `at` has one place more than the list rows. Written member by member and each
@@ -510,8 +510,8 @@ def written(body: dict[str, Any]) -> tuple[bytes, dict[str, list[int]]]:
 
 
 def encode(body: dict[str, Any]) -> bytes:
-    """The answer as JSON (`written`)."""
-    return written(body)[0]
+    """The answer as JSON (`encoded`)."""
+    return encoded(body)[0]
 
 
 ADMIN_WHERE = "user_id = %s AND role = ANY(%s) AND revoked_seq IS NULL"

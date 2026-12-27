@@ -282,20 +282,48 @@
       ],
       "additionalProperties": false,
       "description": "the items (`sessions_unlisted`, `passkeys`, `agents`) are given together, in every answer but one to a request with `detail=false`, which has none of them",
-      "dependentRequired": {
-        "sessions_unlisted": [
-          "passkeys",
-          "agents"
-        ],
-        "passkeys": [
-          "sessions_unlisted",
-          "agents"
-        ],
-        "agents": [
-          "sessions_unlisted",
-          "passkeys"
-        ]
-      }
+      "anyOf": [
+        {
+          "type": "object",
+          "description": "with the items of the member",
+          "properties": {
+            "user_id": {},
+            "role": {},
+            "own": {},
+            "enabled": {},
+            "joined_at": {},
+            "registered_at": {},
+            "restricted": {},
+            "counts": {},
+            "inactive": {},
+            "sessions_unlisted": {},
+            "passkeys": {},
+            "agents": {}
+          },
+          "required": [
+            "sessions_unlisted",
+            "passkeys",
+            "agents"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "description": "with `detail=false`: the figures alone",
+          "properties": {
+            "user_id": {},
+            "role": {},
+            "own": {},
+            "enabled": {},
+            "joined_at": {},
+            "registered_at": {},
+            "restricted": {},
+            "counts": {},
+            "inactive": {}
+          },
+          "additionalProperties": false
+        }
+      ]
     },
     "totals": {
       "type": "object",

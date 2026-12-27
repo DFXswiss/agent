@@ -66,7 +66,7 @@ ANALYZE hub.step_confirmation
 """
 
 
-def statement_figures(connect: Any, statement: str, values: tuple[Any, ...]) -> tuple[float, float]:
+def statement_figures(connect: Any, statement: str, values: Any) -> tuple[float, float]:
     """The slowest of the `FIRST` first and the `WARM` further executions of `statement` on a new connection, in
     seconds; each runs in a transaction that is rolled back, so a write leaves nothing."""
     durations = []
@@ -115,7 +115,10 @@ def time_statements(hub: Any, user: UUID, agent: UUID) -> dict[str, tuple[float,
                 now + gate.TTL,
             ),
         ),
-        "open list": (person._OPEN, (user, now, person.LIST_LIMIT + 1)),
+        "open list": (
+            f"SELECT {person._COLUMNS} {person._IS_OPEN}{person._ORDER}",
+            {"user": user, "now": now, "limit": person.LIST_LIMIT + 1},
+        ),
     }
     timed = {name: statement_figures(connect, statement, args) for name, (statement, args) in statements.items()}
     for name, (first, warm) in timed.items():

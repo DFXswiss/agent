@@ -465,8 +465,8 @@ def task_window_statement(
 ) -> tuple[str, list[Any]]:
     """The one statement of a task's first page with its `total` and its parameters (module docstring, "Total of a
     task"): the newest `TARGET_SCAN` rows of the task by the index `audit_task`, of these the ones that pass every
-    clause, and the first `limit` + 1 of them, each behind the size of the window, its oldest `seq` and the number of the
-    rows that passed. Without such a row one record with these three alone."""
+    clause, and the first `limit` + 1 of them, each behind the size of the window, its oldest `seq` and the number of
+    the rows that passed. Without such a row one record with these three alone."""
     return (
         f"WITH newest AS MATERIALIZED (SELECT {COLUMNS} FROM hub.audit WHERE task_id = %s AND org_id = %s"
         f" ORDER BY seq DESC LIMIT %s), kept AS MATERIALIZED (SELECT {COLUMNS} FROM newest"

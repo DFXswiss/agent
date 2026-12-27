@@ -1489,6 +1489,7 @@ def variant(
     now: int,
     course: dict[str, Any] | None,
     ahead: int | None = None,
+    *,
     page: Page | None = None,
 ) -> dict[str, Any]:
     """Every figure of the page with the switch "Fable" off or on (`course`: its course, None without a span; `ahead`:
@@ -1810,8 +1811,8 @@ def _compute(inputs: Inputs, query: Query, now: datetime) -> dict[str, Any]:
     found: dict[str, Any] = {
         "at": when(at),
         "owner_requests": {"count": len(asking), "subscriptions": asking if page is None else asking[: page.limit]},
-        "general": variant(rows, False, at, charts[False], query.ahead, page) if False in query.variants else None,
-        "fable": variant(rows, True, at, charts[True], query.ahead, page) if True in query.variants else None,
+        "general": variant(rows, False, at, charts[False], query.ahead, page=page) if False in query.variants else None,
+        "fable": variant(rows, True, at, charts[True], query.ahead, page=page) if True in query.variants else None,
     }
     if paged is not None:
         found["history_page"] = paged

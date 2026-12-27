@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 from datetime import timedelta
 from typing import Any
+from uuid import UUID
 
 import pytest
 from psycopg.types.json import Jsonb
@@ -470,11 +471,11 @@ def test_the_devices_are_filtered_and_sorted(watch: Watch) -> None:
     }
     for (name, value), keep in kept.items():
         assert ids(_pages(reader, **{name: value})) == ids([item for item in newest if keep(item)]), (name, value)
-    for sort, (value, _) in fleet_pages.SORTS.items():
+    for sort, (place, _) in fleet_pages.SORTS.items():
         for direction in ("asc", "desc"):
-            expected = sorted(newest, key=value, reverse=direction == "desc")
+            expected = sorted(newest, key=place, reverse=direction == "desc")
             assert ids(_pages(reader, sort=sort, dir=direction)) == ids(expected), (sort, direction)
-        assert ids(_pages(reader, sort=sort)) == ids(sorted(newest, key=value))
+        assert ids(_pages(reader, sort=sort)) == ids(sorted(newest, key=place))
 
 
 def test_a_parameter_of_another_part_is_refused(watch: Watch) -> None:
@@ -542,10 +543,10 @@ def test_the_starts_that_wait_on_a_device_are_read_by_pages(watch: Watch) -> Non
     reader = admin(watch).browser
     own = watch.own.id
     path = {"part": "queue", "device": own}
-    empty = {"part": "queue", "queue": None, "entries": [], "next_before": None, "total": 0}
+    empty: dict[str, Any] = {"part": "queue", "queue": None, "entries": [], "next_before": None, "total": 0}
     assert reader.get(PATH, params=path).json() == empty
     times = ("2026-12-27T10:00:02.000Z", "2026-12-27T10:00:01.000Z", "2026-12-27T10:00:02.000Z")
-    entries = [
+    entries: list[dict[str, Any]] = [
         {"kind": kind, "task_id": None, "memory_mib": 2048, "cpus": 1, "since": at, "reason": "cpu", "hold": False}
         for at in times
         for kind in ("work", "ci", "work")
@@ -640,7 +641,7 @@ def test_an_answer_without_its_index_is_read_as_well(watch: Watch) -> None:
     assert wanted is not None
 
     def page() -> tuple[fleet_store.Copy, Any]:
-        stored = fleet_store.read(pool, user.id, fleet_store.Copies())
+        stored = fleet_store.read(pool, UUID(user.id), fleet_store.Copies())
         assert stored is not None
         return stored.copy, json.loads(fleet_pages.cut(stored.view, wanted, stored.orgs, {}))
 
@@ -666,7 +667,7 @@ def test_an_index_finds_the_rows_whatever_their_texts_hold(watch: Watch) -> None
     vms = len(body["vms"])
     org = body["orgs"][0]["org_id"]
     pull = {"org_id": org, "vm_id": "vm-x", "session_id": None, "sha": "a" * 40, "repo": text, "number": 1}
-    answer, places = fleet.written(body)
+    answer, places = fleet.encoded(body)
     index = fleet_pages.Index(answer, fleet_pages.prepared(body, places, [pull]))
     assert json.loads(answer) == body
     for kind in fleet.LISTS:
@@ -679,7 +680,7 @@ def test_an_index_finds_the_rows_whatever_their_texts_hold(watch: Watch) -> None
     ]
     assert json.loads(index.pulls({org}, set(range(vms)))) == []  # the entry of no listed VM
     bare = {**body, "devices": [], "vms": [], "orgs": []}
-    answer, places = fleet.written(bare)
+    answer, places = fleet.encoded(bare)
     view = fleet_pages.View(fleet_pages.Index(answer, fleet_pages.prepared(bare, places, [])), {})
     assert (view.totals, view.whole(), json.loads(answer)) == ((0, 0), answer, bare)
 

@@ -107,7 +107,7 @@ from agent_hub.orgs import rights
 from agent_hub.subscriptions import addresses
 from agent_hub.subscriptions.outbox import SLOT, slot_of
 from agent_hub.subscriptions.sessions import figures
-from agent_hub.subscriptions.shared import LOG, SHARED_ANSWER, usable_by, without_device
+from agent_hub.subscriptions.shared import LOG, SHARED_ANSWER, Shared, usable_by, without_device
 from agent_hub.subscriptions.store import family_records, owner_records, reading_of, readings_of
 from agent_hub.subscriptions.usagehours import USED_SPANS, hour_of, whole_from
 

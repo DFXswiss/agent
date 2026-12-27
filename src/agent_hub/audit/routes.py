@@ -20,6 +20,7 @@ from uuid import UUID
 from fastapi import Query
 
 from agent_hub.audit import query, verification
+from agent_hub.errors import HubError
 from agent_hub.events import tally
 from agent_hub.events.routes import parse_count
 from agent_hub.features import MERGE_REQUESTS

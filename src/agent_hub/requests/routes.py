@@ -168,7 +168,7 @@ async def get_my_devices(
         with context.pool.connection() as connection, connection.transaction():
             scope, choice = chosen(connection)
         return snapshot.read(
-            context.pool, lambda connection: device_list.answer(connection, scope, now, window, wanted, choice)
+            context.pool, lambda connection: device_list.answer(connection, scope, now, window, wanted, choice=choice)
         )
 
     return await asyncio.to_thread(work)

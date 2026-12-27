@@ -16,6 +16,7 @@ import time
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
+from uuid import UUID
 
 import pytest
 
@@ -1050,14 +1051,15 @@ def test_the_first_read_after_a_build_takes_the_answer_its_builder_kept(watch: W
     reader = admin(watch)
     read(reader)
     settled(reader)
-    copies = fleet_store.copies_of(reader.browser.base.app.state)
+    app: Any = reader.browser.base.app
+    copies = fleet_store.copies_of(app.state)
     held = copies.copy
     assert held is not None
     with watch.hub.pool.connection() as connection:
         found = connection.execute("SELECT seq, built_at, overview, pages FROM hub.fleet_answer").fetchone()
     assert found is not None
     assert (held.seq, held.built_at, held.answer, held.pages) == (found[0], found[1], bytes(found[2]), bytes(found[3]))
-    stored = fleet_store.read(watch.hub.pool, reader.id, copies)
+    stored = fleet_store.read(watch.hub.pool, UUID(reader.id), copies)
     assert stored is not None
     assert stored.copy is held
 

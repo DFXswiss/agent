@@ -193,7 +193,8 @@ was in force, or `held`), in one statement: a fold that commits meanwhile is who
 _OWNED = (
     "WITH ents AS (SELECT 'session'::text AS entity_kind, s.id::text AS entity_id, s.id AS session_id"
     " FROM hub.session s WHERE s.id = ANY(%(only)s)"
-    " UNION ALL SELECT * FROM (SELECT DISTINCT ON (m.entity_id) 'workvm', m.entity_id, m.session_id"
+    " UNION ALL SELECT 'workvm', w.entity_id, w.session_id"
+    " FROM (SELECT DISTINCT ON (m.entity_id) m.entity_id, m.session_id"
     " FROM hub.metric_sample m WHERE m.entity_kind = 'workvm' AND m.entity_id IN (SELECT o.entity_id"
     " FROM hub.metric_sample o WHERE o.entity_kind = 'workvm' AND o.session_id = ANY(%(only)s))"
     " AND m.session_id IN (SELECT id FROM hub.session WHERE task_id = %(task)s)"

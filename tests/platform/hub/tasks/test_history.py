@@ -183,9 +183,7 @@ def test_the_parts_of_a_task_need_its_right(desk: Desk, part: str) -> None:
 @pytest.mark.parametrize("query", [{"limit": "0"}, {"limit": "201"}, {"before": "x"}])
 def test_the_parts_of_a_task_refuse_bad_paging(desk: Desk, part: str, query: dict[str, str]) -> None:
     task = _capture(desk)
-    response = desk.scene.reader.browser.get(
-        f"/v1/tasks/{task}/{part}", params=query, extensions={"contract": False}
-    )
+    response = desk.scene.reader.browser.get(f"/v1/tasks/{task}/{part}", params=query, extensions={"contract": False})
     assert (response.status_code, response.json()["error"]) == (400, "request_invalid")
 
 

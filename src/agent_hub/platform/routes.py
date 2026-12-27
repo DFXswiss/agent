@@ -50,7 +50,7 @@ from agent_hub.crypto.encoding import format_time
 from agent_hub.db.pool import transaction
 from agent_hub.device import decisions
 from agent_hub.errors import HubError
-from agent_hub.events import ordered, paging, tally
+from agent_hub.events import paging, tally
 from agent_hub.features import DEVICE_RETIREMENT
 from agent_hub.health import restarts
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext

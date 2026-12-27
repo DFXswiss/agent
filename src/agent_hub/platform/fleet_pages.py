@@ -169,7 +169,7 @@ class Index:
     def made(cls, answer: bytes, pulls: Sequence[dict[str, Any]]) -> Index:
         """The index of an answer a hub of a release before it stored, until the next build of this release."""
         body = json.loads(answer)
-        answer, places = fleet.written(body)
+        answer, places = fleet.encoded(body)
         return cls(answer, prepared(body, places, pulls))
 
     def __getitem__(self, section: str) -> Any:

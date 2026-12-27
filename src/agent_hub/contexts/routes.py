@@ -575,7 +575,7 @@ def _named_count(text: str | None, name: str, default: int, maximum: int) -> int
 
 
 def _task_ci_runs(
-    context: HubContext, user: UUID, task: UUID, before: UUID | None, limit: int, events: int
+    context: HubContext, user: UUID, task: UUID, before: UUID | None, *, limit: int, events: int
 ) -> dict[str, Any]:
     def work(connection: Any) -> dict[str, Any]:
         found = connection.execute("SELECT wg_id FROM hub.task WHERE id = %s", (task,)).fetchone()
@@ -606,8 +606,8 @@ async def get_task_ci_runs(
         cast(UUID, principal.principal_id),
         path_id(task),
         None if before is None else UUID(before),
-        _named_count(limit, "limit", ci_runs.PAGE_DEFAULT, ci_runs.PAGE_MAX),
-        _named_count(events, "events", ci_runs.EVENTS_DEFAULT, ci_runs.EVENTS_MAX),
+        limit=_named_count(limit, "limit", ci_runs.PAGE_DEFAULT, ci_runs.PAGE_MAX),
+        events=_named_count(events, "events", ci_runs.EVENTS_DEFAULT, ci_runs.EVENTS_MAX),
     )
 
 
@@ -1106,7 +1106,7 @@ async def get_core_reviews(
 
 
 def _involvement(
-    context: HubContext, user: UUID, wg: UUID, epoch: int, tag: str, page: paging.Window | None
+    context: HubContext, user: UUID, wg: UUID, epoch: int, tag: str, *, page: paging.Window | None
 ) -> dict[str, Any]:
     def work(connection: Any) -> dict[str, Any]:
         rights.require(connection, user, rights.WG_READ, wg_id=wg)
@@ -1141,7 +1141,7 @@ async def get_pr_involvement(
 ) -> dict[str, Any]:
     user = cast(UUID, principal.principal_id)
     page = took_part.window(before, limit)
-    return await asyncio.to_thread(_involvement, context, user, *_link_path(wg, epoch, tag), page)
+    return await asyncio.to_thread(_involvement, context, user, *_link_path(wg, epoch, tag), page=page)
 
 
 def _ask(context: HubContext, user: UUID, wg: UUID, body: AskRequest, now: datetime) -> tuple[bool, dict[str, Any]]:
@@ -1192,9 +1192,7 @@ def _places(at: list[str] | None) -> list[who.Place]:
     return found
 
 
-def _who(
-    context: HubContext, user: UUID, places: list[who.Place], page: paging.Window | None
-) -> dict[str, Any]:
+def _who(context: HubContext, user: UUID, places: list[who.Place], page: paging.Window | None) -> dict[str, Any]:
     def work(connection: Any) -> dict[str, Any]:
         return who.lookup(
             connection,

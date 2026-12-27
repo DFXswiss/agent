@@ -203,6 +203,7 @@ def answer(
     caller: UUID,
     cursor: Cursor | None,
     now: datetime,
+    *,
     size: int | None = None,
 ) -> dict[str, Any]:
     """`GET /v1/subscriptions/{id}/limits` of the caller's own record `identity` (module docstring). `size`: the

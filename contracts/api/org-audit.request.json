@@ -50,29 +50,5 @@
       "description": "only rows at or before this time, to the millisecond a row's at is shown with (inclusive)"
     }
   },
-  "additionalProperties": false,
-  "if": {
-    "required": [
-      "total"
-    ]
-  },
-  "then": {
-    "required": [
-      "task"
-    ],
-    "not": {
-      "anyOf": [
-        {
-          "required": [
-            "before"
-          ]
-        },
-        {
-          "required": [
-            "target"
-          ]
-        }
-      ]
-    }
-  }
+  "additionalProperties": false
 }

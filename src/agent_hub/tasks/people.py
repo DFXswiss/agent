@@ -53,10 +53,10 @@ PERSON_SQL = f"coalesce((SELECT g.user_id FROM hub.agent g WHERE g.id = {_SUBJEC
 """The responsible person of the task `t` (module docstring): its person, else its owner, an agent read as its user."""
 _STATES = [work_state_clause(state, "w") for state in WORK_STATES]
 _PER_STATE = "".join(f", count(*) FILTER (WHERE {condition}) AS c{i}" for i, (condition, _) in enumerate(_STATES))
-_SUMS = "".join(f", sum(s.c{i})::bigint" for i in range(len(_STATES)))
+_SUMS = "".join(f", sum(s.c{i})::bigint AS c{i}" for i in range(len(_STATES)))
 _PER_PERSON = (
     "SELECT coalesce((SELECT g.user_id FROM hub.agent g WHERE g.id = s.subject), s.subject) AS person,"
-    f" sum(s.n)::bigint AS n, sum(s.active)::bigint{_SUMS} FROM (SELECT {_SUBJECT} AS subject, count(*) AS n,"
+    f" sum(s.n)::bigint AS n, sum(s.active)::bigint AS active{_SUMS} FROM (SELECT {_SUBJECT} AS subject, count(*) AS n,"
     f" count(*) FILTER (WHERE t.state = ANY(%s)) AS active{_PER_STATE}"
     " FROM hub.task t LEFT JOIN hub.task_attention w ON w.task_id = t.id WHERE {conditions} GROUP BY subject) s"
     " GROUP BY person"
@@ -67,7 +67,8 @@ subject - the task's person, else its owner - with their attention record (alias
 subjects summed per responsible person (`PERSON_SQL`'s rule: an agent read as its user). The agent is looked up once
 per subject, not once per task: a lookup per task made the planner's estimate pass `jit_above_cost`, and the JIT
 compilation and the per-task lookups doubled the statement's time at 100,000 tasks (inventory M56, ADR-1191)."""
-CHOSEN_SQL = f"SELECT q.* FROM ({_PER_PERSON}) q WHERE q.person = ANY(%s)"
+_NAMED = ", ".join(("q.person", "q.n", "q.active", *(f"q.c{i}" for i in range(len(_STATES)))))
+CHOSEN_SQL = f"SELECT {_NAMED} FROM ({_PER_PERSON}) q WHERE q.person = ANY(%s)"
 """The same counts of the people of `members` alone."""
 
 

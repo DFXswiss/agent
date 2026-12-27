@@ -22,18 +22,5 @@
       "description": "query parameter text: false leaves out the items of each member (`passkeys`, `agents`, `sessions_unlisted`); the figures `counts` and `inactive` stay; the page then holds at most 50 members, also without `limit` (a larger `limit` is 400 request_invalid)"
     }
   },
-  "additionalProperties": false,
-  "if": {
-    "required": [
-      "detail",
-      "limit"
-    ]
-  },
-  "then": {
-    "properties": {
-      "limit": {
-        "pattern": "^([1-9]|[1-4][0-9]|50)$"
-      }
-    }
-  }
+  "additionalProperties": false
 }

@@ -30,14 +30,13 @@ from __future__ import annotations
 import re
 from collections.abc import Iterable, Mapping, Sequence
 from datetime import datetime, timedelta
-from typing import Any
+from typing import Any, cast
 from uuid import UUID
 
 import psycopg
 
 from agent_hub.audit import query as audit
 from agent_hub.crypto.encoding import format_time
-from agent_hub.errors import HubError
 from agent_hub.events import paging
 from agent_hub.events.read import stored_json
 from agent_hub.events.totals import TOTAL_MAX
@@ -174,9 +173,8 @@ def _old_values(connection: Connection, task: UUID, rows: Sequence[tuple[Any, ..
 def page(connection: Connection, task: UUID, scope: UUID, window: paging.Window) -> dict[str, Any]:
     """One page of the history of a task of the workgroup `scope` (module docstring)."""
     values: dict[str, Any] = {"task": task, "scope": scope, "bound": TOTAL_MAX + 1, "limit": window.limit + 1}
-    counted = connection.execute(_TOTAL, values).fetchone()
-    if counted is None:  # a statement without FROM always answers a row
-        raise HubError("internal")
+    # a statement without FROM always answers a row
+    counted = cast(tuple[Any, ...], connection.execute(_TOTAL, values).fetchone())
     at: datetime | str = "infinity"
     audit_below = event_below = _NUMBER_MAX
     if window.before is not None:

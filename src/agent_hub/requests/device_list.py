@@ -100,6 +100,7 @@ def answer(
     now: datetime,
     window: int,
     wanted: ordered.Wanted | None,
+    *,
     choice: Choice | None,
 ) -> dict[str, Any]:
     """The answer of `GET /v1/me/devices`: every row, or the page `wanted`; `choice` with a purpose. `connection` holds

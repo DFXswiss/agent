@@ -110,9 +110,7 @@ def lookup(
     extra: dict[str, Any] = {}
     order: list[str] = []
     if page is None:
-        answers = involvement.read_places(
-            connection, wanted, now=now, online_seconds=online_seconds, named_only=True
-        )
+        answers = involvement.read_places(connection, wanted, now=now, online_seconds=online_seconds, named_only=True)
     else:
         part = took_part.read(connection, wanted, page, now=now, online_seconds=online_seconds)
         answers, extra = part.answers, part.extra()
