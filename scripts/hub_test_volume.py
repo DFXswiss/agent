@@ -293,6 +293,11 @@ SLOTS_PER_DAY = 288
 """Five-minute slots of `hub.subscription_usage` per day."""
 SESSION_SLOTS = 12
 """A session of the usage rows lasts an hour (twelve slots)."""
+NO_READING = (
+    "INSERT INTO hub.subscription_failure (credential_id, owner_id, cause, failed_at)"
+    " VALUES (%s, %s, 'no_device', now())"
+)
+"""The outcome of a seeded subscription's measurement (ADR-1892 section 6d); the hub lists and counts none without."""
 VALUE_USAGE = (
     "INSERT INTO hub.subscription_usage (credential_id, owner_id, user_id, org_id, session_id, slot, requests,"
     " input_tokens, output_tokens, cache_read_tokens, cache_write_tokens)"
@@ -1233,6 +1238,7 @@ class Seeder:
                 " VALUES (%s, %s, 1, repeat('A', 496), 'written', %s, %s, 1)",
                 [(record, org.id, owner, at) for record, owner in records],
             )
+            cursor.executemany(NO_READING, records)
         return [record for record, _owner in records]
 
     def value(
@@ -1348,6 +1354,13 @@ class Seeder:
                     (record, owner, secrets.token_bytes(32), secrets.token_bytes(64), created, created, index == 0)
                     for index, (record, owner) in enumerate(zip(records, owners, strict=True))
                 ],
+            )
+            cursor.executemany(NO_READING, list(zip(records, owners, strict=True)))
+            cursor.executemany(
+                "INSERT INTO hub.subscription_address"
+                " (record_id, org_id, epoch, sealed, reason, author_id, written_at, record_version)"
+                " VALUES (%s, %s, 1, repeat('A', 496), 'written', %s, %s, 1)",
+                [(record, org.id, owner, created) for record, owner in zip(records, owners, strict=True)],
             )
             for place, (target, sessions, chosen) in enumerate(
                 (

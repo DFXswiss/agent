@@ -503,6 +503,7 @@ def _update(
     header: Mapping[str, Any],
     content: tuple[str, bytes, bytes],
     now: datetime,
+    *,
     address: tuple[int | None, str | None] = (None, None),
 ) -> None:
     """Replace the stored version; a subscription keeps its stored address unless the write brings one (`address`)."""
@@ -673,7 +674,7 @@ def put_record(
         raise HubError("request_invalid", detail={"pointers": ["/record/header/id"]})
     else:
         record_id = stored.id
-        _update(connection, record_id, header, content, now, address)
+        _update(connection, record_id, header, content, now, address=address)
     if bot_id is not None and telegram.mirror(connection, record_id, owner, bot_id, now):
         detail = telegram.audit_detail(connection, owner)  # the state went back to `unchecked`
         _audit(connection, "telegram.status", author, now, target_kind="user", target_id=str(owner), detail=detail)
@@ -948,7 +949,7 @@ def put_identity(
     else:
         if not login and _is_primary(connection, record_id):
             raise HubError("request_invalid", detail={"pointers": ["/login"]})
-        _update(connection, record_id, header, content, now, address)
+        _update(connection, record_id, header, content, now, address=address)
     if kind == GITHUB:
         _store_app(connection, record_id, app, author=author, now=now)
     version = cast(int, header["version"])

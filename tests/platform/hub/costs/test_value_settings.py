@@ -252,8 +252,8 @@ def test_the_stored_settings_are_read_by_an_admin(ai: Value, records: tuple[str,
     response = ai.scene.admin.browser.get("/v1/orgs/not-an-id/costs/value/settings", extensions={"contract": False})
     assert (response.status_code, response.json()) == (404, {"error": "not_found"})
     # the read log (agent_hub.http.readlog, ADR-063 section 3): the admin's first successful read is a row of its own;
-    # the second one has the same read key (actor, result, organization, target, no query) inside the window, so it
-    # only counts, and ending the window writes one `audit.repeat` with that count
+    # the two after it have the same read key (actor, result, organization, target, no query) inside the window, so they
+    # only count, and ending the window writes one `audit.repeat` with that count
     admin = ai.scene.admin.id
     logged = ai.costs.rows(
         "SELECT seq, actor_id::text, org_id::text FROM hub.audit"
@@ -269,7 +269,7 @@ def test_the_stored_settings_are_read_by_an_admin(ai: Value, records: tuple[str,
         (
             admin,
             ai.org,
-            {"action": "read.org.costs.value.settings", "repeats": 1, "first_seq": logged[0][0], "window_s": 300},
+            {"action": "read.org.costs.value.settings", "repeats": 2, "first_seq": logged[0][0], "window_s": 300},
         )
     ]
     # the refusals are rows of their own (another result, actor or organization: other keys)

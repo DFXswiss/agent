@@ -1149,7 +1149,7 @@ def completes(hub: HubFake, user: User, email: str = "signed-in@example.com") ->
     the login itself names, and answers `done`."""
 
     def answer(request: Json) -> Json:
-        kept = {name: request[name] for name in ("name", "note", "mailbox") if name in request}
+        kept: Json = {name: request[name] for name in ("name", "note", "mailbox") if name in request}
         fields: Json = {**kept, "email": email, "kind": "oauth_login"}
         content = body(**fields)
         add(hub, user.id, sealed(hub, user, content, record_id=request["subscription_id"]))
