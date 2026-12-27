@@ -38,12 +38,12 @@ warning (its metric and alert): less than 10 % of the RAM above the reserve is f
 room (without a measurement also by the promise room, whichever is smaller).
 The heartbeat names every input of that warning as optional counters
 (contracts/changes/CAPACITY-STATE.md, `vm.lifecycle.VmManager.report`): `memory_free_mib`
-(`Capacity.memory_free_mib`, the room), `memory_measured_free_mib` (`Capacity.measured_free_mib`, the real room alone), `memory_promised_mib` with its bound
-`memory_promise_max_mib` (`Capacity.promised_mib`, `Capacity.promise_max_mib`) and the work and CI VMs waiting in the
-device's queue (`memory_queued_mib`, `vms_queued`, `admission.Admission.queued`), so the hub names which of them is
-short (really free RAM, the promise or the queue) and the web and the agent tool show it with its numbers. The CPU is
-no part of these figures (ADR-819 section 8): the device's CPU use and RAM use go to the hub as the load measurement of
-the heartbeat (`vm.hostload`), which the hub judges and orders the devices by.
+(`Capacity.memory_free_mib`, the room), `memory_measured_free_mib` (`Capacity.measured_free_mib`, the real room alone),
+`memory_promised_mib` with its bound `memory_promise_max_mib` (`Capacity.promised_mib`, `Capacity.promise_max_mib`) and
+the work and CI VMs waiting in the device's queue (`memory_queued_mib`, `vms_queued`, `admission.Admission.queued`), so
+the hub names which of them is short (really free RAM, the promise or the queue) and the web and the agent tool show it
+with its numbers. The CPU is no part of these figures (ADR-819 section 8): the device's CPU use and RAM use go to the
+hub as the load measurement of the heartbeat (`vm.hostload`), which the hub judges and orders the devices by.
 
 `lru_victim(...)` picks the VM to stop when a session needs room and none is free: the least recently used
 running VM of *another* workgroup that has no active session and no suspended session younger than

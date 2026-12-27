@@ -182,7 +182,7 @@ def test_a_heartbeat_with_and_without_the_number_of_vms_is_stored_alike_and_plac
     figures = {**CAPACITY, "memory_free_mib": 11818, "memory_measured_free_mib": 11818, "cpus": 12}
     older = live.device(device_key(hub.keys, scene.device, scene.org))
     newer = live.device(device_key(hub.keys, scene.other_device, scene.org))
-    for client, sent in ((older, {**figures, **VM_COUNTERS, "vm_slots_free": 0}), (newer, figures)):
+    for client, sent in ((older, {**figures, **VM_COUNTERS}), (newer, figures)):
         assert client.hint()["type"] == "hello"
         client.heartbeat(sent)
     for device in (scene.device, scene.other_device):

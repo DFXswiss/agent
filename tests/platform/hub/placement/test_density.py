@@ -152,8 +152,8 @@ def test_a_vm_crowded_only_by_the_target_is_named_last_never_withheld() -> None:
 
 def test_a_vm_under_real_pressure_is_withheld_while_the_device_can_start_one_else_named_last() -> None:
     """Heavy work, a VM below its reserve or under memory pressure: withheld, so a VM starts earlier; without the room
-    for a VM or a ready pool VM it follows the others instead (the target refuses nothing). The runner takes a withheld VM
-    last as well, when no stopped or new VM can be had (`agent_runner.vm.lifecycle._withheld_last`)."""
+    for a VM or a ready pool VM it follows the others instead (the target refuses nothing). The runner takes a withheld
+    VM last as well, when no stopped or new VM can be had (`agent_runner.vm.lifecycle._withheld_last`)."""
     vms = [
         vm("vm-0000000a", 10, 2867, largest=450, heavy=8),
         vm("vm-0000000b", 5, 4000, pressure_some=0.5, pressure_full=0.0),
@@ -293,8 +293,8 @@ def test_the_device_state_names_the_hubs_order_from_stored_vms_sessions_and_samp
     """End to end over the real data path: samples with the `mem_reserve_bytes` a real 4-core guest sends (793 MiB,
     the monitoring light). An under-target VM is named before a dense one of an earlier ID; a dense VM is named last;
     a VM under memory pressure and the low-memory sample of 2026-12-19 (16 open at 1934 MiB) are withheld while the
-    device has the RAM, the CPU and the disk for one more VM, named last without one of them. Suspended sessions are not counted, a VM of another package is
-    not named."""
+    device has the RAM, the CPU and the disk for one more VM, named last without one of them. Suspended sessions are not
+    counted, a VM of another package is not named."""
     desk = org_desk(world)
     task, main = desk.started()
     for vm_id in ("vm-0000000a", "vm-0000000b", "vm-0000000c", "vm-0000000e", "vm-0000000f"):

@@ -10,8 +10,6 @@
       "capacity": {
         "vm_memory_budget_mib": 499712,
         "vm_memory_used_mib": 234496,
-        "vm_slots_total": 59,
-        "vm_slots_free": 30,
         "pool_ready": 1
       },
       "capacity_low": false,
@@ -37,7 +35,6 @@
           "disk": 0.5
         }
       },
-      "session_limit": null,
       "assigned_wgs": [
         "01930002-0000-7000-8000-000000000002"
       ]

@@ -550,7 +550,7 @@ def test_the_cpu_decides_a_build_and_a_number_of_vms_never(placing: Placing) -> 
     assert placing.place() == 0
     assert placing.row(build)[0] == "waiting"
     for device in placing.devices:
-        placing.desk.online(device, {**MEASURED, "cpus": 8, "vm_slots_free": 0}, load=(10, 10))
+        placing.desk.online(device, {**MEASURED, "cpus": 8}, load=(10, 10))
     assert placing.place() == 1
     assert placing.row(build)[0] == "placed"
 

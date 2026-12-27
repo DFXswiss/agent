@@ -38,7 +38,8 @@ The hub reads neither counter and stores the capacity without them; the replay o
 
 Step 2, in later changes:
 
-- Once every runner verifies both forms (the device list shows its version), a runner writes the new form and `UNKNOWN_SLOTS` goes; the verifiers keep reading the former form.
+- Once every runner verifies both forms, a runner writes the new form and `UNKNOWN_SLOTS` goes; the verifiers keep reading the former form.
+  The raise `runner_raises/PR-3088.json` of this change gives such a runner a version of its own, so the device list shows it; the minimum of the hub stays.
 - Once no runner before this change is connected, the four counters leave the hub's accepted set and `free_vm_slots` leaves `outbox/objects.json`; the two fixtures above move to the invalid ones.
 - The columns `free_vm_slots` of `hub.metric_sample` and `free_vm_slots_avg` and `free_vm_slots_max` of `hub.metric_rollup`, with those of their archives, are neither written nor read any more.
   Dropping them deletes stored history, which needs a decision of its own (rule E-66), and it must not run while a hub that still writes them serves.

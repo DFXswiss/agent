@@ -1,4 +1,4 @@
-"""U-HUB-scheduler (capacity refusal, KOR-14): a device that has no free VM slot fails a session start with
+"""U-HUB-scheduler (capacity refusal, KOR-14): a device without room for the VM fails a session start with
 `capacity_exhausted` (05-runner.md section 3.4: "the hub then re-schedules"); the hub starts the next attempt of the
 task at once, on another device with room or waiting until a device reports capacity, delivers the first prompt
 exactly once and, from `AGENT_HUB_CAPACITY_REFUSALS` refusals on, holds the next attempt back instead of failing the
@@ -116,7 +116,7 @@ def test_the_first_prompt_is_delivered_exactly_once(world: World, fleet: Fleet) 
     the refused session is left out everywhere, and once the new session works the prompt counts as delivered."""
     desk = Desk(org_device_scene(world))
     desk.online(desk.scene.device)
-    desk.online(desk.scene.other_device, {**CAPACITY, "vm_slots_free": 1})
+    desk.online(desk.scene.other_device, CAPACITY)
     task, first = desk.started()
     refuse(desk, first)
     second = mains(desk, task)[1][0]

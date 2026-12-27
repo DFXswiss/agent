@@ -295,7 +295,7 @@ def test_heartbeat_parser_refuses_everything_else() -> None:
     ]
     invalid += [
         {**good, "capacity": {**CAPACITY, "features": ["vm.choice"]}},
-        {**good, "capacity": {**CAPACITY, "sessions_per_vm": -1}},
+        {**good, "capacity": {**CAPACITY, "vms_max": -1}},  # a counter of an older runner is checked, then dropped
     ]
     for frame in invalid:
         with pytest.raises(FrameInvalid):

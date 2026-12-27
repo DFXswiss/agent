@@ -357,7 +357,6 @@ describe('tree', () => {
     expect(tree.sessions.map((s) => s.session_id)).toEqual([S1, S2, 'third']);
     expect(tree.vms.map((node) => node.vm.vm_id)).toEqual(['vm-00000003', 'vm-00000004']);
     expect(tree.devices[0]!.vms.every((node) => node.sessions.length === 0)).toBe(true);
-    expect(CAPACITY.vm_slots_total).toBe(8);
     expect(WG2).not.toBe(WG);
   });
 });

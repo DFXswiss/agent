@@ -184,7 +184,8 @@ def test_session_order_heartbeat_and_hint_dispatch(
             frame = env.hub.frames[0]
             assert frame["vms"] == [{"vm_id": "vm-0000abcd", "state": "running"}]
             assert frame["sessions"] == []
-            assert frame["capacity"]["vm_slots_free"] == 0
+            assert frame["capacity"]["pool_ready"] == 0
+            assert not {"vm_slots_total", "vm_slots_free", "sessions_per_vm", "vms_max"} & set(frame["capacity"])
             for hint in (
                 '{"type":"events","scope_id":"' + SCOPE + '","scope_seq":4}',
                 "not json",

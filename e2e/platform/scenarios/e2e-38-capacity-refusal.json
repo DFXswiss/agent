@@ -1,6 +1,6 @@
 {
   "name": "e2e-38-capacity-refusal",
-  "description": "E2E-38 (KOR-14): a device with one VM slot refuses a task of a workgroup whose VM is stopped while another workgroup's VM runs; the hub re-schedules and the task starts once the slot is free.",
+  "description": "E2E-38 (KOR-14): a device with RAM for one VM refuses a task of a workgroup whose VM is stopped while another workgroup's VM runs; the hub re-schedules and the task starts once the RAM is free.",
   "steps": [
     {
       "id": "first-a",

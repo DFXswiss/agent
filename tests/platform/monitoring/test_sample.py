@@ -69,7 +69,7 @@ def test_writes_every_metric_like_the_runner(tmp_path: Path) -> None:
 def test_capacity_low_variant(tmp_path: Path) -> None:
     text = sample.write(tmp_path, 1.0, capacity_low=True).read_text(encoding="utf-8")
     assert values(text, "agent_runner_device_capacity_low") == [1]
-    assert values(text, "agent_runner_device_vm_slots_free") == [0]
+    assert "agent_runner_device_vm_slots" not in text  # no number of VM places (contracts/changes/VM-SLOTS.md)
     assert values(text, "agent_runner_vm_memory_alarm") == [1]  # the running VM below its memory reserve
     assert values(text, "agent_runner_vm_disk_low") == [1]  # ... and below its free disk minimum (ADR-539)
 

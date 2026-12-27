@@ -38,9 +38,10 @@ counts no open sessions against it.
    a running VM with room is taken before a cold start. A VM under real pressure or full of heavy work (`pressure`,
    `full`, `heavy`, `unmeasured`) is withheld while the device can start a VM without stopping another one (`new_vm`,
    `can_start_vm`: its free RAM, CPU and disk hold one more VM of this package, by the judgement of the scheduler's
-   `Candidate`, or a pool VM is ready), so a stopped or new VM is started earlier; else it follows the others. The runner takes a withheld VM, in this order and through its room check, when no stopped or
-   new VM can be had, and stops no VM of another workgroup for a slot while one is there - so the target never refuses
-   a session and never evicts one. Within each group the VM with the most room above its reserve comes first.
+   `Candidate`, or a pool VM is ready), so a stopped or new VM is started earlier; else it follows the others. The
+   runner takes a withheld VM, in this order and through its room check, when no stopped or new VM can be had, and stops
+   no VM of another workgroup for its room while one is there - so the target never refuses a session and never evicts
+   one. Within each group the VM with the most room above its reserve comes first.
 """
 
 from __future__ import annotations
@@ -232,8 +233,8 @@ def room(
     vm_class: str | None,
     package: tuple[int, int],
 ) -> Candidate:
-    """The device as the scheduler judges it for one more VM of `package` (cores, MiB of RAM): its stored `capacity`, its
-    newest load while it is fresh, and what the hub promised there since its last measurement
+    """The device as the scheduler judges it for one more VM of `package` (cores, MiB of RAM): its stored `capacity`,
+    its newest load while it is fresh, and what the hub promised there since its last measurement
     (`diskroom.reservations`)."""
     key = str(device_id)
     row = connection.execute(LOAD, (device_id,)).fetchone()

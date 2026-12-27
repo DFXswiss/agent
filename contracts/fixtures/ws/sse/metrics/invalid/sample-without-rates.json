@@ -15,7 +15,6 @@
         "uptime_seconds": 120,
         "reachable": true,
         "state": "running",
-        "free_vm_slots": null,
         "free_mem_bytes": null,
         "mem_share": 0.125,
         "disk_share": null,

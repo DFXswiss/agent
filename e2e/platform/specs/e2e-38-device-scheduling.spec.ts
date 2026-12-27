@@ -292,15 +292,15 @@ test('@E2E-38 @R-0.3 @R-0.4 @R-3.3 @R-7.8 @R-14.6 @R-P.5 @needs-vm the scheduler
   await closingChecks(orchestrator, true);
 });
 
-// KOR-14 (05-runner.md section 3.4, 03-api.md section 4.6.2, ADR-049): a device that has no free VM slot refuses a
-// session with `capacity_exhausted` and the hub re-schedules. A further runner with exactly one VM slot is the only
-// device of two workgroups: workgroup A's VM has stopped (idle), workgroup B's VM runs and holds the slot. A task of A
-// goes to the device (a stopped VM of the workgroup is room for the session although no slot is free, 03 section
-// 4.6.2); restarting the VM needs a slot, B's session is not idle long enough to stop its VM, so the runner fails
+// KOR-14 (05-runner.md section 3.4, 03-api.md section 4.6.2, ADR-049): a device without RAM for a VM refuses a
+// session with `capacity_exhausted` and the hub re-schedules. A further runner with RAM for one VM is the only
+// device of two workgroups: workgroup A's VM has stopped (idle), workgroup B's VM runs and holds the RAM. A task of A
+// goes to the device (a stopped VM of the workgroup is room for the session although no RAM is free, 03 section
+// 4.6.2); restarting the VM needs RAM, B's session is not idle long enough to stop its VM, so the runner fails
 // the session with `capacity_exhausted` - a real refusal, no database change. The hub starts the next attempt at once;
 // the refusing device is left out for workgroup A until its next heartbeat (ADR-819 section 5, point 7), so the
 // attempt waits and the browser shows the real reason. With that heartbeat the device is judged from its report
-// again - still without a free slot, still with A's stopped VM - so the attempt is placed there and refused again
+// again - still without room for a VM, still with A's stopped VM - so the attempt is placed there and refused again
 // (from `AGENT_HUB_CAPACITY_REFUSALS` refusals in a row on the hub holds the next attempt back). Once B's VM has
 // stopped an attempt starts on the restarted VM of A, the prompt is delivered once and answered. Runs on T1 and T2.
 const REFUSAL_SCENARIO: unknown = JSON.parse(
@@ -318,7 +318,7 @@ interface Attempt {
   readonly task_reason: string | null;
 }
 
-test('@E2E-38 @R-0.3 @R-3.12 @R-7.8 @needs-vm a device without a free slot refuses a session, is left out until its next heartbeat and the session starts once the slot is free', async ({
+test('@E2E-38 @R-0.3 @R-3.12 @R-7.8 @needs-vm a device without RAM for a VM refuses a session, is left out until its next heartbeat and the session starts once the RAM is free', async ({
   page,
   orchestrator,
   authenticator,
@@ -334,17 +334,20 @@ test('@E2E-38 @R-0.3 @R-3.12 @R-7.8 @needs-vm a device without a free slot refus
   try {
     const own = await enrollRunner(orchestrator, RUNNER, (await invite(orchestrator, 'device')).code, true);
     expect(await operator(orchestrator, ['certify-pending', '--device', own])).toContain(`certified ${own}`);
-    // exactly one VM slot on every runner of the run (the runners restart with the same homes)
+    // RAM for exactly one VM on every runner of the run (the runners restart with the same homes)
     await orchestrator.call('POST', '/runners/capacity', { slots: 1 });
     await expectDevice(orchestrator, own, { state: 'active', online: true });
-    const slots = async () =>
+    // one more VM of the run's size fits into the RAM the device reports free
+    const { vms } = await orchestrator.call<{ vms: { vm_memory_mib: number } | null }>('GET', '/perf/load');
+    expect(vms, 'Lima on the runner device').not.toBeNull();
+    const vmFits = async () =>
       (
-        await orchestrator.hubQuery<{ total: number; free: number }>(
-          `SELECT (capacity->>'vm_slots_total')::int AS total, (capacity->>'vm_slots_free')::int AS free
+        await orchestrator.hubQuery<{ fits: boolean | null }>(
+          `SELECT (capacity->>'memory_free_mib')::int >= ${vms!.vm_memory_mib} AS fits
              FROM hub.device WHERE id = '${uuid(own)}'`,
         )
-      )[0];
-    await expect.poll(slots, { timeout: 120_000, intervals: [2000] }).toEqual({ total: 1, free: 1 });
+      )[0]?.fits;
+    await expect.poll(vmFits, { timeout: 120_000, intervals: [2000] }).toBe(true);
 
     // the device joins the org through the assignment dialog (default workgroup), then two workgroups with only it
     const user = await PageUser.open(page, onboarded.recoveryCode);
@@ -379,17 +382,17 @@ test('@E2E-38 @R-0.3 @R-3.12 @R-7.8 @needs-vm a device without a free slot refus
       return sendPrompt(page, prompt);
     };
 
-    // workgroup A runs once; its VM stops after the idle intervals and gives the slot back
+    // workgroup A runs once; its VM stops after the idle intervals and gives its RAM back
     await taskIn(WG_A, 'E2E38-CAP-A1 kz38-prompt-c2d4f6: hello');
     await expectAnswerInChat(page, 'Workgroup A ready kz38-answer-c1a2p3.');
     await expect.poll(async () => (await vmOf(wgA!))?.state, { timeout: 480_000, intervals: [5_000] }).toBe('stopped');
     const vmA = (await vmOf(wgA!))!.id;
-    await expect.poll(async () => (await slots())?.free, { timeout: 60_000, intervals: [2000] }).toBe(1);
+    await expect.poll(vmFits, { timeout: 60_000, intervals: [2000] }).toBe(true);
 
-    // workgroup B takes the only slot
+    // workgroup B takes the RAM of the only VM
     await taskIn(WG_B, 'E2E38-CAP-B kz38-prompt-g8h1j3: hello');
     await expectAnswerInChat(page, 'Workgroup B holds the slot kz38-answer-c4b5s6.');
-    await expect.poll(async () => (await slots())?.free, { timeout: 60_000, intervals: [1000] }).toBe(0);
+    await expect.poll(vmFits, { timeout: 60_000, intervals: [1000] }).toBe(false);
 
     // the next task of A: placed on the device (stopped VM of A), refused there, re-scheduled and waiting - the
     // refusing device is no candidate for A until its next heartbeat, although A's stopped VM stands there
@@ -430,13 +433,13 @@ test('@E2E-38 @R-0.3 @R-3.12 @R-7.8 @needs-vm a device without a free slot refus
     await expect(page.getByTestId('countdown.reason')).toHaveAttribute('data-reason', 'capacity_exhausted', {
       timeout: 60_000,
     });
-    // left out until its next heartbeat, not until it reports a free slot: the device still has none (B's VM runs),
+    // left out until its next heartbeat, not until it reports free RAM: the device still has none (B's VM runs),
     // and with its next report the attempt is placed there again and refused again
     await expect.poll(refusals, { timeout: 120_000, intervals: [1000] }).toBeGreaterThanOrEqual(2);
-    expect((await slots())?.free).toBe(0);
+    expect(await vmFits()).toBe(false);
     expect((await vmOf(wgB!))?.state).toBe('running');
 
-    // B's session is suspended and its VM stops: the device reports the free slot, an attempt starts on A's VM
+    // B's session is suspended and its VM stops: the device reports the free RAM, an attempt starts on A's VM
     await expect(page.getByTestId('chat.output').filter({ hasText: 'kz38-answer-c7r8f9' })).toBeVisible({
       timeout: 600_000,
     });
