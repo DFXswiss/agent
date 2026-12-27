@@ -3,20 +3,26 @@
 // subscription of either provider, or of an API key when only that continues the task: it is pinned to one, or it has
 // no pin and its owner prefers the API key (the page "Model access" of the category "AI subscriptions", 06-web.md
 // section 8.2, ADR-642). The hub continues the task by itself once a model credential that serves it is stored; nobody
-// repeats the instruction. Others see that the owner has been asked.
+// repeats the instruction. An owner whose settings allow DFX access alone is asked to choose another access instead: no
+// login continues that task. Others see that the owner has been asked.
 //
 // The tab "Claude Code" (`look="claude"`) draws it as Claude Code draws a notice that needs attention: `●` and the
 // text in its warning colour, the link below `⎿`.
 import { Link } from 'react-router-dom';
-import { isRecord } from '../../../core/registry';
 import type { SessionEntry, TaskRow } from '../../../core/store/slices/tasks';
-import { missesAccess, taskCombination } from '../../../core/tasks/combination';
+import { askedAccess, type AskedAccess, CONNECT_KEY, missesAccess } from '../../../core/tasks/combination';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
 import { useAppEnv } from '../../shell/context';
 import { Branch, Bullet, LINE_BUTTON } from '../terminal/look';
 import { CLAUDE } from '../terminal/theme';
 import type { Look } from './Timeline';
+
+const ASK_KEY: Readonly<Record<AskedAccess, string>> = {
+  subscription: 'task.chat.model-access.owner',
+  api_key: 'task.chat.model-access.owner.key',
+  platform: 'task.chat.model-access.owner.platform',
+};
 
 export function ModelAccessCard({
   task,
@@ -36,14 +42,9 @@ export function ModelAccessCard({
   // what its combination is missing is explained in the task's head (`TaskCombination`), this card is the way out of it
   if (main?.row.state !== 'failed' || !missesAccess(task, main.row)) return null;
   const owner = userId === task.owner_id;
-  // only the pinned kind continues the task, without a pin what its owner prefers (only the owner is asked, so the
-  // viewer's own settings are the owner's)
-  const pinned = taskCombination(task);
-  const kind = pinned === null ? isRecord(settings) && settings.model_access : pinned.access_kind;
-  const key = kind === 'api_key';
-  const ask = key ? 'task.chat.model-access.owner.key' : 'task.chat.model-access.owner';
-  const text = t(owner ? ask : 'task.chat.model-access.other');
-  const connect = t(key ? 'task.chat.model-access.connect.key' : 'task.chat.model-access.connect');
+  const asked = askedAccess(task, owner ? settings : null);
+  const text = t(owner ? ASK_KEY[asked] : 'task.chat.model-access.other');
+  const connect = t(CONNECT_KEY[asked]);
   if (look === 'claude')
     return (
       <div role="status" data-testid="chat.model-access">

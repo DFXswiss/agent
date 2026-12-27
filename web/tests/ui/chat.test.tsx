@@ -585,6 +585,21 @@ describe('chat timeline and items', () => {
     expect(within(card).getByTestId('chat.model-access.connect').textContent).toBe(link);
   });
 
+  it.each([
+    ['en', 'Choose another access, then write to the task', 'Choose another access'],
+    ['de', 'Wähle einen anderen Zugang und schreibe dann der Aufgabe', 'Anderen Zugang wählen'],
+  ] as const)('promises no continuation to an owner with DFX access alone (%s)', async (locale, asked, link) => {
+    const failed = { state: 'failed', state_reason: 'model_access_unavailable' };
+    const { t } = await taskPage({ session: failed, task: { state: 'failed' }, locale });
+    const settings = { model_access: 'platform' };
+    act(() => t.store.update('me', (me) => ({ ...me, profile: { ...me.profile, settings } })));
+    const card = screen.getByTestId('chat.model-access');
+    expect(card).toHaveTextContent(asked);
+    expect(card).not.toHaveTextContent(/by itself|von selbst/);
+    expect(within(card).getByTestId('chat.model-access.connect').textContent).toBe(link);
+    expect(within(card).getByTestId('chat.model-access.connect')).toHaveAttribute('href', '/subscriptions/access');
+  });
+
   it('shows no card for a pinned access no login of the owner gives, and says it in German', async () => {
     const failed = { state: 'failed', state_reason: 'combination_unavailable', combination_detail: 'credential' };
     const pinned = (agent_program: string, provider_family: string, access_kind: string) => ({

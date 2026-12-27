@@ -3169,6 +3169,8 @@ The other task of a link row that the browser has not loaded is looked up once (
   "Connect a subscription – the task continues by itself once one its agent can use is connected" that leads to the connection (§8.2); others see
   that the owner was asked.
   A task pinned to an API key, and one without a pin whose owner prefers the API key (`settings.model_access`), asks for an API key instead, as no subscription continues it.
+  An owner without a pin whose preference is `platform` is asked to choose another access and then to write to the task, as no login continues it.
+  The start page's button for `model_access_missing` (§4.0) names the same access as the card.
   The hub continues the task when a model credential that serves it is stored (ADR-079 §4, E-05).
 
 - Timeline from events of the wg scope filtered by `task` (`GET /v1/scopes/{wg}/events?task=…` + SSE), ordered by

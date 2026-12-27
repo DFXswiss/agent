@@ -56,6 +56,8 @@
   "chat.offline": "Offline",
   "chat.model-access.owner.key": "This task needs access to an AI model. Connect an API key – the task continues by itself once the one its agent uses is connected.",
   "chat.model-access.connect.key": "Connect an API key",
+  "chat.model-access.owner.platform": "This task needs access to an AI model, and your settings allow only the DFX platform, which is not available for it. Choose another access, then write to the task to continue it.",
+  "chat.model-access.connect.platform": "Choose another access",
   "chat.send.shortcut": "Ctrl+Enter to send",
   "chat.send.failed": "Not sent: {reason}",
   "review_running": "This task is a review of a release that is still running. Until it ends, it takes no messages, whiteboard entries, to-dos or working modes.",
