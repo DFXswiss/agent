@@ -24,7 +24,8 @@
     "(owner_id, category, wg_id)",
     "(count_xid) WHERE (count_xid IS NOT NULL)",
     "(wg_id, ((count_xid + 0))) WHERE (count_xid IS NOT NULL)",
-    "(ref_id, since, task_id) WHERE (reason = 'assigned'::text)"
+    "(ref_id, since, task_id) WHERE (reason = 'assigned'::text)",
+    "(org_id, category, reason, task_id) INCLUDE (wg_id)"
   ],
   "closed": [
     ["category", ["needs_decision", "blocked", "working", "done"]],
@@ -44,7 +45,8 @@
       "need: what the agent on an open step waits for (ADR-2911, migration 20261227063500_open_steps_need_and_age)"
     ],
     "indexes": [
-      "the open steps of a person (ADR-2911, migration 20261226140000_open_steps)"
+      "the open steps of a person (ADR-2911, migration 20261226140000_open_steps)",
+      "ADR-1191, #3288, migration 20261227150300_task_attention_org_reason: what the filters of an organization's task list read of its records"
     ],
     "closed": [
       "ADR-351"
