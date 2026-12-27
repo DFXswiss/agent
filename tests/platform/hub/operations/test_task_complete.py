@@ -13,7 +13,7 @@ from agent_hub.crypto.encoding import format_time
 from agent_hub.sessions.effects import Effects
 from agent_hub.tasks import completion
 from tests.platform.hub.contexts.test_pr_links import TAG
-from tests.platform.hub.operations.support import Ops
+from tests.platform.hub.operations.support import Ops, open_step
 from tests.platform.hub.orgs.support import new_id
 
 COMPLETE = "task.complete"
@@ -136,16 +136,30 @@ def test_a_merge_whose_review_facts_were_never_read_keeps_the_task_open_against_
     assert _outcome(ops, session, reviews={"review1": "ok", "review2": "clean"})["state"] == "completed"
 
 
-def test_a_question_of_the_same_turn_keeps_the_task_open(ops: Ops) -> None:
+def test_a_question_of_the_same_turn_does_not_keep_the_task_open(ops: Ops) -> None:
     task, session = ops.session()
     done, _answer = ops.decide(session, COMPLETE)
     ops.finish(done)
     ops.finish(ops.asked(session))
     _end_turn(ops, session)
-    # the question waits for its person: the agent's report does not close the task (the scene's session has no turn
-    # history, so this holds without the attention record's rule 3 as well)
-    assert _task(ops, task)[0] == "idle"
-    assert _closes(ops, task) == []
+    # ADR-2911: nothing waits for a person's answer, so the agent's report closes the task
+    assert _task(ops, task) == ("closed", "completed", "agent")
+
+
+def test_an_old_question_does_not_keep_a_merged_task_open(ops: Ops) -> None:
+    """ADR-2911: a question recorded before the hub refused them holds the booking of an ended pull request neither, on
+    the outcome's arrival and for the job that applies the rule again (`completion.pulls_ended`)."""
+    task, session = ops.session()
+    _link(ops, session)
+    ops.finish(ops.asked(session))
+    _end_turn(ops, session)
+    assert _attention(ops, task)[:2] == ("needs_decision", "question")
+    ops.desk.execute("UPDATE hub.pr_link SET outcome = 'merged', outcome_at = now(), outcome_seen_at = now()")
+    with ops.hub.pool.connection() as connection:
+        assert completion.pulls_ended(connection) == [UUID(task)]
+    ops.desk.execute("UPDATE hub.pr_link SET outcome = NULL, outcome_at = NULL, outcome_seen_at = NULL")
+    assert _outcome(ops, session) == {"task_id": task, "state": "completed"}
+    assert _task(ops, task) == ("closed", "completed", "system")
 
 
 def test_a_turn_without_the_report_leaves_the_result_to_a_person(ops: Ops) -> None:
@@ -187,37 +201,18 @@ def test_a_prompt_written_during_the_turn_is_answered_first(ops: Ops) -> None:
     assert _closes(ops, task) == []
 
 
-def _person_request(ops: Ops, task: str, session: str, *, state: str) -> None:
-    """A `person.request` of the session that captured a task for another person, in `state` (rows as the hub keeps
-    them, `agent_hub.tasks.requests`)."""
-    operation, _answer = ops.decide(session, "github.comment")
-    ops.desk.execute("UPDATE hub.operation SET type = 'person.request' WHERE id = %s", operation)
-    ops.desk.execute(
-        "INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at, closed_at,"
-        " request_operation_id) SELECT %s, org_id, wg_id, owner_id, %s, now(), now(), now(),"
-        " CASE WHEN %s = 'closed' THEN now() END, %s FROM hub.task WHERE id = %s",
-        new_id(),
-        state,
-        state,
-        operation,
-        task,
-    )
-
-
-def test_an_open_person_request_keeps_the_task_open_until_that_task_is_closed(ops: Ops) -> None:
+def test_an_open_step_of_before_holds_no_booking(ops: Ops) -> None:
+    """ADR-2911 as amended by #3282: a step the session recorded for a person before the hub refused that is still
+    open, and the report books the asking task all the same; the step itself stays in the person's list."""
     task, session = ops.session()
-    _person_request(ops, task, session, state="idle")
+    step = open_step(ops, session, ops.scene.admin.id)
     done, _answer = ops.decide(session, COMPLETE)
     ops.finish(done)
     _end_turn(ops, session)
-    assert _task(ops, task)[0] == "idle"
-    other, second = ops.session()
-    _person_request(ops, other, second, state="closed")
-    finished, _answer = ops.decide(second, COMPLETE)
-    ops.finish(finished)
-    _end_turn(ops, second)
-    # the person completed the captured task: its answers are in, the agent's report books the task
-    assert _task(ops, other) == ("closed", "completed", "agent")
+    assert _task(ops, task) == ("closed", "completed", "agent")
+    assert _task(ops, step)[0] == "idle"
+    listed = ops.scene.admin.browser.get("/v1/me/open-steps").json()["items"]
+    assert [row["task"]["task_id"] for row in listed] == [step]
 
 
 def test_a_late_pull_request_link_shows_the_open_pull_request(ops: Ops) -> None:
@@ -278,19 +273,26 @@ def test_a_pull_request_whose_link_comes_late_keeps_the_task_open(ops: Ops) -> N
     assert _outcome(ops, session) == {"task_id": task, "state": "completed"}
 
 
-def test_the_recheck_books_a_report_once_the_captured_task_is_closed(ops: Ops) -> None:
-    """Review of #404 (M2): the person completes the captured task later; the minute job books the asking task."""
+def _link_awaited(ops: Ops, session: str) -> str:
+    """A pull request the session created whose link the runner has not registered yet."""
+    created, _answer = ops.decide(session, "github.create_pull_request")
+    ops.finish(created)
+    return created
+
+
+def _link_awaited_no_more(ops: Ops, created: str) -> None:
+    ops.desk.execute("UPDATE hub.operation SET state = 'failed' WHERE id = %s", created)
+
+
+def test_the_recheck_books_a_report_once_its_wait_ended(ops: Ops) -> None:
+    """Review of #404 (M2): what the report waits for ends later; the minute job books the task."""
     task, session = ops.session()
-    _person_request(ops, task, session, state="idle")
+    created = _link_awaited(ops, session)
     done, _answer = ops.decide(session, COMPLETE)
     ops.finish(done)
     _end_turn(ops, session)
     assert _task(ops, task)[0] == "idle"
-    ops.desk.execute(
-        "UPDATE hub.task SET state = 'closed', closed_at = now() WHERE request_operation_id IN"
-        " (SELECT id FROM hub.operation WHERE task_id = %s AND type = 'person.request')",
-        task,
-    )
+    _link_awaited_no_more(ops, created)
     jobs.recheck(ops.hub.app.state.hub)
     assert _task(ops, task) == ("closed", "completed", "agent")
 
@@ -299,15 +301,11 @@ def test_the_recheck_leaves_a_task_that_changed_after_it_was_listed(ops: Ops) ->
     """`attention.recheck` lists the candidates in one transaction and books each in its own: a candidate that is no
     longer idle (a prompt started the next turn) or no longer there (deleted with its org) is left alone."""
     task, session = ops.session()
-    _person_request(ops, task, session, state="idle")
+    created = _link_awaited(ops, session)
     done, _answer = ops.decide(session, COMPLETE)
     ops.finish(done)
     _end_turn(ops, session)
-    ops.desk.execute(
-        "UPDATE hub.task SET state = 'closed', closed_at = now() WHERE request_operation_id IN"
-        " (SELECT id FROM hub.operation WHERE task_id = %s AND type = 'person.request')",
-        task,
-    )
+    _link_awaited_no_more(ops, created)
     context = ops.hub.app.state.hub
     with context.pool.connection() as connection:
         with connection.transaction():

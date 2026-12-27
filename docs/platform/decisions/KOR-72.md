@@ -37,6 +37,7 @@ the interpretation [A19](../KONZEPT.md#a-19), this note and an internal inventor
    Changed by [ADR-2194](../adr/2194-sessions-work-their-task-through-to-the-end.md) (2026-12-23): on the sentence path the session switches a needed mode on only where the
    instruction asks for it too, else works on without the mode and names in its last answer which modes a person
    switches on together; it no longer asks with `human.question`.
+   Changed by [ADR-2911](../adr/2911-sessions-ask-nothing-open-steps-for-a-person.md) (2026-12-27): its last answer says that the mode stayed off and which modes it needs, and names no point for a person.
 6. **Drivers read external state; no webhooks to the hub; no repository code on the device.**
    Repository code runs
    in test VMs, credentials stay with the driver.

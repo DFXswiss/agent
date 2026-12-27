@@ -16,10 +16,9 @@ nothing is open (`agent_hub.tasks.completion.agent_done`: no pull request waits 
 result is `{}`. Only a main session may book its task: the hub denies a subagent's request (`rights_denied`, check H4)
 and the executor fails one a hub accepted anyway.
 
-`person.request` (ADR-351): the same rule; the hub captured the task for the person when it accepted the registration
-(`register.person_request`), the result is `{task_id}` of that task. It is the open step of a person, the task owner
-included (ADR-2911). The session reads the answers on its whiteboard (`get_whiteboard` level task), is pinged for each
-one and for the close, and an idle session is woken by the close (`agent_runner.pings.wake`).
+`person.request` (ADR-351): refused like a question (ADR-2911 as amended by #3282). The executor stays for one the hub
+accepted before: the result is `{task_id}` of the task it captured. The session is pinged for each answer on it and for
+its close, and an idle session is woken by the close (`agent_runner.pings.wake`).
 
 `task.capture` (ADR-2778): the hub answered who repairs the entry when it accepted the registration
 (`register.task_capture`); the result is that answer, `{target}`, with `existing: true` when the target was open
@@ -87,9 +86,8 @@ async def book_done(ctx: OperationContext) -> dict[str, Any]:
         raise OperationFailed(
             str(held["error"]),
             message=f"The task has {count if isinstance(count, int) else 'some'} open to-dos: mark each done with"
-            " `task.todo_done`; one only a person can drop goes into your last answer as a line `Open for a person:"
-            " drop the to-do <todo_id> | only a person drops a to-do | agent-platform todo drop --task <task_id>"
-            " --todo <todo_id>`.",
+            ' `task.todo_done`. Do the work an open one names; a session drops none, so write "The to-do'
+            ' <ID> does not apply any more." in your last answer and the reason in the next sentence.',
         )
     return {}
 
@@ -198,9 +196,9 @@ async def drop_todo(ctx: OperationContext) -> dict[str, Any]:
     anyway (00 section 3 B2: the hub is not trusted), the executor fails it `rights_denied`."""
     raise OperationFailed(
         "rights_denied",
-        message="Only a person drops a to-do: finish the rest of your work and name it in your last answer as a line"
-        " `Open for a person: drop the to-do <todo_id> | only a person drops a to-do | agent-platform todo drop"
-        " --task <task_id> --todo <todo_id>`.",
+        message="A session drops no to-do: do the work it names and mark it done with `task.todo_done`; when it does"
+        ' not apply any more, write "The to-do <ID> does not apply any more." in your last answer and the reason in'
+        " the next sentence.",
     )
 
 

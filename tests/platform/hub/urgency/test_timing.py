@@ -42,6 +42,7 @@ import secrets
 import time
 from collections.abc import Callable, Iterator
 from datetime import timedelta
+from functools import partial
 from typing import Any
 from uuid import UUID
 
@@ -53,7 +54,7 @@ from agent_hub.config import HubConfig, load_config
 from agent_hub.crypto import credential as credential_format
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
-from agent_hub.device.features import MODEL_ACCESS_ORDER
+from agent_hub.device.features import MODEL_ACCESS_ORDER, PROGRAM_RECORDS
 from agent_hub.features import Switches
 from agent_hub.http import timing
 from agent_hub.models import access
@@ -64,8 +65,9 @@ from agent_hub.sessions.taskstate import lock_task
 from agent_hub.urgency import jobs, rule
 from agent_hub.urgency import store as urgency
 from tests.platform.hub.conftest import HubDatabase, hub_environ, real_decisions
+from tests.platform.hub.models.candidate_support import PROGRAM, pin
 from tests.platform.hub.models.support import Keys
-from tests.platform.hub.models.test_access import OPUS, _further
+from tests.platform.hub.models.test_access import OPUS, _further, org_further
 from tests.platform.hub.orgs.support import REGISTERED, Actor
 from tests.platform.hub.quiet import quiet
 from tests.platform.hub.urgency.support import now, recorded, started, subject
@@ -83,7 +85,8 @@ SESSIONS_PER_TASK = 10
 OPEN = 2_000
 """Live main sessions held now (one per task of the first `OPEN` tasks)."""
 SUBSCRIPTIONS = 20
-"""Further subscriptions released for the organization, each read once."""
+"""Subscriptions of each agent program the organization's sessions may use, each read once: further ones released for
+it, and those of the second program it holds."""
 ROUNDS = 30
 """Measured requests of each call."""
 V7 = "overlay(gen_random_uuid()::text placing '7' from 15 for 1)::uuid"
@@ -174,15 +177,18 @@ def _ok(response: Any) -> Any:
     return response.json()
 
 
+@pytest.mark.usefixtures("bound")
 def test_every_call_and_statement_holds_the_bound(
     keys: Keys, owner: psycopg.Connection[Any], migrated_db: HubDatabase
 ) -> None:
     for _ in range(SUBSCRIPTIONS):
         _further(keys, keys.bill.scene.writer.id, 95.0)
+    for _ in range(SUBSCRIPTIONS):
+        org_further(keys, keys.bill.scene.admin, 95.0, PROGRAM)
     task, session = started(keys)
     keys.execute(
         "UPDATE hub.device SET features = %s WHERE id = (SELECT device_id FROM hub.session WHERE id = %s)",
-        [MODEL_ACCESS_ORDER],
+        [MODEL_ACCESS_ORDER, PROGRAM_RECORDS],
         session,
     )
     assert recorded(keys, subject(keys, session, task), 5.0).hold
@@ -200,6 +206,8 @@ def test_every_call_and_statement_holds_the_bound(
         figures_of["urgency.rule.org_figures (one organization)"] = measured(
             lambda: rule.org_figures(connection, UUID(keys.org), now(keys), None)
         )
+        found = rule.org_figures(connection, UUID(keys.org), now(keys), None)
+        assert {found[variant].accounts for variant in rule.VARIANTS} == {SUBSCRIPTIONS}  # type: ignore[union-attr]
     browser = keys.bill.scene.writer.browser
     assert _ok(browser.get(f"/v1/tasks/{task}"))["urgency_hold"]["session_id"] == session
     [held] = _ok(browser.get("/v1/me/subscriptions/summary"))["urgency_holds"]["orgs"]
@@ -224,14 +232,33 @@ def test_every_call_and_statement_holds_the_bound(
             "urgency.store.summary_holds": lambda: urgency.summary_holds(connection, user, now(keys)),
             "attention.store.refresh (held task)": lambda: attention.refresh(connection, task, now(keys), Effects()),
             "urgency.store.held_sessions": lambda: urgency.held_sessions(connection, [UUID(session)]),
-            "urgency.rule.kept_figure (the decision's read)": lambda: rule.kept_figure(
-                connection, UUID(keys.org), now(keys), False
-            ),
+            **{
+                f"urgency.rule.kept_figure (the decision's read, {variant})": partial(
+                    rule.kept_figure, connection, UUID(keys.org), now(keys), variant
+                )
+                for variant in rule.VARIANTS
+            },
             "urgency.rule.DEVICES": lambda: connection.execute(rule.DEVICES, {"org": keys.org}).fetchall(),
         }
         for name, call in statements.items():
             with connection.transaction():
                 figures[name] = measured(call)
+    # the decision of a session of either program, held by the figure of its own (ADR-1148, both agent programs)
+    for variant in ("general", "openai"):
+        decided = _live(keys)
+        if variant == "openai":
+            pin(keys, decided)
+
+        def decide(session: str = decided) -> None:
+            with keys.hub.pool.connection() as connection, connection.transaction():
+                at = keys.hub.clock()
+                # as the jobs decide it, which begin the hold
+                access.decide_again(
+                    connection, [UUID(session)], at, trigger=access.TIMER, effects=Effects(), after_answer=True
+                )
+
+        figures[f"access.decide_again (one session, {variant})"] = measured(decide)
+        assert keys.rows("SELECT variant FROM hub.urgency_hold WHERE session_id = %s", decided) == [(variant,)]
     report = "\n".join(
         f"| `{name}` | {ROUNDS} | {sorted(times)[len(times) // 2]:.1f} | {max(times):.1f} |"
         for name, times in {**figures, **figures_of}.items()

@@ -263,6 +263,9 @@ class Shared:
     """False for a login of a further program while no device of the organization runs sessions on it: a runner that
     does not open such records by ID opens the first of the rule alone (`taking_further`, ADR-1882). The
     lists show it, because it exists, as not usable (`agent_hub.models.quotas.unopened`)."""
+    unnamed: bool = False
+    """The login of a further program that a form without a record ID means (`hub.subscription_unnamed`): the one a
+    runner that does not open such records by ID opens."""
 
     def via(self) -> dict[str, Any]:
         return {"pool": self.pool, "orgs": list(self.orgs)}
@@ -292,27 +295,37 @@ def usable_by(
     ]
     # the organization's subscription login of a further program's family (ADR-1882 as amended on 2026-12-23): held,
     # released and shown like its first-program subscriptions, so it is one of the organization's for every member
-    if orgs:
-        held = connection.execute(ORG_PROGRAM, (orgs, sorted(ORG_PROGRAM_FAMILIES))).fetchall()
-        first: dict[tuple[str, str], str] = {}
-        for record, org, kind in held:
-            first.setdefault((str(org), str(kind)), str(record))
-        alone = set(first.values())
-        opening = taking_further(connection, {str(org) for record, org, _kind in held if str(record) not in alone})
-        found += [
-            Shared(
-                UUID(str(record)),
-                UUID(str(org)),
-                False,
-                (str(org),),
-                family=ORG_PROGRAM_FAMILIES[str(kind)],
-                opened=str(record) in alone or str(org) in opening,
-            )
-            for record, org, kind in held
-        ]
+    found += org_programs(connection, orgs)
     if len(found) > SHARED_ANSWER:
         LOG.warning("subscriptions_shared_over_answer user=%s count=%d bound=%d", user, len(found), SHARED_ANSWER)
     return found
+
+
+def org_programs(connection: Connection, orgs: Sequence[str]) -> list[Shared]:
+    """The subscription logins of a further program's family the organizations `orgs` hold (`ORG_PROGRAM`), each for the
+    sessions of its own organization: what a list of the organization's subscriptions shows of that program
+    (`usable_by`) and what its figure "net free" counts (`agent_hub.subscriptions.summary.org_rows`). One statement,
+    and one more (`taking_further`) only while one of them holds several of a kind; none without an organization."""
+    if not orgs:
+        return []
+    held = connection.execute(ORG_PROGRAM, (list(orgs), sorted(ORG_PROGRAM_FAMILIES))).fetchall()
+    first: dict[tuple[str, str], str] = {}
+    for record, org, kind in held:
+        first.setdefault((str(org), str(kind)), str(record))
+    unnamed = set(first.values())
+    opening = taking_further(connection, {str(org) for record, org, _kind in held if str(record) not in unnamed})
+    return [
+        Shared(
+            UUID(str(record)),
+            UUID(str(org)),
+            False,
+            (str(org),),
+            family=ORG_PROGRAM_FAMILIES[str(kind)],
+            opened=str(record) in unnamed or str(org) in opening,
+            unnamed=str(record) in unnamed,
+        )
+        for record, org, kind in held
+    ]
 
 
 STILL_USABLE = (
@@ -731,6 +744,17 @@ def taking_further(connection: Connection, orgs: Iterable[UUID | str]) -> set[st
     if not wanted:
         return set()
     return {str(row[0]) for row in connection.execute(TAKES_FURTHER, {"orgs": wanted, "records": PROGRAM_RECORDS})}
+
+
+RECORDS_DEVICES = "SELECT id FROM hub.device WHERE id = ANY(%s::uuid[]) AND %s = ANY(features)"
+"""Those of some devices whose runner announced `model.program_records` (`records_devices`)."""
+
+
+def records_devices(connection: Connection, devices: Iterable[UUID | str]) -> list[UUID]:
+    """Those of `devices` whose runner keeps the records of the second program by ID (ADR-1882,
+    `PROGRAM_RECORDS`): the condition of the decision on one device (`access.Facts.takes_further`) for several."""
+    asked = sorted({str(device) for device in devices})
+    return [UUID(str(row[0])) for row in connection.execute(RECORDS_DEVICES, (asked, PROGRAM_RECORDS)).fetchall()]
 
 
 def takes_further(connection: Connection, org: UUID | str) -> bool:

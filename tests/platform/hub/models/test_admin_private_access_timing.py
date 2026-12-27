@@ -66,10 +66,11 @@ from tests.platform.hub.capacity.test_work_start import PATH as WORK_START
 from tests.platform.hub.capacity.test_work_start_disk import MINI_FULL, ROOMY, sized
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.device.support import CAPACITY
+from tests.platform.hub.models.candidate_support import pin as _pin
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_access import T0, _decide, _further, _private_org, _session, _task
 from tests.platform.hub.models.test_access_candidates_timing import HUB_LINE, _restart
-from tests.platform.hub.models.test_admin_private_access import _holds_key, _pin, _program_record
+from tests.platform.hub.models.test_admin_private_access import _holds_key, _program_record
 from tests.platform.hub.models.test_review_child import ASTRA, _accepted, _main
 from tests.platform.hub.orgs.support import Actor, new_id
 from tests.platform.hub.outbox.support import usage_body

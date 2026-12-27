@@ -11,12 +11,13 @@ from datetime import timedelta
 from uuid import UUID
 
 from agent_hub.crypto.encoding import b64u_encode, format_time
+from agent_hub.device.features import PROGRAM_RECORDS
 from agent_hub.log.platform import PlatformState
 from agent_hub.orgs.logs import platform_state
 from agent_hub.subscriptions import summary
 from agent_hub.subscriptions.summary import OrgFigure, Query, Row
 from tests.platform.hub.models.support import Keys
-from tests.platform.hub.models.test_access import LATER, T0, _file, _files, _further
+from tests.platform.hub.models.test_access import LATER, T0, _file, _files, _further, _limit, _session, org_further
 from tests.platform.hub.orgs.support import PlatformLog, insert_platform_entries, new_id
 from tests.platform.hub.usage.support import window
 
@@ -189,6 +190,64 @@ def test_with_devices_only_the_subscriptions_their_sessions_may_run_on_count(key
         assert summary.org_rows(connection, UUID(keys.org), T0, None, []) == []
     assert [row.key for row in rows] == [usable]
     assert _figure(summary.org_figure(rows, T0, fable=False)) == _expected(70, 1)
+
+
+def test_the_second_programs_subscriptions_make_the_figure_of_their_own_part(keys: Keys) -> None:
+    """The subscriptions of the second program the organization holds make the figure of that program by the same rule
+    (`org_figure` with `provider`): the unverifiable, unmeasured and unreadable ones have none, one counts
+    while a device of the organization opens it, and with `devices` only what one of them opens; the figure of the
+    first program counts none of them, and theirs none of the first program's."""
+    scene = keys.bill.scene
+    kind = "openai_subscription"
+    named = _further(keys, scene.writer.id, 20)
+    unnamed = org_further(keys, scene.admin, 30, kind)
+    further = org_further(keys, scene.admin, 10, kind)
+    org_further(keys, scene.reader, 0, kind)  # a member who is no admin wrote it: unverifiable
+    org_further(keys, scene.admin, None, kind)
+    unreadable = org_further(keys, scene.admin, 0, kind)
+    keys.execute(UNREADABLE, unreadable)
+
+    def figures(rows: list[Row]) -> list[tuple[float, str, int] | None]:
+        return [_figure(summary.org_figure(rows, T0, fable=False, provider=name)) for name in ("claude", "openai")]
+
+    # no device keeps the records by ID yet: the one a form without an ID means alone
+    rows = _rows(keys, None)
+    assert {row.key for row in rows} == {named, unnamed}
+    assert figures(rows) == [_expected(80, 1), _expected(70, 1)]
+    keys.execute(
+        "UPDATE hub.device SET features = array_append(features, %s) WHERE id = %s", PROGRAM_RECORDS, keys.device.id
+    )
+    assert figures(_rows(keys, None)) == [_expected(80, 1), _expected((70 + 90) / 2, 2)]
+    with keys.hub.pool.connection() as connection:
+        on_device, elsewhere = (
+            summary.org_rows(connection, UUID(keys.org), T0, None, [UUID(device.id)])
+            for device in (keys.device, keys.issuer)
+        )
+    assert {unnamed, further} <= {row.key for row in on_device}
+    assert figures(on_device)[1] == _expected((70 + 90) / 2, 2)
+    assert figures(elsewhere)[1] is None  # it holds no key of the organization
+    # a device of the organization that does not keep the records by ID runs only on that one
+    keys.execute(
+        "UPDATE hub.device SET features = array_remove(features, %s) WHERE id = %s", PROGRAM_RECORDS, keys.device.id
+    )
+    keys.execute(
+        "UPDATE hub.device SET features = array_append(features, %s) WHERE id = %s", PROGRAM_RECORDS, keys.issuer.id
+    )
+    with keys.hub.pool.connection() as connection:
+        rows = summary.org_rows(connection, UUID(keys.org), T0, None, [UUID(keys.device.id)])
+    assert figures(rows)[1] == _expected(70, 1)
+
+
+def test_a_limit_of_a_record_of_the_second_program_counts_as_one_of_the_first(keys: Keys) -> None:
+    """The hub keeps every limit under the record's ID; the figure counts it alike for both programs."""
+    first = _further(keys, keys.bill.scene.writer.id, 30)
+    second = org_further(keys, keys.bill.scene.admin, 30, "openai_subscription")
+    session = _session(keys)
+    for key in (first, second):
+        _limit(keys, key, "exhausted", session, until=LATER)
+    rows = _rows(keys, None)
+    figures = [_figure(summary.org_figure(rows, T0, fable=False, provider=name)) for name in ("claude", "openai")]
+    assert figures == [_expected(0, 1)] * 2
 
 
 def test_a_row_only_to_look_at_is_in_no_figure() -> None:

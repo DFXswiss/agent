@@ -41,7 +41,7 @@ It amends [ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.m
 4. When what the job `ask` came for is there by now - the checks ended, or the review run has a valid result - the head's steps go on without a new head.
 5. The job says that it came before.
    The job `ask` no longer tells the session to stop at the second time: it takes another way.
-   An open step for a person is left for a right only a person has, and it ends no work of the hub.
+   What is technically impossible for the session it says in its answer in one plain sentence (ADR-2911 as amended by #3282), and that ends no work of the hub.
 6. A review subagent counts for the pull request of the job it was started for, whatever else it reads.
    One without such a job counts for every pull request it read or reviewed: a device registers only a session's first read of each, so the newest read does not tell which one it reviews.
    The limit of this: a review that read only another pull request so far does not count for the one it reviews until it reads or reviews that one.

@@ -259,13 +259,12 @@ SHARED = frozenset({"cloudflare", "host-bridge", "mail-and-telegram", "productio
 type, and an organization's own profile may allow any one of the types a topic belongs to: so everyone reads them, and
 no entry points a session to a rule it cannot read."""
 EVERYONE = SHARED | {"ci", "reduced-review", "reviews", "reviews-by-comment", "run-order"}
-OPEN = frozenset({"open-steps"})
-MAIN = OPEN | frozenset({"finish", "merge", "working-modes", "mode-coordinator", "mode-monitor"})
+MAIN = frozenset({"finish", "merge", "working-modes", "mode-coordinator", "mode-monitor"})
 VM = frozenset({"browser", "mac", "tests", "vault", "work-vm"})
 WRITE = frozenset({"migrations", "pull-requests"})
 TOPICS: dict[tuple[int, str], frozenset[str]] = {
     (0, "none"): EVERYONE | MAIN | VM | WRITE | {"subagents"},
-    (0, "analysis"): EVERYONE | OPEN | {"finish", "process-analysis", "subagents"},
+    (0, "analysis"): EVERYONE | {"finish", "process-analysis", "subagents"},
     (0, "development"): EVERYONE | MAIN | VM | WRITE | {"subagents"},
     (0, "merge"): EVERYONE | MAIN | {"subagents"},
     (0, "orchestrator"): EVERYONE | {"browser", "hosted-orchestrator"},
@@ -433,11 +432,14 @@ SAFETY = (
     " your own.",
     "Never write or edit a local CI report: it is only ever the unchanged output of `agent a38 run`.",
     "a merge into `main` or a release to production, and every step that spends money, destroys something or cannot be"
-    " undone;",
+    " undone",
 )
 """What keeps a secret, production and the session itself safe: a session can break it with a tool, a browser or an
 answer before it read a topic or an entry, so it stands in the instructions of every session."""
-PERSON_RULE = "What needs a person you never do yourself and never treat as allowed; silence is no approval."
+PERSON_RULE = (
+    "The protections stay: never look for a way around a refusal, a merge grant, a release route, a passkey or a"
+    " missing right, and never treat silence as an approval."
+)
 SIGNED = "Every commit is signed; one that GitHub does not verify is a defect you name."
 TEST_RULE = "Run every test, lint and formatting check with `test.run`"
 NO_TEST_RULE = "Run no test, lint or formatting check in the work VM"
@@ -523,11 +525,10 @@ def test_a_profile_with_only_one_of_the_two_vms_reads_what_holds_for_it(
 
 ROLE_WORDS: dict[str, Callable[[harness.Audience], bool]] = {
     # a sentence of the core and the sessions it is true for
-    "Record what needs a person as an open step": lambda audience: (
-        "main" in audience.roles and "hosted" not in audience.roles and audience.allows("person.request")
-    ),
+    "What needs your user are only these five reasons": lambda audience: "hosted" in audience.roles,
+    "say it in your last answer in one plain sentence": lambda audience: "hosted" not in audience.roles,
     "You are a subagent": lambda audience: "subagent" in audience.roles,
-    "Only three things wake you": lambda audience: "main" in audience.roles and "hosted" not in audience.roles,
+    "Only two things wake you": lambda audience: "main" in audience.roles and "hosted" not in audience.roles,
     "Only one thing wakes you": lambda audience: "hosted" in audience.roles,
     "Only a new instruction wakes you": lambda audience: "subagent" in audience.roles,
     "Whatever needs execution runs in your work VM": lambda audience: audience.allows("workvm.request"),
@@ -538,7 +539,7 @@ ROLE_WORDS: dict[str, Callable[[harness.Audience], bool]] = {
     "Read files only in your workspace; you write none.": lambda audience: "Write" in audience.withheld,
     "Open the draft pull request before you write the first file": lambda audience: audience.allows("github.push"),
     "book the task as done with `task.complete`": lambda audience: audience.allows("task.complete"),
-    "Never interrupt the work with a question to a person": lambda audience: (
+    "and a last answer that parks work on a person is sent back to you": lambda audience: (
         "main" in audience.roles and "hosted" not in audience.roles
     ),
     "names the modes that are on": lambda audience: audience.roles in ({"main"}, {"main", "orchestrator"}),
@@ -569,14 +570,15 @@ def test_the_core_has_no_emphasis_in_capitals_no_date_and_no_decision_number(rul
 
 
 CAPTCHA = {
-    "main": "then record an open step (`person.request`) with the reason `sign_in`.",
-    "hosted": "then say in this chat what is to be done. You request no `person.request`.",
-    "subagent": "then report it to your main agent. You record no open step.",
+    "main": "do all other work and say in your last answer what you did not do.",
+    "hosted": "do all other work first, then say in this chat what is to be done.",
+    "subagent": "do all other work and report it to your main agent.",
 }
 
 
-def test_each_role_reads_its_own_way_to_a_person_in_the_browser(rules: harness.Rules) -> None:
-    """The hosted orchestrator may not request `person.request`, and a subagent records no open step."""
+def test_each_role_reads_what_a_captcha_means_for_it(rules: harness.Rules) -> None:
+    """No session hands a captcha to a person: a main session and a subagent report it, and the hosted orchestrator
+    says it to its user in its chat."""
     for (depth, name), audience in audiences().items():
         text = " ".join(harness.selected(rules.topics["browser"].text, audience).split())
         role = role_of(depth, PROFILES[name])
@@ -586,7 +588,7 @@ def test_each_role_reads_its_own_way_to_a_person_in_the_browser(rules: harness.R
 
 POINTERS = {
     # the last words of a pointer: the text that has to stand on that side of it, in the same text
-    "only for one of the five reasons above": "\n- A person is needed only for one of these five reasons:\n",
+    "only for one of the five reasons above": "\n- What needs your user are only these five reasons:\n",
 }
 NO_POINTERS = (
     "directory below",
@@ -650,7 +652,7 @@ def test_no_text_points_to_what_its_reader_does_not_have(rules: harness.Rules) -
                 assert found.lost == (), where
                 used |= found.entries | found.topics
     assert {"github.comment", "github.list_identities", "github.merge_base"} <= used
-    assert {"mode-coordinator", "mode-monitor", "working-modes", "open-steps", "vault"} <= used
+    assert {"mode-coordinator", "mode-monitor", "working-modes", "vault"} <= used
     assert {"process-analysis", "hosted-orchestrator", "orchestrator-session"} <= used
     assert used >= SHARED
     assert {"pull-requests", "migrations", "tests", "ci", "reviews", "merge", "finish", "subagents"} <= used

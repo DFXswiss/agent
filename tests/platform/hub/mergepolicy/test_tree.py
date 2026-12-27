@@ -532,6 +532,27 @@ def test_a_check_that_never_started_is_open_and_says_why(
     assert (overall["state"], overall["found"]["code"]) == (tree.OPEN, "checks_not_started"), "nothing runs"
 
 
+def test_a_test_run_the_change_ignores_and_may_not_is_an_open_check_with_its_reason() -> None:
+    """ADR-3374: no check on GitHub is behind it, so the entry is all that says why the head is held."""
+    rows = (("hub/pulls", "ignore_task_closed"), ("hub/tasks", "ignore_unnamed"), ("hub/new", "a later reason"))
+    found = answer(
+        source(
+            rules=rules_of(tree.FEATURE, checks=("fail", "failure")),
+            checks=(check("lint"),),
+            details=tree.Details(ignores=rows),
+        )
+    )
+    assert_shape(found)
+    checks = named(found)
+    assert {name: (checks[name]["state"], checks[name]["found"]["code"]) for name, _reason in rows} == {
+        "hub/pulls": (tree.OPEN, "ignore_task_closed"),
+        "hub/tasks": (tree.OPEN, "ignore_unnamed"),
+        "hub/new": (tree.OPEN, "check_failed"),
+    }
+    assert checks["hub/pulls"]["link"] == {"kind": "files"}
+    assert checks["lint"]["state"] == tree.MET
+
+
 def test_a_matrix_job_that_never_started_is_named_without_the_placeholder_of_its_value() -> None:
     names = ("tests (${{ matrix.shard }})", "tests (${{ matrix.system }})")
     found = answer(
