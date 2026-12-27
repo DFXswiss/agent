@@ -1222,6 +1222,30 @@
       "group": "read"
     },
     {
+      "action": "read.device.github_mirror_pull",
+      "group": "read"
+    },
+    {
+      "action": "read.device.github_mirror_comments",
+      "group": "read"
+    },
+    {
+      "action": "read.device.github_mirror_reviews",
+      "group": "read"
+    },
+    {
+      "action": "read.device.github_mirror_checks",
+      "group": "read"
+    },
+    {
+      "action": "read.device.github_mirror_runs",
+      "group": "read"
+    },
+    {
+      "action": "read.device.github_mirror_pulls",
+      "group": "read"
+    },
+    {
       "action": "read.device.core_reviews",
       "group": "read"
     },
@@ -1490,6 +1514,10 @@
       "group": "pr"
     },
     {
+      "action": "pr.release_review_run",
+      "group": "pr"
+    },
+    {
       "action": "pr.auto_fix_setting",
       "group": "pr"
     },
@@ -1619,6 +1647,10 @@
     },
     {
       "action": "read.task.worklogs",
+      "group": "read"
+    },
+    {
+      "action": "read.task.sessions",
       "group": "read"
     },
     {
@@ -1910,6 +1942,10 @@
       "group": "read"
     },
     {
+      "action": "read.me.orchestration",
+      "group": "read"
+    },
+    {
       "action": "read.me.step_confirmations",
       "group": "read"
     },
@@ -2112,6 +2148,10 @@
     {
       "action": "measuring_run.stop",
       "group": "measuring_run"
+    },
+    {
+      "action": "measuring_setting.set",
+      "group": "measuring_setting"
     },
     {
       "action": "read.org.pull_open_counts",
@@ -2526,8 +2566,24 @@
       "group": "read"
     },
     {
+      "action": "read.org.release_reviews",
+      "group": "read"
+    },
+    {
       "action": "read.org.deploy_attention",
       "group": "read"
+    },
+    {
+      "action": "orchestration.claim",
+      "group": "orchestration"
+    },
+    {
+      "action": "orchestration.lead",
+      "group": "orchestration"
+    },
+    {
+      "action": "orchestration.watch",
+      "group": "orchestration"
     }
   ]
 }

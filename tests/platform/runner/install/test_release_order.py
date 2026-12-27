@@ -327,13 +327,43 @@ def test_a_service_that_is_not_ready_is_named_unless_it_said_something_of_the_or
     for _ in range(2):
         bench.round()
     assert [(body["state"], body["reason"]) for body in bench.hub.posted] == [("failed", "service_not_ready")]
-    bench.says(state="failed", reason="signature_invalid")
+    assert not bench.order.exists()
     assert bench.courier.asked is not None
+    bench.order.write_text(json.dumps(UPDATE, sort_keys=True), encoding="utf-8")
+    bench.says(state="failed", reason="signature_invalid")
     assert release_order.result(bench.courier.service, bench.courier.asked) == {
         **STARTED,
         "state": "failed",
         "reason": "signature_invalid",
     }
+
+
+@pytest.mark.parametrize("meanwhile", ["started", "ready"])
+def test_a_failure_is_reported_only_when_the_service_cannot_start_the_order_any_more(
+    bench: Bench, monkeypatch: pytest.MonkeyPatch, meanwhile: str
+) -> None:
+    """The service works again right after the runner read its mark: the order is taken away first, and what the service
+    says then counts."""
+    keep, mark = release_order.keep, bench.courier.service / "not-ready"
+    mark.touch()
+
+    def kept(path: Path, content: bytes | None) -> None:
+        if path == bench.order and content is None:
+            assert bench.hub.posted == []
+            mark.unlink()
+            if meanwhile == "started":
+                bench.says(request=UPDATE["request"])
+        keep(path, content)
+
+    bench.hub.update = UPDATE
+    with monkeypatch.context() as patched:
+        patched.setattr(release_order, "keep", kept)
+        bench.round()
+    assert not bench.order.exists()
+    assert [body["state"] for body in bench.hub.posted] == (["started"] if meanwhile == "started" else [])
+    bench.round()
+    assert bench.order.exists()
+    assert all(body["state"] != "failed" for body in bench.hub.posted)
 
 
 def test_a_report_the_hub_did_not_take_is_sent_again(bench: Bench) -> None:

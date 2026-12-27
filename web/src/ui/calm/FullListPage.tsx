@@ -1,7 +1,8 @@
 // The shell of a calm sub-page (ADR-796): the whole list a landing page shows only the first rows of. The link back
 // to the landing page, the heading, an optional introduction of the caller (the scope of the list, the facts of the
 // thing it belongs to), the filter bar (search and filters), the number of results, the order and the rows
-// in the shared windowed list (a window, "Load more" only on request), or the empty state. Search, order and filters
+// in the shared windowed list (a window; its next rows come while scrolling with `byScroll`, else on request), or the
+// empty state. Search, order and filters
 // live in the address (`?sort=`, a key per filter, the search text in the fragment `#q=`, which a browser never sends:
 // D-796-4), so a link leads to the same view; a page with `localSearch` keeps its search text in its own state
 // only, never in the address, because the text may be an e-mail address (the subscription pages). The shell
@@ -120,6 +121,9 @@ export interface FullListPageProps<T> extends ShellProps {
   readonly sorts?: readonly SortDef<T>[];
   /** Whether an item passes the chosen values of the filters. */
   readonly matches?: (item: T, values: Readonly<Record<string, string>>) => boolean;
+  /** The hub filtered the items: nobody knows how many there are without the filters, so the page names the number of
+   *  these alone. */
+  readonly filteredByHub?: boolean;
   /** Shown instead of the list when there is no item at all. */
   readonly empty: ReactNode;
   /** False while the items are not read yet (default true): the page then shows `empty` – the caller's loading or
@@ -135,6 +139,10 @@ export interface FullListPageProps<T> extends ShellProps {
   readonly hasMore?: boolean;
   readonly loading?: boolean;
   readonly onLoadMore?: () => void;
+  /** Whether the last read of a further page failed, and whether further rows come by themselves while scrolling instead
+   *  of by a control (`WindowedList`): the form of every new list page. */
+  readonly failed?: boolean;
+  readonly byScroll?: boolean;
   /** The head of the columns of a list whose rows lay their cells out as a table (the design's card table): the rows
    *  and this head stand in one card, the head on its surface with a line below it. Absent: the plain list. */
   readonly tableHead?: ReactNode;
@@ -372,7 +380,7 @@ function Listed<T>(
       >
         {!partial && (
           <p className="text-sm text-gray-600" role="status" data-testid={`${testId}.count`} data-count={shown.length}>
-            {props.filtered
+            {props.filtered && props.filteredByHub !== true
               ? t('calm.list.count.filtered', { shown: count(shown.length), total: count(items.length) })
               : items.length === 1
                 ? t('calm.list.count.one')
@@ -404,6 +412,8 @@ function Listed<T>(
           {...(props.hasMore !== undefined && { hasMore: props.hasMore })}
           {...(props.loading !== undefined && { loading: props.loading })}
           {...(props.onLoadMore !== undefined && { onLoadMore: props.onLoadMore })}
+          {...(props.failed !== undefined && { failed: props.failed })}
+          {...(props.byScroll !== undefined && { byScroll: props.byScroll })}
           empty={
             partial ? (
               // no loaded item is shown while the hub has a further page: the page says nothing about the whole list

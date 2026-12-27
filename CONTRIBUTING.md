@@ -192,10 +192,10 @@ The review does not change files.
   Everything in this repository is written in English: documentation, rule texts, ADRs, code comments, commit messages, pull request titles and texts.
   A rule is stated as a rule, in the present tense, with what applies and to whom.
   It never quotes a person, names no speaker and carries no verbatim sentence; the reason and the date of a decision belong in the pull request that brings it, not in the rule text.
-  The only exceptions are the bilingual EN/DE review comments on pull requests (`Erster Review mit` / `Zweiter Review mit`), the optional labeled `DE:` block of the pull request summary, the German negatives the pull request text check recognises ("Pull request text" below), and the user-facing translations of the web client (`web/src/core/i18n`).
+  The only exceptions are the bilingual EN/DE review comments on pull requests (`Erster Review mit` / `Zweiter Review mit`), the required labeled `DE:` block of the pull request summary, the German negatives the pull request text check recognises ("Pull request text" below), and the user-facing translations of the web client (`web/src/core/i18n`).
   A further exception are the sentences and headings a test or check requires word for word, such as the heading "Priority 1 owner rules" that `tests/platform/hub/statement_budget.py` cites and the quoted ADR section titles used as references; they change only together with that test or check.
   A pull request brings every line it adds or changes in line with this rule; older text it does not touch is no defect of that pull request and is brought in line when it is next changed.
-  The visible pull-request summary is an `EN:` block, optionally followed by a labeled `DE:` block.
+  The visible pull-request summary is an `EN:` block followed by a `DE:` block with the same content in German; both are required.
 - Do not name private repositories, internal hostnames, or internal infrastructure.
 - Add or update tests in the same change.
 - **Switching a feature on or off is a one-line change.**
@@ -222,8 +222,9 @@ The review does not change files.
   This repository makes one exception to that rule, for the values measured in production: ["Every hub call within 100 ms"](#every-hub-call-within-100-ms) states it.
   One blank line stands between two rows of a list, so changes of neighbouring rows merge without a conflict.
   The scripts keep these lines.
-  A conflict of a list is resolved by its script: merge the base with `github.merge_base` or `git merge`, then run `python3 scripts/last_test_results.py --resolve` or `python3 scripts/response_times.py --resolve`.
-  It keeps the newer run or measurement of each row and takes rows from before the column `ignored_until` ([ADR-2777](docs/platform/adr/2777-a-row-of-the-two-lists-can-be-ignored-until-a-time.md)) as well.
+  `github.merge_base` merges a list by its rows itself ([ADR-3037](docs/platform/adr/3037-the-platform-merges-the-generated-lists-by-their-rows.md)).
+  A conflict it leaves, or one of `git merge`, is resolved by the script of the list: `python3 scripts/last_test_results.py --resolve` or `python3 scripts/response_times.py --resolve`.
+  The script keeps the newer run or measurement of each row and takes rows from before the column `ignored_until` ([ADR-2777](docs/platform/adr/2777-a-row-of-the-two-lists-can-be-ignored-until-a-time.md)) as well.
   It cannot tell a value measured in production, so whoever resolves `response-times.csv` checks those rows by the exception named below.
   That the static script of the issue coordinator still runs the whole `pytest` before Ready for review is no instruction to a session ([docs/issue-coordinator.md](docs/issue-coordinator.md)).
   Model lanes never execute tests themselves.
@@ -366,7 +367,8 @@ The review does not change files.
   The release pull request `staging` -> `main` needs more before its merge: fresh results of the heavy tests at its head, a release review and the Cloudflare security review ([A38 test and review protocol](docs/a38.md#test-and-review-protocol), [ADR-1065](docs/platform/adr/1065-a38-test-and-review-protocol.md), [ADR-2559](docs/platform/adr/2559-releases-need-fresh-results-of-the-heavy-tests.md)).
   Its release gate (`.github/workflows/platform-release-gate.yml`) shows one status, `release gate`, which the ruleset of `main` requires once an administrator applied [main.json](docs/platform/runbooks/ci-rules/main.json); until then only merges through the hub wait for it; a light check not started or still running and a review not recorded yet are `pending`, never `failure`.
   That status links its run, whose job summary lists every light check, the results of the heavy tests and every record with its state, detail and link, and every job that did not pass with its log ([ADR-1065](docs/platform/adr/1065-a38-test-and-review-protocol.md) section 10).
-  The release automation opens the release pull request with the workflow token, whose events start no workflow, so a person first closes and reopens it; the required runs then end green and the status `release gate` holds the merge.
+  The release automation opens the release pull request with the workflow token, and GitHub holds its first runs until a person approves them; closing and reopening the pull request starts them as well.
+  The required runs then end green and the status `release gate` holds the merge.
   The gate starts no suite and needs no run of one: it reads the result file at exactly the head.
   It runs like an ordinary check: when the release pull request is opened, reopened or gets a commit, and through GitHub's re-run button; nothing else starts it ([ADR-1065](docs/platform/adr/1065-a38-test-and-review-protocol.md) section 13).
   Whoever merges re-runs its newest run once both reviews are recorded and the light checks ended, and again before a merge long after that: the 72 hours are judged at the moment of the run, and nothing ends a green status.
@@ -845,6 +847,18 @@ A ruleset that requires checks has no bypass actor, so no account merges a head 
 `develop` gets no such rule: by the correction of [ADR-1921](docs/platform/adr/1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md) no ruleset or branch rule of `develop` requires a status check or a merge queue, and nobody applies one, so a person's merge by hand into `develop` is never blocked on a check.
 `tests/platform/test_develop_merge_gate.py` fails when a file under `docs/platform/runbooks/ci-rules/` that targets `develop` requires either.
 
+## Changes of the session harness
+
+A pull request that changes the rule core (`images/harness/RULES.md`), a reference topic, a role brief or the way organization skills reach a session names the eval report of its head in its text, inside `<details>` ([ADR-2946](docs/platform/adr/2946-an-eval-set-measures-the-session-harness.md)).
+It names the pass rate with its interval, the difference to the baseline, the number of runs and the commit measured.
+The set, what it measures and how to run it: [evals/harness/README.md](evals/harness/README.md).
+
+- While a test run has no model access or `evals/harness/baseline/develop.json` does not exist, no report can be made or compared: the text then says `Eval report: not possible yet` with that reason, and nothing waits for it.
+- The report belongs to the head when nothing it measures changed after the measured commit; a merge of the base that leaves these files as they are needs no new run.
+- A report whose difference is **worse** is explained in the text or the change is corrected; **no difference shown** is no proof that there is none and is written as such.
+- The run is ordered by a session, never by a push, and it is no light check and no heavy test run of `docs/platform/test-results.csv`.
+- When a pull request with a changed harness is merged, its report becomes the baseline of `develop` with the same pull request.
+
 ## Local CI report (A38)
 
 Pull requests in this repository follow the A38 process defined in
@@ -976,12 +990,17 @@ A retry reuses the existing draft.
 
 This section is the single binding rule for the title and text of every pull request of this repository.
 The platform reads the lines below from this file on the base branch and refuses a title or text that breaks them: on `github.create_pull_request` and `github.update_pull_request`, on `github.merge` and on auto-merge, also for a text edited on GitHub ([ADR-702](docs/platform/adr/702-pull-request-text-sections.md), refusal codes `comment_rules=<codes>`).
-Review 1 and Review 2 count a text that breaks it as a defect ([docs/a38.md](docs/a38.md)).
+Review 1 and Review 2 count a text that breaks it as a defect ([docs/a38.md](docs/a38.md)), except a missing `EN:` or `DE:` block, which is no review finding ("Required summary" below).
 
 Title: the first eight characters of the session id, then ` - `, then the title.
 
 Visible summary: at most four sentences of English, then at most four sentences of German, labeled `EN:` / `DE:` on their own lines.
-`EN:` comes first, `DE:` is optional; each label stands alone on its own line, once, also for a single sentence.
+Required summary: both `EN:` and `DE:`, in every pull request, also a Markdown-only one and a draft.
+The form is `**EN:** <what the change does, in plain sentences>`, a blank line and `**DE:** <the same in German>`, above the sections.
+`EN:` comes first; each label starts its line, once, in bold or plain, with its text behind it or on the next line.
+The `DE:` block says the same as the `EN:` block in natural German with correct umlauts, not word for word.
+A new or changed text without the `DE:` block is refused (`summary_missing`), and a pull request without it does not leave draft (`ready_rule=summary_missing`).
+A missing block alone, also of a text without any label, holds no merge and is no review finding: the task that owns the pull request adds it on the spot, and the platform tells that task once.
 
 Page line: while the switch `pull_page_link` (`src/agent_hub/features.json`) is on, the first line of the text may be the address of the pull request's page on the platform alone (`https://<host>/github/<owner>/<repo>/pull/<number>`).
 That line stands before the summary and counts for no limit; the summary and the sections are judged on the rest of the text ([ADR-702](docs/platform/adr/702-pull-request-text-sections.md), amendment of 2026-12-23).

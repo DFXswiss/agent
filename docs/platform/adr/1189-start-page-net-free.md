@@ -95,7 +95,7 @@ Nothing is removed (ADR-796 section 1): while the switch is on, every part of th
 
 - Part: the summary of the open tasks by situation (the six figures, "More situations", "n open", "Finished today")
   - Place: the start page itself, as the overview of the tasks (section 9), its one place (rule E-61): each number a link to the sub-page of its situation instead of a switch of a list below it; "Result ready" stands first behind "More situations" (C14, section 9)
-  - Numbers: each number names the hub's number of its tile, counted over every organization of the user as the tiles were; the control "Situation" of "Tasks" lists the first ten tasks of four of them
+  - Numbers: each number names the hub's number of its tile, counted over every organization of the user as the tiles were; the control "Situation" of "Tasks" shows the whole list of each of four of them
 - Part: what each situation means (`attention.overview.hint.<situation>`), below the heading of the shown list and beside each situation behind "More situations"
   - Place: the start page, beside each situation behind "More situations" (`MoreTiles` of `web/src/ui/screens/home/Overview.tsx`), and the sub-page `/o/:org/situation?show=<situation>` below its heading (`home.situation.hint`)
   - Source: the same texts through the same component as on the situation view (`TileHint` and `tileHint` of `web/src/ui/screens/home/Overview.tsx`)

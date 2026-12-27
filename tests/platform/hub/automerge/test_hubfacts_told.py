@@ -30,7 +30,7 @@ from agent_hub.prflow import live
 from agent_hub.pulls import handoff
 from agent_hub.pulls import reader as pull_reader
 from agent_hub.pulls import ready as ready_job
-from agent_hub.pulls.github_app import GitHubAppError, RestAnswer
+from agent_hub.pulls.github_app import GitHubAppError, RateGuard, RestAnswer
 from agent_hub.pulls.queue import DirtyQueue, Key
 from agent_hub.pulls.told import AGAIN_S, KEYS_MAX, TOLD, Told
 from tests.platform.hub.automerge import support
@@ -537,8 +537,20 @@ def test_the_job_builds_with_the_readers_guard_and_repositories(
     scene.builds = [GitHubAppError("throttled")]
     assert ready_job.run(scene.context) == 0  # the budget held the build
     assert own.guard is reader_app.guard
+    # less than the reserve of the window's quota left: nothing is built, the reader builds these in its pass
+    at = scene.context.clock().timestamp()
+    stand_in, real = reader_app.guard, RateGuard()
+    reader_app.guard = real
+    real.limit = 1000
+    real.observe(499, at + 60.0)
     scene.builds = [built()]
+    assert ready_job.run(scene.context) == 0
+    assert not real.left_below(ready_job.RESERVE, at + 61.0)  # the reading's window is over
+    real.observe(500, at + 120.0)  # a new window with the reserve left
     assert ready_job.run(scene.context) == 1
+    real.limit = None
+    assert not real.left_below(ready_job.RESERVE, at)  # no answer named the quota yet
+    reader_app.guard = stand_in
     reader_app.guard.paused_until = lambda _at: 1.0
     assert ready_job.run(scene.context) == 0
     assert ready_job.JOB.wakeable

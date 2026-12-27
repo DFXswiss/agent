@@ -39,7 +39,7 @@ from __future__ import annotations
 
 import contextlib
 import copy
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any, cast
 from urllib.parse import urlencode
@@ -648,10 +648,11 @@ class Account:
         epoch = max(found)
         return epoch, found[epoch]
 
-    def org_cred_keys(self, org: str) -> dict[int, bytes]:
+    def org_cred_keys(self, org: str, excluded: Iterable[str] = ()) -> dict[int, bytes]:
         """Every epoch of the organization's credential key the actor can open (ADR-1892: an active admin and its
         agents read it): the wraps to the actor that pass W1/W2 of the organization's `cred` scope against its
-        verified log (`check_cred_wrap`); every other wrap is ignored."""
+        verified log (`check_cred_wrap`); every other wrap is ignored, also one made by a principal of `excluded`
+        (`reader.excluded`; catch-up passes it, so it hands on only keys of wrappers that count today)."""
         log = self.org_log(org)
         found: dict[int, bytes] = {}
         for item in self.wraps():
@@ -661,7 +662,7 @@ class Account:
             if not isinstance(epoch, int) or isinstance(epoch, bool):
                 continue
             try:
-                slot = check_cred_wrap(_wrap_record(item), str(item.get("wrapped_by")), [log], epoch)
+                slot = check_cred_wrap(_wrap_record(item), str(item.get("wrapped_by")), [log], epoch, excluded)
                 found[slot.epoch] = wrap_format.unwrap_key(
                     self.signer.kem,
                     scope=CRED,

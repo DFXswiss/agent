@@ -1,9 +1,9 @@
 """Rows of the context area (`store/migrations/0017_context.sql`; ADR-072 sections 4 and 7).
 
 - `context_session`: one row per main session of this device that was ever due for a checkpoint (`mark_due`, `due`,
-  `current`, `taken`, `postpone`, `drop_due`, `pending`, `mark_vm_due`, `due_on_vm`, `turn_ended`, `working_since`: the
-  periodic interval counts from the start of a turn, `checkpoint_holds`: whether the newest checkpoint is complete,
-  `saved_since`: whether it is complete and newer than a time,
+  `current`, `taken`, `postpone`, `postponed`, `drop_due`, `pending`, `mark_vm_due`, `due_on_vm`, `turn_ended`,
+  `working_since`: the periodic interval counts from the start of a turn, `checkpoint_holds`: whether the newest
+  checkpoint is complete, `saved_since`: whether it is complete and newer than a time,
   `checkpoint_state` of migration `0034_golden_switch`, ADR-093), plus the restore it started with (`set_restored`,
   `take_restore_audit`, `mark_restore_started`, `unstarted_restore`, `mark_restore_failed`, `restore_failures`,
   `restore_refused`), and whether a checkpoint's session crossed provider families (`crossed`, ADR-791).
@@ -424,6 +424,15 @@ async def fallback_times(conn: AsyncConnection[Any], session_ids: list[str]) -> 
     )
     found = {row["session_id"]: row["at"] for row in await cursor.fetchall()}
     return {session_id: found[session_id] for session_id in session_ids}
+
+
+async def postponed(conn: AsyncConnection[Any], session_id: str, at: datetime) -> bool:
+    """The session's due checkpoint failed and waits for its next try after `at` (`postpone`)."""
+    cur = await conn.execute(
+        "SELECT 1 FROM runner.context_session WHERE session_id = %s AND due_at IS NOT NULL AND next_at > %s",
+        (session_id, at),
+    )
+    return await cur.fetchone() is not None
 
 
 async def postpone(conn: AsyncConnection[Any], session_id: str, *, next_at: datetime) -> None:
