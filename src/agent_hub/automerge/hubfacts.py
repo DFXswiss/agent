@@ -2326,7 +2326,7 @@ class _Job:
     tips: standing.Tips = field(default_factory=dict)
     """The proven tips of the repository's branches (`standing.tips`)."""
     gated: tuple[str, ...] = ()
-    """The bases whose releases wait for the status `release gate` by the organization's setting (`mergerules.gated`)."""
+    """The bases whose releases wait for their release gate by the organization's setting (`mergerules.gated`)."""
 
 
 _IN_LANE: set[tuple[UUID, int]] = set()

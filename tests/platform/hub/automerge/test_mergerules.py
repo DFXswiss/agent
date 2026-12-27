@@ -299,7 +299,7 @@ def test_an_admin_sets_the_release_gate_of_main_and_takes_it_back(checkpoints: C
     the reader's builds read it for its repository and organization alone (`mergerules.gated`)."""
     seed, desk = seed_of(checkpoints), checkpoints.outbox.desk
     seed.repo(AGENT)
-    gate = {"repo": "DFXswiss/Agent", "base": "main", "merge_after": "release_gate"}
+    gate: dict[str, Any] = {"repo": "DFXswiss/Agent", "base": "main", "merge_after": "release_gate"}
 
     def gated(repo: str = "DFXswiss/Agent", org: Any = None) -> tuple[str, ...]:
         with desk.hub.pool.connection() as connection:

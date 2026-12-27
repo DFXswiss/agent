@@ -62,8 +62,8 @@ def test_with_the_executor_on_a_build_keeps_the_inputs_beside_the_facts(scene: S
 
 
 def test_a_build_takes_the_release_gate_of_the_setting_along(scene: Scene, stub_inputs: list[str]) -> None:
-    """The rule `release_gate` of `hub.core_merge_rule` (ADR-1153, amendment of 2026-12-27) reaches the build, and is one
-    of the inputs whose change builds again in place of a renewal (`hubfacts._inputs`)."""
+    """The rule `release_gate` of `hub.core_merge_rule` (ADR-1153, amendment of 2026-12-27) reaches the build, and is
+    one of the inputs whose change builds again in place of a renewal (`hubfacts._inputs`)."""
     scene.context.config = type(scene.context.config)(features=Switches("dev", frozenset({MERGE_EXECUTOR})))
     support.merge_rule(scene.desk, "invented-org/invented-core", "release_gate", base="main")
     scene.run(built())

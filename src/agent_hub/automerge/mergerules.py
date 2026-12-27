@@ -52,8 +52,8 @@ MERGE_AFTER = (REVIEW1, BOTH, RELEASE_GATE)
 ALL, ADMINS = "all", "admins"
 PULLS = (ALL, ADMINS)
 REFUSED_BASES = ("staging", "main")
-"""The bases that take no `review1`, as the checks of the table name them (`agent_hub.operations.releases.RELEASE_BASES`;
-`tests/platform/hub/automerge/test_mergerules.py` keeps both equal)."""
+"""The bases that take no `review1`, as the checks of the table name them
+(`agent_hub.operations.releases.RELEASE_BASES`; `tests/platform/hub/automerge/test_mergerules.py` keeps both equal)."""
 GATED_BASE = "main"
 """The one base `RELEASE_GATE` holds for, which takes only it and `BOTH`."""
 RULES_MAX = 100
