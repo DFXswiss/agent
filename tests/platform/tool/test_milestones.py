@@ -44,6 +44,9 @@ class Hub:
     def me(self) -> dict[str, Any]:
         return {"orgs": self.orgs}
 
+    def unique_name(self, _org: str) -> None:
+        """No unique name: the links carry the organization's ID."""
+
     def keys(self, _org: str) -> dict[Any, bytes]:
         return {}
 
