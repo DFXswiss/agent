@@ -382,6 +382,15 @@ def step(connection: Connection, user: UUID, now: datetime) -> UUID | None:
     return facts.device if found.state == ORDERED and facts.session_state in RESTING else None
 
 
+def _works(connection: Connection, user: UUID) -> bool:
+    """Whether the session of the user's hosted orchestrator works: all a pause asks of the facts `read` reads."""
+    main = hosted.newest_main(connection, user)
+    if main is None:
+        return False
+    row = connection.execute("SELECT state = 'working' FROM hub.session WHERE id = %s", (main[0],)).fetchone()
+    return row is not None and bool(row[0])
+
+
 def pause(connection: Connection, user: UUID, now: datetime) -> bool:
     """The user pauses the passes: the open one is cancelled and the claim is free; whether that changed anything. A
     pass the session already works on goes on, so the claim of a working session stays until it rests (`_frees`): no
@@ -392,8 +401,8 @@ def pause(connection: Connection, user: UUID, now: datetime) -> bool:
     if row.pass_id is not None:
         cancel(connection, user, row, PAUSED, now)
     connection.execute("UPDATE hub.orchestrator_passes SET paused_at = %s WHERE user_id = %s", (now, user))
-    facts = read(connection, user, now)
-    if _frees(facts, standing(facts, now)):
+    claim = store.claim(connection, user, now)
+    if claim is not None and claim.holder == HOSTED and not _works(connection, user):
         _free(connection, user, now)
     audit(connection, user, now, PAUSED, ("user", user))
     return True

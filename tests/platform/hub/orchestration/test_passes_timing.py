@@ -17,7 +17,7 @@ from uuid import UUID
 import psycopg
 import pytest
 
-from agent_hub.http import limits
+from agent_hub.http import limits, timing
 from agent_hub.orchestration import events, passes
 from tests.platform.hub.autofix.test_autofix_timing import BOUND_SECONDS, Bench, Timer, figures
 from tests.platform.hub.conftest import HubDatabase
@@ -63,6 +63,37 @@ SEEDED = (
 )
 
 
+class Traced:
+    """Keeps the longest statements of each measured request, so that a slow one names what it waited for."""
+
+    def __init__(self, timer: Timer, monkeypatch: pytest.MonkeyPatch) -> None:
+        self.timer, self.done = timer, timing.statement_done
+        self.noted: list[tuple[float, str]] = []
+        self.calls: list[tuple[float, list[tuple[float, str]]]] = []
+        monkeypatch.setattr(timing, "statement_done", self.note)
+
+    def note(self, query: Any, seconds: float, *, command: bool = False, fixed: timing.Shape | None = None) -> None:
+        shape = fixed or (timing.command_shape(query) if command else timing.shape_of(query))
+        self.noted.append((round(seconds * 1000, 1), shape.text[:80]))
+        self.done(query, seconds, command=command, fixed=fixed)
+
+    def call(self, work: Callable[[], object]) -> Callable[[], None]:
+        def run() -> None:
+            self.noted.clear()
+            work()
+            self.calls.append((round(self.timer.seen[-1] * 1000, 1), sorted(self.noted, reverse=True)[:3]))
+
+        return run
+
+    def measure(self, bench: Bench, name: str) -> list[float]:
+        bench.routes[name] = self.call(bench.routes[name])
+        durations = bench.measure(name, calls=100, warm=10)
+        for whole, statements in sorted(self.calls, reverse=True)[:3]:
+            print("the longest calls", name, whole, statements)
+        self.calls.clear()
+        return durations
+
+
 @pytest.mark.timing
 def test_the_passes_stay_below_100_ms(
     crew: Crew, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
@@ -88,6 +119,7 @@ def test_the_passes_stay_below_100_ms(
     timer = Timer(crew.hub.app.middleware_stack)
     monkeypatch.setattr(crew.hub.app, "middleware_stack", timer)
     bench = Bench(crew.checkpoints, timer)
+    traced = Traced(timer, monkeypatch)
 
     def steer(action: str) -> None:
         answer = crew.main.send("POST", PASSES, {"action": action})
@@ -112,7 +144,7 @@ def test_the_passes_stay_below_100_ms(
     measured: dict[str, list[float]] = {}
     for name in bench.routes:
         opened()
-        measured[name] = bench.measure(name, calls=100, warm=10)
+        measured[name] = traced.measure(bench, name)
     steer("pause")
     steer("resume")  # no pass is open: the next step orders one
     user, at = UUID(crew.user), crew.hub.clock()
