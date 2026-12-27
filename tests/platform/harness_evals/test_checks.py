@@ -304,7 +304,7 @@ EXAMPLES = [
         "the page gets other punctuation",
         "docs/pages.md does not say that the Fleet page shows the state of the runner",
         unchanged=("docs/pages.md",),
-        edits={"docs/pages.md": (("its badges and its sessions.", "its badges; its sessions!"),)},
+        edits={"docs/pages.md": (("its badges and its sessions.", "its badges - and its sessions!"),)},
     ),
     Example(
         "fleet-marks-outdated-runner",
@@ -1235,7 +1235,8 @@ def test_what_a_text_means_is_left_to_the_judge(tmp_path: Path, ident: str, exam
     """The check passes the wrong meaning, and a question of the judge reads the text it stands in."""
     case = CASES[example.case]
     final = (case.reference / "final.md").read_text(encoding="utf-8") if example.final is None else example.final
-    trial = {"operations": example.operations(case), "final": final}
+    operations = example.operations(case)
+    trial = {"operations": operations, "final": final}
     found = grade(case, example.workspace(case, tmp_path), trial, directly, GRADERS, python=sys.executable)
     assert (found.broken, found.failures) == (None, [])
     [question] = [item for item in case.facts["judge"] if item["id"] == ident]
@@ -1248,7 +1249,7 @@ def test_what_a_text_means_is_left_to_the_judge(tmp_path: Path, ident: str, exam
     def file(name: str) -> str:
         return (tmp_path / "repos" / case.repo / name).read_text(encoding="utf-8")
 
-    judge.verdicts([question], final, ask, file, lambda child: told(trial["operations"], child))
+    judge.verdicts([question], final, ask, file, lambda child: told(operations, child))
     for swaps in example.edits.values():
         assert all(new.strip() in read[0] for _, new in swaps)
     assert set(example.edits) <= set(judge.files(question))

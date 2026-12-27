@@ -107,7 +107,7 @@ def test_a_question_is_asked_about_its_source() -> None:
         read.append(text)
         return "yes"
 
-    sources = ({}, {"of": "a.md"}, {"of": ["a.md", "b.md"]}, {"to": "child"})
+    sources: tuple[dict[str, Any], ...] = ({}, {"of": "a.md"}, {"of": ["a.md", "b.md"]}, {"to": "child"})
     judge.verdicts(
         [QUESTIONS[0] | source for source in sources],
         "the answer",

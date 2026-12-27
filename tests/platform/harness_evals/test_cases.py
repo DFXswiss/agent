@@ -338,7 +338,7 @@ def test_a_case_is_proved_by_its_reference_and_its_start(make_case: Make, tmp_pa
 
 def test_a_reference_without_files_is_judged_on_the_start(make_case: Make, tmp_path: Path) -> None:
     check = "import json, sys\nif not json.load(open(sys.argv[2]))['final']:\n    print('no answer')\n    sys.exit(1)\n"
-    nothing = {name: [] for name in _expect()}
+    nothing: dict[str, list[str]] = {name: [] for name in _expect()}
     case = make_case(check=check, expect=nothing | {"unchanged": ["greeting.txt"]})
     shutil.rmtree(case.reference / "workspace")
     assert grading.proof(load(case.directory), tmp_path / "graders") == []

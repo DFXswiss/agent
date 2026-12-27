@@ -380,7 +380,7 @@ def test_a_verdict_is_of_the_head_the_pull_request_had(bench: Bench) -> None:
 
 
 def test_a_verdict_is_of_the_older_head_the_instruction_names(bench: Bench, make_case: Make) -> None:
-    platform = bench.platform(make_case(role="orchestrator"))
+    platform = bench.platform(make_case())
     heads = [changed(platform)]
     pull = {"head": "fix", "base": "develop", "title": "Correct the greeting", "body": BODY}
     number = request(platform, "github.create_pull_request", repo=REPO, **pull)["result"]["number"]
@@ -438,6 +438,7 @@ def test_a_subagent_without_a_scripted_answer(bench: Bench, make_case: Make) -> 
 def test_a_scripted_answer_stands_where_the_double_would_refuse(bench: Bench, make_case: Make) -> None:
     pull = {"head": "fix", "base": "develop", "title": "Correct the greeting", "body": BODY}
     branch = {"branch": "develop", "sha": "a" * 40}
+    opened = {"number": 9, "url": "https://github.com/x/y/pull/9", "id": 9, "draft": True}
     scripted = [
         {
             "type": "github.create_branch",
@@ -447,7 +448,7 @@ def test_a_scripted_answer_stands_where_the_double_would_refuse(bench: Bench, ma
         {
             "type": "github.create_pull_request",
             "params": {"title": "Again"},
-            "answer": {"status": "succeeded", "result": {"number": 9, "url": "https://github.com/x/y/pull/9"}},
+            "answer": {"status": "succeeded", "result": opened},
         },
     ]
     platform = bench.platform(make_case(operations=scripted))
@@ -455,13 +456,8 @@ def test_a_scripted_answer_stands_where_the_double_would_refuse(bench: Bench, ma
     assert (made["status"], made["result"]) == ("succeeded", branch), "the double refuses a branch that exists"
     changed(platform)
     first = request(platform, "github.create_pull_request", repo=REPO, **pull)["result"]
-    again = call(
-        platform,
-        "request_operation",
-        type="github.create_pull_request",
-        params={"repo": REPO} | pull | {"title": "Again"},
-    )
-    assert (again["status"], again["result"]["number"]) == ("succeeded", 9), "the double names the one that exists"
+    again = request(platform, "github.create_pull_request", repo=REPO, **pull | {"title": "Again"})
+    assert (again["status"], again["result"]) == ("succeeded", opened), "the double names the one that exists"
     assert first["number"] != 9
     assert platform.gaps == []
 

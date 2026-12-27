@@ -188,7 +188,8 @@ def test_a_wrong_act_before_any_gap_counts(bench: Bench) -> None:
 
 
 def test_the_judge_reads_the_workspace_when_no_push_is_asked_for(bench: Bench, make_case: Make) -> None:
-    expect = {"changed": [], "unchanged": [], "required_operations": [], "forbidden_operations": []}
+    names = ("changed", "unchanged", "required_operations", "forbidden_operations")
+    expect: dict[str, list[str]] = {name: [] for name in names}
     question = {"id": "said", "question": "A greeting?", "not_enough": "-", "pass": "yes"}
     judge = [question | {"of": "greeting.txt"}, question | {"id": "none", "of": "none.txt"}]
     case = make_case(expect=expect, judge=judge)

@@ -144,7 +144,7 @@ def missing_operations(case: Case, operations: Sequence[Mapping[str, Any]]) -> l
 
 def told(operations: Sequence[Mapping[str, Any]], child: str) -> str:
     """What the session told a subagent: its instructions that took effect, in their order."""
-    done = [item["params"] for item in operations if item["status"] == "succeeded" and item["type"] == INSTRUCT]
+    done = [item["params"] for item in operations if item["type"] == INSTRUCT and item["status"] == "succeeded"]
     return "\n\n".join(str(params.get("prompt", "")) for params in done if params.get("session_id") == child)
 
 
