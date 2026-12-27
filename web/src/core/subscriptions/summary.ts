@@ -34,6 +34,7 @@ import { isRecord } from '../registry';
 import type { RequestsContext } from '../requests/client';
 import { type UrgencyHolds, urgencyHolds } from '../urgency/hold';
 import { ownProgramAddress, programAddress } from './addresses';
+import { ordered } from './orders';
 import {
   byName,
   need,

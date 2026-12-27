@@ -83,7 +83,7 @@ def _fetched(actor: Actor, params: dict[str, str], order: str) -> dict[str, Any]
 @pytest.mark.parametrize("narrow", ["", "subscription", "task", "session"])
 @pytest.mark.parametrize("period", ["range", "week"])
 def test_a_request_with_and_one_without_an_order_get_the_same_figures_and_a_span_is_never_read_inside_it(
-    meter: Meter, used: list[str], held: _Held, monkeypatch: pytest.MonkeyPatch, period: str, narrow: str
+    meter: Meter, used: list[str], held: _Held, monkeypatch: pytest.MonkeyPatch, *, period: str, narrow: str
 ) -> None:
     writer, real, threads = meter.scene.writer, usage.answer, []
 
@@ -115,7 +115,8 @@ def test_a_request_with_and_one_without_an_order_get_the_same_figures_and_a_span
     assert _get(writer, params).json() == ordered
     # the span by one order each, the running window inside the request
     made = "agent-hub-summary"
-    assert threads[0] == made and len(threads) == 2 and (threads[1] == made) == (period == "range")
+    assert (threads[0], len(threads)) == (made, 2)
+    assert (threads[1] == made) == (period == "range")
 
 
 def test_the_answer_of_a_request_without_an_order_is_given_once(meter: Meter, used: list[str]) -> None:
