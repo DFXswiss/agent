@@ -99,7 +99,11 @@ def test_a_merge_that_keeps_both_sides_keeps_the_review(clone: Clone) -> None:
     clone.git("switch", "-q", "develop")
     clone.commit({LIST: rows(20, 12), "new.py": "x\n"})
     assert clone.judge(clone.merge({LIST: rows(20, 12)}, onto=head))[0] == 0
-    assert clone.judge(clone.merge({LIST: rows(10, 12)}, onto=head))[1]["files"] == [LIST]
+    assert clone.judge(clone.merge({LIST: rows(10, 12)}, onto=head))[1]["kept"] == [LIST]
+    # so does a commit that changes only a CSV file, and none that changes another one beside it
+    clone.git("switch", "-q", "--detach", head)
+    assert clone.judge(clone.commit({LIST: rows(21, 12), "docs/new.csv": "a\n"}))[1]["proof"] == "lists"
+    assert clone.judge(clone.commit({LIST: rows(22, 12), "new.md": "a\n"}))[1]["reason"] == "own_commit"
 
 
 def test_a_merge_without_a_conflict_is_the_same_patch(clone: Clone) -> None:
@@ -116,8 +120,6 @@ def test_a_merge_without_a_conflict_is_the_same_patch(clone: Clone) -> None:
         ({"code.py": MERGED["code.py"].replace("5 own", "5 other")}, "code.py"),
         ({"code.py": MERGED["code.py"] + "extra\n"}, "code.py"),
         ({"extra.py": "x\n"}, "extra.py"),
-        ({LIST: rows(10, 1)}, LIST),
-        ({LIST: rows(1, 12)}, LIST),
         ({SPEC: spec()}, SPEC),
         ({SPEC: "# API\n- own\n\n- one\n- two\n"}, SPEC),
     ],
@@ -127,14 +129,15 @@ def test_every_other_result_of_the_merge_voids_it(clone: Clone, files: dict[str,
     assert (code, found["reason"], found["files"]) == (1, "own_change", [changed])
 
 
-def test_a_markdown_conflict_that_keeps_both_sides_voids_it(clone: Clone) -> None:
+def test_a_markdown_conflict_keeps_the_review_however_it_was_resolved(clone: Clone) -> None:
     clone.git("switch", "-q", "develop")
     clone.commit({SPEC: spec("base")})
-    code, found = clone.judge(clone.merge(MERGED | {SPEC: spec("base", "own")}))
-    assert (code, found["reason"], found["files"]) == (1, "own_change", [SPEC])
+    for text in (spec("base", "own"), spec("base"), spec("other")):
+        code, found = clone.judge(clone.merge(MERGED | {SPEC: text}))
+        assert (code, found["proof"], found["kept"]) == (0, "lists", [SPEC, LIST])
 
 
-def test_a_conflict_in_any_csv_file_keeps_the_review_when_a_side_gives_each_row(clone: Clone) -> None:
+def test_a_conflict_in_any_csv_file_keeps_the_review_whatever_its_rows_say(clone: Clone) -> None:
     """A file no list of the platform names: both sides changed the same row, so Git leaves a conflict."""
     name, head = "docs/values.csv", "name,value\n"
     clone.git("switch", "-q", "--detach", "pull~1")
@@ -143,16 +146,16 @@ def test_a_conflict_in_any_csv_file_keeps_the_review_when_a_side_gives_each_row(
     clone.git("switch", "-q", "--detach", fork)
     clone.git("switch", "-qC", "develop")
     clone.commit({name: head + "a,3\nb,4\n"})
-    for row, valid in (("a,2", True), ("a,3", True), ("a,5", False)):
+    for row in ("a,2", "a,3", "a,5"):
         found = clone.judge(clone.merge({name: f"{head}{row}\nb,4\n"}))[1]
-        assert (row, found["valid"]) == (row, valid)
+        assert (row, found["valid"]) == (row, True)
     assert clone.judge(clone.merge({name: head + "a,2\nb,4\n", "code.py": OWN + "by hand\n"}))[1]["files"] == [
         "code.py"
     ]
 
 
 @pytest.mark.parametrize("text", ["x\n", ""], ids=["a line", "empty"])
-def test_an_entry_both_sides_removed_keeps_the_review_and_one_brought_back_voids_it(clone: Clone, text: str) -> None:
+def test_an_entry_both_sides_removed_or_one_brought_back_keeps_the_review(clone: Clone, text: str) -> None:
     name = "docs/platform/test-results/20261227T080000Z-0011aabb.csv"
     clone.git("switch", "-q", "--detach", "pull~1")
     fork = clone.commit({name: text})
@@ -162,7 +165,7 @@ def test_an_entry_both_sides_removed_keeps_the_review_and_one_brought_back_voids
     clone.git("switch", "-qC", "develop")
     clone.commit({"new.py": "x\n"})
     assert clone.judge(clone.merge())[1]["valid"] is True
-    assert clone.judge(clone.merge({name: text}))[1]["files"] == [name]
+    assert clone.judge(clone.merge({name: text}))[1]["kept"] == [name]
     clone.git("switch", "-q", "develop")
     clone.git("rm", "-q", name)
     clone.commit({})

@@ -7,6 +7,7 @@ It amends [ADR-1193](1193-reduced-review-of-merge-only-and-markdown-only-heads.m
 Amended on 2026-12-27: a conflict in any CSV file keeps the reviews, not only one in the two lists (section "Amendment of 2026-12-27: every CSV file"); points 2 to 4 are to be read with it.
 [ADR-1468](1468-carry-over-of-reviews-in-the-coordinator-mode.md) stays beside it for the working mode `coordinator`; a head this decision carried needs that carry no more.
 Amended by [ADR-3245](3245-two-branches-never-conflict-in-a-result-list.md) (2026-12-27): an entry of a list that the pull request and the base branch both removed is no change of the pull request.
+Its point 23 is amended by [ADR-3478](3478-review-1-then-the-light-checks-then-the-heavy-runs.md): the rows of the heavy runs and the repair of a red run come after a clean Review 1 as well, and neither keeps the reviews.
 
 - [KONZEPT](../KONZEPT.md): [E-76](../KONZEPT.md#e-76), [E-87](../KONZEPT.md#e-87), [E-93](../KONZEPT.md#e-93)
 - Deviates from DESIGN.md: no
@@ -112,7 +113,7 @@ Amended by [ADR-3245](3245-two-branches-never-conflict-in-a-result-list.md) (202
 22. No place asks for a new Review 1 of such a head: Ready, the start of the checks, the coordinator's review jobs, the merge conditions, `agent/approval` and the page of the pull request all read the carried record.
     A test per place fails when one still does.
     The instruction "fix merge conflicts" says the same ([ADR-1088](1088-the-hub-orders-the-fix-of-a-conflict-as-priority-1.md) section 9).
-23. After a clean Review 1 a session pushes nothing but a conflict resolution, or the repair of a defect Review 2 found.
+23. After a clean Review 1 a session pushes nothing but a conflict resolution, the rows of the heavy runs, or the repair of a red run or a defect ([ADR-3478](3478-review-1-then-the-light-checks-then-the-heavy-runs.md)).
 24. The rule is defined in `docs/a38.md` (section "Review records") alone, for every repository; another repository only refers to it.
 
 What stays uncovered: a CSV file both sides added under the same path, one that was renamed or got another mode, and any file over 5 MiB whose text the comparison needs get a new review.
@@ -167,6 +168,6 @@ The harm accepted with it: where code reads a CSV file as its data or configurat
   One outside the core repositories whose head no session named within the last day, for example a head pushed past the platform, is reviewed again.
 - Outside the core repositories the hub marks Ready and merges by itself only with the switch `pull_records_outside_hub`.
   Without it a person does both, and the page of the pull request and the answers to a device show the carried reviews.
-- A comparison costs at most one read per merge commit, one per merged commit of the base branch, two of the changes, one per 50 files, four per CSV file, six per file both sides changed (twice as many where it is over 1 MB) and one of the changes of the base branch; outside the core repositories one of the pull request more.
+- A comparison costs at most one read per merge commit, one per merged commit of the base branch, two of the changes, one per 50 files, six per file both sides changed other than a CSV file (twice as many where it is over 1 MB) and one of the changes of the base branch; outside the core repositories one of the pull request more.
 - The commands for the same comparison by hand are `python3 scripts/review_carry_proof.py --help`; the script loads the hub's own comparison.
   A clone does not hold the history of the base branch, so the script cannot name `retargeted`: look at the page of the pull request for it.

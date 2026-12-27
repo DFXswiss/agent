@@ -21,6 +21,7 @@ LATER = "2026-11-24T14:05:00.000Z"
 WINDOW = {"window": "five_hour", "used_percent": 100, "resets_at": LATER, "severity": "critical", "fetched_at": AT}
 SUBSCRIPTION = {
     "label": "team-a",
+    "provider": "claude",
     "state": "exhausted",
     "readable": True,
     "used_percent": 100,
@@ -89,6 +90,7 @@ def test_org_quotas(tool: Tool, hub: HubFake, account: User, tmp_path: Path) -> 
         SUBSCRIPTION,
         {
             "label": "team-b",
+            "provider": None,  # an older hub names none
             "state": "usable",
             "readable": False,
             "used_percent": None,
