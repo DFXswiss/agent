@@ -1749,6 +1749,9 @@
   "src/agent_runner/model/revocation.py": {
    "MAX_TRIES": "retry"
   },
+  "src/agent_runner/model/served.py": {
+   "MAX_RECORDS": "answer"
+  },
   "src/agent_runner/model/uncounted.py": {
    "MAX_ITEMS": "page"
   },
