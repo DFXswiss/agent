@@ -9,6 +9,9 @@
 //   starts no job -, records the job (`POST /v1/orgs/{org}/subscription-transfers`), seals the record for the new owner
 //   under its newest epoch with the same ID and the next version and stores it (`PUT .../items/{id}`). The hub moves no
 //   key and sees no body; there is never a second copy of a login.
+// - The same write stores the account's address for the new owner and for the members of the organizations that may see
+//   the record there (ADR-1892 section 6e, `addressFields`). A record from before whose address nobody can name does not move: `address_required`,
+//   before any job is started.
 // - A login of the second program whose access token is renewed within the next minutes does not move (`renewal_due`):
 //   the provider rotates the refresh token with every renewal, and one written to the former owner after the move would
 //   leave the moved record with a dead one. A newer version stored before the write is opened and sealed again, once.
@@ -24,13 +27,14 @@ import { bodyJson } from '../encoding/json';
 import { formatTime } from '../encoding/time';
 import type { Identity } from '../crypto/keys';
 import type { Secret } from '../crypto/secret';
+import { ADDRESS_REQUIRED, addressFields, bodyEmail, ownOrgs } from '../credentials/address';
 import { ensureOrgKey, orgKeys } from '../credentials/orgkeys';
 import { currentKey, fetchRecord, openRecord, ownKeys } from '../credentials/records';
 import { fetchSubscription, KIND, openSubscription, type Program } from '../credentials/subscriptions';
 import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
 import { RequestError, type RequestsContext, requestErrorCode } from '../requests/client';
-import { PROGRAM_KIND } from './addresses';
+import { type EpochKey, PROGRAM_KIND, readStoredAddress } from './addresses';
 import { accountOf, type NotCompared, programRows, sameAccount } from './orgmanage';
 import { openProgramRecord } from './orgs';
 import { detailOf, moveBackRefusal, refusalOf } from './refusals';
@@ -47,6 +51,8 @@ interface OpenedLogin {
   readonly id: string;
   readonly version: number;
   readonly body: Record<string, unknown>;
+  /** The address of its account: the one the body names, else the one the hub holds for the present owner. */
+  readonly email: string;
 }
 
 interface Move {
@@ -65,16 +71,35 @@ function moveOf(context: RequestsContext, org: string, program: Program, directi
   return { org, program, direction, userId, identity };
 }
 
+const kindOf = (move: Move): string => (move.program === 'openai' ? PROGRAM_KIND : KIND);
+
+/** The opened record with the address of its account (`address_required` when nobody can name it). */
+async function withAddress(
+  context: RequestsContext,
+  move: Move,
+  found: Omit<OpenedLogin, 'email'>,
+  keys: readonly EpochKey[],
+): Promise<OpenedLogin> {
+  const present = move.direction === 'to_org' ? { owner: move.userId } : { owner: move.org, org: move.org };
+  const email =
+    bodyEmail(kindOf(move), found.body) ??
+    (await readStoredAddress(context, { id: found.id, version: found.version, ...present }, keys));
+  if (email === null) throw new RequestError(ADDRESS_REQUIRED);
+  return { ...found, email };
+}
+
 /** The user's own login of the second program (`program_missing` without one). */
 async function openOwnProgram(context: RequestsContext, move: Move): Promise<OpenedLogin> {
   const record = await fetchRecord(context, PROGRAM_KIND);
   if (record === null) throw new RequestError('program_missing');
-  const found = await openRecord(context, PROGRAM_KIND, record, await ownKeys(context, move.userId, move.identity));
-  return {
+  const keys = await ownKeys(context, move.userId, move.identity);
+  const found = await openRecord(context, PROGRAM_KIND, record, keys);
+  const login = {
     id: found.header.id as string,
     version: found.header.version as number,
     body: { ...(found.body as Record<string, unknown>) },
   };
+  return withAddress(context, move, login, keys);
 }
 
 /** Opens the record `id` at its present owner (module comment). */
@@ -93,7 +118,8 @@ async function open(context: RequestsContext, move: Move, id: string): Promise<O
       ? await openProgramRecord(context, move.org, isRecord(answer) ? answer.record : null, keys)
       : await openSubscription(context, id, answer, keys, toOrg ? undefined : move.org);
   if (found.header.id !== id) throw new RequestError('header_invalid');
-  return { id, version: found.header.version as number, body: { ...found.body } };
+  const login = { id, version: found.header.version as number, body: { ...found.body } };
+  return withAddress(context, move, login, keys);
 }
 
 /** `renewal_due` for a login of the second program that is renewed within the next minutes (module comment). */
@@ -116,12 +142,13 @@ async function checkAccount(context: RequestsContext, org: string, login: Opened
   for (const row of rows) {
     let theirs;
     try {
-      theirs = accountOf((await openProgramRecord(context, org, row.record, keys)).body);
+      theirs = (await openProgramRecord(context, org, row.record, keys)).body;
     } catch (error) {
       notCompared.push({ id: row.id, code: requestErrorCode(error) });
       continue;
     }
-    if (sameAccount(ours, theirs)) throw new RequestError('same_account');
+    // one that holds no login shares no quota
+    if (theirs.token !== undefined && sameAccount(ours, accountOf(theirs))) throw new RequestError('same_account');
   }
   return notCompared;
 }
@@ -182,19 +209,29 @@ async function targetKey(context: RequestsContext, move: Move): Promise<{ epoch:
 /** Seals the opened record for its new owner and stores it as the job's item; false when a newer version is stored. */
 async function store(context: RequestsContext, move: Move, job: string, login: OpenedLogin): Promise<boolean> {
   const { epoch, key } = await targetKey(context, move);
+  const toOrg = move.direction === 'to_org';
+  const owner = toOrg ? move.org : move.userId;
+  const sealedFor = { id: login.id, owner, epoch, key };
+  const state = context.store.getState();
+  const address = await (toOrg
+    ? addressFields(state, sealedFor, login.email, [move.org])
+    : addressFields(state, sealedFor, login.email, [], ownOrgs(state)));
   const header = newHeader({
     id: login.id,
-    owner: move.direction === 'to_org' ? move.org : move.userId,
-    kind: move.program === 'openai' ? PROGRAM_KIND : KIND,
+    owner,
+    kind: kindOf(move),
     version: login.version + 1,
     epoch,
     author: move.userId,
     ts: formatTime(context.now()),
   });
-  const record = await sealCredential(key, header, bodyJson(login.body), move.identity.sig.privateKey);
+  const body = bodyJson({ ...login.body, email: login.email });
+  const record = await sealCredential(key, header, body, move.identity.sig.privateKey);
   const path = `${base(move.org)}/${encodeURIComponent(job)}/items/${encodeURIComponent(login.id)}`;
   try {
-    const answer = await context.client.request('PUT', path, { body: { record, expected_version: login.version } });
+    const answer = await context.client.request('PUT', path, {
+      body: { record, expected_version: login.version, ...address },
+    });
     if (!isRecord(answer) || answer.state !== 'done') throw new HubError('unavailable', 200);
     return true;
   } catch (error) {

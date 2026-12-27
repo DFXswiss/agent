@@ -21,10 +21,10 @@ import {
 import type { AutomationReason } from '../../../../core/requests/bodies';
 import { AUTOMATION_FAILED } from '../../../../core/credentials/login';
 import { CODE_RE } from '../../../../core/requests/bodies';
-import { type PreparedRequest, requestErrorCode } from '../../../../core/requests/client';
+import type { PreparedRequest } from '../../../../core/requests/client';
 import { useI18n } from '../../../i18n';
 import { useAppEnv } from '../../../shell/context';
-import { useReason } from '../github/reason';
+import { failureCode, useRefusal } from '../../../subscriptions/refusal';
 import { BUTTON, DevicePicker, PRIMARY } from './DevicePicker';
 import { HumanCheck } from './HumanCheck';
 import { useRequestView } from './useRequestView';
@@ -110,7 +110,7 @@ export function LoginRequest({
 }) {
   const { app } = useAppEnv();
   const { t } = useI18n();
-  const reason = useReason();
+  const reason = useRefusal();
   const [followUp, setFollowUp] = useState<PreparedRequest | null>(null);
   const [sendError, setSendError] = useState<string | null>(null);
   // the frame the owner last clicked into (a new frame shows the outcome)
@@ -127,7 +127,7 @@ export function LoginRequest({
     try {
       setFollowUp(await sendCode(app.tasks, prepared, code));
     } catch (error) {
-      setSendError(requestErrorCode(error));
+      setSendError(failureCode(error));
     }
   };
   const click = async (frame: number, x: number, y: number) => {
@@ -136,7 +136,7 @@ export function LoginRequest({
       await sendClick(app.tasks, prepared, x, y);
       setClickedFrame(frame);
     } catch (error) {
-      setSendError(requestErrorCode(error));
+      setSendError(failureCode(error));
     }
   };
   const relay = async () => {
@@ -144,7 +144,7 @@ export function LoginRequest({
     try {
       await sendRelay(app.tasks, prepared);
     } catch (error) {
-      setSendError(requestErrorCode(error));
+      setSendError(failureCode(error));
     }
   };
   const readError = follow.readError ?? original.readError;
@@ -219,7 +219,7 @@ export function LoginFlow({
 }) {
   const { app } = useAppEnv();
   const { t } = useI18n();
-  const reason = useReason();
+  const reason = useRefusal();
   const [phase, setPhase] = useState<Phase>({ kind: 'pick' });
   const [mode, setMode] = useState<LoginMode>(automatic ? 'automatic' : 'manual');
   const start = async (device: string) => {
@@ -227,7 +227,7 @@ export function LoginFlow({
     try {
       setPhase({ kind: 'request', prepared: await startLogin(app.tasks, device, mode) });
     } catch (error) {
-      setPhase({ kind: 'error', code: requestErrorCode(error) });
+      setPhase({ kind: 'error', code: failureCode(error) });
     }
   };
   const retry = () => setPhase({ kind: 'pick' });

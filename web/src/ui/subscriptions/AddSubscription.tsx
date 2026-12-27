@@ -12,6 +12,8 @@ import {
   AccountFields,
   type AccountDraft,
   accountOf,
+  addressOf,
+  AddressRequired,
   EMPTY_ACCOUNT,
   EMPTY_MAILBOX,
   MailboxFields,
@@ -48,6 +50,8 @@ export function addInput(
       ? { subscriptionId: id, mode: 'automatic', name, note, email }
       : { subscriptionId: id, mode: 'manual', name, note };
   }
+  // the record is written before its login: never without the account's address (`addressOf`)
+  if (addressOf(email, form.mailbox) === '') return null;
   const mailbox = mailboxOf(form.mailbox);
   // registration data count only for an automatic login with its own mailbox
   const account = mailbox === undefined ? undefined : accountOf(form.account);
@@ -91,6 +95,7 @@ export function AddSubscription({
   const [orgs, setOrgs] = useState<readonly string[]>([]);
   const [id] = useState(() => newSubscriptionId());
   const input = addInput(id, { name, note, automatic, email, mailbox, account, orgs }, parallel);
+  const addressless = parallel && addressOf(email, mailbox) === '';
   const submit = (event: FormEvent) => {
     event.preventDefault();
     setStarted(input);
@@ -140,8 +145,10 @@ export function AddSubscription({
             maxLength={254}
             value={email}
             onChange={(event) => setEmail(event.target.value)}
+            {...(addressless && { 'aria-describedby': 'subadd.email.required' })}
             data-testid="subadd.email"
           />
+          <AddressRequired id="subadd.email.required" show={addressless} />
         </>
       )}
       {parallel && mailboxOf(mailbox) !== undefined && (

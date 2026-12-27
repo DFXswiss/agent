@@ -16,7 +16,7 @@
 import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
 import type { RequestsContext } from '../requests/client';
-import { type HubAddress, hubAddress } from '../subscriptions/addresses';
+import { hubAddress, type SealedAddress } from '../subscriptions/addresses';
 import { type CostQuery, queryParams } from './period';
 
 /** The two views of the page, the default first. */
@@ -136,9 +136,8 @@ export interface ValueSubscription {
   readonly ownerId: string | null;
   /** The operator's pool reaches the organization through the record under the one rule of the shared subscriptions. */
   readonly pool: boolean;
-  /** The record's e-mail address as the hub returned it with the row: sealed for the reader's organization, or why
-   *  there is none; null from an older hub, which sends no address here. */
-  readonly address: HubAddress | null;
+  /** The record's e-mail address as the hub returned it with the row, sealed for the reader's organization. */
+  readonly address: SealedAddress | null;
 }
 
 export interface ValueAnswer {
@@ -492,7 +491,7 @@ export interface StoredSettings {
   readonly tiers: Readonly<Record<string, Tier | null>>;
   /** The e-mail address of each of these subscriptions as the hub returned it with its row, as
    *  `ValueSubscription.address`. */
-  readonly addresses: Readonly<Record<string, HubAddress | null>>;
+  readonly addresses: Readonly<Record<string, SealedAddress | null>>;
 }
 
 /** The checked answer of the stored settings; a malformed row is left out. */

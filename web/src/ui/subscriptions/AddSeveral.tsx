@@ -17,18 +17,19 @@ import {
   subscriptionDevices,
 } from '../../core/credentials/subscriptions';
 import { EMAIL_RE, isLabel } from '../../core/requests/bodies';
-import { type PreparedRequest, requestErrorCode } from '../../core/requests/client';
+import type { PreparedRequest } from '../../core/requests/client';
 import { Info, InfoRow } from '../calm/Info';
 import { useI18n } from '../i18n';
 import { BUTTON, PRIMARY } from '../settings/sections/credentials/DevicePicker';
 import { LoginRequest } from '../settings/sections/credentials/LoginFlow';
-import { useReason } from '../settings/sections/github/reason';
 import { useAppEnv } from '../shell/context';
 import { RELOAD_MS } from './addedPace';
 import {
   AccountFields,
   type AccountDraft,
   accountOf,
+  addressOf,
+  AddressRequired,
   EMPTY_ACCOUNT,
   EMPTY_MAILBOX,
   MailboxFields,
@@ -36,6 +37,7 @@ import {
   mailboxOf,
   OrgChoice,
 } from './fields';
+import { failureCode, useRefusal } from './refusal';
 import '../../core/i18n/lazy/subscription-login';
 
 const INPUT = 'min-h-11 rounded border border-gray-400 px-4';
@@ -54,6 +56,8 @@ const emptyRow = (key: number): Row => ({ key, name: '', email: '', mailbox: EMP
 export function entryOf(row: Row, orgs: readonly string[]): BatchEntry | null {
   const email = row.email.trim();
   if (!isLabel(row.name.trim(), 64) || !(email === '' || (EMAIL_RE.test(email) && email.length <= 254))) return null;
+  // the record is written before its login: never without the account's address (`addressOf`)
+  if (addressOf(row.email, row.mailbox) === '') return null;
   const mailbox = mailboxOf(row.mailbox);
   const account = mailbox === undefined ? undefined : accountOf(row.account);
   if (mailbox === null || account === null) return null;
@@ -76,7 +80,7 @@ function Started({
 }) {
   const { app } = useAppEnv();
   const { t } = useI18n();
-  const reason = useReason();
+  const reason = useRefusal();
   const [prepared, setPrepared] = useState<PreparedRequest | null>('prepared' in started ? started.prepared : null);
   const [error, setError] = useState<string | null>('error' in started ? started.error : null);
   const [done, setDone] = useState(false);
@@ -87,8 +91,8 @@ function Started({
     setDone(true);
     onDone(id);
   }, [onDone, id]);
-  // titled by its address like every row of a subscription, once one was entered; the entered name is the second line
-  const email = (entry.record.email ?? '').trim();
+  // titled by its address like every row of a subscription; the entered name is the second line
+  const email = (entry.record.email ?? '').trim() || (entry.record.mailbox?.email ?? '');
   const again = async () => {
     setError(null);
     setPrepared(null);
@@ -102,7 +106,7 @@ function Started({
       };
       setPrepared(await startSubscriptionLogin(app.tasks, device, input, true));
     } catch (failure) {
-      setError(requestErrorCode(failure));
+      setError(failureCode(failure));
     }
   };
   return (
@@ -110,8 +114,8 @@ function Started({
       className="flex flex-col gap-2 rounded-lg border border-gray-300 p-4"
       data-testid={`subbatch.row.${started.subscriptionId}`}
     >
-      <h4 className="font-semibold [overflow-wrap:anywhere]">{email === '' ? entry.record.name : email}</h4>
-      {email !== '' && <p className="text-sm text-gray-700 [overflow-wrap:anywhere]">{entry.record.name}</p>}
+      <h4 className="font-semibold [overflow-wrap:anywhere]">{email}</h4>
+      <p className="text-sm text-gray-700 [overflow-wrap:anywhere]">{entry.record.name}</p>
       {error !== null && (
         <>
           <p role="alert" data-testid="subbatch.start-failed" data-code={error}>
@@ -142,7 +146,7 @@ export function AddSeveral({
 }) {
   const { app } = useAppEnv();
   const { t } = useI18n();
-  const reason = useReason();
+  const reason = useRefusal();
   const [rows, setRows] = useState<readonly Row[]>([emptyRow(1), emptyRow(2)]);
   const [orgs, setOrgs] = useState<readonly string[]>([]);
   const [phase, setPhase] = useState<
@@ -201,7 +205,7 @@ export function AddSeveral({
       const onStarted = (started: BatchStarted) => setStartedRows((rows) => [...rows, started]);
       await addSubscriptions(app.tasks, device, ready, { onStarted, active: () => mounted.current });
     } catch (error) {
-      setPhase({ kind: 'error', code: requestErrorCode(error) });
+      setPhase({ kind: 'error', code: failureCode(error) });
     }
   };
   return (
@@ -241,7 +245,14 @@ export function AddSeveral({
                 maxLength={254}
                 value={row.email}
                 onChange={(event) => change(row.key, { email: event.target.value })}
+                {...(addressOf(row.email, row.mailbox) === '' && {
+                  'aria-describedby': `subbatch.entry.${index}.email.required`,
+                })}
                 data-testid={`subbatch.entry.${index}.email`}
+              />
+              <AddressRequired
+                id={`subbatch.entry.${index}.email.required`}
+                show={addressOf(row.email, row.mailbox) === ''}
               />
               <MailboxFields
                 id={`subbatch.entry.${index}.mailbox`}

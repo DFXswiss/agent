@@ -41,10 +41,10 @@ import {
   type SubscriptionRow,
   unverifiable,
 } from '../../core/subscriptions/subscriptions';
+import { measurementFailed } from '../../core/subscriptions/overview-view';
 import type { Account as Figures, Entry, Factor, Section, Totals } from '../../core/subscriptions/summary';
 import { Info } from '../calm/Info';
 import { useI18n } from '../i18n';
-import { AddressNote } from './AddressOutcomes';
 import { OLD_MS, useTexts, useWhen } from './texts';
 import { OrgName } from './UseEditor';
 import { WhyAccount, WhyTotal, WhyWindow } from './Why';
@@ -112,7 +112,7 @@ export function NeedLine({
   readonly now: number;
   readonly onLogin?: OnLogin;
 }) {
-  const { t, since } = useTexts();
+  const { t, since, needText } = useTexts();
   const need = row.need;
   if (need === null) return null;
   const action = row.status === 'check_needed' ? 'check' : 'login';
@@ -151,7 +151,7 @@ export function NeedLine({
         </span>
       </span>
       <span className="text-xs text-gray-700" data-testid="subscriptions.need.why">
-        {t(`subscriptions.cause.${need.cause}`)} · {t(`subscriptions.blocker.${need.blocker ?? 'none'}`)}
+        {needText(need)}
       </span>
     </span>
   );
@@ -405,8 +405,6 @@ export function Account({
                   </span>
                 )}
               </span>
-              {/* why its address was not stored for the members by this page's writes (`AddressNote`) */}
-              <AddressNote id={row.key} testId="subscriptions.account.address" />
               <span className="flex min-w-0 flex-col pl-5">
                 {row.source === 'shared' && <SharedLine row={row} />}
                 {only && (

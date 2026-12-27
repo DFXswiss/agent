@@ -38,7 +38,7 @@ import { useStore } from '../../../hooks/useStore';
 import { useI18n } from '../../../i18n';
 import type { RowProps } from '../../../lists/WindowedList';
 import { useAppEnv } from '../../../shell/context';
-import { absentReason, useRowAddresses, useSubscriptionRows } from '../../../subscriptions/served';
+import { useRowAddresses, useSubscriptionRows } from '../../../subscriptions/served';
 import { useTexts } from '../../../subscriptions/texts';
 import { useUnits } from '../../monitoring/units';
 import { COMPUTED_PALETTE } from '../palette';
@@ -328,7 +328,7 @@ export const tierName = (t: (key: string) => string, tier: Tier | null): string 
 
 /** A counted subscription as its row names it. */
 export interface SubscriptionLabel {
-  /** Its e-mail address, else the sentence why there is none. */
+  /** Its e-mail address (`titleById`). */
   readonly title: string;
   /** Whose it is: its owner by the organization's member list, the operator's pool, or the plain wording of a record
    *  whose owner is no active member of the organization (`owner_id` null). */
@@ -337,26 +337,19 @@ export interface SubscriptionLabel {
 
 /** The counted `subscriptions` for an admin by the one name every place uses (`subscriptionNames`): the e-mail address.
  *  A record of the reader's own list "My subscriptions" (read only when the answer lists subscriptions) is named as
- *  that list names it; every other one by the address its row carried, opened for the reader (`useRowAddresses`), else
- *  by the sentence for the reason the hub gives. Only a row of an older hub, which carries no address, says that the
- *  list does not hold it. */
+ *  that list names it; every other one by the address its row carried, opened for the reader (`useRowAddresses`). */
 export function useSubscriptionLabel(
   org: string,
   subscriptions: readonly ValueSubscription[],
 ): (row: ValueSubscription) => SubscriptionLabel {
   const { t } = useI18n();
-  const { title, titleById, missingText } = useTexts();
+  const { title, titleById } = useTexts();
   const person = usePersonName(org);
   const rows = useSubscriptionRows(subscriptions.length > 0);
   const addressOf = useRowAddresses(subscriptions);
   const titleOf = (row: ValueSubscription): string => {
-    const found = rows === null || rows === 'failed' ? undefined : rows.get(row.subscriptionId);
-    if (found !== undefined) return title(found);
-    if (row.address === null) return missingText(absentReason(rows), row.subscriptionId);
-    const address = addressOf(row);
-    // no reason is final while the reader's own list, which may name the record, is still read
-    if (address.status === 'missing' && rows === null) return missingText('loading', row.subscriptionId);
-    return titleById(row.subscriptionId, address);
+    const found = rows.get(row.subscriptionId);
+    return found === undefined ? titleById(row.subscriptionId, addressOf(row)) : title(found);
   };
   return (row) => ({
     title: titleOf(row),

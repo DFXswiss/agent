@@ -12,22 +12,18 @@
 //   rotation says so with the command that rotates it; the logins go on meanwhile. While the hub has not checked the
 //   signature of some records yet (`unchecked`), it says how many and offers to read again. A failed read says why.
 //
-// Nobody but an active admin sees anything of it. The admin's writes of the members' addresses (`syncOrgAddresses`) are
-// counted per kind with the step in the notices (`AddressOutcomes`), and each record whose address was not stored says
-// why on its own row (`AddressNote`): a waiting one on its row, any other one on a row without actions, titled by the
-// address its opened record names.
+// Nobody but an active admin sees anything of it.
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { formatNumber } from '../../core/i18n';
 import { requestErrorCode } from '../../core/requests/client';
-import { type AddressOutcome, type OpenedAddress, reloadAfter } from '../../core/subscriptions/addresses';
 import {
   adminOrgIds,
   loadOrgSubscriptions,
   type OrgSubscriptionRow,
   type OrgSubscriptions as Loaded,
   orgWaiting,
-  syncOrgAddresses,
 } from '../../core/subscriptions/orgs';
+import { ADDRESS_UNKNOWN } from '../../core/subscriptions/subscriptions';
 import { CopyButton } from '../calm/CopyButton';
 import { COPIED_MS } from '../calm/NameWithId';
 import { TimeLabel } from '../calm/TimeLabel';
@@ -36,7 +32,6 @@ import { useI18n } from '../i18n';
 import { BUTTON } from '../settings/sections/credentials/DevicePicker';
 import { useReason } from '../settings/sections/github/reason';
 import { useAppEnv } from '../shell/context';
-import { type AddressIssue, AddressNote, AddressOutcomes, issueLines, notesById } from './AddressOutcomes';
 import { OrgProgramLogin } from './OrgProgramLogin';
 import { SubscriptionLogin } from './SubscriptionLogin';
 import { SubscriptionMailbox } from './SubscriptionMailbox';
@@ -46,13 +41,7 @@ import '../../core/i18n/lazy/subscription-login';
 import '../../core/i18n/lazy/subscriptions';
 
 type OrgState =
-  | {
-      readonly kind: 'ready';
-      readonly found: Loaded;
-      readonly addresses: readonly AddressOutcome[];
-      /** The records the address writes opened (`syncOrgAddresses`), by ID. */
-      readonly opened: ReadonlyMap<string, OpenedAddress>;
-    }
+  | { readonly kind: 'ready'; readonly found: Loaded }
   | { readonly kind: 'error'; readonly code: string };
 
 /** What runs on one row now: its login (a new one on every click) or its mailbox form. */
@@ -71,23 +60,7 @@ function useOrgAnswers(orgs: readonly string[]): {
     let current = true;
     for (const org of orgs) {
       loadOrgSubscriptions(app.tasks, org).then(
-        (found) => {
-          if (!current) return;
-          setStates((before) => new Map(before).set(org, { kind: 'ready', found, addresses: [], opened: new Map() }));
-          // the members' addresses of the organization's records from the same answer (`syncOrgAddresses`, ADR-1892
-          // section 6c): written in the background, only while this read is still the newest of the page; a write the
-          // hub refused as stale (a login stored a newer version meanwhile) reads the organizations again, every other
-          // record that was not stored is counted in its organization's section with the step and says why on its row
-          const opened = new Map<string, OpenedAddress>();
-          void syncOrgAddresses(app.tasks, found, () => current, opened).then(
-            (addresses) => {
-              if (!current) return;
-              setStates((before) => new Map(before).set(org, { kind: 'ready', found, addresses, opened }));
-              if (reloadAfter(addresses)) reload();
-            },
-            () => undefined,
-          );
-        },
+        (found) => current && setStates((before) => new Map(before).set(org, { kind: 'ready', found })),
         (error: unknown) =>
           current && setStates((before) => new Map(before).set(org, { kind: 'error', code: requestErrorCode(error) })),
       );
@@ -95,7 +68,7 @@ function useOrgAnswers(orgs: readonly string[]): {
     return () => {
       current = false;
     };
-  }, [app, orgs, round, reload]);
+  }, [app, orgs, round]);
   return { states, reload };
 }
 
@@ -106,18 +79,13 @@ export interface OrgEntry {
   readonly open: Open;
   readonly onOpen: (key: string, what: 'login' | 'mailbox') => void;
   readonly onChanged: () => void;
-  /** Why the admin's write could not store its address for the members (`AddressNote`), empty when it could. */
-  readonly issues: readonly AddressIssue[];
-  /** The row waits for an admin (the hub's set): it has "Log in now" and, of the first program, "Own mailbox". A row only
-   *  there for its address has none - the page read nothing of it beyond the address. */
-  readonly waits: boolean;
 }
 
 /** One subscription of an organization (module comment). */
 export function OrgEntryRow({ entry, now }: { readonly entry: OrgEntry; readonly now: number }) {
-  const { row, open: running, onOpen, onChanged, issues, waits } = entry;
+  const { row, open: running, onOpen, onChanged } = entry;
   const { t } = useI18n();
-  const { recordTitle, failureLine } = useTexts();
+  const { titleById, failureLine } = useTexts();
   const reason = useReason();
   // a second click on the open action closes it (`onOpen` toggles), as "Close" of its dialog does
   const toggleLogin = () => onOpen(row.key, 'login');
@@ -126,9 +94,11 @@ export function OrgEntryRow({ entry, now }: { readonly entry: OrgEntry; readonly
     toggleLogin();
     onChanged();
   };
-  // titled with its e-mail address by the one naming rule of every subscription (`recordTitle` of `texts.ts`, the twin
-  // of `orgsubs.py`), its own name as second line; one that did not open or names none says why with its ID
-  const title = recordTitle(row.key, row.email, row.code);
+  // titled with its e-mail address by the one naming rule of every subscription (`titleById` of `texts.ts`), its own
+  // name as second line
+  const title = titleById(row.key, row.email);
+  const blocker = row.need?.blocker ?? null;
+  const unknown = row.need?.cause === ADDRESS_UNKNOWN;
   return (
     <div className="flex flex-col gap-2 py-2 text-sm" data-testid="orgsubs.row" data-key={row.key}>
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1 [overflow-wrap:anywhere]">
@@ -140,9 +110,9 @@ export function OrgEntryRow({ entry, now }: { readonly entry: OrgEntry; readonly
             {row.name}
           </span>
         )}
-        {row.need !== null && row.need.blocker !== null && (
-          <span className="text-red-800" data-testid="orgsubs.row.need" data-blocker={row.need.blocker}>
-            {t(`subscriptions.blocker.${row.need.blocker}`)}
+        {(unknown || blocker !== null) && (
+          <span className="text-red-800" data-testid="orgsubs.row.need" data-blocker={blocker ?? ''}>
+            {t(unknown ? `subscriptions.cause.${ADDRESS_UNKNOWN}` : `subscriptions.blocker.${blocker}`)}
           </span>
         )}
         {row.need !== null && <TimeLabel at={row.need.since} now={now} testId="orgsubs.row.since" />}
@@ -156,24 +126,21 @@ export function OrgEntryRow({ entry, now }: { readonly entry: OrgEntry; readonly
           {failureLine(row.failure, now)}
         </p>
       )}
-      <AddressNote id={row.key} issues={issues} testId="orgsubs.row.address" />
       {row.code !== null ? (
         <p className="text-gray-700" data-testid="orgsubs.row.unopened" data-code={row.code}>
           {t('subscription-login.org.unopened', { reason: reason(row.code) })}
         </p>
       ) : (
-        waits && (
-          <div className="flex flex-wrap gap-2">
-            <button type="button" className={BUTTON} onClick={toggleLogin} data-testid="orgsubs.row.login">
-              {t('subscription-login.login-now')}
+        <div className="flex flex-wrap gap-2">
+          <button type="button" className={BUTTON} onClick={toggleLogin} data-testid="orgsubs.row.login">
+            {t('subscription-login.login-now')}
+          </button>
+          {row.program === 'claude' && (
+            <button type="button" className={BUTTON} onClick={toggleMailbox} data-testid="orgsubs.row.mailbox">
+              {t('subscription-login.org.mailbox')}
             </button>
-            {row.program === 'claude' && (
-              <button type="button" className={BUTTON} onClick={toggleMailbox} data-testid="orgsubs.row.mailbox">
-                {t('subscription-login.org.mailbox')}
-              </button>
-            )}
-          </div>
-        )
+          )}
+        </div>
       )}
       {running?.what === 'login' && row.program === 'openai' && (
         <OrgProgramLogin
@@ -210,46 +177,12 @@ export function OrgEntryRow({ entry, now }: { readonly entry: OrgEntry; readonly
   );
 }
 
-/** The row of a record that waits for nothing but whose address the admin's write could not store (`entriesOf`):
- *  titled by the address its opened record names (`recordTitle`), or saying that it did not open here. */
-function addressRow(org: string, key: string, opened: OpenedAddress | undefined): OrgSubscriptionRow {
-  return {
-    key,
-    org,
-    // a row without actions: nothing of it depends on its program
-    program: 'claude',
-    byId: true,
-    name: null,
-    email: opened?.email ?? null,
-    mailbox: null,
-    token: false,
-    need: null,
-    reading: null,
-    failure: null,
-    code: opened === undefined ? 'unverifiable' : null,
-  };
-}
-
-/** The rows of one organization's answer: the hub's waiting ones, then each record whose address the admin's write could
- *  not store for the members and that waits for nothing - its own row says why (`AddressNote`), titled by the address
- *  its opened record names, or saying that it did not open. */
-function entriesOf(
-  org: string,
+/** The rows of one organization's answer: the hub's waiting ones. */
+const entriesOf = (
   state: Extract<OrgState, { readonly kind: 'ready' }>,
   rest: Pick<OrgEntry, 'onOpen' | 'onChanged'> & { readonly open: Open },
-): OrgEntry[] {
-  const waiting = orgWaiting(state.found);
-  const notes = notesById(state.addresses);
-  const named = new Set(waiting.map((row) => row.key));
-  const others = [...notes.keys()].filter((id) => !named.has(id));
-  return [...waiting, ...others.map((id) => addressRow(org, id, state.opened.get(id)))].map((row) => ({
-    ...rest,
-    row,
-    open: rest.open?.key === row.key ? rest.open : null,
-    issues: notes.get(row.key) ?? [],
-    waits: named.has(row.key),
-  }));
-}
+): OrgEntry[] =>
+  orgWaiting(state.found).map((row) => ({ ...rest, row, open: rest.open?.key === row.key ? rest.open : null }));
 
 /** What the page has of the organizations the user is an active admin of. */
 export interface OrgList {
@@ -285,8 +218,8 @@ export function useOrgSubscriptions(): OrgList {
     const orgs = ids.map((org) => ({ org, state: states.get(org) ?? null }));
     return {
       orgs,
-      entries: orgs.flatMap(({ org, state }) =>
-        state?.kind === 'ready' ? entriesOf(org, state, { open, onOpen, onChanged: reload }) : [],
+      entries: orgs.flatMap(({ state }) =>
+        state?.kind === 'ready' ? entriesOf(state, { open, onOpen, onChanged: reload }) : [],
       ),
       pending: orgs.some(({ state }) => state === null),
       reload,
@@ -296,11 +229,7 @@ export function useOrgSubscriptions(): OrgList {
 
 /** Whether there is something to say about the records of an organization as a whole. */
 const noticed = (state: OrgState | null): boolean =>
-  state !== null &&
-  (state.kind === 'error' ||
-    state.found.rotationDue ||
-    state.found.unchecked > 0 ||
-    issueLines(state.addresses).length > 0);
+  state !== null && (state.kind === 'error' || state.found.rotationDue || state.found.unchecked > 0);
 
 /** What concerns the records of one organization as a whole. */
 function OrgNotice({
@@ -351,7 +280,6 @@ function OrgNotice({
           </button>
         </div>
       )}
-      <AddressOutcomes outcomes={state.addresses} testId="orgsubs.addresses" />
     </section>
   );
 }

@@ -14,10 +14,13 @@
 // - A change of the sealed body: for the first program `changeSubscription` of `credentials/subscriptions.ts`, for the
 //   second one `changeProgram`, the same steps without a use (its primary record included, which is managed by its ID
 //   like a further one), one retry after a concurrent write. `renameManaged`, `noteManaged` and `logoutManaged` build
-//   on it for an own subscription and an organization's of either program alike.
+//   on it for an own subscription and an organization's of either program alike. Every one of them stores the record
+//   with its account's address in the body, also of a login that ended or was taken back; the addresses the hub holds
+//   stay with it (ADR-1892 section 6e).
 import { newHeader, sealCredential } from '../crypto/credential';
 import { bodyJson } from '../encoding/json';
 import { formatTime } from '../encoding/time';
+import { ADDRESS_REQUIRED } from '../credentials/address';
 import { orgKeys } from '../credentials/orgkeys';
 import {
   type Edit,
@@ -25,6 +28,7 @@ import {
   isMailbox,
   logoutSubscription,
   nameEdit,
+  needsAddress,
   noteEdit,
   noteSubscription,
   openSubscription,
@@ -40,7 +44,7 @@ import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
 import { RequestError, type RequestsContext, requestErrorCode } from '../requests/client';
 import { logsIncomplete } from '../store/slices/orgs';
-import { addressEntries, PROGRAM_KIND, programEmail, storedAddress } from './addresses';
+import { addressEntries, PROGRAM_KIND, programEmail, readStoredAddress, storedAddress } from './addresses';
 import { openProgramRecord } from './orgs';
 import { failureOf, need as listedNeed } from './subscriptions';
 
@@ -148,8 +152,8 @@ export async function loadOrgManaged(context: RequestsContext, org: string): Pro
   const incomplete = logsIncomplete(context.store.getState().orgs, [org]);
   const accounts: { readonly title: string; readonly account: ProgramAccount }[] = [];
   const items: Subscription[] = [];
-  // a login whose body names no address shows the one the hub holds sealed for it (`storedAddress`)
-  const stored = new Map(addressEntries(body.addresses).map((entry) => [entry.id, entry]));
+  // a login whose body names no address shows the one the hub holds sealed for the organization (`storedAddress`)
+  const stored = addressEntries(body.addresses);
   for (const row of rows) {
     const reading = readingOf(row.meta.reading);
     const base = { id: row.id, primary: row.primary, reading, failure: failureOf(row.meta.failure), use: null };
@@ -167,9 +171,10 @@ export async function loadOrgManaged(context: RequestsContext, org: string): Pro
     }
     const second = row.program === 'openai';
     const own = second ? programEmail(opened) : textOr(opened.email);
-    const email = own ?? (await storedAddress(context.store.getState(), stored.get(row.id), version));
+    const email = own ?? (await storedAddress(org, keys, stored.get(row.id), version));
     let sameAs: string | null = null;
-    if (second) {
+    // one that holds no login shares no quota
+    if (second && opened.token !== undefined) {
       // two logins are compared by what each login itself names, as the tool does
       const account = accountOf(opened);
       sameAs = accounts.find((known) => sameAccount(known.account, account))?.title ?? null;
@@ -177,8 +182,10 @@ export async function loadOrgManaged(context: RequestsContext, org: string): Pro
     }
     // whether a login is needed is the hub's `need`, never a guess of the browser (owner rule 2026-12-10)
     const need = listedNeed(row.meta.need);
-    const status: SubscriptionStatus =
-      opened.token === undefined
+    const addressUnknown = needsAddress(need);
+    const status: SubscriptionStatus = addressUnknown
+      ? 'login_needed'
+      : opened.token === undefined
         ? 'not_logged_in'
         : need !== null && need.blocker !== null
           ? 'login_needed'
@@ -192,6 +199,7 @@ export async function loadOrgManaged(context: RequestsContext, org: string): Pro
       email,
       mailbox: isMailbox(opened.mailbox) ? opened.mailbox.email : null,
       owned: { org, program: row.program, sameAs },
+      ...(addressUnknown && { addressUnknown }),
     });
   }
   return {
@@ -215,11 +223,15 @@ async function changeProgramOnce(context: RequestsContext, org: string, id: stri
   const keys = await orgKeys(context, org);
   const opened = await openProgramRecord(context, org, record, keys);
   if (opened.header.id !== id) throw new RequestError('header_invalid');
-  const body: Record<string, unknown> = { ...opened.body };
-  edit(body);
   // the record opened with one of them, so there is a newest one
   const latest = keys[0]!;
   const version = opened.header.version as number;
+  // the address of its account, which its body keeps also without a login; of a record from before that names none the
+  // one the hub holds for the organization
+  const email = programEmail(opened.body) ?? (await readStoredAddress(context, { id, version, owner: org, org }, keys));
+  if (email === null) throw new RequestError(ADDRESS_REQUIRED);
+  const body: Record<string, unknown> = { ...opened.body, email };
+  edit(body);
   const header = newHeader({
     id,
     owner: org,
@@ -279,13 +291,6 @@ export function logoutManaged(context: RequestsContext, item: Managed): Promise<
     : logoutSubscription(context, item.id, item.owned?.org);
 }
 
-/** The logged-out form of a record whose new login was refused: only the owner's words stay, not the address, which is
- *  the other record's. */
-const refusedLogin: Edit = (body) => {
-  for (const key of Object.keys(body)) if (key !== 'name' && key !== 'note') delete body[key];
-  body.relogin = 'logged_out';
-};
-
 /** A subscription of the organization whose account is unknown here, since its record does not open, and why: it may be
  *  of the compared account. */
 export interface NotCompared {
@@ -306,8 +311,8 @@ export interface AccountCheck {
 /** The check after a login of the organization's subscription `id` of the second program ended (null: its primary one;
  *  the twin of `refuse_same_account` of the agent tool): when another logged-in one is of the same account and was
  *  written before this one (the time in its header), this login is taken back - the record it created is removed, one
- *  that existed keeps its name and note and is logged out. A renewal or a new name signs that time again: when the
- *  other one was written since, both stay and the list marks them. A login whose own record does not open is compared
+ *  that existed is logged out like any other (`loggedOut`: it names this account until its next login). A renewal or a
+ *  new name signs that time again: when the other one was written since, both stay and the list marks them. A login whose own record does not open is compared
  *  with none, so the check fails with its code. One whose record the list does not name yet is compared with none
  *  either (`listed` false): the caller asks again. A record that holds no login any more has no account to compare, so
  *  nothing is named. */
@@ -346,6 +351,6 @@ export async function refuseSameAccount(
   const other = logins.find((item) => item.ts < mine.ts && sameAccount(mine.account, item.account));
   if (other === undefined) return { listed: true, refused: null, notCompared };
   if (mine.version === 1) await removeSubscription(context, mine.row.id);
-  else await changeProgram(context, org, mine.row.id, refusedLogin);
+  else await changeProgram(context, org, mine.row.id, loggedOut);
   return { listed: true, refused: other.title, notCompared };
 }

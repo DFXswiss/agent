@@ -22,6 +22,10 @@
 //   concurrent write. `renameSubscription`, `noteSubscription`, `logoutSubscription` (drops the token) and
 //   `setSubscriptionUse` (`null` = measure only) build on it. The primary record is never changed here
 //   (`invalid_argument`).
+// - No record is stored without its account's address (ADR-1892 section 6e, `address.ts`): a new record
+//   (`createSubscription`) brings it sealed for the owner and the organizations whose members may see the record, a new
+//   use for the ones it is released to; every other change keeps the stored ones. Without an address, or without the key of such an organization, nothing is sent (`address_required`,
+//   `address_key_missing`). A record from before whose body names none is written with the stored one.
 // - `removeSubscription`: `DELETE /v1/subscriptions/{id}` (`404` counts as done).
 // - KOR-73 (ADR-100): a further subscription may hold its own `mailbox` (the body of `credentials/mailbox.json`,
 //   sealed like the rest; only its address leaves this module). A device that announced `subscriptions.parallel`
@@ -63,8 +67,10 @@ import {
 import { logsIncomplete } from '../store/slices/orgs';
 import type { TasksContext } from '../tasks/pull';
 import { meOrgs } from '../account/session';
-import { type AddressEntry, addressEntries, storedAddress } from '../subscriptions/addresses';
-import { type Failure, failureOf, need as listedNeed } from '../subscriptions/subscriptions';
+import { type AddressEntry, addressEntries, readStoredAddress, storedAddress } from '../subscriptions/addresses';
+import { refusalOf } from '../subscriptions/refusals';
+import { ADDRESS_UNKNOWN, type Failure, failureOf, need as listedNeed } from '../subscriptions/subscriptions';
+import { ADDRESS_REQUIRED, addressFields, orgAddresses, ownOrgs } from './address';
 import type { LoginMode } from './login';
 
 export const KIND = 'claude_subscription';
@@ -147,6 +153,9 @@ export interface Subscription {
   readonly reading: SubscriptionReading | null;
   /** Why its newest measurement failed, also beside a reading (`failureOf`). */
   readonly failure: Failure | null;
+  /** It needs a login because its account's address is unknown (a record from before, `need` cause `address_unknown`);
+   *  absent for every other one. */
+  readonly addressUnknown?: true;
   /** The address of the subscription's own mailbox (never its password), null without one. */
   readonly mailbox: string | null;
   /** What only a subscription of an organization carries (`core/subscriptions/orgmanage.ts`); absent for an own one. */
@@ -304,7 +313,7 @@ async function readList(
   }
   return {
     metas: body.subscriptions as Meta[],
-    stored: new Map(addressEntries(body.own_addresses).map((entry) => [entry.id, entry])),
+    stored: addressEntries(body.own_addresses),
   };
 }
 
@@ -356,6 +365,9 @@ export async function openSubscription(
 const errorCode = (error: unknown): string =>
   error instanceof RequestError || error instanceof HubError ? error.code : 'unverifiable';
 
+/** Whether the hub's need of a record asks its owner for the login that names its account's address. */
+export const needsAddress = (found: { readonly cause: string } | null): boolean => found?.cause === ADDRESS_UNKNOWN;
+
 async function entryOf(
   context: RequestsContext,
   meta: Meta,
@@ -381,13 +393,15 @@ async function entryOf(
   // whether a login is needed is the hub's `need` (a blocker asks the owner), never a guess from the reading (owner
   // rule 2026-12-10; the hub names the need of an unreadable reading itself, `store.need_of`)
   const found = listedNeed(meta.need);
+  const addressUnknown = needsAddress(found);
   let status: SubscriptionStatus = 'logged_in';
-  if (body.token === undefined) status = 'not_logged_in';
+  if (addressUnknown) status = 'login_needed';
+  else if (body.token === undefined) status = 'not_logged_in';
   else if (found !== null && found.blocker !== null) status = 'login_needed';
   const use = isUse(body.use) ? body.use : { pool: false, orgs: [] };
-  // a record that names no address (a setup token) shows the one the hub holds sealed for it
-  const version = opened.header.version as number;
-  const email = textOr(body.email) ?? (await storedAddress(context.store.getState(), stored, version));
+  // a record that names no address (an earlier setup token) shows the one the hub holds sealed for its owner
+  const { owner, version } = opened.header as { owner: string; version: number };
+  const email = textOr(body.email) ?? (await storedAddress(owner, keys, stored, version));
   return {
     ...base,
     status,
@@ -397,6 +411,7 @@ async function entryOf(
     email,
     use: meta.primary ? null : use,
     mailbox: isMailbox(body.mailbox) ? body.mailbox.email : null,
+    ...(addressUnknown && { addressUnknown }),
   };
 }
 
@@ -506,6 +521,7 @@ export interface Account {
 export interface NewRecord {
   readonly name: string;
   readonly note?: string;
+  /** The account's address; absent or empty only with an own mailbox, whose address the login signs in with then. */
   readonly email?: string;
   readonly mailbox?: Mailbox;
   readonly orgs?: readonly string[];
@@ -530,11 +546,12 @@ const trimmed = (value: string | undefined): string | undefined => {
   return text === undefined || text === '' ? undefined : text;
 };
 
-/** The sealed body of a new record (`createSubscription`); `invalid_argument` when it breaks the contract. */
+/** The sealed body of a new record (`createSubscription`); `address_required` without the account's address,
+ *  `invalid_argument` when it breaks the contract. */
 export function newRecordBody(input: NewRecord): Record<string, unknown> {
   const orgs = [...new Set(input.orgs ?? [])].sort();
   const body: Record<string, unknown> = {
-    email: trimmed(input.email) ?? null,
+    email: trimmed(input.email) ?? input.mailbox?.email ?? refuse(ADDRESS_REQUIRED),
     kind: 'oauth_login',
     name: input.name.trim(),
   };
@@ -546,8 +563,9 @@ export function newRecordBody(input: NewRecord): Record<string, unknown> {
   return body;
 }
 
-/** Writes a new further subscription without a token (module comment); `PUT` with `expected_version` 0. A record
- * that exists already (a retry after the write went through) is left as it is. */
+/** Writes a new further subscription without a token (module comment); `PUT` with `expected_version` 0 and its address
+ * for the user and for every organization of its use. A record that exists already (a retry after the write went
+ * through) is left as it is. */
 export async function createSubscription(context: RequestsContext, id: string, input: NewRecord): Promise<void> {
   const { userId, identity } = context.store.getState().me;
   if (userId === null || identity === null) refuse('unauthorized');
@@ -563,10 +581,13 @@ export async function createSubscription(context: RequestsContext, id: string, i
     author: userId,
     ts: formatTime(context.now()),
   });
-  const record = await sealCredential(latest.key, header, bodyJson(body), identity.sig.privateKey);
   const use = isUse(body.use) ? body.use : { pool: false, orgs: [] };
+  const sealedFor = { id, owner: userId, epoch: latest.epoch, key: latest.key };
+  const state = context.store.getState();
+  const address = await addressFields(state, sealedFor, body.email as string, use.orgs, ownOrgs(state));
+  const record = await sealCredential(latest.key, header, bodyJson(body), identity.sig.privateKey);
   await context.client.request('PUT', `/v1/subscriptions/${encodeURIComponent(id)}`, {
-    body: { record, expected_version: 0, use },
+    body: { record, expected_version: 0, use, ...address },
   });
 }
 
@@ -710,7 +731,7 @@ async function startOne(
     } catch (error) {
       const limited = error instanceof HubError && error.code === 'rate_limited';
       if (!limited || attempt >= START_ATTEMPTS)
-        return { subscriptionId: input.subscriptionId, error: errorCode(error) };
+        return { subscriptionId: input.subscriptionId, error: errorCode(refusalOf(error)) };
       await wait((error.retryAfter ?? RATE_RETRY_FALLBACK_S) * 1000);
     }
   }
@@ -772,14 +793,26 @@ async function changeOnce(
   const keys = await changeKeys(context, userId, identity, org);
   const opened = await openSubscription(context, id, answer, keys.opening, org);
   if (opened.primary || (answer as Record<string, unknown>).primary !== false) refuse('invalid_argument');
-  const body = { ...opened.body };
-  edit(body);
   const latest = keys.latest;
-
   const version = opened.header.version as number;
+  const owner = org ?? userId;
+  // a record from before may name no address: it is stored again only with the one the hub holds for its owner
+  const email =
+    textOr(opened.body.email) ??
+    (await readStoredAddress(context, { id, version, owner, org }, keys.opening)) ??
+    refuse(ADDRESS_REQUIRED);
+  const body: Record<string, unknown> = { ...opened.body, email };
+  edit(body);
+  const use = isUse(body.use) ? body.use : { pool: false, orgs: [] };
+  const before = isUse(opened.body.use) ? opened.body.use.orgs : [];
+  // the account stays, and with it the stored addresses: the organizations this write releases it to read the address
+  // from the same step, and a use that is set again also stores it for the ones it was released to before
+  const released = use.orgs.filter((item) => !before.includes(item));
+  const kept = body.use === opened.body.use ? [] : use.orgs;
+  const addresses = await orgAddresses(context.store.getState(), id, email, released, kept);
   const header = newHeader({
     id,
-    owner: org ?? userId,
+    owner,
     kind: KIND,
     version: version + 1,
     epoch: latest.epoch,
@@ -787,10 +820,9 @@ async function changeOnce(
     ts: formatTime(context.now()),
   });
   const record = await sealCredential(latest.key, header, bodyJson(body), identity.sig.privateKey);
-  const use = isUse(body.use) ? body.use : { pool: false, orgs: [] };
   try {
     await context.client.request('PUT', `/v1/subscriptions/${encodeURIComponent(id)}`, {
-      body: { record, expected_version: version, use },
+      body: { record, expected_version: version, use, ...addresses },
     });
     return true;
   } catch (error) {

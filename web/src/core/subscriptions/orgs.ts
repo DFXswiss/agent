@@ -7,15 +7,14 @@
 // - `loadOrgSubscriptions`: ONE request, `GET /v1/orgs/{org}/subscriptions?records=sealed` - the rows with reading and
 //   need as the own list has them (`listedItems`), `owner_requests` (the keys of the ones that ask an admin to act, by
 //   the rule of the tile "Needs a decision", so the page lists exactly what the tile counts), `rotation_due`, every
-//   record sealed as stored and the members' addresses (`addresses`) -, then only the records that ask an admin (the
-//   hub's `owner_requests`; from an older hub that names none, a row whose need names a blocker) opened from that
+//   record sealed as stored and its address for the owner (`addresses`) -, then only the records that ask an admin (the
+//   hub's `owner_requests`; from an older hub that names none, a row whose need asks its owner) opened from that
 //   answer with the organization's key (`orgKeys`, `openSubscription` with `org`) for what only an admin may read: its
 //   name, address, own mailbox and whether it holds a token; no record is read one by one. The organization's records
 //   of the second program the hub names (`program_records`) stand beside them alike, opened by `openProgramRecord`; they
 //   have no own mailbox (ADR-1882 as amended on 2026-12-25). A record that does not open keeps the hub's need and names
 //   its code; it is never logged in from here. The records whose signature the hub has not checked yet (`unchecked`)
 //   are none of them: their number says that a later read may name more.
-// - `syncOrgAddresses`: the admin's writes of the members' addresses from the same answer (ADR-1892 section 6c).
 // - `orgWaiting`: those rows, the longest waiting first.
 import { meOrgs } from '../account/session';
 import { openCredential, verifyCredential } from '../crypto/credential';
@@ -30,24 +29,17 @@ import { isRecord } from '../registry';
 import { keysAre } from '../requests/bodies';
 import { RequestError, type RequestsContext, requestErrorCode } from '../requests/client';
 import type { StoreState } from '../store';
-import type { TasksContext } from '../tasks/pull';
 import { featureOn } from '../work/features';
+import { addressEntries, isAddress, PROGRAM_KIND, programEmail, storedAddress } from './addresses';
 import {
-  type AddressEntry,
-  type AddressOutcome,
-  addressEntries,
-  addressWrites,
-  isAddress,
-  joinOutcomes,
-  type OpenedAddress,
-  type OpenedAddresses,
-  PROGRAM_KIND,
-  programEmail,
-  recordSig,
-  storedAddress,
-  writeAddresses,
-} from './addresses';
-import { type Failure, type Listed, listedItems, type Need, type Reading } from './subscriptions';
+  asksOwner,
+  type Failure,
+  type Listed,
+  listedItems,
+  type Need,
+  needStatus,
+  type Reading,
+} from './subscriptions';
 
 export const ORG_SUBSCRIPTIONS = 'org_subscriptions';
 
@@ -96,18 +88,6 @@ export interface OrgSubscriptions {
   readonly unchecked: number;
   /** A holder of the current epoch of the organization's key reads no more: an admin rotates it. */
   readonly rotationDue: boolean;
-  /** What the admin's browser writes the members' addresses from (`syncOrgAddresses`): the hub's `addresses`, the
-   *  records sealed as stored and the organization's keys, all of the same answer. */
-  readonly addresses: OrgAddresses;
-}
-
-/** The addresses of an organization's records as one answer of its list names them (`loadOrgSubscriptions`). */
-export interface OrgAddresses {
-  readonly entries: readonly AddressEntry[];
-  readonly sealed: SealedRecords;
-  readonly keys: readonly OrgKey[];
-  /** The records the load opened for its rows: the version of each verified header and the address it names. */
-  readonly opened: OpenedAddresses;
 }
 
 interface SealedRecords {
@@ -149,8 +129,8 @@ function programItems(body: Record<string, unknown>, named: ReadonlySet<string>)
 }
 
 /** The organization's subscriptions as its admin sees them (module comment): ONE request
- *  (`GET /v1/orgs/{org}/subscriptions?records=sealed`) brings the rows, every record sealed as stored and the
- *  addresses its members read (`addresses`); the records that wait for an admin are opened from that answer, never
+ *  (`GET /v1/orgs/{org}/subscriptions?records=sealed`) brings the rows, every record sealed as stored and its address
+ *  sealed for the organization (`addresses`); the records that wait for an admin are opened from that answer, never
  *  read again one by one. */
 export async function loadOrgSubscriptions(context: RequestsContext, org: string): Promise<OrgSubscriptions> {
   const body = await context.client.request('GET', `/v1/orgs/${encodeURIComponent(org)}/subscriptions?records=sealed`);
@@ -160,19 +140,20 @@ export async function loadOrgSubscriptions(context: RequestsContext, org: string
   // names
   const asking = askingOf(body)?.filter((id) => !unchecked.has(id)) ?? null;
   // only the records that wait for an admin are opened (the section shows no other); from an older hub that names none,
-  // the ones whose need names a blocker
+  // the ones whose need asks their owner
   const named = asking === null ? null : new Set(asking);
   const listed = listedItems(body).filter((item) =>
-    named === null ? item.need !== null && item.need.blocker !== null : named.has(item.id),
+    named === null ? item.need !== null && asksOwner(needStatus(item.need)) : named.has(item.id),
   );
   const sealed = sealedOf(body);
-  const entries = addressEntries(body.addresses);
+  const stored = addressEntries(body.addresses);
   const programs = programItems(body, named ?? new Set());
-  const nothing = listed.length === 0 && programs.length === 0 && entries.length === 0;
+  const nothing = listed.length === 0 && programs.length === 0;
   const keys = nothing ? [] : await orgKeys(context, org);
   const rows: OrgSubscriptionRow[] = [];
-  const versions = new Map<string, OpenedAddress>();
-  const opening = opener(context, entries);
+  // the address an opened record names, else the one the hub holds sealed for the organization in the same answer
+  const addressOf = async (header: Fields, email: unknown, id: string): Promise<string | null> =>
+    isAddress(email) ? email : storedAddress(org, keys, stored.get(id), header.version as number);
   for (const item of programs) {
     const base = {
       key: item.id,
@@ -186,9 +167,7 @@ export async function loadOrgSubscriptions(context: RequestsContext, org: string
     const record = sealed.program.get(item.id);
     try {
       const { header, body: opened } = await openProgramRecord(context, org, record, keys);
-      const found = await opening(header, record, programEmail(opened), item.id);
-      const { email } = found;
-      versions.set(item.id, found);
+      const email = await addressOf(header, programEmail(opened), item.id);
       rows.push({
         ...base,
         byId: !item.primary || opened.name !== undefined || opened.note !== undefined,
@@ -217,12 +196,11 @@ export async function loadOrgSubscriptions(context: RequestsContext, org: string
     try {
       const found = await openSubscription(context, item.id, { owner_id: org, record }, keys, org);
       const opened = found.body;
-      const version = await opening(found.header, record, opened.email, item.id);
-      versions.set(item.id, version);
+      const email = await addressOf(found.header, opened.email, item.id);
       rows.push({
         ...base,
         name: text(opened.name, 64),
-        email: version.email,
+        email,
         mailbox: isMailbox(opened.mailbox) ? opened.mailbox.email : null,
         token: typeof opened.token === 'string',
         code: null,
@@ -231,23 +209,7 @@ export async function loadOrgSubscriptions(context: RequestsContext, org: string
       rows.push({ ...base, name: null, email: null, mailbox: null, token: false, code: requestErrorCode(error) });
     }
   }
-  const addresses = { entries, sealed, keys, opened: versions };
-  return { org, rows, asking, unchecked: unchecked.size, rotationDue: body.rotation_due, addresses };
-}
-
-/** The address an opened record names, null when it names none in the form of the record. */
-const addressOf = (value: unknown): string | null => (isAddress(value) ? value : null);
-
-/** What the admin opened of a record whose body passed its contract (`OpenedAddress`): the version of its verified
- *  header, its signature and the address it names, else the one the hub holds sealed for it in `entries` of the same
- *  answer (`storedAddress`). */
-function opener(context: Pick<RequestsContext, 'store'>, entries: readonly AddressEntry[]) {
-  const stored = new Map(entries.map((entry) => [entry.id, entry]));
-  return async (header: Fields, record: unknown, email: unknown, id: string): Promise<OpenedAddress> => {
-    const version = header.version as number;
-    const found = addressOf(email) ?? (await storedAddress(context.store.getState(), stored.get(id), version));
-    return { version, sig: recordSig(record), email: found };
-  };
+  return { org, rows, asking, unchecked: unchecked.size, rotationDue: body.rotation_due };
 }
 
 /** The organization's records sealed as stored (`records` of `GET /v1/orgs/{org}/subscriptions?records=sealed`) and
@@ -291,53 +253,6 @@ export async function openProgramRecord(
   const body = parseJson(await openCredential(secret, record, sigKey));
   if (!isProgramSubscriptionBody(body)) throw new RequestError('params_invalid');
   return { header: checked, body };
-}
-
-/**
- * Writes the address of every record of the organization whose address the hub names due for its members (missing,
- * cleared by a login with a new account, sealed under an older epoch; ADR-1892 section 6c,
- * `core/subscriptions/addresses.ts`) or whose stored address opens to another one than its record names, from the
- * answer `loadOrgSubscriptions` read: an active admin's browser opens every record of that answer with the
- * organization's key - also its records of the second program (`programEmail`) -, compares the
- * address with the stored ones (`addressWrites`), seals each new one with the organization's current member key and
- * stores it under the version in the signed header of the record it opened - never the `version` of `addresses`, which
- * the hub reads apart from the records -, in requests of at most `MAX_WRITE` addresses, each only while `live()`. No
- * further read: the requests are the writes alone. A verified record that names no address keeps the stored one; a
- * record that does not open is written nothing (`unreadable`), and its rows keep saying why the address is missing.
- * Returns the outcome of every record with work (`stale` when the hub refused a record a login replaced since the
- * read); nothing for a non-admin or while the switch is off. `opened` receives, by ID, every record that opened (its
- * version, signature and the address it names), so the page titles the row of a record whose address was not stored
- * by that address; a record with work that is not in it did not open.
- */
-export async function syncOrgAddresses(
-  context: TasksContext,
-  found: OrgSubscriptions,
-  live: () => boolean,
-  opened: Map<string, OpenedAddress> = new Map(),
-): Promise<AddressOutcome[]> {
-  const { org } = found;
-  if (!adminOrgIds(context.store.getState()).includes(org)) return [];
-  const { entries, sealed, keys } = found.addresses;
-  const opening = opener(context, entries);
-  for (const [id, record] of found.addresses.opened) opened.set(id, record);
-  for (const entry of entries) {
-    if (opened.has(entry.id)) continue;
-    const program = sealed.program.get(entry.id);
-    const record = sealed.records.get(entry.id);
-    try {
-      if (program !== undefined) {
-        const { header, body } = await openProgramRecord(context, org, program, keys);
-        opened.set(entry.id, await opening(header, program, programEmail(body), entry.id));
-      } else if (record !== undefined) {
-        const { header, body } = await openSubscription(context, entry.id, { owner_id: org, record }, keys, org);
-        opened.set(entry.id, await opening(header, record, body.email, entry.id));
-      }
-    } catch {
-      // not opened: nothing of it is written (`unreadable`), and its rows keep the hub's reason
-    }
-  }
-  const { writes, outcomes } = await addressWrites(context.store.getState(), entries, opened);
-  return joinOutcomes(outcomes, await writeAddresses(context, writes, live));
 }
 
 /** The rows that ask an admin to act (module comment) - the only ones `loadOrgSubscriptions` opens -, the longest

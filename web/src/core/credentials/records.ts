@@ -22,7 +22,8 @@
 //   `contracts/credentials/<kind>.json` allows it (`params_invalid` otherwise).
 // - `putCredential`: `PUT /v1/me/credentials/{kind}` with `expected_version` (0 = create; an update keeps the stored
 //   record ID, HUB-13); a `409 version_conflict` (another browser or device wrote in between) is retried once with
-//   the stored version.
+//   the stored version. A subscription's record is stored only with its account's address in the same request
+//   (`address.ts`, ADR-1892 section 6e): `address_required` without one, and nothing is sent.
 // - `deleteCredential`: `DELETE /v1/me/credentials/{kind}`; `404` counts as done.
 // - `loadCredentials`: the list (`GET /v1/me/credentials`) with every record opened and summarized, into the
 //   `credentials` slice.
@@ -43,6 +44,15 @@ import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
 import { EMAIL_RE } from '../requests/bodies';
 import { type RequestsContext, RequestError } from '../requests/client';
+import {
+  ADDRESS_REQUIRED,
+  addressFields,
+  bodyEmail,
+  ownOrgs,
+  PROGRAM_KIND,
+  SUBSCRIPTION_KIND,
+  tokenAddress,
+} from './address';
 import { type CredentialEntry, setCredentials } from '../store/slices/credentials';
 import { logsIncomplete } from '../store/slices/orgs';
 import type { Store } from '../store/store';
@@ -295,11 +305,19 @@ export const isProgramSubscriptionBody = (value: unknown): value is ProgramSubsc
   optional(value.note, isLabelText(500)) &&
   optional(value.email, isEmail);
 
-/** The `openai_subscription` body of a form (the token trimmed, the expiry only when given), or null when the contract
- *  does not allow it. */
-export function programSubscriptionBody(token: string, expiresAt: string): ProgramSubscriptionBody | null {
+/** The `openai_subscription` body of a form (the token trimmed, the expiry only when given, the account's address as
+ *  the token names it, else as entered), or null when the contract does not allow it or no address is known. */
+export function programSubscriptionBody(
+  token: string,
+  expiresAt: string,
+  address: string,
+): ProgramSubscriptionBody | null {
   const expiry = expiresAt.trim();
-  const body = expiry === '' ? { token: token.trim() } : { token: token.trim(), expires_at: expiry };
+  const body = {
+    token: token.trim(),
+    email: tokenAddress(token.trim()) ?? address.trim(),
+    ...(expiry !== '' && { expires_at: expiry }),
+  };
   return isProgramSubscriptionBody(body) ? body : null;
 }
 
@@ -746,6 +764,8 @@ export async function loadCredentials(context: RequestsContext): Promise<readonl
   return entries;
 }
 
+const isSubscription = (kind: CredentialKind): boolean => kind === SUBSCRIPTION_KIND || kind === PROGRAM_KIND;
+
 async function putOnce(context: RequestsContext, kind: CredentialKind, body: unknown): Promise<number> {
   const { userId, identity } = context.store.getState().me;
   if (userId === null || identity === null) refuse('unauthorized');
@@ -754,8 +774,14 @@ async function putOnce(context: RequestsContext, kind: CredentialKind, body: unk
   const storedId = isRecord(stored) && isRecord(stored.header) ? stored.header.id : undefined;
   const expected = stored === null ? 0 : listed!.version;
   const key = await currentKey(context, userId, identity);
+  const id = typeof storedId === 'string' ? storedId : uuid7(context.now());
+  const sealedFor = { id, owner: userId, epoch: key.epoch, key: key.key };
+  const state = context.store.getState();
+  const address = isSubscription(kind)
+    ? await addressFields(state, sealedFor, bodyEmail(kind, body), [], ownOrgs(state))
+    : {};
   const record = await sealRecord({
-    id: typeof storedId === 'string' ? storedId : uuid7(context.now()),
+    id,
     owner: userId,
     kind,
     version: expected + 1,
@@ -767,7 +793,7 @@ async function putOnce(context: RequestsContext, kind: CredentialKind, body: unk
     signer: identity.sig.privateKey,
   });
   const answer = await context.client.request('PUT', `/v1/me/credentials/${kind}`, {
-    body: { record, expected_version: expected },
+    body: { record, expected_version: expected, ...address },
   });
   if (!isRecord(answer) || answer.version !== expected + 1) throw new HubError('unavailable', 200);
   return expected + 1;
@@ -776,6 +802,7 @@ async function putOnce(context: RequestsContext, kind: CredentialKind, body: unk
 /** Stores `body` as the user's `kind` credential (module comment); returns the new version. */
 export async function putCredential(context: RequestsContext, kind: CredentialKind, body: unknown): Promise<number> {
   if (!validBody(kind, body)) refuse('params_invalid');
+  if (isSubscription(kind) && bodyEmail(kind, body) === null) refuse(ADDRESS_REQUIRED);
   try {
     return await putOnce(context, kind, body);
   } catch (error) {

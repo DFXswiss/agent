@@ -23,6 +23,7 @@
   "state.unverifiable": "Nicht prüfbar",
   "state.unchecked": "Noch nicht geprüft",
   "status.login_needed": "Anmeldung nötig – der Anbieter nimmt die Anmeldung nicht mehr an",
+  "status.address_unknown": "Anmeldung nötig – die E-Mail-Adresse des Kontos ist unbekannt; die Anmeldung hinterlegt sie",
   "status.unverifiable": "Nicht prüfbar – zählt nicht als nutzbar, keine Session nutzt es",
   "status.unchecked": "Noch nicht geprüft – nicht alle Protokolle deiner Organisationen sind geladen; später erneut ansehen",
   "login-now": "Jetzt anmelden",
@@ -58,6 +59,7 @@
   "own-mailbox.access": "Das Gerät liest dort die Login-E-Mail dieses Abos. Das Passwort wird verschlüsselt gespeichert und nie wieder angezeigt.",
   "own-mailbox.intro": "Ohne Postfach meldest du dich mit Link und Code an.",
   "sign-in-email": "Adresse für die Anmeldung (leer: die des Postfachs)",
+  "email.required": "Gib die E-Mail-Adresse des Kontos ein: Ohne sie wird kein Abo gespeichert.",
   "register": "Zu dieser Adresse gibt es noch kein Claude-Konto: neu anlegen",
   "register.name": "Vollständiger Name der Kontoinhaberin oder des Kontoinhabers",
   "register.birth": "Geburtsdatum (falls der Anbieter danach fragt)",
@@ -138,5 +140,7 @@
   "refusal.in_use": "Eine Anmeldung dieses Abos läuft gerade. Versuche es erneut, sobald sie beendet ist.",
   "refusal.not_moved_by_you": "Nur wer dieses Abo zur Organisation verschoben hat, kann es zurückverschieben.",
   "refusal.org_key_missing": "Dieser Browser hat den aktuellen Schlüssel der Organisation noch nicht. Ein Admin, der ihn hat, öffnet die Seite oder rotiert den Schlüssel.",
-  "refusal.org_readers_unknown": "Das Protokoll der Organisation ist nicht vollständig geladen. Versuche es gleich noch einmal."
+  "refusal.org_readers_unknown": "Das Protokoll der Organisation ist nicht vollständig geladen. Versuche es gleich noch einmal.",
+  "refusal.address_required": "Die E-Mail-Adresse des Kontos fehlt, und ohne sie wird kein Abo gespeichert. Gib sie ein oder melde dieses Abo neu an.",
+  "refusal.address_key_missing": "Dieser Browser hat den aktuellen Schlüssel einer Organisation noch nicht, welche die Adresse des Abos sehen muss. Lade die Seite neu; bleibt es dabei, rotiert ein Admin den Schlüssel."
 }

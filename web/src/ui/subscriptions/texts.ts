@@ -4,10 +4,12 @@
 // and when.
 import { untilLabel } from '../../core/calm/time';
 import {
+  ADDRESS_UNKNOWN,
   ageParts,
   type Failure,
   FAILURE_CAUSES,
   FULLEST,
+  type Need,
   opening,
   providerName,
   shownEmail,
@@ -20,7 +22,6 @@ import type { Figure } from '../../core/subscriptions/summary';
 import { useMemo } from 'react';
 import { useI18n } from '../i18n';
 import { useClock } from '../settings/sections/model-quotas/summary';
-import type { MissingReason, RowAddress } from '../../core/subscriptions/addresses';
 import '../../core/i18n/lazy/calm';
 import '../../core/i18n/lazy/subscriptions';
 import '../../core/i18n/lazy/names';
@@ -31,56 +32,29 @@ export const OLD_MS = 60 * 60 * 1000;
 /** How often the shown ages and times to a reset move on. */
 export const TICK_MS = 30_000;
 
-export type { MissingReason };
-
 /**
- * THE ONE NAME OF A SUBSCRIPTION (owner order of 2026-12-23: every subscription shows its e-mail address, a
- * placeholder name is not allowed; ADR-1892 section 6c as amended on 2026-12-23), for every
- * place that names a subscription - the subscriptions page, the usage screens, the access of a session, what a
- * subscription needs, its limits, the served subscriptions: its e-mail address, for every row alike - an own record by
- * the address it names (else the one stored for it, `storedAddress`), the own login of the second program by the
- * address its opened record names, a subscription of another owner (an organization's, a person's share, the operator's
- * pool) by the address its record carries sealed for the reader's organization, which the load of the row opened
- * (`core/subscriptions/addresses.ts`). Never a person's name and never a placeholder: where no address can be shown the
- * title says exactly why, with the subscription's ID and the step that repairs it (`missingText`; the visible ID is the
- * justified deviation from C4/C9 of ADR-1892 section 6c). A record that does not verify is never named by what it
- * claims (ADR-082 section 9.14): it says that its address cannot be read. The own name, the use or the program of a row
- * is its second line (`detail`).
+ * THE ONE NAME OF A SUBSCRIPTION (owner order of 2026-12-23: every subscription shows its e-mail address; ADR-1892
+ * section 6e: none is stored without it), for every place that names a subscription - the subscriptions page, the usage
+ * screens, the access of a session, what a subscription needs, its limits, the served subscriptions: its e-mail address,
+ * for every row alike - an own record by the address it names (else the one stored for it, `storedAddress`), the own
+ * login of the second program by its own (`ownProgramAddress`), a subscription of another owner (an organization's, a
+ * person's share, the operator's pool) by the address its record carries sealed for the reader's organization, which
+ * the load of the row opened (`core/subscriptions/addresses.ts`). Never a person's name, and no text ever stands in
+ * place of the address: a subscription whose address is not opened here - still read, a key this browser does not hold,
+ * a record that does not verify (it is never named by what it claims, ADR-082 section 9.14), a record from before whose
+ * account nobody can name (it asks for a login) or one that left the reader's list - is named by its record ID, the
+ * justified deviation from C4/C9 of ADR-1892 section 6c; what is wrong with it says its status. A token file, which is
+ * no record, is named by its label. The own name, the use or the program of a row is its second line (`detail`).
  */
 export function subscriptionNames(t: ReturnType<typeof useI18n>['t']) {
-  /** Where no address can be shown (function comment): the reason, the ID and the step that repairs it. */
-  const missingText = (reason: MissingReason, id: string, extra: { code?: string; label?: string } = {}): string =>
-    reason === 'loading'
-      ? t('subscriptions.address.loading')
-      : t(`subscriptions.address.missing.${reason}`, { id, code: extra.code ?? '', label: extra.label ?? '' });
-  /** The title of a subscription by its ID and the address its row carried (the served subscriptions, the access of a
-   *  session, a use the list no longer names): the address, else why there is none. */
-  const titleById = (id: string, address: RowAddress, label = ''): string =>
-    address.status === 'found' ? address.email : missingText(address.reason, id, { label });
+  /** The title of a subscription by its ID and its opened address (function comment). */
+  const titleById = (id: string, address: string | null): string => address ?? id;
   /** The title of a row (function comment). */
   const title = (row: SubscriptionRow): string => {
-    if (row.source === 'shared')
-      return titleById(row.key, row.shared?.address ?? { status: 'missing', reason: 'unloaded' });
-    if (row.source === 'operator') return missingText('file', row.key, { label: row.name ?? row.key });
-    if (row.source === 'program') {
-      // the own login of the second program: the address its opened record names (`programRow`)
-      if (unverifiable(row)) return missingText('unverifiable', row.key);
-      return titleById(row.key, row.program ?? { status: 'missing', reason: 'loading' }, providerName(row.provider));
-    }
-    if (opening(row)) return missingText('loading', row.key);
-    if (unloaded(row)) return missingText('unloaded', row.key, { code: row.code ?? '' });
-    return recordTitle(
-      row.key,
-      unverifiable(row) ? null : shownEmail(row),
-      unverifiable(row) ? (row.code ?? '') : null,
-    );
+    if (row.source === 'operator') return row.name ?? row.key;
+    if (row.source === 'shared') return titleById(row.key, row.shared?.address ?? null);
+    return titleById(row.key, row.source === 'program' ? row.email : shownEmail(row));
   };
-  /** The title of a record its reader opened - an own one, or an organization's opened by its admin (the twin of
-   *  `orgsubs.py`): the address it names; one that did not open (`code`) or names none says why with its ID. */
-  function recordTitle(id: string, email: string | null, code: string | null): string {
-    if (code !== null) return missingText('unverifiable', id, { code });
-    return email ?? missingText('none', id);
-  }
   /** The second line of a row: an own record's own name (or "own sessions" for the one of the own sessions), the
    *  program of the second program's login; null for every other row. */
   const detail = (row: SubscriptionRow): string | null => {
@@ -96,7 +70,7 @@ export function subscriptionNames(t: ReturnType<typeof useI18n>['t']) {
     const more = detail(row);
     return more === null || more === name ? name : t('subscriptions.title.detail', { title: name, detail: more });
   };
-  return { missingText, titleById, title, recordTitle, detail, fullName };
+  return { titleById, title, detail, fullName };
 }
 
 /** Texts of the area with the time to a reset, the age of a read and the name of a window. */
@@ -123,7 +97,7 @@ export function useTexts() {
         ? t('subscriptions.window.model', { model: window.slice('weekly:'.length) })
         : t(`subscriptions.window.${window}`);
   // the one name of a subscription (`subscriptionNames`), the same functions while the locale stays
-  const { missingText, titleById, title, recordTitle, detail, fullName } = useMemo(() => subscriptionNames(t), [t]);
+  const { titleById, title, detail, fullName } = useMemo(() => subscriptionNames(t), [t]);
   /** The status of a row in a word, with the code of a record that does not verify here ("not verifiable
    *  (header_invalid)"); one without a code - the hub's verdict alone, the second agent program's own login - without
    *  the bracket ("not verifiable"). */
@@ -150,6 +124,12 @@ export function useTexts() {
   const freeText = (free: number): string => t('subscriptions.free', { p: percent(free) });
   /** The one figure as text: "net 30% free". */
   const netText = (free: number): string => t('subscriptions.net', { p: percent(free) });
+  /** Why a subscription needs something and what stops the platform. One whose address is unknown says only that: its
+   *  owner logs it in, whatever stops the platform. */
+  const needText = (need: Need): string =>
+    need.cause === ADDRESS_UNKNOWN
+      ? t(`subscriptions.cause.${need.cause}`)
+      : `${t(`subscriptions.cause.${need.cause}`)} · ${t(`subscriptions.blocker.${need.blocker ?? 'none'}`)}`;
   /** How long something has lasted: "for 13 h". */
   const since = (at: number, now: number): string => {
     const parts = ageParts(at, now);
@@ -166,8 +146,6 @@ export function useTexts() {
     windowName,
     title,
     titleById,
-    recordTitle,
-    missingText,
     detail,
     fullName,
     statusText,
@@ -175,6 +153,7 @@ export function useTexts() {
     failureLine,
     freeText,
     netText,
+    needText,
     since,
   };
 }

@@ -23,6 +23,7 @@
   "state.unverifiable": "Not verifiable",
   "state.unchecked": "Not checked yet",
   "status.login_needed": "Login needed – the provider no longer accepts the login",
+  "status.address_unknown": "Login needed – the account's e-mail address is unknown; the login stores it",
   "status.unverifiable": "Not verifiable – not counted as usable, no session uses it",
   "status.unchecked": "Not checked yet – not every log of your organizations is loaded; look again later",
   "login-now": "Log in now",
@@ -58,6 +59,7 @@
   "own-mailbox.access": "The device reads this subscription's login e-mail there. The password is stored encrypted and never shown again.",
   "own-mailbox.intro": "Without a mailbox you log in with link and code.",
   "sign-in-email": "Address to sign in with (empty: the mailbox's)",
+  "email.required": "Enter the account's e-mail address: no subscription is stored without it.",
   "register": "This address has no Claude account yet: create one",
   "register.name": "Full name of the account holder",
   "register.birth": "Date of birth (if the provider asks)",
@@ -138,5 +140,7 @@
   "refusal.in_use": "A login of this subscription is running. Try again once it has ended.",
   "refusal.not_moved_by_you": "Only the person who moved this subscription to the organization can move it back.",
   "refusal.org_key_missing": "This browser does not have the organization's current key yet. An admin who has it opens the page or rotates the key.",
-  "refusal.org_readers_unknown": "The organization's log is not loaded completely. Try again shortly."
+  "refusal.org_readers_unknown": "The organization's log is not loaded completely. Try again shortly.",
+  "refusal.address_required": "The account's e-mail address is missing, and no subscription is stored without it. Enter it, or log this subscription in again.",
+  "refusal.address_key_missing": "This browser does not have the current key of an organization that must see the subscription's address yet. Reload the page; if it stays, an admin rotates the key."
 }

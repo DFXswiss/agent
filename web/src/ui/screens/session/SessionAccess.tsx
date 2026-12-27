@@ -24,7 +24,7 @@ import { useNow } from '../../countdown/useNow';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
 import { useAppEnv } from '../../shell/context';
-import { absentReason, useSubscriptionRows } from '../../subscriptions/served';
+import { useSubscriptionRows } from '../../subscriptions/served';
 import { useTexts } from '../../subscriptions/texts';
 
 /** The reasons a session waits on the subscription its order names that have a sentence of their own (the hub's
@@ -70,7 +70,7 @@ export function SessionAccess({ session }: { readonly session: string }) {
   const { app } = useAppEnv();
   const texts = useTexts();
   const { error } = useI18n();
-  const { t, locale, fullName, missingText } = texts;
+  const { t, locale, fullName, titleById } = texts;
   const found = useStore((state) => state.sessions.details[session]?.subscriptions?.decision ?? null, app.store);
   // a subscription is named as "My subscriptions" names it (its address, `fullName`): its rows - the own and those of
   // other owners the reader's sessions may use - are read once, only when the chosen one is a subscription
@@ -81,10 +81,9 @@ export function SessionAccess({ session }: { readonly session: string }) {
   const name = (chosen: AccessCandidate): string => {
     if (chosen.label !== null) return chosen.label;
     if (chosen.subscriptionId === null) return t('consumption.decision.unnamed');
-    const row = rows === null || rows === 'failed' ? undefined : rows.get(chosen.subscriptionId);
-    if (row !== undefined) return fullName(row);
-    // still read, not loaded, or no longer in the reader's list (removed, or no longer shared with the reader)
-    return missingText(absentReason(rows), chosen.subscriptionId);
+    // one the list does not hold (still read, removed, or no longer shared with the reader) by its ID
+    const row = rows.get(chosen.subscriptionId);
+    return row === undefined ? titleById(chosen.subscriptionId, null) : fullName(row);
   };
   const eligible = found.candidates.filter((candidate) => candidate.eligible).length;
   const lines = [accessText(texts, error, found, name)];

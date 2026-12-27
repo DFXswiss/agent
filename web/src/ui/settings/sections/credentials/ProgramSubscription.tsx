@@ -3,17 +3,19 @@
 // in the same list (`CredentialList.tsx`), sealed and stored by the browser (`PUT /v1/me/credentials/openai_subscription`
 // with `expected_version`), opened by the devices that hold the user's `CK`. Two ways in: the login on a device
 // (`ProgramLogin.tsx`, the request `program.login`, like the first program's login: the device stores the record
-// itself), or a password field for a login's token and an optional expiry; the field is cleared after saving and the
-// token is never shown again. An active admin of an organization moves the stored login there (`MoveToOrg`, ADR-1882 as
+// itself), or a password field for a login's token with the account's address and an optional expiry; the field is
+// cleared after saving and the token is never shown again. Nothing is saved without the address (ADR-1892 section 6e):
+// the one the token names counts, else the entered one, and the field says so. An active admin of an organization moves the stored login there (`MoveToOrg`, ADR-1882 as
 // amended on 2026-12-25).
 import { type FormEvent, useState } from 'react';
+import { tokenAddress } from '../../../../core/credentials/address';
 import { programSubscriptionBody, putCredential } from '../../../../core/credentials/records';
-import { requestErrorCode } from '../../../../core/requests/client';
 import { useI18n } from '../../../i18n';
 import { useAppEnv } from '../../../shell/context';
+import { AddressRequired } from '../../../subscriptions/fields';
 import { MoveToOrg } from '../../../subscriptions/MoveSubscription';
 import { useAdminOrgs } from '../../../subscriptions/orgNames';
-import { useReason } from '../github/reason';
+import { failureCode, useRefusal } from '../../../subscriptions/refusal';
 import { BUTTON, PRIMARY } from './DevicePicker';
 import { ProgramLogin } from './ProgramLogin';
 import '../../../../core/i18n/lazy/subscription-login';
@@ -24,13 +26,16 @@ const TEST_ID = 'openai-subscription';
 export function ProgramSubscription({ stored, onSaved }: { readonly stored: boolean; readonly onSaved: () => void }) {
   const { app } = useAppEnv();
   const { t } = useI18n();
-  const reason = useReason();
+  const reason = useRefusal();
   const [token, setToken] = useState('');
+  const [email, setEmail] = useState('');
   const [expiresAt, setExpiresAt] = useState('');
   const [moving, setMoving] = useState(false);
   const adminOf = useAdminOrgs();
   const [status, setStatus] = useState<Status>('idle');
-  const body = programSubscriptionBody(token, expiresAt);
+  const named = tokenAddress(token.trim());
+  const body = programSubscriptionBody(token, expiresAt, email);
+  const addressless = token.trim() !== '' && named === null && email.trim() === '';
   const save = async (event: FormEvent) => {
     event.preventDefault();
     if (body === null) return;
@@ -38,11 +43,12 @@ export function ProgramSubscription({ stored, onSaved }: { readonly stored: bool
     try {
       await putCredential(app.tasks, 'openai_subscription', body);
       setToken('');
+      setEmail('');
       setExpiresAt('');
       setStatus('saved');
       onSaved();
     } catch (error) {
-      setStatus({ code: requestErrorCode(error) });
+      setStatus({ code: failureCode(error) });
     }
   };
   return (
@@ -63,6 +69,21 @@ export function ProgramSubscription({ stored, onSaved }: { readonly stored: bool
           onChange={(event) => setToken(event.target.value)}
           data-testid={`${TEST_ID}.input`}
         />
+        <label htmlFor={`${TEST_ID}-email`}>{t('credentials.program-subscription.email-label')}</label>
+        <input
+          id={`${TEST_ID}-email`}
+          type="email"
+          className="min-h-11 rounded border border-gray-400 px-4"
+          autoComplete="off"
+          maxLength={254}
+          // the address the token names is the account's: nothing else can be entered for it
+          disabled={named !== null}
+          value={named ?? email}
+          onChange={(event) => setEmail(event.target.value)}
+          {...(addressless && { 'aria-describedby': `${TEST_ID}.email.required` })}
+          data-testid={`${TEST_ID}.email`}
+        />
+        <AddressRequired id={`${TEST_ID}.email.required`} show={addressless} />
         <label htmlFor={`${TEST_ID}-expires`}>{t('credentials.program-subscription.expires-label')}</label>
         <input
           id={`${TEST_ID}-expires`}

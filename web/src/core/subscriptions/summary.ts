@@ -35,7 +35,7 @@ import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
 import type { RequestsContext } from '../requests/client';
 import { type UrgencyHolds, urgencyHolds } from '../urgency/hold';
-import { ownProgramAddress, programAddress } from './addresses';
+import { ownProgramAddress } from './addresses';
 import {
   byName,
   type Failure,
@@ -429,6 +429,7 @@ async function withProgramAddress(
   );
   if (!named) return summary;
   const opened = await address();
+  const addressOf = (key: string): string | null => (opened !== null && opened.id === key ? opened.email : null);
   const variant = (item: Variant | null): Variant | null =>
     item === null
       ? null
@@ -437,7 +438,7 @@ async function withProgramAddress(
           accounts: item.accounts.map((account) =>
             account.program === null
               ? account
-              : { ...account, program: { ...account.program, address: programAddress(opened, account.program.key) } },
+              : { ...account, program: { ...account.program, address: addressOf(account.program.key) } },
           ),
         };
   return { ...summary, general: variant(summary.general), fable: variant(summary.fable) };

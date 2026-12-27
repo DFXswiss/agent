@@ -40,6 +40,21 @@ export function mailboxOf(draft: MailboxDraft): Mailbox | null | undefined {
   return isMailbox(found) ? found : null;
 }
 
+/** The account's address of a form that writes a record before its login: the entered one, else the own mailbox's.
+ *  Empty when neither is given: no subscription is stored without it (ADR-1892 section 6e), so the form does not send. */
+export const addressOf = (email: string, mailbox: MailboxDraft): string => email.trim() || mailbox.email.trim();
+
+/** Why a form without the account's address does not send, below its field. */
+export function AddressRequired({ id, show }: { readonly id: string; readonly show: boolean }) {
+  const { t } = useI18n();
+  if (!show) return null;
+  return (
+    <p id={id} className="text-sm text-gray-700" data-testid={id}>
+      {t('subscription-login.email.required')}
+    </p>
+  );
+}
+
 export interface AccountDraft {
   readonly on: boolean;
   readonly name: string;
