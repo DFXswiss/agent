@@ -475,6 +475,30 @@ def test_a_later_page_and_its_total_are_of_one_snapshot(desk: Desk, monkeypatch:
     assert _listed(desk, writer, **later) == ([], 2)
 
 
+def test_the_plain_first_page_reads_rights_and_tasks_from_one_snapshot(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The workgroups the caller reads are read before the tasks: while the caller's access ends between the two and a
+    task comes to the list only after that, the answer is that of the time before and does not hold the task."""
+    reader = desk.scene.reader
+    before, after = _capture(desk, urgency="urgent"), _capture(desk)
+    readable = routes.readable_workgroups
+    ended: list[bool] = []
+
+    def overtaken(*given: Any) -> Any:
+        found = readable(*given)
+        if not ended:
+            ended.append(True)
+            desk.execute("UPDATE hub.wg_access SET revoked_seq = granted_seq + 1 WHERE user_id = %s", reader.id)
+            desk.execute("UPDATE hub.task SET urgency = 'urgent' WHERE id = %s", after)
+        return found
+
+    monkeypatch.setattr(routes, "readable_workgroups", overtaken)
+    assert _listed(desk, reader, urgency="urgent") == ([before], 1)
+    assert ended == [True]
+    assert _listed(desk, reader, urgency="urgent") == ([], 0)
+
+
 def test_the_list_takes_every_clause_of_a_joined_condition(desk: Desk) -> None:
     """The statement checks each clause it is given beside its join of the attention record, however many they are, and
     the filters after them."""
