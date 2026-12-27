@@ -59,7 +59,7 @@ export interface AttentionGroupProps {
 const NO_ROWS: readonly TaskRow[] = [];
 
 /** The text of a title the search matches and the order by title compares ('' while it is not readable). */
-const titleText = (title: Title | undefined): string => (title?.status === 'verified' ? title.text : '');
+export const titleText = (title: Title | undefined): string => (title?.status === 'verified' ? title.text : '');
 
 /**
  * The loaded entries `ids` a search leaves (`query` anywhere in the title `text`; an empty search leaves all), in the

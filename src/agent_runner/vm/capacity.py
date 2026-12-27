@@ -32,9 +32,10 @@ a workgroup VM's start reads the room again and is refused when it is still shor
 workgroups' own warm pool VMs nobody uses give way the same way (`VmManager._make_room`), so the free RAM reported to
 the hub counts them as well (`measured_free_mib`, `memory_free_mib`, ADR-2928).
 
-The counters `vm_slots_total` and `vm_slots_free` of the heartbeat decide nothing, on the device or at the hub
-(ADR-2928); they stay only until the contract drops them (`common.json#/$defs/capacity`) and say how many VMs of the
-pool's size (`decisions.vm_size.cpus`) the RAM above the reserve holds and how many fit into `room_mib` now - derived
+The counters `vm_slots_total` and `vm_slots_free` of the heartbeat decide no admission, on the device or at the hub
+(ADR-2928; the hub's density order still asks `vm_slots_free`, `agent_hub.placement.density.can_start_vm`); they stay
+only until the contract drops them (`common.json#/$defs/capacity`) and say how many VMs of the pool's size
+(`decisions.vm_size.cpus`) the RAM above the reserve holds and how many fit into `room_mib` now - derived
 from the bytes, no number of their own. `vm_memory_used_mib` is the measured use. `capacity_low` is the runner's
 warning (its metric and alert): less than 10 % of the RAM above the reserve is free for a new VM - by the real
 room (without a measurement also by the promise room, whichever is smaller).

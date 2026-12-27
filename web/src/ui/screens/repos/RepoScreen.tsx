@@ -173,9 +173,12 @@ function Repo({ org, repo }: { readonly org: string; readonly repo: string }) {
       ? (summary.summary.repos.find((item) => item.repo?.toLowerCase() === repo.toLowerCase()) ?? null)
       : null;
   const pulls = useMemo(() => (status.kind === 'ready' ? status.pulls : []), [status]);
+  // the authors to choose from stay while a new filter is read, those of another repository do not
+  const [known, setKnown] = useState<{ readonly repo: string; readonly pulls: typeof pulls }>({ repo, pulls });
+  if (known.repo !== repo || (status.kind === 'ready' && known.pulls !== pulls)) setKnown({ repo, pulls });
   const authors = useMemo(
-    () => [...new Set([...pulls.map((item) => item.author), ...(author === '' ? [] : [author])])].sort(),
-    [pulls, author],
+    () => [...new Set([...known.pulls.map((item) => item.author), ...(author === '' ? [] : [author])])].sort(),
+    [known, author],
   );
   const filters: FilterDef[] = useMemo(
     () => [
@@ -236,9 +239,12 @@ function Repo({ org, repo }: { readonly org: string; readonly repo: string }) {
                 >
                   {t('repos.repo.github')}
                 </a>
-                <span>
-                  {t('repos.column.open')} {formatNumber(row.counts.open, locale)}
-                </span>
+                {/* it counts without the ignored ones, a list of `counted` holds them too: beside it, it would contradict */}
+                {countedAs === undefined && (
+                  <span>
+                    {t('repos.column.open')} {formatNumber(row.counts.open, locale)}
+                  </span>
+                )}
                 <span>
                   {t('repos.column.issues')}{' '}
                   {row.counts.open_issues === null
@@ -272,7 +278,7 @@ function Repo({ org, repo }: { readonly org: string; readonly repo: string }) {
       empty={
         status.kind === 'error' ? null : (
           <p className="text-sm text-gray-600" data-testid="repos.repo.empty">
-            {status.kind === 'loading' ? t('repos.loading') : t('repos.repo.empty')}
+            {status.kind === 'loading' ? t('repos.repo.loading') : t('repos.repo.empty')}
           </p>
         )
       }

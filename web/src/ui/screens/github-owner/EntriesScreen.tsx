@@ -356,6 +356,9 @@ function Rows(props: { owner: string; orgs: string | null; page: ListName | 'ign
         : ready.entries.map((entry) => ({ ...entry, org: ready.org, now: Date.parse(ready.page.now) })),
     [ready],
   );
+  // the hub names every repository of the owner beside the rows of the one in the address: that one's lists count there
+  const asked = (all: EntryPage['repos']) =>
+    repo === '' ? all : all.filter((item) => bareName(item.repo).toLowerCase() === repo.toLowerCase());
   // with a repository in the address the hub knows no such one: the filters stay, so another can be chosen
   if (status.kind === 'none' && status.repo === '') return <NoOwner owner={owner} />;
   const title = page === 'ignored' ? 'ignored' : page === TESTS ? 'tests' : 'times';
@@ -410,7 +413,7 @@ function Rows(props: { owner: string; orgs: string | null; page: ListName | 'ign
                 ? 'github-owner.entries.loading'
                 : ready.page.total !== null
                   ? 'github-owner.entries.empty'
-                  : ready.page.repos.every((item) => keepsNone(Object.values(item.lists)))
+                  : asked(ready.page.repos).every((item) => keepsNone(Object.values(item.lists)))
                     ? 'github-owner.entries.no-list'
                     : 'github-owner.ignored.unknown',
             )}
