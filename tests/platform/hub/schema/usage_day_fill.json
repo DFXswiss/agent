@@ -1,0 +1,15 @@
+{
+  "columns": [
+    ["source", "text"],
+    ["folded_from", "timestamp with time zone"],
+    ["folded_to", "timestamp with time zone"],
+    ["fill_to", "timestamp with time zone"]
+  ],
+  "primary_key": ["source"],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "columns": [
+      "which hours are in the day sums, one row per source (ADR-2880, migration 20261226115432_usage_day)"
+    ]
+  }
+}
