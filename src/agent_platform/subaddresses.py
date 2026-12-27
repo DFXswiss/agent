@@ -111,20 +111,16 @@ MISSING = {
         "No address known (subscription {id}) - its ChatGPT login names no address; log it in again under “Model"
         " access”, then it shows its account's address."
     ),
-    "file": (
-        "Token file {label} (subscription {id}) - it has no address; add the subscription under “Add subscription” to"
-        " show its address."
-    ),
     "gone": "Subscription {id} is no longer in your list - it was removed or is no longer shared with you.",
 }
 """The sentence of each reason no address can be shown (the web's `subscriptions.address.missing.*`, English), with
 the tool's command beside the page's step."""
 
 
-def missing(reason: str, record_id: str, *, org: str | None = None, label: str | None = None) -> dict[str, Any]:
+def missing(reason: str, record_id: str, *, org: str | None = None) -> dict[str, Any]:
     """The title of a subscription without an address to show: the sentence with its ID and repair, and the reason;
-    `org` names the organization in the step of an admin (`<org_id>` without one), `label` a token file."""
-    text = MISSING[reason].format(id=record_id, org=org or "<org_id>", label=label or record_id)
+    `org` names the organization in the step of an admin (`<org_id>` without one)."""
+    text = MISSING[reason].format(id=record_id, org=org or "<org_id>")
     return {"title": text, "address_missing": reason}
 
 

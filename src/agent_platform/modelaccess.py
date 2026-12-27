@@ -3,9 +3,8 @@
 of the page "Model access" (ADR-642) and the card `quota_choice` of the situation view).
 
 - `quotas --org`: `GET /v1/orgs/{org}/quotas` (members of the org): the caller's own subscription (its windows, the
-  newest read per window as `quotas` shows them, since when it is not readable, the latest observed limit), the
-  operator's subscriptions when the organization may use them (per subscription its label, state, whether its quota is
-  readable, the used share of its fullest window, the reset, the latest observed limit and its end) and whether DFX
+  newest read per window as `quotas` shows them, since when it is not readable, the latest observed limit),
+  whether the organization may use the operator's subscriptions (`operator.granted`) and whether DFX
   access over OpenRouter is available. No count: the one count of the subscriptions is that of "My subscriptions"
   (ADR-091 section 3b); a `summary` of a hub of an older release is ignored. "Not readable" stays visible with the last
   observed limit time; nothing is estimated. Rows that do not have the web's form are left out; an answer without the
@@ -70,7 +69,6 @@ from agent_platform.hub import segment
 WINDOW_RE = re.compile(r"five_hour|seven_day|weekly:[A-Za-z0-9._-]{1,64}")
 FALLBACK_DEFAULTS = {"own_to_dfx": False, "operator_to_platform": True}
 """The settings of ADR-081 section 1 when the hub has none stored."""
-SUBSCRIPTION_TIMES = ("resets_at", "limited_at", "until", "fetched_at")
 
 
 # --- quota rows (the user's own, `GET /v1/me/quotas`, and the own part of an org's) ---
@@ -168,28 +166,6 @@ def _limited(value: object) -> dict[str, Any] | None:
     return {"at": at[1], "until": until[1], "readable": found["readable"]}
 
 
-def subscription(value: object) -> dict[str, Any] | None:
-    """One operator subscription as the web shows it, None when it is malformed."""
-    row = _record(value)
-    if row is None:
-        return None
-    label, state, readable, used = row.get("label"), row.get("state"), row.get("readable"), row.get("used_percent")
-    if not isinstance(label, str) or not label or not isinstance(state, str) or not isinstance(readable, bool):
-        return None
-    if used is not None and (number(used) is None or used < 0):
-        return None
-    times = {name: _when(row.get(name)) for name in SUBSCRIPTION_TIMES}
-    if not all(ok for ok, _ in times.values()):
-        return None
-    return {
-        "label": label,
-        "state": state,
-        "readable": readable,
-        "used_percent": used,
-        **{name: found for name, (_ok, found) in times.items()},
-    }
-
-
 def org_quotas(account: Account, org: str) -> dict[str, Any]:
     answer = account.call("GET", f"/v1/orgs/{segment(uuid_argument(org))}/quotas")
     own, operator = _record(answer.get("own")), _record(answer.get("operator"))
@@ -202,8 +178,6 @@ def org_quotas(account: Account, org: str) -> dict[str, Any]:
     windows = own.get("windows")
     unreadable = _record(own.get("unreadable"))
     since = None if unreadable is None else unreadable.get("since")
-    listed = operator.get("subscriptions")
-    made = (subscription(row) for row in (listed if isinstance(listed, list) else []))
     return {
         "org_id": org,
         "own": {
@@ -211,7 +185,7 @@ def org_quotas(account: Account, org: str) -> dict[str, Any]:
             "unreadable_since": since if parsed_time(since) is not None else None,
             "limited": _limited(own.get("limited")),
         },
-        "operator": {"granted": granted, "subscriptions": [row for row in made if row is not None]},
+        "operator": {"granted": granted},
         "platform": {"available": available},
     }
 

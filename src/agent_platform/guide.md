@@ -367,7 +367,7 @@ These names and that command are the tool's own: the page's sentence below the c
 every figure stays the page's.
 Never add up, average or multiply the windows of `subscriptions list`, the
 shares of `subscriptions usage` or anything else into a figure of your own: the hub counts what you cannot see (which
-subscriptions count, the token files of the platform, the rule of the windows), so a figure of your own is wrong.
+subscriptions count, the rule of the windows), so a figure of your own is wrong.
 
 ## 3. Set up the rest
 

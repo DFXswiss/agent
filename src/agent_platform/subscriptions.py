@@ -411,7 +411,7 @@ UNKNOWN_PROVIDER = "unknown"
 SUMMARY_COUNTS = (
     "a line of `summary` counts a category of the page, not a list of this answer: `DFX Workspace` counts every"
     " subscription your sessions may use - those under `shared`, the own ones released for sessions, your own login of"
-    " the second agent program and, for an operator, the token files, the last two of which are in neither list -,"
+    " the second agent program, which is in neither list -,"
     " `View only` the own ones that are only measured; `providers` counts exactly the entries listed beside it"
 )
 """What the counts of `summary` are, so that nobody compares them with the length of a list."""
@@ -680,7 +680,7 @@ def _entry(
         mailbox=body["mailbox"]["email"] if "mailbox" in body else None,
     )
     if meta["primary"] and isinstance(body.get("name"), str):
-        # the primary record's own name, by which a token file named like it is that subscription (as on the page)
+        # the primary record's own name (as on the page)
         entry["record_name"] = body["name"]
     if status not in ("logged_in", "renewing") and not meta["primary"]:
         entry["next"] = subsummary.login_command(meta["id"])
