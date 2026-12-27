@@ -294,11 +294,12 @@ def test_a_list_is_the_same_when_it_holds_both_sides(new: str, head: str, kept: 
     assert own_change.rows_kept(BASE, OWN, new, head) is kept
 
 
-def test_where_no_script_decides_a_row_it_is_the_one_of_either_side() -> None:
+def test_of_a_row_both_sides_changed_none_stands_beside_a_time_that_does_not_read() -> None:
     bad = rows("a,soon,1.000,1,pass,", run("b", 1))
     other = rows(run("a", 5), run("b", 1))
-    for head, kept in ((bad, True), (other, True), (BASE, False), (rows(run("a", 6), run("b", 1)), False)):
-        assert own_change.rows_kept(BASE, bad, other, head) is kept  # the row of either side, never another one
+    for head in (bad, other, BASE, rows(run("a", 6), run("b", 1))):
+        assert not own_change.rows_kept(BASE, bad, other, head)  # nobody can tell which of the two is the newer one
+    assert own_change.rows_kept(BASE, bad, BASE, bad)  # one side alone changed it
     never = rows("a,0,0,0,,", run("b", 1))
     assert own_change.rows_kept(never, OWN, never, OWN)
 
@@ -511,8 +512,8 @@ def test_no_side_stands_where_a_time_only_the_scripts_read_may_be_the_newer_one(
     """The scripts take a space for the `T`; the older run or faster measurement must not keep the reviews."""
     runs = [rows(run("a", day, result)) for day, result in ((1, "pass"), (10, "pass"), (12, "fail"))]
     times = [measured(duration, f"2026-12-{day}") for duration, day in (("1", "01"), ("5", "04"), ("150", "05"))]
-    for old, own, new in (runs, times):
-        new = new.replace("T10:", " 10:")
+    for old, own, newer in (runs, times):
+        new = newer.replace("T10:", " 10:")
         for mine, theirs in ((own, new), (new, own)):
             assert not any(own_change.rows_kept(old, mine, theirs, head) for head in (old, own, new))
         assert own_change.rows_kept(old, old, new, new)  # one side alone changed it
