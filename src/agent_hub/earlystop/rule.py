@@ -190,9 +190,7 @@ _NEEDED = (
     r"\s+(?:approval|confirmation|go-ahead|freigabe|bestätigung)\b"
     r"|\bwaits?\s+for\s+(?:a\s+person|the\s+owner)\b|\bwartet\s+auf\s+(?:eine\s+person|den\s+owner)\b)"
 )
-_PROTECTED = (
-    rf"(?:{_NEEDED}|\b(?:the\s+owner|a\s+person)\s+(?:must|should|needs?\s+to|has\s+to)\s+{_ACTS}\b)"
-)
+_PROTECTED = rf"(?:{_NEEDED}|\b(?:the\s+owner|a\s+person)\s+(?:must|should|needs?\s+to|has\s+to)\s+{_ACTS}\b)"
 _PROTECTED_ACT = (
     r"\b(?:merg\w*|gemergt|main|releas\w*|deploy\w*|production|produktion|publish\w*|veröffentlich\w*"
     r"|passkeys?|grants?|root|mail\w*|e-mails?|telegram|send\w*|sent|gesendet|host|spend\w*|spent|purchas\w*|pay\w*"
