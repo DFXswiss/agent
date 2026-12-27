@@ -1,9 +1,9 @@
 """The entries beside a list of test runs or response times, so that two branches never conflict in it (ADR-3245).
 
 A list is a CSV file with one row per name (`Form.header`) and a folder of the same name without `.csv`. Whoever renews
-rows adds one file to that folder and changes no other: `<time of the entry>-<random>.csv`, one line per row, without a
-header. Nobody ever changes such a file, so git has nothing to merge, also when two branches renew the same row. The
-list as it stands is the CSV file with every entry on top (`merged`):
+rows adds one file to that folder and changes no other: `<time of the entry>-<mark>.csv`, one line per row, without a
+header; the mark is random. Nobody ever changes such a file, so git has nothing to merge, also when two branches renew
+the same row. The list as it stands is the CSV file with every entry on top (`merged`):
 
 - **The run** (or measurement) of a row is the newest one, whichever branch it came from and in whatever order they
   were merged. Of two with the same time the worse one stays: a failure, or the longer duration. One that lies more
@@ -11,13 +11,17 @@ list as it stands is the CSV file with every entry on top (`merged`):
 - **`ignored_until`** is what the newest run that decides it says: a good run takes it back, a line with a time sets
   it, one with `TAKEN_BACK` takes it back by hand, and a bad run without one says nothing. A bad run repeats the time
   its row has, so an older good run of another branch does not take it back. Of one run the later entry decides.
-- **`NEW`** gives a row that never ran, **`GONE`** takes a row away with everything entered before.
+  When `write` removed a good run because a newer bad one replaced it, a time another branch set before that good run
+  holds the bad one if it is merged only then (ADR-3245 point 5).
+- **`NEW`** gives a row that never ran, **`GONE`** takes a row away with everything entered before. Its line has the
+  time of the row in the CSV file: that row is gone too, but one a later run wrote there counts again (`_stays`).
 
-A line has the time first and the name last. git takes a removed file and an added one for a renamed file when half of
-it is the same, compared in pieces of 64 bytes, and two branches that renamed one file differently do conflict. With the
-time in front the first piece always differs, so a line under `PIECES` bytes never reaches the half.
+A line has the mark of its file first and the name last. git takes a removed file and an added one for a renamed file
+when half of it is the same, compared in pieces of 64 bytes, and two branches that renamed one file differently do
+conflict. With the mark in front the first piece always differs, also of a line that comes again with the same values,
+so a removed file whose lines are all under `PIECES` bytes never reaches the half, whatever is added.
 
-`write` also removes files no row needs any more (`Merged.used`), at most `TIDIED` per call and none beside a longer
+`write` also removes files no row needs any more (`Merged.used`), at most `TIDIED` per call and none with a longer
 line. Both branches may remove the same one. What a file is superseded by stands in the tree it is removed from, and
 newer entries only supersede more, so no order of merges loses the newest one.
 
@@ -107,14 +111,14 @@ def moment(text: str) -> datetime | None:
         return None
 
 
-def _line(form: Form, name: str, values: Values) -> Values:
-    return (values[form.time], *values[: form.time], *values[form.time + 1 :], name)
+def _line(form: Form, mark: str, name: str, values: Values) -> Values:
+    return (mark, values[form.time], *values[: form.time], *values[form.time + 1 :], name)
 
 
-def text_of(form: Form, rows: Mapping[str, Values]) -> str:
-    """The text of an entry with these rows."""
+def text_of(form: Form, mark: str, rows: Mapping[str, Values]) -> str:
+    """The text of the entry with this mark and these rows."""
     out = io.StringIO()
-    csv.writer(out, lineterminator="\n").writerows(_line(form, name, rows[name]) for name in sorted(rows))
+    csv.writer(out, lineterminator="\n").writerows(_line(form, mark, name, rows[name]) for name in sorted(rows))
     return out.getvalue()
 
 
@@ -122,7 +126,7 @@ def read(form: Form, file: str, text: str) -> Rows:
     """The rows of the entry `file`; ValueError for one of another form."""
     rows: Rows = {}
     try:
-        for at, *values, name in filter(None, csv.reader(io.StringIO(text), strict=True)):
+        for _mark, at, *values, name in filter(None, csv.reader(io.StringIO(text), strict=True)):
             if len(values) != len(form.header) - 2 or name in rows:
                 raise ValueError
             rows[name] = (*values[: form.time], at, *values[form.time :])
@@ -139,12 +143,19 @@ def _entered(file: str) -> datetime:
     return datetime.strptime(found.group(1), STAMP).replace(tzinfo=UTC)
 
 
+def _stays(form: Form, held: Values, file: str, gone: Values) -> bool:
+    """Whether the row `held` of the CSV file is a later run than the entry `file`, which took the row away with the
+    line `gone`. That line names the time of the row it saw there, which may come from a clock that was ahead."""
+    at = moment(held[form.time])
+    return at is not None and at > _entered(file) and at != moment(gone[form.time])
+
+
 def _one(form: Form, held: Values | None, entries: list[tuple[str, Values]]) -> tuple[Values | None, set[str]]:
     """The row of one name from the list file (`held`) and its `entries` in the order of their files, None when it is
     gone, and the files that decide it (module docstring)."""
-    gone = max((file for file, values in entries if values[-1] == GONE), default="")
+    gone, line = max(((file, values) for file, values in entries if values[-1] == GONE), default=("", form.never))
     live = [(file, values) for file, values in entries if file > gone]
-    if gone:
+    if gone and held is not None and not _stays(form, held, gone, line):
         held = None
     if held is None and not live:
         return None, {gone}
@@ -259,35 +270,44 @@ def write(form: Form, file: Path, base: Mapping[str, Values], new: Mapping[str, 
     lines = changes(form, merged(form, base, files).rows, new)
     if not lines:
         return
+    lines |= {name: _gone(form, base.get(name)) for name, values in lines.items() if values[-1] == GONE}
     added = _named(form, files, [lines], now)
     found = merged(form, base, files | added).rows
     if kept := {name for name in lines if found.get(name) != new.get(name)}:
         # the row holds a run no newer one replaces: it goes, and the entry after it gives the new one
-        gone = dict.fromkeys(kept, (*form.never[:-1], GONE))
+        gone = {name: _gone(form, base.get(name)) for name in kept}
         again = changes(form, {}, {name: new[name] for name in kept if name in new})
         added = _named(form, files, [lines | gone, again], now)
     place = folder(file)
     place.mkdir(parents=True, exist_ok=True)
     for name, text in added.items():
         (place / name).write_text(text, encoding="utf-8")
-    for old in superseded(form, base, files | added) if _short("".join(added.values()).splitlines()) else ():
+    for old in superseded(form, base, files | added):
         (place / old).unlink()
+
+
+def _gone(form: Form, held: Values | None) -> Values:
+    """The line that takes a row away, with the time of the row `held` of the CSV file (`_stays`)."""
+    at = NEVER if held is None else held[form.time]
+    return (*form.never[: form.time], at, *form.never[form.time + 1 : -1], GONE)
 
 
 def _named(form: Form, files: Iterable[str], entries: Iterable[Rows], now: datetime) -> dict[str, str]:
     """The texts of new entries by their names, each later than every one before it, so that of two calls in one second
     the second one decides."""
     at = max([now.astimezone(UTC).replace(microsecond=0), *(_entered(name) + timedelta(seconds=1) for name in files)])
+    marks = ((number, secrets.token_hex(4), rows) for number, rows in enumerate(entries))
     return {
-        f"{(at + timedelta(seconds=number)).strftime(STAMP)}-{secrets.token_hex(4)}.csv": text_of(form, rows)
-        for number, rows in enumerate(entries)
+        f"{(at + timedelta(seconds=number)).strftime(STAMP)}-{mark}.csv": text_of(form, mark, rows)
+        for number, mark, rows in marks
     }
 
 
-def _short(lines: Iterable[str]) -> bool:
-    return all(len(line.encode()) < PIECES - 1 for line in lines)
+def _short(text: str) -> bool:
+    return all(len(line.encode()) < PIECES for line in text.splitlines(keepends=True))
 
 
 def superseded(form: Form, base: Mapping[str, Values], files: Mapping[str, str]) -> list[str]:
-    """The oldest entries that decide nothing any more, at most `TIDIED`."""
-    return sorted(files.keys() - merged(form, base, files).used)[:TIDIED]
+    """The oldest entries that decide nothing any more, at most `TIDIED` and none with a long line."""
+    unused = sorted(files.keys() - merged(form, base, files).used)
+    return [file for file in unused if _short(files[file])][:TIDIED]

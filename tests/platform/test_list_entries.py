@@ -251,8 +251,11 @@ def test_the_list_file_itself_never_changes(made: List) -> None:
 # The merge of the entries by itself.
 
 
+MARK = "0" * 8
+
+
 def text(form: Any, **rows: tuple[str, ...]) -> str:
-    found: str = entries.text_of(form, rows)
+    found: str = entries.text_of(form, MARK, rows)
     return found
 
 
@@ -260,12 +263,12 @@ def file(minutes: float, end: str = "00000000") -> str:
     return f"{at(minutes):%Y%m%dT%H%M%SZ}-{end}.csv"
 
 
-def test_a_line_has_the_time_first_and_the_name_last() -> None:
+def test_a_line_has_the_mark_first_and_the_name_last() -> None:
     line = text(TESTS, a=ran(5, until=UNTIL))
-    assert line == f"2026-12-24T08:05:00Z,1.000,4,pass,{UNTIL},a\n"
+    assert line == f"{MARK},2026-12-24T08:05:00Z,1.000,4,pass,{UNTIL},a\n"
     assert entries.read(TESTS, file(5), line) == {"a": ran(5, until=UNTIL)}
     line = text(TIMES, a=("7.0", "2026-12-24T08:05:00.000Z", ""))
-    assert line == "2026-12-24T08:05:00.000Z,7.0,,a\n"
+    assert line == f"{MARK},2026-12-24T08:05:00.000Z,7.0,,a\n"
     assert entries.read(TIMES, file(5), line) == {"a": ("7.0", "2026-12-24T08:05:00.000Z", "")}
 
 
@@ -320,6 +323,55 @@ def test_an_older_ignored_time_that_comes_late_holds_a_newer_failure_once_the_pa
     assert entries.merged(TESTS, {}, failed | late).rows["a"] == ran(20, "fail", UNTIL)
 
 
+@ORDERS
+def test_two_branches_that_set_an_ignored_time_again_merge(made: List, order: tuple[str, str]) -> None:
+    """Each of them has the line of the entry on develop again; git does not take it for that entry renamed."""
+    git(made.root, "checkout", "-q", "develop")
+    made.renew("a", 1, bad=True)
+    made.ignore("a", UNTIL, 3)
+    made.commit()
+    (old,) = {name for name, content in entries.held(made.file).items() if UNTIL in content}
+    for name, minutes in (("one", 10), ("two", 20)):
+        back, again = lambda m=minutes: made.ignore("a", "", m), lambda m=minutes: made.ignore("a", UNTIL, m + 1)
+        made.branch(name, back, again)
+        assert old not in entries.held(made.file)
+    assert made.merged(*order)["a"][-1] == UNTIL
+
+
+def test_a_row_that_came_back_takes_a_later_run_from_the_list_file(made: List) -> None:
+    """The measuring run writes its runs into the CSV file, and only that file reaches develop (ADR-3245 point 7)."""
+    form, bad = made.form, {"tests": ran(60, "fail"), "times": ("150.0", ran(60)[0], "")}
+    kind = "tests" if form is TESTS else "times"
+    base = made.held()
+    entries.write(form, made.file, base, {name: row for name, row in base.items() if name != "a"}, at(5))
+    assert "a" not in made.held()
+    good = ran(10) if form is TESTS else ("7.0", ran(10)[0], "")
+    entries.write(form, made.file, base, made.held() | {"a": good}, at(11))
+    assert made.time("a") == at(10)
+    texts = entries.held(made.file)
+    for list_file in (base, base | {"a": bad[kind]}):
+        rows = entries.merged(form, list_file, texts).rows
+        assert rows["a"] == (good if list_file is base else bad[kind])
+        assert rows == made.held() | {"a": rows["a"]}
+    # what the line of the row that went says of the time is no run of the branch
+    brought = [name for name, _values in times.runs_in(form, texts, dict)]
+    assert brought == ["a"]
+    # also without an entry after the one that took the row away
+    first = dict([min(texts.items())])
+    assert "a" not in entries.merged(form, base, first).rows
+    assert entries.merged(form, base | {"a": bad[kind]}, first).rows["a"] == bad[kind]
+
+
+def test_a_row_of_a_wrong_clock_in_the_list_file_goes_for_good(tmp_path: Path) -> None:
+    place, base = tmp_path / "list.csv", {"a": ran(10**6)}
+    entries.write(TESTS, place, base, {"a": ran(5)}, at(6))
+    assert entries.merged(TESTS, base, entries.held(place)).rows["a"] == ran(5)
+    entries.write(TESTS, place, base, {}, at(8))
+    assert not entries.merged(TESTS, base, entries.held(place)).rows
+    entries.write(TESTS, place, base, {"a": ran(9)}, at(10))
+    assert entries.merged(TESTS, base, entries.held(place)).rows["a"] == ran(9)
+
+
 @pytest.mark.parametrize("value", ["slow", "nan"])
 def test_a_duration_that_is_no_number_is_the_worst_and_refused(tmp_path: Path, value: str) -> None:
     moment = "2026-12-24T08:01:00.000Z"
@@ -358,16 +410,17 @@ def test_a_call_removes_a_few_files_no_row_needs(tmp_path: Path) -> None:
     assert len(entries.held(place)) == 31 - entries.TIDIED
     assert file(0) not in entries.held(place)
     kept = len(entries.held(place))
-    long = "x" * entries.PIECES  # git could take such a line for a renamed one (module docstring)
-    entries.write(TESTS, place, {}, {"a": ran(40), long: ran(41)}, at(41))
-    assert len(entries.held(place)) == kept + 1
+    long = "x" * entries.PIECES  # git could take such a file for a renamed one (module docstring)
+    for minutes in (41, 42, 43, 44):
+        entries.write(TESTS, place, {}, {"a": ran(40), long: ran(minutes)}, at(minutes))
+    assert len(entries.held(place)) == kept - 20 + 4
 
 
 def test_every_name_of_the_two_lists_keeps_its_line_short() -> None:
-    """Else its entries would be removed by nobody."""
+    """Else its entries would be removed by nobody; that is so only while a row with a very long name is ignored."""
     for form, module, path in ((TESTS, results, results.RESULTS), (TIMES, times, times.FILE)):
         rows = module.held(path) if module is results else times.values_of(times.held_in(path).values())
-        longest = max(len(text(form, **{name: (*values[:-1], UNTIL)}).encode()) for name, values in rows.items())
+        longest = max(len(text(form, **{name: (*values[:-1], "")}).encode()) for name, values in rows.items())
         assert longest < entries.PIECES
 
 
@@ -397,7 +450,7 @@ def test_the_list_is_shown_folded_and_given_its_new_rows(tmp_path: Path, capsys:
         made.renew("a", 10)
         now = at(60)
         rows = {**made.held(), "new": (*made.form.never[:-1], entries.NEW)}
-        lines = entries.text_of(made.form, {"new": rows["new"]})
+        lines = entries.text_of(made.form, MARK, {"new": rows["new"]})
         (entries.folder(made.file) / file(12)).write_text(lines, encoding="utf-8")
         before = made.file.read_text(encoding="utf-8")
 

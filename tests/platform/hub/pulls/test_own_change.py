@@ -254,15 +254,17 @@ def test_every_csv_file_is_left_to_its_rows() -> None:
 def test_an_entry_both_removed_is_no_change() -> None:
     """The reviewed change removed an entry no row needs any more, and so did the base before the merge of it."""
     end = "20261227T080000Z-0011aabb.csv"
-    assert list_entries.FILE.pattern.replace("(", "").replace(")", "") == own_change.ENTRY.pattern
+    assert own_change.ENTRY.pattern.endswith("/" + list_entries.FILE.pattern.replace("(", "").replace(")", ""))
     for folder in ("docs/test-results", "docs/platform/measurements/response-times"):
         entry = code(name=f"{folder}/{end}", status="removed")
-        assert difference([entry], []) == Difference((), (), ())
+        assert own_change.is_entry(entry.name)
+        assert difference([entry], []) == Difference((), (), (), removed=(entry.name,))  # the caller looks at the base
         assert difference([], [entry]) == Difference((entry.name,), (), ())
         added = code(name=entry.name, status="added")
         assert difference([added], []) == Difference((entry.name,), (), ())
-    other = code(name="docs/test-results/README.md", status="removed")
-    assert difference([other], []) == Difference((other.name,), (), ())
+    for name in ("docs/test-results/README.md", f"src/{end}", end):
+        other = code(name=name, status="removed")
+        assert difference([other], []) == Difference((other.name,), (), ())
 
 
 BASE, OWN = rows(run("a", 1), run("b", 1)), rows(run("a", 10), run("b", 1))

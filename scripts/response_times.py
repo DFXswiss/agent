@@ -667,9 +667,20 @@ def entries_at(git: Callable[..., str], root: Path, file: Path, commit: str) -> 
     }
 
 
-def branch_entries(git: Callable[..., str], root: Path, file: Path, start: str, base: str) -> dict[str, str]:
+def branch_entries(
+    git: Callable[..., str], root: Path, file: Path, form: Any, *, start: str, base: str
+) -> dict[str, str]:
     """The entries of the list `file` this branch added since `start`, also one that is not committed yet and one it
-    removed again; none that `base` ever had, however it came here."""
+    removed again; none that `base` ever had, however it came here. A removed one of another form than `form` is no
+    entry any more, so a wrong file holds the branch only as long as it is there."""
+
+    def reads(name: str, text: str) -> bool:
+        try:
+            entries.read(form, name, text)
+        except ValueError:
+            return (root / name).is_file()
+        return True
+
     place = f"{entries.folder(file).as_posix()}/"
     added = ("-c", "--no-renames", "--diff-filter=A", "--format=@%H", "--name-only", f"{start}..HEAD")
     texts: dict[str, str] = {}
@@ -684,7 +695,7 @@ def branch_entries(git: Callable[..., str], root: Path, file: Path, start: str, 
     return {
         Path(name).name: text
         for name, text in texts.items()
-        if not git("log", "-1", "--full-history", "--format=%H", base, "--", name)
+        if reads(name, text) and not git("log", "-1", "--full-history", "--format=%H", base, "--", name)
     }
 
 
@@ -695,7 +706,7 @@ def runs_in(form: Any, texts: Mapping[str, str], before: Callable[[], Mapping[st
     for file, text in sorted(texts.items()):
         for name, values in entries.read(form, file, text).items():
             at = entries.moment(values[form.time])
-            if at is None:
+            if at is None or values[-1] == entries.GONE:
                 continue
             old = before().get(name) if values[-1] else None
             if old is None or at > (entries.moment(old[form.time]) or entries.FIRST):

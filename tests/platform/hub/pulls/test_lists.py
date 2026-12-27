@@ -346,7 +346,7 @@ def test_the_entries_of_a_list_count_and_are_read_when_they_change(held: Scene) 
     """The rows are those of the file with its entries, and a new entry alone is read like a changed file."""
     files = held.github.repos[NAME].files
     folder = TEST_PATH.removesuffix(".csv")
-    files["develop", f"{folder}/{ENTRY}"] = "2026-11-20T12:00:00Z,3.000,1,fail,,a\n"
+    files["develop", f"{folder}/{ENTRY}"] = "0011aabb,2026-11-20T12:00:00Z,3.000,1,fail,,a\n"
     files["develop", f"{folder}/README.md"] = "What these files are.\n"
     held.run()
     failed = ("a", "run", AT + timedelta(hours=2), 3.0, 1, "fail", None)
@@ -356,7 +356,7 @@ def test_the_entries_of_a_list_count_and_are_read_when_they_change(held: Scene) 
     assert seen == written != blob_id(files["develop", TEST_PATH])
     held.run(600)
     assert held.operations().count("lists") == 1
-    files["develop", f"{folder}/{ENTRY.replace('T12', 'T13')}"] = "2026-11-20T13:00:00Z,4.000,1,pass,,b\n"
+    files["develop", f"{folder}/{ENTRY.replace('T12', 'T13')}"] = "0011aabb,2026-11-20T13:00:00Z,4.000,1,pass,,b\n"
     held.run(600)
     assert held.operations().count("lists") == 2
     assert _rows(held, "develop", TESTS) == [failed, ("b", "run", AT + timedelta(hours=3), 4.0, 1, "pass", None)]

@@ -605,6 +605,14 @@ def test_a_run_entered_in_a_folder_of_entries_is_one_of_the_branch(
     assert judged(develop) == (0, f"- {UNITS}: pass ({PAGE})")
     repository.commit()
     assert judged(develop) == (0, f"- {UNITS}: pass ({PAGE})")
+    # a file of another form holds the branch only until it is removed
+    wrong = f"{folder}/20261224T093000Z-0011aabb.csv"
+    repository.write(wrong, "of another form\n")
+    repository.commit()
+    assert call(repository, "check", "--base", develop, now=NOW) == 2
+    (repository.root / wrong).unlink()
+    repository.commit()
+    assert judged(develop) == (0, f"- {UNITS}: pass ({PAGE})")
     repository.git("merge", "--quiet", "--message", "take develop", develop)
     assert rows(repository)[UNITS].last_run == "2026-12-24T10:00:00Z"
     assert judged(develop) == (0, f"- {UNITS}: pass ({PAGE})")

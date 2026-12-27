@@ -151,6 +151,23 @@ def test_a_conflict_in_any_csv_file_keeps_the_review_when_a_side_gives_each_row(
     ]
 
 
+def test_an_entry_both_sides_removed_keeps_the_review_and_one_brought_back_voids_it(clone: Clone) -> None:
+    name = "docs/platform/test-results/20261227T080000Z-0011aabb.csv"
+    clone.git("switch", "-q", "--detach", "pull~1")
+    fork = clone.commit({name: "x\n"})
+    clone.git("rm", "-q", name)
+    clone.reviewed = clone.commit({"code.py": OWN})
+    clone.git("switch", "-q", "--detach", fork)
+    clone.git("switch", "-qC", "develop")
+    clone.commit({"new.py": "x\n"})
+    assert clone.judge(clone.merge())[1]["valid"] is True
+    assert clone.judge(clone.merge({name: "x\n"}))[1]["files"] == [name]
+    clone.git("switch", "-q", "develop")
+    clone.git("rm", "-q", name)
+    clone.commit({})
+    assert clone.judge(clone.merge())[1]["valid"] is True
+
+
 def test_a_change_with_two_places_voids_it(clone: Clone) -> None:
     """Develop added a copy of the lines around the change: the same patch fits at both places, and only the automatic
     merge, which leaves the change where it was reviewed, keeps the review."""

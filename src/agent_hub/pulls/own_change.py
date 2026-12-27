@@ -32,8 +32,9 @@ standard library, so the script runs without an installed hub.
   in every other CSV file as well, the row of either side stands there. A row of neither side is another change. No
   list is named here: the kinds the platform merges by itself stand in `agent_runner.github.merge_lists.FORMS` alone,
   and a test holds this module to what it writes.
-- **An entry of a list** (`is_entry`, ADR-3245) that the reviewed change removed and the later one does not name: the
-  base branch removed it as well. Only an entry no row needs any more is ever removed, so both did the same.
+- **An entry of a list** (`is_entry`, ADR-3245) that the reviewed change removed and the later one does not name: it is
+  absent at the new merge base and at the new head, or stands at both. The first is no change, because the base branch
+  removed it as well; the second one brought it back and is another change. The caller reads which (`removed`).
 - Everything else, a resolved conflict in any other file included, is another change.
 """
 
@@ -49,8 +50,8 @@ from datetime import UTC, datetime
 from itertools import zip_longest
 
 HUNK = re.compile(r"^@@ -\d+(?:,\d+)? \+\d+(?:,\d+)? @@")
-ENTRY = re.compile(r"\d{8}T\d{6}Z-[0-9a-f]{8}\.csv", re.ASCII)
-"""The name of an entry of a list (ADR-3245)."""
+ENTRY = re.compile(r"(?:.*/)?(?:test-results|response-times)/\d{8}T\d{6}Z-[0-9a-f]{8}\.csv", re.ASCII)
+"""The path of an entry of a list: its folder is named after the list (ADR-3245)."""
 TIME_COLUMNS = ("last_run", "measured_at")
 """The column of a list that names the time of a row's run or measurement."""
 UNTIL = "ignored_until"
@@ -88,12 +89,14 @@ class File:
 class Difference:
     """What two own changes leave open (`difference`): the files that changed, the CSV files still to be judged by
     their rows (`rows_kept`), the files with the same patch whose place is still to be judged (`placed`, else
-    `automatic`) and those with another patch, which may still be an automatic merge (`automatic`)."""
+    `automatic`), those with another patch, which may still be an automatic merge (`automatic`), and the entries of a
+    list only the reviewed change removed, which have to be absent at the new merge base."""
 
     changed: tuple[str, ...]
     lists: tuple[str, ...]
     moved: tuple[File, ...]
     merged: tuple[str, ...] = ()
+    removed: tuple[str, ...] = ()
 
 
 def hunks(patch: str) -> tuple[str, ...]:
@@ -295,8 +298,9 @@ def is_list(file: File) -> bool:
 
 
 def is_entry(name: str) -> bool:
-    """Whether a path is an entry of a list, by the name every entry has (`agent_hub.pulls.list_entries`)."""
-    return ENTRY.fullmatch(name.rpartition("/")[2]) is not None
+    """Whether a path is an entry of a list, by its folder and the name every entry has
+    (`agent_hub.pulls.list_entries`)."""
+    return ENTRY.fullmatch(name) is not None
 
 
 def _alike(before: File, after: File) -> bool:
@@ -322,7 +326,7 @@ def common(before: Sequence[File], after: Sequence[File]) -> tuple[File, ...]:
 
 def difference(before: Sequence[File], after: Sequence[File], entries: Mapping[str, Entries]) -> Difference:
     """What two own changes leave open, with the `entries` of the files they have in `common`; with nothing in
-    `changed`, `lists`, `moved` and `merged` the own change is the same."""
+    `changed`, `lists`, `moved`, `merged` and `removed` the own change is the same."""
     first = {file.name: file for file in before}
     second = {file.name: file for file in after}
     shared = {file.name for file in common(before, after)} & entries.keys()
@@ -330,8 +334,10 @@ def difference(before: Sequence[File], after: Sequence[File], entries: Mapping[s
     rows: list[str] = []
     moved: list[File] = []
     merged: list[str] = []
+    removed: list[str] = []
     for name in sorted(first.keys() | second.keys()):
         if name not in second and first[name].status == "removed" and is_entry(name):
+            removed.append(name)
             continue
         if name not in shared or not same_modes(entries[name]):
             changed.append(name)
@@ -353,7 +359,7 @@ def difference(before: Sequence[File], after: Sequence[File], entries: Mapping[s
             merged.append(name)
         else:
             changed.append(name)
-    return Difference(tuple(changed), tuple(rows), tuple(moved), tuple(merged))
+    return Difference(tuple(changed), tuple(rows), tuple(moved), tuple(merged), tuple(removed))
 
 
 def same_modes(found: Entries) -> bool:

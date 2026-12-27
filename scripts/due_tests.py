@@ -176,7 +176,7 @@ def renewed(root: Path, start: str, base: str) -> dict[str, Any]:
             if newer and row > own.get(run, results.EMPTY) and not known(root, base, run, row):
                 own[run] = row
     ask = functools.partial(git, root)
-    added = results.times.branch_entries(ask, root, file, start, base)
+    added = results.times.branch_entries(ask, root, file, results.entries.TESTS, start=start, base=base)
 
     @functools.cache
     def at_start() -> Mapping[str, Any]:

@@ -264,7 +264,7 @@ def entered(root: Path, base: str, names: Iterable[str]) -> dict[str, Any]:
         return rows
 
     found: dict[str, Any] = {}
-    added = times.branch_entries(asked(root), root, file, base, base)
+    added = times.branch_entries(asked(root), root, file, times.entries.TIMES, start=base, base=base)
     for name, values in times.runs_in(times.entries.TIMES, added, before):
         row = times.row_of((name, *values))
         if name in names and row is not None and times.newer(row, found.get(name)):

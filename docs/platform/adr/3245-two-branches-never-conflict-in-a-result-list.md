@@ -27,7 +27,7 @@ It amends [ADR-2777](2777-a-row-of-the-two-lists-can-be-ignored-until-a-time.md)
 
 1. **An entry is a file.**
    The two CSV files stay as they are.
-   Beside each lies a folder of its name without `.csv`, and whoever enters rows adds one file to it: `<time of the entry>-<random>.csv`, one line per row, without a header.
+   Beside each lies a folder of its name without `.csv`, and whoever enters rows adds one file to it: `<time of the entry>-<mark>.csv`, one line per row, without a header; the mark is random.
    Nobody changes such a file, so git has nothing to merge.
 2. **The list is the file with its entries** (`scripts/list_entries.py`).
    The newest run of a row counts; of two with the same time the worse one stays.
@@ -38,11 +38,16 @@ It amends [ADR-2777](2777-a-row-of-the-two-lists-can-be-ignored-until-a-time.md)
    For the same reason a time taken back by hand comes back with a newer bad run that another branch entered while the row was still ignored.
    Whoever still wants the row to count then takes it back once more; until then every check names it as ignored.
    `new` in that column gives a row that never ran, `gone` takes a row away.
-4. **The time stands first in a line and the name last.**
+   A line with `gone` has the time of the row in the CSV file.
+   That row is gone as well, but a later run the measuring run writes there counts again.
+4. **The mark of the file stands first in a line and the name last.**
    git takes a removed and an added file for one renamed file when half of it is the same, compared in pieces of 64 bytes, and two branches that rename one file differently do conflict.
-   With the time in front this needs lines of at least 128 bytes; the longest line of the two lists is shorter, and a test holds that.
+   With the mark in front no two entries start a line alike, also when the same values come again, such as an ignored time taken back and set once more.
+   Such a half then needs lines of at least 128 bytes in the removed file.
+   Every line of the two lists is shorter, except one of a very long endpoint while it is ignored; a test holds that.
+   git compares by a hash of each piece, so two pieces that differ can still count as equal by chance, about once in 100,000 pairs.
 5. **Every call tidies a little.**
-   It removes at most ten of the oldest entries no row needs any more, and none beside a line of that length.
+   It removes at most ten of the oldest entries no row needs any more, and none that has a line of that length.
    Two branches may remove the same file, and no order of merges loses the newest run.
    A good run that a newer bad one replaced is removed too, when the list holds no ignored time it takes back.
    If a branch that ignored the row before that good run is merged only then, its time holds the newer bad run, until it ends or is taken back by hand.
@@ -59,6 +64,8 @@ It amends [ADR-2777](2777-a-row-of-the-two-lists-can-be-ignored-until-a-time.md)
    There is one such pull request at a time, so it conflicts with nothing.
 8. **A removed entry voids no review.**
    When the pull request removed an entry and the base branch removed it too, that is no change of the pull request ([ADR-2930](2930-a-review-stays-valid-when-the-head-only-takes-develop-in.md)).
+   The hub reads that the entry is absent on the new state of the base branch.
+   A merge that brought it back is another change, and so is any other removed file.
 9. A branch from before this decision that renewed a row in the CSV file stays valid, and its rows count as before.
    It is the last kind of branch that can still conflict there.
 10. A value of a test VM that is newer than one of production now counts without a conflict that would have named it.

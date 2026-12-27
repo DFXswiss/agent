@@ -258,7 +258,7 @@ The review does not change files.
   In a listed, coordinated core repository whose reviews are records, this repository among them, the Review 1 record of the head without a merge blocker takes the place of that comment in (1) to (3) ([docs/a38.md](docs/a38.md#review-records)).
   A record the hub carried over to a new head names that head, so nothing asks for a new Review 1 there.
   There the hub itself starts the light checks on that record, on a draft as well, with its job `prflow.dispatch`, where its flow plans the start (among others not for a head of a fork, a head with a conflict or a head whose check runs it already saw, `src/agent_hub/prflow/plan.py`).
-  The commit status `agent/light-checks` shows their state on the page of every such pull request: why they wait, the run while it goes and how it ended; it is no check of the head, no gate reads it and no rule may require it ([ADR-2915](docs/platform/adr/2915-the-state-of-the-light-checks-on-the-pull-page.md)).
+  The commit status `agent/light-checks` shows their state on the page of every such pull request: what the head waits for, the run while it goes and how it ended, and nothing while its own task still works on it; it is no check of the head, no gate reads it and no rule may require it ([ADR-2915](docs/platform/adr/2915-the-state-of-the-light-checks-on-the-pull-page.md)).
   No review comment, no gate workflow, no label `ci` and no device starts them there, also not for a task in the working mode `coordinator` (ADR-1478, end of this rule), and the paragraphs below about the label `ci` and the gate's dispatch hold only for the other repositories.
   On a draft, a person sets the label `ci` first, then the Review 1 comment is posted.
   If the label comes after the comment, GitHub starts nothing by itself: the platform starts the gate once per pull request and head - when it adds `ci` itself, and through its CI controller when it finds `ci` on a draft whose current head has a Review 1 comment the A38 guard counts, whoever set the label (ADR-1145).
@@ -877,6 +877,18 @@ A ruleset that requires checks has no bypass actor, so no account merges a head 
 `tests/platform/test_develop_merge_gate.py` fails when a file under `docs/platform/runbooks/ci-rules/` that targets `develop` requires either.
 
 ## Changes of the session harness
+
+Where a new text of the session rules goes ([ADR-3248](docs/platform/adr/3248-session-rule-entries-say-what-no-mechanism-says.md)):
+
+- New text goes into a topic (`images/harness/topics/<topic>.md`) or into the entry of an operation type (`images/harness/operations/<type>.md`), which a session reads when it needs it.
+- The core (`images/harness/RULES.md`) has a fixed budget for every role: at most 200 lines, 24 000 bytes and 120 characters a line, held by `tests/platform/images/test_harness_reference.py`.
+  A change of the core stays inside it; once a role has used it up, a sentence that comes in takes another one's place.
+- An entry says when to use its type, shows one valid example and holds the rules no mechanism states.
+  It repeats neither the schema, which `get_reference` lists beside it, nor a refusal that explains itself, and what several types share is one topic.
+- A rule stands once.
+  A statement that leaves its place gets a row in [session-rules-mapping.md](docs/platform/session-rules-mapping.md) with its new place, or the reason and what enforces it.
+- Rules on secrets, production, destructive or outward-facing actions and a person's confirmation stay in words, also where a mechanism enforces them.
+- Core and topics are examined again with each new model generation: what does the model do right without the sentence ([runbook](docs/platform/runbooks/claude-code-upgrade-gate.md), section 2a).
 
 A pull request that changes the rule core (`images/harness/RULES.md`), a reference topic, a role brief or the way organization skills reach a session names the eval report of its head in its text, inside `<details>` ([ADR-2946](docs/platform/adr/2946-an-eval-set-measures-the-session-harness.md)).
 It names the pass rate with its interval, the difference to the baseline, the number of runs and the commit measured.

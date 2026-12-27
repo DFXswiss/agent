@@ -430,6 +430,9 @@ async def judge(app: GitHubApp, item: Due) -> Judged:
                 same = file.previous is None and await _automatic(reads, file.name, places)
         for name in found.merged if same else ():
             same = same and await _automatic(reads, name, places)
+        for name in found.removed if same else ():
+            # the head has what its merge base has, since its own change does not name the file
+            same = same and not await reads.text(name, after.base)
         if not same:
             return Judged(None, OWN_CHANGE, before.base, after.base)
         if await reads.retargeted():

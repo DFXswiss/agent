@@ -192,8 +192,8 @@ def test_agents_own_command_reports_the_rows_it_entered_alone(tmp_path: Path) ->
     rows = [f"GET {route},5.0,{old},\n" for route in sorted((*measured[1:], *others))]
     file = folder.with_suffix(".csv")
     file.write_text("endpoint,duration_ms,measured_at,ignored_until\n" + "".join(rows), encoding="utf-8")
-    slow = f"{new},150.0,,GET {measured[1]}\n"
-    lines = [f"{new},6.0,,GET {route}\n" for route in (*others, measured[0])]
+    slow = f"00000000,{new},150.0,,GET {measured[1]}\n"
+    lines = [f"00000000,{new},6.0,,GET {route}\n" for route in (*others, measured[0])]
     (folder / "20261221T000100Z-00000000.csv").write_text("".join([*lines, slow]), encoding="utf-8")
     (file.parent / "production-values.csv").write_text(
         f"endpoint,duration_ms,measured_at\nGET {measured[1]},150.0,{new}\n", encoding="utf-8"

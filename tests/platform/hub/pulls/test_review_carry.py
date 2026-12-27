@@ -227,6 +227,16 @@ def listed(app: App, head: str) -> None:
     app.compared(HEAD, MAIN, file(), file(LIST, "@@ -1 +1 @@\n-a\n+a10\n b12"))
 
 
+@pytest.mark.parametrize("name", ["docs/test-results/20261227T080000Z-0011aabb.csv", "docs/values/old.csv"])
+def test_a_removed_file_the_later_change_does_not_name_is_removed_by_both_or_came_back(app: App, name: str) -> None:
+    """An entry of a list (ADR-3245) keeps the review while develop has it no more; any other file never does."""
+    app.compared(OTHER, OLD_BASE, file(), file(name, "@@ -1 +0,0 @@\n-x", "removed"))
+    kept = Judged("patch", None, OLD_BASE, MAIN)
+    assert (judge(app) == kept) is ("test-results" in name)
+    app.content(name, MAIN, "x\n")  # the merge brought the file of develop back
+    assert judge(app) == Judged(None, "own_change", OLD_BASE, MAIN)
+
+
 @pytest.mark.parametrize(("head", "proof"), [("both", "lists"), ("reverted", None), ("lost", None)])
 def test_a_list_counts_by_its_rows(app: App, head: str, proof: str | None) -> None:
     listed(app, head)
