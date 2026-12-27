@@ -25,7 +25,7 @@ continuations after a rate limit or a credit stop, a Telegram wake) - so the ent
 The statement is driven from the open pull requests, not from the sessions (ADR-1191): it reads the open pull requests
 with a responsible task in the coordinated core repositories of the listed sessions' organizations (the core
 repositories of an organization, then their open pull requests by the partial indexes of `state = 'open'`), and
-`of_tasks` keeps those whose task is listed. Only a session of the core organization links a pull request
+each listed session's task is looked up among them. Only a session of the core organization links a pull request
 (`agent_hub.pulls.tasks.check_pull`), and a title names a task of the pull request's organization, so a pull
 request's responsible task is always a task of its repository's organization and no pull request of a listed task is
 left out. Its cost follows the open pull requests of those organizations - hundreds - not the listed sessions: reading
@@ -35,7 +35,7 @@ per task, the bound of the contract.
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Collection
 from typing import Any
 
 import psycopg
@@ -56,14 +56,22 @@ task links (ADR-1516 section 2): neither names anything, like the other reads of
 (`agent_hub.openpulls.store`, `agent_hub.prflow.store`)."""
 
 
-def of_tasks(connection: Connection, orgs: Iterable[str], tasks: Iterable[str]) -> dict[str, list[str]]:
-    """Per listed task with at least one, its repositories with an open pull request it is responsible for, sorted
-    (module docstring): one statement over the open pull requests of `orgs`, none without a task."""
-    wanted = set(tasks)
-    if not wanted:
+def of_tasks(connection: Connection, orgs: Collection[str]) -> dict[str, list[str]]:
+    """Per task of `orgs` with at least one, listed or not, its repositories with an open pull request it is responsible
+    for, sorted (module docstring): one statement over the open pull requests of `orgs`, none without an organization.
+    The caller looks its sessions' tasks up in the answer: a set of the listed tasks to filter by cost more time than
+    the statement (20,000 sessions, #3049)."""
+    if not orgs:
         return {}
-    found: dict[str, set[str]] = {}
-    for task, repo in connection.execute(OPEN_PULL_REPOS, (sorted(set(orgs)),)).fetchall():
-        if str(task) in wanted:
-            found.setdefault(str(task), set()).add(str(repo))
-    return {task: sorted(repos)[:MAX_REPOS] for task, repos in found.items()}
+    found: dict[str, list[str]] = {}
+    for task, repo in connection.execute(OPEN_PULL_REPOS, (sorted(orgs),)).fetchall():
+        repos = found.get(task)
+        if repos is None:
+            found[task] = [repo]
+        elif repo not in repos:
+            repos.append(repo)
+    for repos in found.values():
+        if len(repos) > 1:  # most tasks have one
+            repos.sort()
+            del repos[MAX_REPOS:]
+    return found

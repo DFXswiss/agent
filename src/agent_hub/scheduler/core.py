@@ -412,6 +412,12 @@ class Capacity:
         for both."""
         return max((self.measured_ram_mib or 0) - self.optional.get("memory_queued_mib", 0), 0)
 
+    @property
+    def free_ram_mib(self) -> int:
+        """The RAM free for a new VM: the measured one less the queue (`host_free_mib`), for a runner that reports no
+        measurement the free part of the VM memory budget (`free_memory_mib`)."""
+        return self.free_memory_mib if self.measured_ram_mib is None else self.host_free_mib
+
     def _short(self, free_mib: int) -> bool:
         """`free_mib` is less than a tenth of the RAM above the reserve (exact integer form; a device without that RAM
         is short)."""

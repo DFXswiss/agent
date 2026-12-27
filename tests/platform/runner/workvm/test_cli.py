@@ -218,9 +218,9 @@ def fake(monkeypatch: pytest.MonkeyPatch) -> FakeMachine:
 
 @pytest.fixture(autouse=True)
 def two_slot_device(monkeypatch: pytest.MonkeyPatch) -> None:
-    """A device whose RAM above the host's base need (4 GiB of 16000 MiB), with the bounded overcommit of the admission
-    (twice it), holds two standard work VMs with their host share: two slot accounts."""
-    monkeypatch.setattr(workvm_cli, "physical_memory_mib", lambda: 16000)
+    """A device whose RAM above the host's base need (4 GiB), with the bounded overcommit of the admission (twice it),
+    holds two work VMs of one core with their host share (2256 MiB each): two slot accounts."""
+    monkeypatch.setattr(workvm_cli, "physical_memory_mib", lambda: 4096 + 2256)
 
 
 @pytest.fixture
@@ -295,9 +295,9 @@ def test_install_from_a_source_tree_alone_does_the_same(
 def test_install_creates_the_accounts_the_ram_can_use(
     fake: FakeMachine, cli: Callable[..., tuple[int, str, str]], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """ADR-059 addendum 4, ADR-075 addendum 2: as many slot accounts as the admission admits standard VMs (the RAM
-    above the reserve with the overcommit); an old WORKVM_SLOTS changes nothing."""
-    monkeypatch.setattr(workvm_cli, "physical_memory_mib", lambda: 20000)  # base 4096: twice 15904 hold 3 of 8400
+    """ADR-059 addendum 4, ADR-075 addendum 2: as many slot accounts as the admission admits work VMs of one core
+    (the RAM above the reserve with the overcommit); an old WORKVM_SLOTS changes nothing."""
+    monkeypatch.setattr(workvm_cli, "physical_memory_mib", lambda: 7500)  # base 4096: twice 3404 hold 3 of 2256
     code, out, _ = cli(*INSTALL, AGENT_RUNNER_WORKVM_SLOTS="1")
     assert code == 0
     assert "runner.workvm.install step=accounts count=3 created=3" in out.splitlines()
@@ -565,6 +565,7 @@ def test_the_check_before_a_restart_names_a_vm_the_new_runner_would_end(
     monkeypatch.setattr(os, "geteuid", lambda: 0)
     names = [f"wvm{index:02d}" for index in range(accounts_there)]
     fake.uids.update({account: 602 + index for index, account in enumerate(names)})
+    fake.files[accounts.WRAPPER_PATH] = (accounts.wrapper_script({name: fake.uids[name] for name in names}), 0o755)
     fake.files[firewall.ANCHOR_PATH] = (firewall.render([], None, 500, blocked), 0o644)
     before = dict(fake.files)
     for account in names:
@@ -626,7 +627,7 @@ def test_an_installation_no_person_started_adds_no_slot(
     "case",
     [
         (wrapper, words)
-        for wrapper in (accounts.wrapper_script({"xwvm00": 602}), "#!/bin/sh\n")
+        for wrapper in (accounts.wrapper_script({"xwvm00": 602}), "#!/bin/sh\n", None)
         for words in (["--check"], ["--check-running"], [])
     ],
 )
@@ -635,17 +636,21 @@ def test_slots_nobody_can_tell_are_never_taken_for_none(
     monkeypatch: pytest.MonkeyPatch,
     runner_home: Path,
     capsys: pytest.CaptureFixture[str],
-    case: tuple[str, list[str]],
+    case: tuple[str | None, list[str]],
 ) -> None:
-    """A wrapper is installed, but names none of the slots of the settings, or is an older one without a table, beside
-    which a lookup that fails would look like a slot less: an installation no person started changes nothing."""
+    """A wrapper is installed, but names none of the slots of the settings, or is an older one without a table, or is
+    gone while the boundary is there: a lookup that fails would look like a slot less, so an installation no person
+    started changes nothing."""
     wrapper, words = case
     monkeypatch.setenv("AGENT_RUNNER_HOME", str(runner_home))
     monkeypatch.setattr(sys, "platform", "darwin")
     monkeypatch.setattr(os, "geteuid", lambda: 0)
     fake.mounted = True
     fake.uids["wvm00"] = 602
-    fake.files[accounts.WRAPPER_PATH] = (wrapper, 0o755)
+    if wrapper is None:
+        fake.files[firewall.ANCHOR_PATH] = (firewall.render([], None, 500), 0o644)
+    else:
+        fake.files[accounts.WRAPPER_PATH] = (wrapper, 0o755)
     before = dict(fake.files)
     assert workvm_cli.main(["--runner-account", "runner", *words]) == 1
     assert capsys.readouterr().err == "runner.error code=workvm_slots_busy name=unknown\n"
@@ -688,6 +693,32 @@ def test_a_lookup_without_an_answer_is_no_missing_account(
     assert fake.files == before
     changing = (firewall.PKILL, firewall.PFCTL, firewall.LAUNCHCTL, "/bin/mkdir")
     assert not any(call[0] in changing and call not in firewall.READ_COMMANDS for call in fake.calls)
+
+
+@pytest.mark.parametrize("table", [True, False], ids=["a wrapper with a table", "no wrapper"])
+def test_an_account_that_answered_once_is_never_made_anew(
+    fake: FakeMachine, monkeypatch: pytest.MonkeyPatch, runner_home: Path, table: bool
+) -> None:
+    """The lookup fails after the installation proved the account: it keeps the UID its VM runs with."""
+    monkeypatch.setenv("AGENT_RUNNER_HOME", str(runner_home))
+    monkeypatch.setattr(sys, "platform", "darwin")
+    monkeypatch.setattr(os, "geteuid", lambda: 0)
+    fake.mounted = True
+    there = {"wvm00": 602, "wvm01": 603}
+    fake.uids.update(there)
+    if table:
+        fake.files[accounts.WRAPPER_PATH] = (accounts.wrapper_script(there), 0o755)
+    look, asked = workvm_cli._uid, []
+
+    def once(run: firewall.Run, account: str) -> int | None:
+        asked.append(account)
+        return None if account == "wvm01" and asked.count(account) > 1 else look(run, account)
+
+    monkeypatch.setattr(workvm_cli, "_uid", once)
+    assert workvm_cli.main(["--runner-account", "runner"]) == 0
+    assert accounts.wrapper_accounts(fake.files[accounts.WRAPPER_PATH][0]) == there
+    created = [call[3] for call in fake.calls if call[:3] == (accounts.DSCL, ".", "-create")]
+    assert not any(record.startswith(DS_USERS) for record in created)
 
 
 def test_uninstall_removes_the_retired_accounts_too(
