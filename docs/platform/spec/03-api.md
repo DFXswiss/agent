@@ -6773,7 +6773,7 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     `records` false with `reason` `switch` while `records_decide` is off, `not_core` for a device of no workgroup of the core organization or a repository that is no listed coordinated core repository: the comments decide as before.
     Without `number` the answer is for the one pull request whose current head is `head`; `pull` null when there is none or more than one.
     With `follows=1` (hub API 16) the answer with `records` true also names `review2_follows`: whether Review 2 of this pull request follows the hub's merge by the organization's setting, so the approval gate holds no merge for a missing one, only for one with a merge blocker (ADR-1153, amendments of 2026-12-26 and 2026-12-27); any other value is `400 request_invalid`.
-    With `base` beside it (1 to 255 characters, else `400 request_invalid`; hub API 18) it is false when the hub keeps the pull request with another base than the one the device judges.
+    With `base` beside it (1 to 255 characters, else `400 request_invalid`; hub API 18) it is false when the hub keeps the pull request with another base than the one the device judges; without `follows` a valid `base` changes nothing.
     While `pull_records_all_repositories` is on as well (with `pull_records`), a repository that is no listed coordinated core repository answers from the rows of `hub.pull_record_pull` of the asking task's organization (#2433).
     The route names no task, so that is only a device of exactly one organization; a device of several, or an organization that lists the repository, answers `not_core`.
     No row of the pull request, or without `number` no row at the head, stays `not_core`, so the comments decide as before.
