@@ -102,6 +102,7 @@ It is the counterpart of [runner-logic-inventory.md](runner-logic-inventory.md) 
 | Runner home | `config.py` `DEFAULT_HOME_RELATIVE`, 05-runner.md section 1.4 | `device.json`, `keys/`, `pg/`, `golden/`, `log/`, `tmp/` | device key: launcher; the rest removed |
 | Lima homes | `vm/lima.py`, `workvm/accounts.py` | the runner's `~/.lima` and one per slot below `/var/agent-workvm` | install: one Lima home of the launcher's account |
 | Payload of an own device | `install/layout.py` `Layout.payload` | `/Library/Application Support/DFXAgentRunner` with Python | owner (O-2020-4) |
+| Update service | `scripts/release/runner_update.py` `UPDATE_BASE` | its script, settings and results, a clone, its own Python (69 MB, one build) | stays with the service (E-96 point 5) |
 | Release layout | `scripts/release/runner_update.py` `RELEASE_BASE` | bare clone, worktrees, `.venv` per release | removed; one signed binary |
 | LaunchDaemon plists | `install/layout.py`, `ci/install.py` `PLIST` | five plists in `/Library/LaunchDaemons` | install: one plist of the launcher |
 | launchd limit key of HOT-61 | `service.py` `plist_data`, `install/daemons.py` `runner_plist` | `SoftResourceLimits.NumberOfFiles` of the runner | removed (ML-02, #2031); a removed risk, below |
