@@ -691,6 +691,10 @@ def test_what_a_hub_that_leads_reads_stays_below_100_ms(
         with transaction(pool) as connection:
             assert not autofix.repairing(connection, pull_id, HEAD, conflict=True)
 
+    def checking() -> None:
+        with transaction(pool) as connection:
+            assert store.checking(connection, repo_id, HEAD) == {"checking": False, "checked_at": None}
+
     def worked() -> None:
         """Every operation of the task ended just now, and each one is tied to the pull request pushed last."""
         with transaction(pool) as connection:
@@ -707,6 +711,7 @@ def test_what_a_hub_that_leads_reads_stays_below_100_ms(
 
     _timed(
         (
+            ("checking", checking, unchanged),
             ("leading", leading, unchanged),
             ("time_limited", limited, unchanged),
             ("repairing", repairing, unchanged),

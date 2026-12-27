@@ -63,6 +63,8 @@ class Harness:
     text: str
     speaker: str
     profile: Profile | None
+    audience: harness.Audience
+    """Who reads the rules, as the guest tells it from the start request."""
 
     def allows(self, operation: str) -> bool:
         return self.profile is None or operation in self.profile.operations
@@ -79,6 +81,16 @@ def profile_of(role: str) -> Profile | None:
     found = hub_profiles.BUILTIN[name]
     applied = hub_profiles.applied(found)
     return Profile(found.name, found.operations, found.reads, applied.withheld_tools, applied.brief)
+
+
+def depth_of(role: str) -> int:
+    return 0 if role in ("main", "orchestrator") else 1
+
+
+def audience_of(role: str) -> harness.Audience:
+    """A session of `role` as a reader of the rules, from the profile the runner sends to the guest."""
+    profile = profile_of(role)
+    return harness.Audience.of(depth_of(role), None if profile is None else profile.for_guest(applied=True))
 
 
 def switches(path: Path = FEATURES) -> frozenset[str]:
@@ -118,7 +130,7 @@ def build(
         skills=skills,
         rules=rules,
     )
-    return Harness(text, line, profile)
+    return Harness(text, line, profile, audience_of(case.role))
 
 
 def _render(
@@ -133,8 +145,9 @@ def _render(
     rules: Path,
 ) -> str:
     profile = profile_of(role)
-    child = role not in ("main", "orchestrator")
-    depth = 1 if child else 0
+    depth = depth_of(role)
+    child = depth != 0
+    audience = audience_of(role)
     context = harness.context_markdown(
         org=(ORG, "Example organization"),
         workgroup=(WORKGROUP, "Example workgroup", True),
@@ -157,8 +170,10 @@ def _render(
         parent_session_id=PARENT if child else None,
         depth=depth,
         model_id=model_id,
-        profile_name=None if profile is None else profile.name,
-        brief=None if profile is None else profile.brief,
+        profile_name=audience.profile_name,
+        brief=audience.brief,
+        operations=audience.operations,
+        withheld=audience.withheld,
         **limits,
     )
     return harness.render(harness.load_rules(str(rules)), facts, context, None, skills, switches=switches())

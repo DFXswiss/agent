@@ -22,8 +22,11 @@ only (it names the key file of the GitHub App, never the key itself).
 - `spool` is the directory where the controller puts the head archive of a pull request for the runner (group
   readable by the runner's account, nothing else); `task_url` is the optional link of a commit status, `{task_id}` is
   replaced by the task of the pull request; the plain task link `/o/<org id>/t/{task_id}` (the organization written
-  in) opens the task's tab "Details" (ADR-105). The page of one head's checks is that link with `?tab=ci&run=<run>`
-  (`CiConfig.page`, ADR-691; `&` instead of `?` when the link has a query already).
+  in) opens the task's tab "Details" (ADR-105). The organization written in is its ID, its unique name or a former name
+  (ADR-2813): once the hub named the organization behind it (`OrgName`, op `retry` of the runner's CI area), a link to a
+  task of it carries the current name, or the ID while there is none, without a change of the configuration; else the
+  address stays as it is written, which leads to the page for ever as well. The page of one head's checks is that link
+  with `?tab=ci&run=<run>` (`CiConfig.page`, ADR-691; `&` instead of `?` when the link has a query already).
 - `app.client_id` and `installation_id` are written by `agent-ci setup` (`setup.update_config`); until then they
   may be absent and the controller does not start (`ready`). `app.app_id` (the App's numeric ID, also written by
   `agent-ci setup`) is optional: the rate gate of the App's own JWT is keyed by it (`app:<app_id>`, the key the central
@@ -87,6 +90,12 @@ UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a
 CLIENT_ID = re.compile(r"[A-Za-z0-9._-]{1,64}")
 BRANCH = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,99}(/[A-Za-z0-9][A-Za-z0-9._-]{0,99}){0,9}")
 """A branch of a release rule: segments of letters, digits, `.`, `_` and `-` that start with a letter or digit."""
+ORG_NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,38}[a-z0-9]")
+"""The form of an organization's unique name (ADR-2813), so nothing else of the hub's answer gets into an address."""
+NO_ORG_NAME = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
+"""The form of a UUID, which no unique name has (`common.json#/$defs/org_unique_name`)."""
+ORG_PAGE = re.compile(r"https://[^/?#]+/o/([^/?#]+)/")
+"""The start of a `task_url` below the page of an organization, with the organization as it is written there."""
 DEFAULT_API = "https://api.github.com"
 POLL_DEFAULT, POLL_MIN, POLL_MAX = 60, 15, 3600
 BUILD_KEYS = ("builds", "build_cpus", "build_size", "build_max_bytes", "build_timeout_seconds")
@@ -201,6 +210,33 @@ class Repository:
 
 
 @dataclass(frozen=True)
+class OrgName:
+    """The organization the hub named behind the address of `task_url` (ADR-2813) and its current unique name."""
+
+    org_id: str
+    unique_name: str | None
+
+    @property
+    def address(self) -> str:
+        """What stands behind `/o/`: the name, or the ID while there is none."""
+        return self.org_id if self.unique_name is None else self.unique_name
+
+
+def org_name_of(value: object) -> OrgName | None:
+    """`{org_id, unique_name}` as an `OrgName`, None for anything out of form."""
+    if not isinstance(value, Mapping):
+        return None
+    org, name = value.get("org_id"), value.get("unique_name")
+    if not isinstance(org, str) or UUID.fullmatch(org) is None:
+        return None
+    if name is not None and (not isinstance(name, str) or ORG_NAME.fullmatch(name) is None):
+        return None
+    if name is not None and NO_ORG_NAME.fullmatch(name) is not None:
+        return None
+    return OrgName(org, name)
+
+
+@dataclass(frozen=True)
 class CiConfig:
     api_url: str
     client_id: str | None
@@ -247,12 +283,28 @@ class CiConfig:
         """The entry of `<owner>/<repo>` (case-insensitive), None when the repository is not served."""
         return next((entry for entry in self.repositories if entry.key == full_name.lower()), None)
 
-    def link(self, task_id: str) -> str | None:
-        return None if self.task_url is None else self.task_url.replace("{task_id}", task_id)
+    @property
+    def org_segment(self) -> str | None:
+        """The organization as `task_url` names it (an ID or a name, in lower case as the hub writes both), None for an
+        address that is no page of an organization."""
+        found = None if self.task_url is None else ORG_PAGE.match(self.task_url)
+        return None if found is None else found[1].lower()
 
-    def page(self, task_id: str, run: str) -> str | None:
-        """The page of one head's checks on the task (ADR-691): the task's link with the tab "CI" and the run."""
-        link = self.link(task_id)
+    def link(self, task_id: str, org_id: str | None = None, name: OrgName | None = None) -> str | None:
+        """The link to a task of the organization `org_id`; the one place that builds it. `name` is the organization the
+        hub named behind `org_segment`: when it is the task's, its current address takes the place of the configured
+        one (ADR-2813), else the link stays as `task_url` writes it."""
+        if self.task_url is None:
+            return None
+        template, found = self.task_url, ORG_PAGE.match(self.task_url)
+        if found is not None and name is not None and name.org_id == org_id:
+            template = template[: found.start(1)] + name.address + template[found.end(1) :]
+        return template.replace("{task_id}", task_id)
+
+    def page(self, task_id: str, run: str, org_id: str | None = None, name: OrgName | None = None) -> str | None:
+        """The page of one head's checks on the task (ADR-691): the task's link (`link`) with the tab "CI" and the
+        run."""
+        link = self.link(task_id, org_id, name)
         if link is None:
             return None
         return f"{link}{'&' if '?' in link else '?'}tab=ci&run={run}"
