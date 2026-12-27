@@ -1446,7 +1446,7 @@ def test_the_pull_requests_of_a_task_have_their_jobs_side_by_side(ops: Ops) -> N
     assert (job["id"], job["covers"]) == (str(newest.order.id), [str(newest.order.id), str(older.order.id)])
     assert job["text"].startswith(texts.SEVERAL_HEAD.format(count=2))
     assert job["text"].count("Platform job review_1 of the working mode coordinator for pull request ") == 2
-    assert texts.PARALLEL in job["text"]
+    assert texts.PARALLEL not in job["text"]  # only while the hub leads (`test_parallel.py`)
     assert texts.MID_TURN not in job["text"]
     assert _post(ops, job["id"], session, covers=job["covers"]).json() == {"state": "delivered"}
     assert _jobs(ops) == []

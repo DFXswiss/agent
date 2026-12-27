@@ -10,10 +10,10 @@
   No job waits for one of another pull request: hand over all jobs of the prompt in that turn.
   Handing them over is one step, which you finish also when a further instruction waits.
   - A review job: request its review subagent yourself, as the job says.
-  - Every other job, while the task has several open pull requests: give it whole and unchanged to a subagent of its
-    pull request, which does it and pushes.
+  - Every other job, when the prompt says so because the task has several open pull requests: give it whole and
+    unchanged to a subagent of its pull request, which does it and pushes.
     While one already works on that pull request, give it to that one: two never write one branch.
-    With one open pull request do it yourself.
+    Else do it yourself.
   - Then go on with the work the prompt interrupted.
 - A finished head gets its Review 1 at once: end your turn after the last push, or go on with another pull request.
   Review 1 waits for no test run, no check and no test VM.

@@ -1116,7 +1116,7 @@ def _handed(
         ({"at": -30, "mid": True}, "ordered"),
         ({"at": -30}, store.UNANSWERED),
     ],
-    ids=["no-job", "before-the-instruction", "only-the-hubs-step", "another-modes-driver", "into-the-turn", "job-since"],
+    ids=["no-job", "before-the-instruction", "only-the-hubs-step", "another-modes-driver", "into-the-turn", "since"],
 )
 def test_a_changed_draft_is_left_to_the_hub_only_after_a_job_since_the_instruction(
     ops: Ops, row: dict[str, Any] | None, outcome: str

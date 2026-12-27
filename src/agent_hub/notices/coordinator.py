@@ -159,16 +159,16 @@ def _begins(states: Iterable[State], session: UUID, began: datetime | None) -> b
 
 def _prompts(jobs: list[tuple[Order, str]], *, parallel: bool, mid: bool) -> Iterator[tuple[list[Order], str]]:
     """The jobs of one session as its prompts, in their order: each holds as many as `texts.TEXT_MAX` takes, at least
-    one."""
+    one. A single job so long that nothing fits beside it goes without what the prompt adds, since a device refuses a
+    longer text. A prompt after the first one comes while the session works on that (`texts.MID_TURN`)."""
     while jobs:
-        count = len(jobs)
-        while True:
-            text = texts.prompt([job[1] for job in jobs[:count]], parallel=parallel, mid=mid)
-            if count == 1 or len(text) <= texts.TEXT_MAX:
+        ways = [(count, parallel, mid) for count in range(len(jobs), 0, -1)] + [(1, False, mid), (1, False, False)]
+        for count, with_parallel, with_mid in ways:
+            text = texts.prompt([job[1] for job in jobs[:count]], parallel=with_parallel, mid=with_mid)
+            if len(text) <= texts.TEXT_MAX:
                 break
-            count -= 1
         yield [order for order, _text in jobs[:count]], text
-        jobs = jobs[count:]
+        jobs, mid = jobs[count:], True
 
 
 def outcome(

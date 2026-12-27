@@ -65,6 +65,9 @@ All of it holds while the hub leads (`Facts.leads`); without that every decision
 
 - A job handed into a turn a person began does not end that instruction: when the session then stops early, the early-stop check continues it (`mid` of the audit row, `earlystop.store.handed_job`).
 - Jobs that do not fit one prompt (`texts.TEXT_MAX`) are several, and the later one says that the work before it goes on.
+  A single job that leaves no room for what the prompt adds goes without it.
+- A job handed into a turn makes the session end that turn and begin another one.
+  A pass between the two sees the session at rest, so a head it was still writing can get its Review 1 early; that costs one review run.
 
 ## Rejected
 

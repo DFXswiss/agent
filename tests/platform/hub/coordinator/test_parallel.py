@@ -89,6 +89,32 @@ def test_a_test_run_from_before_the_last_push_does_not_finish_the_head(ops: Ops)
     assert _kinds(ops, task) == {NEWEST: None, OLDER: "review_1"}
 
 
+def test_an_older_pull_request_seen_first_during_the_turn_on_it_gets_its_job(ops: Ops) -> None:
+    """The session pushed the older pull request last, and the driver never kept a state of it: its test run finishes
+    the head, and without one the time since the first sight does (`AUTHOR_WAIT`)."""
+    now = _now(ops)
+    task, session = _two_pulls(ops, now)
+    [(repo,)] = ops.desk.rows("SELECT repo_id::text FROM hub.core_pull WHERE number = %s", OLDER)
+    _wrote(ops, task, session, repo, number=OLDER, at=now - 5 * MINUTE)
+    _ended(ops, session, "working", now - 9 * MINUTE)
+    _sweep(ops, now)
+    assert _kinds(ops, task) == {NEWEST: "review_1", OLDER: None}
+    assert _states(ops, task)[OLDER]["wait_reason"] == "turn_open"
+    _sweep(ops, now + machine.AUTHOR_WAIT + MINUTE)
+    assert _kinds(ops, task)[OLDER] == "review_1"
+
+
+def test_an_older_pull_request_seen_first_gets_its_job_while_its_author_tests(ops: Ops) -> None:
+    now = _now(ops)
+    task, session = _two_pulls(ops, now)
+    [(repo,)] = ops.desk.rows("SELECT repo_id::text FROM hub.core_pull WHERE number = %s", OLDER)
+    _wrote(ops, task, session, repo, number=OLDER, at=now - 5 * MINUTE)
+    _test_run(ops, session, now - 4 * MINUTE)
+    _ended(ops, session, "working", now - 9 * MINUTE)
+    _sweep(ops, now)
+    assert _kinds(ops, task) == {NEWEST: "review_1", OLDER: "review_1"}
+
+
 def test_two_finished_heads_get_their_jobs_in_one_pass_and_one_prompt(ops: Ops) -> None:
     now = _now(ops)
     task, session = _two_pulls(ops, now)
@@ -292,6 +318,13 @@ def test_a_prompt_holds_as_many_jobs_as_fit() -> None:
     jobs = [job(1, 7_000), job(2, 7_000), job(3, 7_000), job(4, texts.TEXT_MAX)]
     prompts = list(notices._prompts(jobs, parallel=True, mid=True))
     assert [orders for orders, _text in prompts] == [[jobs[0][0], jobs[1][0]], [jobs[2][0]], [jobs[3][0]]]
-    assert all(len(text) <= texts.TEXT_MAX for _orders, text in prompts[:2])
+    assert all(len(text) <= texts.TEXT_MAX for _orders, text in prompts)
+    assert prompts[2][1] == jobs[3][1]  # nothing fits beside it
+    assert [texts.MID_TURN in text for _orders, text in prompts] == [True, True, False]
+    [(_orders, alone)] = notices._prompts([job(5, texts.TEXT_MAX - 300)], parallel=True, mid=True)
+    assert (texts.PARALLEL in alone, texts.MID_TURN in alone) == (False, True)
+    # at rest, only the prompts after the first one come into work
+    rested = notices._prompts(jobs[:3], parallel=True, mid=False)
+    assert [(texts.MID_TURN in text) for _orders, text in rested] == [False, True]
     assert prompts[0][1].startswith(texts.SEVERAL_HEAD.format(count=2))
     assert list(notices._prompts([], parallel=False, mid=False)) == []

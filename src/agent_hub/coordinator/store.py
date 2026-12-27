@@ -1832,13 +1832,15 @@ def first_seen(state: machine.State, found: machine.Facts) -> machine.State | No
     """The first decision of an older open pull request the driver sees for the first time - at the rollout of the
     addendum "Every open pull request", or when a link to it comes later -, never one that moved to `others` from the
     task's newest. Only a first decision that judges the head counts (`found.turn_ended`); while the session's turn runs
-    nothing is kept (None), and the next pass sees the pull request first again. A first decision that finds both
+    nothing is kept (None), and the next pass sees the pull request first again. While the hub leads, a head without a
+    Review 1 is judged during the turn too (`machine._finished_in_turn`), so its job and the start of its `AUTHOR_WAIT`
+    are kept. A first decision that finds both
     reviews of the head clean and its checks green (a closing job) may follow a closing step that ran before, by the
     hub or by hand (DFXswiss/agent#1899, comment 7921718825): it becomes `done` with `State.closed_head`, no closing
     job for that head. Every other first decision is kept as decided: a review or a check still missing means the
     closing step cannot have run for the head, so its closing job comes as always - unless its new job would wait
     behind another job of the task, then it is not kept (`_one_job`)."""
-    if not found.turn_ended:
+    if not found.turn_ended and not (found.leads and found.review1 is None):
         return None
     order = state.order
     if order is not None and order.kind == machine.CLOSING:

@@ -114,6 +114,11 @@ def test_the_coordinator_jobs_stay_below_100_ms(
 ) -> None:
     _seed(ops, owner, monkeypatch)
     _jobs(ops)
+    if turn == "working":  # only the jobs of a hub that leads reach a running turn
+        ops.desk.execute(
+            "UPDATE hub.task_mode SET driver_state = jsonb_set(driver_state, '{order,leads}', 'true')"
+            " WHERE mode = 'coordinator'"
+        )
     _others(ops)
     if turn == "working":
         led = "SELECT s.id::text FROM hub.session s JOIN hub.task_mode tm ON tm.task_id = s.task_id"
