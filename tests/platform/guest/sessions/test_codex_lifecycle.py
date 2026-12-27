@@ -20,7 +20,8 @@ from typing import Any
 import pytest
 
 from agent_guest import codex_runtime, profiles, relay, sessions, toolsready
-from agent_guest.codex_stdio import CodexStdioSession
+from agent_guest.codex_stdio import DEFAULT_TIMEOUT, CodexStdioSession
+from agent_guest.codex_terminal import POLL_SECONDS
 from agent_guest.control import ControlContext
 from agent_guest.prompts import PromptRegistry
 from agent_guest.sandbox import settings, unit
@@ -80,6 +81,7 @@ class FakeTransport:
         self.read_timeouts: list[float] = []
         self.closed = False
         self.turn = 0
+        self.thread = "thread-1"
         self.condition = threading.Condition()
 
     def write(self, data: bytes) -> None:
@@ -96,7 +98,7 @@ class FakeTransport:
             else:
                 if self.listed is not None:
                     self.listed()
-                answers.append({"id": request_id, "result": {"thread": {"id": "thread-1"}}})
+                answers.append({"id": request_id, "result": {"thread": {"id": self.thread}}})
         elif method == "turn/start":
             if self.on_turn is not None:
                 self.on_turn()
@@ -107,11 +109,11 @@ class FakeTransport:
                     {"id": request_id, "result": {"turn": {"id": turn_id}}},
                     {
                         "method": "item/agentMessage/delta",
-                        "params": {"threadId": "thread-1", "turnId": turn_id, "delta": f"answer {self.turn}"},
+                        "params": {"threadId": self.thread, "turnId": turn_id, "delta": f"answer {self.turn}"},
                     },
                     {
                         "method": "turn/completed",
-                        "params": {"threadId": "thread-1", "turn": {"id": turn_id, "status": "completed"}},
+                        "params": {"threadId": self.thread, "turn": {"id": turn_id, "status": "completed"}},
                     },
                 )
             )
@@ -267,8 +269,11 @@ def test_codex_uses_one_confined_process_and_thread_for_sequential_prompts(
     requests = launcher.process.transport.requests
     assert sum(value.get("method") == "thread/start" for value in requests) == 1
     assert sum(value.get("method") == "turn/start" for value in requests) == 2
-    assert min(launcher.process.transport.read_timeouts) < 31
-    assert max(launcher.process.transport.read_timeouts) > 8 * 3600 - 1
+    protocol = manager._codex[SESSION].protocol
+    assert isinstance(protocol, CodexStdioSession)
+    assert (protocol.timeout, protocol.turn_timeout) == (DEFAULT_TIMEOUT, 8 * 3600)
+    # the program's output is read in short steps, so the end of the session never waits for it
+    assert max(launcher.process.transport.read_timeouts) == POLL_SECONDS
     turns = [value for value in requests if value.get("method") == "turn/start"]
     assert turns[1]["params"]["input"][0]["text"] == f"Follo\u1e83 up\n\n{SPEAKER}"
     thread = next(value for value in requests if value.get("method") == "thread/start")

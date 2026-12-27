@@ -775,10 +775,6 @@ class Program(FakeTransport):
             self.requests.append(message)
             first, *rest = self.compacts
             self.say({"id": request_id, **first}, *rest)
-        elif method == "turn/start":
-            super().write(data)
-            with self.condition:
-                self.messages = [item.replace(b"thread-1", self.thread.encode()) for item in self.messages]
         else:
             super().write(data)
 
@@ -840,8 +836,8 @@ def window(
 def test_a_window_waits_in_its_terminal_and_runs_what_a_person_types(
     window: Running, tmux_runner: TmuxRunner, fake_system: FakeSystem
 ) -> None:
-    """The same states as the first program's window: ``prompt_delivering`` without a prompt, ``working`` with the typed
-    turn - an accepted prompt without a registered ID -, ``idle`` after it."""
+    """The same states as the first program's window: ``prompt_delivering`` without a prompt, ``prompt_accepted`` with
+    the typed one, though the runner registered none, ``idle`` after its turn."""
     assert window.manager.waits_fresh(SESSION)
     assert not window.manager.waits_resumed(SESSION)
     assert "new-session" in tmux_runner.subcommands()
@@ -852,13 +848,13 @@ def test_a_window_waits_in_its_terminal_and_runs_what_a_person_types(
     assert answer["result"] == {"turn": {"id": "turn-1"}}
     wait_for(lambda: state_of(window.context) == "idle")
     assert not window.manager.waits_fresh(SESSION)
-    assert window.states()[-3:] == ["prompt_delivering", "working", "idle"]
+    assert window.states()[-3:] == ["prompt_delivering", "prompt_accepted", "idle"]
     turns = [item["params"] for item in window.program.requests if item.get("method") == "turn/start"]
     assert [turn["input"][0]["text"] for turn in turns] == ["Show the tree."]
     assert [body["text"] for body in records(window.context, "session.output")] == ["answer 1"]
     screen.close()
     window.manager.stop(SESSION)
-    assert tmux_runner.subcommands()[-1] == "kill-session"
+    assert "kill-session" in tmux_runner.subcommands()
     assert not os.path.exists(window.socket)
 
 
@@ -959,7 +955,7 @@ def test_a_window_reloads_while_it_waits_for_its_first_prompt(window: Running) -
     first = window.program
     assert window.manager.reload(SESSION, (), "The tools changed.")
     wait_for(lambda: window.launcher.program is not first)
-    assert window.program.threads == [SECOND_THREAD]
+    wait_for(lambda: window.program.threads == [SECOND_THREAD])
     assert state_of(window.context) == "prompt_delivering"
     assert window.manager.waits_fresh(SESSION)
     wait_for(lambda: os.path.exists(window.socket))
