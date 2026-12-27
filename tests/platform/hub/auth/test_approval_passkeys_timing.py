@@ -19,8 +19,8 @@ the answer's last byte, so the signature and rights check, the worker thread, th
 and the encoding are inside; the test client's own work is not. The bound is the rule's own (ADR-1191 section 1): every
 one of the `CALLS` measured calls of each route, its maximum, stays below 100 ms. The 99th percentile and the median are
 printed only as an aid for reports. `WARM` calls of each route first, then a full collection of the garbage of the
-seeding (`gc.collect`), the same timer for every call. The figures leave those first calls out, the bound does not: every
-request since the timer is in place stays below it (`Timer.over`), also what a call needs beforehand.
+seeding (`gc.collect`), the same timer for every call. The figures leave those first calls out, the bound does not:
+every request since the timer is in place stays below it (`Timer.over`), also what a call needs beforehand.
 
 What a call needs beforehand - the fresh proof of a sign-in passkey (`POST /v1/me/recovery/begin` and its assertion),
 the begin of a registration and the authenticator's `create`, or an approval passkey to retire - is made before each

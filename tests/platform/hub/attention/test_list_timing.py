@@ -8,11 +8,12 @@ the plans of the hub's own statement hold that for a list in each order and one 
 planner's custom plan and its generic plan, which a statement prepared by the pool may run.
 
 Measured (`QUERIES`): every category, overview and situation, and five lists with `mine`, `since` or both; each with 10
-and with 100 rows, the first page, which counts the list up to its bound (`read.TOTAL_MAX`), and the second. Beside these full pages the ones that end early: the last page of
-every category, with `LAST` records left, and the lists `mine` of a member of as many workgroups who owns `FEW_OWN` of
-the tasks, all closed (`FEW`): the page is never full, so the statement reads every record of the category. So does the
-reader's own list of one situation in `SINCE` (`SHORT`). Every request the test sends stays below the bound, also the
-first of each list and the `WARM` ones the printed figures leave out (`Timer.over`).
+and with 100 rows, the first page, which counts the list up to its bound (`read.TOTAL_MAX`), and the second. Beside
+these full pages the ones that end early: the last page of every category, with `LAST` records left, and the lists
+`mine` of a member of as many workgroups who owns `FEW_OWN` of the tasks, all closed (`FEW`): the page is never full,
+so the statement reads every record of the category. So does the reader's own list of one situation in `SINCE`
+(`SHORT`). Every request the test sends stays below the bound, also the first of each list and the `WARM` ones the
+printed figures leave out (`Timer.over`).
 
 Volume (synthetic): `TASKS` tasks in the scene's organization over `WORKGROUPS` workgroups, half of them in the first
 one, of which the reader reads `READABLE`, and as many tasks in another organization; each with a main session and an
