@@ -500,8 +500,12 @@ jobs:
       # release develop -> staging; on every other branch only a reason the change itself brings fails it, and any other
       # one is named in a green status. Each list has a commit status of its own on the head, with the message of the
       # release gate, on a push to develop as well. After the saves of the caches, so that an old row on develop costs
-      # no later run its cache. Staging and main have the release gate itself.
+      # no later run its cache. Staging and main have the release gate itself. It runs after a failed consistency test
+      # as well, so that both statuses show then too; the failure stays. The static checks must have passed, so it
+      # never runs after a failed head check (ADR-902); the guards of the consistency step fetched develop's history
+      # before the tests.
       - name: The two lists of the release gate
+        if: ${{ !cancelled() && steps.static.outcome == 'success' }}
         env:
           GH_TOKEN: ${{ github.token }}
           REF: ${{ github.ref }}

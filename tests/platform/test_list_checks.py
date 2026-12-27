@@ -136,6 +136,36 @@ def test_a_new_run_without_a_fresh_pass_holds_the_change(repository: Repository,
     assert judged(repository, "own", 0)[0]["level"] == "notice"
 
 
+@pytest.mark.parametrize("ignored", ["", ",2027-01-10T00:00:00Z"])
+def test_a_change_that_takes_the_newer_result_away_is_held(repository: Repository, ignored: str) -> None:
+    """The row of the base still passes or is ignored, so time did not make the row of the change old."""
+    if ignored:
+        repository.rows[ONE] = f"{OLD}{ignored}"
+        measured(repository, a=AGED, b=MEASURED)
+        times_file = repository.root / TIMES
+        text = times_file.read_text(encoding="utf-8")
+        repository.write(TIMES, text.replace(f"{AGED},", f"{AGED}{ignored}"))
+    develop(repository)
+    repository.rows[ONE] = OLD
+    measured(repository, a=AGED, b=MEASURED)
+    heavy, times = judged(repository, "own", 1)
+    assert (heavy["state"], times["state"]) == ("failure", "failure")
+
+
+def test_an_old_row_changed_to_another_old_one_is_not_of_the_change(repository: Repository) -> None:
+    repository.rows[ONE] = f"2026-12-19T12:00:00Z,{RUN}"
+    measured(repository, a="2026-12-19T11:00:00.000Z", b=MEASURED)
+    develop(repository)
+    repository.rows[ONE] = OLD
+    measured(repository, a=AGED, b=MEASURED)
+    heavy, times = judged(repository, "own", 0)
+    assert (heavy["level"], times["level"]) == ("warning", "warning")
+
+
+def test_a_row_of_the_base_that_cannot_be_read_never_passes() -> None:
+    assert not lists.holds_nothing(None, "unreadable", NOW)
+
+
 def test_a_test_in_no_run_holds_the_change(repository: Repository) -> None:
     develop(repository)
     repository.write("web/e2e/other.spec.ts", "test('opens', async () => {});\n")
@@ -184,6 +214,23 @@ def test_the_rows_that_end_within_24_hours_are_named_and_hold_nothing(
     out = capsys.readouterr().out
     assert f"{title}- `{ONE}`\n" in out
     assert f"{title}- `{A}`\n" in out
+
+
+@pytest.mark.parametrize("more", [0, 1])
+def test_the_annotation_names_twenty_rows_and_the_report_all(
+    repository: Repository, capsys: pytest.CaptureFixture[str], more: int
+) -> None:
+    names = [f"r{index:02}" for index in range(lists.NAMED + more)]
+    for name in names:
+        route(repository, name)
+    measured(repository, a=MEASURED, b=MEASURED, **dict.fromkeys(names, "2026-12-22T11:00:00.000Z"))
+    develop(repository)
+    _heavy, times = judged(repository, "all", 0)
+    shown = ", ".join(f"GET /{name}" for name in names[: lists.NAMED])
+    rest = " and 1 more (job summary)" if more else ""
+    title = f"{len(names)} pass today and are too old within the next 24 hours"
+    assert times["soon"] == f"{title}: {shown}{rest}"
+    assert f"## {title}\n\n" + "".join(f"- `GET /{name}`\n" for name in names) in capsys.readouterr().out
 
 
 def test_entries_beside_the_file_count_on_both_sides(repository: Repository) -> None:
@@ -375,8 +422,11 @@ def run_step(
 needs_jq = pytest.mark.skipif(shutil.which("jq") is None, reason="the step reads its entries with jq")
 
 
-def test_the_step_takes_its_values_through_env_and_has_no_condition() -> None:
-    assert set(step()) == {"name", "env", "run"}
+def test_the_step_takes_its_values_through_env_and_runs_after_a_failed_consistency_test() -> None:
+    """Its condition needs the static checks, not the consistency tests, so both statuses show when a test is red; no
+    `continue-on-error` hides a failure."""
+    assert set(step()) == {"name", "if", "env", "run"}
+    assert step()["if"] == dispatch_status.LISTS_CONDITION
     assert "${{" not in step()["run"]
 
 

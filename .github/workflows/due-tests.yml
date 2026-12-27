@@ -71,6 +71,9 @@ jobs:
           cat "$RUNNER_TEMP/selected"
           cat "$RUNNER_TEMP/selected" >> "$GITHUB_OUTPUT"
 
+      # The disk's queue stays short, so no COMMIT waits behind a burst of other writes (the reasons stand in the script)
+      - name: Write out file changes in small amounts
+        run: bash scripts/ci_small_writeback.sh
       # the two servers of test.yml
       - name: Start PostgreSQL 16 for the legacy tests
         if: contains(fromJSON(steps.select.outputs.suites), 'test')

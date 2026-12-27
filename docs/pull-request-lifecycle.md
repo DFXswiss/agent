@@ -112,7 +112,8 @@ Otherwise a draft whose head is in no class waits `not_eligible`: the authoring 
 A draft-only, no-merge or Ready-only order asks for no merge.
 A person's draft hold keeps the pull request draft.
 The write hold below can keep a pull request Ready without a green light run, so a pull request without a green run of its light checks on its head is not merged.
-Only the bot-opened release pull requests keep their light checks without a Review 1 comment, and the head a measuring run wrote gets them from the hub without a review ([ADR-2852](platform/adr/2852-the-hub-measures-develop-every-night.md) point 17).
+The bot-opened release pull requests keep their light checks without a Review 1 comment, and the head a measuring run wrote gets them from the hub without a review ([ADR-2852](platform/adr/2852-the-hub-measures-develop-every-night.md) point 17).
+A pull request no task leads is the other exception: nobody orders its review, so the hub starts the light checks of its head without one ([ADR-1921, amendment of 2026-12-27](platform/adr/1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md#amendment-of-2026-12-27-red-light-checks-show-before-staging)).
 [Full suite after Review 1](a38.md#full-suite-after-review-1) defines what counts as a full suite and how the guard and the platform enforce it; its exceptions include the platform's CI checks of a release rule's release pull request (for example `develop` → `main` from the repository's own branch), which are not held.
 
 The touched heavy test runs, A38 author evidence unless a report waiver applies (write collaborator, independently confirmed markdown-only, independently confirmed guard-docs, or a public target whose trusted `.github/pr-guard.json` sets `public_ci_on_github`), current-base policy checks, and the live join remain required for **Ready for review** on the exact clean signed final head.

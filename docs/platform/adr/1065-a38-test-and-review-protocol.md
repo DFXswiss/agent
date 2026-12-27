@@ -194,7 +194,8 @@ So, overriding ADR-863 and ADR-902 for the newest staging head and the sentences
   It never cancels itself.
 - No run of the gate is in a shared concurrency group, so GitHub cancels none; the gate's script keeps the order: a
   run waits for older judging runs, and a run that finds a newer judging run ends green as superseded.
-- The ruleset of `main` requires the status `release gate` from the source GitHub Actions; an admin sets that source.
+- ~~The ruleset of `main` requires the status `release gate` from the source GitHub Actions; an admin sets that source.~~
+  Changed by the [amendment of 2026-12-27 of ADR-1921](1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md#amendment-of-2026-12-27-red-light-checks-show-before-staging): nobody applies such a ruleset without a bypass for the owner, so only the hub's merges wait for that status.
   A workflow a branch adds with `statuses: write` posts from the same source, so the status stays forgeable as the
   gate's header says; "Require workflows to pass" for this file no longer holds the merge by the run's conclusion.
 - A record still needs a comment of a GitHub user of type User with write access whom an admin lists in

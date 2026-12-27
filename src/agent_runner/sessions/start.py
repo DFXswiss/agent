@@ -28,7 +28,7 @@ device time. Failures end the session `failed` with the reason of `session-failu
 
 - VM could not be made ready (clone/start/restart): `vm_start_failed`; the workgroup's VM was set aside after a
   failed restart and no replacement could be made (HOT-34): `vm_set_aside`;
-- no slot free and no idle VM to stop, or no ready golden yet (a device still building it): `capacity_exhausted`;
+- no room and no idle VM to stop, or no ready golden yet (a device still building it): `capacity_exhausted`;
 - guest not reachable, not healthy or not assigned to the workgroup: `guest_unreachable`;
 - no model access for the owner's preference on this device (no usable credential of the owner, no platform key or
   an org device for the platform access): `model_access_unavailable`;

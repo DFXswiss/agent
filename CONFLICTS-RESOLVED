@@ -1,0 +1,5 @@
+CONTRIBUTING.md
+docs/a38.md
+docs/platform/adr/1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md
+images/harness/topics/ci.md
+tests/platform/test_develop_merge_gate.py

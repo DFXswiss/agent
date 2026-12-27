@@ -293,8 +293,8 @@ def checks_of(found: dict[str, Any] | None, triage: bool = False) -> str:
     With `triage` (the switch `coordinator_check_triage`, ADR-1467) `red_checks` and `checks` are those of the fact
     `triage`, which leaves out the failures of an older head on this head, where the build wrote it; a red head whose
     re-run waits for a workflow run still going (`going`) is `pending`.
-    The check of the rows of the heavy runs is no light check (`rules.checks.LIGHT_ALONE`, ADR-3478): while it is not
-    green, the head is `failure` for it only once every other check passed, since no heavy run starts before."""
+    The check of the rows of the heavy runs is no light check (`rules.checks.LIGHT_ALONE`, ADR-3478): the head is judged
+    without it, and `machine.ROWS_OPEN` where every other check passed and that one is not green."""
     if found is None:
         return "pending"
     judged = found.get("triage") if triage else None
@@ -309,7 +309,7 @@ def checks_of(found: dict[str, Any] | None, triage: bool = False) -> str:
     if red is True:
         return "failure"
     if state == "success" and found.get("light_missing") is False:
-        return "success" if alone is None else "failure"
+        return "success" if alone is None else machine.ROWS_OPEN
     return "pending"
 
 
@@ -947,6 +947,7 @@ def _facts_of(
         private=private,
         mergeable=merge,
         ci=ci,
+        rows_open=kept is not None and kept.get(checks.LIGHT_ALONE) is not None,
         review1=reviews.get(1),
         review2=reviews.get(2),
         # a session that is gone ends no turn any more: the machine orders the head's next job, which `wake` starts a

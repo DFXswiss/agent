@@ -355,7 +355,7 @@ BASE_STEP = (
 request, and a base that turned green is brought into a pull request whose checks are red from the old base."""
 ROWS_STEP = (
     f"1c. When {HEAVY_ROWS} is the only red check, no job failed and nothing is to be fixed: every light check of this"
-    " head is green, so its heavy test runs may start now. The status names the runs; start each once with test.run,"
+    " head is green, so its heavy test runs may start now, once Review 1 of this head has no defect. The status names the runs; start each once with test.run,"
     " enter its row and commit all rows in one push. The new head starts with Review 1 again."
 )
 """Step 1c of a `fix_checks` job: the check of the rows of the heavy runs (ADR-3478) asks for runs, not for a fix."""

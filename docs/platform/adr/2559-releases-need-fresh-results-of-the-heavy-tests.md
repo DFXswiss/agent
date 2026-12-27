@@ -90,7 +90,8 @@ Changed by the [amendment of 2026-12-27](#amendment-of-2026-12-27-both-lists-are
     A check that is not done in time turns the status to `pending`: the gate ends it before the limit of its job, because a run that limit kills posts nothing.
     The hub's merge executor does not close the gap: before a merge it reads the state of `release gate` on the head (kept for at most 10 minutes), and never the result file.
 15. The status `release gate` holds a merge on GitHub only once the ruleset of `main` requires it, as `docs/platform/runbooks/ci-rules/main.json` says, and today that ruleset does not ([ADR-1688](1688-the-merge-executor-decides-with-the-merge-assessment.md), [runbook](../runbooks/hub-only-merge-github-enforcement.md)).
-    Until the owner applies that file, a person can merge `staging` -> `main` on GitHub past a red or pending gate, as happened with #2593, whose head had `release gate` pending.
+    A person can therefore merge `staging` -> `main` on GitHub past a red or pending gate, as happened with #2593, whose head had `release gate` pending.
+    Nobody applies that file as it stands, since it has no bypass for the owner; whether a ruleset with one is wanted is open for the owner ([amendment of 2026-12-27 of ADR-1921](1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md#amendment-of-2026-12-27-red-light-checks-show-before-staging)).
     Only merges through the hub wait for the gate.
     The release review and the Cloudflare security review are enforced through `release gate` alone, so the same holds for them.
 16. Which file runs: the release pull request's run uses the gate and the scripts of its merge ref, whose tree is that of `staging`; a re-run uses the same commit again.
@@ -142,9 +143,9 @@ Changed by the [amendment of 2026-12-27](#amendment-of-2026-12-27-both-lists-are
 - `docs/platform/test-results.csv` need not be complete when this decision is merged.
   While a result is missing, failed or too old, the release into `main` waits; the owner wants it so.
 - If the live controller entry named `release=staging>main`, every heavy check of `.agent/ci.json` would start by itself on the `staging` -> `main` head, against point 1; so the owner checks the entry (point 23).
-- An administrator applies both rulesets of `docs/platform/runbooks/ci-rules/`, each status from the source GitHub Actions and without a bypass actor; this decision changes no ruleset itself:
-  - `staging` (`staging.json`): `check`, `static`, `release source branch`.
-  - `main` (`main.json`): `check`, `static`, `release source branch`, `release gate`; until then GitHub enforces neither the results of the heavy tests nor the two release reviews before `main` (point 15).
+- ~~An administrator applies both rulesets of `docs/platform/runbooks/ci-rules/`.~~
+  Withdrawn on 2026-12-27 by the owner's correction ([amendment of ADR-1921](1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md#amendment-of-2026-12-27-red-light-checks-show-before-staging)): GitHub never holds the owner's merge by hand, the file of `staging` holds no rule any more, and nobody applies that of `main` as it stands.
+  GitHub enforces neither the results of the heavy tests nor the two release reviews before `main` (point 15).
 
 ## Alternatives considered
 
@@ -170,8 +171,8 @@ This decision keeps what was decided for this repository and why:
 2. What a pull request touches is cut to one level, because tracing every import made most pull requests of another repository touch nearly every endpoint, a whole suite through the back door.
 3. The touched runs come after Review 1 and after green light checks of the head, wherever they run ([ADR-3478](3478-review-1-then-the-light-checks-then-the-heavy-runs.md)), so "no CI before Review 1" ([ADR-902](902-no-ci-before-review-1.md)) stays unbroken.
 4. The release pull request `develop` -> `staging` waits for no result; points 18 to 20 state the check as a voluntary one.
-   `docs/platform/runbooks/ci-rules/staging.json` no longer names `heavy results check`.
-   Changed by the [amendment of 2026-12-27](#amendment-of-2026-12-27-both-lists-are-judged-early): this merge waits for both lists through `check`, and that file stays as it is.
+   No rule file names `heavy results check`.
+   Changed by the [amendment of 2026-12-27](#amendment-of-2026-12-27-both-lists-are-judged-early): the hub's merge waits for both lists through `check`, and the rule file of `staging` holds no rule any more.
    An administrator who applied the earlier version takes that status out of the ruleset of `staging` again; this decision changes no ruleset itself.
 5. Code reads the limit for the heavy tests from one place, `max_age_hours` in `tests/platform/heavy-suites.json`; the gap of point 14 stays.
 
@@ -195,13 +196,14 @@ Judging the two lists only reads files and takes about ten seconds, so it is a l
 2. The release pull request `develop` -> `staging` has no run of its own; its checks are those of the head of `develop` ([ADR-957](957-fewer-ci-runs-per-head.md)), so it shows this result as well.
 3. Each list has a commit status with that message, `heavy results check` and `response times check`; the job summary has the whole report.
    What decides is the check `check`, which is red when the script says that something holds; the two statuses only show, so a failed post warns.
+   The step also runs after a failed consistency test, so that both statuses show when another test is red; the static checks before it must have passed, and with them the head check, so it never runs on a head the run may not test ([ADR-902](902-no-ci-before-review-1.md)).
 4. On `develop` every reason holds: a failed run, a row that is too old, a row that is missing and a row without a run.
-   `check` is then red, and `develop` -> `staging` waits for it: a merge through the hub always, one on GitHub as far as the ruleset of `docs/platform/runbooks/ci-rules/staging.json` is applied.
+   `check` is then red, and a merge of `develop` -> `staging` through the hub waits for it; on the release pull request it shows, and GitHub holds no merge by hand on it.
    A red `develop` holds no pull request into it and no deployment, so the repair can always merge.
 5. On a pull request into `develop` only what its own change brings holds it:
    - a run or endpoint without a row, a row without a run or endpoint, a test in no run and a file that cannot be read, because these never come from time;
    - a row the change entered that does not pass;
-   - a row that is too old and that `develop` does not have at all.
+   - a row that is too old and that `develop` does not have at all, or has in a form that still passes: the change took the newer result away.
 
    Every other reason is named with the words "Not of this change" and leaves the check green: the row was red or old before the change.
 6. One exception to point 5: a pull request that changes nothing but the two lists is not held by a red run it enters.
