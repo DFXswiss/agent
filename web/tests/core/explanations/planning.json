@@ -61,6 +61,7 @@
     "automation.rules.full-unknown": "state",
     "automation.rules.inconsistent": "state",
     "automation.rules.inconsistent-stale": "error",
+    "automation.rules.newest": "state",
     "automation.rules.readonly": "state",
     "automation.rules.stale": "error",
     "automation.runs.empty": "empty",

@@ -232,7 +232,7 @@ const FULL_WORDS: Record<FullReason | 'unknown', string> = {
   unknown: 'automation.rules.full-unknown',
 };
 
-/** The body of a landing page: the figures, the first ten rules and the way to the full list. */
+/** The body of a landing page: the figures, the newest ten rules and the way to the full list. */
 function Landing({
   org,
   topic,
