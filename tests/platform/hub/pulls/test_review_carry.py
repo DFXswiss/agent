@@ -119,6 +119,9 @@ class App:
         found = self.answers.get(key, GitHubAppError("not_found", 404))
         if isinstance(found, Exception):
             raise found
+        if key.startswith("contents/") and isinstance(found, dict):  # it names the blob of the file's entry
+            entry = self._entry(path.split("/contents/", 1)[1], (params or {})["ref"]) or {}
+            found = {"sha": entry.get("oid")} | found
         return found if isinstance(found, RestAnswer) else RestAnswer(found)
 
     def commit(self, sha: str, *parents: str, files: tuple[dict[str, Any], ...] = ()) -> None:
@@ -135,7 +138,6 @@ class App:
 
     def content(self, path: str, ref: str, text: str) -> None:
         self.answers[f"contents/{path}@{ref}"] = {
-            "sha": f"{abs(hash(text)):040x}"[:40],
             "encoding": "base64",
             "content": base64.encodebytes(text.encode()).decode(),
         }
@@ -230,13 +232,15 @@ def test_a_merge_of_another_branch_or_too_many_merges_lapse(app: App) -> None:
 @pytest.mark.parametrize(
     "files",
     [
-        (file(patch=PATCH.replace("+c", "+conflict resolved")),),  # nor do its texts, which are not there, prove it
+        (file(patch=PATCH.replace("+c", "+conflict resolved")),),  # nor do its texts prove it
         (file(), file("src/new.py", status="added")),
         (),
     ],
 )
 def test_another_own_change_lapses(app: App, files: tuple[dict[str, Any], ...]) -> None:
     app.compared(HEAD, MAIN, *files)
+    for ref, text in ((OLD_BASE, "a\nb\n"), (OTHER, "a\nc\n"), (MAIN, "a\nb\n"), (HEAD, "a\nconflict resolved\n")):
+        app.content("src/a.py", ref, text)
     assert judge(app) == Judged(None, "own_change", OLD_BASE, MAIN)
     assert app.asked[-1] == "retargets"  # `own_change` says as well that the base never changed (ADR-3099)
     app.retargets = [{"__typename": "BaseRefForcePushedEvent"}]
@@ -409,6 +413,8 @@ def test_the_rule_holds_in_every_repository_the_hub_coordinates(
 def test_a_file_the_base_changed_too_needs_one_place_for_the_change(app: App) -> None:
     app.blobs(("src/a.py", OLD_BASE, "1"), ("src/a.py", OTHER, "2"), ("src/a.py", MAIN, "3"), ("src/a.py", HEAD, "4"))
     app.content("src/a.py", OLD_BASE, "top\na\nb\nend\n")
+    app.content("src/a.py", OTHER, "top\na\nc\nend\n")
+    app.content("src/a.py", HEAD, "no automatic merge\n")
     app.content("src/a.py", MAIN, "new\ntop\na\nb\nend\n")
     assert judge(app).proof == "patch"
     app.content("src/a.py", MAIN, "a\nb\nnew\na\nb\n")
@@ -558,7 +564,7 @@ def test_a_file_over_1_mb_is_read_by_its_blob(app: App) -> None:
     app.compared(HEAD, MAIN, file(TEXT, "@@ -1 +1 @@\n-x\n+y"))
     for head, proof in ((MERGED, "patch"), (MERGED + "by hand\n", None)):
         texts(app, CODE, OWN, CODE.replace("four", "four base"), head)
-        whole = dict(app.answers[f"contents/{TEXT}@{HEAD}"])
+        whole = app.answers[f"contents/{TEXT}@{HEAD}"] | {"sha": "3" * 40}  # the blob `texts` gives it there
         data = base64.b64decode(whole["content"])
         large = {"sha": whole["sha"], "encoding": "none", "content": "", "size": len(data)}
         app.answers[f"contents/{TEXT}@{HEAD}"] = large
@@ -570,14 +576,40 @@ def test_a_file_over_1_mb_is_read_by_its_blob(app: App) -> None:
     for change in ({"sha": "2" * 40}, {"content": cut}, {"content": ""}, {"content": "*" + cut}, {"encoding": "none"}):
         app.answers[f"git/blobs/{whole['sha']}"] = whole | change
         assert judge(app) == Judged(reason="unreadable")
-    refused: dict[str, tuple[str, Any]] = {"too_large": ("size", most + 1), "unreadable": ("sha", "x")}
+    refused: dict[str, tuple[str, Any]] = {"too_large": ("size", most + 1), "unreadable": ("size", None)}
     for reason, (key, value) in refused.items():
         app.answers[f"contents/{TEXT}@{HEAD}"] = large | {key: value}
         app.asked.clear()
         assert judge(app) == Judged(reason=reason)
         assert not [address for address in app.asked if address.startswith("git/blobs/")]
-    app.answers[f"contents/{TEXT}@{HEAD}"] = {"type": "submodule", "sha": "2" * 40}
+    app.answers[f"contents/{TEXT}@{HEAD}"] = {"type": "submodule"}
     assert judge(app) == Judged(reason="too_large")
+
+
+@pytest.mark.parametrize("ref", [OLD_BASE, OTHER, MAIN, HEAD])
+def test_a_text_counts_only_as_the_blob_the_commit_names(app: App, ref: str) -> None:
+    """GitHub answers the entries and the text apart: a text of another blob, whole in itself, proves nothing."""
+    app.compared(OTHER, OLD_BASE, file(TEXT))
+    app.compared(HEAD, MAIN, file(TEXT, "@@ -1 +1 @@\n-x\n+y"))
+    texts(app, CODE, OWN, CODE.replace("four", "four base"), MERGED)
+    assert judge(app).proof == "patch"
+    right = app.answers[f"contents/{TEXT}@{ref}"]
+    other = {"sha": "8" * 40, "size": len(base64.b64decode(right["content"]))}
+    app.answers[f"git/blobs/{'8' * 40}"] = right | other
+    for wrong in (right | other, right | other | {"encoding": "none", "content": ""}, right | {"sha": None}, [], None):
+        app.answers[f"contents/{TEXT}@{ref}"] = wrong
+        app.asked.clear()
+        assert judge(app) == Judged(reason="unreadable")
+        assert f"git/blobs/{'8' * 40}" not in app.asked
+
+
+def test_a_place_counts_only_as_the_blob_the_merge_base_names(app: App) -> None:
+    app.blobs(("src/a.py", OLD_BASE, "1"), ("src/a.py", OTHER, "2"), ("src/a.py", MAIN, "3"), ("src/a.py", HEAD, "4"))
+    app.content("src/a.py", OLD_BASE, "top\na\nb\nend\n")
+    app.content("src/a.py", MAIN, "new\ntop\na\nb\nend\n")
+    assert judge(app).proof == "patch"
+    app.answers[f"contents/src/a.py@{MAIN}"]["sha"] = "8" * 40
+    assert judge(app) == Judged(reason="unreadable")
 
 
 @pytest.mark.parametrize(
