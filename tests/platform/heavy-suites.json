@@ -2834,6 +2834,7 @@
     ],
     "src/agent_hub/github_calls.py": [
       "tests/platform/hub/test_github_calls.py",
+      "tests/platform/hub/automerge/test_buildhours.py",
       "tests/platform/hub/deliveryledger/test_listing.py",
       "tests/platform/hub/monitoring/test_github_breakdown.py"
     ],

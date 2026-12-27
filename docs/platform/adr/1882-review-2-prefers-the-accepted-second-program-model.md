@@ -836,6 +836,7 @@ A list that holds subscriptions of both programs must say which entry is which; 
    The record's `kind` is not used: a client would need the hub's table from kind to family, and a shared entry names no kind.
 2. **The routes.**
    New are the own rows of `GET /v1/me/subscriptions`, `GET /v1/me/subscriptions/usage`, both lists of `GET /v1/orgs/{org}/subscriptions` and `GET /v1/device/subscriptions` (`contracts/changes/SUB-PROVIDER.md`).
+   So are the subscriptions that served a session (`GET /v1/sessions/{session}`, the session rows of `GET /v1/tasks/{task}/consumption`) and the items of a transfer (`/v1/orgs/{org}/subscription-transfers`), there null for a record that is gone.
    The provider is derived from the kind of the row the hub reads anyway, so no route has a further statement or a lookup per entry.
    It is named for another owner's subscription too; nothing else of the record is.
    The usage route names it for the subscriptions of both programs, whose use the hub keeps since the section "Amendment of 2026-12-27: every subscription is an equal record".
@@ -879,7 +880,8 @@ While the switch `org_program_subscriptions` is off, neither a login nor a move 
 ### Built: the use of a subscription and the family of a session
 
 1. The runner named no record for the requests of a second-program session, and the hub kept only records of the first program, so every view of the use left these subscriptions out.
-   Now the runner keeps the record its last carried out order names or was opened from (`runner.session.served_record`) and names it with each `usage` item, also in the relay form.
+   Now each `usage` item names the record whose credential served its request, also in the relay form ([ADR-103](103-subscription-usage-per-person.md) section 1 as corrected on 2026-12-27).
+   The first form of this change named the record of the session's last order instead (`runner.session.served_record`, no longer used), which booked late usage to the subscription the session had moved to.
 2. The hub keeps the use of a second-program record its owner's sessions run on, a person's or an organization's (`agent_hub.subscriptions.shared.OWN_RECORD`, `agent_hub.subscriptions.outbox`), and counts it as `own_subscription` or `shared`.
    The use of the time before stays without a record: no stored fact names it.
 3. A session row names the provider family of the session's combination, else of its task's ([ADR-791](791-one-model-and-provider-family-per-session.md) as amended by [ADR-1027](1027-agent-programs-provider-families-and-access-kinds.md)).

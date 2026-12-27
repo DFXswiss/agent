@@ -131,8 +131,9 @@ function joinedItself(state: StoreState, orgs: readonly string[]): string[] {
   );
   const revoked = revokedAgents(logs);
   return orgs.filter((org) => {
-    const member = state.orgs.byId[org]?.log?.state.member(userId) ?? null;
-    return member !== null && member.consented && anchored(member, revoked);
+    // `orgs` are organizations of the profile the user is an active admin of, and every log of them is there
+    const member = state.orgs.byId[org]!.log!.state.member(userId)!;
+    return member.consented && anchored(member, revoked);
   });
 }
 
@@ -232,9 +233,9 @@ async function openedOrCode(
   const keys = await kasKeys(context, org, trust);
   let opened: { readonly header: Fields; readonly body: KasBody } | { readonly code: string };
   try {
+    // asks the hub nothing, so what fails here is the record
     opened = await openOrgKas(org, found.record, keys, trust);
   } catch (error) {
-    if (error instanceof HubError) throw error;
     opened = { code: requestErrorCode(error) };
   }
   kasTrustHolds(context.store, org, trust);

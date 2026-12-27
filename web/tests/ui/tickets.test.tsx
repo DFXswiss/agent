@@ -34,7 +34,7 @@ import { record } from '../core/attention/rows';
 import { idOf } from '../core/log/world';
 import { taskRow, type TaskWorld, taskWorld } from '../core/tasks/world';
 import { appStandIn } from './app-stand-in';
-import { choices, choose } from './lists/choose';
+import { choices, choose, chooseValue } from './lists/choose';
 import { explained } from './explained';
 
 const TASK = '0190f000-0000-7000-8000-000000000001';
@@ -398,11 +398,12 @@ describe('the ticket filters and their chips', () => {
     expect(options('topic')).toEqual(['All', 'No topic', 'Billing']);
     // without the hub's counts the situations of the open tasks carry no number
     const overview = screen.getByTestId('tickets.filter.overview');
-    fireEvent.click(overview);
-    expect(choices(overview).map((option) => option.textContent)).toContain('Waiting for an answer');
+    fireEvent.change(overview, { target: { value: 'an answer' } });
+    expect(choices(overview).map((option) => option.textContent)).toEqual(['Waiting for an answer']);
+    fireEvent.keyDown(overview, { key: 'Escape' });
     expect(screen.queryByTestId('chips.chips')).toBeNull();
     expect(screen.getByTestId('filtered').textContent).toBe('false');
-    choose(overview, 'Waiting for an answer');
+    chooseValue(overview, 'answer', 'an answer');
     set('status', 'todo');
     set('urgency', 'high');
     set('assignee', t.me.id);
@@ -450,13 +451,19 @@ describe('the ticket filters and their chips', () => {
       const select = screen.getByTestId(`tickets.filter.${name}`);
       expect(select.classList).toContain('max-w-full');
       expect(select.classList).toContain('sm:max-w-[280px]');
-      // a searched field (more than ten options) stands in a box of its own, which is bounded as well
-      const own = select.tagName === 'SELECT' ? [] : [select.parentElement!.parentElement!];
-      for (const box of [...own, (own[0] ?? select).parentElement!]) {
-        expect(box.classList).toContain('max-w-full');
-        expect(box.classList).toContain('min-w-0');
-      }
+      // the field of a native select, the frame of a searched one
+      expect(select.closest('div.max-w-full')!.classList).toContain('min-w-0');
     }
+  });
+
+  it('says in words that the person or the topic an address names is unknown, never as an ID', async () => {
+    const { t } = await world();
+    const gone = '0190f000-0000-7000-8000-0000000000ee';
+    mount(t, `/o/${t.org}/w/${t.wg}/all?assignee=${gone}&topic=${gone}`, [
+      { path: '/o/:org/w/:wg/all', element: <TaskListAllScreen /> },
+    ]);
+    const chips = await screen.findAllByTestId('calm.filter.chip');
+    expect(chips.map((chip) => chip.textContent)).toEqual(['Person: Unknown person', 'Topic: Unknown topic']);
   });
 
   it('leaves out the chips of the filters another control names', async () => {

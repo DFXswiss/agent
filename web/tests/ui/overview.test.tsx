@@ -22,7 +22,7 @@ import { idOf } from '../core/log/world';
 import { taskRow, type TaskWorld, taskWorld } from '../core/tasks/world';
 import { appStandIn } from './app-stand-in';
 import { explained } from './explained';
-import { choices } from './lists/choose';
+import { choices, chooseValue } from './lists/choose';
 import { readOn } from './reach';
 
 /** The full list (`/o/:org/tasks/all`); by default with "More filters" opened by the address (`?filters=1`). */
@@ -124,12 +124,6 @@ const barSelect = (key: 'situation' | 'work_state') =>
   document.querySelector<HTMLSelectElement>(
     `[data-testid="tasks.filter.${key === 'work_state' ? 'work-state' : key}"]`,
   );
-/** Chooses one of the first ten options of the filter of the overview state, a searched field (eleven options). */
-const chooseOverview = (value: string) => {
-  const field = screen.getByTestId('tickets.filter.overview');
-  fireEvent.click(field);
-  fireEvent.click(choices(field).find((option) => option.dataset.value === value)!);
-};
 /** "Only my tasks" of the filter card. */
 const mineBox = () => document.querySelector<HTMLInputElement>('[data-testid="tasks.filter.mine"]');
 
@@ -288,6 +282,13 @@ describe('task overview', () => {
     expect(stateCell.querySelector('svg')).not.toBeNull();
     const heads = screen.getAllByTestId('table.header').map((item) => item.dataset.column);
     expect(heads.indexOf('work_state')).toBe(heads.indexOf('title') + 1);
+    // the column orders by the design's order of the states, a task the hub names no state for last
+    const stateHead = screen.getAllByTestId('table.header').find((head) => head.dataset.column === 'work_state')!;
+    fireEvent.click(within(stateHead).getByTestId('table.sort'));
+    const tableOrder = () => screen.getAllByTestId('table.row').map((row) => row.dataset.task);
+    await waitFor(() => expect(tableOrder()).toEqual(['wait', 'work', 'idle', 'closed', 'missing']));
+    fireEvent.click(within(stateHead).getByTestId('table.sort'));
+    await waitFor(() => expect(tableOrder()).toEqual(['closed', 'idle', 'work', 'wait', 'missing']));
     fireEvent.click(screen.getByTestId('tasks.mode.list'));
     await waitFor(() => expect(screen.getByTestId('tasks.list')).toBeInTheDocument());
     const status = screen.getByTestId('tickets.filter.overview');
@@ -309,7 +310,7 @@ describe('task overview', () => {
     const t = await boardWorld();
     mount(t);
     await screen.findByTestId('tasks.list');
-    chooseOverview('answer');
+    chooseValue(screen.getByTestId('tickets.filter.overview'), 'answer', 'an answer');
     await waitFor(() =>
       expect(
         t.client.calls.some(
@@ -959,7 +960,7 @@ describe('task overview', () => {
     set('tasks.filter.wg', research);
     set('tasks.filter.work-state', 'noagent');
     set('tasks.filter', 'idle');
-    chooseOverview('todo');
+    chooseValue(screen.getByTestId('tickets.filter.overview'), 'todo', 'no agent');
     set('tickets.filter.status', 'todo');
     set('tickets.filter.urgency', 'high');
     set('tickets.filter.assignee', 'none');

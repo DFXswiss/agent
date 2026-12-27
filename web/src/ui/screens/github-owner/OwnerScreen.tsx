@@ -662,7 +662,7 @@ function Failed(props: { org: string; code: string; kept: boolean; retry: () => 
   const { org, code, kept, retry } = props;
   const { app } = useAppEnv();
   const { t, error } = useI18n();
-  const known = useOrgNames([org])[0]?.[1] ?? '';
+  const known = useOrgNames([org])[0]![1];
   const unique = useStore((state) => orgNames(state.me.profile, org).current, app.store);
   // never an ID as visible text (ADR-796 C9)
   const name = known !== '' ? known : (unique ?? t('orgs.unnamed'));

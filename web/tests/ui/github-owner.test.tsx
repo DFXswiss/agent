@@ -5,6 +5,7 @@
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { HubError } from '../../src/core/net/signedFetch';
+import { putEvents } from '../../src/core/store/slices/events';
 import { routes } from '../../src/ui/screens/github-owner/routes';
 import { needsUnlock } from '../../src/ui/shell/guard';
 import { cell, counts, entries, entry, file, ignoredRow, type Json, NO_FILE, page, repo } from '../core/github/answers';
@@ -770,6 +771,74 @@ describe('the overview', () => {
     await waitFor(() => expect(card).toHaveFocus());
   });
 
+  it('asks nobody while the organizations of the user are unknown, and says so of a user without one', async () => {
+    const t = await taskWorld();
+    t.client.on(`GET /v1/orgs/${t.org}/github/invented`, () => page());
+    act(() => t.store.update('me', (me) => ({ ...me, profile: null })));
+    mount(t, SCREEN, PATH);
+    expect(await screen.findByTestId('github-owner.loading')).toHaveTextContent('Reading the overview…');
+    expect(t.client.of(`GET /v1/orgs/${t.org}/github/invented`)).toHaveLength(0);
+    profile(t);
+    expect(await screen.findByTestId('github-owner.repo')).toBeInTheDocument();
+    profile(t, []);
+    expect(await screen.findByTestId('github-owner.none')).toHaveTextContent('You see no maintained repository');
+    expect(t.client.of(`GET /v1/orgs/${t.org}/github/invented`)).toHaveLength(1);
+  });
+
+  it('names the newest failure although an older read fails after it', async () => {
+    const { mine } = await reads(2);
+    await mine[1]!.give(FAILED);
+    const code = () => screen.getByTestId('github-owner.failed').querySelector('p')!.getAttribute('data-code');
+    await waitFor(() => expect(code()).toBe('unavailable'));
+    await mine[0]!.give({ code: 'forbidden' });
+    expect(code()).toBe('unavailable');
+  });
+
+  it('names an organization that could not be read by its own name, and by its kind while it has none', async () => {
+    const { t, mine } = await reads(1);
+    await mine[0]!.give(FAILED);
+    expect(await screen.findByTestId('github-owner.failed')).toHaveTextContent('“Organization” could not be read:');
+    act(() =>
+      putEvents(t.store, t.org, [
+        {
+          org: t.org,
+          scopeId: t.org,
+          scopeSeq: 1,
+          receivedAt: null,
+          event: {},
+          status: 'verified',
+          code: null,
+          header: { kind: 'org.profile', ref: '', author: 'someone', wg: '', id: 'named' },
+          body: { name: 'Invented Ltd' },
+        },
+      ]),
+    );
+    expect(screen.getByTestId('github-owner.failed')).toHaveTextContent('“Invented Ltd” could not be read:');
+  });
+
+  it('says of a release that nothing the hub knows holds it, and of a repository that GitHub could not be read', async () => {
+    const releases = [{ number: 9, title: 'Release', head: 'staging', base: 'main', holds: [] }];
+    mount(await world(page({ repos: [repo({ releases, problem: 'server_error' })] })), SCREEN, PATH);
+    expect(await screen.findByTestId('github-owner.release.free')).toHaveTextContent('nothing that holds it');
+    expect(screen.queryByTestId('github-owner.hold')).toBeNull();
+    expect(screen.getByTestId('github-owner.problem')).toHaveTextContent('the last read from GitHub failed');
+  });
+
+  it('gives the time of an endpoint the tone the hub judges it with', async () => {
+    const time = (values: Json) => entry({ list: 'response-times', result: null, ...values });
+    const ignored = [
+      time({ entry: 'over', duration: 140, slow: true }),
+      time({ entry: 'within', duration: 40, state: 'fresh' }),
+    ];
+    mount(await world(page({ ignored })), SCREEN, PATH);
+    const card = await screen.findByTestId('github-owner.ignored');
+    for (const [text, tone] of [
+      ['140 ms', 'bad'],
+      ['40 ms', 'good'],
+    ] as const)
+      expect(within(card).getAllByText(text)[0]!.closest('[data-tone]'), text).toHaveAttribute('data-tone', tone);
+  });
+
   it('speaks German', async () => {
     const t = await world(page({ ignored: [entry({ state: 'ignored', target: null })] }));
     mount(t, SCREEN, PATH, 'de');
@@ -1042,6 +1111,78 @@ describe('the lists', () => {
     fireEvent.click(screen.getByTestId('github-owner.entries.retry'));
     await waitFor(() => expect(screen.queryByTestId('github-owner.entries.failed')).toBeNull());
     expect(screen.getByTestId('github-owner.entry')).toHaveTextContent('newer');
+  });
+
+  it('keeps every row shown when one of their pages cannot be read again, and says so', async () => {
+    const t = await world();
+    let fails = false;
+    t.client.on(rows(t), (_body, target) => {
+      if (!target.includes('after=')) return entries({ total: 2, next: 100, entries: [entry({ entry: 'first' })] });
+      if (fails) throw new HubError('unavailable', 503);
+      return entries({ total: 2, entries: [entry({ entry: 'second' })] });
+    });
+    mount(t, SCREEN, `${PATH}/tests`);
+    await screen.findByTestId('github-owner.entry');
+    toEnd();
+    await waitFor(() => expect(screen.getAllByTestId('github-owner.entry')).toHaveLength(2));
+    fails = true;
+    frame(t);
+    expect(await screen.findByTestId('github-owner.entries.failed')).toHaveTextContent('it shows the last state');
+    expect(screen.getAllByTestId('github-owner.entry')).toHaveLength(2);
+  });
+
+  it.each([
+    ['answers', () => entries({ entries: [entry({ entry: 'late' })] })],
+    ['fails', () => Promise.reject(new HubError('unavailable', 503))],
+  ])('counts nothing of a read of the former filter that %s late', async (_how, late) => {
+    // the first page under way in one round, the page after it in the other
+    for (const further of [false, true]) {
+      const t = await world();
+      const former = held();
+      t.client.on(rows(t), async (_body, target) => {
+        if (target.includes('state=red')) return entries({ entries: [entry({ entry: 'red one', state: 'red' })] });
+        if (further && !target.includes('after='))
+          return entries({ total: 2, next: 100, entries: [entry({ entry: 'former' })] });
+        await former.answer;
+        return late();
+      });
+      mount(t, SCREEN, `${PATH}/tests`);
+      if (further) {
+        await screen.findByText('former');
+        toEnd();
+      }
+      await waitFor(() => expect(t.client.of(rows(t))).toHaveLength(further ? 2 : 1));
+      fireEvent.change(screen.getByLabelText('State'), { target: { value: 'red' } });
+      expect(await screen.findByText('red one')).toBeInTheDocument();
+      await former.give({});
+      expect(screen.getAllByTestId('github-owner.entry')).toHaveLength(1);
+      expect(screen.getByTestId('github-owner.entry')).toHaveTextContent('red one');
+      expect(screen.queryByTestId('github-owner.entries.failed')).toBeNull();
+      expect(screen.queryByTestId('github-owner.entries.rows.retry')).toBeNull();
+      cleanup();
+    }
+  });
+
+  it('asks nobody while the organizations of the user are unknown, and says so of a user without one', async () => {
+    const t = await taskWorld();
+    t.client.on(rows(t), () => entries());
+    act(() => t.store.update('me', (me) => ({ ...me, profile: null })));
+    mount(t, SCREEN, `${PATH}/tests`);
+    expect(await screen.findByTestId('github-owner.entries.empty')).toHaveTextContent('Reading the list…');
+    expect(t.client.of(rows(t))).toHaveLength(0);
+    profile(t);
+    expect(await screen.findByTestId('github-owner.entry')).toBeInTheDocument();
+    profile(t, []);
+    expect(await screen.findByTestId('github-owner.none')).toBeInTheDocument();
+    expect(t.client.of(rows(t))).toHaveLength(1);
+  });
+
+  it('shows a dash for a row without a result', async () => {
+    const t = await world();
+    t.client.on(rows(t), () => entries({ entries: [entry({ state: 'due', reason: 'future', result: null })] }));
+    mount(t, SCREEN, `${PATH}/tests`);
+    expect(await screen.findByTestId('github-owner.entry.result')).toHaveTextContent(/^–$/);
+    expect(screen.getByTestId('github-owner.entry.reason')).toHaveTextContent('time lies in the future');
   });
 
   it('keeps the filters for a repository the hub does not know, and names the number of filtered rows alone', async () => {

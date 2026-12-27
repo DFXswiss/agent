@@ -230,7 +230,7 @@ def task_prompts(connection: Connection, task_ids: Sequence[UUID | str]) -> dict
 PROMPTS_SINCE_SQL = (
     "SELECT e.task_id::text, e.id::text, e.scope_id::text, e.scope_seq, e.received_at, e.author_id::text"
     " FROM unnest(%s::uuid[], %s::timestamptz[]) AS b(task_id, since) JOIN hub.event e ON e.task_id = b.task_id"
-    " AND e.kind = 'prompt' AND (b.since IS NULL OR e.received_at >= b.since)"
+    " AND e.kind = 'prompt' AND e.received_at >= COALESCE(b.since, '-infinity'::timestamptz)"
     " JOIN hub.task t ON t.id = e.task_id AND t.wg_id = e.scope_id"
     " WHERE NOT EXISTS (SELECT 1 FROM hub.prompt_withdrawal w WHERE w.event_id = e.id AND w.withdrawn_at IS NOT NULL)"
     " ORDER BY e.task_id, e.scope_seq"
@@ -238,8 +238,10 @@ PROMPTS_SINCE_SQL = (
 """The prompts of each task received since its time (all of them for NULL), in event order, without the withdrawn ones.
 Read from the index `event_task_prompt_route` alone (migration `20261215234413_prompt_route_start_index`): the rows of
 hub.event hold the sealed prompt, and the prompts of a task lie spread over the table in the order the hub received
-them, so reading them from the table took seconds when its pages were not cached (ADR-1191, KONZEPT E-87). The IDs
-come as text, as `Prompt` holds them (no conversion per row in the hub)."""
+them, so reading them from the table took seconds when its pages were not cached (ADR-1191, KONZEPT E-87). The time is
+a condition of the index as well, so only the pages from it on are read: as `b.since IS NULL OR ...` it was a filter of
+the join, and every read went through all prompts of the task, one page after the other. The IDs come as text, as
+`Prompt` holds them (no conversion per row in the hub)."""
 
 
 def _prompts_since(connection: Connection, since: Mapping[str, datetime | None]) -> dict[str, list[Prompt]]:
