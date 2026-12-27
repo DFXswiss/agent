@@ -1,6 +1,7 @@
 // Credential records (04-crypto.md section 4.4), twin of `agent_hub.crypto.credential`. Header key set exactly
 // `HEADER_KEYS`; `ct = AES-GCM(k_cred, body, AAD = canonical(header))` with `k_cred = HKDF(CK_e, salt = header.salt,
 // info = P || "credential")`; `sig = Ed25519_author(P || "credential-sig\0" || canonical(header) || ct_raw)`.
+import { API_KEY_KINDS, SUBSCRIPTION_KINDS } from '../subscriptions/kinds';
 import { fail } from './errors';
 import * as F from './fields';
 import { credentialKey, SALT_BYTES } from './kdf';
@@ -11,20 +12,17 @@ import * as signed from './signed';
 export const VERSION = 1;
 export const ALG = 'A256GCM-HKDF';
 export const HEADER_KEYS = ['v', 'alg', 'id', 'owner', 'kind', 'version', 'epoch', 'author', 'ts', 'salt', 'nonce'];
-export const KINDS = [
+export const KINDS: readonly string[] = [
   'github',
-  'anthropic_api_key',
-  'claude_subscription',
+  // the API key and the subscription login of every provider, from the registry of the kinds (ADR-3383)
+  ...API_KEY_KINDS,
+  ...SUBSCRIPTION_KINDS,
   'mailbox',
   'dfx_debug',
   'personal_rules',
   'kas',
   'cloudflare_pages',
   'telegram_bot',
-  // the second agent program's API key and subscription login, records under `CK` like the first program's (the owner
-  // decision of 2026-12-14, ADR-1027)
-  'openai_api_key',
-  'openai_subscription',
   // the mission every orchestrator of the user shares
   'orchestrator_mission',
   'orchestrator_repositories',

@@ -1,0 +1,8 @@
+{
+  "source": "src/agent_guest/control_routes/prompts.py",
+  "why": "A prompt waits only for one program to start.",
+  "found": {
+    "agent_starting | provider | claude": 1,
+    "startup | provider | claude": 1
+  }
+}

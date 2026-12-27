@@ -1,0 +1,806 @@
+"""Find the places that treat one kind of subscription apart from the others (ADR-3383).
+
+`contracts/subscriptions/kinds.json` is the one registry of the kinds, and the only place that may name one. This
+script scans the platform's code (`ROOTS`) for everything else that names or singles out a kind:
+
+- `kind`: a registered kind in a string, in SQL text, in a catalog key or as an object key;
+- `built`: a kind put together from its parts (`f"{family}_subscription"`);
+- `alias`: a use of a constant that holds some of the registered kinds, but not all of them, also through imports;
+- `provider`: a comparison with the family, the agent program or the agent name of some kinds, but not of all, and a
+  table with such keys;
+- `term`: a code or field name that means one kind (`first_program_only`, `program_records`);
+- `text`: a text that calls a kind "first program", "second program" or "program record".
+
+Comments and docstrings decide nothing and are not scanned. Excluded by rule, never by an entry (`excluded`): applied
+SQL migrations, raise files and records of contract changes, which are immutable history; generated files, which say
+so in their first lines; and the shipped copies of a contract. `contracts/` itself is not scanned, since a schema has
+to list its values.
+
+What is still to be repaired stands in the allow-list `tests/platform/subscription_kinds/<owner>/`, one file per
+source file, so a repair deletes or shortens a file nobody else changes. The list only shrinks:
+`tests/platform/test_subscription_kinds_ceiling.py` compares it with the one of develop.
+
+`make platform-lint` runs this script, so it is part of the static checks of every pull request.
+
+    python3 scripts/subscription_kinds.py            # what is neither repaired nor listed, or listed but gone
+    python3 scripts/subscription_kinds.py --all      # every place found, with its line
+    python3 scripts/subscription_kinds.py --shrink   # takes repaired places off the allow-list; it never adds one
+"""
+
+from __future__ import annotations
+
+import ast
+import json
+import re
+import sys
+from bisect import bisect_left
+from collections import Counter
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from dataclasses import dataclass, field
+from functools import cached_property
+from pathlib import Path
+from typing import Any
+
+ROOT = Path(__file__).resolve().parents[1]
+REGISTRY = "contracts/subscriptions/kinds.json"
+PACKAGES = ("src/agent_hub", "src/agent_runner")
+"""The packages that ship a byte copy of the registry (`subscription_kinds.json`) and the same reader of it
+(`subscription_kinds.py`): neither may import the other."""
+TWIN = "web/src/core/subscriptions/kinds.ts"
+"""The registry of the web client, a typed module that a test keeps equal to `REGISTRY`."""
+ROOTS = ("src/agent_hub", "src/agent_runner", "src/agent_platform", "src/agent_guest", "web/src")
+"""The platform's code. The legacy packages (`agent_cli`, `agent_core`) know no subscription record, and
+`agent_doubles` imitates the providers for tests."""
+SUFFIXES = frozenset({".py", ".ts", ".tsx", ".json", ".md", ".sql"})
+ALLOW_LIST = "tests/platform/subscription_kinds"
+OWNERS = {
+    "part-a": "choosing, placing and running sessions, and quota",
+    "part-b": "personal subscriptions, login, renewal and the shape of the API",
+    "part-c": "value overview #3384, hourly chart #3385, web texts #3386 and audit #3387",
+    "part-d": "the records of an organization's subscriptions, #3322, #3327 and #3329",
+}
+"""Who repairs the places of a directory of the allow-list."""
+FIELDS = ("kind", "family", "program", "agent", "api_key_kind", "name")
+KIND = re.compile(r"[a-z]+(?:_[a-z]+)*_subscription")
+"""The form of a kind: the scan finds a kind put together from its parts by its ending."""
+PROVIDER_FIELDS = ("family", "program", "agent")
+
+TERM = re.compile(
+    r"(?<![a-z])(?:first|second)_program|(?<![a-z])program_records?(?![a-z])|(?<![a-z])org_program(?![a-z])"
+)
+"""A code, field or switch name that means one kind."""
+TEXT = re.compile(
+    r"\b(?:first|second)[ -](?:agent )?programs?\b|\bprogram records?\b"
+    r"|\b(?:erste[nrs]?|zweite[nrs]?) (?:Agent(?:en)?-?)?Programm(?:s|e|en)?\b|\bProgramm-?Datens[aä]tz",
+    re.IGNORECASE,
+)
+STATEMENT = re.compile(r"\s*(?:SELECT|INSERT|UPDATE|DELETE|WITH)\b")
+"""A whole SQL statement: naming the kind there is the finding, and running the statement is none of its own."""
+HISTORY = ("/migrations/", "/runner_raises/", "/contract_changes/")
+"""Folders of files that are never changed after their merge."""
+GENERATED = re.compile(r"generated[^\n]{0,40}do not edit", re.IGNORECASE)
+WRAPPERS = frozenset({"frozenset", "set", "tuple", "list", "sorted", "dict", "MappingProxyType"})
+
+
+@dataclass(frozen=True)
+class Registry:
+    """The entries of the registry, in its order."""
+
+    entries: tuple[Mapping[str, str], ...]
+
+    @cached_property
+    def kinds(self) -> tuple[str, ...]:
+        return tuple(entry["kind"] for entry in self.entries)
+
+    @cached_property
+    def marks(self) -> dict[str, str]:
+        """The family, program and agent names, each with its kind."""
+        return {entry[name]: entry["kind"] for entry in self.entries for name in PROVIDER_FIELDS}
+
+    @cached_property
+    def pattern(self) -> re.Pattern[str]:
+        return re.compile(rf"(?<![\w$])(?:{'|'.join(self.kinds)})(?![\w$])")
+
+    def named(self, text: str) -> frozenset[str]:
+        """The kinds a text names as whole words."""
+        return frozenset(self.pattern.findall(text)) if "_subscription" in text else frozenset()
+
+    def some(self, found: Iterable[str]) -> bool:
+        """Whether these are some of the kinds, but not all of them."""
+        kinds = set(found)
+        return bool(kinds) and len(kinds) < len(self.kinds)
+
+    def shown(self, values: Iterable[str]) -> str:
+        """The family, program and agent names among `values`."""
+        return ",".join(sorted(set(values) & self.marks.keys()))
+
+    def providers(self, values: Iterable[str]) -> frozenset[str]:
+        """The kinds whose family, program or agent name is one of `values`."""
+        return frozenset(self.marks[value] for value in values if value in self.marks)
+
+
+@dataclass(frozen=True)
+class Found:
+    source: str
+    where: str
+    shape: str
+    what: str
+    line: int
+
+    @property
+    def key(self) -> str:
+        """What an entry of the allow-list names: no line, so moved lines keep it."""
+        return f"{self.where} | {self.shape} | {self.what}"
+
+
+def load_registry(root: Path = ROOT) -> Registry:
+    document = json.loads((root / REGISTRY).read_text(encoding="utf-8"))
+    return Registry(tuple(document["kinds"]))
+
+
+def registry_problems(root: Path = ROOT) -> list[str]:
+    """What is wrong with the registry itself or with a shipped copy of it. `web/tests/core/subscriptions/kinds.test.ts`
+    compares the twin of the web."""
+    problems: list[str] = []
+    entries = load_registry(root).entries
+    for number, entry in enumerate(entries):
+        if tuple(entry) != FIELDS or not all(isinstance(value, str) and value for value in entry.values()):
+            problems.append(f"{REGISTRY}: entry {number} does not hold exactly the texts {', '.join(FIELDS)}")
+        elif not KIND.fullmatch(entry["kind"]):
+            problems.append(f"{REGISTRY}: {entry['kind']} is no name of the form <provider>_subscription")
+    for name in FIELDS:
+        values = [entry.get(name) for entry in entries]
+        problems += [f"{REGISTRY}: two entries with the {name} {value}" for value in values if values.count(value) > 1][
+            :1
+        ]
+    for package in PACKAGES:
+        if (root / package / "subscription_kinds.json").read_bytes() != (root / REGISTRY).read_bytes():
+            problems.append(f"{package}/subscription_kinds.json is no byte copy of {REGISTRY}")
+    readers = {(root / package / "subscription_kinds.py").read_bytes() for package in PACKAGES}
+    if len(readers) > 1:
+        problems.append(f"the readers subscription_kinds.py of {' and '.join(PACKAGES)} differ")
+    return problems
+
+
+def excluded(source: str, text: str, copied: bool) -> bool:
+    """The rule for what is no place to repair (module docstring); `copied` says that `contracts/` holds the same
+    bytes."""
+    if source == TWIN or any(folder in source for folder in HISTORY):
+        return True
+    return copied or bool(GENERATED.search(text[:600]))
+
+
+def relevant(
+    registry: Registry, texts: Mapping[str, str], holders: Callable[[Mapping[str, str]], Iterable[str]]
+) -> dict[str, str]:
+    """The modules that can hold a finding, so the others need no parsing: those whose text shows a kind, a provider,
+    a term or a word for one kind, and those that name a constant holding one. `holders` gives the constants of some
+    modules that name a kind or a provider."""
+    marks = "|".join(re.escape(mark) for mark in registry.marks)
+    seed = re.compile(rf"_subscription\b|['\"`](?:{marks})['\"`]|{TERM.pattern}")
+    chosen = {name for name, text in texts.items() if seed.search(text) or TEXT.search(text)}
+    words = {name: frozenset(re.findall(r"[\w$]+", text)) for name, text in texts.items() if name not in chosen}
+    known: set[str] = set()
+    while new := set(holders({name: texts[name] for name in texts if name in chosen})) - known:
+        known |= new
+        reached = {name for name, used in words.items() if used & new}
+        chosen |= reached
+        words = {name: used for name, used in words.items() if name not in reached}
+    return {name: text for name, text in texts.items() if name in chosen}
+
+
+# --- Python -----------------------------------------------------------------------------------------------------------
+
+
+@dataclass
+class Module:
+    """What a module binds at its top level: its constants and its imports."""
+
+    tree: ast.Module
+    constants: dict[str, ast.expr] = field(default_factory=dict)
+    imports: dict[str, tuple[str, str | None]] = field(default_factory=dict)
+
+
+def bound(target: ast.expr, value: ast.expr) -> Iterator[tuple[str, ast.expr]]:
+    """Each name an assignment binds with its value (`A = 1`, `A, B = 1, 2`)."""
+    if isinstance(target, ast.Name):
+        yield target.id, value
+    elif isinstance(target, ast.Tuple) and isinstance(value, ast.Tuple) and len(target.elts) == len(value.elts):
+        for name, part in zip(target.elts, value.elts, strict=True):
+            yield from bound(name, part)
+
+
+def module_of(name: str, text: str) -> Module:
+    """`name` is the dotted name of the module, which a relative import starts from."""
+    module = Module(ast.parse(text))
+    for node in ast.walk(module.tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                if alias.asname:
+                    module.imports[alias.asname] = (alias.name, None)
+        elif isinstance(node, ast.ImportFrom):
+            base = node.module or ""
+            if node.level:
+                base = ".".join([*name.split(".")[: -node.level], *([base] if base else [])])
+            for alias in node.names:
+                module.imports[alias.asname or alias.name] = (base, alias.name)
+    for statement in module.tree.body:
+        if isinstance(statement, ast.Assign):
+            for target in statement.targets:
+                module.constants.update(bound(target, statement.value))
+        elif isinstance(statement, ast.AnnAssign) and statement.value and isinstance(statement.target, ast.Name):
+            module.constants[statement.target.id] = statement.value
+    return module
+
+
+class Python:
+    """The modules of the scan, by dotted name, and what a constant of one of them holds."""
+
+    def __init__(self, texts: Mapping[str, str], parsed: dict[str, Module] | None = None) -> None:
+        """`parsed` keeps the modules of an earlier scan of the same texts."""
+        parsed = {} if parsed is None else parsed
+        for name, text in texts.items():
+            if name not in parsed:
+                parsed[name] = module_of(name, text)
+        self.modules = {name: parsed[name] for name in texts}
+        self._held: dict[tuple[str, str], frozenset[str]] = {}
+
+    def constant(self, module: str, name: str) -> frozenset[str]:
+        """The strings the constant `name` of `module` holds, followed through its imports."""
+        key = (module, name)
+        if key not in self._held:
+            self._held[key] = frozenset()  # a cycle holds nothing
+            found = self.modules.get(module)
+            if found is None:
+                return frozenset()
+            if name in found.constants:
+                self._held[key] = self.strings(module, found.constants[name])
+            elif name in found.imports:
+                base, attribute = found.imports[name]
+                self._held[key] = self.constant(base, attribute) if attribute else frozenset()
+        return self._held[key]
+
+    def holders(self, registry: Registry) -> Iterator[str]:
+        """The constants that name a kind or a provider."""
+        for module, found in self.modules.items():
+            for name in found.constants:
+                held = self.constant(module, name)
+                if registry.providers(held) or any(registry.named(text) for text in held):
+                    yield name
+
+    def strings(self, module: str, node: ast.expr | None) -> frozenset[str]:
+        """The strings an expression holds, as far as it is made of constants."""
+        if isinstance(node, ast.Constant):
+            return frozenset({node.value}) if isinstance(node.value, str) else frozenset()
+        if isinstance(node, ast.Name):
+            return self.constant(module, node.id)
+        if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name):
+            return self._attribute(module, node.value.id, node.attr)
+        if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Sub):
+            return self.strings(module, node.left) - self.strings(module, node.right)
+        if isinstance(node, ast.JoinedStr):
+            return frozenset({"".join(" ".join(sorted(self.strings(module, part))) for part in node.values)})
+        parts: Sequence[ast.expr | None] = ()
+        if isinstance(node, ast.BinOp):
+            parts = (node.left, node.right)
+        elif isinstance(node, ast.Tuple | ast.List | ast.Set):
+            parts = node.elts
+        elif isinstance(node, ast.Dict):
+            parts = (*node.keys, *node.values)
+        elif isinstance(node, ast.FormattedValue | ast.Starred):
+            parts = (node.value,)
+        elif isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in WRAPPERS:
+            parts = node.args
+        return frozenset[str]().union(*(self.strings(module, part) for part in parts))
+
+    def _attribute(self, module: str, base: str, name: str) -> frozenset[str]:
+        found = self.modules[module].imports.get(base)
+        if found is None:
+            return frozenset()
+        package, attribute = found
+        return self.constant(f"{package}.{attribute}" if attribute else package, name)
+
+
+def python_docstrings(tree: ast.Module) -> set[int]:
+    """The IDs of the string nodes that only document: every string that is a statement of its own."""
+    return {
+        id(node.value)
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Expr) and isinstance(node.value, ast.Constant) and isinstance(node.value.value, str)
+    }
+
+
+class PythonScan:
+    """The findings of one Python module."""
+
+    def __init__(self, registry: Registry, python: Python, module: str, source: str) -> None:
+        self.registry, self.python, self.module, self.source = registry, python, module, source
+        self.found: list[Found] = []
+        self.silent = python_docstrings(python.modules[module].tree)
+
+    def run(self) -> list[Found]:
+        for statement in self.python.modules[self.module].tree.body:
+            self.visit(statement, "")
+        return self.found
+
+    def add(self, node: ast.AST, where: str, shape: str, what: str) -> None:
+        self.found.append(Found(self.source, where or "(module)", shape, what, getattr(node, "lineno", 0)))
+
+    def visit(self, node: ast.AST, where: str) -> None:
+        if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef):
+            where = f"{where}.{node.name}" if where else node.name
+        elif not where and isinstance(node, ast.Assign | ast.AnnAssign):
+            target = node.targets[0] if isinstance(node, ast.Assign) else node.target
+            where = ",".join(name.id for name in ast.walk(target) if isinstance(name, ast.Name))
+        self.judge(node, where)
+        if isinstance(node, ast.Import | ast.ImportFrom):
+            return
+        for child in ast.iter_child_nodes(node):
+            self.visit(child, where)
+
+    def judge(self, node: ast.AST, where: str) -> None:
+        if isinstance(node, ast.Constant) and isinstance(node.value, str) and id(node) not in self.silent:
+            for shape, what in texts_of(self.registry, node.value):
+                self.add(node, where, shape, what)
+        elif isinstance(node, ast.JoinedStr):
+            if any(
+                isinstance(part, ast.Constant) and str(part.value).startswith("_subscription") for part in node.values
+            ):
+                self.add(node, where, "built", "_subscription")
+        elif isinstance(node, ast.Name | ast.Attribute) and isinstance(node.ctx, ast.Load):
+            held = [text for text in self.python.strings(self.module, node) if not STATEMENT.match(text)]
+            if self.registry.some(kind for text in held for kind in self.registry.named(text)):
+                self.add(node, where, "alias", node.id if isinstance(node, ast.Name) else node.attr)
+        elif isinstance(node, ast.Compare):
+            for side in (node.left, *node.comparators):
+                self.provider(side, where, self.python.strings(self.module, side))
+        elif isinstance(node, ast.MatchValue):
+            self.provider(node, where, self.python.strings(self.module, node.value))
+        elif isinstance(node, ast.Dict):
+            keys = [self.python.strings(self.module, key) for key in node.keys if key is not None]
+            self.provider(node, where, frozenset[str]().union(*keys))
+
+    def provider(self, node: ast.AST, where: str, values: frozenset[str]) -> None:
+        kinds = self.registry.providers(values)
+        if self.registry.some(kinds):
+            self.add(node, where, "provider", self.registry.shown(values))
+
+
+def texts_of(registry: Registry, text: str) -> Iterator[tuple[str, str]]:
+    """The shapes a text shows by itself: the kinds it names, the terms and the words for one kind."""
+    for kind in sorted(registry.named(text)):
+        yield "kind", kind
+    for match in sorted({match.group(0) for match in TERM.finditer(text)}):
+        yield "term", match
+    for match in sorted({match.group(0).lower() for match in TEXT.finditer(text)}):
+        yield "text", match
+
+
+# --- TypeScript -------------------------------------------------------------------------------------------------------
+
+TOKEN = re.compile(
+    r"(?P<string>'(?:\\.|[^'\\\n])*'|\"(?:\\.|[^\"\\\n])*\")"
+    r"|(?P<template>`(?:\\.|[^`\\])*`)"
+    r"|(?P<name>[A-Za-z_$][\w$]*)"
+    r"|(?P<sign>[=!]==?|=>|[^\s\w])"
+)
+COMMENT_OR_TEXT = re.compile(
+    r"'(?:\\.|[^'\\\n])*'|\"(?:\\.|[^\"\\\n])*\"|`(?:\\.|[^`\\])*`"
+    r"|(?<=[(,=:\[!&|?{};])(?P<gap>\s*)/(?![/*])(?:\\.|\[(?:\\.|[^\]\\\n])*\]|[^/\\\n\[])+/"
+    r"|(?P<comment>//[^\n]*|/\*.*?\*/)",
+    re.DOTALL,
+)
+DECLARED = re.compile(
+    r"^(?:export )?(?:default )?(?:declare )?(?:async )?(?:const enum|const|let|function\*?|class|interface|type|enum) "
+    r"(?P<name>[\w$]+)",
+    re.MULTILINE,
+)
+CONSTANT = re.compile(r"^(?:export )?const (?P<name>[\w$]+)", re.MULTILINE)
+IMPORTED = re.compile(
+    r"^(?:import|export) (?:type )?(?:[\w$]+, )?\{(?P<names>[^}]*)\} from '(?P<path>[^']+)'", re.MULTILINE
+)
+NAMESPACE = re.compile(r"^import \* as (?P<name>[\w$]+) from '(?P<path>[^']+)'", re.MULTILINE)
+
+
+@dataclass(frozen=True)
+class Token:
+    form: str
+    text: str
+    start: int
+
+    @property
+    def value(self) -> str:
+        return self.text[1:-1] if self.form in {"string", "template"} else self.text
+
+
+def without_comments(text: str) -> str:
+    """The source with its comments blanked, so every offset and line stays."""
+
+    def blank(match: re.Match[str]) -> str:
+        if match.group("comment") is None:
+            return match.group(0)
+        return re.sub(r"[^\n]", " ", match.group(0))
+
+    return COMMENT_OR_TEXT.sub(blank, text)
+
+
+def tokens_of(code: str) -> list[Token]:
+    return [Token(str(match.lastgroup), match.group(0), match.start()) for match in TOKEN.finditer(code)]
+
+
+class Script:
+    """One TypeScript module: its code without comments, its tokens, its declarations and its imports."""
+
+    def __init__(self, source: str, text: str) -> None:
+        self.source = source
+        self.code = without_comments(text)
+        self.tokens = tokens_of(self.code)
+        self.starts = [token.start for token in self.tokens]
+        self.constants = {match.group("name"): match.end() for match in CONSTANT.finditer(self.code)}
+        self.declared = [(match.start(), match.group("name")) for match in DECLARED.finditer(self.code)]
+        self.imports: dict[str, tuple[str, str]] = {}
+        self.silent: list[tuple[int, int]] = []
+        for match in IMPORTED.finditer(self.code):
+            self.silent.append(match.span())
+            for part in match.group("names").split(","):
+                names = part.replace("type ", "").split(" as ")
+                if names[0].strip():
+                    self.imports[names[-1].strip()] = (match.group("path"), names[0].strip())
+        self.namespaces = {match.group("name"): match.group("path") for match in NAMESPACE.finditer(self.code)}
+
+    def where(self, offset: int) -> str:
+        """The top-level declaration a place stands in."""
+        before = [name for start, name in self.declared if start <= offset]
+        return before[-1] if before else "(module)"
+
+    def line(self, offset: int) -> int:
+        return self.code.count("\n", 0, offset) + 1
+
+    def constant(self, name: str) -> list[Token] | None:
+        """The tokens of the value of a top-level constant, None for a function or no constant."""
+        if name not in self.constants:
+            return None
+        rest = self.tokens[bisect_left(self.starts, self.constants[name]) :]
+        depth, value = 0, None
+        for position, token in enumerate(rest):
+            if token.text in {"(", "[", "{", "<"}:
+                depth += 1
+            elif token.text in {")", "]", "}", ">"}:
+                depth -= 1
+            elif token.text == "=>":
+                return None
+            elif token.text == "=" and depth == 0 and value is None:
+                value = position + 1
+            elif token.text == ";" and depth == 0:
+                return rest[value:position] if value is not None else None
+        return None
+
+
+class Scripts:
+    """The TypeScript modules of the scan and what a constant of one of them holds."""
+
+    def __init__(self, texts: Mapping[str, str], parsed: dict[str, Script] | None = None) -> None:
+        """`parsed` keeps the modules of an earlier scan of the same texts."""
+        parsed = {} if parsed is None else parsed
+        for source, text in texts.items():
+            if source not in parsed:
+                parsed[source] = Script(source, text)
+        self.modules = {source: parsed[source] for source in texts}
+        self._held: dict[tuple[str, str], frozenset[str]] = {}
+
+    def resolve(self, source: str, path: str) -> str | None:
+        """The module a relative import names."""
+        if not path.startswith("."):
+            return None
+        parts = source.split("/")[:-1]
+        for step in path.split("/"):
+            if step == "..":
+                parts = parts[:-1]
+            elif step != ".":
+                parts = [*parts, step]
+        base = "/".join(parts)
+        return next(
+            (
+                name
+                for name in (f"{base}.ts", f"{base}.tsx", f"{base}/index.ts", f"{base}/index.tsx")
+                if name in self.modules
+            ),
+            None,
+        )
+
+    def held(self, source: str | None, name: str) -> frozenset[str]:
+        """The strings the constant `name` of a module holds, followed through its imports."""
+        if source is None:
+            return frozenset()
+        key = (source, name)
+        if key not in self._held:
+            self._held[key] = frozenset()  # a cycle holds nothing
+            script = self.modules[source]
+            value = script.constant(name)
+            if value is not None:
+                parts = [
+                    frozenset({token.value}) if token.form in {"string", "template"} else self.held(source, token.text)
+                    for token in value
+                    if token.form != "sign"
+                ]
+                self._held[key] = frozenset[str]().union(*parts)
+            elif name in script.imports:
+                path, original = script.imports[name]
+                self._held[key] = self.held(self.resolve(source, path), original)
+        return self._held[key]
+
+    def holders(self, registry: Registry) -> Iterator[str]:
+        """The constants that name a kind or a provider."""
+        for source, script in self.modules.items():
+            for name in script.constants:
+                held = self.held(source, name)
+                if registry.providers(held) or any(registry.named(text) for text in held):
+                    yield name
+
+    def scan(self, registry: Registry, source: str) -> list[Found]:
+        script = self.modules[source]
+        found: list[Found] = []
+
+        def add(offset: int, shape: str, what: str) -> None:
+            found.append(Found(source, script.where(offset), shape, what, script.line(offset)))
+
+        def values(token: Token, before: Token | None, first: Token | None) -> frozenset[str]:
+            if token.form in {"string", "template"}:
+                return frozenset({token.value})
+            if token.form != "name":
+                return frozenset()
+            spread = first is not None and first.text == "."
+            if before is not None and before.text == "." and not spread:
+                path = script.namespaces.get(first.text) if first is not None else None
+                return self.held(self.resolve(source, path), token.text) if path is not None else frozenset()
+            return self.held(source, token.text)
+
+        for match in registry.pattern.finditer(script.code):
+            add(match.start(), "kind", match.group(0))
+        for pattern, shape in ((TERM, "term"), (TEXT, "text")):
+            for match in pattern.finditer(script.code):
+                add(match.start(), shape, match.group(0) if shape == "term" else match.group(0).lower())
+        for match in re.finditer(r"\}_subscription\b", script.code):
+            add(match.start(), "built", "_subscription")
+
+        padded: list[Token | None] = [None, None, *script.tokens, None, None]
+        for index, token in enumerate(script.tokens, start=2):
+            first, before, after = padded[index - 2], padded[index - 1], padded[index + 1]
+            held = values(token, before, first)
+            if token.form == "name" and not any(start <= token.start < end for start, end in script.silent):
+                declares = before is not None and before.text in {"const", "let"}
+                if not declares and registry.some(kind for text in held for kind in registry.named(text)):
+                    add(token.start, "alias", token.text)
+            signs = {side.text for side in (before, after) if side is not None}
+            if signs & {"===", "!==", "==", "!=", "case"} and registry.some(registry.providers(held)):
+                add(token.start, "provider", registry.shown(held))
+        for match in re.finditer(r"\[([^\[\]]*)\](?: as const)?\)?\.includes\(", script.code):
+            listed = {token.value for token in tokens_of(match.group(1)) if token.form == "string"}
+            if registry.some(registry.providers(listed)):
+                add(match.start(), "provider", registry.shown(listed))
+        return found
+
+
+# --- catalogs and other texts -----------------------------------------------------------------------------------------
+
+
+def catalog_scan(registry: Registry, source: str, text: str) -> list[Found]:
+    """A JSON file: its keys and its texts. A key may name a kind when the same key stands there for every kind, which
+    is how a catalog holds the words of each."""
+    found: list[Found] = []
+    lines = text.splitlines()
+
+    def add(key: str, shape: str, what: str) -> None:
+        line = next((number for number, content in enumerate(lines, start=1) if json.dumps(key)[1:-1] in content), 0)
+        found.append(Found(source, key, shape, what, line))
+
+    def visit(value: Any, path: str) -> None:
+        if isinstance(value, dict):
+            for key, part in value.items():
+                named = registry.named(key)
+                complete = all(key.replace(kind, other) in value for kind in named for other in registry.kinds)
+                for shape, what in texts_of(registry, key):
+                    if shape != "kind" or not complete:
+                        add(key, shape, what)
+                visit(part, key)
+        elif isinstance(value, list):
+            for part in value:
+                visit(part, path)
+        elif isinstance(value, str):
+            for shape, what in texts_of(registry, value):
+                add(path, shape, what)
+
+    visit(json.loads(text), "(file)")
+    return found
+
+
+def prose_scan(registry: Registry, source: str, text: str) -> list[Found]:
+    """A Markdown file the platform ships, by the heading a line stands under."""
+    found: list[Found] = []
+    heading, fenced = "(top)", False
+    for number, line in enumerate(text.splitlines(), start=1):
+        if line.lstrip().startswith("```"):
+            fenced = not fenced
+        elif line.startswith("#") and not fenced:
+            heading = line.lstrip("# ").strip()
+        found += [Found(source, heading, shape, what, number) for shape, what in texts_of(registry, line)]
+    return found
+
+
+# --- the whole tree ---------------------------------------------------------------------------------------------------
+
+
+def sources(root: Path = ROOT) -> dict[str, str]:
+    """The scanned files with their texts, by their path from the root."""
+    sizes: dict[int, list[Path]] = {}
+    for path in (root / "contracts").rglob("*.json"):
+        sizes.setdefault(path.stat().st_size, []).append(path)
+    found: dict[str, str] = {}
+    for area in ROOTS:
+        for path in sorted((root / area).rglob("*")):
+            if path.suffix in SUFFIXES and path.is_file():
+                source, text = path.relative_to(root).as_posix(), path.read_text(encoding="utf-8")
+                same = sizes.get(path.stat().st_size, []) if path.suffix == ".json" else []
+                if not excluded(source, text, any(copy.read_bytes() == path.read_bytes() for copy in same)):
+                    found[source] = text
+    return found
+
+
+def module_name(source: str) -> str:
+    return source.removeprefix("src/").removesuffix(".py").removesuffix("/__init__").replace("/", ".")
+
+
+def scan(registry: Registry, texts: Mapping[str, str]) -> list[Found]:
+    """Every place of `texts` that names or singles out a kind."""
+    modules: dict[str, Module] = {}
+    pages: dict[str, Script] = {}
+    python = Python(
+        relevant(
+            registry,
+            {module_name(source): text for source, text in texts.items() if source.endswith(".py")},
+            lambda some: Python(some, modules).holders(registry),
+        ),
+        modules,
+    )
+    scripts = Scripts(
+        relevant(
+            registry,
+            {source: text for source, text in texts.items() if source.endswith((".ts", ".tsx"))},
+            lambda some: Scripts(some, pages).holders(registry),
+        ),
+        pages,
+    )
+    found: list[Found] = []
+    for source, text in texts.items():
+        if source.endswith(".py"):
+            if module_name(source) in python.modules:
+                found += PythonScan(registry, python, module_name(source), source).run()
+        elif source.endswith((".ts", ".tsx")):
+            if source in scripts.modules:
+                found += scripts.scan(registry, source)
+        elif source.endswith(".json"):
+            found += catalog_scan(registry, source, text)
+        else:
+            found += prose_scan(registry, source, text)
+    return found
+
+
+def counted(found: Iterable[Found]) -> dict[str, Counter[str]]:
+    """Source -> how often each key was found there."""
+    counts: dict[str, Counter[str]] = {}
+    for place in found:
+        counts.setdefault(place.source, Counter())[place.key] += 1
+    return counts
+
+
+# --- the allow-list ---------------------------------------------------------------------------------------------------
+
+
+def entry_name(source: str) -> str:
+    """The name of the entry of a source file: its path, with `__` for `/`."""
+    return f"{source.replace('/', '__')}.json"
+
+
+def load_allow_list(root: Path = ROOT) -> dict[str, dict[str, Any]]:
+    """`<owner>/<file name>` -> the entry."""
+    folder = root / ALLOW_LIST
+    return {
+        path.relative_to(folder).as_posix(): json.loads(path.read_text(encoding="utf-8"))
+        for path in sorted(folder.rglob("*.json"))
+    }
+
+
+def list_problems(entries: Mapping[str, Mapping[str, Any]]) -> list[str]:
+    """What breaks the form of the allow-list."""
+    problems: list[str] = []
+    seen: dict[tuple[str, str], str] = {}
+    for name, entry in entries.items():
+        owner, _, file = name.partition("/")
+        if owner not in OWNERS:
+            problems.append(f"{name}: no owner {owner}")
+        if set(entry) != {"source", "why", "found"}:
+            problems.append(f"{name}: the fields are source, why and found")
+            continue
+        if file != entry_name(entry["source"]):
+            problems.append(f"{name}: the file of {entry['source']} is {entry_name(entry['source'])}")
+        if not str(entry["why"]).strip():
+            problems.append(f"{name}: no reason")
+        if not entry["found"]:
+            problems.append(f"{name}: no place left, delete the file")
+        for key, count in entry["found"].items():
+            if type(count) is not int or count < 1:
+                problems.append(f"{name}: {key}: {count!r} is no count")
+            place = (entry["source"], key)
+            if place in seen:
+                problems.append(f"{name}: {key} stands in {seen[place]} as well")
+            seen[place] = name
+    return problems
+
+
+def listed(entries: Mapping[str, Mapping[str, Any]]) -> dict[str, Counter[str]]:
+    counts: dict[str, Counter[str]] = {}
+    for entry in entries.values():
+        counts.setdefault(entry["source"], Counter()).update(entry["found"])
+    return counts
+
+
+def more(left: Mapping[str, Counter[str]], right: Mapping[str, Counter[str]]) -> list[str]:
+    """What `left` holds more often than `right`, as `source: key (n, m)`."""
+    return [
+        f"{source}: {key} ({count}, {right.get(source, Counter())[key]})"
+        for source, keys in sorted(left.items())
+        for key, count in sorted(keys.items())
+        if count > right.get(source, Counter())[key]
+    ]
+
+
+def shrink(root: Path, found: Mapping[str, Counter[str]]) -> list[str]:
+    """Take what is no longer found off the allow-list, and name the files changed; nothing is ever added."""
+    changed: list[str] = []
+    for name, entry in load_allow_list(root).items():
+        here = found.get(entry["source"], Counter())
+        kept = {key: min(count, here[key]) for key, count in entry["found"].items() if here[key]}
+        if kept == entry["found"]:
+            continue
+        path = root / ALLOW_LIST / name
+        if kept:
+            write_entry(path, {**entry, "found": kept})
+        else:
+            path.unlink()
+        changed.append(name)
+    return changed
+
+
+def write_entry(path: Path, entry: Mapping[str, Any]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(entry, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+
+
+def main(argv: Sequence[str], root: Path = ROOT) -> int:
+    if len(argv) > 1 or not set(argv) <= {"--all", "--shrink"}:
+        print(__doc__)
+        return 2
+    places = scan(load_registry(root), sources(root))
+    if "--all" in argv:
+        for place in places:
+            print(f"{place.source}:{place.line}: {place.key}")
+        return 0
+    found = counted(places)
+    if "--shrink" in argv:
+        for name in shrink(root, found):
+            print(f"shortened {ALLOW_LIST}/{name}")
+    entries = load_allow_list(root)
+    new, gone = more(found, listed(entries)), more(listed(entries), found)
+    problems = [
+        *registry_problems(root),
+        *(f"new: {place}" for place in new),
+        *(f"repaired, take it off the list: {place}" for place in gone),
+        *list_problems(entries),
+    ]
+    for problem in problems:
+        print(problem)
+    return 1 if problems else 0
+
+
+if __name__ == "__main__":  # pragma: no cover
+    sys.exit(main(sys.argv[1:]))

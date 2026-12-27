@@ -73,6 +73,7 @@ def tree(root: Path) -> Path:
         "src/agent_hub/unused/x.py": "# not imported",
         "src/agent_hub/top.py": "# a top-level module",
         "src/agent_hub/vm_packages.json": '{"sold": "one"}',
+        "src/agent_hub/subscription_kinds.json": '{"kinds": []}',
         "src/agent_hub/unnamed.json": '{"not": "named"}',
     }.items():
         (root / path).parent.mkdir(parents=True, exist_ok=True)
@@ -102,6 +103,7 @@ def test_the_key_follows_migrations_suite_scripts_and_the_packages_of_the_seed(
         "src/agent_hub/device/enroll.py",
         "src/agent_hub/top.py",
         "src/agent_hub/vm_packages.json",  # a named data file of a top-level module (`DATA_FILES`)
+        "src/agent_hub/subscription_kinds.json",
     ):
         before = cache_module.key(root, modules)
         (root / changed).write_text(f"# changed {changed}")
@@ -117,10 +119,13 @@ def test_the_key_of_the_repository_covers_the_seed_and_the_device_double(cache_m
     found = cache_module.inputs()
     assert cache_module.ROOT / "src/agent_hub/pulls/core_repos.json" in found
     # the seed writes the sold work VM size of `agent_hub/vm_size.py`, a top-level module that loads it from
-    # `vm_packages.json` (Review 1 of #2146); every other data file there, such as the feature switches the seed does
-    # not depend on, stays out
+    # `vm_packages.json` (Review 1 of #2146), and credential records of the registered kinds; every other data file
+    # there, such as the feature switches the seed does not depend on, stays out
     top = cache_module.ROOT / "src/agent_hub"
-    assert [path for path in found if path.parent == top and path.suffix == ".json"] == [top / "vm_packages.json"]
+    assert [path for path in found if path.parent == top and path.suffix == ".json"] == [
+        top / "subscription_kinds.json",
+        top / "vm_packages.json",
+    ]
 
 
 def test_the_postgres_tools_match_the_server(

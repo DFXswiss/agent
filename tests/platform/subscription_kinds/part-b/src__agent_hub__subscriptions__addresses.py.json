@@ -1,0 +1,8 @@
+{
+  "source": "src/agent_hub/subscriptions/addresses.py",
+  "why": "The kinds with an address are a list written by hand.",
+  "found": {
+    "KINDS | kind | claude_subscription": 1,
+    "KINDS | kind | openai_subscription": 1
+  }
+}

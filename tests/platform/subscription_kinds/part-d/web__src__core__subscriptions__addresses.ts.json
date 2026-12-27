@@ -1,0 +1,8 @@
+{
+  "source": "web/src/core/subscriptions/addresses.ts",
+  "why": "The addresses of the records are opened by a constant for each kind.",
+  "found": {
+    "PROGRAM_KIND | kind | openai_subscription": 1,
+    "ownProgramAddress | alias | PROGRAM_KIND": 2
+  }
+}

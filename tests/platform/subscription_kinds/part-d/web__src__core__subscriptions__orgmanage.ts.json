@@ -1,0 +1,17 @@
+{
+  "source": "web/src/core/subscriptions/orgmanage.ts",
+  "why": "The records of an organization are managed by a path of their own for each kind.",
+  "found": {
+    "bodyOf | provider | openai": 1,
+    "changeProgramOnce | alias | PROGRAM_KIND": 1,
+    "listed | alias | PROGRAM_KIND": 1,
+    "listed | term | program_records": 1,
+    "loadOrgManaged | provider | openai": 2,
+    "logoutManaged | provider | openai": 1,
+    "noteManaged | provider | openai": 1,
+    "programRows | term | program_records": 1,
+    "refuseSameAccount | term | program_records": 2,
+    "renameManaged | provider | openai": 1,
+    "revokeUrl | provider | openai": 1
+  }
+}

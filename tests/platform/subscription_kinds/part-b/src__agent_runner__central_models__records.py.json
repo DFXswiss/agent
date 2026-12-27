@@ -1,0 +1,7 @@
+{
+  "source": "src/agent_runner/central_models/records.py",
+  "why": "The central records hold only the subscriptions of one kind.",
+  "found": {
+    "SUBSCRIPTION_KINDS | alias | OPENAI_SUBSCRIPTION": 1
+  }
+}

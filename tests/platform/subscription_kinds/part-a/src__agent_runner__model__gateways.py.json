@@ -1,0 +1,9 @@
+{
+  "source": "src/agent_runner/model/gateways.py",
+  "why": "The gateway opens an access by comparing with one provider.",
+  "found": {
+    "_opened_target | provider | claude": 1,
+    "_ordered_entry | provider | claude": 2,
+    "owner_target | provider | claude": 3
+  }
+}

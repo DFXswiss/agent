@@ -1,0 +1,11 @@
+{
+  "source": "src/agent_hub/scheduler/reach.py",
+  "why": "Placement asks for the subscription of one kind only.",
+  "found": {
+    "OWN_SUBSCRIPTION | kind | claude_subscription": 1,
+    "Subscriptions | alias | OWN_SUBSCRIPTION": 1,
+    "Walk.first | provider | claude": 1,
+    "admin_subscriptions | alias | OWN_SUBSCRIPTION": 2,
+    "subscriptions | alias | OWN_SUBSCRIPTION": 2
+  }
+}

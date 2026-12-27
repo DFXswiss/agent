@@ -1,0 +1,9 @@
+{
+  "source": "src/agent_platform/cli.py",
+  "why": "A command and its help texts exist for one kind only.",
+  "found": {
+    "_credential_commands | text | second agent program": 3,
+    "cmd_set_program_subscription | kind | openai_subscription": 3,
+    "cmd_status | alias | KIND": 2
+  }
+}

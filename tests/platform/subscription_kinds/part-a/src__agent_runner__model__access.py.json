@@ -1,0 +1,10 @@
+{
+  "source": "src/agent_runner/model/access.py",
+  "why": "The upstream and the kinds of an access are chosen by comparing with one provider.",
+  "found": {
+    "KINDS_OF | provider | claude": 1,
+    "UPSTREAMS | provider | openai": 1,
+    "_by_record | provider | claude": 1,
+    "upstream_of | provider | claude": 1
+  }
+}

@@ -1,0 +1,10 @@
+{
+  "source": "src/agent_hub/agents/review_child.py",
+  "why": "A review session is chosen and allowed by the name of one program.",
+  "found": {
+    "FAMILY_OF | provider | codex-app-server": 1,
+    "decide | provider | claude-code": 1,
+    "decide | provider | codex-app-server,openai": 1,
+    "usable | provider | codex-app-server,openai": 1
+  }
+}

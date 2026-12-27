@@ -1,0 +1,7 @@
+{
+  "source": "src/agent_runner/relay/program_families.py",
+  "why": "The relay registers one family by its name.",
+  "found": {
+    "ensure_registered | provider | openai": 1
+  }
+}

@@ -1,0 +1,9 @@
+{
+  "source": "src/agent_hub/agents/programs.py",
+  "why": "The table of programs gives models, defaults and tools to one family only.",
+  "found": {
+    "FAMILY_DEFAULTS | provider | openai": 1,
+    "FAMILY_MODELS | provider | openai": 1,
+    "PROGRAM_TOOLS | provider | codex-app-server": 1
+  }
+}

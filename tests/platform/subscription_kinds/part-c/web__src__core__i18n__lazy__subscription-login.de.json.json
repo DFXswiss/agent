@@ -1,0 +1,8 @@
+{
+  "source": "web/src/core/i18n/lazy/subscription-login.de.json",
+  "why": "Texts of their own for the first and the second program; #3386 repairs them.",
+  "found": {
+    "refusal.first_program_full | term | first_program": 1,
+    "refusal.second_program_full | term | second_program": 1
+  }
+}

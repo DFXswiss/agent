@@ -1,0 +1,7 @@
+{
+  "source": "web/src/core/i18n/lazy/subscriptions.en.json",
+  "why": "A text names the second program; #3386 repairs it.",
+  "found": {
+    "source.program | text | second agent program": 1
+  }
+}

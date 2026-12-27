@@ -1,0 +1,7 @@
+{
+  "source": "src/agent_runner/login/program_login.py",
+  "why": "The login of one kind has a flow of its own.",
+  "found": {
+    "program_login | kind | openai_subscription": 2
+  }
+}

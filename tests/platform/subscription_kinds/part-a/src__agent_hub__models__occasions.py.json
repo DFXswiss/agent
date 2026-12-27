@@ -1,0 +1,16 @@
+{
+  "source": "src/agent_hub/models/occasions.py",
+  "why": "A new login wakes the sessions of each kind by a rule of its own.",
+  "found": {
+    "KINDS | alias | PROGRAM_KINDS": 1,
+    "KINDS | alias | SUBSCRIPTION": 1,
+    "PROGRAM_KINDS | kind | openai_subscription": 1,
+    "PROGRAM_SUBSCRIPTIONS | kind | openai_subscription": 1,
+    "SUBSCRIPTION,API_KEY | kind | claude_subscription": 1,
+    "credential_sessions | alias | PROGRAM_SUBSCRIPTIONS": 1,
+    "credential_sessions | alias | SUBSCRIPTION": 3,
+    "new_version | alias | PROGRAM_SUBSCRIPTIONS": 2,
+    "new_version | alias | SUBSCRIPTION": 1,
+    "new_version | provider | openai": 1
+  }
+}

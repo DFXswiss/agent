@@ -1,0 +1,7 @@
+{
+  "source": "src/agent_hub/features.py",
+  "why": "An existing switch covers the organization records of one program; existing switches stay until ordered.",
+  "found": {
+    "ORG_PROGRAM_SUBSCRIPTIONS | term | org_program": 1
+  }
+}

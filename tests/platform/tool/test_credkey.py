@@ -18,6 +18,7 @@ from agent_runner.crypto.encoding import body_json, parse_json
 from agent_runner.crypto.ids import uuid7
 from agent_runner.crypto.keys import Identity
 from agent_runner.crypto.wrap import unwrap_key
+from tests.platform.kind_cases import body_of, each_kind
 
 from .conftest import Tool, pair_user
 from .hubfake import HubFake, User, now_ms_text
@@ -222,17 +223,20 @@ def test_every_replaced_agent_handled_is_kept() -> None:
     assert credkey.resigned_for(account) == []
 
 
-def test_force_rotates_and_reencrypts(tool: Tool, hub: HubFake, account: User) -> None:
+@each_kind()
+def test_force_rotates_and_reencrypts(tool: Tool, hub: HubFake, account: User, subscription_kind: str) -> None:
+    login = body_of(subscription_kind)
     seal(hub, account, "anthropic_api_key", API_KEY)
+    seal(hub, account, subscription_kind, login)
     seal(hub, account, "mailbox", MAILBOX)
     not_owed = {"ok": True, "status": "not_owed", "lost_devices": [], "vault_resealed": 0}
     assert tool.run("credentials", "rotate")[1] == not_owed
     code, rotated = tool.run("credentials", "rotate", "--force")
     assert code == 0, rotated
-    assert (rotated["status"], rotated["epoch"], rotated["records"], rotated["recipients"]) == ("rotated", 2, 2, 1)
+    assert (rotated["status"], rotated["epoch"], rotated["records"], rotated["recipients"]) == ("rotated", 2, 3, 1)
     assert account.cred_epoch == 2
     key = key_of(hub, account, 2)
-    for kind, body in (("anthropic_api_key", API_KEY), ("mailbox", MAILBOX)):
+    for kind, body in (("anthropic_api_key", API_KEY), (subscription_kind, login), ("mailbox", MAILBOX)):
         row = hub.credentials[(account.id, kind)]
         assert (row["version"], row["record"]["header"]["epoch"]) == (2, 2)
         assert parse_json(open_credential(key, row["record"], account.identity.sig_public())) == body
@@ -289,7 +293,8 @@ def test_device_records_are_reencrypted_or_dropped(tool: Tool, hub: HubFake, acc
     assert not any(w["recipient_id"] == device and w["epoch"] == 3 for w in hub.wraps)
 
 
-def test_unreadable_records_block_the_rotation(tool: Tool, hub: HubFake, account: User) -> None:
+@each_kind()
+def test_unreadable_records_block_the_rotation(tool: Tool, hub: HubFake, account: User, subscription_kind: str) -> None:
     seal(hub, account, "anthropic_api_key", {"key": "has space"})
     code, blocked = tool.run("credentials", "rotate", "--force")
     assert (code, blocked["error"], blocked["kinds"]) == (1, "credentials_blocked", ["anthropic_api_key"])
@@ -299,7 +304,7 @@ def test_unreadable_records_block_the_rotation(tool: Tool, hub: HubFake, account
         "record": {"header": {"author": account.id, "owner": uuid7(), "kind": "github", "epoch": 1}},
         "version": 1,
     }
-    seal(hub, account, "claude_subscription", SUBSCRIPTION)
+    seal(hub, account, subscription_kind, body_of(subscription_kind))
     blocked = tool.run("credentials", "rotate", "--force")[1]
     assert blocked["kinds"] == ["github", "anthropic_api_key", "mailbox"]
     assert account.cred_epoch == 1

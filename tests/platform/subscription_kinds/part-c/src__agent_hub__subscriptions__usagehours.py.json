@@ -1,0 +1,8 @@
+{
+  "source": "src/agent_hub/subscriptions/usagehours.py",
+  "why": "The use per hour is read with the condition that one kind needs; #3385 repairs the chart.",
+  "found": {
+    "SUM | alias | SERVING_KIND": 1,
+    "fill | alias | SUM": 1
+  }
+}

@@ -1,0 +1,8 @@
+{
+  "source": "src/agent_hub/costs/value.py",
+  "why": "The value overview counts the subscriptions of one kind; #3384 repairs it.",
+  "found": {
+    "_COUNTED_EVER | kind | claude_subscription": 1,
+    "_SUBSCRIPTIONS | kind | claude_subscription": 1
+  }
+}

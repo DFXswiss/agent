@@ -1,0 +1,81 @@
+# ADR-3383: One registry names the subscription kinds, and a check finds every place that treats one apart
+
+Status: Accepted (2026-12-27).
+
+- [KONZEPT](../KONZEPT.md): [E-31](../KONZEPT.md#e-31)
+- Deviates from DESIGN.md: no
+- Summary: `contracts/subscriptions/kinds.json` is the only place that names a kind of subscription, and hub, runner, agent tool and web read it.
+  `scripts/subscription_kinds.py` fails on every other place that names or singles out a kind; what is still to be repaired stands in an allow-list that only shrinks, and the subscription suites run for every registered kind.
+
+(Numbered after its pull request, `adr/README.md`.)
+
+## Context
+
+- Owner order of 2026-12-27: a subscription of one provider and a subscription of another are treated the same in every part of the platform.
+  No path, right, limit, state, text or figure may exist for one and not the other, and a technical difference of a provider is hidden behind the same commands, routes, states and screens.
+- [ADR-1027](1027-agent-programs-provider-families-and-access-kinds.md) already said on 2026-12-14 that the second program runs exactly like the first.
+  Nothing checked it: at the start of this change about 580 places in 130 files of the platform's code named or singled out a kind.
+- Every feature was built for the first kind and the second was added later, each time by a new branch, a new query or a second test.
+
+## Decision
+
+1. **One registry.**
+   `contracts/subscriptions/kinds.json` holds for each kind its record kind, provider family, agent program, agent name, API key kind and the name a person reads.
+   The hub and the runner each ship a byte copy and the same reader (`agent_hub/subscription_kinds.py`, `agent_runner/subscription_kinds.py`), because neither may import the other; the agent tool uses the runner's.
+   The web has a typed twin (`web/src/core/subscriptions/kinds.ts`) that a test compares with the contract.
+   No reader exports a name for a single kind, so code can only treat all of them.
+2. **Differences of a provider.**
+   Code of one provider (an endpoint, a wire format) lives in a module that is found through the registry, by family or program, and answers the same calls as the module of every other provider.
+   A table written by hand elsewhere, keyed by kind, stays a finding even when it is complete today: a third kind would be missing in it.
+3. **The check.**
+   `scripts/subscription_kinds.py` scans `src/agent_hub`, `src/agent_runner`, `src/agent_platform`, `src/agent_guest` and `web/src`.
+   It finds a kind in a string, in SQL text, in a catalog key or as an object key; a kind put together from its parts; a constant or alias that holds some but not all kinds, through imports; and a comparison with the family, program or agent name of some kinds.
+   It also finds the codes `first_program…`, `second_program…`, `program_record…` and `org_program…`, and the texts "first program", "second program" and "program record" in English and German.
+   A constant that holds every kind is no finding, and becomes one as soon as the registry grows.
+4. **Excluded by rule, never by an entry.**
+   Applied SQL migrations, raise files and records of contract changes are immutable history; generated files follow their source; `contracts/` and its shipped copies have to list the values of a schema.
+   Comments and docstrings decide nothing.
+   The legacy packages know no subscription record, and `agent_doubles` imitates the providers.
+5. **The allow-list only shrinks.**
+   `tests/platform/subscription_kinds/<owner>/` has one small file per source file with the reason, the places and how often each stands there.
+   A key names the function or constant, the shape and what was found, but no line, so moved code keeps it.
+   There is no total anywhere, so two repairs never change the same line.
+   A new place and a repaired one that is still listed both fail; `--shrink` takes repaired places off and never adds one.
+   `test_subscription_kinds_ceiling.py` compares the list with the one of the merge base, so a new place fails even when somebody lists it.
+   The list is empty when the order is carried out.
+6. **It runs in `make platform-lint`.**
+   The light consistency tests stand at 319.8 of their 320 planned seconds, and the lint runs beside the type check on every pull request, as the checks of migrations and Markdown do.
+   A run takes about 8 s on one core.
+7. **The suites run for every kind.**
+   A test takes `subscription_kind` through `each_kind` of `tests/platform/kind_cases.py`.
+   Where the code does not treat every kind alike yet, the other kinds are strict expected failures that name who repairs it; the repair makes them pass, which fails the run until the exception is deleted.
+   Nobody writes a second test for another kind.
+
+## A third provider
+
+1. Add its entry to `contracts/subscriptions/kinds.json`, copy the file to `src/agent_hub/subscription_kinds.json` and `src/agent_runner/subscription_kinds.json`, and add the entry to the typed twin of the web.
+2. Add its contract schemas and the fixture `contracts/fixtures/credentials/<kind>/valid/oauth-login.json`, and extend the values of the database by a migration.
+3. Add its provider module, which answers the calls of the others.
+
+The check then covers its names, and every constant that listed all kinds by hand becomes a finding.
+The parametrised suites run for it, and what does not serve it fails.
+A test proves both with a made-up kind (`test_a_third_provider_in_the_registry_is_covered_without_further_work`).
+
+`google_subscription` exists only as a record under the key of the executor and is no subscription a person or an organization holds here; it joins the registry when it becomes one.
+
+## What a static check cannot find
+
+The review looks for these:
+
+- a difference behind a flag or a parameter (`program=True`), a value of a column that means one kind without its name (`source = 'program'`), or a missing value that means the first program;
+- a kind held in an attribute of an object, read from the database or put together from parts that are not constants;
+- a query without a condition on the kind that serves one kind only through its joins, and what applied migrations left in the database;
+- a neutral name for one kind (`FIRST_PROGRAM_API = 6`), and an import re-exported under another name;
+- a difference between two schemas in `contracts/`, or between two provider modules that both answer the call;
+- a single API key kind: the order is about subscriptions, so the scan leaves these alone.
+
+## Consequences
+
+- A sentence of an older decision record that gives one kind a path, right, limit, state, text or figure of its own is superseded; the change that repairs the place amends it.
+- The hub and the runner accept the credential kinds of the registry (`crypto/credential.py`), so a registered kind can be sealed without a change of these lists.
+- An entry of the allow-list names its owner: part A choosing, placing and running sessions, and quota; part B personal subscriptions, login, renewal and the shape of the API; part C the value overview, the hourly chart, the web texts and the audit; part D the records of an organization's subscriptions.

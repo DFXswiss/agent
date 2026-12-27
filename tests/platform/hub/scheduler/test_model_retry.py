@@ -18,8 +18,10 @@ from agent_hub.sessions.effects import Effects
 from agent_hub.stream.publish import MemoryPublisher
 from tests.platform.hub.scheduler.test_capacity_refusal import first_prompt, mains, pending
 from tests.platform.hub.tasks.support import Desk, hints
+from tests.platform.kind_cases import cases, each_kind
 
 REASON = "model_access_unavailable"
+WORKS, WHY = "claude_subscription", "part A: a session waits only for a login of one kind (sessions/model_retry.py)"
 
 
 def _credential(desk: Desk, owner: str, kind: str, at: datetime) -> None:
@@ -61,7 +63,7 @@ def _failed(desk: Desk) -> tuple[str, str]:
     return task, first
 
 
-@pytest.mark.parametrize("kind", ["claude_subscription", "anthropic_api_key"])
+@pytest.mark.parametrize("kind", [*cases(works=WORKS, because=WHY), "anthropic_api_key"])
 def test_a_stored_model_credential_continues_the_task(desk: Desk, published: MemoryPublisher, kind: str) -> None:
     task, first = _failed(desk)
     published.clear()
@@ -75,17 +77,19 @@ def test_a_stored_model_credential_continues_the_task(desk: Desk, published: Mem
     assert _store(desk, desk.scene.writer.id, kind) == 0  # the task is no longer failed: nothing more
 
 
-def test_other_credentials_and_other_owners_start_nothing(desk: Desk) -> None:
+@each_kind()
+def test_other_credentials_and_other_owners_start_nothing(desk: Desk, subscription_kind: str) -> None:
     task, _first = _failed(desk)
     assert _store(desk, desk.scene.writer.id, "github") == 0
-    assert _store(desk, desk.scene.reader.id, "claude_subscription") == 0
+    assert _store(desk, desk.scene.reader.id, subscription_kind) == 0
     assert len(mains(desk, task)) == 1
 
 
-def test_a_credential_that_arrived_while_the_start_ran_continues_at_once(desk: Desk) -> None:
+@each_kind(works=WORKS, because=WHY)
+def test_a_credential_that_arrived_while_the_start_ran_continues_at_once(desk: Desk, subscription_kind: str) -> None:
     task, first = desk.started()
     desk.walk(first, "vm_assigning")
-    _credential(desk, desk.scene.writer.id, "claude_subscription", desk.hub.clock.advance(1))
+    _credential(desk, desk.scene.writer.id, subscription_kind, desk.hub.clock.advance(1))
     desk.hub.clock.advance(1)
     desk.transition(first, "failed", REASON)
     found = mains(desk, task)
@@ -93,11 +97,12 @@ def test_a_credential_that_arrived_while_the_start_ran_continues_at_once(desk: D
     assert desk.task(task)["state"] == "starting"
 
 
-def test_an_older_credential_gets_the_platforms_own_attempt(desk: Desk) -> None:
+@each_kind(works=WORKS, because="part A: the platform recovers only a login of one kind (sessions/recovery.py)")
+def test_an_older_credential_gets_the_platforms_own_attempt(desk: Desk, subscription_kind: str) -> None:
     """A credential stored before the session started is the one the device could not use - a lost or unreadable
     model sign-in, the platform's own failure (HOT-51, ADR-371): not the attempt of ADR-079 (that one follows the
     owner's next write), but the platform's automatic next attempt, within its limit (no loop)."""
-    _credential(desk, desk.scene.writer.id, "claude_subscription", desk.hub.clock())
+    _credential(desk, desk.scene.writer.id, subscription_kind, desk.hub.clock())
     desk.hub.clock.advance(1)
     task, first = desk.started()
     desk.walk(first, "vm_assigning")
@@ -112,7 +117,8 @@ def test_an_older_credential_gets_the_platforms_own_attempt(desk: Desk) -> None:
     ) == [(REASON, "platform_recovery")]
 
 
-def test_a_failure_without_pending_prompts_or_a_closed_task_starts_nothing(desk: Desk) -> None:
+@each_kind()
+def test_a_failure_without_pending_prompts_or_a_closed_task_starts_nothing(desk: Desk, subscription_kind: str) -> None:
     task, first = _failed(desk)
     # the prompt counts as delivered (a transition into `working`): nothing is pending, so there is no attempt
     desk.execute(
@@ -121,7 +127,7 @@ def test_a_failure_without_pending_prompts_or_a_closed_task_starts_nothing(desk:
         first,
         first,
     )
-    assert _store(desk, desk.scene.writer.id, "claude_subscription") == 0
+    assert _store(desk, desk.scene.writer.id, subscription_kind) == 0
     desk.execute("UPDATE hub.task SET state = 'closed', closed_at = now() WHERE id = %s", task)
     assert _store(desk, desk.scene.writer.id, "anthropic_api_key") == 0
     assert len(mains(desk, task)) == 1

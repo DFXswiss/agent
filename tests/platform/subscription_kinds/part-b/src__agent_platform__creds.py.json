@@ -1,0 +1,15 @@
+{
+  "source": "src/agent_platform/creds.py",
+  "why": "The credential commands have their own path and text for each kind.",
+  "found": {
+    "CHECK_KINDS | kind | claude_subscription": 1,
+    "PROGRAM_KIND | kind | openai_subscription": 1,
+    "_register_program | text | second agent program": 2,
+    "_register_program | text | zweites programm": 1,
+    "register | alias | CHECK_KINDS": 1,
+    "register | kind | claude_subscription": 1,
+    "run_program_login | alias | PROGRAM_KIND": 1,
+    "summary | kind | claude_subscription": 1,
+    "summary | kind | openai_subscription": 1
+  }
+}

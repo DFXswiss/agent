@@ -1,0 +1,9 @@
+{
+  "source": "src/agent_guest/contexts.py",
+  "why": "A transcript is exported and restored by comparing with one program instead of asking its driver.",
+  "found": {
+    "_check_transcript | provider | codex-app-server": 1,
+    "export_context | provider | codex-app-server": 1,
+    "restore | provider | codex-app-server": 1
+  }
+}

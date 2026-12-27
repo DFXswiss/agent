@@ -89,6 +89,9 @@ they differ (CON-04).
 - Path: `release/rollout-status.json`
   - Content: status texts of the release target with the step records of a rollout and what a reader says of them (ADR-1821 section 11); hand-maintained data (no generator), consumed by the tests of the web core and of the agent tool
   - Owner: ADR-1821
+- Path: `subscriptions/kinds.json`
+  - Content: the registry of the subscription kinds (ADR-3383), the only place that names one; hand-maintained data, shipped as byte copies by the hub and the runner and compared with the typed twin of the web core
+  - Owner: ADR-3383
 - Path: `query/fields.json`
   - Content: the field lists and functions of the query language (ADR-906 section 6): what the hub evaluates (equal to its registry), what only a client evaluates, which names resolve through which sealed profiles; hand-maintained data, consumed by the tests of the hub and of the agent tool and, with work package WM-11, by the web core
   - Owner: WM-10

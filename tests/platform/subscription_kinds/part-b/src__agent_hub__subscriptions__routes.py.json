@@ -1,0 +1,20 @@
+{
+  "source": "src/agent_hub/subscriptions/routes.py",
+  "why": "The routes of the subscriptions branch by kind and answer them in fields of their own.",
+  "found": {
+    "KIND | alias | SUBSCRIPTION": 1,
+    "PROGRAM_KINDS | alias | ORG_PRIMARY_KINDS": 1,
+    "_decide_again | alias | KIND": 1,
+    "_write_owner | alias | PROGRAM_KINDS": 2,
+    "_written_kind | alias | KIND": 1,
+    "_written_kind | alias | PROGRAM_KINDS": 1,
+    "get_device_subscription.work | alias | KIND": 1,
+    "get_org_subscriptions.work | term | program_records": 1,
+    "list_device_subscriptions | alias | KIND": 1,
+    "list_device_subscriptions | kind | claude_subscription": 2,
+    "list_device_subscriptions | kind | openai_subscription": 1,
+    "put_device_subscription | alias | PROGRAM_KINDS": 1,
+    "put_subscription | alias | KIND": 2,
+    "put_subscription_transfer_item.work | alias | KIND": 1
+  }
+}

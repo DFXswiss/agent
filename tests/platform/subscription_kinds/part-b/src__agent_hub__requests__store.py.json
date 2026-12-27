@@ -1,0 +1,10 @@
+{
+  "source": "src/agent_hub/requests/store.py",
+  "why": "Requests list the kinds by hand and give one kind a slot of its own.",
+  "found": {
+    "CREDENTIAL_KINDS | kind | claude_subscription": 1,
+    "CREDENTIAL_KINDS | kind | openai_subscription": 1,
+    "_program_slot | alias | ORG_PRIMARY_KINDS": 1,
+    "_program_slot | alias | PROGRAM_SUBSCRIPTION": 2
+  }
+}

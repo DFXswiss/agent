@@ -1,0 +1,11 @@
+{
+  "source": "src/agent_runner/relay/resolver.py",
+  "why": "The relay opens the secret of a record by a rule of its own for each kind.",
+  "found": {
+    "ExecutorResolver._ordered_shared | alias | ORG_KIND": 1,
+    "ExecutorResolver._organization | alias | ORG_KIND": 3,
+    "ExecutorResolver.secret | alias | ORG_KIND": 1,
+    "ExecutorResolver.secret | kind | claude_subscription": 2,
+    "ORG_KIND | kind | openai_subscription": 1
+  }
+}

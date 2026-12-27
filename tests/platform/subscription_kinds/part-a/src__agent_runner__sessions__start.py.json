@@ -1,0 +1,7 @@
+{
+  "source": "src/agent_runner/sessions/start.py",
+  "why": "The first session on a credential is found for one provider only.",
+  "found": {
+    "_first_on_credential | provider | claude": 1
+  }
+}

@@ -124,6 +124,8 @@ MODULE_NAMES = (
     ("agent_hub.deploy", "agent_runner.crypto.deploy"),
     ("agent_hub.log", "agent_runner.crypto.log"),
     ("agent_hub.crypto", "agent_runner.crypto"),
+    # ADR-3383: not a copy of this tool; the runner ships the registry itself, the same bytes as the hub's
+    ("agent_hub.subscription_kinds", "agent_runner.subscription_kinds"),
 )
 _IMPORT_LINE = re.compile(r"^(?:from|import) ", re.MULTILINE)
 _ORIGIN_LINE = re.compile(r'^"""Copied from (?P<source>\S+)\.(?:"""\n$|\n\n)')

@@ -1,0 +1,8 @@
+{
+  "source": "web/src/ui/subscriptions/OrgSubscriptions.tsx",
+  "why": "The rows of an organization's records depend on the provider.",
+  "found": {
+    "OrgEntryRow | provider | claude": 2,
+    "OrgEntryRow | provider | openai": 1
+  }
+}

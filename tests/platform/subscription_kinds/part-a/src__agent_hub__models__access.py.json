@@ -1,0 +1,11 @@
+{
+  "source": "src/agent_hub/models/access.py",
+  "why": "The order of accesses has steps and reasons of their own for each kind.",
+  "found": {
+    "CREDENTIAL | kind | claude_subscription": 1,
+    "NEEDS_LOGIN | kind | openai_subscription": 1,
+    "ORG_PROGRAM,OWN_PROGRAM | term | org_program": 1,
+    "OWN_NEEDS_LOGIN | kind | claude_subscription": 1,
+    "own_step | alias | CREDENTIAL": 1
+  }
+}

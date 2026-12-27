@@ -1,0 +1,10 @@
+{
+  "source": "src/agent_platform/guide.md",
+  "why": "The guide describes the commands of each program apart.",
+  "found": {
+    "3. Set up the rest | text | first agent program": 1,
+    "4. Every command | kind | claude_subscription": 1,
+    "4. Every command | text | second agent program": 4,
+    "4. Every command | text | second program": 1
+  }
+}

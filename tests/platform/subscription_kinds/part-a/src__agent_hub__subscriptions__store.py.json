@@ -1,0 +1,18 @@
+{
+  "source": "src/agent_hub/subscriptions/store.py",
+  "why": "The readings of one kind are stored in a way of their own.",
+  "found": {
+    "FAMILY_KINDS | kind | openai_subscription": 1,
+    "FAMILY_KINDS | provider | openai": 1,
+    "KIND_FAMILIES | alias | FAMILY_KINDS": 1,
+    "UPSERT_READING | kind | claude_subscription": 1,
+    "access_keys | alias | SUBSCRIPTION": 1,
+    "family_reading | alias | FAMILY_KINDS": 1,
+    "own | alias | SUBSCRIPTION": 1,
+    "owner_records | alias | SUBSCRIPTION": 1,
+    "provider_of | alias | SUBSCRIPTION": 1,
+    "record_keys | alias | FAMILY_KINDS": 1,
+    "rows_for | alias | SUBSCRIPTION": 1,
+    "store_family_reading | alias | FAMILY_KINDS": 1
+  }
+}

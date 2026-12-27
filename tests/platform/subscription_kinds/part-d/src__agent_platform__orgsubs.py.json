@@ -1,0 +1,24 @@
+{
+  "source": "src/agent_platform/orgsubs.py",
+  "why": "The commands for an organization's records have a path of their own for each kind.",
+  "found": {
+    "KIND | alias | KIND": 1,
+    "PROGRAM_KIND | alias | PROGRAM_KIND": 1,
+    "_move | alias | KIND": 1,
+    "_move | alias | PROGRAM_KIND": 1,
+    "_org_programs | alias | PROGRAM_KIND": 1,
+    "_org_records | alias | KIND": 1,
+    "_org_records | term | program_records": 2,
+    "_own_program_record | alias | PROGRAM_KIND": 2,
+    "_program_entry | alias | PROGRAM_KIND": 1,
+    "_program_ids | alias | PROGRAM_KIND": 1,
+    "_program_list | alias | PROGRAM_KIND": 1,
+    "_program_rows | alias | PROGRAM_KIND": 1,
+    "_program_rows | term | program_records": 2,
+    "_program_transfer | alias | PROGRAM_KIND": 1,
+    "_sealed | alias | KIND": 1,
+    "org_list | term | program_records": 2,
+    "register | kind | openai_subscription": 1,
+    "register | text | second agent program": 1
+  }
+}

@@ -1,0 +1,9 @@
+{
+  "source": "src/agent_hub/subscriptions/history.py",
+  "why": "The history of readings has a path of its own for each kind.",
+  "found": {
+    "record_family_reading | alias | FAMILY_KINDS": 1,
+    "record_program_reading | alias | FAMILY_KINDS": 1,
+    "record_reading | alias | SUBSCRIPTION": 2
+  }
+}

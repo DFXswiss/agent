@@ -1,0 +1,9 @@
+{
+  "source": "src/agent_hub/sessions/model_retry.py",
+  "why": "Waiting sessions are tried again only after a login of one kind.",
+  "found": {
+    "MODEL_KINDS | kind | claude_subscription": 1,
+    "_credential_after | alias | MODEL_KINDS": 1,
+    "after_credential | alias | MODEL_KINDS": 1
+  }
+}

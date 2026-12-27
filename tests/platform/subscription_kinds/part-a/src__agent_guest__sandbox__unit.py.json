@@ -1,0 +1,12 @@
+{
+  "source": "src/agent_guest/sandbox/unit.py",
+  "why": "The sandbox is built by comparing with one program instead of asking its driver.",
+  "found": {
+    "SessionSpec.binary | provider | codex": 1,
+    "_read_only_binds | provider | codex": 1,
+    "environment | provider | claude": 3,
+    "environment | provider | codex": 1,
+    "launcher_args | provider | claude": 1,
+    "launcher_args | provider | codex": 1
+  }
+}

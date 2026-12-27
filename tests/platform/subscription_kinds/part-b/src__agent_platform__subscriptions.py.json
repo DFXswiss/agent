@@ -1,0 +1,24 @@
+{
+  "source": "src/agent_platform/subscriptions.py",
+  "why": "The subscription commands and texts have a path of their own for each kind.",
+  "found": {
+    "FULL | term | first_program": 1,
+    "FULL | term | second_program": 1,
+    "KIND | kind | claude_subscription": 1,
+    "PROGRAM_KIND | alias | PROGRAM_KIND": 1,
+    "REVOKE_PAGES | alias | KIND": 1,
+    "REVOKE_PAGES | alias | PROGRAM_KIND": 1,
+    "SUMMARY_COUNTS | text | second agent program": 1,
+    "_login_program | alias | PROGRAM_KIND": 1,
+    "_seal_put | alias | KIND": 2,
+    "change | alias | KIND": 2,
+    "change | alias | PROGRAM_KIND": 1,
+    "change | term | first_program": 1,
+    "login | alias | PROGRAM_KIND": 1,
+    "open_own | alias | KIND": 1,
+    "open_own | alias | PROGRAM_KIND": 1,
+    "record_kind | alias | KIND": 1,
+    "record_kind | alias | PROGRAM_KIND": 2,
+    "register | text | second agent program": 1
+  }
+}

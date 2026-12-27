@@ -21,6 +21,7 @@ from agent_runner.model.provision import (
     withdrawn_credential,
 )
 from agent_runner.model.selection import load_catalog
+from tests.platform.kind_cases import body_of, each_kind
 
 REPO = Path(__file__).resolve().parents[4]
 ORG = "01930001-0000-7000-8000-000000000001"
@@ -138,15 +139,17 @@ def test_withdrawn_credentials_carry_no_secret_and_allow_no_model(kind: str) -> 
     assert body["upstream_base_url"] == "http://127.0.0.1:9"
 
 
-def test_owner_secrets_are_taken_from_the_credential_bodies() -> None:
+@each_kind()
+def test_owner_secrets_are_taken_from_the_credential_bodies(subscription_kind: str) -> None:
     assert owner_secret("anthropic_api_key", {"key": KEY}) == KEY
-    assert owner_secret("claude_subscription", {"token": KEY, "email": None, "kind": "setup_token"}) == KEY
+    primary = {name: value for name, value in body_of(subscription_kind).items() if name not in {"name", "use"}}
+    assert owner_secret(subscription_kind, {**primary, "token": KEY}) == KEY
     # a further subscription's body served as the primary record is not used for the owner's sessions (KOR-69)
     further = {"token": KEY, "email": None, "kind": "setup_token", "name": "Spare"}
     assert owner_secret("claude_subscription", further) is None
     assert owner_secret("anthropic_api_key", {"key": "two words"}) is None
     assert owner_secret("anthropic_api_key", {"key": 5}) is None
-    assert owner_secret("claude_subscription", {}) is None
+    assert owner_secret(subscription_kind, {}) is None
 
 
 def test_budget_exhaustion() -> None:

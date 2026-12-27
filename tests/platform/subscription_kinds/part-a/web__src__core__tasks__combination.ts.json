@@ -1,0 +1,7 @@
+{
+  "source": "web/src/core/tasks/combination.ts",
+  "why": "The other program is derived from the name of one.",
+  "found": {
+    "otherProgram | provider | claude-code": 1
+  }
+}
