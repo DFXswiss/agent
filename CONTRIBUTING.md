@@ -808,7 +808,11 @@ What exists only here:
 - `scripts/last_test_results.py` enters the reports of real runs; three runs are a job of `platform-web`, and their rows come from their commands or from the list of jobs of a run of `heavy-results`.
 - `gh workflow run heavy-results.yml`, started by a person, runs all heavy suites on the newest commit of develop, or with `-f commit=<full SHA>` on that one, and opens a draft pull request with their rows.
 - The release gate reads the rows for `staging` -> `main` as its item `heavy results`.
-- `gh workflow run platform-heavy-results-check.yml`, started by a person on develop, posts the status `heavy results check` on the head of `develop` -> `staging`; it informs and is required nowhere.
+- `platform-pr-check` judges both lists early with `scripts/list_checks.py`, by the code and with the message of the release gate, and posts the statuses `heavy results check` and `response times check` ([ADR-2559](docs/platform/adr/2559-releases-need-fresh-results-of-the-heavy-tests.md#amendment-of-2026-12-27-both-lists-are-judged-early)).
+  On `develop` every row that would hold the release turns `check` red, and so holds `develop` -> `staging`.
+  On a pull request only what the change itself brings holds it, such as a new run without a row or a red row it enters; every other reason is only named.
+  It also names the rows that get too old within the next 24 hours.
+- `gh workflow run platform-heavy-results-check.yml`, started by a person on develop, judges the heavy test runs on the head of `develop` -> `staging` again and posts the status `heavy results check` anew; it informs and is required nowhere.
 - A green status can outlive its limit between two judgements ([ADR-2559](docs/platform/adr/2559-releases-need-fresh-results-of-the-heavy-tests.md) point 14), so whoever merges compares its time with the clock.
 - A new test file belongs to the run whose path fits it best, and the light checks fail when none does; a test no suite can run stands under `skipped` with its reason.
 - `tests/platform/test_heavy_results_check.py` fails when this list, the workflows, `.agent/ci.json` or another test names other suites, or when the workflow of a suite is missing in the hub's list of workflows started by hand (`src/agent_hub/prflow/triggers.py`).
@@ -829,12 +833,12 @@ Since [ADR-2775](docs/platform/adr/2775-caches-of-the-light-checks-and-the-budge
 The sums per event, with their runs and the basis of each estimate in `tests/platform/test_ci_budget.py`:
 
 - Feature PR after Review 1 — 526 s, each job at its longest measured run: 13 for the dispatch, 308 for `platform tests` with the step `scripts/due_tests.py check` and the static checks (cold), 194 for `web checks and release build`, 9 for `check` and 2 for `static`.
-- Push to `develop` — 426 s: 363 for `platform tests` with the step `scripts/due_tests.py check` and the static checks (an estimate on the same basis), 15 for `web checks and release build` (an estimate until a push run measures it), 4 for `check`, 5 for `static` (an estimate), 10 for opening release PRs and 29 for checking the release source.
-- Push to `staging` — 443 s: the same as `develop` with 348 for `platform tests`, on a measurement from before staging held that step, and 32 for judging the release PR into `main`.
+- Push to `develop` — 436 s: 373 for `platform tests` with the step `scripts/due_tests.py check`, the static checks and about 10 for the two lists of the release gate (an estimate on the same basis), 15 for `web checks and release build` (an estimate until a push run measures it), 4 for `check`, 5 for `static` (an estimate), 10 for opening release PRs and 29 for checking the release source.
+- Push to `staging` — 443 s: the same as `develop` with 348 for `platform tests`, without the two lists and on a measurement from before staging held the step `scripts/due_tests.py check`, and 32 for judging the release PR into `main`.
 - Push to `main` — 273 s: 249 for `platform tests`, on a measurement from before main held that step, 15 for `web checks and release build`, 4 for `check` and 5 for `static`.
 
 The runs of `web checks and release build` on a pull request replaced its estimate of 202 s with their longest time, 194 s, before ADR-2775; since then it installs `login` and the cached environment, and its cold runs took at most 166 s, so 194 s stays its figure; `tests/platform/test_ci_budget.py` names the run of each figure.
-The sum of a cold pull request update stays within the warning limit of 540 s; the warm run of the branch of ADR-2775 took 364 s with the dispatch (run 51945072520 and its run of `static` 51945074512), named beside the cold figures, which stay.
+The sum of a cold pull request update stays within the warning limit of 540 s, also with the about 10 s of the two lists, which its runs did not have yet; the warm run of the branch of ADR-2775 took 364 s with the dispatch (run 51945072520 and its run of `static` 51945074512), named beside the cold figures, which stay.
 `tests/platform/test_ci_budget.py` sums every automatic job of every automatic workflow per event, fails above 600 s and checks that it names exactly the automatic jobs the workflow files run for each event.
 The job `check` of `platform-pr-check` compares the whole event with the budget ([ADR-2775](docs/platform/adr/2775-caches-of-the-light-checks-and-the-budget-of-the-event.md)).
 It sums the running time of the jobs of its run, the static checks included, the jobs of the run of `platform-static` for the same head and event, and the longest measured other automatic work of the event, 13 s for a dispatch and 71 s for a push.
@@ -866,10 +870,10 @@ The release PR takes both results from its current head.
 
 The input `extended` of both light workflows stays accepted and has no effect: the safety net of every light job is 10 minutes already.
 A timeout must be investigated and leaves the check unsatisfied.
-The manual workflow `heavy-results.yml` is the entry point for the heavy suites including E2E; neither it nor the heavy results check runs automatically.
+The manual workflow `heavy-results.yml` is the entry point for the heavy suites including E2E; it never runs automatically, while the light checks read its results on every run.
 
 The repository owner can require these results on direct merges into `staging` and `main` with the additive branch rules for [staging](docs/platform/runbooks/ci-rules/staging.json) and [main](docs/platform/runbooks/ci-rules/main.json).
-The file of `main` also requires the status `release gate`; that of `staging` requires no result of the heavy tests.
+The file of `main` also requires the status `release gate`; that of `staging` requires `check`, which judges both lists on the head of `develop`.
 After the workflows reach each target, verify the contexts and the GitHub Actions app ID on a current head, then apply the matching file once as a separate repository ruleset.
 Retain existing approval rules and check that a missing result blocks a merge.
 Neither file requires a base update (strict is false), and neither enables a merge queue.

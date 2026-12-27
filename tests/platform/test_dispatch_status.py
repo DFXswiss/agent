@@ -55,8 +55,27 @@ def load(name: str) -> dict[Any, Any]:
 
 
 def status_steps(job: dict[str, Any]) -> list[dict[str, Any]]:
-    """Every step of a job that posts a commit status (its script names the statuses endpoint)."""
-    return [step for step in job.get("steps") or [] if "/statuses/" in str(step.get("run") or "")]
+    """Every step of a job that posts the status of a run (its script names the statuses endpoint); the step of the two
+    lists of the release gate posts verdicts (`LISTS_STEP`, tests/platform/test_list_checks.py)."""
+    return [
+        step
+        for step in job.get("steps") or []
+        if "/statuses/" in str(step.get("run") or "") and step.get("name") != ds.LISTS_STEP
+    ]
+
+
+def test_only_the_part_platform_has_the_step_of_the_two_lists() -> None:
+    found = [
+        (path.name, job_name)
+        for path in WORKFLOWS.glob("*.y*ml")
+        for job_name, job in (load(path.name).get("jobs") or {}).items()
+        for step in job.get("steps") or []
+        if step.get("name") == ds.LISTS_STEP
+    ]
+    assert found == [("platform-pr-check.yml", "platform")]
+    # neither context is a check run's name, a required check or one of a dispatched run
+    names = _check_run_names() | _required_contexts() | ds.all_contexts()
+    assert not set(ds.LISTS_CONTEXTS) & names
 
 
 def test_the_jobs_of_each_workflow_are_exactly_these() -> None:

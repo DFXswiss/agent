@@ -259,6 +259,10 @@ def _run_steps(steps: list[dict[str, Any]], event: str, ref: str, work: Path) ->
         # (tests/platform/test_dispatch_status.py)
         if "run" not in step or step["run"] in (dispatch_status.STATUS_RUN, dispatch_status.LIGHT_RUN):
             continue
+        # the step of the two lists reads the verdict its script writes, which a stub leaves out: it runs on a feature
+        # branch and on develop alone, with tests of its own (tests/platform/test_list_checks.py)
+        if step.get("name") == dispatch_status.LISTS_STEP:
+            continue
         if "if" in step and not step_runs(step["if"], outputs):
             continue
         output = work.with_name(f"{work.name}-output")
