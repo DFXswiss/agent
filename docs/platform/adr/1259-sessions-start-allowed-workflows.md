@@ -145,10 +145,12 @@ An agent-parity entry (`docs/platform/agent-parity.md`) is not needed: that list
   It requires the clean Review 1 of exactly the head it keeps instead, for every workflow, for a start and a re-run, at the request and again right before the call.
   The review counts only while the hub's pull reader and its mirror of GitHub's deliveries name the same open pull request at the same head and both are current; otherwise the request is refused (`not_the_head`, `no_open_pull`, `head_unknown`).
   A delivered push of the branch to another commit holds the branch from its arrival, before either of the two names the new head (`head_unknown`).
-  Only a read of GitHub by the pull reader that began after the push and still names the reviewed head frees it.
+  Only a read of GitHub by the pull reader that began more than five minutes after the push arrived and still names the reviewed head frees it.
+  GitHub may show the old head for a while after a push, and the push itself queues a read at once, so an earlier read says nothing about the push; [ADR-1821](1821-one-step-production-release-of-dfxswiss-agent.md) allows the same five minutes.
+  A branch pushed back to its reviewed head therefore waits those five minutes and the next read.
   So a workflow file is never started on a head the hub already knows to be unreviewed.
   This is no guarantee that GitHub runs exactly the reviewed commit: the call names the branch, and GitHub takes its tip.
-  Two limits remain: a push the hub cannot know yet at the last check, because its delivery has not arrived, or was lost and the reader has not read GitHub since, and a push between that check and GitHub's answer; either runs at its own, unreviewed commit.
+  Two limits remain: a push the hub cannot know yet at the last check, because its delivery has not arrived, or was lost and no read has shown the reader the new head yet, and a push between that check and GitHub's answer; either runs at its own, unreviewed commit.
   Whoever pushes to the branch may write the repository, and with that right start the workflow without the hub.
 - The rules are one reviewed text that the guest and the runner validate alike; a device holds no list of its own, and a guest learns a new entry with the golden that bundles it (until then it refuses the pair locally).
 - A session runs an allowed workflow only as the repository's default branch held its YAML as its own state: a pull request that changes an allowed workflow, or adds one - also through a branch it is stacked on - has it dispatched by a person until the change reaches the default branch.

@@ -14,8 +14,8 @@ The estate is `support.Estate` with
 - `PULLS` pull requests of `AGENT` in the reader's and the mirror's table, every tenth open, each linked to a task, and
   `LINKS` links of the one a start names;
 - `TAKEN` deliveries the projector took and `WAITING` it has not, just under `target.AHEAD`, which every read of the
-  mirror's state looks through; `LATE` of the taken ones and all waiting ones arrived since the pull request was read,
-  every 30th a push of `AGENT` with a body of 20 kB, all of which a start on its branch reads;
+  mirror's state looks through; `LATE` of the taken ones and all waiting ones arrived within the time a start looks
+  back, every 30th a push of `AGENT` with a body of 20 kB, all of which a start on its branch reads;
 - `REQUESTS` ended requests of the organization, every fourth on develop, and `RECENT` refused ones on develop within
   the last two hours, which the slot's read must pass over.
 
@@ -51,7 +51,7 @@ from .support import AGENT, APP, FORK, GITHUB, LEAD, SUITE, Estate
 
 RUNS, STALE, FORKS, OTHERS, REQUESTS, RECENT = 300_000, 5_000, 5_000, 100_000, 100_000, 500
 REASONS, REPOSITORIES, PULLS, LINKS, TAKEN, WAITING = 20_000, 2_000, 10_000, 50, 50_000, target.AHEAD - 1
-LATE = 1_500
+LATE = 2_250
 PULL = 7
 """The pull request a start names, on the branch `feature`."""
 CALLS = 100
@@ -248,7 +248,7 @@ def statements(estate: Estate, owner: psycopg.Connection[Any], now: datetime) ->
     kept = "SELECT read_at FROM hub.core_pull WHERE repo_id = %s AND number = %s"
     read = owner.execute(kept, (repo, PULL)).fetchone()
     assert read is not None
-    pushes = {"since": read[0], "look": target.LOOK, "name": AGENT, "bytes": target.PUSH_BYTES}
+    pushes = {"since": read[0] - target.GRACE, "look": target.LOOK, "name": AGENT, "bytes": target.PUSH_BYTES}
     return {
         "POSITION": (ci.POSITION, None),
         "REPOSITORY": (target.REPOSITORY, (estate.org, AGENT)),

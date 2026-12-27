@@ -18,9 +18,10 @@ facts once more right before the write (`sender`).
   `no_open_pull`, one it holds at another head `not_the_head`, and while either witness is not current (`CURRENT`)
   `head_unknown`.
 - A delivered push of the branch to any other commit moves the branch before either witness says so. It holds the branch
-  as `head_unknown` from its arrival, projected or not, until the pull reader read GitHub after it and still names the
-  reviewed head (`_pushed`). A push whose delivery reaches the hub only after the last read is not seen: the write names
-  the branch, so GitHub then runs the new commit (ADR-1259).
+  as `head_unknown` from its arrival, projected or not, until a read of the pull reader that began more than `GRACE`
+  after it still names the reviewed head (`_pushed`): GitHub may show an earlier read the old head. A push whose
+  delivery reaches the hub only after the last read is not seen: the write names the branch, so GitHub then runs the new
+  commit (ADR-1259).
 
 Whether another orchestrator of the user leads the pull request is judged before the request, for every guarded write
 alike (`agent_hub.orchestration.gate`); `pulls_of` names it the pull request a request acts on.
@@ -91,6 +92,10 @@ PULLS = {
 current while it reads the repository and read the pull request, or compared the whole repository with GitHub, within
 its last two reconciliations: a delivery that was lost shows there. Those known to lie in a fork come last, so the limit
 never cuts one of the repository itself for them."""
+GRACE = timedelta(minutes=5)
+"""How long after a push GitHub may still show a read the old head, as a release's canary allows for it
+(`agent_hub.release.canary.IDLE_GRACE`). The push itself queues a read at once (`agent_hub.pulls.handoff`), so a read
+that began earlier says nothing about the push."""
 PUSHES = (
     "WITH late AS MATERIALIZED (SELECT w.seq, w.event, w.repository, w.size FROM hub.github_delivery_raw w"
     " WHERE w.received_at >= %(since)s ORDER BY w.received_at DESC LIMIT %(look)s),"
@@ -103,10 +108,11 @@ PUSHES = (
 """The pushes of the repository that arrived since a time, as stored: whether more deliveries arrived than are looked
 through, and each push with its body, NULL when the bodies together are larger than `PUSH_BYTES`."""
 LOOK = 5000
-"""The deliveries looked through at most. The time is at most two reconciliations back (`PULLS`), so ten minutes, in
-which about 1,100 arrive at the measured peak (`agent_hub.ghmirror.projector.PASS_LIMIT`)."""
+"""The deliveries looked through at most. The time is at most two reconciliations (`PULLS`) and `GRACE` back, so 15
+minutes, in which about 1,600 arrive at the measured peak (`agent_hub.ghmirror.projector.PASS_LIMIT`)."""
 PUSH_BYTES = 2 * 1024 * 1024
-"""The bodies of pushes read at most, so that the request stays within its 100 ms."""
+"""The bodies of pushes read at most, so that the request stays within its 100 ms. The 30 pushes a repository gets in
+those 15 minutes at 120 an hour (ADR-1137) may have 70 kB each."""
 NUMBERS = (
     "SELECT p.number FROM hub.core_pull p LEFT JOIN hub.gh_pull g ON g.repository_id = %(github)s"
     " AND g.number = p.number AND g.owner = %(owner)s WHERE p.repo_id = %(repo)s AND p.state = 'open'"
@@ -262,12 +268,13 @@ def _only(connection: Connection, found: Repository, branch: str, *, records: bo
 
 
 def _pushed(connection: Connection, found: Repository, branch: str, pull: Open) -> bool:
-    """Whether a push of `branch` to another commit than the head of `pull` arrived since the reader last confirmed that
-    head, or may have: a push that cannot be read, or more than is looked through, counts as one. A push to the head
-    itself after another one confirms nothing, since GitHub may deliver them out of order; the next read does."""
+    """Whether a push of `branch` to another commit than the head of `pull` arrived later than `GRACE` before the read
+    that last confirmed that head, or may have: a push that cannot be read, or more than is looked through, counts as
+    one. A push to the head itself after another one confirms nothing, since GitHub may deliver them out of order; a
+    read after the grace does."""
     if pull.confirmed is None:
         return True
-    values = {"since": pull.confirmed, "look": LOOK, "name": found.name, "bytes": PUSH_BYTES}
+    values = {"since": pull.confirmed - GRACE, "look": LOOK, "name": found.name, "bytes": PUSH_BYTES}
     for full, seq, body in connection.execute(PUSHES, values).fetchall():
         if full:
             return True

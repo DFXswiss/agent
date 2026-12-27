@@ -311,17 +311,33 @@ def test_a_delivered_push_holds_its_branch_until_the_reader_confirms_the_head(es
     assert estate.rerun(writer, run, repo=APP) == refusal("head_unknown")
     estate.read(7, by="delivery")  # GitHub may have sent it before the push
     assert estate.start(writer, VISUAL, "feature", repo=APP) == refusal("head_unknown")
+    estate.read(7)  # GitHub may still show the old head right after the push
+    assert estate.start(writer, VISUAL, "feature", repo=APP) == refusal("head_unknown")
+    assert estate.rerun(writer, run, repo=APP) == refusal("head_unknown")
     assert estate.stored() == []
-    estate.read(7)
+    estate.settle(7)
     assert estate.start(writer, VISUAL, "feature", repo=APP)[0] == 200
 
 
-def test_a_comparison_of_the_whole_repository_confirms_the_head_too(estate: Estate) -> None:
+GRACE = target.GRACE.total_seconds()
+
+
+@pytest.mark.parametrize("compared", [False, True])
+@pytest.mark.parametrize(("after", "free"), [(0.2, False), (GRACE - 1, False), (GRACE, False), (GRACE + 1, True)])
+def test_only_a_read_after_the_grace_confirms_the_head(
+    estate: Estate, after: float, free: bool, compared: bool
+) -> None:
+    """Red before: a read that began 0.2 s after the push and still got the old head from GitHub freed the branch. The
+    comparison of the whole repository confirms the head as the read of the pull request does."""
     estate.pull(7)
-    estate.push(MOVED)
-    estate.hub.clock.advance(1)
-    estate.desk.execute("UPDATE hub.core_repo SET reconciled_at = %s", estate.hub.clock())
-    assert estate.start(estate.scene.writer, VISUAL, "feature", repo=APP)[0] == 200
+    estate.push(MOVED, projected=True)
+    if compared:
+        estate.hub.clock.advance(after)
+        estate.desk.execute("UPDATE hub.core_repo SET reconciled_at = %s", estate.hub.clock())
+    else:
+        estate.read(7, after=after)
+    answer = estate.start(estate.scene.writer, VISUAL, "feature", repo=APP)
+    assert answer[0] == 200 if free else answer == refusal("head_unknown"), answer
 
 
 def test_only_a_push_of_the_branch_to_another_commit_holds_it(estate: Estate) -> None:
@@ -336,7 +352,7 @@ def test_only_a_push_of_the_branch_to_another_commit_holds_it(estate: Estate) ->
 
     def held() -> bool:
         found = estate.start(writer, VISUAL, "feature", repo=APP) == refusal("head_unknown")
-        estate.read(7)
+        estate.settle(7)
         return found
 
     estate.push("0" * 40)  # the branch was deleted

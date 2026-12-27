@@ -13,7 +13,7 @@ from typing import Any
 from uuid import UUID
 
 from agent_hub.dfx_app.provider import DfxAppError
-from agent_hub.workflowruns import jobs, store
+from agent_hub.workflowruns import jobs, store, target
 from agent_hub.workflowruns.sender import Sender
 from tests.platform.hub.cistart.support import RECORD_ROW, REVIEW_ROW
 from tests.platform.hub.contexts.support import Checkpoints, error
@@ -120,14 +120,18 @@ class Estate:
         """A push delivered now that left `ref` at `after`, taken by the projector already when `projected`."""
         self.delivery("push", name=name, body=json.dumps({"ref": ref, "after": after}).encode())
         if projected:
-            self.desk.execute(
-                "UPDATE hub.gh_position SET seq = (SELECT max(seq) FROM hub.github_delivery_raw)"
-                " WHERE name = 'projector'"
-            )
+            self.project()
 
-    def read(self, number: int, *, by: str = "read") -> None:
-        """Pull request `number` as kept, named by GitHub now: to the reader (`read`), or in a `delivery`."""
-        self.hub.clock.advance(1)
+    def project(self) -> None:
+        """The projector takes every stored delivery."""
+        self.desk.execute(
+            "UPDATE hub.gh_position SET seq = (SELECT max(seq) FROM hub.github_delivery_raw) WHERE name = 'projector'"
+        )
+
+    def read(self, number: int, *, by: str = "read", after: float = 1) -> None:
+        """Pull request `number` as kept, named by GitHub `after` seconds from now: to the reader (`read`), or in a
+        `delivery`."""
+        self.hub.clock.advance(after)
         self.desk.execute(
             "UPDATE hub.core_pull SET read_at = %s, written_by = %s, delivery_seq = %s WHERE number = %s",
             self.hub.clock(),
@@ -135,6 +139,11 @@ class Estate:
             1 if by == "delivery" else None,
             number,
         )
+
+    def settle(self, number: int) -> None:
+        """The reader reads pull request `number` as kept once more after the grace of every push until now."""
+        self.project()
+        self.read(number, after=target.GRACE.total_seconds() + 1)
 
     def review(self, number: int, *, name: str = APP) -> None:
         """A clean Review 1 record of pull request `number` of `name` at `HEAD`, as the hub keeps it."""

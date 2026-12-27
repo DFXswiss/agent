@@ -181,7 +181,7 @@ def test_the_target_is_read_once_more_after_the_claim(estate: Estate, change: st
 @pytest.mark.parametrize("projected", [False, True])
 def test_a_push_that_arrives_before_the_call_holds_it(estate: Estate, claimed: bool, projected: bool) -> None:
     """Red before: until the pull request itself was delivered or read, the push did not count at the claim or after
-    it. Once the reader confirmed the reviewed head, it starts."""
+    it. Once the reader confirmed the reviewed head after the grace, it starts."""
     writer, workflow = estate.scene.writer, "visual-update.yml"
 
     class Late(Provider):
@@ -199,7 +199,7 @@ def test_a_push_that_arrives_before_the_call_holds_it(estate: Estate, claimed: b
     assert estate.sweep(sender(estate, provider)) == {"refused": 1}
     assert estate.stored() == [("refused", "head_unknown")]
     assert (len(provider.clients), provider.calls) == (int(claimed), [])
-    estate.read(7)
+    estate.settle(7)
     assert estate.start(writer, workflow, "feature", repo=APP)[0] == 200
     assert estate.sweep(sender(estate, Provider())) == {"sent": 1}
 
