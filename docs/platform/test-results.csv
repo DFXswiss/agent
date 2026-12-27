@@ -281,7 +281,7 @@ realhub/work logs and workflows,2026-12-25T05:34:26Z,51.796,4,pass,
 
 repository/attacks,2026-12-24T13:34:27Z,22.574,4,pass,
 
-repository/basics,2026-12-26T20:24:02Z,74.803,4,pass,
+repository/basics,2026-12-27T01:54:37Z,110.816,4,pass,
 
 repository/ci rules,2026-12-26T19:56:20Z,341.634,2,pass,
 
@@ -411,11 +411,11 @@ tool/work management,2026-12-26T12:08:56Z,151.815,4,pass,
 
 web build and scripts,2026-12-24T15:57:14Z,22.345,4,pass,
 
-web core/account and organization,2026-12-26T17:35:55Z,7.316,4,pass,
+web core/account and organization,2026-12-27T01:53:54Z,20.654,4,pass,
 
 web core/agents and chat,2026-12-26T22:24:18Z,8.767,4,pass,
 
-web core/basics,2026-12-26T20:43:13Z,6.293,4,pass,
+web core/basics,2026-12-27T01:53:45Z,8.686,4,pass,
 
 web core/costs and subscriptions,2026-12-26T14:33:59Z,4.406,2,pass,
 
@@ -505,7 +505,7 @@ web ui/calm pages and shell,2026-12-26T20:45:21Z,5.937,4,pass,
 
 web ui/costs and subscriptions,2026-12-26T15:31:46Z,41.923,1,pass,
 
-web ui/monitoring and devices,2026-12-25T12:21:57Z,12.310,4,pass,
+web ui/monitoring and devices,2026-12-27T01:55:59Z,26.266,4,pass,
 
 web ui/organization and members,2026-12-26T20:45:43Z,37.243,4,pass,
 
