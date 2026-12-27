@@ -679,6 +679,15 @@ function compare(a: string, b: string): number {
   return left.length - right.length;
 }
 
+/** The order by title: by the address, one without an address first, then by the subscription's own name. */
+export function byTitle(
+  a: { readonly email: string | null; readonly name: string | null },
+  b: { readonly email: string | null; readonly name: string | null },
+  locale: string,
+): number {
+  return (a.email ?? '').localeCompare(b.email ?? '', locale) || (a.name ?? '').localeCompare(b.name ?? '', locale);
+}
+
 /** The one alphabetical order of page and tool (the default of "Sort by", 2026-12-04, and the order within one rank
  *  of the hub's orders): the own subscription first, then by the name in lower case (`sortName`), then by key. The
  *  names are sealed: only the client can sort by them. */

@@ -228,9 +228,9 @@ export interface AddressWrite extends OpenedRecord {
 export const MAX_WRITE = 50;
 
 /** What became of the addresses of one record: `written`; `stale` - the hub holds another record than the one the
- *  writer opened (`409 version_conflict`, or its list named another version), so the page loads again; `unreadable` - its record did not open, so nothing
- *  was written and its rows keep the hub's reason; `unwritable` - the browser holds no current member key of an
- *  organization it is due in; `failed` - the hub refused or did not answer (`code`). */
+ *  writer opened (`409 version_conflict`, or its list named another version), so the page loads again; `unreadable` -
+ *  its record did not open, so nothing was written and its rows keep the hub's reason; `unwritable` - the browser holds
+ *  no current member key of an organization it is due in; `failed` - the hub refused or did not answer (`code`). */
 export type AddressOutcome =
   | { readonly id: string; readonly status: 'written' | 'stale' | 'unreadable' | 'unwritable' }
   | { readonly id: string; readonly status: 'failed'; readonly code: string };

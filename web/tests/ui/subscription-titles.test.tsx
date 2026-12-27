@@ -100,18 +100,14 @@ describe('the one name of every subscription', () => {
     mount(t, [{ path: '/', element: <Titles rows={rows} /> }], '/');
     await waitFor(() => expect(titleOf(ORG_OWNED)).toBe('org-seat@example.com'));
     expect(titleOf(PERSON_SHARE)).toBe('adas-seat@example.com');
-    // Limit 2: only the operator who owns the pool's subscription can seal its address, once a member of the
-    // organization (Review 2 of #2312, finding 4)
+    // Limit 2: the platform's device stores it; where an organization keeps the platform out, only the operator who
+    // owns the pool's subscription can, once a member of the organization
     expect(titleOf(POOLED)).toBe(
-      `Address not stored (pool subscription ${POOLED}) – only the platform operator who owns this subscription ` +
-        `can store it, and that operator is no member of this organization; an admin of this organization asks ` +
-        `the platform's support, naming the subscription's ID, to add that operator as a member, whose next visit ` +
-        `to “My subscriptions” stores it.`,
+      `Address not stored yet (pool subscription ${POOLED}) – the platform stores it with the next measurement; an organization with devices of its own keeps the platform out, there the platform operator who owns it must be a member and open “My subscriptions”.`,
     );
-    // Limit 1: a login with a new account cleared it; the next visit of an admin stores the new one
+    // Limit 1: a login with a new account cleared it; the next measurement stores the new one
     expect(titleOf(CLEARED)).toBe(
-      `Address cleared by a login with a new account (subscription ${CLEARED}) – an admin of the ` +
-        `organization opens “My subscriptions”, which stores the new one for every member.`,
+      `New account logged in (subscription ${CLEARED}) – the platform stores it with the next measurement; an organization with devices of its own keeps the platform out, there an admin opens “My subscriptions”.`,
     );
     // the own record by its address, "own sessions" its second line
     expect(titleOf(OWN)).toBe('mine@example.com');
@@ -145,17 +141,14 @@ describe('the one name of every subscription', () => {
     mount(t, [{ path: '/', element: <Titles rows={rows} /> }], '/');
     await waitFor(() =>
       expect(titleOf(ORG_OWNED)).toBe(
-        `Address not stored yet (subscription ${ORG_OWNED}) – an admin of the organization opens “My ` +
-          `subscriptions”, which stores it for every member.`,
+        `Address not stored yet (subscription ${ORG_OWNED}) – the platform stores it with the next measurement; an organization with devices of its own keeps the platform out, there an admin opens “My subscriptions”.`,
       ),
     );
     expect(titleOf(PERSON_SHARE)).toBe(
-      `Address not stored yet (subscription ${PERSON_SHARE}) – the person who owns the subscription opens ` +
-        `“My subscriptions”, which stores it for the members.`,
+      `Address not stored yet (subscription ${PERSON_SHARE}) – the platform stores it with the next measurement; an organization with devices of its own keeps the platform out, there the subscription's owner opens “My subscriptions”.`,
     );
     expect(titleOf(CLEARED)).toBe(
-      `Address cleared by a login with a new account (subscription ${CLEARED}) – the person who owns the ` +
-        `subscription opens “My subscriptions”, which stores the new one for the members.`,
+      `New account logged in (subscription ${CLEARED}) – the platform stores it with the next measurement; an organization with devices of its own keeps the platform out, there the subscription's owner opens “My subscriptions”.`,
     );
     expect(titleOf(PROGRAM)).toBe(
       `No address known (subscription ${PROGRAM}) – its ChatGPT login names no address; log it in again ` +
@@ -253,8 +246,7 @@ describe('the one name of every subscription', () => {
     mount(t, [{ path: '/', element: <Titles rows={rows} /> }], '/', 'de');
     await waitFor(() =>
       expect(titleOf(ORG_OWNED)).toBe(
-        `Adresse noch nicht hinterlegt (Abo ${ORG_OWNED}) – ein Admin der Organisation öffnet „Meine Abos“, ` +
-          `dann wird sie für alle Mitglieder hinterlegt.`,
+        `Adresse noch nicht hinterlegt (Abo ${ORG_OWNED}) – die Plattform hinterlegt sie mit der nächsten Messung; eine Organisation mit eigenen Geräten hält die Plattform draussen, dort öffnet ein Admin „Meine Abos“.`,
       ),
     );
     expect(document.body).not.toHaveTextContent('Name noch nicht bekannt');

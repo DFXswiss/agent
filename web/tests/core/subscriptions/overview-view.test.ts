@@ -4,6 +4,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   leastFreeFirst,
+  measurementFailed,
   overviewCounts,
   rowAction,
   rowState,
@@ -96,14 +97,14 @@ function page() {
     usable('checked', 30),
     // as the hub sends one the provider refused before any reading: no reading (so no used-up window), not usable
     // without a release, the figure 0 % (`account_free` of an exhausted one), but no part of the headline
-    // ("unmeasured") and never held
+    // ("failed") and never held
     account('refused', { state: 'exhausted', release: null, figure: figure(0, false, null) }),
     // the platform renews a login that ends soon; its reading is usable
     usable('renewed', 50),
     // counted by the hub, not listed by the browser yet
     account('unlisted', { category: 'view' }),
     // after every record (the hub's rows: records, then token files): a token file no device has read, not readable,
-    // as the hub sends it (`file_row`): no reading, no figure, its part "unmeasured"; its row is the browser's
+    // as the hub sends it (`file_row`): no reading, no figure, its part "failed"; its row is the browser's
     // (`operatorRow`): it asks for a login by its status, without a need
     account('operator:file', { source: 'operator', state: 'usable', entry: entry('file', { readable: false }) }),
   ];
@@ -115,7 +116,7 @@ function page() {
     keys.map((key) => {
       const found = subs.find((sub) => sub.key === key)!;
       if (found.verdict !== 'verified') return part(key, null, 'unverifiable');
-      if (found.measured_at === null) return part(key, null, 'unmeasured');
+      if (found.measured_at === null) return part(key, null, 'failed');
       const share = (found.figure as { free_percent: number } | null)?.free_percent ?? null;
       return share === null ? part(key, null, 'no-figure') : part(key, share);
     });
@@ -191,10 +192,29 @@ describe('the rows of the overview', () => {
     // the platform at work with a figure: what is left is what it says
     expect(state('renewed')).toBe('usable');
     expect(state('windows')).toBe('no-data');
-    expect(state('new')).toBe('not-measured');
+    expect(state('new')).toBe('failed');
     // a token file no device has read asks for a login by its status (no need, no figure): before the branch of
-    // `asksOwner` it said "not measured yet"
+    // `asksOwner` it said only that it has no reading
     expect(state('operator:file')).toBe('needs');
+  });
+
+  it('say that a measurement failed on every row without a reading, never on one that does not verify', () => {
+    const { found } = page();
+    const failed = [...found.values()].filter(measurementFailed).map((entry) => entry.row.key);
+    // also beside a login it asks for and beside 0 % of one the provider refused before any reading
+    expect(failed.sort()).toEqual(['asking', 'new', 'operator:file', 'refused', 'renewing']);
+    // an older hub names no failure: only the row that has nothing else to say keeps the general one
+    const older = [...found.values()]
+      .map((entry) => ({ ...entry, account: { ...entry.account, failure: null } }))
+      .filter(measurementFailed);
+    expect(older.map((entry) => entry.row.key)).toEqual(['new']);
+  });
+
+  it('says "no data" for a reading without a window, not that it failed', () => {
+    const { found } = page();
+    const read = found.get('windows')!;
+    const empty = { ...read, account: { ...read.account, factors: [] } };
+    expect([rowState(empty), measurementFailed(empty)]).toEqual(['no-data', false]);
   });
 
   it('offer the login a subscription asks for: of a record only, a check where the provider asks for one', () => {

@@ -56,6 +56,12 @@ export async function manageWorld(options: { member?: boolean; on?: boolean; mul
   hub.rows.clear();
   const me = t.me.id;
   const needs = new Map<string, unknown>();
+  /** The failures of the records without a reading, by ID (none: an older hub). */
+  const failures = new Map<string, unknown>();
+  /** The records no list names yet: their first measurement has no outcome (ADR-1892 section 6d). */
+  const unlisted = new Set<string>();
+  /** What the hub holds sealed as addresses (`addresses` of the organization, `own_addresses` of the user). */
+  const stored: { org: unknown[]; own: unknown[] } = { org: [], own: [] };
   const jobs = new Map<string, Job>();
   /** What fails next: the start of a job, the write of its item. */
   const fail: { start: HubError[]; item: HubError[] } = { start: [], item: [] };
@@ -115,20 +121,26 @@ export async function manageWorld(options: { member?: boolean; on?: boolean; mul
     updated_at: TS,
     reading: row.reading,
     need: needs.get(id) ?? null,
+    failure: failures.get(id) ?? null,
   });
   const of = (owner: string, program: boolean) =>
     [...hub.rows.entries()].filter(([, row]) => ownerOf(row) === owner && isProgram(row) === program);
+  const listed = (owner: string, program: boolean) => of(owner, program).filter(([id]) => !unlisted.has(id));
   t.client.on(`GET /v1/orgs/${t.org}/subscriptions`, () => ({
     ...answer,
     rotation_due: false,
     owner_requests: { count: 0, subscriptions: [] },
-    subscriptions: of(t.org, false).map(([id, row]) => meta(id, row)),
+    addresses: stored.org,
+    subscriptions: listed(t.org, false).map(([id, row]) => meta(id, row)),
     records: of(t.org, false).map(([id, row]) => ({ id, record: row.record })),
-    program_records: of(t.org, true)
+    program_records: listed(t.org, true)
       .sort(([, one], [, other]) => Number(other.primary) - Number(one.primary))
       .map(([id, row]) => ({ ...meta(id, row), kind: 'openai_subscription', record: row.record })),
   }));
-  t.client.on('GET /v1/me/subscriptions', () => ({ subscriptions: of(me, false).map(([id, row]) => meta(id, row)) }));
+  t.client.on('GET /v1/me/subscriptions', () => ({
+    subscriptions: listed(me, false).map(([id, row]) => meta(id, row)),
+    own_addresses: stored.own,
+  }));
   t.client.on('GET /v1/me/credentials/openai_subscription', () => {
     const found = of(me, true)[0];
     if (found === undefined) throw new HubError('not_found', 404);
@@ -204,7 +216,7 @@ export async function manageWorld(options: { member?: boolean; on?: boolean; mul
   const owner = (id: string) => (ownerOf(hub.rows.get(id)!) === t.org ? 'org' : 'me');
   /** A header time `ms` from the world's now. */
   const at = (ms: number) => formatTime(t.clock.now + ms);
-  return { t, hub, key, needs, jobs, fail, before, put, opened, owner, at };
+  return { t, hub, key, needs, failures, unlisted, stored, jobs, fail, before, put, opened, owner, at };
 }
 
 export type ManageWorld = Awaited<ReturnType<typeof manageWorld>>;

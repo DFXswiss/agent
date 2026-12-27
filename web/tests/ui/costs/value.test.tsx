@@ -5,7 +5,7 @@
 // course on request, the way to the assumptions and, while the cost monitoring is on, to its page of the same figure;
 // the full lists of tasks, people and models with the hub's orders, search, cut and empty lines; the assumptions page
 // with the tiers and the prices per tier an admin saves (and the page reads again) and a member reads; the counted
-// subscriptions, named without any part of their ID, whose tier an admin chooses; loading, failure, refusal and the
+// subscriptions, titled by their address with the owner below, whose tier an admin chooses; loading, failure, refusal and the
 // German texts.
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -46,6 +46,14 @@ vi.mock('../../../src/ui/pulls/hooks', () => ({
       : { status: 'missing' },
 }));
 
+// the reader's own "My subscriptions" rows (tests/ui/subscriptions.test.tsx reads them); here the read failed unless a
+// test holds some
+const own = vi.hoisted((): { rows: unknown } => ({ rows: 'failed' }));
+vi.mock('../../../src/ui/subscriptions/served', async (original) => ({
+  ...(await original<object>()),
+  useSubscriptionRows: () => own.rows,
+}));
+
 const VALUE = `/o/${ORG}/costs/value`;
 const text = (id: string) => screen.getByTestId(id).textContent;
 const loaded = () => waitFor(() => expect(screen.getByTestId('value.headline')).toBeInTheDocument());
@@ -56,6 +64,7 @@ afterEach(() => {
   cleanup();
   vi.useRealTimers();
   showPage('visible');
+  own.rows = 'failed';
 });
 
 describe('the overview of the AI value', () => {
@@ -777,13 +786,14 @@ describe('the counted subscriptions and their tiers', () => {
       'Both are comparison values: nothing is charged.',
       expect.stringMatching(/^Every subscription the organization counts in the period\./),
     ]);
-    // by the owner from the member list or the operator's pool; no part of an ID is shown (C9), the copy control hands
-    // it out
-    expect(screen.getAllByTestId('value.subscription.name.text').map((item) => item.textContent)).toEqual([
+    // the owner from the member list or the operator's pool is the second line; the title is the address the reader's
+    // own list knows, else the sentence why it knows none, never the owner in its place
+    expect(screen.getAllByTestId('value.subscription.owner').map((item) => item.textContent)).toEqual([
       'Ada Lovelace',
       'Operator pool',
     ]);
-    expect(screen.getByTestId('value.subscriptions.page').textContent).not.toMatch(/shared-|0000000a|0000000b/);
+    for (const title of screen.getAllByTestId('value.subscription.name.text'))
+      expect(title.textContent).toMatch(/^Address not loaded \(subscription [0-9a-f-]{36}\) – reload the page\.$/);
     expect(screen.getAllByTestId('calm.copy-id')).toHaveLength(2);
     // the tier of each is the stored one
     await waitFor(() =>
@@ -824,10 +834,29 @@ describe('the counted subscriptions and their tiers', () => {
       assignments: [{ subscription_id: '01a26000-0000-7000-8000-00000000000a', tier: null }],
     });
     expect(screen.queryByTestId('value.subscriptions.saved')).toBeNull();
-    // the search by the name
+    // the search by the owner
     fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'pool' } });
     await waitFor(() => expect(screen.getAllByTestId('value.subscription.row')).toHaveLength(1));
     expect(screen.getByTestId('value.subscriptions.page.back')).toHaveAttribute('href', `${VALUE}/assumptions`);
+  });
+
+  it('titles a subscription by its address and finds it by that, one no longer listed by the sentence', async () => {
+    const [first, second] = ['01a26000-0000-7000-8000-00000000000a', '01a26000-0000-7000-8000-00000000000b'];
+    const row = { key: first, provider: 'claude', source: 'record', primary: false, name: 'Team', status: 'measured' };
+    own.rows = new Map([[first, { ...row, email: 'team@example.com', use: 'own', code: null, need: null }]]);
+    open(
+      PAGE,
+      hub(() => answerOf()),
+      { role: 'admin' },
+    );
+    await waitFor(() => expect(screen.getAllByTestId('value.subscription.row')).toHaveLength(2));
+    const titles = () => screen.getAllByTestId('value.subscription.name.text').map((item) => item.textContent);
+    expect(titles()).toEqual([
+      'team@example.com',
+      `Subscription ${second} is no longer in your list – it was removed or is no longer shared with you.`,
+    ]);
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'team@' } });
+    await waitFor(() => expect(titles()).toEqual(['team@example.com']));
   });
 
   it('names the cut of the hub and a period without subscriptions', async () => {
@@ -879,7 +908,7 @@ describe('the counted subscriptions and their tiers', () => {
       { role: 'admin' },
     );
     await waitFor(() => expect(screen.getAllByTestId('value.subscription.row')).toHaveLength(2));
-    expect(screen.getAllByTestId('value.subscription.name.text').map((item) => item.textContent)).toEqual([
+    expect(screen.getAllByTestId('value.subscription.owner').map((item) => item.textContent)).toEqual([
       'No active member of the organization',
       'No active member of the organization',
     ]);
@@ -903,7 +932,7 @@ describe('the counted subscriptions and their tiers', () => {
       { role: 'admin', locale: 'de' },
     );
     await waitFor(() => expect(screen.getAllByTestId('value.subscription.row')).toHaveLength(2));
-    expect(screen.getAllByTestId('value.subscription.name.text')[0]).toHaveTextContent(
+    expect(screen.getAllByTestId('value.subscription.owner')[0]).toHaveTextContent(
       /^Kein aktives Mitglied der Organisation$/,
     );
   });

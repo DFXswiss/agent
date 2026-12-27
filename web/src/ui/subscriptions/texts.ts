@@ -38,13 +38,14 @@ export type { MissingReason };
  * placeholder name is not allowed; ADR-1892 section 6c as amended on 2026-12-23), for every
  * place that names a subscription - the subscriptions page, the usage screens, the access of a session, what a
  * subscription needs, its limits, the served subscriptions: its e-mail address, for every row alike - an own record by
- * the address it names (else the one stored for it, `storedAddress`), the own login of the second program by the address its opened record names, a subscription of
- * another owner (an organization's, a person's share, the operator's pool) by the address its record carries sealed
- * for the reader's organization, which the load of the row opened (`core/subscriptions/addresses.ts`). Never a
- * person's name and never a placeholder: where no address can be shown the title says exactly why, with the
- * subscription's ID and the step that repairs it (`missingText`; the visible ID is the justified deviation from C4/C9
- * of ADR-1892 section 6c). A record that does not verify is never named by what it claims (ADR-082 section 9.14): it
- * says that its address cannot be read. The own name, the use or the program of a row is its second line (`detail`).
+ * the address it names (else the one stored for it, `storedAddress`), the own login of the second program by the
+ * address its opened record names, a subscription of another owner (an organization's, a person's share, the operator's
+ * pool) by the address its record carries sealed for the reader's organization, which the load of the row opened
+ * (`core/subscriptions/addresses.ts`). Never a person's name and never a placeholder: where no address can be shown the
+ * title says exactly why, with the subscription's ID and the step that repairs it (`missingText`; the visible ID is the
+ * justified deviation from C4/C9 of ADR-1892 section 6c). A record that does not verify is never named by what it
+ * claims (ADR-082 section 9.14): it says that its address cannot be read. The own name, the use or the program of a row
+ * is its second line (`detail`).
  */
 export function subscriptionNames(t: ReturnType<typeof useI18n>['t']) {
   /** Where no address can be shown (function comment): the reason, the ID and the step that repairs it. */

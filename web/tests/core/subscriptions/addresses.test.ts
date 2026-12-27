@@ -5,8 +5,8 @@
 // list with `records=sealed`, from the same answer, no read per record) - for every organization the hub names due or
 // whose stored address opens to another one, one request per record, only while the load is still the newest. Every
 // request names the record version of the load; a stale one is refused and the page loads again. A verified record that
-// names no address ends the stored ones; a record that did not open is never written. Every address is invented
-// (example.com).
+// names no address is titled by the stored one, which is never ended (`storedAddress`): only one that opens nowhere
+// is; a record that did not open is never written. Every address is invented (example.com).
 // Every record ends with an outcome the page shows, and a record due in more organizations is written in requests of at
 // most `MAX_WRITE` addresses.
 import { readdirSync, readFileSync } from 'node:fs';
@@ -28,6 +28,7 @@ import {
   programAddress,
   programEmail,
   reloadAfter,
+  storedAddress,
   tokenAddress,
   writeAddresses,
 } from '../../../src/core/subscriptions/addresses';
@@ -363,30 +364,72 @@ describe('the address of a subscription sealed in its record', () => {
     ]);
   });
 
-  it('ends a stored address only for a verified record that names none, never for one that did not open', async () => {
-    // The second review of #2312, finding 3: a record whose login replaced the account by one without an address (a
-    // setup token) ends the stored address with `sealed` null; a record whose read failed is never taken for one
-    // without an address, so its stored address stays
+  it('reads the stored address of the opened version only, by the first one that opens', async () => {
+    const t = await credWorld();
+    const held = (await sealedAddress(t.store, t.org, A, 'stored@example.com')).sealed;
+    const elsewhere = { org_id: OTHER_ORG, epoch: 1, sealed: 'x' };
+    const entry = (sealed: unknown[]) =>
+      addressEntries([{ id: A, kind: 'claude_subscription', version: 3, sealed, due: [] }])[0];
+    const stored = (found: ReturnType<typeof entry>, version: number) =>
+      storedAddress(t.store.getState(), found, version);
+    expect(await stored(entry([elsewhere, held]), 3)).toBe('stored@example.com');
+    // of another version it may name the account a login replaced; without a key or an entry there is none
+    expect(await stored(entry([held]), 2)).toBeNull();
+    expect(await stored(entry([elsewhere]), 3)).toBeNull();
+    expect(await stored(undefined, 3)).toBeNull();
+    // sealed for another record: it never opens as this one
+    const other = (await sealedAddress(t.store, t.org, B, 'other@example.com')).sealed;
+    expect(await stored(entry([other]), 3)).toBeNull();
+  });
+
+  it('writes the stored address on for a record that names none, and loads again for another version', async () => {
+    // the measuring device stores the address of a setup token the provider names: the browser brings it to the
+    // organizations that are due and never ends it; an entry of another version says nothing about this record
+    const t = await credWorld();
+    const stored = await sealedAddress(t.store, t.org, A, 'stored@example.com');
+    const newer = await sealedAddress(t.store, t.org, B, 'newer@example.com');
+    const entries = addressEntries([
+      { id: A, kind: 'claude_subscription', version: 5, sealed: [stored.sealed], due: [t.org] },
+      { id: B, kind: 'claude_subscription', version: 3, sealed: [newer.sealed], due: [t.org] },
+    ]);
+    const opened = new Map([
+      [A, { version: 5, sig: SIG, email: null }],
+      [B, { version: 2, sig: SIG, email: null }],
+    ]);
+    const { writes, outcomes } = await addressWrites(t.store.getState(), entries, opened);
+    expect(writes).toEqual([{ id: A, version: 5, sig: SIG, email: 'stored@example.com', orgs: [t.org] }]);
+    expect(outcomes).toEqual([{ id: B, status: 'stale' }]);
+    expect(reloadAfter(outcomes)).toBe(true);
+  });
+
+  it('ends only a stored address that opens nowhere, never one of a record that did not open', async () => {
+    // a record that names no address keeps the stored one (A); one whose stored address opens with no key here (C,
+    // sealed for another record) is written with `sealed` null; a record whose read failed (B) is never taken for
+    // one without an address, so its stored address stays
     const t = await credWorld();
     const { epoch } = memberKey(t.store, t.org);
-    const former = await sealedAddress(t.store, t.org, A, 'former@example.com');
+    const stored = await sealedAddress(t.store, t.org, A, 'stored@example.com');
     const kept = await sealedAddress(t.store, t.org, B, 'kept@example.com');
     const entries = addressEntries([
-      { id: A, kind: 'claude_subscription', version: 5, sealed: [former.sealed], due: [] },
+      { id: A, kind: 'claude_subscription', version: 5, sealed: [stored.sealed], due: [] },
       { id: B, kind: 'claude_subscription', version: 2, sealed: [kept.sealed], due: [] },
+      { id: C, kind: 'claude_subscription', version: 4, sealed: [kept.sealed], due: [] },
     ]);
-    // A opened and names no address; B did not open (not in the map)
+    // A and C opened and name no address; B did not open (not in the map)
     const { writes, outcomes } = await addressWrites(
       t.store.getState(),
       entries,
-      new Map([[A, { version: 5, sig: SIG, email: null }]]),
+      new Map([
+        [A, { version: 5, sig: SIG, email: null }],
+        [C, { version: 4, sig: SIG, email: null }],
+      ]),
     );
-    expect(writes).toEqual([{ id: A, version: 5, sig: SIG, email: null, orgs: [t.org] }]);
+    expect(writes).toEqual([{ id: C, version: 4, sig: SIG, email: null, orgs: [t.org] }]);
     expect(outcomes).toEqual([{ id: B, status: 'unreadable' }]);
     const hub = addressesHub(t);
-    hub.take(A);
-    expect(await writeAddresses(t.context, writes, () => true)).toEqual([{ id: A, status: 'written' }]);
-    expect(hub.puts).toEqual([{ id: A, version: 5, sig: SIG, addresses: [{ org_id: t.org, epoch, sealed: null }] }]);
+    hub.take(C);
+    expect(await writeAddresses(t.context, writes, () => true)).toEqual([{ id: C, status: 'written' }]);
+    expect(hub.puts).toEqual([{ id: C, version: 4, sig: SIG, addresses: [{ org_id: t.org, epoch, sealed: null }] }]);
   });
 
   it('names the version of the load in every write, and reports a stale one so the page loads again', async () => {
@@ -727,7 +770,8 @@ describe('the address of a subscription sealed in its record', () => {
     // constraint, the list tests/platform/tool/test_subscriptions.py checks), really sealed as the owner's record and
     // as an organization's, each with a stored address the hub names. An invalid body never reaches the writer
     // (`isSubscriptionRecord`, `isProgramSubscriptionBody`): nothing is written, the stored address stays. A valid one
-    // does: its address is written, or, naming none, the stored one ends - bound to its version and signature
+    // does: its address is written, bound to its version and signature, or, naming none, the stored one stays and
+    // titles its row
     const { kind, validity, content } = fixture;
     const t = where === 'own' ? await credWorld() : null;
     const world = t === null ? await orgWorld() : null;
@@ -752,12 +796,14 @@ describe('the address of a subscription sealed in its record', () => {
     const hub = addressesHub(w);
     hub.take(id);
     let written;
+    let shownEmail: string | null | undefined;
     if (world === null) {
       const listed = subs === null ? { subscriptions: [] } : subs.list();
       w.client.on('GET /v1/me/subscriptions', () => ({ ...listed, own_addresses: [entry] }));
       const list = await listSubscriptions(w.context);
       const opened = new Map<string, { version: number; sig: string }>();
       const rows = program ? [] : await openSubscriptions(w.context, list, opened);
+      shownEmail = rows[0]?.email;
       written = await syncOwnAddresses(w.context, list, rows, opened, () => true);
     } else {
       w.client.on(`GET /v1/orgs/${w.org}/subscriptions`, () => ({
@@ -772,16 +818,21 @@ describe('the address of a subscription sealed in its record', () => {
       expect(hub.puts).toEqual([]);
       return;
     }
-    expect(written).toEqual([{ id, status: 'written' }]);
     const body = content as { email?: unknown; token?: unknown };
     // the second program's token names the address first, else the record's own `email` (`programEmail`)
-    const address = (program ? tokenAddress(body.token) : null) ?? body.email;
+    const address = (program ? tokenAddress(body.token) : null) ?? body.email ?? null;
+    if (subs !== null) expect(shownEmail).toBe(address ?? 'stored@example.com');
+    if (address === null) {
+      expect([written, hub.puts]).toEqual([[], []]);
+      return;
+    }
+    expect(written).toEqual([{ id, status: 'written' }]);
     const put = hub.puts[0]!;
     expect([hub.puts.length, put.id, put.version, put.sig, put.addresses.length]).toEqual([1, id, 1, record.sig, 1]);
     expect([put.addresses[0]!.org_id, put.addresses[0]!.epoch]).toEqual([w.org, epoch]);
     const sent = put.addresses[0]!.sealed;
     const shown = sent === null ? null : await openAddress(member, { orgId: w.org, epoch, recordId: id }, sent);
-    expect(shown).toBe(address ?? null);
+    expect(shown).toBe(address);
   });
 
   /** The organization's world whose record of the second program is `program` (sealed by the test) and whose address
@@ -812,7 +863,7 @@ describe('the address of a subscription sealed in its record', () => {
 
   it('refuses a use that repeats an organization, as the contract does and the reading of the page', () => {
     // Review 2 of #2355 at dcc0ee5: `orgs` names each organization at most once (`uniqueItems`); admitted with `email`
-    // null, such a body would end a stored address
+    // null, such a body would write a stored address on
     const body = { email: null, kind: 'setup_token', use: { pool: false, orgs: [OTHER_ORG, OTHER_ORG] } };
     expect([isSubscriptionRecord(body), isUse(body.use)]).toEqual([false, false]);
   });
@@ -834,8 +885,9 @@ describe('the address of a subscription sealed in its record', () => {
     expect(hub.puts).toEqual([]);
   });
 
-  it("ends the stored address of the organization's valid program login whose token names none", async () => {
-    // a pasted token (no JWT) passes the contract and names no address: the stored one ends, bound to its record
+  it("writes the stored address on for the organization's valid program login whose token names none", async () => {
+    // a pasted token (no JWT) passes the contract and names no address: the stored one goes to the organization that
+    // is due, bound to its record
     const { t, hub, epoch, record } = await programWorld(async (world, key) =>
       sealed(world, {
         id: PROGRAM_REC,
@@ -847,9 +899,12 @@ describe('the address of a subscription sealed in its record', () => {
     );
     const found = await loadOrgSubscriptions(t.context, t.org);
     expect(await syncOrgAddresses(t.context, found, () => true)).toEqual([{ id: PROGRAM_REC, status: 'written' }]);
-    expect(hub.puts).toEqual([
-      { id: PROGRAM_REC, version: 1, sig: record.sig, addresses: [{ org_id: t.org, epoch, sealed: null }] },
+    expect(hub.puts).toMatchObject([
+      { id: PROGRAM_REC, version: 1, sig: record.sig, addresses: [{ org_id: t.org, epoch }] },
     ]);
+    const { key } = memberKey(t.store, t.org);
+    const sent = hub.puts[0]!.addresses[0]!.sealed;
+    expect(await openAddress(key, { orgId: t.org, epoch, recordId: PROGRAM_REC }, sent)).toBe('stored-gpt@example.com');
   });
 
   it("leaves out an organization's program record without an ID, and an item that is no record", async () => {

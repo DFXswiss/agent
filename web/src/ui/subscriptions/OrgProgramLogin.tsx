@@ -3,9 +3,9 @@
 // organization's key (`orgLoginDevices`), the `program.login` request names the organization and, for every record but
 // its plain primary one, the record's ID; then the address and the code to confirm (`ProgramLoginRequest`). The device
 // stores the record itself, the token never reaches this page. Once the login ended and its record is listed (its first
-// measurement ended, seconds later), `refuseSameAccount` compares its account with the organization's others: a second login of one account is taken back and refused with the title of the
-// one that stays (ADR-1882, "One account, one record"), and the ones that do not open here are named
-// (`NotComparedNote`).
+// measurement ended, seconds later), `refuseSameAccount` compares its account with the organization's others: a second
+// login of one account is taken back and refused with the title of the one that stays (ADR-1882, "One account, one
+// record"), and the ones that do not open here are named (`NotComparedNote`).
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { type ProgramLoginTarget, startProgramLogin } from '../../core/credentials/login';
 import { orgLoginDevices, PROGRAM_LOGIN } from '../../core/credentials/subscriptions';

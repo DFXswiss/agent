@@ -220,12 +220,12 @@ describe('Manage subscriptions: the full list', () => {
     // the orders
     fireEvent.change(screen.getByTestId('submanage.all.sort'), { target: { value: 'name' } });
     expect(address(router)).toBe('/subscriptions/manage/all?sort=name');
-    expect(cards('submanage.all.rows').slice(0, 3)).toEqual([id(11), id(10), id(9)]);
+    expect(cards('submanage.all.rows').slice(0, 3)).toEqual([id(11), id(10), id(0)]);
     fireEvent.change(screen.getByTestId('submanage.all.sort'), { target: { value: 'room' } });
     expect(cards('submanage.all.rows').slice(0, 2)).toEqual([id(0), id(1)]);
   });
 
-  it('orders by name also the subscriptions without one, which come first', async () => {
+  it('orders the ones of one address by their name, the ones without a name first', async () => {
     await page('/subscriptions/manage/all?sort=name', async (hub) => {
       await hub.add(id(0), body({ name: 'Beta' }));
       await hub.add(id(1), body());

@@ -123,7 +123,7 @@ describe('why a session runs on its subscription', () => {
     [
       'one without a reading',
       decision(candidate(null, { source: 'file', label: 'max-03' }), { most_free: false }),
-      'Runs on max-03 – its quota has not been read yet.',
+      'Runs on max-03 – no figure of its quota.',
     ],
     [
       'one the reader may not see by name',

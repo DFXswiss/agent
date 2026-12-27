@@ -424,14 +424,14 @@ describe('My subscriptions: the landing page', () => {
         state: 'usable',
         figure: figure(100, true, NOW + 4 * H),
       }),
-      // used up before any reading: exhausted at 0 % without a release, its part "unmeasured" (`account_free`, `_part`)
+      // used up before any reading: exhausted at 0 % without a release, its part "failed" (`account_free`, `_part`)
       sub(id(2), { state: 'exhausted', figure: figure(0, false) }),
       sub(id(3), { measured_at: iso(FRESH), unreadable: true }),
       sub(id(4), { measured_at: iso(FRESH), unreadable: true }),
       // read, but without the hub's state: no figure, its part "no-figure"
       sub(id(5), { measured_at: iso(FRESH), factors: [factor('five_hour', 10, NOW + H, 90)] }),
       sub(id(6)),
-      sub(id(7)),
+      sub(id(7), { failure: { cause: 'later', at: null } }),
       sub(id(8), { verdict: 'unverifiable' }),
     ];
     // the hub names Night as asking its owner (a verified record whose need names a blocker); not Auto, which the
@@ -466,8 +466,15 @@ describe('My subscriptions: the landing page', () => {
       /^the provider refuses the login$/,
     );
     expect(state(5)).toHaveTextContent(/^no data$/);
-    expect(state(6)).toHaveTextContent(/^not measured yet$/);
-    expect(state(7)).toHaveTextContent(/^not measured yet$/);
+    expect(state(6)).toHaveTextContent(/^measurement failed$/);
+    expect(state(6)).toHaveAttribute('data-tone', 'warn');
+    expect(state(7)).toHaveTextContent(/^measurement failed$/);
+    // each names its cause below its name, a cause this page does not know with the general sentence; one with a
+    // reading and one that does not verify say nothing of it
+    const failure = (n: number) => within(row(id(n))).queryByTestId('subscriptions.row.failure')?.textContent ?? null;
+    expect(failure(6)).toBe('Measurement failed: no device reported a reading.');
+    expect(failure(7)).toBe('Measurement failed.');
+    expect([failure(1), failure(5), failure(8)]).toEqual([null, null, null]);
     expect(state(8)).toHaveTextContent(/^not verifiable$/);
     expect(state(8)).toHaveAttribute('data-tone', 'bad');
     expect(row(id(8))).toHaveTextContent(

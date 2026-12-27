@@ -47,8 +47,8 @@ export function rowState({ row, account }: Entry): RowState {
   return account.figure.usable ? 'usable' : 'unusable';
 }
 
-/** Whether a row says that and why its measurement failed (`account.failure`): one without a reading, also one that asks
- *  for a login or counts 0 % beside it; never one that does not verify, of which the page shows nothing else. */
+/** Whether a row says that and why its measurement failed (`account.failure`): one without a reading, also one that
+ * asks for a login or counts 0 % beside it; never one that does not verify, of which the page shows nothing else. */
 export const measurementFailed = (entry: Entry): boolean =>
   !unverifiable(entry.row) &&
   entry.account.measuredAt === null &&

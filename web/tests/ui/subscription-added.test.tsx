@@ -1,0 +1,144 @@
+// U-WEB-ui-subscriptions (ADR-1892 section 6d): a subscription that was just logged in is listed by the hub only once its
+// first measurement ended, seconds later. Until then "Manage subscriptions" says that the platform reads it now and reads
+// its list again by itself until the record is there; the check for a second login of one account waits for it, and an
+// awaited primary login counts as held, so a second one never replaces it. A listed record without a reading names the
+// cause on its card. Every address is invented.
+import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { SubscriptionManager } from '../../src/ui/subscriptions/SubscriptionManager';
+import { manageDevices, manageWorld, P1, P2, programBody } from '../core/credentials/manage-hub';
+import { A, body, world } from '../core/credentials/sub-hub';
+import { TS } from '../core/log/world';
+import { sealedAddress } from './addresses-world';
+import { mount } from './chat-world';
+import { device, features, PARALLEL } from './device-requests';
+
+// the pace of the page (5 s) shortened: what is read again and until when is the subject here
+vi.mock('../../src/ui/subscriptions/addedPace', () => ({ RELOAD_MS: 25 }));
+
+const READING = 'Logged in. The platform reads the subscription now; it appears in the list by itself.';
+const PAGES = [{ path: '/s', element: <SubscriptionManager /> }];
+const OWN = 'GET /v1/me/subscriptions';
+const EARLIER = '2026-01-01T00:00:00.000Z';
+
+afterEach(cleanup);
+
+const type = (testId: string, value: string) => fireEvent.change(screen.getByTestId(testId), { target: { value } });
+const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+describe('an own subscription that was just logged in', () => {
+  it('is announced and the list read again by itself until the hub names it', async () => {
+    const { t, hub } = await world();
+    let listed = false;
+    t.client.on(OWN, () => (listed ? hub.list() : { subscriptions: [] }));
+    features(t, PARALLEL);
+    const d = device(t);
+    mount(t, PAGES, '/s');
+    fireEvent.click(await screen.findByTestId('submanage.add'));
+    await screen.findByTestId('subadd.mailbox');
+    type('subadd.name', 'Team');
+    fireEvent.click(screen.getByTestId('subadd.start'));
+    await waitFor(() => expect(d.sent).toHaveLength(1));
+    await d.respond(0, { step: 'done', email: 'team@example.com' }, true);
+    expect(await screen.findByTestId('submanage.reading')).toHaveTextContent(READING);
+    // never "no subscription" beside it, and the list is read again without a click
+    const reads = t.client.of(OWN).length;
+    await waitFor(() => expect(t.client.of(OWN).length).toBeGreaterThan(reads + 1));
+    expect(screen.queryByTestId('submanage.empty')).toBeNull();
+    listed = true;
+    expect(await screen.findByTestId(`subcard.${hub.puts[0]!.id}`)).toBeVisible();
+    await waitFor(() => expect(screen.queryByTestId('submanage.reading')).toBeNull());
+    // it is there: nothing is read again for it
+    const after = t.client.of(OWN).length;
+    await pause(100);
+    expect(t.client.of(OWN)).toHaveLength(after);
+  });
+});
+
+describe("an organization's login of the second program", () => {
+  async function page(seed: (w: Awaited<ReturnType<typeof manageWorld>>) => Promise<void>) {
+    const w = await manageWorld();
+    await seed(w);
+    manageDevices(w);
+    const d = device(w.t);
+    mount(w.t, PAGES, '/s');
+    return { ...w, d };
+  }
+  const start = async () => {
+    fireEvent.click(await screen.findByTestId('orgmanage.add'));
+    fireEvent.click(screen.getByTestId('orgadd.program.openai'));
+    fireEvent.click(screen.getByTestId('orgadd.start'));
+  };
+
+  it('is compared with the others once it is listed, and taken back when its account is there already', async () => {
+    const w = await page(async (world) => {
+      await world.put(P1, programBody({ email: 'first@example.com' }), { program: true, primary: true, ts: EARLIER });
+    });
+    await start();
+    await waitFor(() => expect(w.d.sent).toHaveLength(1));
+    const { subscription_id: id } = (await w.d.opened(0)) as { subscription_id: string };
+    await w.put(id, programBody({ email: 'first@example.com' }), { program: true });
+    w.unlisted.add(id);
+    await w.d.respond(0, { step: 'done' }, true);
+    expect(await screen.findByTestId('orgprogram.checking')).toHaveTextContent('The platform reads it now');
+    // not listed yet: the check goes on, the login is neither kept in silence nor refused
+    await pause(100);
+    expect(screen.getByTestId('orgprogram.checking')).toBeVisible();
+    expect(w.hub.rows.has(id)).toBe(true);
+    w.unlisted.clear();
+    expect(await screen.findByTestId('orgprogram.refused')).toHaveTextContent('this account: first@example.com.');
+    expect(w.hub.rows.has(id)).toBe(false);
+    // one that was taken back is not waited for
+    fireEvent.click(screen.getByTestId('orgprogram.close'));
+    await screen.findByTestId('orgmanage.add');
+    expect(screen.queryByTestId('orgmanage.reading')).toBeNull();
+  });
+
+  it('counts as the primary one while it is awaited, so a second login gets an ID of its own', async () => {
+    const w = await page(async () => undefined);
+    await start();
+    await waitFor(() => expect(w.d.sent).toHaveLength(1));
+    expect(await w.d.opened(0)).not.toHaveProperty('subscription_id');
+    await w.put(P1, programBody({ email: 'first@example.com' }), { program: true, primary: true });
+    w.unlisted.add(P1);
+    await w.d.respond(0, { step: 'done' }, true);
+    await screen.findByTestId('orgprogram.checking');
+    fireEvent.click(screen.getByTestId('orgprogram.close'));
+    expect(await screen.findByTestId('orgmanage.reading')).toHaveTextContent(READING);
+    expect(screen.queryByTestId('orgmanage.empty')).toBeNull();
+    await start();
+    await waitFor(() => expect(w.d.sent).toHaveLength(2));
+    expect(await w.d.opened(1)).toHaveProperty('subscription_id');
+    fireEvent.click(screen.getByTestId('orgprogram.close'));
+    w.unlisted.clear();
+    expect(await screen.findByTestId(`subcard.${P1}`)).toBeVisible();
+    await waitFor(() => expect(screen.queryByTestId('orgmanage.reading')).toBeNull());
+  });
+});
+
+describe('a listed subscription without a reading', () => {
+  it('is titled by its stored address and names the cause on its card, in both languages', async () => {
+    const w = await manageWorld();
+    await w.put(A, { ...body({ name: 'Docs' }), email: null });
+    await w.put(P1, programBody({ email: 'first@example.com' }), { program: true, primary: true });
+    await w.put(P2, programBody({ email: 'second@example.com' }), { program: true });
+    const { sealed } = await sealedAddress(w.t.store, w.t.org, A, 'stored@example.com');
+    w.stored.org = [{ id: A, kind: 'claude_subscription', version: 1, sealed: [sealed], due: [] }];
+    w.failures.set(A, { cause: 'no_windows', at: TS });
+    w.failures.set(P1, { cause: 'later', at: null });
+    manageDevices(w);
+    mount(w.t, PAGES, '/s');
+    const card = async (id: string) => within(await screen.findByTestId(`subcard.${id}`));
+    expect((await card(A)).getByTestId('subcard.title')).toHaveTextContent(/^stored@example\.com$/);
+    expect((await card(A)).getByTestId('subcard.detail')).toHaveTextContent(/^Docs$/);
+    expect((await card(A)).getByTestId('subcard.failure')).toHaveTextContent(
+      'Measurement failed: the provider named no quota for this subscription.',
+    );
+    // a cause this page does not know: that it failed; none from the hub: nothing
+    expect((await card(P1)).getByTestId('subcard.failure')).toHaveTextContent(/^Measurement failed\.$/);
+    expect((await card(P2)).queryByTestId('subcard.failure')).toBeNull();
+    cleanup();
+    mount(w.t, PAGES, '/s', 'de');
+    expect((await card(P1)).getByTestId('subcard.failure')).toHaveTextContent(/^Messung fehlgeschlagen\.$/);
+  });
+});

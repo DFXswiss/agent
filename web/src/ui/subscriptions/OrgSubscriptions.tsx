@@ -27,6 +27,7 @@ import {
   orgWaiting,
   syncOrgAddresses,
 } from '../../core/subscriptions/orgs';
+import { byTitle } from '../../core/subscriptions/subscriptions';
 import { CopyButton } from '../calm/CopyButton';
 import { COPIED_MS } from '../calm/NameWithId';
 import { OVERVIEW_LIMIT } from '../calm/Overview';
@@ -224,7 +225,8 @@ function Row({ row, now, open, onOpen, onChanged, issues, waits }: Entry) {
 /** The search and the order of the full list of the waiting ones (`/subscriptions/all?waiting=1`). */
 export interface OrgView {
   readonly query: string;
-  /** `name`: by the address the rows are titled with; anything else: the longest waiting first (the order the hub's set is shown in). */
+  /** `name`: by the address the rows are titled with; anything else: the longest waiting first (the order the hub's set
+   * is shown in). */
   readonly order: string;
 }
 
@@ -236,9 +238,7 @@ function viewed(waiting: readonly OrgSubscriptionRow[], view: OrgView, locale: s
       needle === '' ||
       [row.name, row.email].some((text) => text !== null && text.toLocaleLowerCase(locale).includes(needle)),
   );
-  // by what the row is titled with: its address, else its own name
-  const named = (row: OrgSubscriptionRow) => row.email ?? row.name ?? '';
-  if (view.order === 'name') shown.sort((a, b) => named(a).localeCompare(named(b), locale));
+  if (view.order === 'name') shown.sort((a, b) => byTitle(a, b, locale));
   return shown;
 }
 

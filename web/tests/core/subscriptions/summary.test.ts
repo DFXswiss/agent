@@ -414,6 +414,7 @@ describe('the answer', () => {
       verdict: 'verified',
       measuredAt: NOW - 60_000,
       unreadable: false,
+      failure: null,
       state: 'usable',
       release: null,
       figure: { freePercent: 40, usable: true, at: NOW + DAY },
@@ -683,6 +684,17 @@ describe('the answer', () => {
     });
   });
 
+  it('reads why a subscription has no reading, and nothing of it beside one', () => {
+    const failure = (value: unknown, measured: string | null = null) =>
+      parseAccount({ ...account(id(1)), measured_at: measured, failure: value })!.failure;
+    expect(failure({ cause: 'rate_limited', at: iso(NOW) })).toEqual({ cause: 'rate_limited', at: NOW });
+    expect(failure({ cause: 'no_device', at: null })).toEqual({ cause: 'no_device', at: null });
+    // a cause this client does not know is kept, the page says the general sentence; an older hub names none
+    expect(failure({ cause: 'later', at: null })).toEqual({ cause: 'later', at: null });
+    expect(failure(undefined)).toBeNull();
+    expect(failure({ cause: 'no_device', at: null }, iso(NOW))).toBeNull();
+  });
+
   it('leaves a malformed factor or window out', () => {
     const found = parseAccount(
       account(id(1), {
@@ -735,13 +747,18 @@ describe('the answer', () => {
           part('k', 10),
           { key: 5, free_percent: 1, left: null },
           part('k2', null),
-          part('k3', 10, 'unmeasured'),
+          part('k3', 10, 'failed'),
+          // an older hub's word for a failed measurement
+          part('k6', null, 'unmeasured'),
+          part('k7', null, 'failed'),
           part('k4', null, 'later'),
           part('k5', null, 'no-figure'),
         ],
       })!.parts,
     ).toEqual([
       { key: 'k', freePercent: 10, left: null },
+      { key: 'k6', freePercent: null, left: 'failed' },
+      { key: 'k7', freePercent: null, left: 'failed' },
       { key: 'k5', freePercent: null, left: 'no-figure' },
     ]);
     const body = copy();

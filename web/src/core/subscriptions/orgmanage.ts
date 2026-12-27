@@ -308,9 +308,9 @@ export interface AccountCheck {
  *  written before this one (the time in its header), this login is taken back - the record it created is removed, one
  *  that existed keeps its name and note and is logged out. A renewal or a new name signs that time again: when the
  *  other one was written since, both stay and the list marks them. A login whose own record does not open is compared
- *  with none, so the check fails with its code. One whose record the list does not name yet is compared with none either
- *  (`listed` false): the caller asks again. A record that holds no login any more has no account to compare, so nothing
- *  is named. */
+ *  with none, so the check fails with its code. One whose record the list does not name yet is compared with none
+ *  either (`listed` false): the caller asks again. A record that holds no login any more has no account to compare, so
+ *  nothing is named. */
 export async function refuseSameAccount(
   context: RequestsContext,
   org: string,

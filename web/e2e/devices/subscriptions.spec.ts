@@ -809,7 +809,7 @@ test('a member sees a subscription released for the organization, titled with it
   await expect(shared).toHaveAttribute('data-key', record);
   // the login is not done, its record names no address yet: the row says exactly that, with its ID and who stores it
   await expect(shared.getByTestId('subscriptions.account.title')).toContainText(
-    `Address not stored yet (subscription ${record}) – the person who owns the subscription opens “My subscriptions”`,
+    `Address not stored yet (subscription ${record}) – the platform stores it with the next measurement`,
   );
   await expect(memberPage.getByTestId('subscriptions.all')).not.toContainText('Subscription of');
   await expect(memberPage.getByTestId('subscriptions.all')).not.toContainText('Name not known yet');
@@ -921,8 +921,7 @@ test('an organization-owned subscription: its ID sentence, then its admin-stored
   // before an admin opened it: the precise sentence with its ID, never a placeholder or a person's name
   const unnamed = await orgRow();
   await expect(unnamed.getByTestId('subscriptions.account.title')).toHaveText(
-    `Address not stored yet (subscription ${record}) – an admin of the organization opens “My ` +
-      `subscriptions”, which stores it for every member.`,
+    `Address not stored yet (subscription ${record}) – the platform stores it with the next measurement; an organization with devices of its own keeps the platform out, there an admin opens “My subscriptions”.`,
   );
   await expect(memberPage.getByTestId('subscriptions.all')).not.toContainText('Name not known yet');
   // its row alone: the heading above it names the organization, which is called after its founder ("Privat <name>")
@@ -1020,8 +1019,7 @@ test("the operator's pool: the step that works where the operator is no member, 
   };
   const outside = await poolRow();
   await expect(outside.getByTestId('subscriptions.account.title')).toContainText(
-    `Address not stored (pool subscription ${record}) – only the platform operator who owns this subscription can ` +
-      `store it, and that operator is no member of this organization`,
+    `Address not stored yet (pool subscription ${record}) – the platform stores it with the next measurement`,
   );
   await expect(memberPage.getByTestId('subscriptions.all')).not.toContainText(LONG_ADDRESS);
   expect(await layoutProblems(memberPage)).toEqual([]);

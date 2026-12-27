@@ -44,6 +44,22 @@ const list = (t: { org: string }) => `GET /v1/orgs/${t.org}/subscriptions`;
 afterEach(cleanup);
 
 describe('the subscriptions of an organization on My subscriptions (ADR-1892)', () => {
+  it('says of a waiting one without a reading why its measurement failed, with the age of the attempt', async () => {
+    const { t, answer } = await orgWorld();
+    const failure = { cause: 'unreachable', at: TS };
+    const subscriptions = (answer.subscriptions as { id: string }[]).map((item) =>
+      item.id === A ? { ...item, reading: null, failure } : item,
+    );
+    t.client.on(list(t), () => ({ ...answer, subscriptions }));
+    mount(t, page(), '/subscriptions');
+    await screen.findAllByTestId('orgsubs.row');
+    expect(within(row(A)).getByTestId('orgsubs.row.failure')).toHaveTextContent(
+      /^Measurement failed: the provider did not answer; the next round reads it\. · /,
+    );
+    expect(within(row(B)).queryByTestId('orgsubs.row.failure')).toBeNull();
+    expect(within(row(C)).queryByTestId('orgsubs.row.failure')).toBeNull();
+  });
+
   it('lists the waiting ones, logs one in and sends the click into its check to the device of the key', async () => {
     const { t } = await orgWorld();
     const d = device(t);
@@ -189,7 +205,7 @@ describe('the subscriptions of an organization on My subscriptions (ADR-1892)', 
     expect(screen.getByTestId('orgsubs.count')).toHaveTextContent('3');
     expect(screen.queryByTestId('orgsubs.show-all')).toBeNull();
     cleanup();
-    // the search narrows them by name or address, "x of y"; the order "name" orders them by name
+    // the search narrows them by name or address, "x of y"; the order "name" by the address, one without an address first
     mount(t, page(undefined, { query: 'TESSA', order: 'name' }), '/subscriptions');
     await screen.findAllByTestId('orgsubs.row');
     expect(screen.getAllByTestId('orgsubs.row').map((item) => item.dataset.key)).toEqual([A]);
@@ -197,7 +213,7 @@ describe('the subscriptions of an organization on My subscriptions (ADR-1892)', 
     cleanup();
     mount(t, page(undefined, { query: '', order: 'name' }), '/subscriptions');
     await screen.findAllByTestId('orgsubs.row');
-    expect(screen.getAllByTestId('orgsubs.row').map((item) => item.dataset.key)).toEqual([B, C, A]);
+    expect(screen.getAllByTestId('orgsubs.row').map((item) => item.dataset.key)).toEqual([C, B, A]);
     cleanup();
     mount(t, page(undefined, { query: 'nobody', order: 'least-free' }), '/subscriptions');
     expect(await screen.findByTestId('orgsubs.none')).toBeVisible();

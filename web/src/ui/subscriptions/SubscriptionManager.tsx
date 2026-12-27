@@ -6,16 +6,16 @@
 // attention first (a login, then the ones not verified), one row each (`SubscriptionCard`). "Show all {n}" leads to
 // the full list `/subscriptions/manage/all` (`SubscriptionManagerAll`: search, order, filters by use and state). The
 // list is the one of `loadSubscriptions`, read again after every change and, after a login, until the new subscription
-// is listed (`useAdded`); the rows stay while it is read, so an open
-// dialog and its outcome stay visible. ADR-1882 as amended on 2026-12-25: an active admin of an organization manages its
-// subscriptions of both agent programs below the own ones (`OrgManager`), with the same rows; their full list is the
-// same sub-page with the organization in its address (`?org=`). The page keeps the height of a calm page with both
-// lists: beside that section they show at most `ROWS_TOGETHER` rows together, the own ones first.
+// is listed (`useAdded`); the rows stay while it is read, so an open dialog and its outcome stay visible.
+// ADR-1882 as amended on 2026-12-25: an active admin of an organization manages its subscriptions of both agent
+// programs below the own ones (`OrgManager`), with the same rows; their full list is the same sub-page with the
+// organization in its address (`?org=`). The page keeps the height of a calm page with both lists: beside that section
+// they show at most `ROWS_TOGETHER` rows together, the own ones first.
 import { useCallback, useMemo, useState } from 'react';
 import { loadSubscriptions, PROGRAMS, type Subscription } from '../../core/credentials/subscriptions';
 import { formatNumber } from '../../core/i18n';
 import { attention, MANAGE_STATUSES, manageCounts, USE_KINDS, kindOfUse } from '../../core/subscriptions/manage-view';
-import { providerName } from '../../core/subscriptions/subscriptions';
+import { byTitle, providerName } from '../../core/subscriptions/subscriptions';
 import type { FilterDef } from '../calm/FilterBar';
 import { FullListPage, type SortDef } from '../calm/FullListPage';
 import { type Figure, Overview, OVERVIEW_LIMIT, OverviewList } from '../calm/Overview';
@@ -178,7 +178,7 @@ function OwnAll() {
         id: 'name',
         label: t('subscription-login.sort.name'),
         // titled by the address, as the rows are
-        compare: (a, b) => (a.item.email ?? a.item.name ?? '').localeCompare(b.item.email ?? b.item.name ?? '', locale),
+        compare: (a, b) => byTitle(a.item, b.item, locale),
       },
       // the order the list is read in: the most room of the week first
       { id: 'room', label: t('subscription-login.sort.room'), compare: () => 0 },
@@ -268,7 +268,7 @@ function OrgAllList({ org }: { readonly org: string }) {
         id: 'name',
         label: t('subscription-login.sort.name'),
         // titled by the address, as the rows are
-        compare: (a, b) => (a.item.email ?? a.item.name ?? '').localeCompare(b.item.email ?? b.item.name ?? '', locale),
+        compare: (a, b) => byTitle(a.item, b.item, locale),
       },
     ],
     [t, locale],

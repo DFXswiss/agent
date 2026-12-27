@@ -5,10 +5,10 @@
 // locale's format, and the time to its reset (usable) or until it is usable again. A row in the state `needs`
 // (`rowState`) says what in its word (its status); with a need it says why in place of the time (the cause of the
 // hub's `need`, or of the one the browser builds for a token file that a device read and found not readable), without
-// one nothing stands there. A row without a reading says below its name why its measurement failed. A record that asks its owner to act has that one action as a button ("log in now", "check
-// now"), a further record that holds no token its login (`rowAction`); its windows, facts and formulas are on the full
-// list.
-// Every figure is the hub's (`core/subscriptions/summary.ts`).
+// one nothing stands there. A row without a reading says below its name why its measurement failed. A record that asks
+// its owner to act has that one action as a button ("log in now", "check now"), a further record that holds no token
+// its login (`rowAction`); its windows, facts and formulas are on the full list. Every figure is the hub's
+// (`core/subscriptions/summary.ts`).
 import { formatPercent } from '../../core/monitoring/units';
 import { measurementFailed, type RowState, rowAction, rowState } from '../../core/subscriptions/overview-view';
 import type { SubscriptionRow } from '../../core/subscriptions/subscriptions';

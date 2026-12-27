@@ -152,7 +152,7 @@ describe('parsing', () => {
         item(1, { id: 1 }),
         item(2, { primary: 'yes' }),
         item(3, { primary: true, reading: measured([]), state: { usable: true, binding: null, release: null } }),
-        item(4, { updated_at: 'never' }),
+        item(4, { updated_at: 'never', failure: { cause: 'unreachable', at: AT } }),
       ],
     });
     // the hub's `state` of an item is no figure of the page: the summary counts it (`summary.ts`)
@@ -163,8 +163,16 @@ describe('parsing', () => {
         reading: { fetchedAt: ms(AT), deviceId: DEVICE, unreadable: false, windows: [] },
         updatedAt: ms(AT),
         need: null,
+        failure: null,
       },
-      { id: id(4), primary: false, reading: null, updatedAt: null, need: null },
+      {
+        id: id(4),
+        primary: false,
+        reading: null,
+        updatedAt: null,
+        need: null,
+        failure: { cause: 'unreachable', at: ms(AT) },
+      },
     ]);
   });
 
@@ -236,7 +244,7 @@ describe('loadSubscriptions', () => {
     await serveRecord(t, 3, { kind: 'setup_token', email: null, name: 'Spare' });
     // 4: logged in, the usage endpoint refuses the token
     await serveRecord(t, 4, { ...SUBSCRIPTION, name: 'Beta' });
-    // 5: logged in, not measured yet, same name as 4
+    // 5: logged in, without a reading, same name as 4
     await serveRecord(t, 5, { ...SUBSCRIPTION, name: 'Beta' });
     // 6: gone at the hub (skipped); 7: refused otherwise
     serve(t, 6, () => {

@@ -371,7 +371,7 @@ describe('adding a subscription to the organization', () => {
     w.t.client.on(list, answer);
     fireEvent.click(screen.getByTestId('orgprogram.check'));
     const refused = await screen.findByTestId('orgprogram.refused');
-    expect(refused).toHaveTextContent('already has a subscription of this account: Second.');
+    expect(refused).toHaveTextContent('already has a subscription of this account: second@example.com (Second).');
     expect(refused).toHaveTextContent('https://chatgpt.com/');
     expect(w.hub.rows.has(sent.subscription_id)).toBe(false);
     // closing it reads the list again
@@ -589,6 +589,7 @@ describe('moving a subscription', () => {
       email: 'seat@example.com',
       use: { pool: false, orgs: [] },
       reading: null,
+      failure: null,
       mailbox: null,
     } as const;
     mount(w.t, [{ path: '/s', element: <SubscriptionCard item={item} onChanged={() => (changed += 1)} /> }], '/s');

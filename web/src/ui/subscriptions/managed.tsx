@@ -1,7 +1,7 @@
 // What the lists of "Manage subscriptions" share - the user's own subscriptions (`SubscriptionManager.tsx`) and those of
 // an organization (`OrgManager.tsx`): the list read when shown and again after every change (the rows stay while it is
-// read, so an open dialog and its outcome stay visible), one row (`SubscriptionCard`), what was just logged in and is not
-// listed yet (`useAdded`, `AddedNote`), and "Loading" or the failure with "Try again".
+// read, so an open dialog and its outcome stay visible), one row (`SubscriptionCard`), what was just logged in and is
+// not listed yet (`useAdded`, `AddedNote`), and "Loading" or the failure with "Try again".
 import { useCallback, useEffect, useState } from 'react';
 import type { Subscription } from '../../core/credentials/subscriptions';
 import { requestErrorCode } from '../../core/requests/client';
@@ -48,8 +48,8 @@ export function useLoaded<T>(load: () => Promise<T>): { readonly state: Loaded<T
 
 export const foundOf = <T,>(state: Loaded<T>): T | null => (state.kind === 'error' ? null : state.found);
 
-/** How long a list is read every `RELOAD_MS`: the hub names a record without any outcome after two minutes at the latest
- *  (ADR-1892 section 6d). Afterwards the refresh of the page (`useLoaded`) goes on alone. */
+/** How long a list is read every `RELOAD_MS`: the hub names a record without any outcome after two minutes at the
+ * latest (ADR-1892 section 6d). Afterwards the refresh of the page (`useLoaded`) goes on alone. */
 const ADDED_MS = 180_000;
 /** Stands for the ID of an organization's primary login of the second program, which its device chooses. */
 export const PRIMARY_LOGIN = 'primary';

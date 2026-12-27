@@ -40,8 +40,11 @@ export const window = (name: string, used: number, resets: number | null = null)
   resets_at: maybe(resets),
 });
 
-/** One subscription: a verified record of "DFX Workspace" without a reading unless `overrides` say otherwise; a token
- *  file is measured by its file (`by_file`). */
+/** The hub's failure of a measurement no device reported (`outcomes`): what a row without a reading carries here. */
+export const NO_DEVICE: Json = { cause: 'no_device', at: null };
+
+/** One subscription: a verified record of "DFX Workspace" without a reading, so with the failure of its measurement,
+ *  unless `overrides` say otherwise; a token file is measured by its file (`by_file`). */
 export const account = (key: string, overrides: Json = {}): Json => ({
   key,
   by_file: overrides.source === 'operator',
@@ -51,6 +54,7 @@ export const account = (key: string, overrides: Json = {}): Json => ({
   verdict: 'verified',
   measured_at: null,
   unreadable: false,
+  failure: (overrides.measured_at ?? null) === null ? NO_DEVICE : null,
   state: null,
   release: null,
   figure: null,
@@ -294,7 +298,7 @@ const CATEGORIES = ['workspace', 'view'];
 /** A row's part in the headline of its category as the hub's `_part` gives it: why it is left out, else its figure. */
 function partOf(row: Json): { left: string | null; free_percent: number | null } {
   if (row.verdict !== 'verified') return { left: 'unverifiable', free_percent: null };
-  if (row.measured_at === null) return { left: 'unmeasured', free_percent: null };
+  if (row.measured_at === null) return { left: 'failed', free_percent: null };
   if (row.unreadable === true) return { left: 'unreadable', free_percent: null };
   const figure = row.figure as Json | null;
   return figure === null
@@ -310,6 +314,10 @@ function assertShape(variant: Json, at: number): void {
     // `account_free`: no figure without a reading, unless the hub names the subscription exhausted
     if (row.measured_at === null && row.state !== 'exhausted')
       expect(row.figure ?? null, `figure of ${String(row.key)} without a reading`).toBeNull();
+    // `subscription_failure`: a row has either a reading or the cause why it has none
+    expect((row.failure ?? null) === null, `failure of ${String(row.key)} exactly without a reading`).toBe(
+      row.measured_at !== null,
+    );
     if (row.source !== 'operator' && row.verdict !== 'verified') {
       // `_records`, `shared_rows`: no state of one the hub does not verify, so no figure, and always "DFX Workspace"
       expect({ state: row.state, release: row.release, figure: row.figure }, `${String(row.key)} not verified`).toEqual(
@@ -411,6 +419,7 @@ function assertShape(variant: Json, at: number): void {
  * variant:
  * - the rows by source (`SOURCES`) and the token files by label (`subscription_rows`);
  * - no figure on a row without a reading unless it is exhausted (`account_free`);
+ * - a failure with its cause on every row without a reading and on no other (`subscription_failure`);
  * - a record or shared subscription the hub does not verify without state, release and figure, in "DFX Workspace"
  *   (`_records`, `shared_rows`), and a shared one always in "DFX Workspace";
  * - both orders of "Sorted by" name every row once, each with the rank its figure gives (`orders`, `_ranks`);

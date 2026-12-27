@@ -210,7 +210,8 @@ const GENERAL_SUBS = [
     factors: [factor('five_hour', 20, NOW + 125 * 60_000, 80), factor('seven_day', 50, NOW + 27 * H, 50)],
     uncounted: [uncounted('weekly:opus', 75)],
   }),
-  sub(id(3), { category: 'view' }),
+  // no login: its device says so
+  sub(id(3), { category: 'view', failure: { cause: 'no_login', at: iso(FRESH) } }),
   sub(id(4), { measured_at: iso(FRESH), unreadable: true, state: 'usable' }),
   sub(id(5), {
     measured_at: iso(FRESH),
@@ -238,9 +239,9 @@ const WORKSPACE_PARTS = [
   part(id(5), 90),
   part(id(7), null, 'unverifiable'),
   part('operator:team-a', 60),
-  part('operator:team-b', null, 'unmeasured'),
+  part('operator:team-b', null, 'failed'),
 ];
-const VIEW_PARTS = [part(id(3), null, 'unmeasured'), part(id(6), null, 'unmeasured')];
+const VIEW_PARTS = [part(id(3), null, 'failed'), part(id(6), null, 'failed')];
 
 const WORKSPACE_TOTALS = { headline: headline(48.75, 4, OLD), unreadable: 1, counted: 6, unverifiable: 1, usable: 5 };
 
@@ -691,33 +692,35 @@ describe('a subscription that does not verify (ADR-082 section 9.14, the inciden
 });
 
 describe('the page', () => {
-  it('says "not measured yet", "no data", and shows what is left of one only to look at (ADR-642: from the card)', async () => {
+  it('says why a measurement failed, "no data", and shows what is left of one only to look at (ADR-642: from the card)', async () => {
     const t = await world();
     t.client.on(LIST, () => ({ subscriptions: [item(1), item(2), item(3)] }));
     await serveRecord(t, 1, { ...SUBSCRIPTION, name: 'A', use: POOL });
     await serveRecord(t, 2, { ...SUBSCRIPTION, name: 'B', use: POOL });
     await serveRecord(t, 3, { kind: 'setup_token', email: null, name: 'C', use: POOL });
     const page = () => mount(t, ALL, '/subscriptions/all');
-    const unmeasured = [
-      part(id(1), null, 'unmeasured'),
-      part(id(2), null, 'unmeasured'),
-      part(id(3), null, 'unmeasured'),
-    ];
+    const failed = [part(id(1), null, 'failed'), part(id(2), null, 'failed'), part(id(3), null, 'failed')];
+    const NO_LOGIN = { cause: 'no_login', at: iso(FRESH) };
     // kept as it was, no answer the hub sends (`unchecked`): the section counts the three verified records not
     // (`counted` 0); written before the check of `answer`
     summary(
       t,
       unchecked(
         NOW,
-        variant(NOW, [sub(id(1)), sub(id(2)), sub(id(3))], { sections: [section('workspace', unmeasured)] }),
+        variant(NOW, [sub(id(1)), sub(id(2)), sub(id(3), { failure: NO_LOGIN })], {
+          sections: [section('workspace', failed)],
+        }),
       ),
     );
     page();
-    expect(await screen.findByTestId('subscriptions.section.none')).toHaveTextContent('not measured yet');
+    expect(await screen.findByTestId('subscriptions.section.none')).toHaveTextContent('measurement failed');
     toggle(await openedSection(), true);
-    // logged in, not measured yet; not logged in: its status
-    expect(within(account(id(1))).getByTestId('subscriptions.account.none')).toHaveTextContent('not measured yet');
-    expect(within(account(id(3))).getByTestId('subscriptions.account.none')).toHaveTextContent(/^not logged in$/);
+    // each says why, with the age of the attempt where the hub names one
+    const failure = (n: number) => within(account(id(n))).getByTestId('subscriptions.account.failure').textContent;
+    expect(within(account(id(1))).getByTestId('subscriptions.account.none')).toHaveTextContent('measurement failed');
+    expect(failure(1)).toBe('Measurement failed: no device reported a reading.');
+    expect(within(account(id(3))).getByTestId('subscriptions.account.none')).toHaveTextContent('measurement failed');
+    expect(failure(3)).toMatch(/^Measurement failed: the subscription holds no login; log it in\. · /);
     cleanup();
     // measured, but no figure: "no data" on the line and on the subscription with windows (kept as it was, `unchecked`
     // as above: nothing counted)
@@ -728,7 +731,7 @@ describe('the page', () => {
         variant(
           NOW,
           [sub(id(1), { measured_at: iso(FRESH), factors: [factor('five_hour', 10, NOW + 60_000, 90)] }), sub(id(2))],
-          { sections: [section('workspace', [part(id(1), null, 'no-figure'), part(id(2), null, 'unmeasured')])] },
+          { sections: [section('workspace', [part(id(1), null, 'no-figure'), part(id(2), null, 'failed')])] },
         ),
       ),
     );
@@ -981,7 +984,7 @@ describe('the page', () => {
     const view = category('view');
     expect(within(view).getByTestId('subscriptions.section.total')).toHaveTextContent('2 subscriptions');
     expect(within(view).queryByTestId('subscriptions.section.usable')).toBeNull();
-    expect(within(view).getByTestId('subscriptions.section.none')).toHaveTextContent('not measured yet');
+    expect(within(view).getByTestId('subscriptions.section.none')).toHaveTextContent('measurement failed');
     // what each category holds stands behind the (i) of its line
     expect(screen.queryByText(/Subscriptions sessions may use|Measured only/)).toBeNull();
     expect(infoTexts('subscriptions.section.info', workspace)).toEqual([
@@ -1417,13 +1420,15 @@ describe('the page', () => {
     expect(within(account('operator:team-a')).queryByTestId('subscriptions.account.manage')).toBeNull();
     expect(facts('operator:team-b')[4]).toEqual(['plan', 'later']);
     expect(within(account('operator:team-b')).getByTestId('subscriptions.account.none')).toHaveTextContent(
-      'not measured yet',
+      'measurement failed',
     );
     expect(fact(id(6), 'use')).toBe('measure only');
     expect(screen.getAllByTestId('subscriptions.account.login')).toHaveLength(1);
     expect(screen.getAllByTestId('subscriptions.need.action')).toHaveLength(1);
     const spare = within(account(id(3)));
-    expect(spare.getByTestId('subscriptions.account.none')).toHaveTextContent(/^not logged in$/);
+    expect(spare.getByTestId('subscriptions.account.none')).toHaveTextContent(/^measurement failed$/);
+    expect(spare.getByTestId('subscriptions.account.failure')).toHaveTextContent('holds no login; log it in.');
+    expect(fact(id(3), 'status')).toBe('not logged in');
     fireEvent.click(spare.getByTestId('subscriptions.account.login'));
     const flow = await screen.findByTestId('subscriptions.login');
     expect(flow).toHaveAttribute('data-key', id(3));
@@ -1606,14 +1611,8 @@ describe('the page', () => {
     fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' });
     const pooled = within(account(id(70)));
     // the operator's pool without a stored address: exactly why, with its ID and the step that works - never a name;
-    // the operator is a member of none of the reader's organizations here, so only an admin's invitation lets it store
-    // the address (Limit 2 of ADR-1892 section 6c; Review 1 of pull request 2260, D3)
-    // Only the operator who owns the subscription can store it (Review 2 of #2312, finding 4), so the step names it
-    const missing =
-      `Address not stored (pool subscription ${id(70)}) – only the platform operator who owns this subscription ` +
-      `can store it, and that operator is no member of this organization; an admin of this organization asks ` +
-      `the platform's support, naming the subscription's ID, to add that operator as a member, whose next visit ` +
-      `to “My subscriptions” stores it.`;
+    // the operator is a member of none of the reader's organizations here (Limit 2 of ADR-1892 section 6c)
+    const missing = `Address not stored yet (pool subscription ${id(70)}) – the platform stores it with the next measurement; an organization with devices of its own keeps the platform out, there the platform operator who owns it must be a member and open “My subscriptions”.`;
     expect(pooled.getByTestId('subscriptions.account.title')).toHaveTextContent(missing);
     expect(pooled.getByTestId('subscriptions.account.bar')).toHaveAccessibleName(missing);
     expect(pooled.getByTestId('subscriptions.account.free')).toHaveTextContent('net 50% free');
@@ -1810,7 +1809,7 @@ describe('a subscription that needs its owner (2026-12-01: never "not readable")
     const parts = [
       part(id(1), null, 'unreadable'),
       part(id(2), 90),
-      part(id(3), null, 'unmeasured'),
+      part(id(3), null, 'failed'),
       part(id(4), null, 'unreadable'),
     ];
     const counts = { headline: headline(90, 1, FRESH), counted: 4, usable: 1, unreadable: 2 };
@@ -2001,7 +2000,7 @@ describe('a subscription that needs its owner (2026-12-01: never "not readable")
     const t = await world();
     t.client.on(LIST, () => ({ subscriptions: [] }));
     // as the hub sends them (`file_row`, `subscription`, `totals`), by label: one no device has read yet (no reading,
-    // no figure, its part "unmeasured"), and a file read 30 hours ago that was not readable (its reading unreadable, no
+    // no figure, its part "failed"), and a file read 30 hours ago that was not readable (its reading unreadable, no
     // figure, its part "unreadable"); both in the state `usable`, which the hub counts as usable
     const files = [
       sub('operator:new-file', {
@@ -2017,7 +2016,7 @@ describe('a subscription that needs its owner (2026-12-01: never "not readable")
         entry: entry('night-file', { readable: false, fetched_at: iso(NOW - 30 * H) }),
       }),
     ];
-    const parts = [part('operator:new-file', null, 'unmeasured'), part('operator:night-file', null, 'unreadable')];
+    const parts = [part('operator:new-file', null, 'failed'), part('operator:night-file', null, 'unreadable')];
     const counts = { counted: 2, unreadable: 1, usable: 2 };
     // the hub names both as asking (`owner_keys`: token files that cannot be read), in the order of its rows
     const keys = ['operator:new-file', 'operator:night-file'];
@@ -2119,7 +2118,7 @@ describe('a subscription that needs its owner (2026-12-01: never "not readable")
     await serveRecord(t, 2, { ...SUBSCRIPTION, name: 'Two', use: POOL }, later);
     await serveRecord(t, 3, { ...SUBSCRIPTION, name: 'Three', use: POOL });
     await serveRecord(t, 4, { ...SUBSCRIPTION, name: 'Four', use: POOL }, later);
-    // every one verified and not read: no state, no figure, its part "unmeasured"; the section ("DFX Workspace", four
+    // every one verified and not read: no state, no figure, its part "failed"; the section ("DFX Workspace", four
     // counted, none usable, no headline) and the line of the preview (no figure) as the hub gives them (`variant`)
     const general = variant(NOW, [sub(id(1)), sub(id(2)), sub(id(3)), sub(id(4))]);
     // two instants: Three's need was stored between the summary's read and the list's
@@ -2280,7 +2279,7 @@ describe('a subscription that needs its owner (2026-12-01: never "not readable")
       part(id(2), 0),
       part(id(3), 70),
       part(id(4), 60),
-      ...extra.map((n) => part(id(n), null, 'unmeasured')),
+      ...extra.map((n) => part(id(n), null, 'failed')),
     ];
     // the mean of the four figures: (0 + 0 + 70 + 60) ÷ 4
     const counts = { headline: headline(32.5, 4, FRESH), counted: 4 + expired, usable: 2 };
@@ -2513,7 +2512,7 @@ describe('a subscription that needs its owner (2026-12-01: never "not readable")
     const ended = { cause: 'token_expired', blocker: 'manual', since: iso(NOW - 3 * H) };
     t.client.on(LIST, () => ({ subscriptions: [item(1, { need: ended })] }));
     await serveRecord(t, 1, { ...SUBSCRIPTION, name: 'Ended', use: POOL });
-    const parts = [part(id(1), null, 'unmeasured')];
+    const parts = [part(id(1), null, 'failed')];
     summary(
       t,
       asked(NOW, [id(1)], variant(NOW, [sub(id(1))], { sections: [section('workspace', parts, { counted: 1 })] })),
@@ -2531,7 +2530,7 @@ describe('a subscription that needs its owner (2026-12-01: never "not readable")
     // one further subscription logged in and not read yet: it asks nobody, so the hub names none
     t.client.on(LIST, () => ({ subscriptions: [item(1)] }));
     await serveRecord(t, 1, { ...SUBSCRIPTION, name: 'Fresh', use: POOL });
-    const parts = [part(id(1), null, 'unmeasured')];
+    const parts = [part(id(1), null, 'failed')];
     summary(t, asked(NOW, [], variant(NOW, [sub(id(1))], { sections: [section('workspace', parts, { counted: 1 })] })));
     await assertServedPair(t.client);
     mount(t, ALL, '/subscriptions/all?waiting=1');
@@ -2599,8 +2598,8 @@ describe('the (i) of every figure (2026-12-02), with the numbers of the hub', ()
     expect(within(why).getByTestId('subscriptions.why.sum')).toHaveTextContent('(5% + 40% + 90% + 60%) ÷ 4 = 48.8%');
     expect(texts(why, 'subscriptions.why.left')).toEqual([
       `Address cannot be read: the subscription does not verify (subscription ${id(7)}) – log it in again. – not verifiable: never usable`,
-      `${file('team-b')} – not measured yet`,
-      `No address stored (subscription ${id(4)}) – log the subscription in again, which stores its account's address. – Login needed, no measurement to count yet`,
+      `${file('team-b')} – Measurement failed: no device reported a reading.`,
+      `No address stored (subscription ${id(4)}) – log the subscription in again, which stores its account's address. – Login needed, the provider refused its measurement`,
     ]);
     // a reading's figure and a token file's: each rule named
     expect(within(why).getByTestId('subscriptions.why.mode')).toHaveTextContent(
@@ -2746,7 +2745,7 @@ describe('the (i) of every figure (2026-12-02), with the numbers of the hub', ()
       }),
     ];
     // kept as it was, no answer the hub sends (`unchecked`): every part 0 % although Bo has no reading
-    // ("unmeasured") and the token file's row is counted; the test reads the (i) of each row, written before the check
+    // ("failed") and the token file's row is counted; the test reads the (i) of each row, written before the check
     // of `answer`
     summary(
       t,
@@ -2957,10 +2956,10 @@ describe('the addresses of the own records for the members (ADR-1892 section 6c)
   });
 
   /** A page with one own record of `body`, really sealed, whose address the hub holds sealed for the organization
-   *  (`stored@example.com`, none due); the writes it sends, and the record it serves. */
+   *  (`stored@example.com`, none due); the writes it sends. */
   async function storedWorld(body: Record<string, unknown>) {
     const t = await oneWorld(body, { measured_at: iso(FRESH) });
-    const record = await serveRecord(t, 1, body);
+    await serveRecord(t, 1, body);
     const stored = await sealedAddress(t.store, t.org, id(1), 'stored@example.com');
     const own = { id: id(1), kind: KIND, version: 1, sealed: [stored.sealed], due: [] };
     t.client.on(LIST, () => ({ subscriptions: [item(1, { reading: measured() })], own_addresses: [own] }));
@@ -2969,7 +2968,7 @@ describe('the addresses of the own records for the members (ADR-1892 section 6c)
       sent.push(sentBody);
       return { written: 1 };
     });
-    return { t, record, sent };
+    return { t, sent };
   }
 
   it.each([
@@ -2987,12 +2986,15 @@ describe('the addresses of the own records for the members (ADR-1892 section 6c)
     expect(sent).toEqual([]);
   });
 
-  it('ends the stored address of a valid record that names none, bound to that record', async () => {
-    const { t, record, sent } = await storedWorld({ ...SUBSCRIPTION, email: null });
-    const { epoch } = memberKey(t.store, t.org);
+  it('titles a valid record that names no address by the stored one and never ends it', async () => {
+    const { t, sent } = await storedWorld({ ...SUBSCRIPTION, email: null });
     mount(t, ALL, '/subscriptions/all');
-    await waitFor(() => expect(sent).toHaveLength(1));
-    expect(sent[0]).toEqual({ version: 1, sig: record.sig, addresses: [{ org_id: t.org, epoch, sealed: null }] });
+    toggle(await openedSection(), true);
+    await waitFor(() =>
+      expect(within(account(id(1))).getByTestId('subscriptions.account.title')).toHaveTextContent('stored@example.com'),
+    );
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 20)));
+    expect(sent).toEqual([]);
   });
 });
 
