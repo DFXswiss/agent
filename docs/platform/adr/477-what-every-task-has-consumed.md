@@ -168,7 +168,7 @@ them alike from the verified events of the task:
   section 2).
   A run still waiting for its VM has no event yet (the runner writes the first one once the VM is ready):
   it appears then, with its whole wait.
-- **Per work VM job, until [ADR-3022](3022-what-the-hub-stops-keeping.md)** (`workvm.run`, the newest state of each job; what this section says of jobs and work VMs, also under "Lost", "Summary" and "Live and loading", is history): a work VM waits from its request to its first
+- **Per work VM job, until [ADR-3022](3022-what-the-hub-stops-keeping.md)** (`workvm.run`, the newest state of each job; what this section says of jobs and work VMs, also under "Lost", "Summary" and "Live and loading", is history except where it names the stored jobs): a work VM waits from its request to its first
   `created` state event (a VM never ready: to its end, or still waiting to now).
   The request time is the state's
   `requested_at`, which the runner now names in every `workvm.state` event of a VM a request obtained: the time the

@@ -397,6 +397,46 @@ describe('the tab Consumption', () => {
     expect(screen.getByTestId('consumption.jobs-cut')).toBeVisible();
   });
 
+  it('says that older stored jobs are missing once the event store dropped some, also while it reads them again', async () => {
+    let finish: () => void = () => undefined;
+    let wait = false;
+    const none = { events: [], next_before: null, head: 9 };
+    const t = await consumptionTab(
+      () => consumptionBody(TASK),
+      'en',
+      (target) =>
+        wait && target.includes('workvm.run')
+          ? new Promise((resolve) => {
+              finish = () => resolve(none);
+            })
+          : none,
+    );
+    await waitFor(() => expect(screen.getByTestId('consumption.test-runs')).toHaveTextContent('none'));
+    // every job was read
+    expect(screen.queryByTestId('consumption.jobs-cut')).toBeNull();
+    const jobs = Array.from({ length: MAX_EVENTS + 1 }, (_, index): EventEntry => ({
+      org: t.org,
+      scopeId: t.wg,
+      scopeSeq: 10 + index,
+      receivedAt: null,
+      event: { header: { kind: 'workvm.run', task: TASK } },
+      status: 'pending',
+      code: null,
+      header: null,
+      body: null,
+    }));
+    act(() => putEvents(t.store, t.wg, jobs));
+    expect(screen.getByTestId('consumption.jobs-cut')).toHaveTextContent('only the newest stored jobs');
+    // "Reload": the figures miss the dropped jobs until the new read is done
+    wait = true;
+    const before = t.client.of(`GET /v1/scopes/${t.wg}/events`).length;
+    fireEvent.click(screen.getByTestId('consumption.reload'));
+    await waitFor(() => expect(t.client.of(`GET /v1/scopes/${t.wg}/events`)).toHaveLength(before + 2));
+    expect(screen.getByTestId('consumption.jobs-cut')).toBeVisible();
+    await act(async () => finish());
+    await waitFor(() => expect(screen.queryByTestId('consumption.jobs-cut')).toBeNull());
+  });
+
   it('shows a stored job only with the note on where the jobs end, and says when they cannot be read', async () => {
     let fail: () => void = () => undefined;
     const t = await consumptionTab(

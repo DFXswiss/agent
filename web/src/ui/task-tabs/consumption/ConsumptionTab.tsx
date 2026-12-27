@@ -449,7 +449,8 @@ const NO_SIZES: Sizes = {};
 /**
  * Pulls at most `pages` pages of the task's events of `kinds`, whichever page of the chat is loaded, as the paged list
  * `key`: whether they are read (null: not yet, false: they could not be), whether the page limit left older ones out
- * (`cut`, ADR-086 section 1: never every page) and whether the bounded event store dropped some (`evicted`).
+ * (`cut`, ADR-086 section 1: never every page) and whether the bounded event store dropped some (`evicted`, kept until
+ * the next read is done: that read starts the boundary of the list anew while the figures still miss the events).
  */
 function usePulled(
   org: string,
@@ -461,15 +462,18 @@ function usePulled(
   attempt: number,
 ): Pick<MachineView, 'known' | 'cut' | 'evicted'> {
   const { app } = useAppEnv();
-  const [pulled, setPulled] = useState<{ readonly task: string; readonly ok: boolean; readonly cut: boolean } | null>(
-    null,
-  );
+  const [pulled, setPulled] = useState<{
+    readonly task: string;
+    readonly ok: boolean;
+    readonly cut: boolean;
+    readonly dropped: boolean;
+  } | null>(null);
   const page = useStore((state) => state.pages[key], app.store);
   useEffect(() => {
     if (wg === undefined) return undefined;
     let live = true;
     const done = (ok: boolean, cut: boolean) => {
-      if (live) setPulled({ task, ok, cut });
+      if (live) setPulled({ task, ok, cut, dropped: false });
     };
     // the list of the events, from the bottom (boundary 0) again for each read
     setPage(app.store, key, { status: 'ready', before: null, list: { scope: wg, query: { kinds, task } } });
@@ -481,12 +485,14 @@ function usePulled(
     );
     return () => {
       live = false;
+      if (boundaryOf(app.store.getState().pages[key]) > 0)
+        setPulled((last) => (last === null ? null : { ...last, dropped: true }));
     };
   }, [app, org, wg, task, key, kinds, pages, attempt]);
   return {
     known: pulled?.task === task ? pulled.ok : null,
     cut: pulled?.task === task && pulled.cut,
-    evicted: boundaryOf(page) > 0,
+    evicted: boundaryOf(page) > 0 || (pulled?.task === task && pulled.dropped),
   };
 }
 
