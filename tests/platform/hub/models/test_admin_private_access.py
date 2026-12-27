@@ -1035,6 +1035,34 @@ def test_with_the_switch_off_a_new_task_of_the_private_organization_starts_as_be
     assert _new_task_kind(keys) == (combinations.OPENROUTER, combinations.PLATFORM)
 
 
+def test_a_subagent_of_the_private_organization_is_registered_on_the_admins_subscription(
+    keys: Keys, bound: None
+) -> None:
+    """`POST /v1/device/operations` with a `subagent.request` of a session of the private organization is accepted, and
+    its child is placed on the subscription the admin's organization releases. The registration runs in pipeline mode,
+    where PostgreSQL refuses a statement of two commands: every statement of the volume bound is one (`PINNED`)."""
+    _scene_as_private(keys)
+    ops = keys.bill.meter.ops
+    _task_id, parent = ops.session(keys.device)
+    body = ops.request(parent, "subagent.request")
+    response = ops.register(body)
+    assert response.status_code == 200, response.text
+    assert ops.state(str(body["operation_id"])) == "accepted"
+    decided = "SELECT source FROM hub.access_decision WHERE org_id = %s AND trigger = %s"
+    assert keys.rows(decided, keys.org, access.CHILD) == [(SHARED,)]
+
+
+def test_the_settings_of_the_count_hold_in_a_pipeline_and_end_with_it(keys: Keys) -> None:
+    """`shared.pinned` runs its statement without JIT and sequential scans inside a pipeline as outside of one; after
+    it the caller's transaction may scan again, JIT stays off until the transaction ends."""
+    settings_now = "SELECT current_setting('jit'), current_setting('enable_seqscan')"
+    with keys.hub.pool.connection() as connection:
+        for piped in (False, True):
+            with connection.transaction(), connection.pipeline() if piped else contextlib.nullcontext():
+                assert shared.pinned(connection, settings_now, {}) == [("off", "off")]
+                assert connection.execute(settings_now).fetchone() == ("off", "on")
+
+
 # --- the organization's subscription of the second program (ADR-1882 as amended on 2026-12-21, ADR-1907) ---
 
 PROGRAM_KIND = "openai_subscription"

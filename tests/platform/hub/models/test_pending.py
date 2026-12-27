@@ -158,6 +158,33 @@ def test_a_child_on_another_device_is_decided_and_announced_after_the_answer(
     assert _current(keys, child)[0] == 1
 
 
+def test_a_repeated_registration_answers_the_order_as_it_stands(keys: Keys, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The first answer of a child on another device names no order. A repetition of the registration names none either
+    until the hub decided it, then the order the child's device gets, and it leaves no new decision."""
+    _accepted(monkeypatch, accepted=True)
+    _task, session, ops = _main(keys)
+    _record(keys, keys.bill.scene.writer.id, "openai_subscription")
+    body = {**ops.request(session, "subagent.request"), "child_model": ASTRA, "child_profile": "review"}
+
+    def answered() -> dict[str, Any]:
+        response = ops.register(body)
+        assert response.status_code == 200, response.text
+        return dict(response.json())
+
+    with monkeypatch.context() as patch:
+        patch.setattr(pending, "worker", SimpleNamespace(queue=lambda _work: None))
+        first = answered()
+        early = answered()
+    assert (first["child_elsewhere"], first["child_access"]) == (True, None)
+    assert early == {**first, "replayed": True}
+    child = str(first["child_session_id"])
+    assert drained(keys) == [child]
+    [listed] = [item for item in keys.state(keys.issuer)["sessions"] if item["session_id"] == child]
+    assert listed["access"] is not None
+    assert answered() == {**early, "child_access": listed["access"]}
+    assert (open_count(keys), _current(keys, child)[0]) == (0, 1)
+
+
 def test_a_child_stopped_before_its_start_gets_no_access(
     keys: Keys, monkeypatch: pytest.MonkeyPatch, published: publish.MemoryPublisher
 ) -> None:

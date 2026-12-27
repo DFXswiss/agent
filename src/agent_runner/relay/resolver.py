@@ -139,20 +139,23 @@ class ExecutorResolver:
         owner, record = listed.owner_id, (listed.access or {}).get("subscription_id")
         named = isinstance(record, str) and kind in own_order.KINDS
         try:
+            # the header of the very record the body was opened from: the relay names it with the answers it serves
             async with (
                 program_records.opened(self.context, owner, kind, str(record))
                 if named
                 else cache.opened_header(self.context, owner, kind)
-            ) as (_header, body):
+            ) as (header, body):
                 if provision.further(kind, body):
                     return orders.ABSENT
                 secret = provision.owner_secret(kind, body)
                 account = provision.owner_account(kind, body)
+                fields = {"owner_id": owner, "record_id": str(header["id"])}
         except cache.CredentialUnavailable as exc:
             return orders.ABSENT if exc.reason == "missing" else orders.UNREADABLE
         if secret is None:
             return orders.UNREADABLE
-        fields = {"owner_id": owner} if account is None else {"owner_id": owner, provision.ACCOUNT_FIELD: account}
+        if account is not None:
+            fields[provision.ACCOUNT_FIELD] = account
         return families.Secret(secret, fields)
 
     async def _ordered_shared(self, listed: books.Listed, kind: str) -> families.Secret | str:

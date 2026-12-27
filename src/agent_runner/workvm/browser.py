@@ -4,7 +4,7 @@
 of scope `browser` (`WorkVms.obtain`: warm pool, FIFO queue, slot, RAM, disk, boundary, billing as a run VM):
 
 - **open** (`browser.open` executor) and **implicit open** (a browser tool of a session without an open browser
-  session): the formal checks (`WorkVms.check_new`), `browser.state` `starting`, a VM of `BROWSER_CPUS` cores, the
+  session): the formal checks (`WorkVms.check_start`), `browser.state` `starting`, a VM of `BROWSER_CPUS` cores, the
   helper's `selftest`, the row and `browser.state` `open` (`ready_ms`: request to a browser that answers). One open
   browser session per session: `browser.open` returns the open one (`created: false`) and opens its `url`. The operation
   fails only when no browser came up; the tool answers `unavailable` with the reason.
@@ -623,7 +623,7 @@ class Browsers:
         call (no `operation_id`), it does not wait for the volume of the slot homes: the guest waits less than that."""
         begun = self.clock()
         wait = operation_id is not None
-        await self.workvms.check_new(session, cpus=self.workvms.cores_for(BROWSER_SCOPE, BROWSER_CPUS), wait=wait)
+        await self.workvms.check_start(session, cpus=self.workvms.cores_for(BROWSER_SCOPE, BROWSER_CPUS), wait=wait)
         opened = self.now()
         draft = BrowserRow(
             browser_id=new_browser_id(),

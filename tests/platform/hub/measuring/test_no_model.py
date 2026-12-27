@@ -104,8 +104,11 @@ def test_a_run_ends_while_nothing_but_github_answers(
     monkeypatch.setattr(results, "WRITER", [held])
     scene = Scene(writer, hub_pool, github)
     run = scene.run(result("red", "fail", "pass"))
+    github.refused["POST pulls"] = 502  # GitHub fails after the commit and the branch: the next pass goes on from there
+    assert (scene.publish(), scene.state(run)[0], github.pulls) == (0, "publishing", [])
     assert scene.publish() == 1
     assert scene.state(run)[:3] == ("done", None, 7)
+    assert (len(github.pulls), github.writes.count("POST git/commits")) == (1, 1)
     assert writer.execute("SELECT count(*) FROM hub.session").fetchone() == (0,)
 
 

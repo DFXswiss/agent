@@ -79,7 +79,7 @@ def opened(monkeypatch: pytest.MonkeyPatch, body: dict[str, Any] | Exception, re
         assert named == (() if record is None else (record,))
         if isinstance(body, Exception):
             raise body
-        yield {}, body
+        yield {"id": record or RECORD, "version": 1}, body
 
     if record is None:
         monkeypatch.setattr(cache, "opened_header", fake)
@@ -113,7 +113,7 @@ def test_the_owners_own_record(context: Any, monkeypatch: pytest.MonkeyPatch) ->
     own = listed({"seq": 1, "kind": "subscription", "source": "own"})
     opened(monkeypatch, {"token": "OWNTOKEN"})
     found = run(make(context), own, SUBSCRIPTION)
-    assert (found.value, found.fields) == ("OWNTOKEN", {"owner_id": OWNER})
+    assert (found.value, found.fields) == ("OWNTOKEN", {"owner_id": OWNER, "record_id": RECORD})
     opened(monkeypatch, {"key": "OWNKEY"})
     assert run(make(context), listed({"seq": 1, "kind": "api_key", "source": "own"}), API_KEY).value == "OWNKEY"
     # an order that names the record opens exactly that one, never the one the forms without an ID mean

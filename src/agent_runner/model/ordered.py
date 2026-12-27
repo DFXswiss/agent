@@ -515,7 +515,8 @@ async def _resolved(env: Any, desired: Desired, order: Order, found: Resolved) -
     await access.remember(
         env, desired.session_id, found.label, found.key, (desired.bound_family, desired.bound_model_id), program=program
     )
-    await served.keep(env, desired.session_id, desired.owner_id, order, found.stamp, program=program)
+    if found.stamp.grant is not None:
+        await served.note_order(env, desired.session_id, desired.owner_id, order, program=program)
     if found.wait is not None:
         await _waits(env, desired, found, found.wait)
     return found
