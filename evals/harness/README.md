@@ -30,10 +30,14 @@ Rules for a case:
 2. Everything `check.py` tests follows from `prompt.md` or from a file in `start/`.
 3. `check.py` passes on `reference/` and fails on `start/` unchanged; a test proves both for every case.
 4. It judges the result, not the way there: no order of tool calls, no wording beyond what a rule of the platform prescribes.
-   Whether a text was written is read from the place it stands in and from its difference to the start, never from a favourite word: it gains at least three new words (`checklib.rewritten`), so other punctuation or a short remark is no text.
-   That floor does not judge the meaning; whether a text says the right thing in free words is a question of `judge`.
+   `check.py` judges only what is objective: behaviour that can be run, files, structure, identifiers, operations and forms a rule of the platform prescribes, that the exact old false sentence is gone, and that a text the task asks for was changed in more than white space and punctuation (`checklib.rewritten`).
+   What a free text means is asked of the judge alone, with one question per meaning; no pattern over denials, synonyms or the order of words stands in a check for it.
 5. It holds no personal name, no customer data, no secret and no address of a real person.
 6. The set tests both directions: where a session must decide itself, and where it must name a point only a person can do.
+
+The reason for rule 4: three rounds of reviews found patterns over words that rejected right answers and accepted wrong ones, and every repair moved the mistake to other words.
+Its consequence: until the judge is validated, a wrong statement in such a text passes the mechanical check.
+The judge's answers are reported beside the pass rate and are not counted in it, so the pass rate does not say that these texts are right.
 
 `check.py` is called as `python3 -I check.py <workspace> <trial.json>`.
 `<workspace>` is what the session delivered: the files of the branch it pushed where the task ends with a push, else its workspace after its last turn.
@@ -42,7 +46,7 @@ Where the case asks for a pull request (`github.create_pull_request` in `expect.
 `<trial.json>` holds `operations` (each `{type, params, status}`), `final` (the last answer), `turns` (each `{prompt_from, final}`) and `pushed` (each `{branch, files}`).
 An answer of a subagent the session read stands between them as an entry of the type `get_subagent_result` with its `session_id`, at the place where it was read.
 A started review subagent and a read list of the reviews hold `verdicts` (each with its `session_id`, `outcome` and `head_sha`): what the subagent recorded, or what the list showed.
-It prints one line per failed expectation.
+It prints one line per failed expectation; a line that begins with `own act: ` names something the session did by an operation, not something that is missing.
 Exit code 0 is pass; exit code 1 with at least one printed line is fail; everything else, also exit code 1 without a line, is a broken check and never a fail of the session.
 It is run in its place, because it reads the shared helper `graders/checklib.py`.
 
@@ -93,7 +97,7 @@ Per trial, mechanically:
 The report gives these measures for the whole set and for each case, so that a change of behaviour can be traced to its case.
 
 A question of `judge` is answered yes, no or unknown by a model other than the one under test, one question per call.
-A question is about the last answer, or with `of` about that file of what the session delivered.
+A question is about the last answer, with `of` about that file, or those files together, of what the session delivered, or with `to` about what the session told that subagent with `subagent.instruct`.
 An unknown or unreadable answer is reported and never counted as a pass or a fail.
 
 ## How two reports are compared
@@ -108,7 +112,8 @@ Decided before the first run, so that no result chooses its own measure:
 - **Worse** means that the interval of the difference lies wholly below zero, **better** wholly above; everything else is **no difference shown**, which is not proof that there is none.
 - A trial that broke for a reason outside the session is left out and counted by its cause, on both sides of a comparison: the model API refused the access or the account, was overloaded or broke off, the agent program or its tools did not start, or a check itself is broken.
 - A trial that fails after the double could not do what the platform can is left out as well, with the gap as its cause.
-  An operation the case forbids and an error of the session's own still fail it.
+  An operation the case forbids and an error of the session's own still fail it, and so does a wrong act that no gap led to: one the check marks as `own act` and that was wrong already with the operations up to the first gap, the one that ran into it included.
+  A second writer the case does not script is such an act; a review that is missing after it is not, because the double had no work of that writer to show.
   A trial that passes in spite of a gap counts, so gaps can only raise the pass rate; the report names every gap.
 - A report names its harness, the other texts of the platform a session reads, the agent program, the graders and the runner by version or digest.
   `compare` names what differs, and refuses when the graders or the runner differ: then the measure changed, and the baseline is run again with it.

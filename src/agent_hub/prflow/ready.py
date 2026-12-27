@@ -68,6 +68,7 @@ from typing import Any, cast
 from uuid import UUID
 
 from agent_hub.crypto.ids import uuid7
+from agent_hub.db import advisory
 from agent_hub.db.pool import transaction
 from agent_hub.jobs import Job
 
@@ -536,8 +537,10 @@ def _held_write(pool: Any, row: Sequence[Any], writers: live.OrgWriters, write: 
     outside every transaction while GitHub answers; no request waits for it): while a process is still writing, its
     lock is held, so a later pass never closes that claim as stuck (`_unsettled`). The lock ends with the write, or
     with the connection's backend when the process stops or the connection breaks (`_KEEPALIVE` bounds that to
-    `readying.CLAIM_WINDOW`). An error of the unlock never replaces the write's result (Review 1 of 3879e59): it is
-    logged, the pool discards the broken connection, and the result is returned and recorded."""
+    `readying.CLAIM_WINDOW`). An error of the unlock never replaces the write's result (Review 1 of 3879e59): a failed
+    unlock - an error or `false` - closes the connection (`agent_hub.db.advisory.unlock`), so the lock ends with its
+    backend and never stays on a pooled connection, it is logged at error level, and the result is returned and
+    recorded."""
     key = str(row[5])
     with pool.connection() as held:
         for setting in _KEEPALIVE:
@@ -547,13 +550,14 @@ def _held_write(pool: Any, row: Sequence[Any], writers: live.OrgWriters, write: 
         try:
             return _written(writers, write)
         finally:
-            try:
-                held.execute(_FREE, (live.LOCK, key))
-                for setting in _PLAIN:
-                    held.execute(setting)
-                held.commit()
-            except Exception:  # the result of the write stays; the lock ends with the broken backend
-                LOG.exception("prflow.ready unlock key=%s failed", key)
+            # a failed unlock closes the connection, so the lock never stays on a pooled one
+            if advisory.unlock(held, _FREE, (live.LOCK, key), key=(live.LOCK, key), owner="prflow.ready"):
+                try:
+                    for setting in _PLAIN:
+                        held.execute(setting)
+                    held.commit()
+                except Exception:  # the result of the write stays; the pool discards a broken connection
+                    LOG.exception("prflow.ready reset of the keepalive key=%s failed", key)
 
 
 SLICE = 200
