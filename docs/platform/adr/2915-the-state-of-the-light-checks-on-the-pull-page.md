@@ -24,12 +24,14 @@ It extends [ADR-2111](2111-dispatched-runs-report-a-commit-status.md) to every r
 2. It covers every open pull request on the ordinary route of a listed, coordinated repository whose light checks the hub starts, never one from a fork and never a repository whose light checks the platform runs itself.
 3. Without a run it is `pending` with the true reason and links the page of the pull request on agent.dfx.swiss; with a run it is `pending` with "runs" and links exactly that run.
    Ended, it is `success` only when the newest run of every light workflow succeeded, `failure` when one failed or ran out of time, and `error` when one was cancelled or ended without a result.
+   A run that skipped every job ran nothing, so it decides only for a workflow without any other run on the head.
 4. It belongs to exactly its commit, so a push starts again at "waits for Review 1".
    No result of the checks is ever carried over; where the hub carries Review 1 to a later head (ADR-1525) the entry says so, and that head still needs its own run.
 5. The runs come from the hub's mirror of GitHub's deliveries (ADR-2032), so a run a person starts by hand shows in the same entry, and nothing polls GitHub.
    A head whose light checks all ran for the events of the pull request gets no entry: GitHub lists those runs itself.
    A start names a branch, so one sent for the head before may run on the next one, where it is refused; the first run of a workflow within two minutes of such a start is left out unless it succeeded or the workflow ran on the head before.
    A run by hand that comes before that refused run in those two minutes is left out in its place.
+   None is left out after a run of its workflow that succeeded on the head, so no failure hides behind a green run, and a start that provably never left the hub leaves none out; any other failed one may have reached GitHub.
 6. It is no check of the head.
    Auto-merge, the merge executor, the approval gate, the release page and the Ready checks leave it out like `agent/hub`, `hub.core_pull.ci` does not count it, and it moves no `changed_at`.
    The rollup of the mirror (`agent_hub.ghmirror.ci`) does not count it either, so both witnesses of a head's checks still agree and answer without GitHub.

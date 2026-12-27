@@ -349,6 +349,44 @@ def test_a_start_of_the_head_before_that_ran_on_the_next_one_says_nothing_about_
     assert cistatus.of_runs(stray, [dataclasses.replace(own, event="push")]) is not None
 
 
+@pytest.mark.parametrize(("conclusion", "state"), [("failure", "failure"), ("cancelled", "error")])
+def test_a_later_run_that_is_not_green_never_hides_behind_an_earlier_green_one(
+    clock: FixedClock, conclusion: str, state: str
+) -> None:
+    """Also within the two minutes after a start of another head, where the first run that fails is left out."""
+    now = clock()
+    green = cistatus.Run(901, "ci.yml", "completed", "success", now + timedelta(seconds=5), "workflow_dispatch")
+    later = cistatus.Run(902, "ci.yml", "completed", conclusion, now + timedelta(seconds=60), "workflow_dispatch")
+    for before in (green, dataclasses.replace(green, created_at=now - timedelta(minutes=5))):
+        found = cistatus.of_runs(_head(other_start=now), [later, before])
+        assert found is not None
+        assert (found.state, found.run_id) == (state, 902)
+
+
+@pytest.mark.parametrize("outcome", ["failed", "refused:github_502"])
+def test_a_failed_start_of_the_head_before_that_may_have_reached_github_leaves_its_run_out(
+    hub_pool: Pool, owner: Connection, clock: FixedClock, repo: UUID, outcome: str
+) -> None:
+    now, writer = clock(), Posting()
+    _started(owner, repo, now, "claimed", outcome)
+    _push(owner, repo, NEXT)
+    _run(owner, 901, "completed", now + timedelta(seconds=3), conclusion="failure", head=NEXT)
+    _pass(hub_pool, now, writer)
+    assert [(sha, entry.state, entry.run_id) for sha, entry in writer.posts] == [(NEXT, "pending", None)]
+
+
+@pytest.mark.parametrize("outcome", ["refused:unsent_throttled", "stale"])
+def test_a_start_of_the_head_before_that_was_never_sent_leaves_no_run_out(
+    hub_pool: Pool, owner: Connection, clock: FixedClock, repo: UUID, outcome: str
+) -> None:
+    now, writer = clock(), Posting()
+    _started(owner, repo, now, "claimed", outcome)
+    _push(owner, repo, NEXT)
+    _run(owner, 901, "completed", now + timedelta(seconds=3), conclusion="failure", head=NEXT)
+    _pass(hub_pool, now, writer)
+    assert writer.posts == [(NEXT, Entry("failure", "failed: ci.yml", _run_url(901), 901))]
+
+
 def test_a_run_by_hand_right_after_a_start_that_ran_on_its_own_head_shows(
     hub_pool: Pool, owner: Connection, clock: FixedClock, repo: UUID
 ) -> None:

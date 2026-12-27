@@ -19,7 +19,8 @@ whose light checks the platform runs itself (`light.platform_runs`).
   Review 1 is carried over, and the head still needs a run of its own;
 - a run that has not ended: `pending`, "runs", linked to exactly that run;
 - ended: `success` only when the newest run of every light workflow succeeded; `failure` for a failed one; `error` for a
-  run cancelled, skipped or ended without a result. Nothing but `success` is ever green.
+  run cancelled, skipped or ended without a result. Nothing but `success` is ever green. A run that skipped every job
+  ran nothing, so it decides only where no other run of its workflow is there (`_newest`).
 
 The runs are those of the hub's mirror of GitHub's `workflow_run` deliveries (`hub.gh_workflow_run`, ADR-2032 S4), so a
 run a person or a session starts by hand on the head shows in the same entry, and nothing polls GitHub. A run of an
@@ -31,6 +32,9 @@ workflow's first step refuses it. A run on a head that no start of its own expla
 start of another head of the same pull request, says nothing about the head unless it succeeded (`_own_runs`): only the
 first such run of each workflow, and none of a workflow that ran on that other head since its start, so a run a person
 starts by hand shows. Only one started in those two minutes before the start's own run came is left out in its place.
+None is left out after a run of its workflow that succeeded on the head, so a later run that fails is never hidden
+behind a green one, and a start that provably never left the hub (`stale`, `refused:unsent_<code>`) leaves none out;
+any other failed one may have reached GitHub.
 The entry of a head that is no longer the head of an open pull request (pushed over, merged, closed) follows its run
 to the end (`_LEFT`) for `FOLLOW`.
 
@@ -138,11 +142,13 @@ _HEADS = (
     " LEFT JOIN LATERAL (SELECT x.ran_at, i.head_sha FROM hub.core_pull_intent i JOIN hub.core_pull_intent_run x"
     "   ON x.org_id = i.org_id AND x.key = i.key WHERE i.repo_id = p.repo_id AND i.number = p.number"
     "   AND i.head_sha <> p.head_sha AND x.outcome = 'claimed' AND " + _STARTS + ""
+    "   AND NOT EXISTS (SELECT 1 FROM hub.core_pull_intent_run y WHERE y.org_id = i.org_id AND y.key = i.key"
+    "     AND (y.outcome = 'stale' OR starts_with(y.outcome, 'refused:unsent_')))"
     "   ORDER BY x.ran_at DESC, x.id DESC LIMIT 1) o ON true"
     " ORDER BY p.repo_id, p.number"
 )
 """One page of the open pull requests after a position (the partial index `core_pull_open_number`), each with its kept
-facts, its last entry, the newest start of its head, the newest start of another head of it (`core_pull_intent_pull`)
+facts, its last entry, the newest start of its head, the newest sent start of another head (`core_pull_intent_pull`)
 with the workflows that ran there since, and the review columns. The page is picked first (`MATERIALIZED`): joined to
 every open pull request, the review columns made the planner scan the whole tables of the reviews (ADR-1191)."""
 _LEFT = (
@@ -296,6 +302,8 @@ def _own_runs(head: Head, runs: Iterable[Run]) -> list[Run]:
             return False
         if run.event in LISTED or (own is not None and own - SKEW <= run.created_at):
             return False
+        if any(seen.workflow == run.workflow and seen.result == SUCCESS and seen.order < run.order for seen in listed):
+            return False  # left out, the earlier run would stay green, whatever this one says
         return other - SKEW <= run.created_at <= other + MOVED
 
     stray: dict[str, int] = {}
