@@ -373,6 +373,10 @@ def test_the_feeds_declare_their_positions(hub_config: HubConfig) -> None:
         "/v1/device/pull": ("cursor",),
         "/v1/device/github-events": ("after",),
         "/v1/scopes/{scope_id}/events": ("after",),
+        # the paged session reads of the GitHub mirror (#3054)
+        "/v1/device/github-mirror/{owner}/{name}/issues/{number}/comments": ("after",),
+        "/v1/device/github-mirror/{owner}/{name}/pulls": ("page",),
+        "/v1/device/github-mirror/{owner}/{name}/pulls/{number}/reviews": ("after",),
     }
 
 
