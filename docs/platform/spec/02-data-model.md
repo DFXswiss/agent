@@ -314,6 +314,8 @@ Size limits from `04-crypto.md` E8.
     It serves the occupancy count of every placement (`agent_hub.scheduler.occupancy.COUNTS`, ADR-1452); built concurrently, hub migration `20261216220500_central_build_device`.
   - Partial index `session_device_pending` (`device_id`, `wg_id`) WHERE `vm_id` IS NULL AND `state` IN the states of `session_device_occupying`: the sessions that take a place on a device and have no VM yet.
     It serves the pending count of the scheduler's candidates (`agent_hub.scheduler.load._rows`), read for every placement and every central work start admission; built concurrently, hub migration `20261218125813_admission_pending_and_release_marks`.
+  - Partial index `session_device_awaited` (`device_id`, `coalesce(placed_at, created_at)`) INCLUDE (`wg_id`, `parent_session_id`, `state`, `placed_at`, `created_at`) WHERE `vm_id` IS NULL AND `state` IN the states of `session_device_occupying`: the same sessions by the time of their placement.
+    It serves the reservations of every placement (`agent_hub.scheduler.diskroom.RESERVED_SQL`), which count such a session for 120 seconds (ADR-2928); built concurrently, hub migration `20261226183519_session_device_awaited`.
   - Partial index `session_release_requested` (`device_id`, `release_requested_at`) WHERE `release_requested_at` IS NOT NULL: the sessions whose release was asked, by device and time.
     It serves the count of a device's releases of the last round (`agent_hub.capacity.rebalance.requested_lately`); built concurrently, hub migration `20261218125813_admission_pending_and_release_marks`.
   - The column `parent_device_id` (below, #2046) kept on every child by triggers (ADR-1191, hub migration `20261224133000_session_parent_device_kept`).
@@ -1737,7 +1739,7 @@ The backup exports none of them: a restored hub projects its audit again.
     At most one of a type runs per head; its result is the release record of its main session, stored in the same transaction.
     `posted_at` is the time of the pass in which GitHub took the status with its result; the job `release.records` writes it (`agent_hub.release.record_status`).
     That a running review is unfinished is read from its task and never stored; `ended` when a person started another in its place.
-    That start sets `closing`; the notification worker closes the task right after the answer and clears it, the job `release.review_close` does so after a restart of the hub (`agent_hub.release.review_close`).
+    That start sets `closing`; the job `release.review_close` closes the task and clears it (`agent_hub.release.review_close`).
     Never deleted (rule E-66), every update kept in `row_history`
 - Table: `release_update`
   - Columns: PK (`release_id` → `release_request`, `device_id`), `org_id`, `wg_id`, `commit_sha`, `state` (`ordered`, `started`, `done`, `failed`), `reason` text NULL (1-64 of `[a-z0-9_]`, exactly when `failed`), `exit_status` integer NULL (0-255), `runner_sha` text NULL (only when `done`: the release the device reports for its runner; no check reads it), `ordered_at`, `updated_at`;
