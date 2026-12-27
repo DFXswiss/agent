@@ -386,6 +386,8 @@ PULLS: list[dict[str, Any]] = [
     {"title": TITLE, "body": "EN:\nReview 1: no defects.\n\nDE:\nEins.\n", "changed_files": 1},
     {"title": TITLE, "body": "EN:\nReview 1: no defects.\n\nDE:\n", "changed_files": 1},
     {"title": TITLE, "body": "EN:\n\nDE:\nEins.\n", "changed_files": 1},
+    {"title": TITLE, "body": "Early.\n\nEN:\nOne.\n\nDE:\n", "changed_files": 1},
+    {"title": TITLE, "body": "DE:\n\nEN:\nOne.\n", "changed_files": 1},
     {"title": 5, "body": None, "changed_files": 600},
     {
         "title": "Release",

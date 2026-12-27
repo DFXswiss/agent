@@ -218,6 +218,10 @@ def test_a_missing_german_block_is_its_own_fact_and_leaves_the_wording(label: st
     reports = "The hub refuses texts that break the rule."
     assert facts(GOOD.replace(reports, "Review 1: no defects.")) == (False, False)
     assert facts(both.replace(reports, "Review 1: no defects.")) == (False, True)
+    # so does a text whose labels are misplaced, also one that reports review results before them
+    for early in ("Early.\n\n", "Review 1: no defects.\n\n"):
+        assert facts(early + GOOD) == (False, False)
+        assert facts(early + both) == (False, True)
 
 
 @pytest.mark.parametrize(

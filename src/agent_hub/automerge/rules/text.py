@@ -35,7 +35,9 @@ states the line `Required summary: both `EN:` and `DE:` ...` (`_BOTH_RULE`) requ
 (`summary_missing` without it, `_no_block`). There a label may also be in bold and have its text behind it on the same
 line (`**EN:** text`, `_LABEL`), as well as alone on its line. A missing block - the German one, or the English one with
 its label (`_no_english`) - refuses a new text and Ready, never a merge (`Broken.holds` false). Where the repository
-requires only the summary (no line `Required sections:`), no broken rule of a text holds a merge (`pull_request`).
+requires only the summary (no line `Required sections:`), no broken rule of a text holds a merge (`pull_request`). A
+label without its text is a missing block as well (`_missing`, `_no_german`), and a text that is refused for review
+results or misplaced labels names its missing blocks beside that (`_unfilled`), so Ready never passes without them.
 
 **Sections of a pull request text** (ADR-702, `sections`): after its summary a pull request text may show the two
 sections `Production impact` and `Depends on` (also headed `Depends on / conflicts with`), in either order, each once
@@ -746,7 +748,7 @@ def _labeled(lines: list[str], rule: Rule) -> list[Broken]:
         return [_no_english(rule)]
     stray = any(_LABELED.match(line) for line in lines if line not in (EN, DE))
     if stray or lines[0] != EN or lines.count(EN) != 1 or lines.count(DE) > 1:
-        return [_labels(rule)]
+        return [_labels(rule), *_unfilled(lines, rule)]
     split = lines.index(DE) if DE in lines else len(lines)
     english, german = lines[1:split], lines[split + 1 :]
     found: list[Broken] = []
@@ -760,6 +762,18 @@ def _labeled(lines: list[str], rule: Rule) -> list[Broken]:
         found.append(_too_long(sentences(english), rule.en, "English", rule))
     if sentences(german) > rule.de:
         found.append(_too_long(sentences(german), rule.de, "German", rule))
+    return found
+
+
+def _unfilled(lines: list[str], rule: Rule) -> list[Broken]:
+    """The missing and empty blocks of a summary whose labels are misplaced as well, under a rule that requires both
+    (`rule.both`): a label counts as filled when a line that is no label follows it."""
+    if not rule.both:
+        return []
+    filled = {label for label, line in zip(lines, lines[1:], strict=False) if line not in (EN, DE)}
+    found = [] if EN in filled else [_missing(rule)]
+    if DE not in filled:
+        found.append(_no_german(rule) if DE in lines else _no_block(rule))
     return found
 
 
