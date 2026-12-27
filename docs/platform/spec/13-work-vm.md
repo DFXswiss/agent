@@ -864,7 +864,7 @@ refused address-independently; private ranges are in the table.
 - `agent-runner workvm prove` (runner account, daemon settings) asks the running daemon for a proof that it starts work VMs, and changes nothing else.
   It writes `workvm_proof_request` (`<id> <UTC time>`) into `runner.sync_state` and waits up to 900 s for `workvm_proof_result` (`<id> <cause>`, `-` for none).
   The daemon's task `workvm_proof` looks every 5 s: it checks the boundary without the cached answer, starts a VM without a session, task or organization, checks the boundary again and deletes the VM; a device that is not ready is asked again every 10 s for 300 s.
-  When there is still no room then, while a test run that outlived the restart goes on, and the boundary holds at a last look, the answer is `occupied` with the cause `test_runs`: the start of a new VM is not proven, but the device has no fault ([ADR-3021](../adr/3021-a-restart-never-throws-away-a-test-run.md)).
+  When there is still no room then, but there would be with the RAM and disk of the VMs whose test runs outlived the restart, and the boundary holds at a last look, the answer is `occupied` with the cause `test_runs`: the start of a new VM is not proven, but the device has no fault ([ADR-3021](../adr/3021-a-restart-never-throws-away-a-test-run.md)).
   Output `runner.workvm.proof state=<proven|occupied|failed> cause=<starting|slots|image|volume|boundary|no_room|start|silent|test_runs|-> seconds=<n>`, exit 1 when `failed`.
   Every update of a runner ends with it (platform-release.md §2.5).
 - HOT-57: when the slot number shrinks (it follows the RAM), the slot accounts beyond it (`<prefix>wvm<NN>` up to 249)
@@ -1621,7 +1621,7 @@ test run, never in the work VM ([E-90](../KONZEPT.md#e-90), ADR-1594, §12.1a).
   A run of this daemon (`active`) is never taken for such a leftover.
   A `test.run` requested after the restart waits until these runs are judged, so the rule of one heavy run per task and repository counts a run that goes on.
   Each of its attempts waits 60 seconds at most and then fails `workvm_unavailable` (retryable), with the restart as its reason.
-  An operation the restart interrupted keeps its turn until it is over: a heavy run requested meanwhile for the same task and repository is refused `limit_exceeded`, also while the interrupted one has no run.
+  An operation the restart interrupted keeps its turn until it is over: a heavy run requested meanwhile for the same task and repository is refused `limit_exceeded`, also while the interrupted one has no run (retryable then, so an identical run still joins it).
   The result of a run that ended answers its operation however often the end of the operation could not be stored; the command never runs a second time for it.
   A kept record the new process cannot read ends the run like a lost one.
   While the volume of the slot homes is away (§6.1, HOT-25) `TestRuns.reconcile` judges nothing (`runner.testrun reconcile_held cause=volume_not_in_place`): the runs stay `running` and the daemon task asks again every round.

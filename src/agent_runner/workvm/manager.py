@@ -2714,6 +2714,19 @@ class WorkVms:
                 return known_reason(verdict.reason) or MEMORY
             return None if await self._disk_fits(disk_gib, cpus, pool_gib=pool_gib) else DISK
 
+    async def held_by_runs(self, cpus: int) -> bool:
+        """Whether the test runs that went on over the restart (`kept_runs`) hold the room a new VM of `cpus` cores
+        lacks now: with the RAM and the disk of their VMs it would fit. A slot any one of them gives back."""
+        kept = [vm for vm in await records.live(self.deps.db, "running") if vm.id in self.kept_runs]
+        _cpus, memory_mib, disk_gib = self.deps.settings.sizes[_cores(cpus, self.deps.settings.vm_class)]
+        free_mib = await self.deps.free_memory_mib() + sum(vm_footprint_mib(vm.memory_mib) for vm in kept)
+        disk = await self.deps.disk_measured(self.pool_gib)
+        if disk is not None and disk.room_mib() + sum(vm.disk_gib for vm in kept) * 1024 < (
+            diskfit.start_gib(disk_gib) * 1024
+        ):
+            return False
+        return bool(kept) and free_mib >= vm_footprint_mib(memory_mib)
+
     async def _fits(self, memory_mib: int, own: Ticket | None = None, *, kind: str = WORK) -> tuple[bool, int]:
         """Whether the device's one admission admits a work, browser or test VM of `memory_mib` now (`_judged`), and
         the free RAM. Call it under `slot_lock` (the admission's transaction)."""

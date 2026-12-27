@@ -14,8 +14,8 @@ A device that is not ready yet - the start reconciliation, a watcher that was ju
 looked at again every `RETRY_S` for `SETTLE_S`; then the last cause is the answer (`CAUSES`).
 
 Test runs outlive the update and hold their VMs for up to 88 minutes (ADR-3021). When there is no room for the proof's
-VM while such a run goes on, and the boundary holds at a last fresh look, the answer is `OCCUPIED`: no fault of the
-device, so it stops no rollout; that a new work VM starts is then not proven.
+VM, but there would be with the room of those VMs (`WorkVms.held_by_runs`), and the boundary holds at a last fresh look,
+the answer is `OCCUPIED`: no fault of the device, so it stops no rollout; that a new work VM starts is then not proven.
 """
 
 from __future__ import annotations
@@ -28,7 +28,7 @@ from psycopg import Connection
 
 from agent_runner.crypto.ids import uuid7
 from agent_runner.operations.extensions import OperationFailed
-from agent_runner.workvm.manager import WorkVms
+from agent_runner.workvm.manager import LOGIN_CPUS, WorkVms
 from agent_runner.workvm.records import WorkVm
 
 REQUEST_KEY = "workvm_proof_request"
@@ -108,7 +108,7 @@ async def prove(workvms: WorkVms, request: str) -> str | None:
                 break
             cause = found
         if workvms.deps.now() >= until:
-            if cause == "no_room" and workvms.kept_runs:
+            if cause == "no_room" and await workvms.held_by_runs(LOGIN_CPUS):
                 return OCCUPIED if await _boundary(workvms) else "boundary"
             return cause
         await workvms.deps.sleep(RETRY_S)

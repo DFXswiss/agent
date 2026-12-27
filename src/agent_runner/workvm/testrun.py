@@ -77,7 +77,7 @@ runs detached in its VM, and the VM is no child of the runner, so neither needs 
   `workvm_unavailable` with that reason; an operation that is taken up waits for its own run without a limit.
 - Until an operation the restart interrupted is over, it keeps its turn (`owed`): a heavy run requested meanwhile for
   the same pull request is refused as if the interrupted one still went (`_check_alone`), so none takes its place while
-  the platform starts it again.
+  the platform starts it again. That refusal is retried, so an identical run still joins it.
 
 While the volume of the slot homes is away this waits (`reconcile` answers None, HOT-25) and the daemon task asks again
 every round; so does a run whose job list cannot be read while a fresh look does not find the volume in place or a look
@@ -482,12 +482,21 @@ class TestRuns:
                 result = await self._resume(ctx, scratch)
                 if result is None:
                     result = await self._execute(ctx, scratch / "export.tar")
-            except OperationFailed as failed:
-                if ctx.last or not failed.retryable:  # else its next attempt keeps the turn
+            except Exception as error:  # not a cancellation: a runner that stops leaves the operation to the next one
+                if not self._goes_again(ctx, error):  # else its next attempt keeps the turn
                     self.owed.pop(ctx.operation.id, None)
                 raise
         self.owed.pop(ctx.operation.id, None)
         return _told(result, await self._kept(runkeep.LOST, ctx.session.task_id, ctx.operation.id))
+
+    @staticmethod
+    def _goes_again(ctx: OperationContext, error: Exception) -> bool:
+        """Whether the pipeline attempts the operation again after `error` (`Pipeline._attempts`)."""
+        from agent_runner.operations.pipeline import RETRY_AFTER_MAX_S  # noqa: PLC0415 - the pipeline runs executors
+
+        if ctx.last or not isinstance(error, OperationFailed):
+            return False
+        return error.retryable and (error.retry_after or 0.0) <= RETRY_AFTER_MAX_S
 
     async def _kept(self, kind: str, task_id: str, operation_id: str) -> dict[str, Any] | None:
         return None if self.keep is None else await self.keep.get(kind, task_id, operation_id)
@@ -787,7 +796,8 @@ class TestRuns:
                 return
             if same(owed):
                 self.store.log(f"runner.testrun second_heavy task_id={task_id} operation_id={owner}")
-                raise OperationFailed("limit_exceeded", message=INTERRUPTED)
+                # retryable: an identical run joins the interrupted one once that goes again
+                raise OperationFailed("limit_exceeded", retryable=True, message=INTERRUPTED)
 
     async def _owe(self) -> None:
         """The heavy runs whose operations a restart interrupted keep their turn (`owed`): first those that had a run,

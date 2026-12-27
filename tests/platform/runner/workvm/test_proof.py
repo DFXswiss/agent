@@ -28,10 +28,11 @@ from psycopg.rows import dict_row
 from agent_runner.cli import run_cli
 from agent_runner.store.cluster import ClusterTools
 from agent_runner.store.migrate import migrate
-from agent_runner.workvm import cli, firewall, proof, service
+from agent_runner.workvm import cli, firewall, proof, records, service
 from agent_runner.workvm.manager import WorkVms
 
-from .kit import World
+from .kit import SESSION, World
+from .test_records import ROW
 
 REQUEST = "0193000a-0000-7000-8000-0000000000a1"
 FAILED_START = "runner.workvm proof_start_failed"
@@ -115,21 +116,42 @@ def test_each_other_cause_is_named(world: World, cause: str) -> None:
     assert all(row["state"] == "deleted" for row in rows(world))
 
 
-@pytest.mark.parametrize("holds", [True, False])
-def test_running_test_runs_that_hold_the_room_are_no_fault_of_the_device(world: World, holds: bool) -> None:
-    """Test runs outlive the restart (ADR-3021); only a boundary that holds at the last look too makes it no fault."""
-    world.free_mib = 0
+@pytest.mark.parametrize(
+    ("case", "answer"),
+    [
+        ("held", proof.OCCUPIED),
+        ("disk", proof.OCCUPIED),
+        ("boundary", "boundary"),
+        ("small", "no_room"),
+        ("no_disk", "no_room"),
+        ("gone", "no_room"),
+    ],
+)
+def test_only_test_runs_that_hold_the_missing_room_are_no_fault_of_the_device(
+    world: World, case: str, answer: str
+) -> None:
+    """Test runs outlive the restart (ADR-3021). A device that lacks more room than they hold has a fault, and so has
+    one whose boundary does not hold at the last look."""
+    vm = dataclasses.replace(ROW, scope="run", session_id=SESSION, memory_mib=1024 if case == "small" else 65536)
 
     async def look() -> bool:
-        return holds or sum(world.sleeps) < proof.SETTLE_S or not world.logs[-1].startswith(FAILED_START)
+        late = sum(world.sleeps) >= proof.SETTLE_S and world.logs[-1].startswith(FAILED_START)
+        return case != "boundary" or not late
 
-    def change(vms: WorkVms) -> None:
-        vms.kept_runs.add("wvm-0000000a")
+    async def body(vms: WorkVms) -> str | None:
+        vms.reconciled = True
         vms.deps.boundary_look = look
+        if case in ("disk", "no_disk"):
+            world.disk_free_gib = 0
+        else:
+            world.free_mib = 0
+        if case != "gone":
+            await records.insert(vms.deps.db, dataclasses.replace(vm, disk_gib=1 if case == "no_disk" else 200))
+        vms.kept_runs.add(vm.id)
+        return await proof.prove(vms, REQUEST)
 
-    assert prove(world, change) == (proof.OCCUPIED if holds else "boundary")
+    assert world.run(body) == answer
     assert sum(world.sleeps) >= proof.SETTLE_S
-    assert all(row["state"] == "deleted" for row in rows(world))
 
 
 def answered(world: World, value: str) -> list[tuple[str, str]]:
