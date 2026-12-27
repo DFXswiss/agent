@@ -158,6 +158,9 @@ describe('the subscriptions of every session', () => {
     expect(line(CHILD)).toHaveTextContent('Subscriptions: not reported by the hub');
     // the address came sealed with the entry and is opened after the answer
     await waitFor(() => expect(line(MAIN)).toHaveTextContent('other-team@example.com'));
+    // a provider the hub did not name is said to be missing, never guessed
+    expect(line(MAIN)).toHaveTextContent('provider: not reported,');
+    expect(line(MAIN)).not.toHaveTextContent('provider: Claude');
     expect(t.client.of('GET /v1/me/subscriptions')).toHaveLength(0);
   });
 
@@ -350,10 +353,7 @@ describe('reading the answer', () => {
     expect(sessionSubscriptions(good)?.served[0]).toMatchObject({ subscriptionId: SUB, ownerId: STRANGER, tokens: 1 });
     // the provider as the hub names it; an older hub names none
     const named = { ...good, served: [{ ...good.served[0], provider: 'openai' }] };
-    expect([good, named].map((block) => sessionSubscriptions(block)?.served[0]?.provider)).toEqual([
-      'claude',
-      'openai',
-    ]);
+    expect([good, named].map((block) => sessionSubscriptions(block)?.served[0]?.provider)).toEqual([null, 'openai']);
   });
 
   it.each([

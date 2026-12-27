@@ -15,6 +15,6 @@ A subscription has one of two: `claude` for a `claude_subscription` record, `ope
 
 An older hub sends none of them.
 The agent tool then names `claude` for an own row, whose list holds records of the first program only, and `null` for a shared one; the web shows `Claude`, as before.
-For a subscription that served a session the tool then names `null`, whoever owns it.
+For a subscription that served a session the tool then names `null`, whoever owns it, and the web says that the provider is not reported: an older hub counts the use of both programs' subscriptions, so neither guesses one.
 Older clients and runners ignore the field: every agent tool since `shared` exists (ADR-703) checks named fields of a row only, so it takes a row with `provider`.
 So neither side has to be updated first.

@@ -52,7 +52,8 @@ export function servedText(
       read: number(served.cacheReadTokens),
       write: number(served.cacheWriteTokens),
       requests: number(served.requests),
-      provider: providerName(served.provider),
+      provider:
+        served.provider === null ? t('consumption.subscriptions.provider.unknown') : providerName(served.provider),
       share: new Intl.NumberFormat(locale, { style: 'percent', maximumFractionDigits: 1 }).format(served.tokenShare),
       first: when(served.firstAt),
       last: when(served.lastAt),
