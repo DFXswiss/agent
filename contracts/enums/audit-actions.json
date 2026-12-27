@@ -1514,6 +1514,10 @@
       "group": "pr"
     },
     {
+      "action": "pr.release_review_run",
+      "group": "pr"
+    },
+    {
       "action": "pr.auto_fix_setting",
       "group": "pr"
     },
@@ -2138,6 +2142,10 @@
       "group": "measuring_run"
     },
     {
+      "action": "measuring_setting.set",
+      "group": "measuring_setting"
+    },
+    {
       "action": "read.org.pull_open_counts",
       "group": "read"
     },
@@ -2551,6 +2559,10 @@
     },
     {
       "action": "read.org.github_entries",
+      "group": "read"
+    },
+    {
+      "action": "read.org.release_reviews",
       "group": "read"
     },
     {

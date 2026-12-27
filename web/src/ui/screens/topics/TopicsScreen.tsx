@@ -15,6 +15,7 @@ import { Link, useParams } from 'react-router-dom';
 import type { Topic } from '../../../core/tasks/tickets';
 import { FullListPage, type SortDef } from '../../calm/FullListPage';
 import { Overview, OverviewList } from '../../calm/Overview';
+import { Info } from '../../calm/Info';
 import { Page, PageHead } from '../../calm/Page';
 import { ReadState, StaleFailure } from '../../calm/ReadState';
 import { useI18n } from '../../i18n';
@@ -109,11 +110,20 @@ export function TopicsScreen() {
   const { list, items } = useItems(org);
   return (
     <Page
-      head={<PageHead title={t('worknav.topics.title')} testId="topics.head" />}
+      head={
+        <PageHead
+          title={t('worknav.topics.title')}
+          info={
+            <Info topic={t('worknav.topics.title')} testId="topics.info">
+              {t('worknav.topics.intro')}
+            </Info>
+          }
+          testId="topics.head"
+        />
+      }
       testId="topics"
       data={{ 'data-read': String(list.status === 'ready') }}
     >
-      <p className="text-sm text-theme-text-body">{t('worknav.topics.intro')}</p>
       {items.length === 0 ? (
         <NoTopics list={list} />
       ) : (

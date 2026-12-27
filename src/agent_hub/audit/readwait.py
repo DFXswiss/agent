@@ -38,7 +38,7 @@ and detail); a chained repeat row is the row the sweeper would have appended, wi
 `first_wait`; only their place in the chain is later, after rows of writers that committed meanwhile.
 
 Three write routes take the same way for their own audit row (migrations `20261221090500_audit_wait_writes`, ADR-1191
-V51, `20261221113000_audit_wait_head_read`, ADR-1778 section 9, and `20261226183829_org_unique_name`, ADR-2813):
+V51, `20261221113000_audit_wait_head_read`, ADR-1778 section 9, and `20261226234000_org_unique_name`, ADR-2813):
 `org.pull_overview` of `PUT /v1/orgs/{org}/pull-overview`, `github.head_read_installation` of
 `PUT /v1/github-identities/{id}/head-read-installation` and `org.unique_name` of `PUT /v1/orgs/{org}/unique-name`, whose
 lock is the row of the organization's current name, so its changes are in the order of their commits: the actions of
@@ -186,6 +186,12 @@ PIECE_ROUTES = (
 )
 """The routes that take one sealed piece of an object, whose write log rows wait here (ADR-1191; `agent_hub.contexts`,
 `agent_hub.attachments`, migration `20261225094600_audit_wait_pieces`)."""
+MEASURING_ROUTES = (
+    ("POST", "/v1/device/measuring-jobs/{id}/start"),
+    ("POST", "/v1/device/measuring-jobs/{id}/end"),
+)
+"""The routes of the VMs of a measuring run, whose write log rows wait here (ADR-2852; `agent_hub.measuring.routes`,
+migration `20261226221217_audit_wait_measuring`); they write no row of their own."""
 WORK_START_ROUTES = (
     ("POST", "/v1/device/work-start"),
     ("POST", "/v1/device/run-placements/report"),
@@ -204,6 +210,7 @@ ROUTES = (
     *IMAGE_ROUTES,
     RELEASE_ROUTE,
     *PIECE_ROUTES,
+    *MEASURING_ROUTES,
     *WORK_START_ROUTES,
 )
 """Exactly the write routes whose write log rows wait here, method and route template each (their own rows: `ORDERED`

@@ -334,7 +334,7 @@ def test_store_failure_after_provisioning_removes_the_instance(harness: Harness)
 
 def test_the_pool_is_one_vm_and_is_refilled_to_one(harness: Harness) -> None:
     """ADR-009 addendum: the runner's settings keep exactly one pool VM; after an assignment the refill brings the
-    pool back to one, never more, even with plenty of free slots."""
+    pool back to one, never more, even with plenty of free RAM."""
     harness.add_golden()
     assert harness.settings.pool_size == 1
 
@@ -351,7 +351,7 @@ def test_the_pool_is_one_vm_and_is_refilled_to_one(harness: Harness) -> None:
     assert taken is not None
     assert taken.state == "running"
     assert capacity.pool_ready == 1
-    assert capacity.slots_free > 0
+    assert capacity.fits(8400, now=True)
     assert sorted(row["state"] for row in harness.vms()) == ["pool", "running"]
 
 
@@ -441,11 +441,26 @@ def test_refill_fills_up_to_pool_size_two_in_parallel(harness: Harness) -> None:
     assert (added, again) == (3, 0)
     assert max(in_flight) == 2
     assert capacity.pool_ready == 3
-    assert capacity.slots_free == 1
+    assert capacity.room_now_mib == 8400
     assert [row["state"] for row in harness.vms()] == ["pool"] * 3
 
 
-def test_refill_only_into_free_slots(harness: Harness) -> None:
+def test_refill_leaves_the_ram_the_waiting_requests_need(harness: Harness) -> None:
+    """The refill reads the free RAM (ADR-2928): a waiting work VM of one core keeps its 2256 MiB and no more. Beside
+    it a warm VM starts where both fit, and none where the RAM holds the waiting one and less than a warm VM."""
+    harness.add_golden()
+    harness.physical_mib = 32768 + 8400 + 2255
+
+    async def body(manager: VmManager) -> Any:
+        async with manager.env.admission.waits("work", 2256):
+            return await manager.refill()
+
+    assert harness.run(body) == 0
+    harness.physical_mib += 1
+    assert harness.run(body) == 1
+
+
+def test_refill_only_into_free_ram(harness: Harness) -> None:
     harness.add_golden()
     harness.physical_mib = 32768 + 8400
 

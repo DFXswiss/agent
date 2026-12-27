@@ -33,7 +33,8 @@ Status: Accepted (2026-12-25), on the owner's orders of 2026-12-24 and 2026-12-2
 6. `hub.entry_repair` holds one row per repository, list and entry by its primary key, for the whole organization, because the repository has one such list.
    The registration reads and writes the row under the audit lock every registration holds, so of two requests at the same moment the second finds the target of the first.
 7. Whether a target is open is read from `hub.task.state` and `hub.core_pull.state`; no second state is kept, and GitHub is not asked.
-   While it is open, a request answers it with `existing` and writes nothing, whatever target it names.
+   While it is open, a request answers it with `existing`, captures no task and assigns nothing, whatever target it names.
+   A registration reads the entry once and both refuses and assigns by that read, because a target may close in between.
    Once it is closed or merged, the next request takes the row over; the history keeps the old target (E-66).
 8. A target may be a task of a workgroup the reader does not read, since the key spans the organization.
    The answer then has `task_id` null, as the list of pull requests hides such a task.
