@@ -11,6 +11,7 @@ import hashlib
 import ipaddress
 import itertools
 import operator
+import os
 import re
 import subprocess
 from collections.abc import Iterator
@@ -295,14 +296,22 @@ def is_code(path: Path) -> bool:
 def scanned_files(root: Path) -> Iterator[Path]:
     for entry in SCANNED:
         top = root / entry
-        candidates = [top] if top.is_file() else sorted(top.rglob("*"))
-        for path in candidates:
-            rel = path.relative_to(root)
-            if not path.is_file() or SKIPPED_DIRS.intersection(rel.parts) or path.suffix in SKIPPED_SUFFIXES:
-                continue
-            if rel.parts[:2] == (".github", "workflows") and not path.name.startswith(WORKFLOW_PREFIX):
-                continue
-            yield path
+        if top.is_file():
+            yield top
+            continue
+        # `os.walk` leaves the skipped directories out before it reads them, and only the names of the files it keeps
+        # become a `Path`: the scan reads some 30 000 files, so what it asks of each one counts
+        for folder, folders, names in os.walk(top):
+            folders[:] = sorted(name for name in folders if name not in SKIPPED_DIRS)
+            workflows = entry == ".github/workflows"
+            for name in sorted(names):
+                if os.path.splitext(name)[1] in SKIPPED_SUFFIXES:
+                    continue
+                if workflows and not name.startswith(WORKFLOW_PREFIX):
+                    continue
+                path = Path(folder, name)
+                if path.is_file():
+                    yield path
 
 
 def scan(root: Path) -> list[str]:
