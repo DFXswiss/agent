@@ -14,7 +14,11 @@ sent (the mirror, `hub.gh_*`, and the stored deliveries, `hub.github_delivery_ra
 - the newest of these pushes left the head the hub keeps for the base (`pushed_sha` and `head_sha`, both known and
   equal; the reader moves the second one without a push, `agent_hub.pulls.store.write_branch`): a push the reader saw
   and no delivery named is not proved;
-- the mirror's row names the present head and base and has no open reason, so it holds what came before that head.
+- the mirror's row names the present head and base and has no open reason, so it holds what came before that head;
+- the hub's comparison of the reviewed head with the present one (`hub.pull_record_comparison`, ADR-2930) ended with
+  `own_change`: GitHub's own history names no other base, forced push or deletion of the base in the whole life of the
+  pull request (`agent_hub.pulls.review_carry`, `retargeted`, read after both heads). Any other answer, and none, is no
+  proof.
 
 The result names two commits of the base: the one that delivery names and the proved tip, the newest push. The job hands
 both to `agent a38 review-scope` (`--reviewed-base`, `--base-tip`), and the command gives the reduced review only when
@@ -25,11 +29,9 @@ beside the tip and not in its place.
 
 A lost delivery: without the one that brought the head there is no proof. A lost push breaks the history at the next
 push, and until then the tip disagrees with the reader's head or with the clone. A single lost `edited` is seen, since
-the mirror's base, the reader's base or the `edited` of the way back then disagrees. An open gap: two missing deliveries
-that undo each other are not seen - a base moved away and back again, or a commit pushed to the base and taken off it
-again, which a review in between left out of its diff and a later merge brings back unread. `hub.gh_delivery_gap` names
-no repository and no pull request, so its open rows cannot tell whose delivery is missing, and they are not read here
-(ADR-3099, "Consequences").
+the mirror's base, the reader's base or the `edited` of the way back then disagrees. Two missing deliveries that undo
+each other - a base moved away and back again, or a commit pushed to the base and taken off it again - show in none of
+these; GitHub's own history names them, so the comparison closes that gap (ADR-3099, "Consequences").
 
 The proof starts with the head and not with its record, so a review that began before a change of the base and was
 recorded after it proves nothing. A fact that is missing or cannot be read is no proof: the review is the full one.
@@ -59,11 +61,14 @@ HELD = (
     " WHERE r.id = %(repo)s AND g.head_sha = %(head)s AND g.base_ref = %(base)s"
     " AND NOT EXISTS (SELECT 1 FROM hub.gh_sync_reason s WHERE s.kind = 'pull' AND s.object_id = g.id"
     " AND s.owner = g.owner AND s.closed_at IS NULL)"
+    " AND EXISTS (SELECT 1 FROM hub.pull_record_comparison y WHERE y.repo_id = r.id AND y.number = %(number)s"
+    " AND y.head_sha = %(head)s AND y.reviewed_head = x.sha AND y.reason = 'own_change')"
     " ORDER BY e.at, e.seq"
 )
 """The deliveries that may have brought each head, the earliest first, each with whether the base changed since and the
 proved tip of the base (none without one, empty while only the two heads the hub keeps differ): the pull request and the
-base branch by their unique keys, the events by `gh_pull_event_once`, each delivery by its key."""
+base branch by their unique keys, the events by `gh_pull_event_once`, each delivery by its key, the at most two
+comparisons of the present head by `pull_record_comparison_head`."""
 _SHA = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
 
 

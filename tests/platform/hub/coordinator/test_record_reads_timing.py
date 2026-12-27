@@ -71,6 +71,14 @@ _REVIEWS = (
     " WHERE x.repo_id = %s AND x.kind = 'review'"
 )
 """The review row of each review record, as `agent_hub.records.store.decide_review` writes it."""
+_COMPARED = (
+    "INSERT INTO hub.pull_record_comparison (org_id, repo_id, number, head_sha, run, reviewed_head, record_id, reason,"
+    f" at) SELECT x.org_id, x.repo_id, x.number, CASE WHEN x.number = {NUMBER} THEN %s ELSE repeat('e', 40) END, x.run,"
+    " x.head_sha, x.id, 'own_change', x.at FROM hub.pull_record x WHERE x.repo_id = %s AND x.kind = 'review'"
+    f" AND (x.number <> {NUMBER} OR x.head_sha = %s) AND x.head_sha <> %s"
+)
+"""A comparison per review record of the other pull requests, and the two of the measured pull request's present head
+with its newest reviewed head, as `agent_hub.pulls.review_carry.keep` writes them."""
 
 
 @pytest.mark.timing
@@ -147,7 +155,10 @@ def test_the_coordinator_s_reads_of_the_records_stay_below_100_ms(
         _delivered(ops, repo, action, start + timedelta(minutes=n), head=f"{n:040x}", text=TEXT)
     _delivered(ops, repo, "synchronize", start + timedelta(minutes=HEADS + 1), head=HEAD, text=TEXT)
     owner.execute(_EVENTS, (GITHUB_PULL, GITHUB_REPO, now, EVENTS))
+    # the reader's comparisons: of the present head with the newest reviewed one, and of the other pull requests
+    owner.execute(_COMPARED, (HEAD, repo, f"{HEADS:040x}", "f" * 40))
     quiet(migrated_db, "hub.gh_pull", "hub.gh_pull_event", "hub.github_delivery_raw", "hub.gh_sync_reason")
+    quiet(migrated_db, "hub.pull_record_comparison")
     _checks(ops, repo, "pending", built=now, more={"changes_requested": False})
     records = Switches("local", frozenset({RECORDS_DECIDE}))
 

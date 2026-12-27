@@ -33,6 +33,8 @@ the one definition for every repository: no list, file or switch names one.
      push, a deletion), by GitHub's own history of it (`retargeted`), read last: a review given while it went into a
      side branch, or while the base held commits a rewrite dropped since, read its change against that state only, so
      those commits would count as reviewed. No stored time tells which base a review read, so any such change ends it.
+     It is read for another own change as well, so a stored `own_change` says that the base never changed: the reduced
+     review of a conflict resolution needs that answer (`agent_hub.coordinator.basehold`, ADR-3099).
 - **Failed reads**: one the budget holds ends the pass (raised); any other one is tried again after `RETRY_SECONDS`, and
   a refusal GitHub repeats `TRIES` times is `unreadable`. A failure that may pass (`TRANSIENT`) is never recorded. A
   pull request outside the core repositories that GitHub names closed, at another head, as a release or into another
@@ -446,10 +448,10 @@ async def judge(app: GitHubApp, item: Due) -> Judged:
         for name in found.removed if same else ():
             # the head has what its merge base has, since its own change does not name the file
             same = same and await reads.absent(name, after.base)
-        if not same:
-            return Judged(None, OWN_CHANGE, before.base, after.base)
         if await reads.retargeted():
             return Judged(None, RETARGETED, before.base, after.base)
+        if not same:
+            return Judged(None, OWN_CHANGE, before.base, after.base)
         return Judged(LISTS if found.lists else PATCH, None, before.base, after.base)
     except Unproven as error:
         return Judged(reason=error.reason)

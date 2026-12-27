@@ -210,6 +210,9 @@ def test_a_merge_of_another_branch_or_too_many_merges_lapse(app: App) -> None:
 def test_another_own_change_lapses(app: App, files: tuple[dict[str, Any], ...]) -> None:
     app.compared(HEAD, MAIN, *files)
     assert judge(app) == Judged(None, "own_change", OLD_BASE, MAIN)
+    assert app.asked[-1] == "retargets"  # `own_change` says as well that the base never changed (ADR-3099)
+    app.retargets = [{"__typename": "BaseRefForcePushedEvent"}]
+    assert judge(app) == Judged(None, "retargeted", OLD_BASE, MAIN)
 
 
 def listed(app: App, head: str) -> None:
