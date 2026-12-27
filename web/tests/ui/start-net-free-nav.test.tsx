@@ -669,7 +669,8 @@ describe('the numbers of a situation on its sub-page', () => {
     t.client.on(LIST, () => ({ subscriptions: [] }));
     t.client.on(FIGURES, () => new Promise((_, reject) => (fail = () => reject(new HubError('unavailable', 503)))));
     signal(t, 1);
-    await waitFor(() => expect(t.client.of(FIGURES)).toHaveLength(1));
+    // asked for with the rows the list names and again with its opened records: only the newest answer counts
+    await waitFor(() => expect(t.client.of(FIGURES)).toHaveLength(2));
     plain();
     await act(async () => fail());
     plain();

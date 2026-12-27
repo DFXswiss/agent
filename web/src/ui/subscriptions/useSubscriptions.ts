@@ -177,9 +177,7 @@ export function useSummary(
   // no read of the figures starts after a failed list, so none would ever say that they failed; kept until a read of
   // them succeeds, also once the list is there again
   const blocked = named && listError !== null;
-  useEffect(() => {
-    if (blocked) setFailed(true);
-  }, [blocked]);
+  if (blocked && !failed) setFailed(true);
   // without names the figures follow their own clock and the notifications; with names every new list reads them
   const signal = useStore(selectSubscriptionSignal, app.store);
   const trigger = basis === null ? signal : null;
