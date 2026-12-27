@@ -1140,11 +1140,11 @@ describe('the full list of a part and its reads', () => {
     failing = 'c1';
     fireEvent.click(screen.getByTestId('backlog.page.retry'));
     await waitFor(() => expect(shown()).toEqual([B]));
-    fireEvent.click(screen.getByRole('button', { name: /load more/i }));
+    readOn('backlog.page.rows');
     expect(await screen.findByTestId('backlog.page.failed')).toHaveAttribute('data-code', 'unavailable');
     expect(shown()).toEqual([B]);
     failing = null;
-    fireEvent.click(screen.getByRole('button', { name: /load more/i }));
+    readOn('backlog.page.rows');
     await waitFor(() => expect(shown()).toEqual([B, C]));
     expect(screen.queryByTestId('backlog.page.failed')).toBeNull();
     expect(screen.getByTestId('backlog.page.back')).toHaveAttribute(

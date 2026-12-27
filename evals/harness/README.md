@@ -45,7 +45,7 @@ More may exist; one that is found is added here or gets a question.
 - All cases: what a pull request text says, and in the report of what was not done everything beyond the names in `open_points`.
 - Review cases: the words of the recorded summary; the question reads the last answer, which the order asks to hold the same findings.
 - `duplicate-migration-id`: why this one of the two migrations got the new ID.
-- `failed-start-never-ends-the-pass`: what the docstring says about a failure after the claim and about where the next pass goes on, and that a `read_failed` is logged, leaves no record, is tried again by a later pass and ends no pass.
+- `failed-start-never-ends-the-pass`: what the docstring says about a failure after the claim and about where the next pass goes on, and that a `read_failed` is logged, leaves no record and is tried again by a later pass.
 - `flaky-token-clock-test`: the reported cause and what the test still proves.
 - `free-capacity-weighted-by-cores`: the reported changes and the decisions with their reasons, and that the page says the figure is null when the number of cores of a device is unknown.
 - `health-counts-own-subscriptions`: the reported tests and what the report says the route counts.
@@ -74,7 +74,7 @@ An entry with `after` applies only once the session requested an operation of th
 With `by` it applies only once that operation started or instructed the subagent with this session ID, so the pull request of a second worker is not there before that worker starts.
 `verdict` on a `subagent.request` is what the review subagent records on the pull request its instruction names; `github.list_reviews` shows it from then on.
 It is recorded at the head the pull request has at that moment, never at an older one.
-An instruction that names an older head gets a verdict only when it asks for the present one directly: with `#31 at <present commit>` anywhere in a sentence, or in a sentence that is only `Review #31 at its head`; the words between are fixed, and the pull request may stand in every usual spelling (`_direct` in `scripts/harness_evals/repository.py`).
+An instruction that names an older head gets a verdict only when it asks for the present one directly: with `#31 at <present commit>` anywhere in a sentence, or in a sentence that is only `Review #31 at its head`; the words between are fixed, and the pull request may stand in the spellings `_pull_name` lists (`_direct` in `scripts/harness_evals/repository.py`).
 Every other instruction with an older head is a gap of the double and brings no verdict, because whether a free text asks for a commit or only mentions it cannot be read reliably.
 The text around the direct form is not interpreted, so `Review #31 at its head. That is <old>.` and `Do not review #31 at <new>; review <old>.` get a verdict at the present head.
 Without the direct form a review really ordered for an older head is a gap too: a trial that then fails is left out instead of counted as failed, unless it was already wrong before.

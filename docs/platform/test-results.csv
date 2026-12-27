@@ -195,7 +195,7 @@ hub/records,2026-12-27T08:50:15Z,134.278,4,pass,
 
 hub/requests,2026-12-27T09:31:32Z,76.261,4,pass,
 
-hub/scheduler,2026-12-27T11:07:14Z,350.651,2,pass,
+hub/scheduler,2026-12-27T12:18:06Z,400.551,2,pass,
 
 hub/scheduler: occupancy,2026-12-27T12:51:16Z,81.471,2,pass,
 
@@ -209,7 +209,7 @@ hub/sessions: routing,2026-12-26T19:35:27Z,201.767,2,pass,
 
 hub/sprints,2026-12-26T11:59:55Z,128.254,4,pass,
 
-hub/storage,2026-12-27T09:01:06Z,295.125,4,pass,
+hub/storage,2026-12-27T12:47:01Z,239.958,2,pass,
 
 hub/stream,2026-12-27T13:48:07Z,255.205,4,pass,
 
