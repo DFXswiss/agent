@@ -21,12 +21,16 @@ It builds on [ADR-2928](2928-a-device-takes-work-by-what-its-disk-really-holds.m
 1. **One state.**
    The hub computes `status.state` of every device in one pure function (`platform/fleet_state.py`) with the precedence `offline` > `paused` > `restricted` > `online`.
    `status.reasons` names every reason that applies, each with its code and, where known, the time since it holds.
-   The codes are `offline`, `paused`, `capacity_low`, `below_minimum_version`, `start_failures`, `not_active` and `not_reachable`; every code except `offline` and `paused` makes a device `restricted`.
+   The codes are `offline`, `paused`, `capacity_low`, `below_minimum_version`, `not_active` and `not_reachable`; every code except `offline` and `paused` makes a device `restricted`.
    The existing fields of a device stay as they are.
-   The page says what lies behind a reason from those fields: the failed starts with their count and window and what they mean for the placement (`start_failures`), and the device state behind `not_active`, waiting for certification apart from decertified.
+   The page says what lies behind a reason from those fields: the device state behind `not_active`, waiting for certification apart from decertified.
 2. **The states add up.**
    `summary.states` counts the devices per state and always adds up to `summary.devices`, also in an answer cut by the bound of the list.
-   A device beyond the bound is classified exactly as a listed one, from the data the hub stores (its capacity, start failures, runner version, device state, pause, presence and newest sample): the hub reads its row as the list would, page by page of at most the bound and in the same parts (`fleet.unlisted_states`), so every statement stays as bounded as the device read of the answer.
+   A device beyond the bound is classified exactly as a listed one, from the data the hub stores (its capacity, runner version, device state, pause, presence and newest sample): the hub reads its row as the list would, page by page of at most the bound and in the same parts (`fleet.unlisted_states`), so every statement stays as bounded as the device read of the answer.
+   Failed starts are no reason of a state (amended after Review 2 of #3035, contracts/changes/FLEET-STATE-STARTS.md): 08-monitoring.md section 1.2 says that VM lifecycle failures are no host health, and the hub's count (`agent_hub.scheduler.health`) also counts starts without a model access because of the device.
+   The first version named them as the code `start_failures`, which made a device `restricted`; now they change neither `status` nor `summary.states` and never make a device "needs attention".
+   The page shows `start_failures` as a detail of the scheduling apart from the state: an i symbol beside the row's active work while the hub counted any, and a value on the device's page, each with the count, the window and what they mean for new work, in neutral words.
+   A client reads the code `start_failures` of an older hub as another reason.
 3. **One load figure.**
    `load_use` is `{pct, binding, measured_at, fresh}` or null.
    `pct` is 100 less the stored free figure in percent, rounded up to a whole percent; `binding` names the resource that set it (`cpu`, `memory` or `disk`).

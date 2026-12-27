@@ -147,7 +147,7 @@ import { Info } from '../../calm/Info';
 import { PAGE, Page, PageHead } from '../../calm/Page';
 import { DeviceResources } from './DeviceResources';
 import { DeviceChartsSection, PlatformChartsSection } from './FleetChartsSection';
-import { HostValue, LoadOf, STATE_TONE, StateOf } from './FleetState';
+import { HostValue, LoadOf, STATE_TONE, StartsInfo, StateOf, useStartsText } from './FleetState';
 import { LiveLine } from './LiveLine';
 import { POLL_MS, useFleet } from './useFleet';
 
@@ -554,11 +554,21 @@ function VmTotal({
  *  active VMs - those agent VMs and its running work VMs, which run no session of their own, so the two figures stand
  *  side by side and neither is a part of the other; a dash where the hub sent none (an older hub), never a zero it did
  *  not count. */
-function ActiveWork({ device }: { readonly device: FleetDevice }) {
+function ActiveWork({ device, starts = true }: { readonly device: FleetDevice; readonly starts?: boolean }) {
   const { t } = useI18n();
   const units = useUnits();
   const { active } = device;
-  if (active === null) return <span data-testid="platform-fleet.device.active">–</span>;
+  // the starts that did not come up are a detail of the scheduling beside the work, never a reason of the state
+  // (`StartsInfo`); the page of one device names them in a value of their own (`starts` false)
+  const info = starts ? <StartsInfo starts={device.start_failures} /> : null;
+  if (active === null) {
+    return (
+      <span className="inline-flex min-w-0 items-center gap-x-1" data-testid="platform-fleet.device.active">
+        <span>–</span>
+        {info}
+      </span>
+    );
+  }
   return (
     <span
       className="flex min-w-0 flex-col"
@@ -566,10 +576,13 @@ function ActiveWork({ device }: { readonly device: FleetDevice }) {
       data-sessions={active.sessions}
       data-vms={active.vms}
     >
-      <span>
-        {active.sessions === 1
-          ? t('platform-fleet.active.sessions.one')
-          : t('platform-fleet.active.sessions.many', { count: units.number(active.sessions) })}
+      <span className="inline-flex min-w-0 items-center gap-x-1">
+        <span>
+          {active.sessions === 1
+            ? t('platform-fleet.active.sessions.one')
+            : t('platform-fleet.active.sessions.many', { count: units.number(active.sessions) })}
+        </span>
+        {info}
       </span>
       <span className="text-xs text-gray-600">
         {active.vms === 1
@@ -1796,6 +1809,7 @@ function DeviceDetail({
 }: Pick<DeviceItem, 'device' | 'name' | 'shown'> & { readonly fleet: Fleet; readonly names: KnownNames }) {
   const { t, locale } = useI18n();
   const units = useUnits();
+  const startsText = useStartsText();
   const latest = device.latest;
   const groups = useMemo(() => groupsOf(fleet, device), [fleet, device]);
   const { values, set, reset } = useUrlFilters(DEVICE_KEYS);
@@ -1872,8 +1886,14 @@ function DeviceDetail({
         >
           <dl className="grid min-w-0 grid-cols-2 gap-2 sm:grid-cols-4">
             <Metric label={t('platform-fleet.col.active')} testId="platform-fleet.device.work">
-              <ActiveWork device={device} />
+              <ActiveWork device={device} starts={false} />
             </Metric>
+            {/* a detail of the scheduling beside the work, apart from the state (08-monitoring.md section 1.2) */}
+            {device.start_failures != null && (
+              <Metric label={t('platform-fleet.starts.title')} testId="platform-fleet.device.starts.detail">
+                <span className="[overflow-wrap:anywhere]">{startsText(device.start_failures)}</span>
+              </Metric>
+            )}
             <Metric label={t('platform-fleet.col.vms')} testId="platform-fleet.device.inventory">
               <VmTotal device={device} groups={false} />
             </Metric>

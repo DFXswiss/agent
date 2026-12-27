@@ -1631,10 +1631,11 @@ def test_one_state_per_device_and_the_states_add_up(watch: Watch, monkeypatch: p
 def test_a_cut_list_keeps_the_state_totals_of_restricted_devices(
     watch: Watch, monkeypatch: pytest.MonkeyPatch, limit: int
 ) -> None:
-    """Review 2 of #3035: a device the cut answer does not list is classified exactly as a listed one - by its capacity,
-    its start failures and its newest sample too, never only by the reasons of its device row -, so a restricted device
-    beyond the bound never counts as online, and the totals of a cut answer are those of the whole one. `limit` 1 also
-    reads the unlisted devices page by page (`fleet.unlisted_states`)."""
+    """Review 2 of #3035: a device the cut answer does not list is classified exactly as a listed one - by its capacity
+    and its newest sample too, never only by the reasons of its device row -, so a restricted device beyond the bound
+    never counts as online, and the totals of a cut answer are those of the whole one. `limit` 1 also reads the unlisted
+    devices page by page (`fleet.unlisted_states`). A device whose starts fail is online and counts as online there as
+    well: failed starts are no reason of a state (08-monitoring.md section 1.2), only its `start_failures`."""
     reader = admin(watch)
     low, failing, unreachable = (watch.world.device("platform") for _ in range(3))
     watch.desk.online(low, M6)  # two VMs waiting in its queue: `capacity_low`
@@ -1653,9 +1654,11 @@ def test_a_cut_list_keeps_the_state_totals_of_restricted_devices(
     )
     whole = read(reader)
     devices = {item["device_id"]: item for item in whole["devices"]}
-    for key, code in ((low.id, "capacity_low"), (failing.id, "start_failures"), (unreachable.id, "not_reachable")):
+    for key, code in ((low.id, "capacity_low"), (unreachable.id, "not_reachable")):
         assert code in [item["code"] for item in devices[key]["status"]["reasons"]]
         assert devices[key]["status"]["state"] == "restricted"
+    assert devices[failing.id]["start_failures"]["failing"] is True
+    assert devices[failing.id]["status"] == {"state": "online", "reasons": []}
     monkeypatch.setattr(fleet, "DEVICES_MAX", limit)
     found = read(reader)
     assert found["devices_truncated"] is True

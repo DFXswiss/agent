@@ -296,16 +296,17 @@ describe('the charts of one device', () => {
 });
 
 describe('the one state of a device', () => {
-  // the codes of `$defs/status_reason` of contracts/api/platform-fleet.response.json, and one of a newer hub
+  // the codes of `$defs/status_reason` of contracts/api/platform-fleet.response.json, one of a newer hub and
+  // `start_failures`, which a hub before FLEET-STATE-STARTS sent
   const REASONS = [
     'offline',
     'paused',
     'capacity_low',
     'below_minimum_version',
-    'start_failures',
     'not_active',
     'not_reachable',
     'a_reason_of_a_newer_hub',
+    'start_failures',
   ];
 
   it('is exactly one label per row for every state with any of its reasons, the reasons in its hint', async () => {
@@ -329,10 +330,13 @@ describe('the one state of a device', () => {
       }
       const cells = screen.getAllByTestId('platform-fleet.device.status');
       expect(cells.map((cell) => cell.dataset.reasons).sort()).toEqual([...REASONS].sort());
-      const newer = cells.find((cell) => cell.dataset.reasons === 'a_reason_of_a_newer_hub')!;
-      // a reason this page does not know yet reads as one, never as its code
-      expect(within(newer).getByTestId('platform-fleet.device.status.hint')).toHaveTextContent(/^: Another reason$/);
-      expect(newer).not.toHaveTextContent('a_reason_of_a_newer_hub');
+      // a reason this page does not know reads as one, never as its code: of a newer hub, and the failed starts an
+      // older hub named, which are no reason of a state any more
+      for (const code of ['a_reason_of_a_newer_hub', 'start_failures']) {
+        const other = cells.find((cell) => cell.dataset.reasons === code)!;
+        expect(within(other).getByTestId('platform-fleet.device.status.hint')).toHaveTextContent(/^: Another reason$/);
+        expect(other).not.toHaveTextContent(code);
+      }
       const offline = cells.find((cell) => cell.dataset.reasons === 'offline')!;
       expect(within(offline).getByTestId('platform-fleet.device.status.hint')).toHaveTextContent(
         /^: The device does not report to the hub$/,
@@ -395,60 +399,108 @@ describe('the one state of a device', () => {
     }
   });
 
-  it('names the failed starts with their window and the device state behind its reasons, in English and German', async () => {
+  it('names the device state behind its reasons, in English and German', async () => {
     const DECERTIFIED = '01930014-0000-7000-8000-000000000399';
-    // the hub takes the device out of the placement for 4 failed starts in its 30 minutes (rule E-78 point 6); one
-    // device waits for its certification, another was decertified (both `not_active`)
-    const failing = { count: 4, failing: true, threshold: 3, window_seconds: 1800 };
+    // one device waits for its certification, another was decertified (both `not_active`)
     const devices = [
-      { device_id: DEVICE, status: statusJson('restricted', ['start_failures']), start_failures: failing },
       { status: statusJson('restricted', ['not_active']), state: 'pending_certification' },
       { device_id: DECERTIFIED, status: statusJson('offline', ['offline', 'not_active']), state: 'decertified' },
       // a device state the page does not know reads as one, never as its code
       { status: statusJson('restricted', ['not_active']), state: 'a_state_of_a_newer_hub' },
     ];
-    for (const [locale, starts, pending, decertified, other] of [
+    for (const [locale, pending, decertified, other] of [
       [
         'en',
-        'Its VMs fail to start: 4 failed starts in the last 30 minutes – gets no new sessions while another device can take them',
         'Its device state is not active: Waiting for certification',
         'Its device state is not active: Decertified',
         'Its device state is not active: Another state',
       ],
       [
         'de',
-        'Seine VMs starten nicht: 4 gescheiterte Starts in den letzten 30 Minuten – bekommt keine neuen Sessions, solange ein anderes Gerät sie übernehmen kann',
         'Sein Gerätezustand ist nicht aktiv: Wartet auf Zertifizierung',
         'Sein Gerätezustand ist nicht aktiv: Dezertifiziert',
         'Sein Gerätezustand ist nicht aktiv: Anderer Zustand',
       ],
     ] as const) {
       cleanup();
-      const w = await adminWorld(() => fleetBody(devices, { offline: 1, paused: 0, restricted: 3, online: 0 }));
+      const w = await adminWorld(() => fleetBody(devices, { offline: 1, paused: 0, restricted: 2, online: 0 }));
       const { router } = mount(w, at, '/platform/fleet', {}, locale);
-      await waitFor(() => expect(screen.getAllByTestId('platform-fleet.device')).toHaveLength(4));
+      await waitFor(() => expect(screen.getAllByTestId('platform-fleet.device')).toHaveLength(3));
       // the hint of the one state, as its title and for a screen reader
       const titles = screen.getAllByTestId('platform-fleet.device.status').map((cell) => cell.title);
-      expect(titles).toEqual([starts, pending, expect.stringMatching(new RegExp(` · ${decertified}$`)), other]);
-      expect(titles[2]).not.toContain(pending);
-      expect(screen.getAllByTestId('platform-fleet.device.status.hint')[0]).toHaveTextContent(`: ${starts}`);
+      expect(titles).toEqual([pending, expect.stringMatching(new RegExp(` · ${decertified}$`)), other]);
+      expect(titles[1]).not.toContain(pending);
+      expect(screen.getAllByTestId('platform-fleet.device.status.hint')[0]).toHaveTextContent(`: ${pending}`);
       // the page of the device says the same in words, one reason per line
-      for (const [device, line] of [
-        [DEVICE, starts],
-        [DECERTIFIED, decertified],
-      ] as const) {
-        await act(async () => {
-          await router.navigate(`/platform/fleet/${device}`);
-        });
-        await waitFor(() =>
-          expect(
-            within(screen.getByTestId('platform-fleet.device.reasons'))
-              .getAllByRole('listitem')
-              .map((item) => item.textContent)
-              .at(-1),
-          ).toBe(line),
-        );
+      await act(async () => {
+        await router.navigate(`/platform/fleet/${DECERTIFIED}`);
+      });
+      await waitFor(() =>
+        expect(
+          within(screen.getByTestId('platform-fleet.device.reasons'))
+            .getAllByRole('listitem')
+            .map((item) => item.textContent)
+            .at(-1),
+        ).toBe(decertified),
+      );
+    }
+  });
+
+  it('shows the starts that did not come up as a detail of the scheduling, never as a state, in English and German', async () => {
+    // 08-monitoring.md section 1.2: failed starts are no host health. The hub takes the first device out of the
+    // placement for 4 starts in its 30 minutes (rule E-78 point 6), counted 1 on the second, none on the third; each
+    // is online, and none needs attention
+    const failing = { count: 4, failing: true, threshold: 3, window_seconds: 1800 };
+    const counted = { count: 1, failing: false, threshold: 3, window_seconds: 1800 };
+    const none = { count: 0, failing: false, threshold: 3, window_seconds: 1800 };
+    const devices = [
+      { device_id: DEVICE, status: statusJson('online'), start_failures: failing },
+      { status: statusJson('online'), start_failures: counted },
+      { status: statusJson('online'), start_failures: none },
+    ];
+    for (const [locale, failingText, countedText] of [
+      [
+        'en',
+        '4 starts did not come up in the last 30 minutes – new sessions go to another device while one can take them',
+        '1 start did not come up in the last 30 minutes – it keeps getting new sessions below 3',
+      ],
+      [
+        'de',
+        '4 Starts kamen in den letzten 30 Minuten nicht zustande – neue Sessions gehen an ein anderes Gerät, solange eines sie übernehmen kann',
+        '1 Start kam in den letzten 30 Minuten nicht zustande – unter 3 bekommt es weiter neue Sessions',
+      ],
+    ] as const) {
+      cleanup();
+      const w = await adminWorld(() => fleetBody(devices, { offline: 0, paused: 0, restricted: 0, online: 3 }));
+      const { router } = mount(w, at, '/platform/fleet', {}, locale);
+      await waitFor(() => expect(screen.getAllByTestId('platform-fleet.device')).toHaveLength(3));
+      const rows = screen.getAllByTestId('platform-fleet.device');
+      // the state stays online with no hint; the info beside the active work says it, only where the hub counted any
+      for (const row of rows) {
+        expect(within(row).getByTestId('platform-fleet.device.status')).toHaveAttribute('data-state', 'online');
+        expect(within(row).queryByTestId('platform-fleet.device.status.hint')).toBeNull();
       }
+      expect(within(rows[2]!).queryByTestId('platform-fleet.device.starts')).toBeNull();
+      for (const [row, text, failed] of [
+        [rows[0]!, failingText, 'true'],
+        [rows[1]!, countedText, 'false'],
+      ] as const) {
+        const info = within(row).getByTestId('platform-fleet.device.starts');
+        expect(info).toHaveAttribute('data-failing', failed);
+        expect(within(row).getByTestId('platform-fleet.device.active')).toContainElement(info);
+        const button = within(row).getByTestId('platform-fleet.device.starts.info');
+        fireEvent.click(button);
+        expect(screen.getByTestId('platform-fleet.device.starts.info.text')).toHaveTextContent(text);
+        fireEvent.click(screen.getByTestId('platform-fleet.device.starts.info.close'));
+      }
+      // the page of the device: a value of its own beside the work, no reason of the state, not opened as attention
+      await act(async () => {
+        await router.navigate(`/platform/fleet/${DEVICE}`);
+      });
+      const detail = await screen.findByTestId('platform-fleet.device.starts.detail');
+      expect(detail).toHaveTextContent(failingText);
+      expect(screen.queryByTestId('platform-fleet.device.reasons')).toBeNull();
+      expect(screen.getByTestId('platform-fleet.device.values')).toHaveAttribute('data-attention', 'false');
     }
   });
 

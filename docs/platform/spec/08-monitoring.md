@@ -1305,7 +1305,8 @@ A report, sample or queue older than 60 s is shown as not known, never as idle o
 The head and pull request of a CI check reach only a reader who is an active member of its organization (`ci_pulls`), from the hub's own record of that organization's pull requests (E-93); nothing is read from a device or GitHub within the request.
 
 **One state, one load figure, the charts** (ADR-3035, contracts/changes/FLEET-STATE.md).
-Every device has exactly one state (`status.state`): `offline` before `paused` before `restricted` before `online`; `restricted` names an online, open device the hub limits (capacity warning, runner below the minimum version, start failures that take it out of the placement, a device state other than `active`, a newest sample that says it is not reachable).
+Every device has exactly one state (`status.state`): `offline` before `paused` before `restricted` before `online`; `restricted` names an online, open device the hub limits (capacity warning, runner below the minimum version, a device state other than `active`, a newest sample that says it is not reachable).
+Failed starts are no reason of a state (§1.2, "VM lifecycle failures are no host health"): the hub's count of them (`start_failures`) is a detail of the scheduling, shown apart from the state, and changes neither `status` nor `summary.states`.
 `status.reasons` names every reason that applies, also what a state of higher precedence hides, and `summary.states` counts the devices per state, adding up to `summary.devices`.
 Every device has one load figure (`load_use.pct`): 100 less the free figure the hub stores with each load measurement, the smallest of the CPU, memory and disk shares (ADR-2020 D-2020-15), rounded up; null without a figure, never a fallback to the CPU and memory alone.
 The CPU, memory and disk figures of a device, its hardware sizes, the charts of its CPU, memory, disk and load and its VMs in their groups belong to its own page.

@@ -10,11 +10,14 @@ ADR-3035): `status` of every device row and `summary.states`.
   `hub.device.placement_paused_at`, `agent_hub.platform.pause`);
 - `restricted` while it is online and not paused but the hub finds it limited (`RESTRICTIONS`): the capacity warning
   (`capacity_low`, `agent_hub.scheduler.core.Capacity.low`), a runner below the minimum version, which gets no work
-  (`below_minimum_version`, `agent_hub.device.runner_version.below`), start failures that take it out of the placement
-  (`start_failures`, `agent_hub.scheduler.health.FAILING_THRESHOLD`), a device state other than `active`, which the
+  (`below_minimum_version`, `agent_hub.device.runner_version.below`), a device state other than `active`, which the
   scheduler never places on (`not_active`, `agent_hub.scheduler.load`), and a newest sample that says it is not
   reachable (`not_reachable`);
 - `online` otherwise.
+
+Failed starts are no reason of a state (08-monitoring.md section 1.2, "VM lifecycle failures are no host health"): the
+hub's count of them (`start_failures` of the row, `agent_hub.scheduler.health`) is a detail of the scheduling, which
+also counts starts without a model access because of the device, and changes neither `status` nor `summary.states`.
 
 `reasons` names every reason that applies, in the order of `REASONS` - also those a state of higher precedence hides,
 so an offline device that is also paused says both -, each with the time since when it applies where the hub knows it
@@ -38,10 +41,9 @@ STATES = (OFFLINE, PAUSED, RESTRICTED, ONLINE)
 """The states of a device, in the order of their precedence: the first that applies is the device's state."""
 CAPACITY_LOW = "capacity_low"
 BELOW_MINIMUM_VERSION = "below_minimum_version"
-START_FAILURES = "start_failures"
 NOT_ACTIVE = "not_active"
 NOT_REACHABLE = "not_reachable"
-RESTRICTIONS = (CAPACITY_LOW, BELOW_MINIMUM_VERSION, START_FAILURES, NOT_ACTIVE, NOT_REACHABLE)
+RESTRICTIONS = (CAPACITY_LOW, BELOW_MINIMUM_VERSION, NOT_ACTIVE, NOT_REACHABLE)
 """The reasons that make an online, open device `restricted`."""
 REASONS = (OFFLINE, PAUSED, *RESTRICTIONS)
 """Every reason of a state, in the order `reasons` lists them (the precedence of the states, then `RESTRICTIONS`)."""
@@ -76,8 +78,8 @@ def status(reasons: list[dict[str, Any]]) -> dict[str, Any]:
 
 def status_of(device: Mapping[str, Any]) -> dict[str, Any]:
     """`status` of a device row of the fleet's answer (module docstring), from the fields the row carries: `online`,
-    `last_seen_at`, `pause`, `capacity_low`, `runner_version`, `start_failures`, `state` and the newest sample
-    `latest` (a `agent_hub.platform.fleet.Latest`, a sample dict or None)."""
+    `last_seen_at`, `pause`, `capacity_low`, `runner_version`, `state` and the newest sample `latest` (a
+    `agent_hub.platform.fleet.Latest`, a sample dict or None); never `start_failures` (module docstring)."""
     found: list[dict[str, Any]] = []
     if not device["online"]:
         found.append(reason(OFFLINE, device.get("last_seen_at")))
@@ -89,9 +91,6 @@ def status_of(device: Mapping[str, Any]) -> dict[str, Any]:
     version = device.get("runner_version") or {}
     if version.get("state") == BELOW_MINIMUM_VERSION:
         found.append(reason(BELOW_MINIMUM_VERSION))
-    failures = device.get("start_failures") or {}
-    if failures.get("failing"):
-        found.append(reason(START_FAILURES))
     if device.get("state") != ACTIVE:
         found.append(reason(NOT_ACTIVE))
     latest = device.get("latest")

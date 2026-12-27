@@ -736,8 +736,8 @@ def unlisted_states(
 ) -> dict[str, int]:
     """`summary.states` of the devices an answer that cut its device list does not list (`_summary`, FLEET-STATE), by
     the same classification as the listed ones: their device rows from the data the hub stores (`device_rows`: the
-    capacity, the start failures, the runner version, the device state, the pause, the presence and the newest
-    sample), read page by page of at most `DEVICES_MAX` keys and each page in the parts of `device_rows`, so every
+    capacity, the runner version, the device state, the pause, the presence and the newest sample; never the start
+    failures, which are no reason of a state), read page by page of at most `DEVICES_MAX` keys and each page in the parts of `device_rows`, so every
     statement stays as bounded as the device read of the answer. Each device counts in exactly one state, so with the
     listed devices' states the four add up to `summary.devices`."""
     found = dict.fromkeys(fleet_state.STATES, 0)
