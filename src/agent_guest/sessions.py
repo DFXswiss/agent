@@ -32,7 +32,10 @@ typed or pasted like every prompt (``delivery.py``).
 An explicit Codex selection is accepted only when the root-owned build manifest attests the pinned capability. It
 uses the same transient systemd/Landlock unit in pipe mode, a fixed root-owned provider configuration and only the
 peer-bound session token. Its worker serializes registered prompts into one app-server thread and journals protocol
-records directly; it does not use tmux delivery, Claude hooks/transcripts or provider credentials. The second program
+records directly; it does not use tmux delivery, Claude hooks/transcripts or provider credentials. Its session has the
+tmux session ``s-<id>`` from its start like the first program's (``terminal_pane``): a person who attaches sees the
+program's own terminal client on the running conversation, and what they type becomes a prompt of the same worker
+(``_typed``). The second program
 runs every session kind of the first one (the owner's decision of 2026-12-14, ADR-1027): a subagent, a session with a
 rights profile (its platform tools narrowed like the first program's ``--disallowedTools``,
 ``codex_runtime.enabled_tools``), the claimed main orchestrator (the second MCP server in its configuration, rewritten
@@ -180,12 +183,14 @@ from agent_guest import (
     rules_notice,
     screenshots,
     skills,
+    terminal_pane,
     tmux,
     toolsready,
     turn_rules,
 )
 from agent_guest.clock import iso_ms
 from agent_guest.codex_stdio import MAX_PROMPT, CodexStdioSession, FailureCode, ThreadConfig
+from agent_guest.codex_terminal import Tap, Typed
 from agent_guest.control import ControlContext
 from agent_guest.driver import AgentDriver, ClaudeCodeDriver, DriverError, Launch
 from agent_guest.journal import JournalError, canonical
@@ -218,6 +223,8 @@ WATCH_INTERVAL_SECONDS = 0.25
 PIPED_TOOLS_SECONDS = 25.0
 """The time a piped program has to list the platform tools; ``manager`` takes the guest's ``tools_seconds``
 (``AGENT_GUEST_TOOLS_SECONDS``, default 25, the same bound as Claude Code's in ``delivery``)."""
+PIPED_END_LOOKS = 4
+"""How often, ``WATCH_INTERVAL_SECONDS`` apart, the exit status of a piped program that broke off is looked for."""
 TOOLS_UNAVAILABLE = "tools_unavailable"
 TMUX_CHECK_SECONDS = 2.0
 STOP_TIMEOUT = "10s"
@@ -253,6 +260,8 @@ PROGRAM_RUNTIMES: dict[str, AgentRuntime] = {
     relay.CODEX_APP_SERVER: "codex",
     relay.ANTIGRAVITY_CLI: "agy",
 }
+PANE_RUNTIMES = frozenset({"claude", "codex"})
+"""The programs whose sessions have a terminal pane (``s-<id>``)."""
 PipedSession = CodexStdioSession | antigravity_runtime.AcpSession
 SessionKind = Literal["main", "subagent"]
 UnitMode = Literal["pty", "pipe"]
@@ -287,6 +296,7 @@ class Paths:
     python: str = "/usr/bin/python3"
     helper: str = tmux.HELPER
     helper_python: str = sys.executable
+    terminal_sockets: str = unit.TERMINAL_SOCKETS
 
     def session_dir(self, session_id: str) -> str:
         return f"{self.sessions_root}/{session_id}"
@@ -560,6 +570,16 @@ class _Start:
     """The hub's tool lists of a further program's session (``tools`` of the request, rule E-76), None for the first."""
 
 
+@dataclass(frozen=True)
+class _End:
+    """How an agent that ended by itself ended (``_how_ended``)."""
+
+    details: dict[str, Any]
+    reason: str | None
+    """The failure the unit's end itself names; None: only that the agent ended."""
+    at_limit: bool
+
+
 @dataclass(eq=False)
 class _Running:
     status_file: str
@@ -581,7 +601,7 @@ def disk_space(path: str) -> tuple[int, int]:
     return found.f_bavail * found.f_frsize, found.f_blocks * found.f_frsize
 
 
-def _put_first(prompts: queue.Queue[tuple[str, str] | None], prompt: tuple[str, str]) -> None:
+def _put_first(prompts: queue.Queue[tuple[str, str] | Typed | None], prompt: tuple[str, str]) -> None:
     """``prompt`` in front of the unbounded queue ``prompts``, as ``put`` does at its end."""
     with prompts.mutex:
         prompts.queue.appendleft(prompt)
@@ -589,14 +609,14 @@ def _put_first(prompts: queue.Queue[tuple[str, str] | None], prompt: tuple[str, 
         prompts.not_empty.notify()
 
 
-def _drain_and_end(prompts: queue.Queue[tuple[str, str] | None]) -> list[tuple[str, str]]:
+def _drain_and_end(prompts: queue.Queue[tuple[str, str] | Typed | None]) -> list[tuple[str, str]]:
     """Every prompt waiting in the unbounded queue ``prompts``, in its order, out and the end mark ``None`` in - one
     step under the queue's own mutex, as ``_put_first`` does: the stopped worker's ``get`` takes either the old head
     before the drain or the end mark after it, never a prompt from between two steps of it, so the order of the
     prompts stays (Review 2 of #1138 at d882cd2a). An end mark already waiting is dropped, as the drain never hands
-    one over."""
+    one over. What a person typed goes with the terminal it came from, which ends with the worker."""
     with prompts.mutex:
-        waiting = [prompt for prompt in prompts.queue if prompt is not None]
+        waiting = [prompt for prompt in prompts.queue if isinstance(prompt, tuple)]
         prompts.queue.clear()
         prompts.queue.append(None)
         prompts.unfinished_tasks += 1
@@ -611,7 +631,12 @@ class _CodexRunning:
     start: _Start
     command: list[str]
     env: dict[str, str]
-    prompts: queue.Queue[tuple[str, str] | None] = field(default_factory=queue.Queue)
+    started: float = 0.0
+    started_at: float | None = None
+    """Monotonic and wall time of the launch, as ``_Running`` has them."""
+    terminal: terminal_pane.SessionTerminal | None = None
+    """The pane a person opens the session with; None for the third program."""
+    prompts: queue.Queue[tuple[str, str] | Typed | None] = field(default_factory=queue.Queue)
     queued: set[str] = field(default_factory=set)
     begin: threading.Event = field(default_factory=threading.Event)
     stop: threading.Event = field(default_factory=threading.Event)
@@ -1261,7 +1286,15 @@ class SessionManager:
             return False
         if first:
             self._starting(session, start)
-        running = _CodexRunning(replace(start, token=""), command, env)
+        running = _CodexRunning(
+            replace(start, token=""),
+            command,
+            env,
+            started=self.monotonic(),
+            started_at=self.context.journal.clock.now(),
+        )
+        if start.agent == "codex":
+            running.terminal = self._open_terminal(session, running)
         if start.prompt is not None:
             running.queued.add(start.prompt[0])
         self._codex[session.id] = running
@@ -1270,6 +1303,54 @@ class SessionManager:
         )
         running.thread.start()
         return True
+
+    def _open_terminal(self, session: Session, running: _CodexRunning) -> terminal_pane.SessionTerminal:
+        """The pane of this launch, there from the start like the first program's and watched like it."""
+
+        def queued(typed: Typed) -> bool:
+            if running.stop.is_set():
+                return False
+            running.prompts.put(typed)
+            return True
+
+        terminal = terminal_pane.SessionTerminal(
+            session_id=session.id,
+            base=self.paths.session_dir(session.id),
+            uid=session.uid,
+            spec=self._spec(session.id, running.start),
+            server=self.tmux,
+            launch_dir=self.paths.launch_dir,
+            sockets=self.paths.terminal_sockets,
+            helper=(self.paths.helper_python, self.paths.helper),
+            chown=self.system.chown,
+            queue=queued,
+        )
+        terminal.open_pane()
+        self._watch_in(terminal, partial(self._terminal_pass, session.id, terminal))
+        return terminal
+
+    def _terminal_pass(self, session_id: str, terminal: terminal_pane.SessionTerminal) -> float | None:
+        """One look at the pane of a session of the second program: a client the person left ends the session as the
+        first program's does, a pane that vanished (its tmux server ended) is opened again."""
+        running = self._codex.get(session_id)
+        if self._closed.is_set() or running is None or running.terminal is not terminal or running.stop.is_set():
+            return None
+        if terminal.left():
+            ending = threading.Thread(
+                target=self._terminal_left, args=(session_id, running), name="agent-guest-session-end", daemon=True
+            )
+            with self._lock:
+                self._ending = [thread for thread in self._ending if thread.is_alive()]
+                self._ending.append(ending)
+            ending.start()
+            return None
+        if not self._pane_alive(terminal.name) and not terminal.left():
+            terminal.open_pane()
+        return max(self.tmux_check, self.watch_interval)
+
+    def _terminal_left(self, session_id: str, running: _CodexRunning) -> None:
+        elapsed = max(int(self.monotonic() - running.started), 0)
+        self.fail_running(session_id, "agent_exited", {"exit_status": 0, "run_seconds": elapsed})
 
     def _codex_worker(self, session_id: str, running: _CodexRunning) -> None:
         failed = False
@@ -1293,6 +1374,7 @@ class SessionManager:
         model_id = running.start.model_id
         instructions = Path(self.paths.harness_file(session_id)).read_text(encoding="utf-8")
         protocol: PipedSession
+        tap: Tap | None = None
         # the rights profile's write right decides the file changes of both further programs
         writes = profiles.writes_files(self.profile(session_id))
         if running.start.agent == "agy":
@@ -1316,8 +1398,9 @@ class SessionManager:
             # default: then the program's own), and every file change decided by the session's policy, as the third
             # program's permission requests (ADR-1027 amendment of 2026-12-13)
             rules = Policy(session.workspace, self.paths.harness_file(session_id), writes=writes)
+            tap = Tap(process.transport)
             protocol = CodexStdioSession(
-                process.transport,
+                tap,
                 # a resume names its thread only: the program finds the rollout in its state directory
                 ThreadConfig(model_id, session.workspace, instructions, resume_thread_id=running.start.resume),
                 turn_timeout=float(running.start.limits["runtime_max_sec"]),
@@ -1331,6 +1414,8 @@ class SessionManager:
             self._codex_thread(session_id, opened.thread_id)
         if not self._piped_tools(session_id, running):
             return not running.stop.is_set()
+        if running.terminal is not None and tap is not None and isinstance(protocol, CodexStdioSession):
+            running.terminal.serve(protocol, tap, str(opened.thread_id))
         initial = self.deferred_prompt(session_id)
         if initial is None:
             self._codex_ready(session_id)
@@ -1357,10 +1442,14 @@ class SessionManager:
             try:
                 if self._orchestrator_listed(session_id, running, process):
                     # a worker told to stop meanwhile hands the prompt on under the lock (`_codex_turn`, `_hand_over`)
-                    self._codex_turn(session_id, protocol, prompt, running)
+                    if isinstance(prompt, Typed):
+                        self._typed(session_id, protocol, prompt, running)
+                    else:
+                        self._codex_turn(session_id, protocol, prompt, running)
             finally:
-                with self._lock:
-                    running.queued.discard(prompt[0])
+                if isinstance(prompt, tuple):
+                    with self._lock:
+                        running.queued.discard(prompt[0])
             if running.stop.is_set():
                 return False
             current_session = self.context.state.session(session_id)
@@ -1384,9 +1473,53 @@ class SessionManager:
                 return running.stop.is_set()
         return True
 
+    def _typed(self, session_id: str, protocol: PipedSession, typed: Typed, running: _CodexRunning) -> None:
+        """What a person asked for in the terminal of the second program: a text runs as a turn like the first
+        program's typed one (``_codex_turn``), a shorter or a new conversation as the program's own exchange between
+        two turns. ``typed.done`` is always called unless the session ends with it."""
+        if typed.kind == "prompt":
+            self._codex_turn(session_id, protocol, (f"typed-{secrets.token_hex(16)}", typed.text), running, typed)
+            return
+        if running.stop.is_set() or not isinstance(protocol, CodexStdioSession):
+            typed.done(None)
+            return
+        if typed.kind == "compact":
+            result = protocol.compact(f"compact-{secrets.token_hex(16)}", typed.done)
+            code = None if result.failure is None else result.failure.code
+            if code is None:
+                self.compacted(session_id)
+            elif code == FailureCode.RESPONSE_FAILED:
+                typed.done(None)
+            elif code not in (FailureCode.INTERRUPTED, FailureCode.TURN_FAILED):
+                raise OSError("the conversation was not shortened")
+            return
+        opened = protocol.renew()
+        if opened.failure is not None or opened.thread_id is None:
+            raise OSError("no new conversation")
+        self._codex_thread(session_id, opened.thread_id)
+        if running.terminal is not None:
+            running.terminal.follow(opened.thread_id)
+        typed.done(protocol.opened)
+
+    def _piped_end(self, session_id: str, running: _CodexRunning) -> _End:
+        """``_how_ended`` of a piped program that ended or broke its protocol. The end of its output comes a moment
+        before the end of its process, so its exit status is waited for shortly; -1 without one."""
+        code: int | None = None
+        for _ in range(PIPED_END_LOOKS):
+            code = None if running.unit_process is None else running.unit_process.poll()
+            if code is not None or running.unit_process is None or running.stop.wait(self.watch_interval):
+                break
+        elapsed = self.monotonic() - running.started
+        return self._how_ended(session_id, running.started_at, -1 if code is None else code, elapsed)
+
     def _finish_codex_worker(self, session_id: str, running: _CodexRunning, failed: bool) -> None:
+        told = running.stop.is_set() or session_id in self._stopping
+        # outside the lock, as the first program's (`_ended`): the journal lookup may take a moment
+        how = self._piped_end(session_id, running) if failed and not told else None
         if running.protocol is not None:
             running.protocol.teardown()
+        if running.terminal is not None:
+            running.terminal.close()
         ended = False
         with self._lock:
             current_running = self._codex.get(session_id)
@@ -1395,9 +1528,14 @@ class SessionManager:
                 del self._codex[session_id]
                 ended = True
             session = self.context.state.session(session_id)
-            if failed and not stopped and session is not None and session.state not in ENDED_STATES:
-                reason = "agent_start_failed" if session.state == "agent_starting" else "agent_exited"
-                self._fail(session, reason)
+            if how is not None and not stopped and session is not None and session.state not in ENDED_STATES:
+                if how.at_limit and session.state == "idle":
+                    self._rest(session)
+                else:
+                    starting = session.state == "agent_starting"
+                    self._fail(
+                        session, how.reason or ("agent_start_failed" if starting else "agent_exited"), how.details
+                    )
         if failed and not running.stop.is_set():
             # a worker that was told to stop (a stop, or a reload whose next unit has the same name) leaves the unit
             # to the one that stopped it
@@ -1456,6 +1594,7 @@ class SessionManager:
         protocol: PipedSession,
         prompt: tuple[str, str],
         running: _CodexRunning | None = None,
+        typed: Typed | None = None,
     ) -> None:
         """One registered prompt as a turn. The first accepted prompt of a run that continues a thread (``resume``:
         a resume or a restore) or of a reload carries the pending session notice first (``take_notice``: the runner's
@@ -1464,19 +1603,27 @@ class SessionManager:
         it over, as the first program's ``notice`` hook does. The check that the worker still serves the session and
         the prompt's acceptance (which makes the session ``working``) happen under the lock, so a ``reload`` either sees
         the session ``working`` and refuses, or has told this worker to stop before: then the prompt goes to the
-        session's next worker (``_hand_over``) instead of a turn on a protocol the reload tears down."""
+        session's next worker (``_hand_over``) instead of a turn on a protocol the reload tears down.
+
+        ``typed``: the text comes from the session's terminal, so it is no registered prompt but a typed one, decided
+        as the first program's (``PromptRegistry.decide`` without an ID); the terminal gets the program's answer."""
         prompt_id, text = prompt
         with self._lock:
             if running is not None and running.stop.is_set():
-                self._hand_over(session_id, prompt, running)
+                if typed is None:
+                    self._hand_over(session_id, prompt, running)
+                else:
+                    typed.done(None)
                 return
             try:
                 # exactly its own unused registration, never typed text: a row a newer turn withdrew does not run
                 registry = PromptRegistry(self.context.journal, self.context.state)
-                accepted, speaker = registry.decide(session_id, text, prompt_id=prompt_id)
+                accepted, speaker = registry.decide(session_id, text, prompt_id=prompt_id if typed is None else None)
             except StateError:
-                return
+                accepted, speaker = False, None
         if not accepted:
+            if typed is not None:
+                typed.done(None)
             return
         submitted = normalise(text)
         # the scope of a person's instruction for the early-stop rule, as the first program's hook sets it (#2194)
@@ -1488,13 +1635,14 @@ class SessionManager:
             notice = self.take_notice(session_id, room=MAX_PROMPT - len(submitted.encode()) - 2)
             if notice:
                 submitted = f"{notice}\n\n{submitted}"
-        result = protocol.turn(prompt_id, submitted)
+        if typed is not None and isinstance(protocol, CodexStdioSession):
+            result = protocol.turn(prompt_id, submitted, on_started=typed.done)
+        else:
+            result = protocol.turn(prompt_id, submitted)
         if result.record is not None:
             self.context.journal.append(result.record.kind, result.record.body, session_id)
         if result.failure is not None and result.failure.code != FailureCode.INTERRUPTED:
-            session = self.context.state.session(session_id)
-            if session is not None and session.state not in ENDED_STATES:
-                self._fail(session, "agent_exited")
+            # the worker's end says how the program ended (`_finish_codex_worker`)
             raise OSError("Codex turn failed")
         if result.failure is not None:
             self._codex_idle(session_id)  # an interrupted turn: no final text to read
@@ -1692,6 +1840,8 @@ class SessionManager:
         try:
             if protocol is not None:
                 protocol.teardown()
+            if running.terminal is not None:
+                running.terminal.close()  # before the next launch opens a pane of the same name
             self.system.stop_unit(unit.UNIT_PREFIX + session_id)
             if running.thread is not None:
                 # a prompt it held (`_orchestrator_listed`) is handed back before the next worker takes a later one
@@ -1863,15 +2013,19 @@ class SessionManager:
     # -- end of the agent ---------------------------------------------------------------------------------
 
     def _start_watch(self, session_id: str, running: _Running) -> None:
-        """Watch a running agent: a job on the one watchers' thread of the process (``ticker.py``, HOT-55), woken
-        whenever a file of the launch directory changes (the status file of an ended run is moved there)."""
+        """Watch a running agent (``_watch_pass``)."""
+        running.checked = self.monotonic()
+        self._watch_in(running, partial(self._watch_pass, session_id, running))
+
+    def _watch_in(self, key: object, look: Callable[[], float | None]) -> None:
+        """Run ``look`` as a job on the one watchers' thread of the process (``ticker.py``, HOT-55), woken whenever a
+        file of the launch directory changes (the status file of an ended run is moved there)."""
         with self._lock:
             if self._watcher is None:
                 self._watcher = Ticker("agent-guest-session")
             watcher = self._watcher
-        running.checked = self.monotonic()
-        watcher.schedule(running, partial(self._watch_pass, session_id, running))
-        watcher.watch(running, self.paths.launch_dir)
+        watcher.schedule(key, look)
+        watcher.watch(key, self.paths.launch_dir)
 
     def _watch_pass(self, session_id: str, running: _Running) -> float | None:
         """One look at a running agent: its status file, and every ``tmux_check`` seconds whether its pane is still
@@ -1917,29 +2071,8 @@ class SessionManager:
     def _ended(self, session_id: str, running: _Running, code: int, elapsed: float) -> None:
         ended = False
         # outside the lock: the journal lookup may take a moment; a stop of the session needs no answer
-        oom = (
-            code != SANDBOX_EXIT
-            and not (running.stopped or session_id in self._stopping)
-            and self.system.oom_killed(unit.UNIT_PREFIX + session_id, running.started_at)
-        )
-        # a kill for a shortage of the whole VM is the platform's, not the session's own work: `agent_exited`, which
-        # the hub answers with a new attempt of the interrupted instruction (`agent_hub.sessions.recovery.CAUSES`)
-        vm_short = oom and self.system.vm_out_of_memory(unit.UNIT_PREFIX + session_id, running.started_at)
-        if vm_short:
-            sys.stderr.write(f"agent-guest-control: session {session_id} ended by the VM's out-of-memory killer\n")
-        # how the agent ended, for the failure's record (`end_details`); also outside the lock
-        details = (
-            None
-            if running.stopped or session_id in self._stopping
-            else self._end_details(session_id, running, code, elapsed)
-        )
-        # the bound of a main session's unit, not an end of its agent's work (`rests_at_limit`)
-        at_limit = (
-            details is not None
-            and code != SANDBOX_EXIT
-            and not oom
-            and rests_at_limit(details, self._meta(session_id).get("rest_at_limit") is True)
-        )
+        told = running.stopped or session_id in self._stopping
+        how = None if told else self._how_ended(session_id, running.started_at, code, elapsed)
         with self._lock:
             if running.status_file:
                 Path(running.status_file).unlink(missing_ok=True)
@@ -1948,27 +2081,14 @@ class SessionManager:
             del self._running[session_id]
             session = self.context.state.session(session_id)
             stopped = running.stopped or session_id in self._stopping
-            if session is not None and not stopped and session.state == "idle" and at_limit:
-                # no turn ran: the session rests as after the runner's idle suspend (`suspend`), with its
-                # conversation and workspace; the next wake resumes it in a new unit (task 01a29fc0)
-                sys.stderr.write(f"agent-guest-control: session {session_id} rests at its unit's runtime limit\n")
-                self._transition(session, "suspended")
-                self._mark_stopped(session_id)
-                ended = True
-            elif session is not None and not stopped and session.state not in ENDED_STATES:
-                if code == SANDBOX_EXIT:
-                    reason = "sandbox_failed"
-                elif oom and not vm_short:
-                    reason = "oom"
-                elif vm_short:
-                    # also within the start window: the start did not fail, so the checkpoint is not to blame
-                    # (`agent_start_failed` marks a restored checkpoint as a start failure)
-                    reason = "agent_exited"
-                elif elapsed < START_WINDOW_SECONDS:
-                    reason = "agent_start_failed"
+            if how is not None and session is not None and not stopped and session.state not in ENDED_STATES:
+                if session.state == "idle" and how.at_limit:
+                    self._rest(session)
                 else:
-                    reason = "agent_exited"
-                self._fail(session, reason, details)
+                    early = elapsed < START_WINDOW_SECONDS
+                    self._fail(
+                        session, how.reason or ("agent_start_failed" if early else "agent_exited"), how.details
+                    )
                 ended = True
         if ended:
             # The pane ended; the unit may outlive it (a killed tmux server): stop it, close what is left.
@@ -1976,16 +2096,51 @@ class SessionManager:
             self.tmux.kill_session(tmux.session_name(session_id))
         self._emit("agent_ended", session_id)
 
-    def _end_details(self, session_id: str, running: _Running, code: int, elapsed: float) -> dict[str, Any]:
+    def _how_ended(self, session_id: str, started_at: float | None, code: int, elapsed: float) -> _End:
+        """How the agent of a session ended by itself, the same for every program: ``code`` its exit status."""
+        name = unit.UNIT_PREFIX + session_id
+        oom = code != SANDBOX_EXIT and self.system.oom_killed(name, started_at)
+        # a kill for a shortage of the whole VM is the platform's, not the session's own work: `agent_exited`, which
+        # the hub answers with a new attempt of the interrupted instruction (`agent_hub.sessions.recovery.CAUSES`)
+        vm_short = oom and self.system.vm_out_of_memory(name, started_at)
+        if vm_short:
+            sys.stderr.write(f"agent-guest-control: session {session_id} ended by the VM's out-of-memory killer\n")
+        details = self._end_details(session_id, started_at, code, elapsed)
+        # the bound of a main session's unit, not an end of its agent's work (`rests_at_limit`)
+        at_limit = (
+            code != SANDBOX_EXIT
+            and not oom
+            and rests_at_limit(details, self._meta(session_id).get("rest_at_limit") is True)
+        )
+        reason: str | None = None
+        if code == SANDBOX_EXIT:
+            reason = "sandbox_failed"
+        elif oom:
+            # a short VM also within the start window: the start did not fail, so the checkpoint is not to blame
+            # (`agent_start_failed` marks a restored checkpoint as a start failure)
+            reason = "agent_exited" if vm_short else "oom"
+        return _End(details, reason, at_limit)
+
+    def _rest(self, session: Session) -> None:
+        """(Under the lock.) No turn ran when the unit reached its lifetime: the session rests as after the runner's
+        idle suspend (`suspend`), with its conversation and workspace; the next wake resumes it in a new unit (task
+        01a29fc0)."""
+        sys.stderr.write(f"agent-guest-control: session {session.id} rests at its unit's runtime limit\n")
+        self._transition(session, "suspended")
+        self._mark_stopped(session.id)
+
+    def _end_details(
+        self, session_id: str, started_at: float | None, code: int, elapsed: float
+    ) -> dict[str, Any]:
         """The ``details`` of the ``failed`` record of an agent that ended by itself: ``exit_status`` (the status the
         pane's command ended with, ``tmux.read_status``; -1 when the pane vanished without one), ``run_seconds`` (how
         long this run of the agent lasted) and systemd's own account of the unit (``System.unit_end``: ``main_exit``,
         ``unit_result``, ``runtime_limit``). No output of the agent: its pane holds the conversation."""
         details: dict[str, Any] = {"exit_status": code, "run_seconds": max(int(elapsed), 0)}
-        details.update(self.system.unit_end(unit.UNIT_PREFIX + session_id, running.started_at))
+        details.update(self.system.unit_end(unit.UNIT_PREFIX + session_id, started_at))
         return details
 
-    def fail_running(self, session_id: str, reason: str) -> bool:
+    def fail_running(self, session_id: str, reason: str, details: Mapping[str, Any] | None = None) -> bool:
         """End a live session ``failed`` with ``reason`` (the guest's own decision, e.g. ``hook_unavailable``): unit
         stopped, pane closed. False when the session is unknown, has ended or is being stopped."""
         with self._lock:
@@ -2002,9 +2157,9 @@ class SessionManager:
                 codex.prompts.put(None)
                 if codex.protocol is not None:
                     codex.protocol.teardown()
-            self._fail(session, reason)
+            self._fail(session, reason, details)
         self.system.stop_unit(unit.UNIT_PREFIX + session_id)
-        if self.agent_kind(session_id) == "claude":
+        if self.agent_kind(session_id) in PANE_RUNTIMES:
             self.tmux.kill_session(tmux.session_name(session_id))
         return True
 
@@ -2032,7 +2187,7 @@ class SessionManager:
         session, codex = prepared
         try:
             self.system.stop_unit(unit.UNIT_PREFIX + session_id)
-            if self.agent_kind(session_id) == "claude":
+            if self.agent_kind(session_id) in PANE_RUNTIMES:
                 self.tmux.kill_session(tmux.session_name(session_id))
             # A unit registered by systemd-run between the first stop and the closed window is stopped as well.
             self.system.stop_unit(unit.UNIT_PREFIX + session_id)
@@ -2190,6 +2345,8 @@ class SessionManager:
                 actions[session.id] = "stopped"
             elif actions.get(session.id) == "failed":
                 self.system.stop_unit(unit.UNIT_PREFIX + session.id)
+                if self.agent_kind(session.id) in PANE_RUNTIMES:
+                    self.tmux.kill_session(tmux.session_name(session.id))
         return actions
 
     def _watch_again(self, session: Session) -> None:

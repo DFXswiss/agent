@@ -20,6 +20,8 @@ Interface:
 * ``properties(spec) -> list[str]`` - the ``-p``/``--setenv`` arguments
 * ``user_name(session_id) -> str`` - ``s-`` and the 30 hex digits of the session id without its fixed version and
   variant digits
+* ``terminal_command(spec, thread_id) -> list[str]`` - the terminal client of a session of the second program: the same
+  account and hardening in a unit of its own, without the session token and without any network
 * ``interpreter_paths(python="/usr/bin/python3", lib_root="/usr/lib") -> tuple[str, str]`` - realpath of the
   interpreter and its ``lib-dynload`` directory
 * ``load_exec_paths(exec_paths_file=EXEC_PATHS_FILE, build_file=BUILD_FILE) -> tuple[str, ...]`` - the exec paths
@@ -35,7 +37,7 @@ import os
 import re
 import uuid
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Literal
 
 SESSIONS_ROOT = "/srv/sessions"
@@ -55,6 +57,15 @@ CODEX_CATALOG_SOURCE = "codex-models.json"
 CODEX_CATALOG_TARGET = "models.json"
 """The second program's model catalog (``codex_runtime.catalog_text``), root-owned and bound read-only like its
 configuration."""
+TERMINAL_PREFIX = "agent-terminal-"
+TERMINAL_DIR = "terminal"
+"""The state directory of the second program's terminal client below the session base: never the session's own
+(``CODEX_STATE_DIR``), whose conversation only the app server writes."""
+TERMINAL_CONFIG_SOURCE = "terminal.toml"
+TERMINAL_SOCKETS = "/run/agent-guest/terminal"
+TERMINAL_SOCKET = "app.sock"
+TERMINAL_RESOURCES = ("MemoryMax=512M", "MemorySwapMax=128M", "CPUQuota=50%", "TasksMax=64")
+"""The bound of a client that only draws: measured about 100 MiB with the pinned version."""
 CODEX_PROTECTED_NAMES = (
     ".git",
     ".claude",
@@ -177,6 +188,8 @@ class SessionSpec:
     codex: str = CODEX_BINARY
     agy: str = AGY_BINARY
     launcher: str = LAUNCHER
+    terminal: bool = False
+    """The unit of the second program's terminal client instead of the session's own (``terminal_command``)."""
 
     @property
     def binary(self) -> str:
@@ -248,9 +261,31 @@ def agy_settings_target(session_id: str) -> str:
     return f"{agy_home(session_id)}/{AGY_SETTINGS_TARGET}"
 
 
+def terminal_home(session_id: str) -> str:
+    return f"{session_dir(session_id)}/{TERMINAL_DIR}"
+
+
+def terminal_config_source(session_id: str) -> str:
+    return f"{session_dir(session_id)}/{TERMINAL_CONFIG_SOURCE}"
+
+
+def terminal_sockets(session_id: str) -> str:
+    """The root-owned directory of the session's terminal socket; only its terminal unit sees it."""
+    return f"{TERMINAL_SOCKETS}/{_session_uuid(session_id)}"
+
+
+def terminal_socket(session_id: str) -> str:
+    return f"{terminal_sockets(session_id)}/{TERMINAL_SOCKET}"
+
+
 def _read_only_binds(spec: SessionSpec) -> list[str]:
     """The root-owned configuration of a piped program, mounted read-only over its placeholder in the session's
     directories, before the harness file."""
+    if spec.terminal:
+        return [
+            f"{terminal_config_source(spec.session_id)}:{terminal_home(spec.session_id)}/{CODEX_CONFIG_TARGET}",
+            terminal_sockets(spec.session_id),
+        ]
     if spec.agent == "codex":
         work = f"{session_dir(spec.session_id)}/work"
         return [
@@ -265,6 +300,10 @@ def _read_only_binds(spec: SessionSpec) -> list[str]:
 
 def environment(spec: SessionSpec) -> list[tuple[str, str]]:
     """The complete unit environment (05 sections 4.3 and 10.3), sorted by name."""
+    if spec.terminal:
+        # a screen and a keyboard: it reaches the guest over its socket alone and authenticates with nothing
+        home = terminal_home(spec.session_id)
+        return sorted([*SESSION_ENV, ("HOME", home), ("CODEX_HOME", home)])
     if not _TOKEN_RE.fullmatch(spec.token):
         raise UnitError("session token must be 16-256 b64u characters")
     unknown = sorted(set(spec.model_env) - MODEL_ENV_KEYS)
@@ -297,6 +336,13 @@ def exec_allow_list(spec: SessionSpec) -> list[str]:
     head = [_path(spec.binary), _path(spec.python), _path(spec.lib_dynload)]
     tail = sorted({_path(path) for path in spec.exec_paths} - set(head))
     return head + tail
+
+
+def _network(spec: SessionSpec) -> list[str]:
+    """The session reaches the guest's port on the loopback; its terminal client only a unix socket."""
+    if spec.terminal:
+        return ["RestrictAddressFamilies=AF_UNIX", "IPAddressDeny=any"]
+    return ["RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6", "IPAddressDeny=any", "IPAddressAllow=localhost"]
 
 
 def properties(spec: SessionSpec) -> list[str]:
@@ -349,18 +395,17 @@ def properties(spec: SessionSpec) -> list[str]:
         f"SystemCallFilter=~{DENIED_SYSCALL_SETS}",
         f"SystemCallFilter=~{REFUSED_SYSCALLS}",
         # Network
-        "RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6",
-        "IPAddressDeny=any",
-        "IPAddressAllow=localhost",
+        *_network(spec),
         # Exec
         "NoExecPaths=/",
         "ExecPaths=" + " ".join(exec_allow_list(spec)),
         # Resources
-        *RESOURCES,
+        *(TERMINAL_RESOURCES if spec.terminal else RESOURCES),
         # IO of the session counted from its first byte (08-monitoring.md section 3; KOR-02, AUD-01 B-17): without it
         # `io.stat` exists only after the metrics call switched accounting on, up to one sampling interval later.
         "IOAccounting=yes",
-        f"RuntimeMaxSec={RUNTIME_MAX[spec.kind]}",
+        # a terminal client ends with its session's unit (`terminal_command`), never before it
+        "RuntimeMaxSec=infinity" if spec.terminal else f"RuntimeMaxSec={RUNTIME_MAX[spec.kind]}",
     ]
     args: list[str] = []
     for prop in props:
@@ -375,6 +420,9 @@ def launcher_args(spec: SessionSpec) -> list[str]:
     args = [
         *["--session-dir", session_dir(spec.session_id), "--harness", harness_file(spec.session_id)],
     ]
+    if spec.terminal:
+        own = ["--session-read-only", "--rw", terminal_home(spec.session_id)]
+        return [*args, *own, "--exec", _path(spec.binary)]
     if spec.agent != "claude":
         # A piped program needs mutable runtime state, but no write access to its root-owned configuration source or
         # the session base; the third program's state lies below home/.
@@ -432,6 +480,25 @@ def systemd_run(
     for prop in extra_properties:
         extra += ["-p", prop]
     return [*head, *properties(spec), *extra, "--", *command]
+
+
+def terminal_command(spec: SessionSpec, thread_id: str) -> list[str]:
+    """The terminal client of the session's conversation ``thread_id`` (``agent_guest.codex_terminal``): the same
+    binary, account, filesystem and kernel hardening as the session's unit, bound to that unit's life."""
+    if spec.agent != "codex":
+        raise UnitError("only the second program has a terminal client of its own")
+    if not re.fullmatch(r"[0-9a-f-]{36}", thread_id):
+        raise UnitError("the conversation has no usable ID")
+    shown = replace(spec, terminal=True)
+    remote = f"unix://{terminal_socket(spec.session_id)}"
+    command = launcher_command(shown, [spec.binary, "resume", thread_id, "--remote", remote])
+    session_unit = f"{UNIT_PREFIX}{_session_uuid(spec.session_id)}.service"
+    return systemd_run(
+        shown,
+        command,
+        unit_name=TERMINAL_PREFIX + str(_session_uuid(spec.session_id)),
+        extra_properties=[f"BindsTo={session_unit}", f"After={session_unit}"],
+    )
 
 
 def build(spec: SessionSpec, claude_args: Sequence[str]) -> list[str]:

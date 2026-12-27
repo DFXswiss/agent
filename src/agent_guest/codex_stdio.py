@@ -118,9 +118,8 @@ class ThreadConfig:
     thread ID of the session's own conversation - a resume in this sandbox or a restored checkpoint, whose rollout the
     guest put back below the program's state directory (``contexts.restore``); None starts a new thread
     (``thread/start``). The request names the thread by its ID only: the pinned version finds the rollout in its state
-    directory itself, also in a restored one that holds nothing but the rollout, and refuses the ``path`` of an
-    experimental API the guest does not announce (``initialize`` sends ``clientInfo`` only; probe of 0.166.0 for
-    Review 2 of #1072). The answer must name this very thread, else the start fails ``protocol_error``."""
+    directory itself, also in a restored one that holds nothing but the rollout (probe of 0.166.0 for Review 2 of
+    #1072). The answer must name this very thread, else the start fails ``protocol_error``."""
 
 
 @dataclass(frozen=True)
@@ -189,6 +188,13 @@ class CodexStdioSession:
     turn_timeout: float | None = None
     paths: PathCheck | None = None
     """The session policy's check of a file change's locations; None refuses every file change (fail closed)."""
+    initialized: dict[str, Any] | None = field(default=None, init=False)
+    """The program's answer to ``initialize``: the session's terminal client gets it for its own (``codex_terminal``)."""
+    opened: dict[str, Any] | None = field(default=None, init=False)
+    """The program's answer that opened the session's thread, for the terminal client of a thread without a turn."""
+    recorded: bool = field(default=False, init=False)
+    """Whether the thread has a turn, so the program can read it back (``thread/resume``)."""
+    _started_turn: str | None = field(default=None, init=False)
     _changes: dict[str, tuple[str, ...] | None] = field(default_factory=dict, init=False)
     _state_lock: threading.RLock = field(default_factory=threading.RLock, init=False)
     _call_lock: threading.Lock = field(default_factory=threading.Lock, init=False)
@@ -226,7 +232,11 @@ class CodexStdioSession:
             deadline = self.clock() + self.timeout
             request_id = self._request(
                 "initialize",
-                {"clientInfo": {"name": CLIENT_NAME, "version": CLIENT_VERSION}},
+                {
+                    "clientInfo": {"name": CLIENT_NAME, "version": CLIENT_VERSION},
+                    # the terminal client reads the same connection and needs what it would announce itself
+                    "capabilities": {"experimentalApi": True},
+                },
                 deadline,
             )
             if isinstance(request_id, ProtocolFailure):
@@ -234,35 +244,124 @@ class CodexStdioSession:
             response = self._await_response(request_id, deadline)
             if isinstance(response, ProtocolFailure):
                 return self._open_failed(response)
+            self.initialized = response
             failure = self._notify("initialized", deadline)
             if failure is not None:
                 return self._open_failed(failure)
             resume = self.config.resume_thread_id
             method, params = ("thread/start", self._thread_params()) if resume is None else self._resume_params(resume)
-            request_id = self._request(method, params, deadline)
-            if isinstance(request_id, ProtocolFailure):
-                return self._open_failed(request_id)
-            response = self._await_response(request_id, deadline)
-            if isinstance(response, ProtocolFailure):
-                return self._open_failed(response)
-            thread = response.get("thread")
-            thread_id = thread.get("id") if isinstance(thread, dict) else None
-            if not self._protocol_id(thread_id) or (resume is not None and thread_id != resume):
-                # a resume continues exactly its own thread, never another one the program answers with
-                return self._open_failed(ProtocolFailure(FailureCode.PROTOCOL_ERROR))
+            thread_id = self._open_thread(method, params, deadline)
+            if isinstance(thread_id, ProtocolFailure):
+                return self._open_failed(thread_id)
             result = OpenResult(thread_id=thread_id)
             with self._state_lock:
-                self._thread_id = thread_id
                 self._opened = result
+                self.recorded = resume is not None
             return result
+
+    def _open_thread(self, method: str, params: Mapping[str, Any], deadline: float) -> str | ProtocolFailure:
+        """Open the session's thread with ``method`` and make it the live one."""
+        request_id = self._request(method, params, deadline)
+        if isinstance(request_id, ProtocolFailure):
+            return request_id
+        response = self._await_response(request_id, deadline)
+        if isinstance(response, ProtocolFailure):
+            return response
+        thread = response.get("thread")
+        thread_id = thread.get("id") if isinstance(thread, dict) else None
+        if not self._protocol_id(thread_id) or params.get("threadId", thread_id) != thread_id:
+            # a resume continues exactly its own thread, never another one the program answers with
+            return ProtocolFailure(FailureCode.PROTOCOL_ERROR)
+        with self._state_lock:
+            self._thread_id = thread_id
+            self.opened = response
+        return thread_id
+
+    def renew(self) -> OpenResult:
+        """Begin a new conversation in the running program (the terminal's ``/new`` and ``/clear``), with the fixed
+        selections of the first one. The old thread stays recorded; a failure ends the exchange like one of a turn."""
+        with self._call_lock:
+            unavailable = self._unavailable()
+            if unavailable is not None:
+                return OpenResult(failure=unavailable)
+            if self._thread_id is None:
+                return OpenResult(failure=ProtocolFailure(FailureCode.NOT_STARTED))
+            thread_id = self._open_thread("thread/start", self._thread_params(), self.clock() + self.timeout)
+            if isinstance(thread_id, ProtocolFailure):
+                self._terminate(thread_id)
+                return OpenResult(failure=thread_id)
+            self.recorded = False
+            return OpenResult(thread_id=thread_id)
+
+    def compact(self, prompt_id: str, on_started: Callable[[dict[str, Any]], None] | None = None) -> TurnResult:
+        """Let the program shorten the conversation (the terminal's ``/compact``): a turn of its own without a text,
+        interruptible like every other one."""
+        with self._call_lock:
+            with self._state_lock:
+                failure = self._unavailable()
+                if failure is None and self._thread_id is None:
+                    failure = ProtocolFailure(FailureCode.NOT_STARTED)
+                if failure is not None or self._thread_id is None:
+                    return TurnResult(prompt_id=prompt_id, failure=failure)
+                self._turns += 1
+                active = _ActiveTurn(self._thread_id, prompt_id, self._turns)
+                self._active = active
+                self._started_turn = None
+                self._remember(prompt_id, ("", TurnResult(prompt_id=prompt_id, thread_id=self._thread_id)))
+            deadline = self.clock() + self.timeout
+            turn_id = self._start_compaction(active, deadline, on_started)
+            if isinstance(turn_id, ProtocolFailure):
+                # a refusal of the program (nothing to shorten) leaves the conversation as it is
+                return self._finish_turn(active, turn_id, terminal=turn_id.code != FailureCode.RESPONSE_FAILED)
+            with self._state_lock:
+                active.turn_id = turn_id
+                self._turn_ids.add(turn_id)
+            turn_timeout = self.timeout if self.turn_timeout is None else self.turn_timeout
+            return self._run_turn(active, None, self.clock() + turn_timeout)
+
+    def _start_compaction(
+        self, active: _ActiveTurn, deadline: float, on_started: Callable[[dict[str, Any]], None] | None
+    ) -> str | ProtocolFailure:
+        """The turn the program opens for it. Its answer names none, so it is the next ``turn/started`` of the
+        thread, which may come before the answer (``_note_turn``)."""
+        request_id = self._request("thread/compact/start", {"threadId": active.thread_id}, deadline)
+        if isinstance(request_id, ProtocolFailure):
+            return request_id
+        response = self._await_response(request_id, deadline)
+        if isinstance(response, ProtocolFailure):
+            return response
+        if on_started is not None:
+            on_started(response)
+        for _ in range(MAX_MESSAGES):
+            if self._started_turn is not None:
+                return self._started_turn
+            message = self._read_message(deadline)
+            if isinstance(message, ProtocolFailure):
+                return message
+            failure = self._deny_server_request(message, deadline)
+            if failure is not None:
+                return failure
+        return ProtocolFailure(FailureCode.MESSAGE_LIMIT)
+
+    def _note_turn(self, message: Mapping[str, Any]) -> None:
+        """Remember the turn the program says it began on this thread."""
+        params = message.get("params")
+        if message.get("method") != "turn/started" or not isinstance(params, dict):
+            return
+        turn = params.get("turn")
+        turn_id = turn.get("id") if isinstance(turn, dict) else None
+        if params.get("threadId") == self._thread_id and self._protocol_id(turn_id):
+            self._started_turn = turn_id
 
     def turn(  # noqa: PLR0911, PLR0912
         self,
         prompt_id: object,
         text: object,
         on_text: Callable[[str], None] | None = None,
+        on_started: Callable[[dict[str, Any]], None] | None = None,
     ) -> TurnResult:
-        """Run one prompt on the live thread; a repeated ``prompt_id`` only replays its recorded outcome."""
+        """Run one prompt on the live thread; a repeated ``prompt_id`` only replays its recorded outcome.
+        ``on_started`` gets the program's answer to the accepted turn (for the terminal that typed the text)."""
         if not isinstance(prompt_id, str):
             return TurnResult(prompt_id="", failure=ProtocolFailure(FailureCode.INVALID_PROMPT))
         digest = self._prompt_digest(text)
@@ -309,7 +408,7 @@ class CodexStdioSession:
             return self._finish_turn(active, ProtocolFailure(FailureCode.ALREADY_RUNNING))
         try:
             deadline = self.clock() + self.timeout
-            turn_id = self._start_turn(active, text, deadline)
+            turn_id = self._start_turn(active, text, deadline, on_started)
             if isinstance(turn_id, ProtocolFailure):
                 return self._finish_turn(active, turn_id, terminal=True)
             with self._state_lock:
@@ -331,7 +430,13 @@ class CodexStdioSession:
         finally:
             self._call_lock.release()
 
-    def _start_turn(self, active: _ActiveTurn, text: str, deadline: float) -> str | ProtocolFailure:
+    def _start_turn(
+        self,
+        active: _ActiveTurn,
+        text: str,
+        deadline: float,
+        on_started: Callable[[dict[str, Any]], None] | None = None,
+    ) -> str | ProtocolFailure:
         request_id = self._request(
             "turn/start",
             {
@@ -349,6 +454,9 @@ class CodexStdioSession:
         turn_id = turn.get("id") if isinstance(turn, dict) else None
         if not self._protocol_id(turn_id):
             return ProtocolFailure(FailureCode.PROTOCOL_ERROR)
+        self.recorded = True
+        if on_started is not None:
+            on_started(response)
         return turn_id
 
     def interrupt(self) -> InterruptResult:
@@ -611,6 +719,7 @@ class CodexStdioSession:
         is remembered for its approval (``_note_file_change``)."""
         if not isinstance(message.get("method"), str) or "id" not in message:
             self._note_file_change(message)
+            self._note_turn(message)
             return None
         request_id = message.get("id")
         if not self._representable_request_id(request_id):
