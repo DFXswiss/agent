@@ -703,10 +703,9 @@ class TestRuns:
         if given is None:
             given = await self._with_earlier(session, runs, exported)
             digest = await _digest_of(exported)
+        anew = bool((record or {}).get("anew")) or requested != digest
         if requested is None:  # no run began: only a kept state that could not be read says that there was another one
             anew = record is not None
-        else:
-            anew = bool((record or {}).get("anew")) or requested != digest
         if anew:
             self.store.log(f"runner.testrun snapshot_anew operation_id={operation_id}")
         if self.keep is not None:

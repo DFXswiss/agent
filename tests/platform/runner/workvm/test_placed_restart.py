@@ -353,7 +353,7 @@ def test_a_placed_run_whose_ticket_could_not_be_kept_ends_with_the_restart(
     assert any("keep_failed kind=begun" in line for line in scene[DEVICE_A].world.logs)
 
 
-# -- a restart of the device the run was placed on -----------------------------------------------------------------------
+# -- a restart of the device the run was placed on ---------------------------------------------------------------------
 
 
 def carrier(devices: dict[str, Device], hub: FakeHub) -> Target:
@@ -555,7 +555,7 @@ def test_a_run_no_target_takes_up_keeps_its_vm_only_as_long_as_its_command_may_r
     async def then(first: Target, _following: Callable[[], Target], _run: Any) -> None:
         await follows(scene)
         await stop(first)
-        first.follow = lambda _orders: None  # type: ignore[method-assign]
+        first.follow = lambda orders: None  # type: ignore[method-assign]
         runs = carrier(scene, hub).runs
         await runs.reconcile()
         await runs.workvms.reconcile()

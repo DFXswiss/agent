@@ -883,7 +883,7 @@ def test_no_kept_file_goes_before_the_runs_before_the_restart_were_judged(world:
         async def away() -> bool:
             return True
 
-        runs.workvms.volume_away = away  # type: ignore[method-assign, assignment]
+        runs.workvms.volume_away = away  # type: ignore[method-assign]
         assert await runs.reconcile() is None
         kept = await runs.keep.names()
         await runs.files_pass()

@@ -318,7 +318,7 @@ class Target:
             alive = asyncio.ensure_future(self._alive(placement, at_once=True))
             try:
                 work = runs._rest(vm, run, active, taken)
-                kept = await self._attend(vm, order, run, active, taken.outcome, taken.life, work)
+                kept = await self._attend(vm, order, run, active, taken.outcome, life=taken.life, work=work)
             finally:
                 await _stop(alive)
         await self._hand_on(placement, kept)
@@ -515,7 +515,7 @@ class Target:
             life=life,
             relay=access.spec() if isinstance(access, modelaccess.Access) else access,
         )
-        return await self._attend(vm, order, run, active, outcome, life, work)
+        return await self._attend(vm, order, run, active, outcome, life=life, work=work)
 
     def _run_of(self, order: Mapping[str, Any], job: Mapping[str, Any], run_id: str) -> Any:
         """The run of an attempt as this device's `TestRuns` follows it; `job` is what its record keeps of it."""
@@ -557,6 +557,7 @@ class Target:
         run: Any,
         active: Any,
         outcome: Any,
+        *,
         life: lifetime.Lifetime | None,
         work: Awaitable[None],
     ) -> Kept | None:
