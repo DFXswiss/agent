@@ -179,6 +179,13 @@ class Release:
         """Every asked organization whose sessions may use it, sorted."""
         return sorted({*self.named, *self.pooled})
 
+    def orderable(self) -> bool:
+        """Whether the access decision gives it to a session of these organizations: every release of the first
+        program, and of a further one those an organization holds itself - the walk of the decision reads no person's
+        released ones yet (ADR-1882, amendment of 2026-12-27, "Not built yet"), so nothing that says how much the
+        organization's sessions have left counts them."""
+        return self.family() is None or str(self.owner) in self.named
+
 
 def released_read(orgs: Sequence[str], platform: PlatformState | None, kinds: Sequence[str]) -> kept.Read:
     """The read of `released_in` for `orgs` and `kinds` in a transaction without JIT compilation."""
@@ -295,8 +302,11 @@ class Shared:
     """The family of the further program this is a login of (`Release.family`); None for the first program."""
     opened: bool = True
     """False for a login of a further program (not an organization's primary one) while no device of the organizations
-    it is released for runs sessions on it (`_opened`, ADR-1882): the lists show it, because it exists, as not usable
+    it is released for runs sessions on it (`unopened`, ADR-1882): the lists show it, because it exists, as not usable
     (`agent_hub.models.quotas.unopened`)."""
+    primary: bool = False
+    """A login of a further program that is the organization's primary one: the hub keeps the marks of the family's key
+    of the organization (`agent_hub.models.limits.own_key` with the family) for it as well."""
 
     def via(self) -> dict[str, Any]:
         return {"pool": self.pool, "orgs": list(self.orgs)}
@@ -333,7 +343,7 @@ def usable_by(
 def shown(connection: Connection, releases: Sequence[Release]) -> list[Shared]:
     """The releases as the lists show them (`usable_by`, `agent_hub.subscriptions.summary.org_rows`), in their order:
     each with its family and whether a device opens it."""
-    unopened = _unopened(connection, releases)
+    without = unopened(connection, releases)
     return [
         Shared(
             release.id,
@@ -342,13 +352,14 @@ def shown(connection: Connection, releases: Sequence[Release]) -> list[Shared]:
             release.named,
             release.pooled,
             family=release.family(),
-            opened=release.id not in unopened,
+            opened=release.id not in without,
+            primary=release.primary and release.family() is not None,
         )
         for release in releases
     ]
 
 
-def _unopened(connection: Connection, releases: Sequence[Release]) -> set[UUID]:
+def unopened(connection: Connection, releases: Sequence[Release]) -> set[UUID]:
     """The releases of a further program no device of their organizations runs sessions on (`Shared.opened`): a further
     one of an organization until a device keeps those by ID, a person's until one opens them under the sealed use
     (`taking_further`); never an organization's primary one. At most one statement per capability, none without such a
@@ -804,6 +815,17 @@ def taking_further(connection: Connection, orgs: Iterable[UUID | str], feature: 
     if not wanted:
         return set()
     return {str(row[0]) for row in connection.execute(TAKES_FURTHER, {"orgs": wanted, "records": feature})}
+
+
+RECORDS_DEVICES = "SELECT id FROM hub.device WHERE id = ANY(%s::uuid[]) AND %s = ANY(features)"
+"""Those of some devices whose runner announced `model.program_records` (`records_devices`)."""
+
+
+def records_devices(connection: Connection, devices: Iterable[UUID | str]) -> list[UUID]:
+    """Those of `devices` whose runner keeps the further records of the second program by ID (ADR-1882,
+    `PROGRAM_RECORDS`): the condition of the decision on one device (`access.Facts.takes_further`) for several."""
+    asked = sorted({str(device) for device in devices})
+    return [UUID(str(row[0])) for row in connection.execute(RECORDS_DEVICES, (asked, PROGRAM_RECORDS)).fetchall()]
 
 
 def takes_further(connection: Connection, org: UUID | str) -> bool:

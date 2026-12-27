@@ -10,13 +10,17 @@ from dataclasses import replace
 from datetime import timedelta
 from uuid import UUID
 
+import pytest
+
 from agent_hub.crypto.encoding import b64u_encode, format_time
+from agent_hub.device.features import PROGRAM_RECORDS
 from agent_hub.log.platform import PlatformState
+from agent_hub.models import limits
 from agent_hub.orgs.logs import platform_state
 from agent_hub.subscriptions import summary
 from agent_hub.subscriptions.summary import OrgFigure, Query, Row
 from tests.platform.hub.models.support import Keys
-from tests.platform.hub.models.test_access import LATER, T0, _file, _files, _further
+from tests.platform.hub.models.test_access import LATER, T0, _file, _files, _further, _limit, _session, org_further
 from tests.platform.hub.orgs.support import PlatformLog, insert_platform_entries, new_id
 from tests.platform.hub.usage.support import window
 
@@ -185,6 +189,81 @@ def test_with_devices_only_the_subscriptions_their_sessions_may_run_on_count(key
         assert summary.org_rows(connection, UUID(keys.org), T0, None, []) == []
     assert [row.key for row in rows] == [usable]
     assert _figure(summary.org_figure(rows, T0, fable=False)) == _expected(70, 1)
+
+
+def test_the_second_programs_subscriptions_make_the_figure_of_their_own_part(keys: Keys) -> None:
+    """The subscriptions of the second program the organization holds make the figure of that program by the same rule
+    (`org_figure` with `provider`): the unverifiable, unmeasured and unreadable ones have none, a further one counts
+    while a device of the organization opens it, and with `devices` only what one of them opens; the figure of the
+    first program counts none of them, and theirs none of the first program's."""
+    scene = keys.bill.scene
+    kind = "openai_subscription"
+    named = _further(keys, scene.writer.id, 20)
+    primary = org_further(keys, scene.admin, 30, kind, primary=True)
+    further = org_further(keys, scene.admin, 10, kind)
+    org_further(keys, scene.reader, 0, kind)  # a member who is no admin wrote it: unverifiable
+    org_further(keys, scene.admin, None, kind)
+    unreadable = org_further(keys, scene.admin, 0, kind)
+    keys.execute(UNREADABLE, unreadable)
+
+    def figures(rows: list[Row]) -> list[tuple[float, str, int] | None]:
+        return [_figure(summary.org_figure(rows, T0, fable=False, provider=name)) for name in ("claude", "openai")]
+
+    # no device opens a further record yet: the primary one alone
+    rows = _rows(keys, None)
+    assert {row.key for row in rows} == {named, primary}
+    assert figures(rows) == [_expected(80, 1), _expected(70, 1)]
+    keys.execute(
+        "UPDATE hub.device SET features = array_append(features, %s) WHERE id = %s", PROGRAM_RECORDS, keys.device.id
+    )
+    assert figures(_rows(keys, None)) == [_expected(80, 1), _expected((70 + 90) / 2, 2)]
+    with keys.hub.pool.connection() as connection:
+        on_device, elsewhere = (
+            summary.org_rows(connection, UUID(keys.org), T0, None, [UUID(device.id)])
+            for device in (keys.device, keys.issuer)
+        )
+    assert {primary, further} <= {row.key for row in on_device}
+    assert figures(on_device)[1] == _expected((70 + 90) / 2, 2)
+    assert figures(elsewhere)[1] is None  # it holds no key of the organization
+    # a device of the organization that keeps no further record by its ID runs only on the primary one
+    keys.execute(
+        "UPDATE hub.device SET features = array_remove(features, %s) WHERE id = %s", PROGRAM_RECORDS, keys.device.id
+    )
+    keys.execute(
+        "UPDATE hub.device SET features = array_append(features, %s) WHERE id = %s", PROGRAM_RECORDS, keys.issuer.id
+    )
+    with keys.hub.pool.connection() as connection:
+        rows = summary.org_rows(connection, UUID(keys.org), T0, None, [UUID(keys.device.id)])
+    assert figures(rows)[1] == _expected(70, 1)
+
+
+def test_the_figure_of_the_second_program_counts_only_what_a_session_can_get(keys: Keys) -> None:
+    """A subscription of the second program whose use names nobody serves nobody, and a member's released one is given
+    to no session yet (`Release.orderable`): neither is a row of the organization's figure."""
+    scene = keys.bill.scene
+    kind = "openai_subscription"
+    primary = org_further(keys, scene.admin, 30, kind, primary=True)
+    lent = _further(keys, scene.writer.id, 5)
+    keys.execute("UPDATE hub.credential SET kind = %s WHERE id = %s", kind, lent)
+    assert {row.key for row in _rows(keys, None)} == {primary}
+    keys.execute("UPDATE hub.subscription_use SET orgs = '[]' WHERE credential_id = %s", primary)
+    assert _rows(keys, None) == []
+
+
+@pytest.mark.parametrize("family_key", [False, True])
+def test_a_limit_of_the_primary_record_of_the_second_program_counts_under_both_keys(
+    keys: Keys, family_key: bool
+) -> None:
+    """`limits.states_of`: the hub keeps a limit of the primary record under its ID or under the family's key of the
+    organization; the figure counts either as it counts one of the first program's subscriptions."""
+    first = _further(keys, keys.bill.scene.writer.id, 30)
+    primary = org_further(keys, keys.bill.scene.admin, 30, "openai_subscription", primary=True)
+    session = _session(keys)
+    for key in (first, limits.own_key(UUID(keys.org), "openai") if family_key else primary):
+        _limit(keys, key, "exhausted", session, until=LATER)
+    rows = _rows(keys, None)
+    figures = [_figure(summary.org_figure(rows, T0, fable=False, provider=name)) for name in ("claude", "openai")]
+    assert figures == [_expected(0, 1)] * 2
 
 
 def test_a_row_only_to_look_at_is_in_no_figure() -> None:

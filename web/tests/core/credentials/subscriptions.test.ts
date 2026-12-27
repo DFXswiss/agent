@@ -2,7 +2,7 @@
 // each record verified and opened (only label, note, address, status, use and the reading leave), the devices that can
 // log one in, the login request of a further subscription, the owner's changes of a record of either program sealed
 // again with the mirror of the use, and removal.
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { b64uDecode } from '../../../src/core/encoding/b64u';
 import { fromUtf8 } from '../../../src/core/encoding/bytes';
 import { openRequest } from '../../../src/core/crypto/request';
@@ -176,6 +176,64 @@ describe('loadSubscriptions', () => {
     expect(await entry()).toMatchObject({ status: 'unverifiable', code: 'author_not_writer' });
     blockOrg(t.store, t.org, { code: 'log_fork', stored: null, served: null, lh: null });
     expect(await entry()).toMatchObject({ status: 'unchecked', code: 'author_not_writer', name: null, use: null });
+  });
+
+  it('keeps the failure of one record to its row, and hands on every row as soon as it is read', async () => {
+    const { t, hub } = await world();
+    await hub.add(A, body({ name: 'First' }), { reading: reading(40) });
+    await hub.add(B, body({ name: 'Second' }), { reading: reading(10) });
+    await hub.add(C, body({ name: 'Third' }), { reading: reading(70) });
+    hub.failGet.set(B, new HubError('unavailable', 503));
+    const parts: string[][] = [];
+    const names = (rows: readonly { id: string; name: string | null }[]) => rows.map((row) => row.name ?? row.id);
+    const found = await loadSubscriptions(t.context, (rows) => parts.push(names(rows)));
+    // one more row with each part, always in the order of the list
+    const order = [B, 'First', 'Third'];
+    expect(parts.map((part) => part.length)).toEqual([1, 2, 3]);
+    for (const part of parts) expect(part).toEqual(order.filter((name) => part.includes(name)));
+    expect(found[0]).toMatchObject({
+      id: B,
+      status: 'unchecked',
+      code: 'unavailable',
+      name: null,
+      email: null,
+      use: null,
+      mailbox: null,
+    });
+    expect(found.slice(1).map((item) => item.status)).toEqual(['logged_in', 'logged_in']);
+    // read again: the rows shown stay until their record is read, one no longer listed goes at once
+    hub.failGet.clear();
+    await hub.add(C, body({ name: 'Renamed' }), { reading: reading(70) });
+    hub.rows.delete(A);
+    parts.length = 0;
+    await loadSubscriptions(t.context, (rows) => parts.push(names(rows)), found);
+    expect(parts).toHaveLength(2);
+    expect(parts[0]).toHaveLength(2);
+    expect(parts[1]).toEqual(['Second', 'Renamed']);
+  });
+
+  it('shows the other rows while the read of one record hangs', async () => {
+    const { t, hub } = await world();
+    await hub.add(A, body({ name: 'First' }), { reading: reading(40) });
+    await hub.add(B, body({ name: 'Second' }), { reading: reading(10) });
+    // the hub lists C first: its answer is held
+    await hub.add(C, body({ name: 'Third' }), { reading: reading(70) });
+    let release = () => undefined as void;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const send = t.client.request;
+    t.client.request = (async (method: string, target: string, options?: never) => {
+      if (target.endsWith(C)) await held;
+      return send(method, target, options);
+    }) as typeof send;
+    let last: (string | null)[] = [];
+    const read = loadSubscriptions(t.context, (rows) => {
+      last = rows.map((row) => row.name);
+    });
+    await vi.waitFor(() => expect(last).toEqual(['Second', 'First']));
+    release();
+    expect((await read).map((row) => row.name)).toEqual(['Second', 'First', 'Third']);
   });
 
   it('needs the platform log only for a log with a platform device', () => {

@@ -5,8 +5,11 @@ from __future__ import annotations
 
 from datetime import timedelta
 from typing import Any
+from uuid import UUID
 
+import psycopg
 import pytest
+from psycopg import sql
 
 from agent_hub.agents.combinations import CLAUDE_CODE
 from agent_hub.agents.combinations import CODEX as CODEX_PROGRAM
@@ -213,6 +216,79 @@ def test_a_full_vm_leaves_a_new_one_only_where_the_cpu_holds_it(desk: Desk) -> N
     assert "full(cpu need=4 free=0.80)" in refused.detail
     measure(desk, device, vm, 6000)
     assert decide(desk) == Placement(device.id, 2500)  # the join asks the device for no core
+
+
+@pytest.mark.parametrize("mode", ["force_generic_plan", "force_custom_plan"])
+def test_every_plan_reads_the_fresh_samples_by_their_index(
+    desk: Desk, owner: psycopg.Connection[Any], mode: str
+) -> None:
+    """A registration plans the read once for all values (`agent_hub.operations.rehearsal.KEEP_PLANS`), a placement for
+    its own: in both the fresh samples come by `metric_latest_recent`, never with the whole table, which keeps the last
+    sample of every ended session. And both build the samples once and join them to nothing, so no estimate can make a
+    plan compare every session with every sample."""
+    device = desk.scene.device
+    vm = vm_with(desk, device)
+    now = desk.hub.clock()
+    owner.execute(
+        "INSERT INTO hub.metric_latest (entity_kind, entity_id, ts, device_id, state, mem_used_bytes)"
+        " SELECT 'session', md5('ended-' || n)::uuid::text, %s - make_interval(mins => 5 + n * 7919 %% 20011),"
+        " %s, 'stopped', 1 FROM generate_series(1, 20000) n",
+        (now, device.id),
+    )
+    owner.execute("VACUUM ANALYZE hub.metric_latest")
+    values = {
+        "wg": UUID(desk.wg),
+        "device": None,
+        "fresh": now - sessionvms.FRESH,
+        "refused": now - sessionvms.REFUSED_FOR,
+        "await": now - sessionvms.AWAIT,
+    }
+    text = sessionvms.STATEMENT
+    for number, name in enumerate(values, start=1):
+        text = text.replace(f"%({name})s", f"${number}")
+    with desk.hub.pool.connection() as connection:
+        connection.execute(sql.SQL("SET LOCAL plan_cache_mode = {}").format(sql.Identifier(mode)))
+        connection.execute(f"PREPARE probe (uuid, uuid, timestamptz, timestamptz, timestamptz) AS {text}")
+        run = sql.SQL("EXECUTE probe ({})").format(sql.SQL(", ").join(map(sql.Literal, values.values())))
+        plan = "\n".join(row[0] for row in connection.execute(sql.SQL("EXPLAIN (ANALYZE) ") + run))
+        found = [row[1] for row in connection.execute(run) if row[1] is not None]
+        connection.execute("DEALLOCATE probe")
+    assert found == [vm]
+    assert "metric_latest_recent" in plan, plan
+    assert "Seq Scan on metric_latest" not in plan, plan
+    lines = [line.strip() for line in plan.splitlines()]
+    above = [lines[number - 1] for number, line in enumerate(lines) if "CTE Scan on sampled" in line]
+    assert above, plan
+    assert all(line.startswith("InitPlan") for line in above), plan  # read once, before the rows
+
+
+def test_the_read_of_every_device_finds_the_samples_as_the_read_of_one_does(desk: Desk) -> None:
+    """The two statements read the samples in two ways: a session with a sample, one whose sample names no memory, one
+    whose sample is old and one without any answer alike."""
+    device = desk.scene.device
+    vm = vm_with(desk, device)
+    sessions = [desk.started()[1] for _ in range(3)]
+    for session in sessions:
+        desk.execute("UPDATE hub.session SET vm_id = %s, state = 'working' WHERE id = %s", vm, session)
+    unnamed, old, _without = sessions
+    desk.hub.clock.advance(-sessionvms.FRESH.total_seconds())
+    sample(desk, device, "session", old, mem_used_bytes=MIB)
+    desk.hub.clock.advance(sessionvms.FRESH.total_seconds())
+    sample(desk, device, "session", unnamed)
+    now = desk.hub.clock()
+    values = {
+        "wg": desk.wg,
+        "fresh": now - sessionvms.FRESH,
+        "refused": now - sessionvms.REFUSED_FOR,
+        "await": now - sessionvms.AWAIT,
+    }
+    found = []
+    with desk.hub.pool.connection() as connection:
+        for text, one in ((sessionvms.STATEMENT, None), (sessionvms.DEVICE_STATEMENT, device.id)):
+            rows = connection.execute(text, {**values, "device": one}).fetchall()
+            [body] = [row[2] for row in rows if row[1] == vm]
+            found.append(sorted((row[3] or 0, row[4]) for row in body["sessions"]))
+    assert found[0] == found[1] == [(0, False), (0, False), (0, True), (400 * MIB, True)]
 
 
 # --- which VM takes one ---

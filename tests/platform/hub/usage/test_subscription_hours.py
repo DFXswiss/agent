@@ -466,3 +466,8 @@ def test_the_longest_span_stays_within_the_contract() -> None:
     # and one more when the hour changes before the figures are read
     begun = query.begun(now + timedelta(hours=1))
     assert -(-(begun.until - begun.since) // hours.HOUR) == 2210
+    # but never another one, however long the work waited: with whole hours the longest span begins one hour earlier
+    late = now + timedelta(minutes=59, seconds=59)
+    query = hours.checked(format_time(late - timedelta(days=92)), None, "0", late)
+    begun = query.begun(late + timedelta(minutes=61))
+    assert (begun.since, begun.until) == (query.since, query.since + timedelta(hours=2210))

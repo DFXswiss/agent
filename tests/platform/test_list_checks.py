@@ -23,6 +23,8 @@ ROOT = Path(__file__).resolve().parents[2]
 WORKFLOW = ROOT / ".github" / "workflows" / "platform-pr-check.yml"
 TIMES = "docs/platform/measurements/response-times.csv"
 ROUTES = "docs/platform/hub-call-inventory/routes"
+ENTRIES_OF_RUNS = RESULTS.removesuffix(".csv")
+TASK = "01a2b852-4481-792b-b74a-ad21e12f5c24"
 A, B = "GET /a", "GET /b"
 OLD = f"2026-12-20T12:00:00Z,{RUN}"
 RED = f"{FRESH},1.000,4,fail"
@@ -330,8 +332,14 @@ def test_a_touched_run_without_its_row_holds_by_its_own_check_and_never_the_ligh
     heavy, rows = with_rows(repository, 0)
     assert (heavy["state"], heavy["level"], rows["state"]) == ("success", "warning", "failure")
     assert heavy["description"] == f"Judged by `heavy test rows`. Heavy test runs: 0 ignored, 1 failed: {ONE}"
-    repository.rows[ONE] = f"{RED},2027-01-10T00:00:00Z"
-    assert with_rows(repository, 0)[1]["state"] == "success"  # ignored (ADR-2777)
+    repository.rows[ONE] = f"{RED},2026-12-26T00:00:00Z"
+    assert with_rows(repository, 0)[1]["state"] == "failure"  # a line of the CSV file names no repair (ADR-3374)
+    repository.rows[ONE] = RED
+    repository.write(f"{ENTRIES_OF_RUNS}/README.md", "What these files are.\n")
+    repository.save()
+    lists.heavy.results.ignore(repository.root / RESULTS, ONE, "2026-12-26T00:00:00Z", NOW, TASK)
+    assert with_rows(repository, 0)[1]["state"] == "success"  # ignored (ADR-2777) while its task repairs it
+    shutil.rmtree(repository.root / ENTRIES_OF_RUNS)
     repository.rows[ONE] = f"{RED},2099-01-10T00:00:00Z"
     assert with_rows(repository, 0)[1]["state"] == "failure"
     repository.rows[ONE] = f"2026-12-24T11:30:00Z,{RUN}"

@@ -1,6 +1,7 @@
 # ADR-1963: The access decision reads a prepared candidate list
 
 Status: Accepted (2026-12-22), option C of #1942.
+Amended on 2026-12-27: the lists hold the subscriptions of the second agent program as well, released by the one rule of both programs (sections 1, 2 and 5).
 Builds on [ADR-1191](1191-every-hub-api-call-answers-within-100-ms.md) section 4, [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) section 3 and [ADR-788](788-one-rule-for-the-subscription-list-and-placement.md); keeps the record verdict of [ADR-082](082-agent-own-identity.md) section 9.14 and the rule [E-66](../KONZEPT.md#e-66).
 
 - [KONZEPT](../KONZEPT.md): [E-87](../KONZEPT.md#e-87), [E-66](../KONZEPT.md#e-66), [E-73](../KONZEPT.md#e-73)
@@ -35,6 +36,9 @@ A 100 ms repair is never behind a feature switch (ADR-1191 section 6, CONTRIBUTI
 - the record's verdict (`verified` or `unverifiable`) with the author's signing key and its MAC (section 3) and the key ID;
 - the versions it was built from (section 2) and the time it was built.
 
+A subscription of the second agent program has a row like every other one, released by its use; the database writes the use of one an organization holds ([ADR-1882](1882-review-2-prefers-the-accepted-second-program-model.md), amendment of 2026-12-27).
+Its kind and whether it is the primary record are read live with the row (`candidate_rows.Program`), and it is never among the releases the first program's walk ranks.
+
 No name, no reading, no text of a record and no secret is stored.
 `hub.access_candidate_list` holds one row per organization and mode with the versions of the organization's release set and the number of its rows, under a MAC of the hub's key (section 2), so a release that is missing from the table, or a row removed behind the hub's back, is seen as well.
 
@@ -56,7 +60,7 @@ The union is ordered by record ID, newest first; the decision orders its candida
 ### 2. Versions, and never a stale row
 
 Each row carries the versions of the data it was built from: the record's `version` and `updated_at`, the owner, the use's `set_at` and the key ID of its MAC; the basis of its verdict is bound by the MAC (section 3).
-Each list row carries the organization's log head, the platform log's head (only in the mode with the verified platform state: without it neither the rule nor a verdict depends on that log) and the number and newest `set_at` of the uses that name the organization or the pool.
+Each list row carries the organization's log head, the platform log's head (only in the mode with the verified platform state: without it neither the rule nor a verdict depends on that log) and the number and newest `set_at` of the uses that name the organization or the pool, of either program.
 It also carries the number of rows the list was written with and a MAC over the organization, the mode, the versions and that number (`candidate_rows.list_mac_of`).
 The decision reads the organization's rows of its mode with the current versions in one statement (`agent_hub.models.candidate_rows.READ`), newest change first as the rule orders its releases.
 A row whose versions differ from the current ones or whose MAC does not verify, and every release the list does not hold while the list's versions differ, is judged through the current path in the request.
@@ -112,7 +116,7 @@ The decision reads at selection time, never from a row: the session's device's e
 The membership and the admin role a release depends on enter the list's versions through the organization's log head, and the release rule is judged again when it moved.
 The selection figure, the release of a used-up subscription and the deferral are computed from the live reading and limit with the request's time (`product`, `quotas.subscription_state`).
 The row of "My subscriptions" of a candidate (`summary.shared_row`) is made only for the log of a candidate that ends up excluded, as the log shows its figure.
-The decision log keeps every candidate as before (`hub.access_decision`), and the outage check of an organization (`access.org_outage`) reads the same list.
+The decision log keeps every candidate as before (`hub.access_decision`), and the outage check of an organization (`access.org_outage`) reads the same list, over the subscriptions of both agent programs.
 
 ### 6. Rule E-66
 

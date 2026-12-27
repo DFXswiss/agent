@@ -17,7 +17,7 @@ from agent_hub.crypto.keys import Identity
 from agent_hub.models import verdict_key
 from agent_hub.models.verdict_key import VerdictKey
 from tests.platform.hub.models.support import Keys
-from tests.platform.hub.models.test_access import T0
+from tests.platform.hub.models.test_access import T0, org_further
 from tests.platform.hub.orgs.support import REGISTERED, insert_identity
 from tests.platform.hub.usage.support import window
 
@@ -52,6 +52,47 @@ def owners(keys: Keys, count: int) -> list[str]:
         )
         found.append(user)
     return found
+
+
+PROGRAM = "openai_subscription"
+"""The kind of the second agent program's subscriptions."""
+
+
+def programs(keys: Keys, count: int, *, forged: bool = False) -> list[UUID]:
+    """`count` subscriptions of the second agent program the organization holds, the first one its primary record,
+    sealed and signed by its admin (`forged`: by a member who is none), each with a reading of its own; their IDs."""
+    scene = keys.bill.scene
+    author = scene.reader if forged else scene.admin
+    return [
+        UUID(org_further(keys, author, float(number % 90), PROGRAM, primary=number == 0)) for number in range(count)
+    ]
+
+
+def seeded(keys: Keys, kind: str, count: int, *, forged: bool = False) -> list[UUID]:
+    """`count` subscriptions of the organization of one `kind`: further ones of its members (`seed`), or the ones of
+    the second agent program it holds (`programs`)."""
+    if kind == PROGRAM:
+        return programs(keys, count, forged=forged)
+    return seed(keys, owners(keys, 2), count, signer=Identity.generate().sig if forged else None)
+
+
+def pin(keys: Keys, session: str) -> None:
+    """The session's task is pinned to the second program's subscription (`hub.task_combination`, ADR-1027)."""
+    keys.execute(
+        "INSERT INTO hub.task_combination (task_id, agent_program, provider_family, access_kind, created_at)"
+        " SELECT task_id, 'codex-app-server', 'openai', 'subscription', %s FROM hub.session WHERE id = %s",
+        T0,
+        session,
+    )
+
+
+def ended(keys: Keys, kind: str, record: UUID) -> None:
+    """The subscription serves the organization no more: its use is gone, or, for one of the second program the
+    organization holds, names nobody (its admin's choice)."""
+    if kind == PROGRAM:
+        keys.execute("UPDATE hub.subscription_use SET orgs = '[]' WHERE credential_id = %s", record)
+    else:
+        keys.execute("DELETE FROM hub.subscription_use WHERE credential_id = %s", record)
 
 
 def seed(keys: Keys, holders: list[str], count: int, *, ct_bytes: int = 2048, signer: Any = None) -> list[UUID]:

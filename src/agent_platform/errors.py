@@ -1274,8 +1274,8 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
     ),
     ("hub_refused", "mode_needs_instruction"): (
         "An agent inside a platform session cannot switch on a mode here: use the operation task.mode with a quote of "
-        "the instruction, or work on without the mode and name in your last answer, as a remaining point, that a "
-        "person switches it on in the task page."
+        "the instruction, or work on without the mode and say in your last answer that it "
+        "stayed off."
     ),
     ("hub_refused", "mode_stays_on"): (
         "An agent inside a platform session cannot switch the coordinator off while the task has an open pull "

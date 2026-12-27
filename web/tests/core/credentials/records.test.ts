@@ -167,6 +167,17 @@ describe('bodies', () => {
       origin: 'login_token',
       expiresAt: '2026-11-23T20:00:00.000Z',
     });
+    const program = { token: 'program-token-not-real', expires_at: '2026-12-31T12:00:00.000Z' };
+    expect(summarize('openai_subscription', { ...program, email: 'own@example.com' })).toEqual({
+      kind: 'openai_subscription',
+      email: 'own@example.com',
+      expiresAt: '2026-12-31T12:00:00.000Z',
+    });
+    expect(summarize('openai_subscription', { relogin: 'logged_out' })).toEqual({
+      kind: 'openai_subscription',
+      email: null,
+      expiresAt: null,
+    });
     expect(summarize('mailbox', MAILBOX)).toEqual({
       kind: 'mailbox',
       email: 'claude@example.com',

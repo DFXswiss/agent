@@ -798,7 +798,7 @@ def _account_commands(tree: Tree) -> None:
         words=(
             "zustand konto überblick lage entscheidung offene tasks anzahl in arbeit wartet frage kein agent account"
             " overview whoami state situation attention decision open count in progress waiting no agent"
-            " offene schritte was muss ich tun open steps what must i do"
+            " mir zugewiesene tasks offene schritte tasks assigned to me open steps"
         ),
         then="agent-platform org list",
     )
@@ -811,7 +811,7 @@ def _account_commands(tree: Tree) -> None:
     sub.add_argument(
         "--steps",
         action="store_true",
-        help="your user's open steps: what only they can do, the most urgent and longest waiting first",
+        help="the tasks assigned to your user, the most urgent and longest waiting first",
     )
     sub.add_argument("--org", help="with --attention or --overview: only this organization")
     sub = tree.add(
