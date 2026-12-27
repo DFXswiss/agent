@@ -83,7 +83,7 @@ places and their reasons are listed there.
     Missing right → `403 forbidden` (never reveals existence of foreign objects: unknown and forbidden IDs both return `404 not_found` for reads, `403 forbidden` for writes on known scopes).
 - Topic: Read log
   - Rule: Every authenticated `GET` appends an `audit` row `read.<resource>` before its answer leaves the hub (a read that cannot be recorded is `503 unavailable`); repeats of the same read key (actor, target, scope IDs, result, query) within 300 s are counted in one `audit.repeat` row at the end of the window;
-    the position parameters a feed route declares (`read_cursor`: `cursor` of `GET /v1/device/pull`, `after` of `GET /v1/device/github-events`, `after` of `GET /v1/scopes/{scope_id}/events`) are no part of the query in the key, so the polls of one feed by one reader repeat one key (ADR-063 §3, addendum of 2026-12-14);
+    the position parameters a feed route declares (`read_cursor`: `cursor`, `kinds`, `limit`, `ref` and `heads` of `GET /v1/device/pull`, `after` of `GET /v1/device/github-events`, `after` of `GET /v1/scopes/{scope_id}/events`) are no part of the query in the key, so the polls of one feed by one reader repeat one key (ADR-063 §3, addendum of 2026-12-14, and ADR-3022);
     `before`, which pages back through history, stays part of the key;
     `GET /v1/stream` writes `read.stream` and `read.stream.terminal` per watched session (ADR-063 §3).
     While another transaction holds the global audit lock, the read does not wait for it: its row is committed to `hub.audit_read_wait` before the answer leaves and appended to `audit` by the read log's sweeper, whose passes run every 5 s and go on while the lock is free, with no promise of a time (ADR-063 §3, amendment of 2026-12-18; `02-data-model.md` §2.9).
@@ -1129,6 +1129,11 @@ The platform never writes an allowed-signers list: a retired key's line is remov
     counted by the hub, owner rule 2026-12-10): `summary` is the answer of `GET /v1/orgs/{org}/attention/summary` for every org the caller is an active member of, newest org first as in `GET /v1/me`;
     `total` every counter summed over them – the start page's tiles, their sum and "Finished today" over every organization of the user, computed by the hub and shown by the web client and `status --overview` as they are
     (while the web client's feature `start_net_free` is on, its start page shows them as numbers without tasks, each a link to the sub-page of its situation, which shows its numbers as well, 06-web.md §4.0, ADR-1189 §5 and §9)
+- Endpoint: `GET /v1/me/open-steps` **(new, ADR-2911)**
+  - Right: user (rows of readable workgroups only)
+  - Request → Response: `?before=&limit=` → `{items:[{task:task_row,attention:attention_row}],next_before,total}`: the tasks that wait for the caller (`needs_decision/assigned` with the caller as `ref_id`) across every organization of the caller, `total` their number whatever the page;
+    first the most urgent (`urgent`, `high`, `normal`, `low`), within an urgency the longest waiting; `limit` default 50, max 100; read log `read.me.open_steps`.
+    A step a session recorded with `person.request` (§9) stays in the list until its task is closed, whatever its status
 - Endpoint: `GET /v1/orgs/{org}/people/agents`
   - Right: org:member (open tasks of readable workgroups only)
   - Request → Response: `?after=&limit=` (KOR-52, ADR-095 §5) → `{people:[{owner_id,agents,needs_decision,blocked,working,subagents_active}],next_after}`: per responsible person (task owner) the number of open main agents (tasks not `closed`), of those waiting for a decision, stuck and running (attention category) and the active subagents;
@@ -3859,8 +3864,12 @@ and status only and not retried; the notification stays in the app.
 - ADR-1892 (switch `org_subscriptions`): an active admin's `claude.login`, `mailbox.check` and `vnc.open` of an organization's subscription name the organization (`org_id`, and `owner` in the sealed body, also in every follow-up).
   They go to, are delivered to and stay with a device that holds the organization's key while the sender is an active admin (`store.serves`), and the device end of such a `vnc.open` tunnel is admitted by the same rule.
 - Endpoint: `GET /v1/vnc/{request}` (WebSocket)
-  - Right: user (owner) of an active `vnc.open` root signed with the user's own identity (never an agent's), connecting with a key that acts with that identity (a browser session or an agent that signs with its user's identity; never an agent with its own identity)
+  - Right: user (owner) of an active `vnc.open` root signed with the user's own identity (never an agent's), connecting with a key that acts with that identity (a browser session or an agent that signs with its user's identity; never an agent with its own identity, except with the person's pass below)
   - Request → Response: the client's end of a VNC tunnel (ADR-106 §3): `{"type":"paired"}` once the device joined, then binary records relayed unchanged (end to end encrypted, at most 16 400 bytes each); refused before anything is relayed otherwise
+- Endpoint: `POST /v1/vnc/{request}/passes`
+  - Right: user (owner) as for `GET /v1/vnc/{request}`, and never an agent, local or hosted (`403 forbidden` at the gate, `agent_hub.agents.scope.EXCEPTIONS`)
+  - Request → Response: `{}` → `{pass,expires_in}`: a pass to this one screen for the helper on the person's computer (ADR-106 §3a), 32 random bytes, valid for 60 seconds and one use; a new one replaces the one before; the hub keeps only its SHA-256, in memory
+  - The helper opens `GET /v1/vnc/{request}` with it: a key of the same user, also an agent's with its own identity, that presents the unused pass in the header `Agent-Screen-Pass` holds the client's end; the pass is used up, and a wrong one is refused before anything is relayed
 - Endpoint: `GET /v1/sessions/{session}/terminal/{request}` (WebSocket)
   - Right: task:read on the session's task, the user of an active `terminal.attach` root (signed by the user or the user's agent, E-49)
   - Request → Response: the person's end of a terminal tunnel (ADR-544): `{"type":"paired","session","access"}` once the device joined - `access` `write` for `task:write` (a support `write` release included), else `read` -, then binary records relayed unchanged (one SSH connection inside the records of ADR-106);
@@ -4130,8 +4139,8 @@ row a reader does not see.
     The runner takes the VMs of `order` first, passes the `withheld` ones over and keeps its room check for every VM - no limit, no refusal, no VM started for the count alone (ADR-1872, 05-runner.md §3.3.3).
     It also names `test_rule`, the test programs whose `workvm_exec` the runner refuses so that they run in a test VM of `test.run` (null while the switch `tests_in_run_vm` is off; ADR-1594, 13-work-vm.md §12.1a).
     It also names `test_run_files`, the limits and the time of the result files a `test.run` hands over (null while the switch `test_run_files` is off, absent from an older hub: the runner then refuses a run that names files; ADR-2488, 13-work-vm.md §12.2c).
-    It also names `question_rule` `{reasons}`, the closed list of what only a person can do (`sign_in`, `missing_access`, `reserved_approval`, `order_conflict`): the runner refuses a `human.question`, `human.approval` or `person.request` of a main session whose `reason` the list does not name
-    (`question_needs_reason`, §9) and hands the rule with the start of a main session to a guest of the change `WORK-THROUGH`, which refuses `AskUserQuestion` instead of passing it on; null while the switch `work_through` is off, and absent from an older hub, which an older runner reads past (ADR-2194, `contracts/changes/QUESTION-RULE.md`).
+    It also names `question_rule` `{reasons}`, the closed list of what only a person can do (`sign_in`, `missing_access`, `reserved_approval`, `order_conflict`, `security`): the runner refuses a `person.request` of a main session whose `reason` the list does not name
+    (`question_needs_reason`, §9) and hands the rule with the start of a main session to a guest of the change `WORK-THROUGH`, which before the change `OPEN-STEPS` refuses `AskUserQuestion` only with it (a newer guest always, ADR-2911); null while the switch `work_through` is off, and absent from an older hub, which an older runner reads past (ADR-2194, `contracts/changes/QUESTION-RULE.md`).
     It also names `warm_pool`, whether the device keeps warm reserve VMs - its warm session VM and its warm work VMs - before any demand: the switch `warm_vm_pool`; false, and absent from an older hub, means VMs only on demand (ADR-1824, 05-runner.md §3.2, 13-work-vm.md §7).
     It also names `decisions` (ADR-820, rule E-76, work package WP-00): what a device used to decide from its own settings - `vm_size`, `idle`, `queue`, `pool`, `workvm`, `context`, `log_max_mib`, `browser`, `guest_operator_root` -, stored by the hub per field as the platform default, a default per device kind and an override per device (`hub.device_decision`, `agent_hub.device.decisions`);
     a leaf without a value is left out, and the runner then refuses the work that needs it (`decision_missing <field>`) instead of a default of its own; an older runner reads past it (`contracts/changes/ADR-820-DECISIONS.md`).
@@ -4186,7 +4195,7 @@ row a reader does not see.
 
 Usage billing and prepaid credit (KOR-31) are specified in `12-billing.md`: the endpoints `GET /v1/orgs/{org}/billing`
 (org:member), `GET /v1/workgroups/{wg}/charges` (wg:read) and `GET /v1/tasks/{task}/charges` (task:read) (section
-6; both charge lists `?before=&limit=` optional, §1 Pagination), the `billing` object of `GET /v1/device/state` (section 5) and the outbox item `runtime` (section 4).
+6; both charge lists `?before=&limit=` optional, §1 Pagination; the billing `?limit=` and `?part=&before=&limit=` optional), the `billing` object of `GET /v1/device/state` (section 5) and the outbox item `runtime` (section 4).
 
 `GET /v1/tasks/{task}/consumption` (task:read, read log `read.task.consumption`; [ADR-477](../adr/477-what-every-task-has-consumed.md)):
 what the task has consumed → `{task_id, at, measured_at|null, sample_seconds: 15, total: {sessions, workvms, requests,
@@ -4234,6 +4243,7 @@ price list of the USD equivalent, the same for every organization → `{currency
 vcpu|memory|disk|egress|mac, unit, price_usd (exact decimal string), source: {provider, product, region, url},
 read_on, valid_from, created_at}], in_force: {vcpu, memory, disk, egress, mac: price_id|null}}`, newest valid-from
 first.
+With `?before=&limit=` (both optional, `limit` 1-200, default 50) one page in the same order with `next_before` and `total`, every price of the list counted up to 10001; `in_force` stays that of the whole list, also when its entry is on another page (`contracts/changes/LISTS-BILLING.md`).
 The operator adds entries (`agent-hub consumption price add`); `404 not_found` for anyone who is no admin of the
 organization.
 
@@ -5336,7 +5346,8 @@ The agent tool's `deploy pending` and `deploy sign` (ADR-849 step 7) read the op
 
 A measuring run renews every row of the two lists of a core repository at one commit of develop (`agent_hub.measuring`).
 No feature switch: the repositories of `measuring/repositories.json` that the organization lists can be measured.
-A start writes only the run; the job `measuring.plan` plans its VMs outside of the request, once the hub holds both lists of the run's commit, the newest head of develop at the start (`lists_moved`: they changed before the plan, `lists_not_read`: not held within 15 minutes; both end the run).
+A start writes only the run; the job `measuring.plan` plans its VMs outside of the request, once the hub holds both lists of the run's commit, the newest head of develop the hub knew at the start (`lists_moved`: they changed before the plan, `lists_not_read`: not held within 15 minutes; both end the run).
+After a lost delivery of a push the hub knows the head before it until the pull reader's next read, and a start measures that one.
 The job `measuring.place` puts the VMs on runner devices (spec 16 §18.1b).
 
 - Method and path: `GET /v1/orgs/{org}/measuring-runs?before`
@@ -6650,6 +6661,7 @@ except that an item never stored before may be resent with new bytes after `rese
 An `event` item whose only
 failure is E6 (`epoch_stale`) gets `status:"reseal"`; processing of the batch stops there (`acked_through` =
 previous item) and the runner re-seals it with the current epoch.
+An `event` item of kind `workvm.run` or `workvm.state` from an older runner is acknowledged (`ok`) and gets its receipt, but the hub stores no event and writes no audit row for it (rule 3a of `agent_hub.outbox.process`, [ADR-3022](../adr/3022-what-the-hub-stops-keeping.md)).
 The hub applies the leading `metrics` items before the batch's events, so the batch does not hold the scope heads for them (`agent_hub.outbox.process.early_items`, ADR-1191).
 The answer is that of the request order, and after a reseal no later item is applied.
 Before any other step the hub locks the work VMs of the batch's new `metrics` items that have no newest row within the
@@ -7869,33 +7881,37 @@ original released its slot (`failed`, `expired`), or with other content (e.g. an
 - Type: `human.question`
   - Params: `{question,reason?}`
   - Formal checks (runner): 1–4000 chars; `reason` a reason name; main sessions only (a subagent ⇒ `denied`, `rights_denied`) (KOR-39, ADR-076 §3)
-  - Question rule (ADR-2194, the switch `work_through`): while the device state names `question_rule` (§6.1), a main session of a guest with the change `WORK-THROUGH` whose start carried the rule must name in `reason` one of its reasons - `sign_in` (a login, captcha or second factor),
-    `missing_access` (a missing right, connection or secret), `reserved_approval` (an approval the rules reserve for a person, such as production), `order_conflict` (a contradiction to an explicit order of the person or a change of its decided core) -, else the pre-check refuses it with
-    `question_needs_reason` and the sentence that tells the session to evaluate the existing solutions, decide by the principle "consistent with what exists, and professional", record the decision with its reason and go on; registered `rejected` like every local refusal.
-    Without the rule a `reason` is not checked, but it is not dropped: it travels with the operation, the situation view shows it with the question, and the task a `person.request` captures ends its description with it ("not checked" is never "not displayed or conveyed").
-    The runner reads whether the start the session's guest accepted handed it the rule from its own store (`runner.session_question_rule`), also after a restart of the daemon, so a question the guest passed on from `AskUserQuestion` is never refused, except in the cases the next sentences name.
+  - Refused for every session (ADR-2911, no switch): the runner's pre-check refuses it with `question_needs_reason` and the sentence that tells the session to decide by the principle "consistent with what exists, and professional", record the decision with its reason and go on,
+    and to record what only a person can do as an open step (`person.request`); registered `rejected` like every local refusal.
+    The hub refuses it for every runner: a main session's `rejected` with `question_needs_reason` (check H4a), a subagent's `denied` with `rights_denied` (check H4).
+    A question asked before this rule stays open and visible until a person answers it.
+  - Question rule (ADR-2194, the switch `work_through`): while the device state names `question_rule` (§6.1), a main session of a guest with the change `WORK-THROUGH` whose start carried the rule must name in the `reason` of a `person.request` one of its reasons - `sign_in` (a login, captcha or second factor),
+    `missing_access` (a missing right, connection or secret), `reserved_approval` (an approval the rules reserve for a person, spending money or an irreversible act), `order_conflict` (a contradiction to an explicit order of the person or a change of its decided core), `security` (a security message) -,
+    else the pre-check refuses it with `question_needs_reason`.
+    Without the rule a `reason` is not checked, but it is not dropped: the task a `person.request` captures ends its description with it ("not checked" is never "not displayed or conveyed").
+    The runner reads whether the start the session's guest accepted handed it the rule from its own store (`runner.session_question_rule`), also after a restart of the daemon.
     Since #2335 the runner keeps every start as an attempt with the rule it handed and the form of acknowledgement its guest gives (`runner.session_question_attempt`, `ack_form` `attempt`, `rule` or `none`), and it records only the rule it stored with the attempt the guest acknowledges in that form.
     A guest with the change `WORK-THROUGH-HANDOVER` that received `question_attempt` names it in its `sandbox_ready` record together with `question_rule`; the runner then takes the stored rule of exactly that attempt, never the one `question_rule` names, and only for an attempt of the form `attempt`.
     A record that names `question_rule` alone (`WORK-THROUGH-ACCEPTED`, #2310) counts only for the newest outstanding attempt of the form `rule` that handed exactly that rule, and a record that names neither field counts only while the newest outstanding attempt is of the form `none`.
     The guest and the pre-check agree about every start the runner recorded an attempt for and the guest acknowledged in the form that attempt expects.
     An acknowledgement that matches no outstanding attempt in that form - also one that names neither field while no attempt of a guest that names neither is the newest outstanding one - changes nothing and is logged (`runner.rules question_ack_unmatched`).
     The one remaining exception is a guest with `WORK-THROUGH` alone after a retried start that changed the rule, until the next start (ADR-2194, question gate decision 6).
-    After an unmatched acknowledgement, for example for a start an older runner prepared, the previous record stays until the next start: with a rule it refuses every question the guest passes on, without one (or without a record) the session is unchecked until then.
-    The tool `AskUserQuestion` carries no reason: while the start held the rule the guest denies it (rule 2, `question_needs_reason` of `contracts/mcp/hook-deny-reasons.json`) and requests no `human.question`.
+    After an unmatched acknowledgement, for example for a start an older runner prepared, the previous record stays until the next start: with a rule the reason of a `person.request` is checked, without one (or without a record) it is not until then.
+    The guest denies the tool `AskUserQuestion` of every main session (rule 2, `question_needs_reason` of `contracts/mcp/hook-deny-reasons.json`) and requests no operation (guest change `OPEN-STEPS`).
   - Dedupe fields: –
   - Window: –
-  - Result: `{}` – succeeds at once; the task waits for a person (`needs_decision/question`) until the next prompt answers it
+  - Result: `{}` – of a question asked before ADR-2911: the task waits for a person (`needs_decision/question`) until the next prompt answers it
 - Type: `human.approval`
   - Params: `{question,reason?}`
-  - Formal checks (runner): as `human.question`, also the question rule
+  - Formal checks (runner): as `human.question`; refused like it (ADR-2911)
   - Dedupe fields: –
   - Window: –
   - Result: `{}` – as `human.question`, the view offers approve / decline (`needs_decision/approval`); the answer prompt starts with `Approved.` or `Declined.`
 - Type: `person.request`
   - Params: `{person,title,text,urgency?,reason?}`
-  - Formal checks (runner): `person` a user ID, title 1–120 chars single line, text 1–4000 chars, `reason` a reason name; main sessions only (as `human.question`), and the question rule of `human.question` (ADR-2194 decision 3: `person.request` follows the same list); the registration carries
+  - Formal checks (runner): `person` a user ID, title 1–120 chars single line, text 1–4000 chars, `reason` a reason name; main sessions only (as `human.question`), and the question rule named there; it is the open step of a person (ADR-2911); the registration carries
     `person_request` `{task_id,assignee_id,urgency?,meta_event}` (the task's `task.meta` sealed by the device);
-    the hub refuses `params_invalid` without it, for the task owner (the session asks as the agent of its task, ADR-636) or for anybody who is no active member or does not read the workgroup (ADR-351)
+    the hub refuses `params_invalid` without it or for anybody who is no active member or does not read the workgroup (ADR-351); the task owner may be named (ADR-2911)
   - Dedupe fields: –
   - Window: –
   - Result: `{task_id}` – the hub captured the task for the person when it accepted (`request_task_id`), owned by the task owner; the person is notified, each answer on its whiteboard and its close ping the session (`whiteboard.entry`, level `task`, `ref` = entry or task)
@@ -8208,6 +8224,7 @@ Texts a person or a session writes for a reader are no file contents and stay: t
   `host.exec` and `host.applescript` the sizes, flags and `stdout_sha256`/`stderr_sha256` instead of the output; `host.browser.*` the page's `ok`, `error`, `url`, `title` and `truncated` with `snapshot_sha256`, `value_sha256` and `image_format`/`image_sha256` instead of the snapshot, the evaluated value and the picture (a result answered from it has an empty snapshot and value,
   no picture and `truncated`); `host.file` a read's `content_sha256` instead of `content`; `web.request` status, headers, `body_bytes` and `body_sha256` instead of `body`; `test.run` its result without `tail`.
 - `test.run` and `workvm.run`: no `tail` and no `output` (only `output_bytes`; the run's `log` names only the size of a longer output and where it stays, ADR-080, addendum of 2026-12-12), `command` reduced as above (`""` when the first word is no plain word) with `command_bytes`, `command_sha256` and `command_lines` of the whole command.
+  Since [ADR-3022](../adr/3022-what-the-hub-stops-keeping.md) no `workvm.run` or `workvm.state` is written.
 
 A result another device stored reaches a session in its stored form: the original of a duplicate on another device answers without the content (no `test.run` is handed to another device since the ADR-631, addendum of 2026-12-12), every missing content marked (an output or a body empty and `truncated`, a pull
 request whose patches were left out `truncated` - the stored form sets it -, a job's excerpts empty and `cut`, a
@@ -8334,7 +8351,7 @@ With the hub's default such a request without a size gets 1 core; the runner ref
 `runner_outdated` (the hub refuses a registration of a runner older than its release that does not send what the hub needs to judge the operation; only to a device that announced `code.runner_outdated`, with `runner_outdated: {needs}`; `contracts/changes/RUNNER-OUTDATED.md`).
 Every other device reads for it the code of the same refusal before, by the operation's type (`params_invalid`, for a `github.merge` `rights_denied`), also in its lists of operations.
 `params_lost` (the hub cannot route a registration that names `handover` to the central executor of the operation's route, which kept the parameters of its pre-check: nothing ran, and a new attempt starts with a new route; §8.3, ADR-538 §4b point 1).
-`question_needs_reason` (a `human.question`, `human.approval` or `person.request` of a main session whose `reason` is none of the hub's question rule while it names one; the runner's pre-check, §9, ADR-2194; a guest without the change `WORK-THROUGH` reads it as `params_invalid` with the same message).
+`question_needs_reason` (every `human.question` and `human.approval` of a main session, and a `person.request` whose `reason` is none of the hub's question rule while it names one; the hub's check H4a and the runner's pre-check, §9, ADR-2911, ADR-2194; a guest without the change `WORK-THROUGH` reads it as `params_invalid` with the same message).
 Session failure reasons (in `session.state_reason`):
 `model_access_unavailable`, `vm_start_failed`, `vm_set_aside` (the workgroup's VM was set aside after a failed restart
 and no replacement could be made, HOT-34), `guest_unreachable`, `sandbox_failed`, `agent_start_failed`,
