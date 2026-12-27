@@ -255,9 +255,7 @@ describe('the links of a task', () => {
       ]),
     );
     // the search stopped at the number's task: four tasks searched, one more page to search
-    expect(screen.getByTestId('tasks.search.status')).toHaveTextContent(
-      'Searched the 4 most recent tasks.Search further',
-    );
+    expect(screen.getByTestId('tasks.search.status')).toHaveTextContent('Searched the 4 most recent tasks.');
     expect(t.client.of(`GET /v1/workgroups/${t.wg}/tasks`).some((call) => call.target.includes('before=c2'))).toBe(
       false,
     );
@@ -270,7 +268,7 @@ describe('the links of a task', () => {
     // a number no task holds: every page searched, then "no match"
     fireEvent.change(screen.getByTestId('task.links.search'), { target: { value: '99' } });
     expect(await screen.findByTestId('task.links.no-match')).toHaveTextContent('No task matches.');
-    expect(screen.queryByTestId('tasks.search.status')).toBeNull();
+    expect(screen.getByTestId('tasks.search.status')).toHaveTextContent('Searched every task.');
   });
 
   it('says why the hub refused a link: not found, invalid, or an ID of another link (then a new ID)', async () => {

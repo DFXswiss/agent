@@ -23,6 +23,7 @@ import { StartScreen } from '../../src/ui/screens/home/routes';
 import { SubscriptionsScreen } from '../../src/ui/screens/subscriptions/SubscriptionsScreen';
 import { credWorld, type CredWorld, storedRecord, SUBSCRIPTION } from '../core/credentials/world';
 import { T0 } from '../core/log/world';
+import { taskRow } from '../core/tasks/world';
 import {
   account,
   asked,
@@ -581,6 +582,50 @@ describe('the organization card of the start page', () => {
     expect(t.client.calls.some((call) => call.target.includes('situation=closed'))).toBe(false);
     fireEvent.click(screen.getByTestId('home.org-card.clear'));
     expect(screen.queryByTestId('home.org-card.result')).toBeNull();
+  });
+
+  it('shows ten of the tasks under a tile and leads to all of them, with the hub\'s number and the same filter', async () => {
+    const t = await world();
+    t.client.on(`GET /v1/orgs/${t.org}/tasks/counts`, () => ({
+      by_status: { todo: 12, inProgress: 0, completed: 1200 },
+      by_urgency: { low: 0, normal: 1212, high: 0, urgent: 0 },
+      by_overview: { working: 0, waiting: 12, no_agent: 0 },
+      by_situation: {
+        answer: 12,
+        person: 0,
+        merge: 0,
+        decision: 0,
+        stuck: 0,
+        paused: 0,
+        pull: 0,
+        result: 0,
+        todo: 0,
+        working: 0,
+      },
+      by_work_state: { merge: 10, waiting: 12, working: 0, noagent: 0, done: 1200 },
+      done_today: 1100,
+      total: 1212,
+    }));
+    t.client.on(`GET /v1/workgroups/${t.wg}/tasks`, () => ({
+      tasks: Array.from({ length: 12 }, (_, index) =>
+        taskRow(t, { task_id: `0190f000-0000-7000-8000-${String(700 + index).padStart(12, '0')}`, number: index + 1 }),
+      ),
+      next_before: null,
+    }));
+    start(t);
+    fireEvent.click(await screen.findByTestId('home.org-card.tile.waiting'));
+    const result = within(await screen.findByTestId('home.org-card.result'));
+    await waitFor(() => expect(result.getAllByTestId('tasks.row')).toHaveLength(10));
+    const all = result.getByTestId('home.org-card.show-all');
+    expect(all).toHaveTextContent('Show all 12');
+    expect(all).toHaveAttribute('href', `/o/${t.org}/tasks/all?work_state=waiting`);
+    // "Finished today" is a filter of its own on the Tasks page
+    fireEvent.click(screen.getByTestId('home.org-card.tile.done'));
+    expect(screen.getByTestId('home.org-card.show-all')).toHaveTextContent('Show all 1,100');
+    expect(screen.getByTestId('home.org-card.show-all')).toHaveAttribute('href', `/o/${t.org}/tasks/all?done_today=1`);
+    // ten tasks are all of them: no link
+    fireEvent.click(screen.getByTestId('home.org-card.tile.merge'));
+    expect(screen.queryByTestId('home.org-card.show-all')).toBeNull();
   });
 });
 

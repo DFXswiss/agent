@@ -21,7 +21,6 @@ import { filterKey, MINE, withOpen } from '../../../core/tasks/filters';
 import { formatNumber } from '../../../core/i18n';
 import { readableWorkgroups } from '../../../core/tasks/overview';
 import { workManagementOn } from '../../../core/work/features';
-import { OVERVIEW_LIMIT } from '../../calm/Overview';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
 import { useAppEnv } from '../../shell/context';
@@ -167,7 +166,7 @@ function TaskCard({
           wgs={wgs}
           state={listKey}
           showWorkgroup
-          limit={OVERVIEW_LIMIT}
+          short
           layout="list"
           card={false}
           since={since}

@@ -105,8 +105,8 @@ function AddLink({
   const wgs = useMemo(() => (wgsKey === '' ? [] : wgsKey.split(',')), [wgsKey]);
   // a number (`12` or `#12`) picks the task of that number, any other text searches the titles – both over the task
   // lists of the readable workgroups with the bounded search of the dashboard (`scan.ts`): the pages are read further
-  // until the number's task or a page of title matches is found, at most SCAN_PAGES pages per request, with the count
-  // of the tasks searched and "Search further"
+  // until the number's task or a page of title matches is found, SCAN_PAGES pages at once and then one after each pause,
+  // with the count of the tasks searched
   const number = /^#?(\d+)$/.exec(text.trim())?.[1] ?? null;
   const query = useMemo(
     () => ({ org: row.org_id, wgs, state: null, search: number === null ? text : '' }),
@@ -128,7 +128,7 @@ function AddLink({
   // work management on: a key picks the task it names, resolved through the hub (WM-08; `work/useKeyLookup.ts`); off,
   // and for a reader without the organization key, a key is searched as any other text
   const lookup = useKeyLookup(row.org_id, text);
-  const scan = useSearchScan(app.tasks, query, view, text.trim() !== '' && lookup.status === 'none', enough);
+  const scan = useSearchScan(app.tasks, query, view, text.trim() !== '' && lookup.status === 'none', enough, true);
   const candidates = useMemo(
     () =>
       lookup.status === 'found'
@@ -245,7 +245,7 @@ function AddLink({
           ))}
         </ul>
       )}
-      {text.trim() !== '' && <ScanStatus scan={scan} />}
+      {text.trim() !== '' && lookup.status === 'none' && <ScanStatus scan={scan} quiet={false} />}
       {code !== null && (
         <p className="text-sm text-red-800" role="alert" data-testid="task.links.error" data-code={code}>
           {code === 'conflict'

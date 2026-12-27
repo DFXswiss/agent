@@ -300,15 +300,14 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     reason: "the options of the query field's completion, at most OPTIONS_MAX (20) of core/query/complete.ts",
   },
   'src/ui/screens/tasks/TableView.tsx': {
-    count: 13,
+    count: 12,
     reason:
-      'a real table of every loaded row, a sliding window of TABLE_ROWS (200) of them rendered at a time ' +
-      '(RowWindow.tsx: "Previous 200" and "Next 200" move it, never more than 200 rows): the ' +
-      'columns to choose (the twelve built-ins and the fields of one ' +
-      'topic, at most 50), the narrower/wider pair, the <col>s, header cells, filter cells and cells of the shown ' +
-      'columns, the options of a column filter or cell editor (statuses, urgencies, members, topics, labels, at most 50 ' +
-      'options of a field), the two bounds of a range, the hints of one value (at most three), the rows, and grouped ' +
-      '(ADR-455 section 5a) the groups of those rows (one <tbody> each) with their rows',
+      'the table view of the Tasks page, whose rows are the window of the shared WindowedList (TABLE_ROWS): the ' +
+      'columns to choose and the options of a column filter as the shared searchable Picker (ten at a time), the ' +
+      'narrower/wider pair, the <col>s, header cells, filter cells and cells of the shown columns, the options of a ' +
+      'cell editor (statuses, urgencies, members, topics, labels, the options of a field), the two bounds of a range, ' +
+      'the hints of one value (at most three), the rows of the window, and grouped (ADR-455 section 5a) the groups of ' +
+      'those rows (one <tbody> each) with their rows',
   },
   'src/ui/screens/tasks/Grouping.tsx': {
     count: 1,
@@ -676,11 +675,9 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
   'src/ui/screens/tasks/TaskTable.tsx': {
     count: 5,
     reason:
-      'the task states (closed list), and the grouped list of the dashboard (ADR-455 section 5a): the groups and ' +
-      'their rows: every loaded row counted, a sliding window of MAX_ROWS (200) of them rendered at a time ' +
-      '(RowWindow.tsx: "Previous 200" and "Next 200", a collapsed group none); "Load more" pages as the windowed list ' +
-      'does; the four fixed board columns and the board cards from ' +
-      'the shared WindowedList window (at most LIST_MAX_ROWS)',
+      'the task states (closed list), the grouped list of the dashboard (ADR-455 section 5a) - the groups and their ' +
+      'rows of the shared WindowedList window (MAX_ROWS), a collapsed group none -, the five fixed board columns and ' +
+      'the board cards from the shared WindowedList window (LIST_MAX_ROWS)',
   },
   'src/ui/screens/audit/AuditView.tsx': {
     count: 4,

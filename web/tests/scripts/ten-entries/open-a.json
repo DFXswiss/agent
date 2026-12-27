@@ -44,7 +44,6 @@
     "what": "src/core/deploy/attention.ts",
     "count": 1
   },
-  { "file": "src/ui/screens/home/OrgCard.tsx", "kind": "form", "what": "TaskTable", "count": 1 },
   {
     "file": "src/ui/screens/home/people/AgentList.tsx",
     "kind": "control",

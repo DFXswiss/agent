@@ -893,7 +893,8 @@ The list is read again on a new `task.attention` notification, when the hub's nu
 A failed read, also the first one, says so at both places with "Reload" (`home.steps.failed`) and keeps the rows of the last good one, so a failure never looks like "nothing waits".
 
 The page's opening summary is the five tiles of the organization card, five figures (C14).
-A tile is the switch of its list in the card (`home.org-card.result`): the hub's filter `work_state` of the state, for "Finished today" its filter `done_today`, the rows of the card table of the task list.
+A tile is the switch of its list in the card (`home.org-card.result`): the hub's filter `work_state` of the state, for "Finished today" its filter `done_today`, the first ten rows of the card table of the task list.
+With more, "Show all {n}" (`home.org-card.show-all`) names the hub's number of the tile and leads to `/o/:org/tasks/all` with the same filter: `?work_state=<state>`, for "Finished today" `?done_today=1`.
 "Model availability" is a card of its own, not part of the summary.
 The situations of the open tasks (below) are not shown on Home: their one place is the sub-page `/o/:org/situation?show=<tile>`, which Home links once ("Situations"; rule E-61, §12.3b).
 An address of the situation view of before leads there: `/o/:org?show=<tile>` to `/o/:org/situation?show=<tile>`, `/o/:org?by=person` to `/o/:org/people` (§4.0a), and `?by=person` wins where an address holds both.
@@ -2111,6 +2112,7 @@ A row in the state `noagent` whose record is `done/pull_*` shows the words of th
 A filter by one of the five states (the Home tiles, the status select of the filter bar) is the hub's query parameter `work_state` of the list and of the counters (filter key `work_state`); the hub decides which rows such a list holds, so a changed row does not move into it from a frame and the list loads again instead.
 Each entry of the hub's `people` names the person's open tasks per state (`by_work_state`); "Members" shows Open, Waiting and Running per person from it and adds up nothing.
 The tile "Finished today" opens the list with the hub's query parameter `done_today`, the zone of the reader's day the counters counted in (`UTC` for counters read without `tz`; filter key `done_today`, `withDoneToday`), so the list holds exactly the tasks `done_today` counts; the hub decides its rows, as for `work_state`.
+The address `/o/:org/tasks/all?done_today=1` holds that list on the Tasks page, for the hub's UTC day as Home counts it: the page names the filter as "Status: Finished today" with its "Remove", and "Reset" clears it; the page's counters do not narrow by it.
 "More filters" of the filter bar contains those counters and the remaining
 filters.
 Sort: latest activity (default), newest, most urgent (`order=urgency`), and by consumption
@@ -2143,11 +2145,10 @@ status mark (ADR-108); the same segmented control, `ToggleGroup`, as Home's "By 
 table (`TableView`) or the board as further modes of the same view:
 
 - Rows are the dashboard's rows with its hub filters and paging – every loaded row, never cut, counted once ("Tasks
-  loaded: N", `table.count`; while a browser filter searches, the search status names it): a sliding window of 200 of
-  them is rendered at a time and moves while scrolling (`RowWindow.tsx`: "Rows 1–200 of 650", without a control that
-  moves it; never more than 200 rows; a window moved back because the rows became fewer stays there when they become
-  more again, it never jumps forward); columns are chosen and ordered by the user
-  ("Columns": show or hide, move left or right, narrower or wider, a display name of its own – `table.columns.title`,
+  loaded: N", `table.count`; while a browser filter searches, the search status names it), said above the table: at
+  most 200 of them are rendered at a time, in the window of the shared `WindowedList` (`table.rows`, §12.4), which moves
+  while scrolling without a control; columns are chosen and ordered by the user
+  ("Columns", the shared searchable picker, ten at a time: show or hide, move left or right, narrower or wider, a display name of its own – `table.columns.title`,
   empty gives the column its own name back; a column's edge can be dragged): number, title, status, urgency, person,
   topic, GitHub organisation, repository, labels, workgroup, created, last activity, and the custom fields of the topic
   filter once one is set.
@@ -2177,7 +2178,7 @@ table (`TableView`) or the board as further modes of the same view:
 - Filter per column in the header: status, urgency, person and topic are the hub filters; organisation and repository
   the dashboard's GitHub filters; the title column the dashboard's search (a view's `search`; the search field above is
   hidden while the column is shown, one control per job); text fields a text, labels, choice fields and the
-  workgroup one or more options (the shared searchable picker: at most 20 at a time, a search narrows them, ADR-086),
+  workgroup one or more options (the shared searchable picker: at most ten at a time, a search narrows them, ADR-086),
   the number and integer fields a numeric range, creation, last activity and date fields a range of days, yes/no
   fields yes, no or empty – in the browser over the opened values with the bounded search.
   While the hub has work management on (WM-25a), the ranges of the number, the creation and the last activity are
@@ -2237,9 +2238,9 @@ ever stored in a view's `collapsed`; status and urgency groups follow their code
 high, normal, low), every other grouping is sorted by name; a task with several labels stands in the group of each of
 them.
 The groups are formed in the browser over every loaded row and count all of them (the names are sealed; the
-further pages the list reads by itself complete them); a sliding window of 200 rows is rendered at a time and moves while scrolling ("Rows 201–400 of
-650", `tasks.groups.*` and `table.*`; a task in two groups is two rows of the window,
-a collapsed group renders none, the window moves back when the rows become fewer); inside a group the rows keep the list's order or the table's sort; the list renders one section per
+further pages the list reads by itself, one request at a time, complete them); at most 200 rows are rendered at a time, in
+the window of the shared `WindowedList` (`tasks.groups.rows` and `table.rows`, §12.4), which moves while scrolling, with
+the headers of the groups its rows stand in (a task in two groups is two rows of the window, a collapsed group has none); inside a group the rows keep the list's order or the table's sort; the list renders one section per
 group (`core/tasks/grouping.ts`, `Grouping.tsx`), the table one `<tbody>` per group.
 A field grouping applies only by a
 single-choice field of the topic filter that is not archived; a view's grouping by another field groups nothing.
@@ -2893,7 +2894,7 @@ The task list links here
   "Add link": the kind and a
   task picked by number or by title among the task lists of the readable workgroups – also one not loaded yet: the
   bounded search of §5.1a reads further pages until the number's task or a page of title matches is found (at most
-  `SCAN_PAGES` pages per step, with "Searched the N most recent tasks."; the next step starts by itself while scrolling) –,
+  `SCAN_PAGES` pages at once, then one page after each pause of a second, with "Searched the N most recent tasks.") –,
   `POST /v1/tasks/{task}/links` on this task (the inverse kinds "is blocked by" and "is duplicated by" with
   `direction: in`).
   A hub without the routes (404) shows "The hub does not support links between tasks yet."
@@ -3019,11 +3020,11 @@ blocks (§12.3c).
   "Change the parent" opens the picker: the hub's tasks
   one level above (an epic above a standard task, a standard task above a sub-task, built-in and own types of that
   level) in the task's workgroup other than the task itself - the task list with the hub part of a query, 50 a page, at
-  most 4 pages, each read by itself while scrolling ("N tasks one level above searched.", "Every task one level above was searched.") -
+  most 4 pages, each read by itself while fewer than eight tasks match ("N tasks one level above searched.", "Every task one level above was searched.") -
   filtered by a word of the title (titles are sealed: D-906-11 case 1), a number (`12`, `#12`: the hub's query) or a
   key (resolved through the hub, §5.2e "Keys"); a key of another level or workgroup says so, a former key is named
   one.
-  How far its search went is said by the shared status of a bounded search (`ScanStatus` of the task lists), which says so while a page of the picker is read.
+  How far its search went is said by the shared status of a bounded search (`ScanWords` of the task lists), which offers "Try again" after a failed read.
   "Remove the parent" for a standard task; a sub-task always keeps one.
   `PUT …/fields` with `parent_id`; `409 hierarchy` reads "… is not one level above it in the same workgroup."
 - **Epic** (`task.epic`, `task.color`): on an epic, a writer chooses its colour among the eight label colours (buttons

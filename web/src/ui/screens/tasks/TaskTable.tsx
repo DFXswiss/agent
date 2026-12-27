@@ -4,11 +4,11 @@
 // task overview of the organization (the situation view shares the row's columns, `TaskEntry`, KOR-39).
 //
 // Volume (ADR-086 section 1): list rows and board cards use the same `WindowedList` window, which brings further rows
-// by itself while the reader scrolls; only the grouped list, and a page that shows something below the list (`byHand`),
-// still have controls for them (`tests/scripts/ten-entries/`). Titles, owners and attention records come from one
-// selector each for the list (`useRowInfo` plus the attention map); rows are memoized on their content. The title
-// search loads at most `SCAN_PAGES` further pages per request and then says how many tasks were searched (`scan.ts`);
-// "My tasks" is a hub filter of the list key (`core/tasks/filters.ts`), complete without a scan.
+// by itself while the reader scrolls, and so does the grouped list; a page that shows anything else has the first ten
+// rows (`short`) and a link to the list page. Titles, owners and attention records come from one selector each for the
+// list (`useRowInfo` plus the attention map); rows are memoized on their content. The title search loads at most
+// `SCAN_PAGES` further pages at once, goes on while the reader scrolls and says how many tasks were searched
+// (`scan.ts`); "My tasks" is a hub filter of the list key (`core/tasks/filters.ts`), complete without a scan.
 import '../../../core/i18n/lazy/home';
 import { type ReactNode, type RefObject, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { formatNumber } from '../../../core/i18n';
@@ -18,7 +18,7 @@ import { TASK_STATES } from '../../../core/tasks/countdown';
 import { WORK_STATES, type WorkState } from '../../../core/tasks/workStates';
 import { selectCountsSignature } from '../../../core/tasks/counts';
 import { FIGURE_ORDERS, hubDecides, parseFilter } from '../../../core/tasks/filters';
-import { PAGE_SIZE } from '../../../core/tasks/list';
+import { loadTasks, PAGE_SIZE } from '../../../core/tasks/list';
 import {
   clientFiltered,
   loadOverview,
@@ -37,8 +37,8 @@ import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
 import { useWide } from '../../charts/useWide';
 import type { Figure } from '../../../core/consumption/figures';
-import { OverviewList } from '../../calm/Overview';
-import { type RowAttributes, WindowedList, type WindowRenderContext } from '../../lists/WindowedList';
+import { OVERVIEW_LIMIT, OverviewList } from '../../calm/Overview';
+import { type RowAttributes, type RowProps, WindowedList, type WindowRenderContext } from '../../lists/WindowedList';
 import { TaskCardTable } from './TaskCardTable';
 import { knownPersonName, personName } from '../../names/names';
 import { ToggleGroup } from '../../responsive/ToggleGroup';
@@ -47,10 +47,18 @@ import { useAppEnv } from '../../shell/context';
 import { useNow } from '../../countdown/useNow';
 import { useDirectories, useRowInfo, useTitles } from './hooks';
 import { type SearchScan, useSearchScan } from './scan';
-import { arranged, type GroupProps, GroupHeader, UnresolvedOpeners } from './Grouping';
+import {
+  arranged,
+  entryKey,
+  groupEntries,
+  type GroupEntry,
+  type GroupProps,
+  GroupHeader,
+  shownGroups,
+  UnresolvedOpeners,
+} from './Grouping';
 import { useOpenerPulls } from './usePeopleCounts';
 import { PERSON } from '../../../core/tasks/people';
-import { RowWindowNav, useRowWindow } from './RowWindow';
 import {
   sameTaskItem,
   TaskBoardCard,
@@ -82,6 +90,7 @@ import '../../../core/i18n/lazy/work';
 
 /** The grouping by status, whose rows move between the groups while work management is on. */
 const STATUS_GROUP = 'status';
+import '../../../core/i18n/lazy/lists';
 import '../../../core/i18n/lazy/tasks';
 
 /** The most rows rendered at once in the grouped list of the dashboard (`GroupedRows`). */
@@ -129,9 +138,9 @@ export interface TaskTableProps {
    *  key and scope (`OverviewScreen`); absent where no hub figure counts exactly the board's rows - then the columns
    *  name no number (rule E-58: never the length of the loaded window). */
   readonly boardCounts?: Readonly<Record<WorkState, number>>;
-  /** A landing page (ADR-796 C3): only the first `limit` rows, in the overview list of the calm building blocks, with
-   *  no window, no "Load more" and no search status; the full list is the sub-page's. */
-  readonly limit?: number;
+  /** A page that shows anything else (ADR-796 C3): only the first ten rows, in the overview list of the calm building
+   *  blocks, with no window and no search status; the full list is the list page's. */
+  readonly short?: boolean;
   /** The card's frame around the table of the layout `list` (default); without it the table stands in a card of the
    *  caller (the tiles of Home). */
   readonly card?: boolean;
@@ -141,8 +150,6 @@ export interface TaskTableProps {
   readonly preview?: boolean;
   /** The card table's time column as "Since" (Home's "Waiting for you", `TaskCardTable`). */
   readonly since?: boolean;
-  /** The page shows something below the list: rows come on request only (`WindowedList`, an open place). */
-  readonly byHand?: boolean;
   /** The task's key before its title (`#n`, work management on); Home's cards leave it out, as the prototype. */
   readonly taskKeys?: boolean;
 }
@@ -167,19 +174,22 @@ export function useLarge(): boolean {
 }
 
 /**
- * Every loaded row in its groups (the counts of all of them), each group collapsible; a sliding window of `MAX_ROWS`
- * entries is rendered at a time (`useRowWindow`: a task in several groups is one entry in each; no loaded row is cut
- * off, "Previous"/"Next" move the window); "Load more" below loads further pages.
+ * Every loaded row in its groups (the counts of all of them), each group collapsible; the shared window of at most
+ * `MAX_ROWS` entries is rendered at a time and moves while the reader scrolls (a task in several groups is one entry in
+ * each; no loaded row is cut off). The groups are formed over the whole list, so its further pages come by themselves
+ * (`TaskTable`), one read at a time.
  */
 function GroupedRows({
   group,
   items,
-  more,
+  listId,
+  paging,
   place,
 }: {
   readonly group: GroupProps;
   readonly items: readonly TaskItemData[];
-  readonly more: ReactNode;
+  readonly listId: ListId;
+  readonly paging: ListPaging;
   /** The list's name for the move it keeps while it is not shown (`useDragDrop`). */
   readonly place: string;
 }) {
@@ -213,98 +223,137 @@ function GroupedRows({
   // the count of a group is that of the hub's state: an item on its way is shown at its drop place and still counted
   // at its old place until the hub answers (ADR-906 section 10)
   const homeGroups = new Map(groupRows(items, group.by, homeOf, group.name).map((item) => [item.key, item.rows]));
-  const shownGroups = arranged(groupRows(items, group.by, keyOf, group.name), group);
+  const formed = arranged(groupRows(items, group.by, keyOf, group.name), group);
   // while a row is lifted every status is a target, also one no loaded row has
   // while one waits for the hub, the group it left keeps its header and count, also when no other row is in it
   const lifted = movable && drag.state.phase === 'lifted';
   const waiting = movable && drag.state.phase === 'pending';
   const groups =
     lifted || waiting
-      ? STATUSES.filter((status) => lifted || homeGroups.has(status) || shownGroups.some((g) => g.key === status)).map(
-          (status) => shownGroups.find((item) => item.key === status) ?? { key: status, rows: [] },
+      ? STATUSES.filter((status) => lifted || homeGroups.has(status) || formed.some((g) => g.key === status)).map(
+          (status) => formed.find((item) => item.key === status) ?? { key: status, rows: [] },
         )
-      : shownGroups;
+      : formed;
   // by person: the tasks no group takes (their opener can never be known) are named, never hidden in a group
   const unresolved = ungrouped(items, keyOf).map((item) => item.row);
   // the entries in the order shown (collapsed groups have none): one per group and task
-  const entries = groups
-    .filter((item) => !group.collapsed.includes(item.key))
-    .flatMap((item) => item.rows.map((row) => `${item.key}|${row.row.task_id}`));
-  const at = useRowWindow(entries.length, MAX_ROWS);
-  const rendered = new Set(entries.slice(at.first, at.end));
+  const entries = groupEntries(groups, group.collapsed, taskKey);
+  /** The group whose header has the focus: no move of the window takes it away. */
+  const [held, setHeld] = useState<string | null>(null);
   // the collapsed group a row waits in: the row is named below its header, and the header - the control of that
   // target - holds the focus of the move meanwhile and names the row (the focus rule of `useDragDrop`)
   const waitsIn =
     movable && drag.state.phase === 'pending' && group.collapsed.includes(drag.state.to) ? drag.state : null;
+  const section = (shown: readonly GroupEntry<TaskItemData>[], { positions }: WindowRenderContext) => {
+    const rendered = new Set(shown.map(entryKey));
+    // the status groups are drop targets and few: all of them stand; of every other grouping those of the window
+    const standing = movable
+      ? groups
+      : shownGroups(groups, shown, {
+          atStart: positions.includes(1),
+          atEnd: positions.includes(entries.length),
+          held,
+        });
+    return (
+      <div className="flex flex-col gap-4">
+        {standing.map(({ key, rows: members }) => {
+          const collapsed = group.collapsed.includes(key);
+          const home = homeGroups.get(key) ?? [];
+          const waitsHere = waitsIn?.to === key;
+          return (
+            <section
+              key={key}
+              className={movable ? `flex min-w-0 flex-col gap-1 rounded ${DROP_OVER}` : 'flex min-w-0 flex-col gap-1'}
+              data-testid="tasks.group.section"
+              data-group={key}
+              {...(movable ? dropZone(drag, key) : {})}
+            >
+              <div onFocus={() => setHeld(key)} onBlur={() => setHeld(null)}>
+                <GroupHeader
+                  group={key}
+                  name={group.name(key)}
+                  count={home.length}
+                  collapsed={collapsed}
+                  onToggle={() => group.onToggle(key)}
+                  person={group.people?.counts.get(key) ?? null}
+                  shown={openRows(home.map((item) => item.row))}
+                  {...(movable && collapsed && { buttonRef: drag.control('target', key) })}
+                  {...(waitsHere && { describedBy: pendingId })}
+                />
+              </div>
+              {/* a collapsed group hides its rows: a row waiting there is named below the header with its mark */}
+              {waitsIn?.to === key && (
+                <p
+                  id={pendingId}
+                  className="flex flex-wrap items-center gap-2 px-4 text-sm text-theme-text-muted"
+                  data-testid="tasks.group.pending"
+                >
+                  <PendingMark testId="tasks.group.pending.mark" />
+                  {drag.options.itemName(waitsIn.item)}
+                </p>
+              )}
+              {lifted && members.length === 0 && (
+                <p className="rounded border border-dashed border-theme-border-strong px-4 py-4 text-sm text-theme-text-muted">
+                  {t('work.dnd.target', { target: group.name(key) })}
+                </p>
+              )}
+              {!collapsed && (
+                <ul className="flex flex-col">
+                  {members
+                    .filter((item) => rendered.has(`${key}|${item.row.task_id}`))
+                    .map((item) => {
+                      const { className, ...data } = taskRowAttributes(item);
+                      return (
+                        <li
+                          key={item.row.task_id}
+                          className={className}
+                          data-key={`${key}|${item.row.task_id}`}
+                          {...data}
+                        >
+                          {movable ? (
+                            <MovableRow drag={drag} item={item} from={homeOf(item)[0]!} />
+                          ) : (
+                            <TaskItem item={item} />
+                          )}
+                        </li>
+                      );
+                    })}
+                </ul>
+              )}
+            </section>
+          );
+        })}
+      </div>
+    );
+  };
   return (
     <div className="flex flex-col gap-4" data-testid="tasks.groups" data-group-by={group.by}>
       <UnresolvedOpeners rows={unresolved} />
       {movable && <Announcer drag={drag} testId="tasks.move.live" />}
-      {groups.map(({ key, rows: members }) => {
-        const collapsed = group.collapsed.includes(key);
-        const home = homeGroups.get(key) ?? [];
-        const waitsHere = waitsIn?.to === key;
-        return (
-          <section
-            key={key}
-            className={movable ? `flex min-w-0 flex-col gap-1 rounded ${DROP_OVER}` : 'flex min-w-0 flex-col gap-1'}
-            data-testid="tasks.group.section"
-            data-group={key}
-            {...(movable ? dropZone(drag, key) : {})}
-          >
-            <GroupHeader
-              group={key}
-              name={group.name(key)}
-              count={home.length}
-              collapsed={collapsed}
-              onToggle={() => group.onToggle(key)}
-              person={group.people?.counts.get(key) ?? null}
-              shown={openRows(home.map((item) => item.row))}
-              {...(movable && collapsed && { buttonRef: drag.control('target', key) })}
-              {...(waitsHere && { describedBy: pendingId })}
-            />
-            {/* a collapsed group hides its rows: a row waiting there is named below the header with its mark */}
-            {waitsIn?.to === key && (
-              <p
-                id={pendingId}
-                className="flex flex-wrap items-center gap-2 px-4 text-sm text-theme-text-muted"
-                data-testid="tasks.group.pending"
-              >
-                <PendingMark testId="tasks.group.pending.mark" />
-                {drag.options.itemName(waitsIn.item)}
-              </p>
-            )}
-            {lifted && members.length === 0 && (
-              <p className="rounded border border-dashed border-theme-border-strong px-4 py-4 text-sm text-theme-text-muted">
-                {t('work.dnd.target', { target: group.name(key) })}
-              </p>
-            )}
-            {!collapsed && (
-              <ul className="flex flex-col">
-                {members
-                  .filter((item) => rendered.has(`${key}|${item.row.task_id}`))
-                  .map((item) => {
-                    const { className, ...data } = taskRowAttributes(item);
-                    return (
-                      <li key={item.row.task_id} className={className} {...data}>
-                        {movable ? (
-                          <MovableRow drag={drag} item={item} from={homeOf(item)[0]!} />
-                        ) : (
-                          <TaskItem item={item} />
-                        )}
-                      </li>
-                    );
-                  })}
-              </ul>
-            )}
-          </section>
-        );
-      })}
-      <RowWindowNav at={at} size={MAX_ROWS} testId="tasks.groups" />
-      {more}
+      <WindowedList
+        listId={listId}
+        items={entries}
+        loaded={items.length}
+        getKey={entryKey}
+        Row={GroupedRow}
+        newest="start"
+        page={PAGE_SIZE}
+        maxRows={MAX_ROWS}
+        testId="tasks.groups.rows"
+        frame
+        // while every group is collapsed there is no row to read on for
+        hasMore={paging.hasMore && (entries.length > 0 || groups.length === 0)}
+        loading={paging.loading}
+        failed={paging.failed}
+        onLoadMore={paging.loadMore}
+        renderWindow={section}
+      />
     </div>
   );
 }
+
+/** A row of the groups for the shared window, which draws its rows itself (`renderWindow`). */
+const GroupedRow = ({ item }: RowProps<GroupEntry<TaskItemData>>) => <TaskItem item={item.row} />;
 
 /** The write of a move between the status groups: the row's status through the fields route (WM-06). A row moves
  *  only while it is shown, so its row is in `rows`. */
@@ -438,13 +487,12 @@ export function TaskTable({
   empty,
   layout = 'compact',
   boardCounts,
-  limit,
+  short = false,
   card = true,
   owner = false,
   preview = false,
   since = false,
   taskKeys = true,
-  byHand = false,
 }: TaskTableProps) {
   const { app } = useAppEnv();
   const { t, error } = useI18n();
@@ -554,9 +602,21 @@ export function TaskTable({
       layout,
     ],
   );
-  // the lists read on by themselves; while filtering, "Search further" loads the next pages instead
-  const paging = !filtering;
-  const hasMore = paging && view.binding !== null;
+  // the lists read on by themselves while the reader scrolls, a search beyond its first step (`scan.ts`) as well
+  const hasMore = view.binding !== null;
+  const paging: ListPaging = {
+    hasMore,
+    loading: view.busy || scan.loading,
+    failed: view.code !== null,
+    loadMore: () => void loadOverviewMore(app.tasks, query),
+  };
+  // the groups are formed and counted over the whole list: its further pages are read by themselves, one at a time,
+  // until the last one or a failure (06-web.md section 12.4)
+  const next = group !== null && !short && view.status === 'ready' && view.code === null ? view.binding : null;
+  const reading = view.busy || scan.loading;
+  useEffect(() => {
+    if (next !== null && !reading) void loadTasks(app.tasks, next, state, true);
+  }, [app, next, reading, state]);
   // the move the list keeps (WM-06): the status groups show it themselves, every other grouping above the list
   const place = `tasks ${org} ${listId} ${wgsKey}`;
   const workOn = useWorkOn();
@@ -564,7 +624,7 @@ export function TaskTable({
   // the status groups show a kept move at its row; a task they do not hold, and every other grouping, above the list
   const byStatus = group !== null && group.by === STATUS_GROUP;
   const inGroups = byStatus && rows.some((row) => row.task_id === keptItem);
-  const keptAbove = workOn && keptItem !== null && limit === undefined && !inGroups;
+  const keptAbove = workOn && keptItem !== null && !short && !inGroups;
   const table = useRef<HTMLDivElement>(null);
   // the preview beside the table from 1100 px (the Tasks page): the chosen task, else the first row
   const large = useLarge();
@@ -614,8 +674,8 @@ export function TaskTable({
         <div data-testid="tasks.empty">{empty}</div>
       )}
       {/* above the rows: nothing stands below a list that reads on by itself */}
-      {limit === undefined && filtering && view.status === 'ready' && view.code === null && <ScanStatus scan={scan} />}
-      {limit !== undefined ? (
+      {!short && filtering && view.status === 'ready' && view.code === null && <ScanStatus scan={scan} />}
+      {short ? (
         // the first rows of the list on a landing page (ADR-796 C3): no window and no paging, the rest is the sub-page's
         // (the card table of the design where the list is one of the design's cards, `layout` 'list': Home's "My
         // tasks"; the rows with every fact elsewhere: the landing page of a workgroup)
@@ -629,7 +689,7 @@ export function TaskTable({
             data-testid="tasks.list-layout"
           >
             <TaskCardTable
-              items={items.slice(0, limit)}
+              items={items}
               showWorkgroup={showWorkgroup}
               owner={owner}
               card={card}
@@ -647,7 +707,7 @@ export function TaskTable({
             getKey={taskKey}
             Row={TaskItem}
             label={t('tasks.list.label')}
-            limit={limit}
+            limit={OVERVIEW_LIMIT}
             rowAttributes={overviewRowAttributes}
             testId="tasks.list"
           />
@@ -658,35 +718,13 @@ export function TaskTable({
           <TaskBoard
             listId={listId}
             items={items}
-            paging={{
-              hasMore,
-              loading: view.busy,
-              failed: view.code !== null,
-              loadMore: () => void loadOverviewMore(app.tasks, query),
-            }}
+            paging={paging}
             {...(boardCounts !== undefined && { counts: boardCounts })}
             {...(inDialog && { onSelect: setDialogTask })}
           />
         )
       ) : group !== null ? (
-        <GroupedRows
-          place={place}
-          group={group}
-          items={items}
-          more={
-            hasMore && (
-              <button
-                type="button"
-                className="min-h-11 self-start rounded border border-gray-300 px-4 text-sm disabled:opacity-50"
-                disabled={view.busy}
-                onClick={() => void loadOverviewMore(app.tasks, query)}
-                data-testid="tasks.more"
-              >
-                {t(view.busy ? 'lists.loading' : 'lists.load-more')}
-              </button>
-            )
-          }
-        />
+        <GroupedRows place={place} group={group} items={items} listId={listId} paging={paging} />
       ) : layout === 'list' ? (
         // the card table of the DFX Work design over the rows of the shared window (`TaskCardTable`); with the preview
         // from 1100 px the chosen task's facts beside it (the first row until one is chosen)
@@ -703,15 +741,15 @@ export function TaskTable({
             newest="start"
             page={PAGE_SIZE}
             maxRows={LIST_MAX_ROWS}
-            byHand={byHand}
             testId="tasks.list"
             hasMore={hasMore}
-            loading={view.busy}
-            failed={view.code !== null}
-            onLoadMore={() => void loadOverviewMore(app.tasks, query)}
+            loading={paging.loading}
+            failed={paging.failed}
+            onLoadMore={paging.loadMore}
             renderWindow={(shown) => (
               <TaskCardTable
                 items={shown}
+                windowed
                 showWorkgroup={showWorkgroup}
                 owner={owner}
                 card={card}
@@ -736,13 +774,12 @@ export function TaskTable({
           newest="start"
           page={PAGE_SIZE}
           maxRows={LIST_MAX_ROWS}
-          byHand={byHand}
           testId="tasks.list"
           rowAttributes={taskRowAttributes}
           hasMore={hasMore}
-          loading={view.busy}
-          failed={view.code !== null}
-          onLoadMore={() => void loadOverviewMore(app.tasks, query)}
+          loading={paging.loading}
+          failed={paging.failed}
+          onLoadMore={paging.loadMore}
         />
       )}
       {inDialog && dialogItem !== undefined && <TaskPreviewDialog item={dialogItem} onClose={closeDialog} />}
@@ -902,61 +939,59 @@ function BoardColumns({
   );
 }
 
-/**
- * A search that reads pages of its own (the parent picker of the task page, WM-08) instead of a task list's: its words
- * of how far it went (`said`, also once every page is read), a failed read said in their place (`failed`; "Search
- * further" then reads the page again), the button's ref and the test IDs.
- */
-export interface OwnScan {
+/** How far a search went (`said`), or why it stopped, with "Try again" - the one status of every bounded search: the
+ *  task lists', the link picker's and the parent picker's (which reads pages of its own, WM-08). */
+export function ScanWords({
+  said,
+  failed = null,
+  onRetry,
+  testId = 'tasks.search.status',
+}: {
   readonly said: string;
-  readonly failed: { readonly text: string; readonly code: string } | null;
-  readonly further: RefObject<HTMLButtonElement>;
-  readonly testId: string;
-  readonly furtherTestId: string;
-}
-
-/**
- * How far a search went, with "Search further" while a list has a further page. A task list's search (`own` absent)
- * shows nothing once every page is read and while a request loads. A search of pages of its own (`own`) keeps its line
- * and its button while a page is read: the button stays focusable and `aria-disabled` and ignores activation, so the
- * focus stays on it.
- */
-export function ScanStatus({ scan, own }: { readonly scan: SearchScan; readonly own?: OwnScan }) {
-  const { t, locale } = useI18n();
-  if (own === undefined && (!scan.hasMore || scan.loading)) return null;
-  const scanned = formatNumber(scan.scanned, locale);
-  const said =
-    own !== undefined
-      ? own.said
-      : scan.total === null
-        ? t('tasks.search.scanned', { scanned })
-        : t('tasks.search.scanned-of', { scanned, total: formatNumber(scan.total, locale) });
-  const waiting = own !== undefined && scan.loading;
+  readonly failed?: { readonly text: string; readonly code: string } | null;
+  readonly onRetry?: () => void;
+  readonly testId?: string;
+}) {
+  const { t } = useI18n();
   return (
-    <div
-      className="flex flex-wrap items-center gap-x-2 text-sm text-gray-700"
-      data-testid={own?.testId ?? 'tasks.search.status'}
-    >
-      {own?.failed ? (
-        <p className="text-theme-danger-text" data-code={own.failed.code}>
-          {own.failed.text}
-        </p>
-      ) : (
+    <div className="flex flex-wrap items-center gap-x-2 text-sm text-gray-700" data-testid={testId}>
+      {failed === null ? (
         <p>{said}</p>
-      )}
-      {scan.hasMore && (
-        <button
-          ref={own?.further}
-          type="button"
-          className={`min-h-11 min-w-11 text-blue-800 underline${own === undefined ? '' : ' aria-disabled:opacity-50'}`}
-          aria-disabled={waiting || undefined}
-          onClick={waiting ? undefined : scan.searchFurther}
-          data-testid={own?.furtherTestId ?? 'tasks.search.further'}
-        >
-          {t('tasks.search.further')}
-        </button>
+      ) : (
+        <>
+          <p className="text-theme-danger-text" data-code={failed.code}>
+            {failed.text}
+          </p>
+          <button
+            type="button"
+            className="min-h-11 min-w-11 text-blue-800 underline"
+            onClick={onRetry}
+            data-testid={`${testId}.retry`}
+          >
+            {t('lists.retry')}
+          </button>
+        </>
       )}
     </div>
+  );
+}
+
+/** How far the search of a task list went; nothing while its first step loads (`quiet`). */
+export function ScanStatus({ scan, quiet = true }: { readonly scan: SearchScan; readonly quiet?: boolean }) {
+  const { t, locale } = useI18n();
+  if (quiet && scan.loading) return null;
+  if (!scan.hasMore && !scan.failed) return <ScanWords said={t('tasks.search.scanned-all')} />;
+  const scanned = formatNumber(scan.scanned, locale);
+  return (
+    <ScanWords
+      said={
+        scan.total === null
+          ? t('tasks.search.scanned', { scanned })
+          : t('tasks.search.scanned-of', { scanned, total: formatNumber(scan.total, locale) })
+      }
+      failed={scan.failed ? { text: t('lists.failed'), code: 'unavailable' } : null}
+      onRetry={scan.again}
+    />
   );
 }
 
