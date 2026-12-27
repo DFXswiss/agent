@@ -7,9 +7,11 @@ sees the first. The slot is held by
 
 - a request of the hub that waits or is being sent (`REQUESTS`: `queued`, `claimed`), and one that was sent, or may have
   been, whose run the hub does not see yet, for `UNSEEN` after its claim;
-- a kept run of a heavy workflow of the list on that branch that has not ended at its newest attempt (`RUNS`), whoever
-  started it. A kept run without a branch (written before the hub kept it) holds every branch's slot: it may be there. A
-  run GitHub last named more than `ENDED_AFTER` ago holds none: its end was lost, and nobody would be able to start.
+- a kept run of a heavy workflow of the list, or of one that only a person starts (`catalog.BY_HAND`), on that branch
+  that has not ended at its newest attempt (`RUNS`), whoever started it. A fork's run holds none (`head_repository_id`).
+  A kept run whose branch or its repository the hub does not know (NULL, as in a row written before it kept them) holds
+  every slot it may take. A run GitHub last named more than `ENDED_AFTER` ago holds none: its end was lost, and nobody
+  would be able to start.
 
 A light check has no slot, but the same light workflow twice on one branch only cancels itself, so its own unfinished
 run or request is in the way in the same way.
@@ -46,8 +48,8 @@ PATH = ".github/workflows/"
 LOCK = "SELECT pg_catalog.pg_advisory_xact_lock(hashtextextended(%s::text, 1259))"
 STARTED = (
     "SELECT w.id, w.attempt, w.status, w.conclusion FROM hub.gh_workflow_run w WHERE w.repository_id = %(github)s"
-    " AND w.owner = %(owner)s AND w.head_branch = %(branch)s AND w.created_at >= %(since)s"
-    " AND w.workflow_file = %(file)s ORDER BY w.created_at, w.id, w.attempt DESC LIMIT 1"
+    " AND w.owner = %(owner)s AND w.head_repository_id = %(github)s AND w.head_branch = %(branch)s"
+    " AND w.created_at >= %(since)s AND w.workflow_file = %(file)s ORDER BY w.created_at, w.id, w.attempt DESC LIMIT 1"
 )
 """The run a start made: the first one of its workflow on its branch created after it was sent, at its newest
 attempt."""
@@ -70,8 +72,10 @@ claim."""
 RUNS = (
     "SELECT w.id FROM hub.gh_workflow_run w WHERE w.repository_id = %(github)s AND w.owner = %(owner)s"
     " AND w.status <> 'completed' AND w.as_of > %(since)s AND w.workflow_file = ANY(%(files)s)"
-    " AND (w.head_branch = %(branch)s OR w.head_branch IS NULL) AND NOT EXISTS (SELECT 1 FROM hub.gh_workflow_run n"
-    " WHERE n.id = w.id AND n.owner = w.owner AND n.attempt > w.attempt) ORDER BY w.as_of, w.id LIMIT 1"
+    " AND (w.head_branch = %(branch)s OR w.head_branch IS NULL)"
+    " AND (w.head_repository_id = %(github)s OR w.head_repository_id IS NULL)"
+    " AND NOT EXISTS (SELECT 1 FROM hub.gh_workflow_run n WHERE n.id = w.id AND n.owner = w.owner"
+    " AND n.attempt > w.attempt) ORDER BY w.as_of, w.id LIMIT 1"
 )
 """An unfinished run that holds the slot, the one GitHub named longest ago. In the order of the partial index of the
 unfinished runs (`gh_workflow_run_open`): by the ID alone, `LIMIT 1` made the planner walk the whole primary key."""
@@ -171,7 +175,10 @@ def take(
     request = _request(connection, found, branch, rows, now)
     if request is not None:
         raise Refused("run_active", request=str(request))
-    entries = catalog.of_repo(found.name) if workflow.heavy else (workflow,)
+    files = [workflow.file]
+    if workflow.heavy:
+        files = [entry.file for entry in catalog.of_repo(found.name) if entry.heavy]
+        files += catalog.BY_HAND.get(found.name, ())
     running = connection.execute(
         RUNS,
         {
@@ -179,7 +186,7 @@ def take(
             "owner": found.owner,
             "branch": branch,
             "since": now - ENDED_AFTER,
-            "files": [PATH + entry.file for entry in entries if entry.heavy == workflow.heavy],
+            "files": [PATH + file for file in files],
         },
     ).fetchone()
     if running is not None:

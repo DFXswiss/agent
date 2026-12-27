@@ -219,6 +219,10 @@ ADMIN_GROUPS = (0, 80)
 """`wheel` and `admin` of macOS: whoever is in them is root by `sudo` anyway (`foreign_python`)."""
 MAX_LINKS = 40
 MAX_SCRIPT = 1024 * 1024
+MAX_CONFIG = 256 * 1024
+"""The largest configuration the update service reads (`self_update.py` `MAX_ORDER`)."""
+MAX_APPROVERS = 100
+"""The most approval keys a release command names, so the configuration it writes stays far below `MAX_CONFIG`."""
 UPDATE_FLOOR = "floor"
 """Below `UPDATE_BASE`: the last release a release command started to install (`self_update.py` `Place.floor`)."""
 UPDATE_NOT_READY, UPDATE_RESULT = "not-ready", "result.json"
@@ -632,7 +636,7 @@ def load_conf(settings: Sequence[str]) -> Conf:
         raise Red("conf_invalid")
     approvers = values.get("RELEASE_APPROVERS", "")  # empty as in the release command's default: it names no key
     keys = approvers.split(",") if approvers else []
-    if not all(APPROVER.fullmatch(key) for key in keys):
+    if len(keys) > MAX_APPROVERS or not all(APPROVER.fullmatch(key) for key in keys):
         raise Red("conf_invalid")
     return Conf(
         base=Path(values["RELEASE_BASE"]) if "RELEASE_BASE" in values else None,
@@ -2005,22 +2009,25 @@ def host_wanted(device: Device, sha: str, workvm_host: bool) -> bool:
         return True
 
 
-def read_trusted(path: Path) -> bytes:
+def read_trusted(path: Path, limit: int = MAX_SCRIPT) -> bytes:
     """A file of the update service by the service's own rule (`self_update.py` `read_trusted`): a plain file of root,
-    never through a link, that nobody else can write; else an `OSError`."""
+    never through a link, that nobody else can write, of at most `limit` bytes; else an `OSError`."""
     handle = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
     with os.fdopen(handle, "rb") as opened:
         found = os.fstat(opened.fileno())
         if not stat.S_ISREG(found.st_mode) or found.st_uid != os.geteuid() or found.st_mode & 0o022:
             raise OSError("not a trusted file")
-        return opened.read(MAX_SCRIPT)
+        content = opened.read(limit + 1)
+    if len(content) > limit:
+        raise OSError("too large")
+    return content
 
 
 def kept_config(path: Path) -> bytes:
     """The configuration a device has, by the rules of the service that reads it (`read_trusted`, `self_update.py`
     `load_config`), in the form a release command writes. Anything else is an `OSError` or a `ValueError`: nobody knows
     whose approval keys it names."""
-    content = read_trusted(path)
+    content = read_trusted(path, MAX_CONFIG)
     document = json.loads(content)
     if not isinstance(document, dict) or set(document) != {"approvers", "device_id", "order", "current"}:
         raise ValueError("config")
@@ -2099,7 +2106,7 @@ def same(path: Path, content: bytes) -> bool:
 def update_damaged(device: Device) -> bool:
     """Whether the service says that it cannot trust or read its own files (`UPDATE_NOT_READY`): the next release
     command writes all of them anew. A run the service started itself says nothing of it: the service then works, and
-    takes the mark away when it ends. A mark that cannot be read counts (never `Path.exists`, `present`)."""
+    took the mark away when it had read them. A mark that cannot be read counts (never `Path.exists`, `present`)."""
     try:
         return not device.exact and present(device.system.update_base / UPDATE_NOT_READY, "update_install")
     except Red:
@@ -2133,10 +2140,13 @@ def update_wanted(device: Device, sha: str) -> bool:
 
 
 def replace_file(path: Path, content: bytes, mode: int) -> None:
-    """A root-owned file in one step."""
+    """A root-owned file in one step, whole also after a power failure: the update service never repairs its own."""
     fresh = path.with_name(f".{path.name}.new")
     fresh.unlink(missing_ok=True)
-    fresh.write_bytes(content)
+    with fresh.open("wb") as opened:
+        opened.write(content)
+        opened.flush()
+        os.fsync(opened.fileno())
     fresh.chmod(mode)
     os.replace(fresh, path)
 
@@ -2160,8 +2170,13 @@ def update_floor(device: Device, sha: str) -> None:
         noted = sha
     except (OSError, ValueError):
         raise Red("update_floor") from None
-    if noted != sha and own_git(device, "merge-base", "--is-ancestor", noted, sha, tries=1).returncode != 0:
-        raise Red("older_than_installed")
+    if noted != sha:
+        ask = ("merge-base", "--is-ancestor", noted, sha)
+        found = own_git(device, *ask, tries=1).returncode
+        if found not in (0, 1):  # Git did not answer: that says nothing of the two releases
+            found = own_git(device, *ask).returncode
+        if found != 0:
+            raise Red("older_than_installed" if found == 1 else "update_floor")
     try:
         replace_file(base / UPDATE_FLOOR, sha.encode("ascii"), 0o644)
     except OSError:

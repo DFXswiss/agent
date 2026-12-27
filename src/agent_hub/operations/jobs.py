@@ -8,10 +8,12 @@
 
 Each expiry writes the operation row (`finished_at`), a transition (`by_id` NULL = the hub), releases the dedupe slot
 and the review claim (`reviews.release_ended`, ADR-1145), writes the audit row `operation.expired` (actor: the
-hub), refreshes the task's attention record (`agent_hub.attention.store`, ADR-076) and, after the commit, sends the
-`operation` frame and the signal `operation.finished`. A later `operation_transition` of the runner for such an
-operation is answered by the outbox's state rules (`expired` again changes nothing; any other step is refused as
-`rejected`).
+hub) and, after the commit, sends the `operation` frame and the signal `operation.finished`. After the expiries of a
+transaction the attention records of their tasks are refreshed, each once and all in one pass
+(`agent_hub.attention.store.refresh_all`, ADR-076): the records depend on the state after all of them, and one refresh
+per operation held the audit lock longer than all other writes together (#3049). A later `operation_transition` of the
+runner for such an operation is answered by the outbox's state rules (`expired` again changes nothing; any other step is
+refused as `rejected`).
 
 After the expiries every pass voids each `pending` Mac booking whose creating `mac.request` ended `expired` or `failed`
 (`void_bookings`, ADR-1106: no Mac was booked), so the workgroup can book anew at once and is not blocked until the
@@ -155,7 +157,6 @@ def _expire(context: Any, now: datetime, due: list[UUID]) -> set[UUID]:
             reviews.release_ended(connection, ref.id, now)  # its dedupe slot and its review claim (ADR-1145)
             audit_step(connection, ref, "expired", now, actor_kind="hub", actor_id=None, error_code=code)
             effects.org_frame(ref.org_id, "operation", operation_row(connection, ref.id))
-            attention.refresh(connection, ref.task_id, now, effects)
             effects.signal(
                 FINISHED_SIGNAL,
                 operation_id=ref.id,
@@ -164,6 +165,7 @@ def _expire(context: Any, now: datetime, due: list[UUID]) -> set[UUID]:
                 org_id=ref.org_id,
                 state="expired",
             )
+        attention.refresh_all(connection, [row[3] for row in found], now, effects)  # each task once (`refresh_all`)
     effects.flush()
     return {row[0] for row in found}
 

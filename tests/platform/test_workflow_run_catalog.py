@@ -56,6 +56,15 @@ def test_the_heavy_suites_are_those_of_the_suite_list() -> None:
             assert (entry.start, entry.rerun) == (places, places), entry.file
 
 
+def test_every_workflow_on_the_heavy_runner_of_a_branch_holds_its_slot() -> None:
+    """Whatever shares the group `heavy-runner-<branch>` is an entry or one only a person starts, never both."""
+    folder = ROOT / ".github" / "workflows"
+    grouped = {path.name for path in folder.iterdir() if "group: heavy-runner-" in path.read_text(encoding="utf-8")}
+    by_hand = set(catalog.BY_HAND[AGENT])
+    assert grouped == {file for repo, file in pairs(catalog.HEAVY) if repo == AGENT} | by_hand
+    assert not any(catalog.find(repo, file) for repo, files in catalog.BY_HAND.items() for file in files)
+
+
 def test_the_other_workflows_are_those_a_session_may_start() -> None:
     assert pairs(catalog.ARTEFACT) == contract("allowed")
     assert pairs(catalog.LIGHT) == contract("light")

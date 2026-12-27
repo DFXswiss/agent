@@ -8,7 +8,8 @@
   session has its own narrower operations (ADR-1259);
 - the workflow is an entry of the reviewed list for the action and the branch, and the target allows it
   (`target.check`);
-- a re-run names a run the hub keeps, ended at its newest attempt (`run_unknown`, `run_active`), not held for an
+- a re-run names a run the hub keeps with its branch and the repository of that branch (`run_unknown`), of the
+  repository itself and never of a fork (`fork_head`), ended at its newest attempt (`run_active`), not held for an
   approval (`run_held`), with a failed job when only those run again (`nothing_failed`), and on a pull request at its
   current head (`not_the_head`); on develop, staging and main an older commit may be tested again;
 - the slot of the branch is free (`slots.take`).
@@ -62,20 +63,20 @@ INSERT = (
 )
 ONE = f"SELECT {COLUMNS} FROM hub.workflow_run_request WHERE id = %s AND org_id = %s"
 KEPT = (
-    "SELECT attempt, workflow_file, head_branch, head_sha, status, conclusion FROM hub.gh_workflow_run WHERE id = %s"
-    " AND owner = %s AND repository_id = %s ORDER BY attempt DESC LIMIT 1"
+    "SELECT attempt, workflow_file, head_branch, head_sha, status, conclusion, head_repository_id"
+    " FROM hub.gh_workflow_run WHERE id = %s AND owner = %s AND repository_id = %s ORDER BY attempt DESC LIMIT 1"
 )
 """A kept run at its newest attempt (a range of the primary key)."""
 _NEWEST = (
-    "SELECT w.id, w.attempt, w.workflow_file, w.head_branch, w.head_sha, w.status, w.conclusion, w.created_at"
-    " FROM hub.gh_workflow_run w WHERE w.repository_id = %(github)s AND w.owner = %(owner)s{branch}"
-    " AND w.created_at IS NOT NULL AND NOT EXISTS (SELECT 1 FROM hub.gh_workflow_run n WHERE n.id = w.id"
+    "SELECT w.id, w.attempt, w.workflow_file, w.head_branch, w.head_sha, w.status, w.conclusion, w.created_at,"
+    " w.head_repository_id FROM hub.gh_workflow_run w WHERE w.repository_id = %(github)s AND w.owner = %(owner)s"
+    "{branch} AND w.created_at IS NOT NULL AND NOT EXISTS (SELECT 1 FROM hub.gh_workflow_run n WHERE n.id = w.id"
     " AND n.owner = w.owner AND n.attempt > w.attempt) ORDER BY w.created_at DESC, w.id DESC, w.attempt DESC"
     " LIMIT %(limit)s"
 )
 NEWEST = _NEWEST.format(branch="")
-NEWEST_OF_BRANCH = _NEWEST.format(branch=" AND w.head_branch = %(branch)s")
-"""The newest kept runs of a repository, or of one branch of it, each at its newest attempt."""
+NEWEST_OF_BRANCH = _NEWEST.format(branch=" AND w.head_repository_id = %(github)s AND w.head_branch = %(branch)s")
+"""The newest kept runs of a repository, or of one branch of the repository itself, each at its newest attempt."""
 PASSED = frozenset({"success", "skipped", "neutral"})
 """The conclusions of a run without a failed job."""
 
@@ -195,9 +196,11 @@ def kept_run(connection: Connection, found: target.Repository, run_id: int, *, f
     """The kept run a re-run names and the commit it tested (module docstring); `target.Refused` when it cannot run
     again."""
     row = connection.execute(KEPT, (run_id, found.owner, found.github_id)).fetchone()
-    if row is None or row[1] is None or row[2] is None:
+    if row is None or row[1] is None or row[2] is None or row[6] is None:
         raise target.Refused("run_unknown")
-    attempt, path, branch, head, status, conclusion = row
+    attempt, path, branch, head, status, conclusion, repository = row
+    if repository != found.github_id:
+        raise target.Refused("fork_head")
     if status != "completed":
         raise target.Refused("run_active", run_id=run_id)
     if conclusion == "action_required":
@@ -318,16 +321,24 @@ def show(connection: Connection, user: UUID, org: UUID, request: UUID) -> dict[s
     return view(connection, row)
 
 
-def _listed(row: tuple[Any, ...], repo: str) -> dict[str, Any]:
-    ident, attempt, path, branch, head, status, conclusion, created = row
+def _branch(found: target.Repository, name: str | None, repository: int | None) -> str | None:
+    """The branch the list names: the name for one of the repository itself, `<repository ID>:<branch>` for a fork's (no
+    branch name holds a colon), None while the hub does not know it or its repository."""
+    if name is None or repository is None:
+        return None
+    return name if repository == found.github_id else f"{repository}:{name}"
+
+
+def _listed(row: tuple[Any, ...], found: target.Repository) -> dict[str, Any]:
+    ident, attempt, path, branch, head, status, conclusion, created, repository = row
     file = None if path is None else str(path).removeprefix(slots.PATH)
-    entry = catalog.find(repo, file)
+    entry = catalog.find(found.name, file)
     return {
         "id": int(ident),
         "attempt": int(attempt),
         "workflow": file,
         "kind": None if entry is None else entry.kind,
-        "branch": branch,
+        "branch": _branch(found, branch, repository),
         "head_sha": head,
         "status": status,
         "conclusion": conclusion,
@@ -351,7 +362,7 @@ def overview(
             {"workflow": entry.file, "kind": entry.kind, "start": list(entry.start), "rerun": list(entry.rerun)}
             for entry in catalog.of_repo(found.name)
         ],
-        "runs": [_listed(row, found.name) for row in rows[:SHOWN]],
+        "runs": [_listed(row, found) for row in rows[:SHOWN]],
         "current": slots.known(connection, found, now, enabled=mirror),
         "cut": len(rows) > SHOWN,
     }

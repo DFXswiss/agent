@@ -169,7 +169,8 @@ MIRROR = {
     "gh_status": "SELECT id, repository_id, sha, context, state, creator_login, as_of, source FROM hub.gh_status"
     " ORDER BY id",
     "gh_workflow_run": "SELECT id, repository_id, head_sha, attempt, workflow_file, check_suite_id, status, conclusion,"
-    " linked_numbers, created_at, fact_digest, as_of, source FROM hub.gh_workflow_run ORDER BY id, attempt",
+    " linked_numbers, created_at, event, head_branch, head_repository_id, linked_head_sha, linked_base_sha,"
+    " fact_digest, as_of, source FROM hub.gh_workflow_run ORDER BY id, attempt",
     "open_reasons": "SELECT kind, object_id, repository_id, cause, detail FROM hub.gh_sync_reason"
     " WHERE closed_at IS NULL ORDER BY kind, object_id, cause",
 }
@@ -439,9 +440,9 @@ def test_a_re_run_keeps_each_attempt_and_its_actions_runs_count(writer: Connecti
         assert [(item.attempt, item.conclusion) for item in found.workflow_runs] == [(2, "success")]
 
 
-def test_a_run_keeps_the_branch_it_stands_on_and_a_fork_s_apart(writer: Connection) -> None:
-    """A fork's `develop` is never kept as the repository's own (`checks._branch`), whether GitHub still names the fork
-    or not, and the branch is no part of the digest: a row written before the hub kept it stays the same fact."""
+def test_a_run_keeps_its_branch_with_the_repository_the_branch_lies_in(writer: Connection) -> None:
+    """A fork's `develop` is told from the repository's own by its repository, None when GitHub names none any more, and
+    the branch is no part of the digest: a row written before the hub kept it stays the same fact."""
     gone = workflow_run(1, "requested", 1, run_id=902, branch="develop")
     gone["workflow_run"]["head_repository"] = None
     deliver(
@@ -454,8 +455,14 @@ def test_a_run_keeps_the_branch_it_stands_on_and_a_fork_s_apart(writer: Connecti
             Sent("workflow_run", workflow_run(1, "requested", 1, run_id=904)),
         ],
     )
-    rows = writer.execute("SELECT id, head_branch FROM hub.gh_workflow_run ORDER BY id").fetchall()
-    assert rows == [(900, "develop"), (901, "8:develop"), (902, "0:develop"), (903, None), (904, None)]
+    rows = writer.execute("SELECT id, head_branch, head_repository_id FROM hub.gh_workflow_run ORDER BY id").fetchall()
+    assert rows == [
+        (900, "develop", REPO_ID),
+        (901, "develop", 8),
+        (902, "develop", None),
+        (903, None, REPO_ID),
+        (904, None, REPO_ID),
+    ]
     named, unnamed = (
         checks._workflow_run(workflow_run(1, "requested", 1, branch=branch), REPO_ID) for branch in ("a", None)
     )

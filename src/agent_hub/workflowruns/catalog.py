@@ -84,6 +84,9 @@ WORKFLOWS: Mapping[str, tuple[Workflow, ...]] = MappingProxyType(
     }
 )
 """The reviewed list per repository (lower case)."""
+BY_HAND: Mapping[str, tuple[str, ...]] = MappingProxyType({"dfxswiss/agent": ("due-tests.yml",)})
+"""The heavy workflows only a person starts, on GitHub: no entry, but an unfinished run of one holds the slot of its
+branch as well (`slots.take`)."""
 
 
 def denied(file: str) -> bool:

@@ -104,7 +104,7 @@
             ]
           },
           "branch": {
-            "description": "a branch of a fork is <repository ID>:<branch>",
+            "description": "a branch of a fork is <repository ID>:<branch>; null while the hub does not know the branch or its repository",
             "anyOf": [
               {
                 "type": "string",

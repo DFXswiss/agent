@@ -323,13 +323,44 @@ def test_only_what_may_still_run_holds_a_branch(estate: Estate) -> None:
 
 
 def test_a_forks_run_on_a_branch_of_the_same_name_is_not_the_repositorys(estate: Estate) -> None:
-    """The mirror keeps a fork's branch as `<repository ID>:<branch>` (`ghmirror.checks`): it holds no slot here, and it
-    is never re-run as a run of develop."""
+    """The mirror keeps a fork's `develop` with the fork's repository ID: it holds no slot here, is never re-run, is no
+    run of develop in the list, and is not taken for the run a start made."""
     admin = estate.scene.admin
-    estate.run(branch=f"{FORK}:develop", status="queued")
-    assert estate.rerun(admin, estate.run(branch=f"{FORK}:develop")) == refusal("not_permitted")
-    light = estate.run(file="platform-static.yml", branch=f"{FORK}:develop")
-    assert estate.rerun(admin, light) == refusal("no_open_pull")
+    estate.run(head_repository=FORK, status="queued")
+    ended = estate.run(head_repository=FORK)
+    assert estate.rerun(admin, ended) == refusal("fork_head")
+    light = estate.run(file="platform-static.yml", head_repository=FORK)
+    assert estate.rerun(admin, light) == refusal("fork_head")
+    assert estate.overview(admin, branch="develop")[1]["runs"] == []
+    assert {run["branch"] for run in estate.overview(admin)[1]["runs"]} == {f"{FORK}:develop"}
+    status, made = estate.start(admin)
+    assert status == 200, made
+    now = estate.hub.clock()
+    estate.desk.execute("UPDATE hub.workflow_run_request SET state = 'sent', claimed_at = %s, ended_at = %s", now, now)
+    estate.run(head_repository=FORK, status="in_progress", ago=timedelta(0))
+    assert estate.show(admin, made["id"])[1]["run"] is None
+
+
+def test_a_run_of_an_unknown_repository_is_never_the_repositorys_own(estate: Estate) -> None:
+    """A row written before the mirror kept the repository of the branch: it may be a fork's, so it is not re-run and is
+    no run of develop in the list; it may be the repository's, so while it goes on it holds the slot."""
+    admin = estate.scene.admin
+    assert estate.rerun(admin, estate.run(head_repository=None)) == refusal("run_unknown")
+    assert estate.overview(admin, branch="develop")[1]["runs"] == []
+    assert [run["branch"] for run in estate.overview(admin)[1]["runs"]] == [None]
+    going = estate.run(head_repository=None, status="queued")
+    assert estate.start(admin) == refusal("run_active", run_id=going)
+    assert estate.start(admin, branch="main")[0] == 200
+
+
+def test_a_run_only_a_person_starts_holds_its_branch(estate: Estate) -> None:
+    """`due-tests.yml` is no entry of the list and takes the same runner."""
+    admin = estate.scene.admin
+    run = estate.run(file="due-tests.yml", status="in_progress")
+    assert estate.start(admin) == refusal("run_active", run_id=run)
+    assert estate.start(admin, branch="main")[0] == 200
+    estate.desk.execute("UPDATE hub.gh_workflow_run SET status = 'completed', conclusion = 'failure'")
+    assert estate.rerun(admin, run) == refusal("not_permitted")
     assert estate.start(admin)[0] == 200
 
 

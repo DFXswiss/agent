@@ -150,8 +150,11 @@ class Rules:
     judged: Any = None
     """The changed files the last call of `migrations.state` got."""
     wording: bool = True
+    summary_both: bool = True
     bodies: tuple[str | None, str | None] = (None, None)
     ready_hold: Any = field(default_factory=lambda: {"state": "none", "holder": None, "else": "none"})
+    reading: dict[str, Any] = field(default_factory=lambda: {"carried_review": False})
+    """What the guard's reading says beyond the facts above."""
 
     def modules(self) -> dict[str, Any]:
         rules = self
@@ -191,11 +194,16 @@ class Rules:
 
         async def guarded(*_: Any) -> Any:
             return SimpleNamespace(
-                draft_hold="none", review1="clean", review2="clean", bodies=rules.bodies, ready_hold=rules.ready_hold
+                draft_hold="none",
+                review1="clean",
+                review2="clean",
+                bodies=rules.bodies,
+                ready_hold=rules.ready_hold,
+                **rules.reading,
             )
 
-        async def keeps(*_: Any) -> bool:
-            return rules.wording
+        async def wording(*_: Any) -> tuple[bool, bool]:
+            return rules.wording, rules.summary_both
 
         return {
             "guard_config": SimpleNamespace(trusted=trusted),
@@ -204,7 +212,7 @@ class Rules:
             "migrations": SimpleNamespace(state=state, files=files),
             "gate": SimpleNamespace(gate_passes=gate_passes, light_passes=light_passes),
             "guard": SimpleNamespace(guarded=guarded),
-            "text": SimpleNamespace(keeps=keeps),
+            "text": SimpleNamespace(wording=wording),
         }  # fmt: skip
 
 
@@ -252,7 +260,15 @@ EXPECTED = {
     "review2_model_read": True,
     "check_details": {"not_started": [], "helpers": [], "time_limit": []},
     "after_pulls": [],
+    "summary_both": True,
 }
+
+
+def test_a_missing_summary_block_is_a_fact_of_its_own(rules: Rules) -> None:
+    """ADR-702, amendment of 2026-12-26: a missing German block changes no fact of the merge."""
+    rules.summary_both = False
+    built = build(world())
+    assert built.facts == {**EXPECTED, "summary_both": False}
 
 
 def test_the_facts_of_a_finished_head(rules: Rules) -> None:
@@ -410,6 +426,7 @@ def test_a_fork_s_head_gets_the_facts_of_the_approval_of_its_held_runs(rules: Ru
         "public_ci": True,
         "ci_unchanged": True,
         "enforced": True,
+        "reviews_on_head": True,
     }
     assert {name: value for name, value in built.facts.items() if name != hubfacts.FORK_APPROVAL} == {
         **EXPECTED,
@@ -464,8 +481,18 @@ def test_each_flag_of_the_fork_approval_fails_closed(
         "public_ci": True,
         "ci_unchanged": True,
         "enforced": True,
+        "reviews_on_head": True,
     }
     assert build(read).facts[hubfacts.FORK_APPROVAL] == {**expected, **flags}
+
+
+@pytest.mark.parametrize("reading", [{"carried_review": True}, {}])
+def test_a_review_an_earlier_head_was_given_allows_no_approval_of_a_fork(rules: Rules, reading: dict[str, Any]) -> None:
+    """A counted review comment the visual baseline carry keeps, or a reading that does not say whether one is."""
+    rules.config, rules.reading = dict(FORK_CONFIG), reading
+    read = world()
+    read.pulls = [_fork()]
+    assert build(read).facts[hubfacts.FORK_APPROVAL]["reviews_on_head"] is False
 
 
 @pytest.mark.parametrize(

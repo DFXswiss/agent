@@ -234,6 +234,9 @@ class Facts:
     from_admin: bool = False
     """An admin's task created the pull request (`agent_hub.automerge.admins`), read by the same statement; false
     wherever nobody read it."""
+    summary_both: bool = True
+    """The text has every summary block its repository requires (`hubfacts.SUMMARY_BOTH`); Ready alone asks it
+    (`ready_wanted`), no condition of a merge does."""
 
 
 def classed(facts: Facts) -> bool:
@@ -419,7 +422,10 @@ def ready_wanted(facts: Facts, conditions: Conditions, now: datetime, missing: s
     no person holds it (`draft_hold` `none`), Review 1 of the head is clean, no check failed but the verdicts on A38
     (`red_checks` exactly `False`), and every condition outside `READY_WAITS` holds - Review 2, no fork, no release, an
     allowed base, no change requested, the text, no protected path, a merge method. Where Review 2 follows the merge
-    (`Conditions.review2_after`) the checks passed as well."""
+    (`Conditions.review2_after`) the checks passed as well. A text without a required summary block waits
+    (`Facts.summary_both`), though no merge waits for it."""
+    if facts.summary_both is not True:
+        return False
     if missing != "draft" or facts.draft_hold != "none" or facts.review1 != "clean" or facts.red_checks is not False:
         return False
     if conditions.review2_after is True and facts.checks != "success":

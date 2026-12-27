@@ -33,4 +33,4 @@ Every refusal uses an existing code; a `409 conflict` names its `detail.reason`,
 ## Storage
 
 - New table `hub.workflow_run_request` (migration `20261226100904_workflow_run_request`), its row history kept per organization, in the organization's backup; the hub deletes no row.
-- `hub.gh_workflow_run` gains `head_branch` and three indexes (migration `20261226100903_github_mirror_run_branch`), the branch GitHub's `workflow_run` delivery names.
+- `hub.gh_workflow_run` gains three indexes (migration `20261226100903_github_mirror_run_branch`) on the columns of `20261226095416_github_mirror_run_origin`: a branch is the repository's own only when `head_repository_id` is its ID.

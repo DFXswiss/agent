@@ -6,6 +6,7 @@ The estate is `support.Estate` with
 
 - `RUNS` ended runs of `AGENT` over 2,000 branches, every 20th on develop, and `STALE` unfinished ones whose end was
   lost (older than `slots.ENDED_AFTER`, which the slot must pass over by its index);
+- `FORKS` unfinished runs of a fork's develop, newer than those, which are never develop's own;
 - `OTHERS` runs of another repository;
 - `REQUESTS` ended requests of the organization, every fourth on develop, and `RECENT` refused ones on develop within
   the last two hours, which the slot's read must pass over.
@@ -32,25 +33,28 @@ from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.contexts.support import NOT_CONTRACT
 from tests.platform.hub.quiet import quiet
 
-from .support import AGENT, APP, GITHUB, LEAD, SUITE, Estate
+from .support import AGENT, APP, FORK, GITHUB, LEAD, SUITE, Estate
 
-RUNS, STALE, OTHERS, REQUESTS, RECENT = 300_000, 5_000, 100_000, 100_000, 500
+RUNS, STALE, FORKS, OTHERS, REQUESTS, RECENT = 300_000, 5_000, 5_000, 100_000, 100_000, 500
 CALLS = 100
 RUN = (
     "INSERT INTO hub.gh_workflow_run (id, owner, repository_id, head_sha, attempt, workflow_file, status, conclusion,"
-    " linked_numbers, created_at, head_branch, fact_digest, as_of, written_at, source)"
+    " linked_numbers, created_at, head_branch, head_repository_id, fact_digest, as_of, written_at, source)"
 )
 VOLUME = f"""
 {RUN} SELECT 1000000 + n, 'dfxswiss', %(agent)s, lpad(to_hex(n), 40, '0'), 1, '.github/workflows/{SUITE}', 'completed',
   'failure', '{{}}', %(now)s - interval '1 hour' - n * interval '10 seconds',
-  CASE WHEN n %% 20 = 0 THEN 'develop' ELSE 'feature-' || n %% 2000 END, sha256('a'),
+  CASE WHEN n %% 20 = 0 THEN 'develop' ELSE 'feature-' || n %% 2000 END, %(agent)s, sha256('a'),
   %(now)s - interval '1 hour' - n * interval '10 seconds', %(now)s, 'read' FROM generate_series(1, %(runs)s) n;
 {RUN} SELECT 2000000 + n, 'dfxswiss', %(agent)s, lpad(to_hex(n), 40, '0'), 1, '.github/workflows/{SUITE}', 'queued',
-  NULL, '{{}}', %(now)s - interval '80 hours' - n * interval '10 seconds', 'develop', sha256('a'),
+  NULL, '{{}}', %(now)s - interval '80 hours' - n * interval '10 seconds', 'develop', %(agent)s, sha256('a'),
   %(now)s - interval '80 hours' - n * interval '10 seconds', %(now)s, 'read' FROM generate_series(1, %(stale)s) n;
+{RUN} SELECT 4000000 + n, 'dfxswiss', %(agent)s, lpad(to_hex(n), 40, '0'), 1, '.github/workflows/{SUITE}', 'queued',
+  NULL, '{{}}', %(now)s - n * interval '1 second', 'develop', {FORK}, sha256('a'), %(now)s - n * interval '1 second',
+  %(now)s, 'read' FROM generate_series(1, %(forks)s) n;
 {RUN} SELECT 3000000 + n, 'dfxswiss', %(app)s, lpad(to_hex(n), 40, '0'), 1, '.github/workflows/pr.yml', 'in_progress',
-  NULL, '{{}}', %(now)s - n * interval '1 second', 'develop', sha256('a'), %(now)s - n * interval '1 second', %(now)s,
-  'read' FROM generate_series(1, %(others)s) n;
+  NULL, '{{}}', %(now)s - n * interval '1 second', 'develop', %(app)s, sha256('a'), %(now)s - n * interval '1 second',
+  %(now)s, 'read' FROM generate_series(1, %(others)s) n;
 INSERT INTO hub.workflow_run_request (id, org_id, repo, action, workflow, branch, head_sha, heavy, actor_id,
   idempotency_key, state, reason, created_at, claimed_at, ended_at)
 SELECT gen_random_uuid(), %(org)s, '{AGENT}', 'start', '{SUITE}', CASE WHEN n %% 4 = 0 THEN 'develop' ELSE 'main' END,
@@ -77,7 +81,7 @@ def prepare(
         monkeypatch.setitem(limits.PER_MINUTE, kind, 10_000_000)
     now, admin = estate.hub.clock(), estate.scene.admin
     values = {"agent": GITHUB[AGENT], "app": GITHUB[APP], "now": now, "org": estate.org, "user": admin.id}
-    counts = {"runs": RUNS, "stale": STALE, "others": OTHERS, "requests": REQUESTS, "recent": RECENT}
+    counts = {"runs": RUNS, "stale": STALE, "forks": FORKS, "others": OTHERS, "requests": REQUESTS, "recent": RECENT}
     for statement in VOLUME.split(";\n"):
         owner.execute(statement, values | counts)
     quiet(database, *SEEDED)

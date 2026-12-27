@@ -120,17 +120,19 @@ class Estate:
         name: str = AGENT,
         file: str | None = SUITE,
         branch: str | None = "develop",
+        head_repository: int | None = 0,
         head: str = LEAD,
         status: str = "completed",
         conclusion: str | None = None,
         ago: timedelta = timedelta(minutes=5),
     ) -> int:
-        """A run the mirror keeps, created and last named by GitHub `ago` before the hub's clock; its ID."""
+        """A run the mirror keeps, created and last named by GitHub `ago` before the hub's clock, its branch in
+        `head_repository` (0: the repository itself; None: the mirror does not know it); its ID."""
         run, at = next(_runs) if ident is None else ident, self.hub.clock() - ago
         self.desk.execute(
             "INSERT INTO hub.gh_workflow_run (id, owner, repository_id, head_sha, attempt, workflow_file, status,"
-            " conclusion, linked_numbers, created_at, head_branch, fact_digest, as_of, written_at, source)"
-            " VALUES (%s, 'dfxswiss', %s, %s, %s, %s, %s, %s, '{}', %s, %s, sha256('a'), %s, %s, 'read')",
+            " conclusion, linked_numbers, created_at, head_branch, head_repository_id, fact_digest, as_of, written_at,"
+            " source) VALUES (%s, 'dfxswiss', %s, %s, %s, %s, %s, %s, '{}', %s, %s, %s, sha256('a'), %s, %s, 'read')",
             run,
             GITHUB[name],
             head,
@@ -140,6 +142,7 @@ class Estate:
             "failure" if conclusion is None and status == "completed" else conclusion,
             at,
             branch,
+            GITHUB[name] if head_repository == 0 else head_repository,
             at,
             at,
         )
