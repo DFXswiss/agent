@@ -487,11 +487,11 @@ def test_every_category_holds_a_line_per_provider(meter: Meter, use: Use) -> Non
     """The mixed case the comparisons above rest on: both providers in every category, from the five-minute rows and
     from the day rows, each line with the tokens of its own subscriptions."""
     places = {"view": 0, "workspace": 1, "other": 5}
-    for category, place in places.items():
+    for place in places.values():
         for tokens_, records in ((100, use.records), (2000, use.seconds)):
             row = use.usage_row(NOW - 9 * HOUR, tokens_ + place, record=records[place])
             meter.execute(USAGE_WRITE, *row)
-    expected = [
+    expected: list[dict[str, Any]] = [
         {"category": category, "provider": provider, "tokens": tokens_ + places[category] + 3}
         for category in LINES
         for provider, tokens_ in (("claude", 100), ("openai", 2000))
