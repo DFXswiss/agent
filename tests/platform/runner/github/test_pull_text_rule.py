@@ -127,6 +127,14 @@ def test_a_block_without_a_word_is_missing(markdown_only: bool) -> None:
         assert judged(f"EN:\nOne.\n\nDE:\n{empty}\n\n" + rest) == [missing], empty
         assert judged(f"**EN:** {empty}\n\n**DE:** Eins.\n\n" + rest) == [missing], empty
         assert judged(f"Early.\n\nEN: One.\nDE: {empty}\n\n" + rest) == [("summary_labels", True), missing], empty
+    # the marks a line starts with and the address of a link or an image are no words; the text of a link is
+    marks = ("- TODO", "* TBD", "1. n/a", "- [ ] TODO", "> TODO", "- 1. > TODO", "-", "- # TODO")
+    links = ("[](https://example.com)", "- [](https://example.com/a_(b))", "![](a.png)", "[![](a.png)](b)", "[TODO](b)")
+    for empty in (*marks, *links):
+        assert judged(f"EN:\nOne.\n\nDE:\n{empty}\n\n" + rest) == [missing], empty
+    words = ("- Eins.", "1. Eins", "> Eins", "[Eins](b)", "- [ ] Eins", "<https://example.com>", "3.5 Eins", "#1")
+    for german in words:
+        assert judged(f"EN:\nOne.\n\nDE:\n{german}\n\n" + rest) == [], german
     assert judged("**EN:** One.\n\n**DE: **\n\n" + rest) == [missing]
     # a code block counts with the words in it, not with its fences
     for block in ("```\n```", "~~~text\n\n---\n~~~", "\n    ---"):

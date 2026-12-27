@@ -84,7 +84,7 @@ IDLE_SQL = (
     " AND s.id = (SELECT n.id FROM hub.session n WHERE n.task_id = s.task_id AND n.depth = 0"
     " ORDER BY n.created_at DESC, n.id DESC LIMIT 1)"
     f" AND NOT {marks.OPEN_SQL}"
-    " AND NOT (s.release_outcome IS NOT DISTINCT FROM 'busy' AND s.release_requested_at > %(cooled)s)"
+    f" AND NOT {marks.RESTS_SQL.replace('%s', '%(cooled)s')}"
     " AND COALESCE((SELECT max(x.received_at) FROM hub.session_transition x WHERE x.session_id = s.id), s.created_at)"
     " <= %(idle)s"
     " ORDER BY COALESCE((SELECT max(x.received_at) FROM hub.session_transition x WHERE x.session_id = s.id),"
@@ -186,9 +186,15 @@ def live_work_vms(connection: Connection, task_id: UUID | str, now: datetime) ->
 
 
 def _movable(connection: Connection, task_id: UUID, session_id: UUID, now: datetime) -> bool:
-    """Points 4 and 5 of the module docstring (under the locks)."""
+    """Points 4 and 5 of the module docstring (under the locks), and of point 1 the cooldown after an answer `busy` that
+    came since the listing: it counts from the answer, not from the request (`marks.RESTS_SQL`)."""
+    rests = connection.execute(
+        f"SELECT {marks.RESTS_SQL} FROM hub.session s WHERE s.id = %s", (now - marks.MOVE_COOLDOWN, session_id)
+    ).fetchone()
     return (
-        marks.bound_to_device(connection, task_id, session_id) is None
+        rests is not None
+        and not rests[0]
+        and marks.bound_to_device(connection, task_id, session_id) is None
         and load.task_pin(connection, task_id) is None
         and marks.busy(connection, task_id) is None
         and not live_work_vms(connection, task_id, now)

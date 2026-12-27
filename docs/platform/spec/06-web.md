@@ -220,6 +220,7 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
   - Layout (DFX Work design, §12.3a): the whole content column; the head with the task's title, below it the session's name ("Main session", "Subagent 1.2 · started by subagent 1") and on its right the session's state ring and the row menu of the head with "Make this session an orchestrator";
     then the cards "Sessions", "Overview" (the facts as tiles: state, where it runs - the device, quiet below it its VM and whether the hub reaches the device -, the model's name with its ID quiet below it, tokens, cost, and the work VM time of the session with the task's quiet below it - the session's runtime while the task had no work VM), "Subscriptions" beside "Work VM",
     and the card of the tabs Chat, Subagents (`?tab=children`), Browser and Details (`?tab=details`: the session's whole ID and its VM in the monospace, and its start; the view type `session.details` of the UI health report).
+    The work VM time reads "at least" when the hub cut its list of the task's work VMs (1,000), since it is counted from the listed ones alone; it is a dash when none of the listed ones belongs to the session.
   - The chat of the session shows the prompts and the agent's messages as the design's messages (`MessageBubble`: the round mark "Ag", "You", "Su" or the person's initials, the bubble with the name and the time), the other rows as quiet lines.
   - The page of the task's main session has the task's composer above its chat for writers (§5.2), since a prompt to the task goes to its main session; a subagent's page has no composer, a person does not prompt a subagent.
   - Screen: session detail: terminal (§5.5), chat of that session, children; below its facts the Claude subscriptions that served it, each named as in §5.2c with its tokens, requests, share and first and last use, the one in use now, or "now on no subscription (<access>)" (`session.subscriptions`, ADR-103 §5);
@@ -2728,6 +2729,7 @@ The task list links here
   Each row says the to-do with the cells of the card and the same actions.
   The task's list is the canonical view of the to-dos; the page of a pull request presents the same compact list of each
   task that links it with the to-dos that pull request left marked (§5.6b), and both lead to the one full list.
+  There the list stands folded behind its count of open to-dos (`todos.folded`) and opens on request, because that page holds the lists of up to ten tasks and keeps the height of C2.
   The pages and the writes are held together (`ui/records/useTodoPages.ts`): every write counts up a generation, and a
   page read that a write ended during is read again before it is applied, so neither the count nor a to-do the write
   added is lost, whichever ends first.
@@ -3067,7 +3069,9 @@ The tab is the design's card "What this task has consumed" (the prototype's `pag
   - CPU (core time, mean and peak in cores) and memory (mean, peak, GiB-hours), each "not measured" when it never was.
     The measured CPU and memory are never shown in money (the equivalent prices the reservation).
   - Test runs (ADR-477 section 6, `core/consumption/machines.ts`, from the sealed `test.run` events the tab pulls with the others): their number by result (lost named "lost"), the summed waiting time for a VM apart from the summed run time (a running test run grows).
-    Work VM jobs are not listed since [ADR-3022](../adr/3022-what-the-hub-stops-keeping.md); those stored before are in the chat of their session.
+  - Stored work VM jobs (`consumption.jobs`, `storedJobs` of the same module, from the sealed `workvm.run` events): only for a task that has some, since none is written any more ([ADR-3022](../adr/3022-what-the-hub-stops-keeping.md)).
+    Their number by result ("end and run time not known" for one whose last state is `running`), the summed run time of the others, and that they go only up to the release that stopped recording them.
+    They have no rows: the chat of their session shows each.
   - "Reserved capacity" (`consumption.reserved`): a note without numbers that it is part of the USD equivalent, with "not measured" for the use inside test VMs; that a reservation is not use stands behind the i symbol of the card.
     The USD equivalent is the one place of their vCPU-hours and GiB-hours, the hub's `vcpu` and `memory` quantities, never computed by the web.
     It reads "loading" or "could not be read" until the events are known, never 0.
@@ -3084,9 +3088,12 @@ The tab is the design's card "What this task has consumed" (the prototype's `pag
 - **Per work VM and test run** (`consumption.breakdown`, one order newest first: a work VM by its newest measurement, a test run by its request, the key breaking a tie): measured runtime, CPU and memory per work VM; per test run requested at (the log time), waiting, run time, result and reserved size.
   A test run's size shows the cores and memory of the hub's `sizes` (the size's name alone when they do not name it).
   The tab shows the first ten rows, and "Show all {n}" leads to their list page (§12.3c C3), the windowed list `task.consumption`.
-- When the hub cut the list (1000 rows) a line says so; the figures cover all.
+- When the hub cut the list (1000 rows) a line says so; the figures of the sessions and work VMs cover all.
 
 The tab reads at most ten pages of the machine events (`consumption.machines-cut`): when older ones remain, a line says that the figures of the test runs and the Mac runtime miss them.
+The stored work VM jobs have a read of their own of at most five pages, so they never take a page from the test runs and Macs, and the event store drops them first.
+Their figure shows once that read is done ("could not be read" when it failed), and a line says when older ones are missing (`consumption.jobs-cut`).
+Another line counts their events this browser could not open, check or parse (`consumption.jobs-unread`); when no job is left to show, the figure says "could not be read".
 While it is open the tab shows its task and these events as a paged list (section 2.3), so live test runs reach it and the event store keeps them before everything else.
 When the store drops some all the same, a line says so (`consumption.machines-evicted`, "Reload" reads them again).
 Each opening, "Reload" and a resync read anew.
@@ -3397,7 +3404,7 @@ shows them once, in the run's card (ADR-642 §3).
 an item whose job kept a full log before offers "Open full log".
 The work VM panel of a session shows the state, size and runtime of its work VM; its runs and test
 runs are the items of the session's chat, their one place on the page (ADR-642).
-Since [ADR-3022](../adr/3022-what-the-hub-stops-keeping.md) a work VM writes no events: the panel shows the work VM the hub measured last for the session with its measured runtime, CPU and memory, or that none was measured, and says that commands in a work VM are not logged; the chat still shows the runs and states stored before.
+Since [ADR-3022](../adr/3022-what-the-hub-stops-keeping.md) a work VM writes no events: the panel shows the work VM the hub measured last for the session with its measured runtime, CPU and memory, or that none was measured (none among the listed ones when the hub cut its list of 1000), and says that commands in a work VM are not logged; the chat still shows the runs and states stored before.
 The log viewer reads
 the log's manifest and its chunks on demand (`GET /v1/tasks/{task}/logs/{object}` and `.../chunks/{index}`, 256 KiB of
 output each), checks that the manifest's `ref` and object are those of the event that named it, opens each chunk
@@ -3826,7 +3833,8 @@ Every frame `pulls` of the org reads the pages again; the pages compute no figur
   Then the tasks, then the other records of the head.
   Last "Earlier heads", folded, which reads the newest ten of `…/records` and shows the records of every head but the current one by their clear facts.
   With more, "Show all" leads to their list page, which hands the answer's `next` back as `before` while scrolling (§12.3c C3).
-  With `task_todos` on, each task that links the pull request shows its compact to-do list (§5.2b "To-dos": the task's list is the canonical view, here the same list presented with the to-dos this pull request left marked, "Left by this pull request"), whose "Show all" leads to the task's full list `/o/:org/t/:task/todos`; "Mark done" names this pull request at the head the hub keeps.
+  With `task_todos` on, each task that links the pull request shows its compact to-do list, folded behind its count of open to-dos (§5.2b "To-dos": the task's list is the canonical view, here the same list presented with the to-dos this pull request left marked, "Left by this pull request").
+  Its "Show all" leads to the task's full list `/o/:org/t/:task/todos`; "Mark done" names this pull request at the head the hub keeps.
   At most ten tasks stand on the page; the others are named by their count with a link to the full list of every link of the pull request (`…/all`, the list `pulls.deeplink`), each with the way to its task.
   With only `task_todos` on, the card is named "To-dos of the linked tasks" and its information says only that.
   While the hub has `pull_records_all_repositories` on as well (`features` of `GET /v1/config`), a pull request of which `GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}` answers `404` is read as one outside the core repositories (`core/records/api.ts` `readOutside`).
@@ -4353,7 +4361,7 @@ all still shown, in these places:
   An answer without a `built_at` (an older hub) stays as it is in all these cases, and a page that becomes hidden changes nothing and reads nothing.
   Nothing is read again while the page is hidden, one wait runs at a time, the poll skips its read while such a read is scheduled (it comes within 15 s) or while a read that left within the last 15 s is still out, a page shown again reads at once in place of the scheduled read, and a late answer of an older read never replaces a newer one.
   The figure active sessions is the hub's `summary.active_sessions`, with `summary.active_vms` below it as "n active VMs" (agent VMs with a session and running work VMs, which run no session of their own).
-  The hub's `work_state` (contracts/changes/FLEET-ASSIGNMENT.md) adds no tile: its figures are lines of the tiles (C14).
+  The hub's `work_state` (contracts/changes/FLEET-ASSIGNMENT.md) adds no tile: its figures are lines of the tiles (C14); from `lg` the tile of the active sessions, which holds the longest of them, takes two columns of the row.
   Below active sessions: "work executing: n · queued: n · waiting for a VM - work: n, CI: n, sessions: n" (work VMs executing, central starts queued at the hub, and the hub's counts of the starts waiting on a device for a VM per kind; the page adds nothing up).
   While the hub names listed devices without a fresh queue (`queues_unknown`), the line adds "VM queue not known on n devices", so the counts never read as complete or as zero.
   Below VMs: "warm pool ready: n", the hub's `hardware_total.pool_ready` of the online devices with a fresh report.
