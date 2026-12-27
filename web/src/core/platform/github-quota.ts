@@ -32,6 +32,8 @@ export interface GitHubQuota {
   readonly held: number;
   /** The line with the smallest current share; null while none has a live window. */
   readonly scarcest: QuotaLine | null;
+  /** The identities the hub leaves out of `lines` and `held`, none with less left than these. */
+  readonly leftOut: number;
 }
 
 const malformed = (): never => {
@@ -80,12 +82,14 @@ export function parseGitHubQuota(body: unknown): GitHubQuota {
     !body.times.every(isCount) ||
     !Array.isArray(body.lines) ||
     !isCount(body.held) ||
+    !isCount(body.left_out) ||
     !isName(body.scarcest)
   )
     return malformed();
   const times = body.times as number[];
   const lines = body.lines.map((line: unknown) => lineOf(line, times.length));
-  return { times, lines, held: body.held, scarcest: lines.find((line) => line.identity === body.scarcest) ?? null };
+  const scarcest = lines.find((line) => line.identity === body.scarcest) ?? null;
+  return { times, lines, held: body.held, scarcest, leftOut: body.left_out };
 }
 
 /** The quota of the period `range` (an ID of `HISTORY_RANGES`, which the hub knows by the same names). */

@@ -1,12 +1,13 @@
 """E-87 / ADR-1191 for `GET /v1/platform/github-quota` (ADR-1914): every single request of every period holds the bound
 of 100 ms at a volume above production's.
 
-`hub.github_budget_hour` holds a year of hours of `BUDGETS` identities and `hub.github_budget_count` 30 days of
-minutes of `COUNT_BUDGETS` of them (`github_capacity_volume`), both also of a second resource, which the read must
-leave aside; the mirror holds `PULLS` pull requests of other authors, among which the hub looks for the logins. The
-rows reach up to the hub's clock (`NEWEST_MINUTES`, `NEWEST_HOUR`), so each range is read full. Each request is
-measured at the hub as ADR-1191 section 2 says, from the request handed to the application to the last byte; the
-suite's guard holds every statement to the bound. The figures are printed (`pytest -s`).
+`hub.github_budget_hour` holds a year of hours of `BUDGETS` identities and `hub.github_budget_count` 30 days of minutes
+of `COUNT_BUDGETS` of them (`github_capacity_volume`), the last day of all of them, both also of a second resource,
+which the read must leave aside: more identities than an answer lists, each full. The mirror holds `PULLS` pull
+requests of other authors, among which the hub looks for the logins. The rows reach up to the hub's clock
+(`NEWEST_MINUTES`, `NEWEST_HOUR`), so each range is read full. Each request is measured at the hub as ADR-1191 section
+2 says, from the request handed to the application to the last byte; the suite's guard holds every statement to the
+bound. The figures are printed (`pytest -s`).
 """
 
 from __future__ import annotations
@@ -26,6 +27,7 @@ from tests.platform.hub.quiet import quiet
 
 QUOTA = "/v1/platform/github-quota"
 PULLS = 20_000
+LISTED = quota.MAX_IDENTITIES
 RUNS = 30
 """The requests of each period."""
 
@@ -36,7 +38,7 @@ NEWEST_MINUTES = """
 INSERT INTO hub.github_budget_count (identity, resource, minute, rate_limit, remaining_min, held_read)
 SELECT 'installation:' || b, 'core', date_trunc('minute', %(now)s::timestamptz) - make_interval(mins => m), 6750,
   (m * 7 + b) %% 6750, m %% 3
-FROM generate_series(1, %(budgets)s) b CROSS JOIN generate_series(0, 120) m ON CONFLICT DO NOTHING
+FROM generate_series(1, %(budgets)s) b CROSS JOIN generate_series(0, 1500) m ON CONFLICT DO NOTHING
 """
 NEWEST_HOUR = """
 INSERT INTO hub.github_budget_hour (identity, resource, hour, rate_limit, remaining_min)
@@ -87,7 +89,7 @@ def test_every_request_of_every_period_holds_the_bound(
     tables = (volume.HOUR_TABLE, volume.MINUTE_TABLE)
     volume.seed(watch, migrated_db, *tables)
     with migrated_db.admin() as connection:
-        connection.execute(NEWEST_MINUTES, {"now": watch.now(), "budgets": volume.COUNT_BUDGETS})
+        connection.execute(NEWEST_MINUTES, {"now": watch.now(), "budgets": volume.BUDGETS})
         connection.execute(NEWEST_HOUR, {"now": watch.now(), "budgets": volume.BUDGETS})
         for table in tables:
             connection.execute(ACCOUNTS.format(table))
@@ -107,7 +109,8 @@ def test_every_request_of_every_period_holds_the_bound(
             answer = reader.get(QUOTA, params={"range": range_id}, extensions=extensions)
             assert answer.status_code == 200, answer.text
             found = answer.json()
-            assert len(found["lines"]) >= volume.COUNT_BUDGETS
+            # as many lines as an answer has at most, each full: a day of minutes, 90 days of hours
+            assert (len(found["lines"]), found["left_out"]) == (LISTED, volume.BUDGETS - LISTED)
             assert any(value is not None for value in found["lines"][0]["values"])
         volume.figures(f"GET {QUOTA}?range={range_id}", hub_time.seconds)
         assert len(hub_time.seconds) == RUNS

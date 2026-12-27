@@ -990,6 +990,7 @@ EXCLUDED: Mapping[str, str] = {
         "the central executors' newest word on the platform's GitHub budgets (ADR-1051): no org's data; a restored hub"
         " has it again within ten seconds"
     ),
+    "github_hub_word": "the hub's own newest word on the platform's GitHub budgets (ADR-1914): no org's data",
     "github_budget_count": "hub-wide counts of the platform's GitHub requests per minute and lane: no org's data",
     "github_budget_hour": "hub-wide counts of the platform's GitHub requests per hour and lane: no org's data",
     "github_call_hour": "the platform's GitHub requests per hour by caller, endpoint and outcome: no org's data",

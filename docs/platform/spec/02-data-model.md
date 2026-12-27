@@ -2086,12 +2086,18 @@ The backup exports none of them: a restored hub projects its audit again.
     the lower remaining while the limit stays -, an earlier window changes no figure: the CI controller and its runner's daemon report under one device; `store.WORD_UPSERT`) (class `cursor`); `reset` and `seen` at most 2100-01-01 (`routes.TIMESTAMP_MAX`);
     `identity` is `account:<id>`, `installation:<id>`, `app:<id>` or `key:` and a digest; not exported (no org's data)
 - Table: `github_budget_count`
-  - Columns: (`identity`, `resource`, `minute`) PK, `rate_limit`, `remaining_min`, `counted_*`, `held_*`, `longest_*` (per lane `write`, `read`, `background`); index (`minute`)
-  - Notes: the executors' reports added up per minute: counted requests and holds add up, the longest hold and the limit and remaining of the word with the most used win (the lowest remaining while the limit stays; class `additive`); the rates and holds of the hub's view and textfile; not exported
+  - Columns: (`identity`, `resource`, `minute`) PK, `rate_limit`, `remaining_min`, `counted_*`, `held_*`, `longest_*` (per lane `write`, `read`, `background`), `share_min` double precision NULL (0 to 1), `limit_live` boolean NULL; index (`minute`)
+  - Notes: the executors' reports added up per minute: counted requests and holds add up, the longest hold and the limit and remaining of the word with the most used win (the lowest remaining while the limit stays; class `additive`); the rates and holds of the hub's view and textfile; not exported.
+    `share_min` is the lowest share of the limit left of the words whose window had not ended when they came, `limit_live` whether there was one (NULL: a row from before hub migration `20261227150750_github_quota_shares`); an idle executor's word of an ended window names no share
+- Table: `github_hub_word`
+  - Columns: (`identity`, `resource`) PK, `rate_limit`, `remaining`, `reset_at`, `written_at`
+  - Notes: the newest word of GitHub to the hub's own clients (`hub_meter`, ADR-1914 section 2a, hub migration `20261227150750_github_quota_shares`), only of a window that has not ended, replaced when that window ends or a word shows more used (`store.HUB_WORD_UPSERT`; class `cursor`);
+    read for the current figure of `GET /v1/platform/github-quota`, never for the view that steers the executors' requests; not exported (no org's data)
 - Table: `github_budget_hour`
-  - Columns: (`identity`, `resource`, `hour`) PK, `rate_limit`, `remaining_min`, `counted_*`, `held_*` bigint, `longest_*` (per lane `write`, `read`, `background`), `limit_live` boolean; index (`hour`)
+  - Columns: (`identity`, `resource`, `hour`) PK, `rate_limit`, `remaining_min`, `counted_*`, `held_*` bigint, `longest_*` (per lane `write`, `read`, `background`), `limit_live` boolean, `share_min` double precision NULL (0 to 1); index (`hour`)
   - Notes: the executors' reports and the passes of the hub's own meter (`hub_meter`, ADR-1914 section 2a) added up per hour as `github_budget_count` per minute (class `additive`; ADR-1914, hub migration `20261221151506_github_capacity`, starts empty); the capacity view `GET /v1/platform/github-capacity`; not exported.
     `rate_limit` and `remaining_min` are those of the one word that named the hour's highest consumption (limit minus remaining), taken only while its window touches the hour, and a limit an older word set (`limit_live` false) is replaced by the first live one.
+    `share_min` is the lowest share of the limit left that any such word named (hub migration `20261227150750_github_quota_shares`), so an hour that used its quota up says so also when GitHub raised the limit in it; NULL in a row from before that migration.
 - Table: `github_call_hour`
   - Columns: (`identity`, `resource`, `hour`, `kind`, `endpoint`, `outcome` CHECK in (`counted`,`not_modified`,`cached`,`fresh`,`coalesced`,`batched`)) PK, `calls` bigint; index (`hour`)
   - Notes: the executors' and the hub's own requests per hour by type of work (the hub's begin with `hub.`), endpoint (a fixed set without names) and outcome (class `additive`; ADR-1914 addendum, hub migration `20261221151507_github_breakdown`); the breakdown `GET /v1/platform/github-capacity/breakdown`; not exported
@@ -3263,7 +3269,7 @@ turns a delete of the previous hub code into nothing; `ui_health_slot` has the s
 - Class: `cursor`
   - Meaning: a position
   - Tables: `event_audit_cover`, `scope_head`, `device_stream`, `task_counter`, `github_budget_word` (each executor's newest word on a GitHub budget; `github_budget_count` keeps each minute's limit and remaining of the word with the most used -
-    the lowest remaining while the limit stays -, `20261212160512_github_budgets`), `github_app_word`, `github_owner_word` (each executor's newest word on an App's webhook events and on a hooked owner's open pull requests; same migration),
+    the lowest remaining while the limit stays -, `20261212160512_github_budgets`), `github_hub_word` (the hub's own newest word on a GitHub budget; `github_budget_hour` keeps each hour's, `20261227150750_github_quota_shares`), `github_app_word`, `github_owner_word` (each executor's newest word on an App's webhook events and on a hooked owner's open pull requests; same migration),
     `org_member_span_fill` (the cursor of the one-time fill of the membership spans, `20261215074814_org_member_span`),
     `github_delivery_relay` (the relay's position in `github_delivery_raw`, only moved forward; `20261221213000_github_delivery_raw`),
     `gh_hook_health` (how far a webhook's list of deliveries was compared, replaced by each pass of the ledger job; the gaps stay in `gh_delivery_gap`, `20261222182000_github_delivery_ledger`),

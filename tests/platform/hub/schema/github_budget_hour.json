@@ -14,13 +14,15 @@
     ["longest_write", "integer"],
     ["longest_read", "integer"],
     ["longest_background", "integer"],
-    ["limit_live", "boolean"]
+    ["limit_live", "boolean"],
+    ["share_min", "double precision"]
   ],
   "primary_key": ["identity", "resource", "hour"],
   "writer": ["SELECT", "INSERT", "UPDATE"],
   "notes": {
     "columns": [
-      "the hours of the capacity view and the count of every GitHub quota wait (ADR-1914, 20261221151506_github_capacity)"
+      "the hours of the capacity view and the count of every GitHub quota wait (ADR-1914, 20261221151506_github_capacity);",
+      "share_min, the lowest share left in the hour (ADR-1914, 20261227150750_github_quota_shares)"
     ],
     "primary_key": [
       "ADR-1914"

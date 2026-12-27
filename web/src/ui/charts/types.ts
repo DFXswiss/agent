@@ -28,7 +28,8 @@ export interface ChartProps {
    *  name it after the series under `label`. The chart sums nothing itself; absent, no total. */
   readonly totals?: ChartTotals | undefined;
   /** Theme tokens of the series in their order, for a chart with more series than the chart tokens
-   *  (`chart-series-1` … `-4`) that must tell every one apart (a stacked chart); absent, the chart tokens in turn. */
+   *  (`chart-series-1` … `-4`) that must tell every one apart (a stacked chart); lines past its end are dashed
+   *  (`seriesDash`). Absent, the chart tokens in turn. */
   readonly palette?: readonly SeriesToken[] | undefined;
   /** A point between two gaps (null values) is drawn as a dot, so a value the hub answered alone stays visible (the
    *  history of the open pull requests, ADR-1516 section 8); absent, a line chart shows no points. */

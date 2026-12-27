@@ -13,8 +13,15 @@
     ["held_background", "integer"],
     ["longest_write", "integer"],
     ["longest_read", "integer"],
-    ["longest_background", "integer"]
+    ["longest_background", "integer"],
+    ["share_min", "double precision"],
+    ["limit_live", "boolean"]
   ],
   "primary_key": ["identity", "resource", "minute"],
-  "writer": ["SELECT", "INSERT", "UPDATE"]
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "columns": [
+      "share_min and limit_live, the lowest share left of the live words of the minute (ADR-1914, 20261227150750_github_quota_shares)"
+    ]
+  }
 }

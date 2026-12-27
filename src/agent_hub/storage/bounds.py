@@ -1235,6 +1235,7 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             " the ledger compares",
         ),
         "github_budget_word": ("latest", "one row per central executor, GitHub identity and resource (ADR-1051)"),
+        "github_hub_word": ("latest", "one row per GitHub identity and resource the hub's own clients use (ADR-1914)"),
         "github_app_word": ("latest", "one row per executor and GitHub App it acts through (ADR-1051)"),
         "github_owner_word": ("latest", "one row per executor and GitHub owner with an active hook (ADR-1051)"),
         "github_budget_count": (

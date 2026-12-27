@@ -14,7 +14,8 @@ from uuid import UUID
 
 import pytest
 
-from agent_hub.github_budgets import quota
+from agent_hub.dfx_app import identity as dfx_app
+from agent_hub.github_budgets import hub_meter, quota, store
 from tests.platform.hub.monitoring.support import Watch
 from tests.platform.hub.monitoring.test_fleet import admin
 from tests.platform.hub.monitoring.test_github_budgets import item
@@ -86,7 +87,7 @@ def test_an_empty_period_has_its_steps_and_no_line(watch: Watch, range_id: str) 
     assert (found["range"], found["step"], len(found["times"])) == (range_id, step, count)
     assert found["times"][1] - found["times"][0] == step
     assert found["times"][-1] <= now.timestamp() < found["times"][-1] + step  # the last step holds the hub's clock
-    assert (found["lines"], found["held"], found["scarcest"]) == ([], 0, None)
+    assert (found["lines"], found["held"], found["scarcest"], found["left_out"]) == ([], 0, None, 0)
     assert count <= quota.MAX_STEPS
 
 
@@ -146,6 +147,145 @@ def test_an_identity_of_the_hub_takes_the_value_of_its_hour(watch: Watch) -> Non
     assert (line["values"][-21:], line["values"][-22]) == ([50] * 21, None)
     assert (line["held"], line["now"]) == (3, None)
     assert _line(_read(watch, "7d"), "app:6080269")["values"][-1] == 50
+
+
+def test_an_hour_only_the_hub_asked_in_takes_the_value_of_the_hour_beside_hours_with_minutes(watch: Watch) -> None:
+    """One identity with both: the App's bucket an executor reports in one hour and the hub alone in another."""
+    now = _at(watch, 20)
+    _hour(watch, "installation:31", now, 2500, held=3)
+    _at(watch, 20, hours=1)
+    report(watch, watch.shared, item(watch, 675, held={"read": 2}))
+    line = _line(_read(watch, "5h"))
+    # the hour before by the hour, all twelve steps; this hour by its minutes, the one step with a word
+    assert line["values"][-17:] == [50] * 12 + [None] * 4 + [10]
+    assert (set(line["values"][:-17]), line["held"]) == ({None}, 5)
+
+
+def test_an_hour_whose_minutes_lie_before_the_window_is_not_filled_from_the_hour(watch: Watch) -> None:
+    _at(watch, 5)
+    report(watch, watch.shared, item(watch, 0, reset_in=600), item(watch, 6000, identity="account:7"))
+    _at(watch, 30, hours=1)
+    report(watch, watch.shared, item(watch, 6000, identity="account:7"))
+    found = _read(watch, "1h")  # begins in the hour whose only minute is before it
+    assert [line["identity"] for line in found["lines"]] == ["account:7"]
+    assert [value for value in found["lines"][0]["values"] if value is not None] == [88.9]
+
+
+@pytest.mark.parametrize("together", [False, True])
+def test_a_quota_used_up_stays_zero_when_the_limit_rises_in_the_hour(watch: Watch, together: bool) -> None:
+    """0 of 5000 left, then 900 of 6000: the later word used more and has requests left, the hour was at zero."""
+    _at(watch, 20)
+    words = [{**item(watch, 0), "limit": 5000}, {**item(watch, 900), "limit": 6000}]
+    for sent in [words] if together else [[word] for word in words]:
+        report(watch, watch.shared, *sent)
+    kept = watch.desk.rows("SELECT rate_limit, remaining_min, share_min FROM hub.github_budget_hour")
+    assert kept == [(6000, 900, 0.0)]  # the capacity view keeps its one word
+    for range_id in ("7d", "30d", "90d"):
+        assert _line(_read(watch, range_id))["values"][-1] == 0
+
+
+def test_an_hour_from_before_the_share_counts_with_its_kept_word(watch: Watch) -> None:
+    now = _at(watch, 20)
+    _hour(watch, "installation:31", now, 0)  # as the hub before the migration wrote it: no `share_min`
+    report(watch, watch.shared, {**item(watch, 900), "limit": 6000})
+    assert watch.desk.rows("SELECT rate_limit, remaining_min, share_min FROM hub.github_budget_hour") == [
+        (6000, 900, 0.0)
+    ]
+
+
+def test_of_too_many_identities_the_ones_with_the_least_left_are_listed(watch: Watch) -> None:
+    """The one at zero has the last place by its name, and identities without a word or a hold take no place."""
+    now = _at(watch, 20)
+    for number in range(100, 100 + quota.MAX_IDENTITIES + 2):
+        _hour(watch, f"account:{number}", now, 5000 - number)
+    for number in range(10, 10 + quota.MAX_IDENTITIES):
+        _hour(watch, f"account:{number}", now, 5000, live=False)
+    _hour(watch, "account:998", now, 5000, live=False, held=7)  # held back without a word: nothing left
+    _hour(watch, "account:999", now, 0, held=5)
+    for range_id in STEPS:
+        found = _read(watch, range_id)
+        listed = [line["identity"] for line in found["lines"]]
+        assert (len(listed), found["left_out"], found["held"]) == (quota.MAX_IDENTITIES, 4, 12), range_id
+        assert _line(found, "account:999")["values"][-1] == 0
+        assert "account:100" not in listed  # the one with the most left
+
+
+def test_the_scarcest_identity_is_the_one_with_less_left_before_rounding(watch: Watch) -> None:
+    _at(watch, 20)
+    report(watch, watch.shared, item(watch, 2, identity="account:7"), item(watch, 1, identity="account:8"))
+    found = _read(watch, "1h")
+    assert [_line(found, name)["now"]["percent"] for name in ("account:7", "account:8")] == [0.1, 0.1]
+    assert found["scarcest"] == "account:8"
+
+
+def test_a_word_repeated_after_its_reset_is_no_zero_of_the_new_window(watch: Watch) -> None:
+    """The reset lies within the hour, so the hour rightly keeps the 0 before it; only the minutes tell them apart."""
+    _at(watch, 20)
+    used_up = item(watch, 0, reset_in=600)
+    report(watch, watch.shared, used_up)
+    _at(watch, 35)
+    report(watch, watch.shared, used_up)  # an idle executor's last word, five minutes after its reset
+    for range_id, at in (("1h", -16), ("5h", -4), ("24h", -4)):
+        line = _line(_read(watch, range_id))
+        assert [index for index, value in enumerate(line["values"]) if value is not None] == [len(line["values"]) + at]
+        assert (line["values"][at], line["now"]) == (0, None)
+
+
+def test_a_minute_from_before_its_share_reads_as_before(watch: Watch) -> None:
+    now = _at(watch, 20)
+    _hour(watch, "installation:31", now, 4000)
+    watch.desk.execute(
+        "INSERT INTO hub.github_budget_count (identity, resource, minute, rate_limit, remaining_min)"
+        " VALUES ('installation:31', 'core', %s, 5000, 0)",
+        now.replace(second=0),
+    )
+    assert _line(_read(watch, "1h"))["values"][-1] == 80  # never more used than the word of its hour
+
+
+def _hub(watch: Watch, remaining: int, *, reset_in: int = 1800, held: int = 0, limit: int = 6750) -> None:
+    """One pass of the hub's own meter over the installation the executors use as well."""
+    reset = int(watch.now().timestamp()) + reset_in
+    taken = hub_meter.Taken(
+        "installation:31", "core", limit, remaining, reset, {"read": 1}, {"read": held}, {"read": 1}, True
+    )
+    with watch.hub.pool.connection() as connection, connection.transaction():
+        store.record_hub(connection, [taken], watch.now())
+
+
+def test_the_holds_of_the_hub_count_beside_those_of_the_executors(watch: Watch) -> None:
+    _at(watch, 20)
+    report(watch, watch.shared, item(watch, 3000, held={"read": 4}))
+    _hub(watch, 2900, held=3)
+    for range_id in STEPS:
+        assert _line(_read(watch, range_id))["held"] == 7, range_id
+
+
+def test_the_current_figure_is_the_word_with_the_most_used_also_the_hub_s_own(watch: Watch) -> None:
+    _at(watch, 20)
+    report(watch, watch.shared, item(watch, 3375))
+    assert _line(_read(watch, "1h"))["now"]["remaining"] == 3375
+    _hub(watch, 675)
+    assert (_line(_read(watch, "1h"))["now"]["remaining"], _line(_read(watch, "1h"))["now"]["percent"]) == (675, 10)
+    report(watch, watch.shared, item(watch, 0))
+    assert _line(_read(watch, "1h"))["now"]["remaining"] == 0
+    # the view that steers the executors never knows the hub's word (ADR-1051 section 3)
+    assert watch.desk.rows("SELECT remaining FROM hub.github_budget_word") == [(0,)]
+
+
+def test_the_hub_s_word_moves_as_github_s_word_does(watch: Watch) -> None:
+    kept = "SELECT rate_limit, remaining FROM hub.github_hub_word"
+    _at(watch, 5)
+    _hub(watch, 1000)
+    _hub(watch, 2000)  # an older answer of the live window: less used
+    assert watch.desk.rows(kept) == [(6750, 1000)]
+    _hub(watch, 1250, limit=7000)  # as much used, the limit raised
+    assert watch.desk.rows(kept) == [(7000, 1250)]
+    _at(watch, 40)  # after the reset
+    _hub(watch, 0, reset_in=-60)  # the word of the window that ended
+    assert watch.desk.rows(kept) == [(7000, 1250)]
+    assert _line(_read(watch, "1h"))["now"] is None
+    _hub(watch, 6000)
+    assert watch.desk.rows(kept) == [(6750, 6000)]
 
 
 def test_the_long_periods_take_the_lowest_hour_of_a_step(watch: Watch) -> None:
@@ -240,6 +380,17 @@ def test_a_token_alone_asks_for_no_name(watch: Watch) -> None:
     with watch.hub.pool.connection() as connection:
         assert quota.names(connection, ["key:" + "0" * 32]) == {"key:" + "0" * 32: quota.Name("key")}
         assert quota.names(connection, ["app:6080269"]) == {"app:6080269": quota.Name("app", "dfx-agent")}
+
+
+def test_no_request_reads_the_file_of_the_own_app(watch: Watch, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The file is part of the image and the same for every request, so it is read once when the hub starts (E-87)."""
+
+    def refused(*_args: Any) -> None:
+        raise AssertionError("a request read dfx_app.json")
+
+    _hour(watch, "app:6080269", _at(watch, 20), 2500)
+    monkeypatch.setattr(dfx_app, "load", refused)
+    assert _line(_read(watch, "7d"), "app:6080269")["app"] == "dfx-agent"
 
 
 def test_the_read_is_audited_as_a_read(watch: Watch) -> None:

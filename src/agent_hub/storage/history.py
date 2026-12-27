@@ -1685,15 +1685,21 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
         "github_budget_count": (
             "additive",
             "an update only adds counts and holds and takes the longer hold and the limit and remaining of the word"
-            " with the most used (20261212160512_github_budgets)",
+            " with the most used (20261212160512_github_budgets); the lowest share left only falls"
+            " (20261227150750_github_quota_shares)",
+        ),
+        "github_hub_word": (
+            "cursor",
+            "the hub's own newest word on a GitHub budget, replaced as GitHub's word moves; github_budget_hour keeps"
+            " each hour's (20261227150750_github_quota_shares)",
         ),
         "github_budget_window": ("additive", "an update only adds sessions (20261212160512_github_budgets)"),
         "github_budget_hour": (
             "additive",
             "an update only adds counts and holds and takes the longer hold, and the limit and remaining of the one"
             " word with the higher consumption; a limit and remaining only an older word set are replaced by the first"
-            " live one"
-            " (20261221151506_github_capacity)",
+            " live one, and the lowest share left only falls"
+            " (20261221151506_github_capacity, 20261227150750_github_quota_shares)",
         ),
         "github_call_hour": ("additive", "an update only adds requests (20261221151507_github_breakdown)"),
         "github_task_hour": ("additive", "an update only adds requests (20261221151507_github_breakdown)"),

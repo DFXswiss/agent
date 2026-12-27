@@ -1,0 +1,20 @@
+{
+  "columns": [
+    ["identity", "text"],
+    ["resource", "text"],
+    ["rate_limit", "integer"],
+    ["remaining", "integer"],
+    ["reset_at", "timestamp with time zone"],
+    ["written_at", "timestamp with time zone"]
+  ],
+  "primary_key": ["identity", "resource"],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "columns": [
+      "the hub's own newest word on a GitHub budget (ADR-1914, 20261227150750_github_quota_shares)"
+    ],
+    "primary_key": [
+      "ADR-1914"
+    ]
+  }
+}

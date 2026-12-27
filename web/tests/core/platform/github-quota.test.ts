@@ -16,7 +16,7 @@ const LINE = {
   values: [null, 0],
 };
 const OTHER = { ...LINE, identity: 'account:7', kind: 'account', app: null, now: null, held: 0, values: [100, 0.1] };
-const ANSWER = { times: [60, 120], lines: [LINE, OTHER], held: 12, scarcest: 'installation:31' };
+const ANSWER = { times: [60, 120], lines: [LINE, OTHER], held: 12, scarcest: 'installation:31', left_out: 2 };
 
 describe('the GitHub quota over time', () => {
   it('keeps the figures of the hub: a zero stays a zero and a gap a gap', () => {
@@ -26,7 +26,7 @@ describe('the GitHub quota over time', () => {
       [100, 0.1],
     ]);
     expect(found.scarcest?.now).toEqual({ percent: 0, resetAt: Date.parse('2026-12-27T11:00:00.000Z') });
-    expect(found.held).toBe(12);
+    expect([found.held, found.leftOut]).toEqual([12, 2]);
     expect(quotaChart(found)).toEqual({
       x: [60, 120],
       series: [
@@ -58,6 +58,7 @@ describe('the GitHub quota over time', () => {
     ['a time that is no count', { ...ANSWER, times: [60, -1] }],
     ['no lines', { ...ANSWER, lines: null }],
     ['no count of held requests', { ...ANSWER, held: 1.5 }],
+    ['no count of the identities left out', { ...ANSWER, left_out: undefined }],
     ['a scarcest identity that is no text', { ...ANSWER, scarcest: 7 }],
     ['a line that is no object', { ...ANSWER, lines: [1] }],
     ['a line without an identity', { ...ANSWER, lines: [{ ...LINE, identity: 1 }] }],

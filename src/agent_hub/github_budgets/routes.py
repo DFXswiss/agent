@@ -454,6 +454,7 @@ async def get_quota(
             "scarcest": found.scarcest,
             "times": found.times,
             "lines": [line_shown(line) for line in found.lines],
+            "left_out": found.left_out,
         }
 
     return await _in_transaction(context, work)
