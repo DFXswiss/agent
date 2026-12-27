@@ -78,7 +78,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import replace
 from typing import Any
 
@@ -125,6 +125,10 @@ PLATFORM_WAKE = records.PLATFORM_WAKE
 """The reason of the `resuming` transition of a session resumed for a monitor run or a prompt of the platform
 (`records.PLATFORM_WAKE` names the callers), kept as its `resume_reason`: like `TERMINAL_WAKE`, the journal makes it
 `idle` once its agent is ready."""
+REST_S = 30.0
+"""The grace period of a `resuming` session with nothing to deliver before it rests (`Resumer.rest`), above the 10 s in
+which the guest's hook accepts a typed prompt: a continuation of the platform, which is in no queue, as a rule begins
+its turn first. One accepted later begins its turn from `idle`."""
 ENDED = "ended"
 PAUSED = frozenset({"suspended", "resuming"})
 """The states a resume takes a session from (`Resumer._move`)."""
@@ -238,6 +242,11 @@ class Resumer:
         lock resume a session (`prompts.wake.wake_aside`)."""
         self.brought: dict[str, int] = {}
         """How often this process resumed a session: an attempt that waited for another one sees that one's success."""
+        self.taken: set[str] = set()
+        """Sessions whose last attempt answered `resumed` since this process moved them to `resuming`: a caller that
+        read one `suspended` before sends its guest no second request (`_taken`)."""
+        self.resting: dict[str, float] = {}
+        """Since when (`env.clock`) a `resuming` session could rest (`rest`)."""
         self.waiting: set[str] = set()
         """Sessions whose last resume waited for room (`vm_full`): their caller names that cause (`subagents.turns`)."""
 
@@ -250,14 +259,18 @@ class Resumer:
         in its turn of the daemon's queue of starts and resumes (`sessions.gate`, HOT-42). A `retry` whose request
         never went out is noted in `unsent`; one whose request went out may have reached the guest with only its answer
         lost. One attempt per session runs at a time: a second one waits, and it is `resumed` without doing anything
-        when the session came back meanwhile (`_came_back`, `_move`), so it never disturbs a live session. A session on
-        its way back without the prompt it was resumed for answers `retry` (`waking`), also to one that waited."""
+        when the session came back meanwhile (`_came_back`, `_move`), so it never disturbs a live session. So is one
+        whose caller read the session `suspended` before another attempt resumed it, also while its agent is not ready
+        yet (`_taken`): the guest gets one request. A caller that read it `resuming` asks for another request on
+        purpose (a prompt the guest lost). A session on its way back without the prompt it was resumed for answers
+        `retry` (`waking`), also to one that waited or read an outdated state."""
         if reason is None and await self.waking(session):
             return RETRY
         before = self.brought.get(session.id, 0)
         async with self._lock(session.id), self.env.turn("resume", session.id):
             self.waiting.discard(session.id)
-            if self.brought.get(session.id, 0) != before and await self._came_back(session.id):
+            waited = self.brought.get(session.id, 0) != before
+            if (waited and await self._came_back(session.id)) or await self._taken(session):
                 return RETRY if reason is None and await gate.waking(self.env, session.id) else RESUMED
             if await self._gone(session.id):
                 return ENDED
@@ -268,6 +281,9 @@ class Resumer:
                 outcome = await self._store_busy(session.id, made)
             if outcome == RESUMED:
                 self.brought[session.id] = self.brought.get(session.id, 0) + 1
+                self.taken.add(session.id)
+            else:
+                self.taken.discard(session.id)
             if outcome == RETRY and not made:
                 self.unsent.add(session.id)
             else:
@@ -318,10 +334,67 @@ class Resumer:
                 await records.advance(conn, self.env.outbox, sid, "suspended", at=self.env.at(), fields=fields)
         self.opened.discard(sid)
 
-    async def _move(self, sid: str, reason: str | None) -> LocalSession | None:
+    async def rest(self, unneeded: Sequence[LocalSession]) -> None:
+        """Let the `resuming` sessions rest whose prompt fell away. `unneeded`: every session of the caller's area that
+        is `resuming` with nothing to deliver, read just now (`Deliverer.rest_resuming`, `Turns.rest`); one that stays
+        in that list for `REST_S` leaves `resuming`: `idle` when its agent is ready (`_ready_to_rest`), `suspended` when
+        no request went to a guest (`_put_back`). One whose request went out and whose agent never got ready is left to
+        the hub's watchdog. No session is waited for: one that is being resumed is left for a later call. A
+        prompt handed over meanwhile is not lost: the guest types it into an `idle` session as well, and a resume finds
+        the session `idle` or `suspended` under the row's lock (`_move`)."""
+        env = self.env
+        now = env.clock()
+        due = {
+            session.id
+            for session in unneeded
+            if (session.resume_reason == records.AGENT_READY or session.id in self.opened)
+            and not self._lock(session.id).locked()
+        }
+        self.resting = {sid: self.resting.get(sid, now) for sid in due}
+        for sid in sorted(sid for sid, since in self.resting.items() if now - since >= REST_S):
+            if self._lock(sid).locked():
+                continue  # a resume of it began while this call let another session rest
+            async with self._lock(sid):
+                await self._put_back(sid)
+                current = await self._ready_to_rest(sid)
+            self.resting.pop(sid, None)
+            env.line(f"resume_rested session_id={sid} state={'unknown' if current is None else current.state}")
+
+    async def _ready_to_rest(self, sid: str) -> LocalSession | None:
+        """`idle` for a session that is `resuming` with its agent ready (`records.AGENT_READY`), `suspended` when its VM
+        stopped since (no agent runs there any more); decided under the row's lock, the session as it is then."""
+        env = self.env
+        async with env.transaction() as conn:
+            found = await records.get(conn, sid)
+        runs = found is not None and await vm_running(env, found) is not None
+        async with env.transaction() as conn:
+            await order_lock(conn)  # before the row lock, as `records.advance` takes them
+            current = await records.get(conn, sid, lock=True)
+            if current is None or (current.state, current.resume_reason) != ("resuming", records.AGENT_READY):
+                return current
+            return await records.advance(conn, env.outbox, sid, "idle" if runs else "suspended", at=env.at())
+
+    async def _taken(self, session: LocalSession) -> bool:
+        """The caller read the session `suspended`, but another attempt of this process resumed it since (`taken`) and
+        its agent is not ready yet: its guest has the request."""
+        if session.state != "suspended" or session.id not in self.taken:
+            return False
+        async with self.env.transaction() as conn:
+            current = await records.get(conn, session.id)
+        if current is None or current.state != "resuming":
+            return False
+        self.env.line(f"resume_not_needed session_id={session.id} state={current.state}")
+        return True
+
+    async def _move(
+        self, sid: str, reason: str | None, vm_id: str | None, *, restarted: bool = False
+    ) -> LocalSession | None:
         """Step 1: a `suspended` session to `resuming` with `reason` (noted in `opened`); the session as it is then.
-        One that is `resuming` already only takes the reason. Any other state is left as it is, read under the row's
-        lock: the session came back or ended after its caller read it."""
+        One that is `resuming` already only takes the reason - unless its agent was reported ready on the VM it stays on
+        (`vm_id`, None: not known): the guest does not report that again, so the note stays (`records.AGENT_READY`); in
+        a VM `restarted` for this resume no agent runs yet, and the new one reports ready itself.
+        Any other state is left as it is, read under the row's lock: the session came back or ended after its caller
+        read it."""
         env = self.env
         async with env.transaction() as conn:
             await order_lock(conn)  # before the row lock, as `records.advance` takes them
@@ -329,11 +402,14 @@ class Resumer:
             if current is None or current.state not in PAUSED:
                 return current
             # the reason stays on the row until the next resume: the journal reads it when the agent is ready
-            fields = {"resume_reason": reason}
+            ready = (current.state, current.resume_reason) == ("resuming", records.AGENT_READY)
+            stays = ready and not restarted and vm_id in {None, current.vm_id}
+            fields = {"resume_reason": records.AGENT_READY if stays else reason}
             moved = await records.advance(conn, env.outbox, sid, "resuming", at=env.at(), reason=reason, fields=fields)
             current = await records.get(conn, sid)
         if moved is not None:
             self.opened.add(sid)
+            self.taken.discard(sid)  # what an earlier resume was answered no longer counts, also if this one is cut off
         return current
 
     def _not_moved(self, sid: str, current: LocalSession | None) -> str:
@@ -384,7 +460,9 @@ class Resumer:
         sid = session.id
         desired = await child_model(env, desired_of(env, session))
         placed: VmRow | Exception
+        ran = False
         try:
+            ran = await vm_running(env, session) is not None
             placed = await self._place(session, desired)
         except StartFailed as exc:
             if exc.reason == VM_FULL:
@@ -403,9 +481,12 @@ class Resumer:
         try:
             if reason is None and isinstance(placed, VmRow) and await gate.begins(env, session, placed.id):
                 reason = PLATFORM_WAKE  # its prompt waits for the orchestrator's tools: `idle` comes first
-            current = await self._move(sid, reason)
+            vm_id = None if isinstance(placed, Exception) else placed.id
+            current = await self._move(sid, reason, vm_id, restarted=vm_id is not None and not ran)
             if current is None or current.state != "resuming":
                 return self._not_moved(sid, current)
+            # an earlier attempt's request may have reached the guest, whatever state the caller read (`_create`)
+            session = replace(session, state=session.state if sid in self.opened else "resuming")
             try:
                 if isinstance(placed, Exception):
                     raise placed
