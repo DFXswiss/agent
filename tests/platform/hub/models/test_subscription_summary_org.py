@@ -108,7 +108,7 @@ def test_the_releases_by_name_and_pool_make_the_figure(keys: Keys) -> None:
     with keys.hub.pool.connection() as connection:
         inputs = summary.read(connection, UUID(scene.writer.id), Query(None), platform, T0)
     assert [row.key for row in inputs.rows] == [row.key for row in rows]
-    answer = summary.compute(inputs, Query({}, None), T0)
+    answer = summary.compute(inputs, Query(None), T0)
     for name, fable in (("general", False), ("fable", True)):
         headline = answer[name]["sections"][0]["headline"]
         figure = summary.org_figure(rows, T0, fable=fable)
