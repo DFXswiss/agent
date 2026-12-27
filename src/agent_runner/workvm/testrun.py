@@ -1299,9 +1299,7 @@ class TestRuns:
         self.store.log(f"runner.testrun taken_up run_id={run.run_id} operation_id={run.operation_id} placed=true")
         await self._follow_placed(ctx, run, active, begun, source=source, exported=exported)
 
-    async def _give_up_placed(
-        self, run: Run, begun: Mapping[str, Any], reason: str, *, state: str = "error"
-    ) -> None:
+    async def _give_up_placed(self, run: Run, begun: Mapping[str, Any], reason: str, *, state: str = "error") -> None:
         """End a placed run nobody follows any more, its attempt at the hub and its ticket (`begun`, its record). The
         hub may have placed it since the last answer, so only the close reaches an attempt this device never heard of;
         like the one of a source it is a single try (`Source._leave`)."""
