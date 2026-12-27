@@ -277,36 +277,54 @@ def test_an_older_hub_gets_no_renewal_of_a_first_program_primary_login(store_dsn
     run(store_dsn, PRIMARY, ALICE, body, login={**login_of(PRIMARY, "0"), "expires_at": time_text(ends)})
 
 
-CENTRAL_ONLY = pytest.mark.parametrize(
-    ("kind", "owner"),
-    [(PRIMARY, ALICE), (PROGRAM_KIND, ALICE), (PROGRAM_KIND, ORG_A)],
-    ids=["first-primary", "second-person", "second-organization"],
-)
-"""The logins that only a central executor renews (KONZEPT E-62, E-95)."""
+ROLE = pytest.mark.parametrize("central", [True, False], ids=["central", "ordinary"])
 
 
-@CENTRAL_ONLY
-@pytest.mark.parametrize("central", [True, False], ids=["central", "ordinary"])
-def test_only_a_central_executor_renews_and_an_ordinary_runner_reports_the_need(
-    store_dsn: str, kind: str, owner: str, central: bool
-) -> None:
+@ROLE
+def test_only_a_central_executor_renews_a_first_program_primary_login(store_dsn: str, central: bool) -> None:
+    """The renewal this device did not make before (KONZEPT E-62, E-95): an ordinary runner reports the login."""
+
     async def body(scene: Scene, provider: Provider) -> None:
         scene.central = central
         await ticks(scene, NOW, 120)
-        if central:
-            assert (provider.reads, provider.asked, await scene.causes()) == (["access-1"], 1, [])
-            return
-        # the first program's login is read and refused; nobody but a central executor reads the second one's quota
-        reads, cause = (["access-0"], "renewal_failed") if kind == PRIMARY else ([], "token_expired")
-        assert (provider.reads, provider.asked, await scene.causes()) == (reads, 0, [cause])
+        expected = (["access-1"], 1, []) if central else (["access-0"], 0, ["renewal_failed"])
+        assert (provider.reads, provider.asked, await scene.causes()) == expected
 
-    run(store_dsn, kind, owner, body, login={**login_of(kind, "0"), "expires_at": time_text(NOW - 1)})
+    run(store_dsn, PRIMARY, ALICE, body, login={**login_of(PRIMARY, "0"), "expires_at": time_text(NOW - 1)})
 
 
-@CENTRAL_ONLY
-def test_a_device_that_is_no_central_executor_any_more_still_writes_the_renewal_it_stored(
-    store_dsn: str, kind: str, owner: str
+@ROLE
+@pytest.mark.parametrize(
+    ("kind", "owner", "primary"),
+    [
+        (KIND, ALICE, False),
+        (KIND, ORG_A, False),
+        (PROGRAM_KIND, ALICE, True),
+        (PROGRAM_KIND, ORG_A, True),
+        (PROGRAM_KIND, ORG_A, False),
+    ],
+    ids=["first-person", "first-organization", "second-person", "second-organization", "second-organization-further"],
+)
+def test_the_device_the_hub_names_renews_every_other_login_in_both_roles(
+    store_dsn: str, kind: str, owner: str, primary: bool, central: bool
 ) -> None:
+    """Until a central executor measures, that device is an ordinary runner (ADR-538 step P2): no login that is renewed
+    there may stop being renewed."""
+    login = {**login_of(kind, "0"), "expires_at": time_text(NOW - 1)}
+
+    async def body(scene: Scene, provider: Provider) -> None:
+        scene.central = central
+        if primary and not scene.primary:  # the scene holds an organization's further record: a primary one instead
+            del scene.hub.served[scene.id]
+            scene.id = scene.hub.add(login, owner=owner, kind=kind, primary=True)
+        await ticks(scene, NOW, 120)
+        assert (scene.hub.opened(scene.id)["token"], provider.asked) == ("access-1", 1)
+        assert await scene.causes() == []
+
+    run(store_dsn, kind, owner, body, login=login)
+
+
+def test_a_device_that_is_no_central_executor_any_more_still_writes_the_renewal_it_stored(store_dsn: str) -> None:
     """The row is the only copy of the refresh token the provider rotated."""
 
     async def body(scene: Scene, provider: Provider) -> None:
@@ -317,7 +335,7 @@ def test_a_device_that_is_no_central_executor_any_more_still_writes_the_renewal_
         await scene.tick(NOW + RETRY_S)
         assert (scene.hub.opened(scene.id)["token"], provider.asked) == ("access-1", 1)
 
-    run(store_dsn, kind, owner, body)
+    run(store_dsn, PRIMARY, ALICE, body)
 
 
 @EVERY_LOGIN

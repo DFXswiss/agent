@@ -126,9 +126,7 @@ async def renew_the_program_login(env: Env) -> None:
         return httpx.Response(200, json={"access_token": RENEWED_TOKEN, "refresh_token": RENEWED_REFRESH})
 
     renewer = program_renewal.ProgramRenewer(
-        context=env.context,
-        client=lambda: httpx.AsyncClient(transport=httpx.MockTransport(endpoint)),
-        central=lambda *_args: True,
+        context=env.context, client=lambda: httpx.AsyncClient(transport=httpx.MockTransport(endpoint))
     )
     assert await renewer.renew(ALICE, NOW, force=True)
     assert len(seen) == 1

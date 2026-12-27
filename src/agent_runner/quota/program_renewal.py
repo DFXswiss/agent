@@ -9,11 +9,10 @@ owner's ID, so the record is opened and sealed under the organization's key.
 
 **One renewing party.** The provider rotates the refresh token with every renewal, so two devices that renew the same
 login would revoke each other's tokens. As for the first program's further subscriptions, only the device the hub
-names for the owner in `quota_poll_owners` renews (`further.owners`; task `quota`, `ProgramRenewer.tick`), only while
-it is a central executor (`central.role.acting`; KONZEPT E-62, E-95), and only
+names for the owner in `quota_poll_owners` renews (`further.owners`; task `quota`, `ProgramRenewer.tick`), and only
 towards a hub that accepts the renewal write (`subscriptions.api >= RENEWAL_API`): **the provider is never asked to
-rotate a token while the write path does not exist.** An ordinary runner writes the renewals it stored before (step 1)
-and reports what the logins need; as nothing renews them there, it judges one with a refresh token like one without.
+rotate a token while the write path does not exist.** That device is an ordinary runner until a central executor
+measures the owner (ADR-538 step P2), then the central executor alone: the hub names no other one.
 
 For each such owner, the steps of `quota.renewal`, applied to the owner record `PUT /v1/device/credentials/{owner}/
 openai_subscription`:
@@ -97,7 +96,7 @@ hub has not announced (an open point of PR-A/B).
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable, Mapping
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from typing import Any
 
 import httpx
@@ -328,28 +327,20 @@ class ProgramRenewer:
     denied: dict[str, tuple[Version, float]] = field(default_factory=dict)
     """`Slot.key` -> (the login, its `retry_at`) that an answer of `renewal.REFUSALS` set."""
     central: Callable[[Any, Mapping[str, Any] | None], bool] = role.acting
-    """Whether this installation is a central executor now, the only device that renews (module docstring) and that
-    reads the quota (`program_quota`)."""
-    desired: Mapping[str, Any] | None = None
-    """The desired state of the last tick."""
+    """Whether this installation is a central executor now, the only device that reads the quota (`program_quota`)."""
     measures: int = 0
     """`subscriptions.api` of the last tick while this device reads the quota of these records, else 0 (`_reads`)."""
     by_id: bool = False
     """The hub of the last tick lists the records of this kind (`program_records.API`), so its list can prove one gone
     (`_kept`)."""
 
-    def renews(self) -> bool:
-        """This device may ask the provider for a renewal now (module docstring, "One renewing party")."""
-        return self.central(self.context, self.desired)
-
     async def tick(self, desired: Mapping[str, Any] | None, now: float) -> None:
-        self.desired = desired
         if not accepted(desired):
             need.watch_for(self.context, WATCH).keep(set())
             return  # no write path: never rotate at the provider (module docstring)
         by_id = self.by_id = program_records.api(desired)
-        self.measures = _level(desired) if self.renews() else 0
-        if self.unread and not self.renews():
+        self.measures = _level(desired) if self.central(self.context, desired) else 0
+        if self.unread and not self.central(self.context, desired):
             self.unread.clear()  # another installation reads the quota now
         if by_id:
             for waiting in await pending_further(self.context):
@@ -463,8 +454,7 @@ class ProgramRenewer:
                 return  # perhaps a key not synced yet: read again at the next tick
             self.facts[item.id] = known
         found = known[1]
-        due = found.renewable and found.expires is not None and now >= found.expires - renewal.RENEW_BEFORE_S
-        if due and self.renews():
+        if found.renewable and found.expires is not None and now >= found.expires - renewal.RENEW_BEFORE_S:
             await self._renew(slot, now)
 
     async def _report(self, owner: str, records: list[str], now: float) -> None:
@@ -477,8 +467,7 @@ class ProgramRenewer:
             read = self.readings.get(record_id)
             settled = read is not None and read[0] == version
             refused = read == (version, True)
-            judged = found if self.renews() else replace(found, renewable=False)
-            wanted = need.judge_primary(judged, now, refused=refused)
+            wanted = need.judge_primary(found, now, refused=refused)
             unread = self.unread.get(record_id) if found.token else None
             measured = found.token and not refused and unread is None
             need.watch_for(self.context, WATCH).mark(record_id, wanted or unread, now, measured=measured)
@@ -505,8 +494,7 @@ class ProgramRenewer:
             return renewal.Outcome.SETTLED
         watch = need.watch_for(self.context, WATCH)
         known = await refusals.known(self.context, item.id)
-        renews = refusal == 401 and self.renews() and self._renewable(item)
-        if renews and not await self._settles(item, known, now):
+        if refusal == 401 and self._renewable(item) and not await self._settles(item, known, now):
             if await self._renew_now(item, now):
                 return renewal.Outcome.RENEWED
             if self._postponed(item, now):
@@ -602,7 +590,7 @@ class ProgramRenewer:
                 self.primary[slot.owner] = _record_id(record)
             self.facts[_record_id(record)] = (version, need.facts(body))
             expiry = renewal.expires(body)
-            if expiry is None or not (force or now >= expiry - renewal.RENEW_BEFORE_S) or not self.renews():
+            if expiry is None or not (force or now >= expiry - renewal.RENEW_BEFORE_S):
                 return False
             return await self._exchange(slot, record, body, now, forced=force)
         finally:

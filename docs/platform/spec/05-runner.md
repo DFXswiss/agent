@@ -3916,7 +3916,7 @@ Otherwise the runner provisions the direct form:
 - **Renewal of the login.**
   One renewing party: the device the hub names in `quota_poll_owners` renews the login (for the organization's
   record a central executor that holds its credential key; the hub takes that renewal from no other device, ADR-1892
-  section 6 as amended, [KONZEPT E-95](../KONZEPT.md#e-95)), and only while it is a central executor (`central.role.acting`),
+  section 6 as amended, [KONZEPT E-95](../KONZEPT.md#e-95))
   `renewal.RENEW_BEFORE_S` before it expires at the program's token endpoint (`config.PROGRAM_TOKEN_URL`, fixed in the
   code) with the program's grant, and only towards a hub
   with `subscriptions.api >= 7`, which accepts the write (no rotation without the write path).
@@ -3925,7 +3925,6 @@ Otherwise the runner provisions the direct form:
   `version_conflict` the new tokens are merged into the current record only while it still holds the replaced refresh
   token or another device marked it `relogin: "renewal_refused"` meanwhile, else a newer login won and the row goes
   (`quota.program_renewal`, the steps of `quota.renewal`).
-  An ordinary runner never asks the provider for a renewal: it writes one it stored before and reports the login by its end, like one without a refresh token (§10.6a).
 - **An organization's records by ID (ADR-1882 as amended on 2026-12-24).**
   The organization's primary record stays in `runner.credential_cache`; every further one is kept by its ID in `runner.subscription_cache` (`credentials.program_records`).
   An order opens exactly the record it names, else `unreadable`, and a deleted record is withdrawn from the sessions that hold exactly it.
@@ -4219,7 +4218,8 @@ The device that renews them reports by record ID towards a hub with `subscriptio
 Every settled reading of the usage endpoint counts at once (`ProgramRenewer.usage_settled`): a `401` names the need, windows withdraw it, and a `403` names none.
 After a `401` the login is renewed once before the refusal counts, and the renewed login is read at the next tick.
 Every record of the first program is handled the same way, a person's own one and the further ones.
-Only a central executor renews a person's own login of the first program or a login of the second one; an ordinary runner reports the first at its first `401` and the second as `token_expiring` or `token_expired` by its end, like a login without a refresh token.
+Only a central executor renews a person's own login of the first program; an ordinary runner reports it at its first `401`.
+Every other login is renewed by the device the hub names for the owner, an ordinary runner until a central executor measures (ADR-538 step P2).
 Only an answer `400` or `401` of the token endpoint, or a `401` of the usage endpoint for the renewed login, settles that the login is refused; it is not renewed again because of a `401` before the regular reading 24 h later.
 A login whose access token ends earlier is still renewed 1800 s before that end.
 All of this belongs to one version of the record and stays through a restart (`runner.login_refusal`, `quota/refusals.py`): another login that takes its place gets its own renewal, also within the wait after a refused one, and a renewal the hub takes late stays the one renewal of its `401`, also when the login it replaces is read once more meanwhile.
