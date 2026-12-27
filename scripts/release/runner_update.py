@@ -51,8 +51,9 @@ Phases (`all` runs them in this order; each prints `release.<phase> … seconds=
   store migrations then has no way back - exit 3 `way_back_migrated`, the new daemon stopped while its drain
   holds); a failed way back exits 3. A
   switch to the commit `current` already names is green only when the daemon runs and its store records a hub
-  connection (it then ends a drain left behind); otherwise exit 3 (`current_not_running`). From the store clone until
-  it ended green or went back, a switch keeps `SWITCH_PENDING`; while that exists every switch is exit 3
+  connection (it then ends a drain left behind); otherwise exit 3 (`current_not_running`). From the stop of
+  a runner for a work VM installation, else from the store clone, until it ended green or went back, a switch keeps
+  `SWITCH_PENDING`; while that exists every switch is exit 3
   (`switch_unfinished`). The phase on its own ends, on a device with work VMs whose `current` is the release, with
   the proof of the work VMs (`workvm_proof`, exit 4 without it): the release command switches the other devices
   before any device runs `images`.
@@ -324,9 +325,10 @@ STORE_CLONE = "pg.before-release"
 STORE_ASIDE = "pg.after-release"
 """Where the way back puts the store while the clone moves in (`restore_clone`)."""
 SWITCH_PENDING = ".switch-pending"
-"""Below the base: a switch moved (or was about to move) `current` and has not ended green or gone back. While it
-exists every switch is red `switch_unfinished` (exit 3): the store may still carry the old daemon's hub connection, so
-no health check can tell whether the new runner ever connected (runbook, faults)."""
+"""Below the base: a switch moved (or was about to move) `current` and has not ended green or gone back, or the runner
+was stopped for a work VM installation that has not ended well (`stop_idle`). While it exists every switch is red
+`switch_unfinished` (exit 3): the store may still carry the old daemon's hub connection, so no health check can tell
+whether the new runner ever connected (runbook, faults), and a runner that starts could end the work VMs that run."""
 MIN_FREE_GIB = 5
 QUEUE_MOVES_S = 900
 """A work VM queue whose oldest request waited longer than the runner's alarm bound still moves while it granted a
@@ -365,13 +367,15 @@ SWITCH_BY_S = 60 * 60
 """How long after its start a run with `--exact` may still begin a switch; the start is the one of the update service
 (`--began`), which may have waited for another release run since, and the hub gives an update up ten minutes later
 (`agent_hub.release.update.END_MAX`). The service ends such a run after two hours (`self_update.py` `INSTALL_S`), and
-every command of a switch ends within `STEP_S`, so a switch with its way back ends before that."""
+every command of a switch ends within `STEP_S`, `workvm install` within `WORKVM_INSTALL_S`, so a switch with its way
+back ends before that."""
 START_TRIES = 3
 """How often the old daemon is started again while its service manager does not answer (`start_old`)."""
 STEP_S = 60
 """The longest one command of a switch or its way back may take in a run with `--exact` (`timed`), except the drain,
-which waits `DRAIN_WAIT_S` longer: one that hangs fails like any other, and the switch starts the old runner again. As
-much as `MARGIN_S` plans for the clone, the link and the start together."""
+which waits `DRAIN_WAIT_S` longer, and `workvm install` (`WORKVM_INSTALL_S`): one that hangs fails like any
+other, and the switch starts the old runner again. As much as `MARGIN_S` plans for the clone, the link and the start
+together."""
 KILLED_S = 5
 TIMED_OUT = 124
 """The return code of a command that gave no answer: it did not end in time or could not start (`_probe`, `_run`)."""
@@ -1696,7 +1700,8 @@ def link_release(device: Device, sha: str) -> None:
 
 @contextlib.contextmanager
 def timed(device: Device) -> Iterator[None]:
-    """In a run with `--exact`, which the update service ends at its own limit: every command ends within `STEP_S`."""
+    """In a run with `--exact`, which the update service ends at its own limit: every command ends within `STEP_S`, one
+    with a limit of its own (`probe`) within that."""
     system = device.system
     if device.exact:
         device.system = replace(system, run=lambda argv: system.probe(argv, STEP_S))
@@ -1736,7 +1741,6 @@ def switch(device: Device, sha: str) -> None:
 def exchange(device: Device, sha: str, previous: str, started: float, *, migrates: bool) -> None:
     """The switch from `previous` to `sha` once every check passed: drain, stop, store clone, link, the work VM
     installation (`workvm_between`), start and health check, or the way back."""
-    pending = device.base / SWITCH_PENDING
     old = device.release(previous)
     before = "never"
     clone = device.store.with_name(STORE_CLONE)
@@ -1752,15 +1756,14 @@ def exchange(device: Device, sha: str, previous: str, started: float, *, migrate
         if drained == "unknown":
             drained = drain(device, old)
         drained_idle(device, sha, slots)
-        stop(device)
-        stopped_idle(device, sha, slots)
+        stop_idle(device, sha, slots)
         # the old daemon's last hub connection, read after its stop (its PostgreSQL still runs): one during the drain
         # or the stop is no sign of the new runner (pattern of `install/update.py` `check`)
         before = last_connect(device, old, PROBE_S)  # bounded: no runner runs until the switch ends
         stop_store(device)
         device.must(device.as_user(["/bin/rm", "-rf", str(clone)]), "store_clone")
         device.must(device.as_user(store_clone_argv(device, clone)), "store_clone")
-        device.must(device.as_user(["/usr/bin/touch", str(pending)]), "switch_record")
+        set_pending(device)
     except Stopped:
         raise
     except Red as red:
@@ -1786,8 +1789,32 @@ def exchange(device: Device, sha: str, previous: str, started: float, *, migrate
     tried = slots if device.facts.get("workvm_began") == sha else None
     rollback(device, sha, previous, clone, before, rewind=not started_new, slots=tried)
     resume(device, old, drained)
-    device.system.run(device.as_user(["/bin/rm", "-f", str(pending)]))  # the way back is complete
+    clear_pending(device)  # the way back is complete
     raise Red(reason, EXIT_ROLLED_BACK)
+
+
+def set_pending(device: Device) -> None:
+    """Record that nobody but a person starts the runner once it stopped (`SWITCH_PENDING`)."""
+    device.must(device.as_user(["/usr/bin/touch", str(device.base / SWITCH_PENDING)]), "switch_record")
+
+
+def clear_pending(device: Device) -> None:
+    """Drop that record. One left behind makes the next switch red `switch_unfinished` (runbook): never a wrong
+    green."""
+    pending = device.base / SWITCH_PENDING
+    if device.system.run(device.as_user(["/bin/rm", "-f", str(pending)])).returncode != 0:
+        device.system.out(f"release.switch record_left={pending}")
+
+
+def stop_idle(device: Device, sha: str, slots: int | None) -> None:
+    """Stop the runner and look once more for work VMs (`stopped_idle`). When an installation follows (`slots`), the
+    record comes first: whatever ends this run from the stop on, `Stopped`, a fault or a signal, neither the update
+    service nor a later release command starts a runner beside a boundary that may be half changed. It goes only where a
+    runner may start (`keep_old`, `restart`, the end of a switch)."""
+    if slots is not None:
+        set_pending(device)
+    stop(device)
+    stopped_idle(device, sha, slots)
 
 
 def room(device: Device, until: float | None) -> float | None:
@@ -1823,15 +1850,12 @@ def install_between(device: Device, sha: str, until: float | None) -> None:
 def switched(device: Device, sha: str, previous: str, drained: str, started: float, *, ends: bool) -> None:
     """The new release is healthy: end the drain, drop the clone and the switch record, point `previous` back.
     `drained` is the drain of the old release (the line reports it); `ends` says whether the new release can end it."""
-    pending = device.base / SWITCH_PENDING
     # only now: nothing ran twice if the way back had come (a release from before the drain has no `operations
     # resume`: `ends` is then false, decided by `switch` before it changed anything; the line still names the drain)
     resume(device, device.release(sha), drained if ends else "unsupported")
     device.system.run(device.as_user(["/bin/rm", "-rf", str(device.store.with_name(STORE_CLONE))]))
     link(device, previous, "previous")  # kept by `cleanup`; a failure here costs only that
-    # a record left behind makes the next switch red `switch_unfinished` (runbook): never a wrong green
-    if device.system.run(device.as_user(["/bin/rm", "-f", str(pending)])).returncode != 0:
-        device.system.out(f"release.switch record_left={pending}")
+    clear_pending(device)
     device.facts["previous"] = previous
     if device.facts.get("workvm") == sha:
         with contextlib.suppress(Red):  # without its record `host` installs once more, which changes nothing
@@ -1861,6 +1885,7 @@ def keep_old(device: Device, old: Path, drained: str, red: Red) -> NoReturn:
     """Red before anything was switched: the old release runs on (started again if the stop got that far, `start_old`)
     and executes again. Exit 1; exit 3 when the old daemon cannot be started again: its drain is ended all the same,
     because a daemon whose state nobody could read may still run."""
+    clear_pending(device)  # nothing was changed: the update service may start the old daemon as well
     try:
         start_old(device)
     except Red as failed:
@@ -1943,8 +1968,7 @@ def restart(device: Device, sha: str, slots: int) -> None:
         if drained == "unknown":
             drained = drain(device, release)
         drained_idle(device, sha, slots)
-        stop(device)
-        stopped_idle(device, sha, slots)
+        stop_idle(device, sha, slots)
         before = last_connect(device, release, PROBE_S)
     except Stopped:
         raise
@@ -1959,6 +1983,7 @@ def restart(device: Device, sha: str, slots: int) -> None:
         # the installation writes the slot accounts before the boundary: the same ones say it changed neither
         if slot_table(device) != table:
             all_idle(device, sha)
+    clear_pending(device)  # no work VM can end by a start any more
     try:
         start(device)
     except Red as red:
@@ -2306,8 +2331,9 @@ def all_idle(device: Device, sha: str) -> None:
 
 def asked_again(device: Device, ask: Callable[[], None], *, ends: bool) -> None:
     """`ask` while the runner is stopped, `START_TRIES` times: a lookup without an answer may have one a second later.
-    `ends`: a runner started now would end the work VM, so none starts (`Stopped`). The update service starts a
-    stopped runner except beside `SWITCH_PENDING` (`self_update.py` `start_runner`), so its update leaves that."""
+    `ends`: a runner started now would end the work VM, so none starts (`Stopped`) and `SWITCH_PENDING`, written before
+    the stop (`stop_idle`), stays: beside it neither the update service (`self_update.py` `start_runner`) nor a release
+    command starts one."""
     for left in reversed(range(START_TRIES)):
         try:
             ask()
@@ -2316,8 +2342,6 @@ def asked_again(device: Device, ask: Callable[[], None], *, ends: bool) -> None:
             if left == 0 and not ends:
                 raise
             if left == 0:
-                if device.exact:
-                    device.system.run(device.as_user(["/usr/bin/touch", str(device.base / SWITCH_PENDING)]))
                 raise Stopped(red.reason, EXIT_BROKEN) from None
         device.system.sleep(1)
 

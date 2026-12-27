@@ -71,10 +71,10 @@ export function usePulls(org: string, query: Omit<PullQuery, 'after'>): Pulls {
     setStatus(next);
   }, []);
   const generation = useRef(0);
-  const { repo, cls, author, withoutTask, release, ignored } = query;
+  const { repo, cls, author, withoutTask, release, ignored, countedAs } = query;
   // the filter the page shows now, set when it is committed (before the first page's read starts): a further page
   // read for another filter is dropped even before that read bumps `generation`
-  const filter = JSON.stringify([org, repo, cls, author, withoutTask, release, ignored]);
+  const filter = JSON.stringify([org, repo, cls, author, withoutTask, release, ignored, countedAs]);
   const shown = useRef(filter);
   useLayoutEffect(() => {
     shown.current = filter;
@@ -84,7 +84,7 @@ export function usePulls(org: string, query: Omit<PullQuery, 'after'>): Pulls {
   const listed = useRef(0);
   useEffect(() => {
     const mine = (generation.current += 1);
-    loadPulls(app.tasks, org, { repo, cls, author, withoutTask, release, ignored }).then(
+    loadPulls(app.tasks, org, { repo, cls, author, withoutTask, release, ignored, countedAs }).then(
       (page) => {
         if (generation.current !== mine) return;
         listed.current = mine;
@@ -94,7 +94,7 @@ export function usePulls(org: string, query: Omit<PullQuery, 'after'>): Pulls {
         if (generation.current === mine) put({ kind: 'error', code: sendErrorCode(failure) });
       },
     );
-  }, [app, org, repo, cls, author, withoutTask, release, ignored, changes, put]);
+  }, [app, org, repo, cls, author, withoutTask, release, ignored, countedAs, changes, put]);
   const loadMore = useCallback(() => {
     const now = latest.current;
     if (now.kind !== 'ready' || now.next === null || now.more) return;
@@ -105,7 +105,7 @@ export function usePulls(org: string, query: Omit<PullQuery, 'after'>): Pulls {
     // a further page lands only on the list it extends: a newer read (a new filter or a live frame) replaces that
     // list, and the further page is dropped then, in whichever order the answers arrive
     const extending = () => latest.current === asked && generation.current === mine && shown.current === filter;
-    loadPulls(app.tasks, org, { repo, cls, author, withoutTask, release, ignored, after: now.next }).then(
+    loadPulls(app.tasks, org, { repo, cls, author, withoutTask, release, ignored, countedAs, after: now.next }).then(
       (page) => {
         if (extending()) put({ kind: 'ready', pulls: [...now.pulls, ...page.pulls], next: page.next, more: false });
       },
@@ -113,6 +113,6 @@ export function usePulls(org: string, query: Omit<PullQuery, 'after'>): Pulls {
         if (extending()) put({ kind: 'error', code: sendErrorCode(failure) });
       },
     );
-  }, [app, org, repo, cls, author, withoutTask, release, ignored, filter, put]);
+  }, [app, org, repo, cls, author, withoutTask, release, ignored, countedAs, filter, put]);
   return { status, loadMore };
 }

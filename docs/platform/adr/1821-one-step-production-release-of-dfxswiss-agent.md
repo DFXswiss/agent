@@ -508,7 +508,8 @@ There is no feature switch.
   With fewer slots than installed none may run in any slot, because a runner that starts after a failed installation counts the fewer ones and would end them all.
   When one started right before the stop, no runner starts while that VM runs (exit 3), and a person decides.
   The same holds, for the release command and for an update of the device itself, when the installation of the way back failed: the boundary may still be the new release's, also with the same number of slots.
-  The update service then starts no runner either, because the switch counts as unfinished.
+  The command records that before it stops the runner for an installation (`.switch-pending`), and drops the record once a start can end no work VM.
+  So the update service and a later release command start none either, also when the run was ended in between.
   The installation counts in the time the drain holds, and a new runner that would have less than two minutes for its health check is never started (`switch_out_of_time`), so no held operation runs twice.
 - **A device proves that it starts work VMs.**
   A runner that is connected may still refuse every work VM: on 2026-12-26 a release changed the slots after it had started the runners, and no device started one.
@@ -531,9 +532,9 @@ There is no feature switch.
   A run that was cut off ends as `interrupted` and is never resumed; while its update still goes on without the service, which the lock shows, it is not called ended.
   The service ends an update that still runs after two hours with every process it started (`update_timeout`), so it takes the next order.
   All limits count from the first start of the update, with the time it waited for another release run and the time the Mac slept.
-  An update that did not reach its switch within an hour begins none (`switch_too_late`), and every command of a switch and its way back ends within a minute, the drain within six, so the switch itself starts the old runner again when one hangs.
+  An update that did not reach its switch within an hour begins none (`switch_too_late`), and every command of a switch and its way back ends within a minute, the drain within six and `workvm install` within five, so the switch itself starts the old runner again when one hangs.
   A launchd that does not answer counts neither as a stopped nor as a running runner: the store is not touched, and before the switch the start of the old runner is tried.
-  Should that end, or an update that broke off (exit 3) or that a signal ended, still meet a stopped runner, the service starts it, except while a switch is unfinished (`.switch-pending`): the store may then be half moved, and a person looks first.
+  Should that end, or an update that broke off (exit 3) or that a signal ended, still meet a stopped runner, the service starts it, except while a switch is unfinished (`.switch-pending`): the store may then be half moved, or a work VM run that a runner would end, and a person looks first.
   It does so only while it holds the device's release lock, so it never starts the runner while a release command copies the store.
   While another run holds that lock, or the look got no answer or the start failed, the service keeps the look open (the file `runner-owed` beside its configuration) and repeats it every minute, also after it ended itself during the update.
 - **The first device.**
