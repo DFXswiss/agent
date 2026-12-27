@@ -524,6 +524,26 @@ def test_facts_of_a_head_that_moved_while_they_were_read_count_for_nothing(monke
     assert found.review_reasons == ("unreadable",)
 
 
+@pytest.mark.parametrize("inline", [False, True])
+def test_a_base_that_is_back_after_the_guard_read_another_one_counts_for_nothing(
+    monkeypatch: pytest.MonkeyPatch, inline: bool
+) -> None:
+    """Retargeted from A to B and back to A with an unchanged head, the first and the last read of the gate name A:
+    what the guard read of B in between (its review rule, or its own assessment) must not count for A."""
+    there = pull()
+    there["base"] = {**there["base"], "ref": "another"}
+    path = f"/repos/{REPO}/pulls/5"
+
+    if inline:  # the review rule read A: the guard's own assessment is the read of B
+        monkeypatch.setattr(approval_gate, "reviews_sync", lambda api, rule, repo, number, current: ((), False, HEAD))
+    routes = routes_of(pull(), [run("build")], [{"context": A38, "state": "success"}])
+    routes[("GET", path)] = [ANSWERS, [pull(), there, pull()]]
+    client: Any = FakeClient(routes)
+    with pytest.raises(approval_gate.HeadMoved):
+        asyncio.run(approval_gate.read_facts(client, RULE, REPO, 5, "agent/approval", accounts=ACCOUNTS, inline=inline))
+    assert [called for _method, called, _ in client.calls].count(path) == 2  # the guard's read ended the round
+
+
 def test_the_guards_own_assessment_is_made_read_only_and_fails_closed(monkeypatch: pytest.MonkeyPatch) -> None:
     calls: list[Any] = []
     monkeypatch.setenv(a38_guard.ATTRIBUTION_PATTERNS_ENV, "before")
