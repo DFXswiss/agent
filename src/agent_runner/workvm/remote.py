@@ -1238,9 +1238,11 @@ class _Unreadable(Exception):
 
 async def _pieces(output: Path, seal: sealfile.Seal) -> AsyncGenerator[tuple[bytes, bool]]:
     """A kept output in pieces of `CHUNK` with `more` while it goes on, none for an empty one; `_Unreadable` for any
-    error of the file. File work: in the pool."""
+    error of the file. File work: in the pool. `seal` is dropped once the file is open (as in `RemoteServer._run`): a
+    source that takes its answer slowly keeps no key of a wiped task here."""
     try:
         handle = await bulkio.run(sealfile.open_read, output, seal)
+        del seal
         try:
             piece = await bulkio.run(handle.read, CHUNK)
             while piece:

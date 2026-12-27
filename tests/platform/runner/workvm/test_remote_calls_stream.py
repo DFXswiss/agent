@@ -196,6 +196,31 @@ def test_the_work_over_the_device_sockets_equals_the_vms_own_shell(tmp_path: Pat
         assert clear not in seen
 
 
+def test_the_end_of_a_placement_the_target_does_not_hold_changes_nothing(tmp_path: Path) -> None:
+    """`Calls.remove` of a placement the target never held leaves the one it holds alone; the end of that one drops its
+    kept answers, and a repeated end finds nothing."""
+
+    async def scene() -> None:
+        hub = Hub()
+        shell = hub.placed(SimVm(tmp_path / "vm"), tmp_path)
+        held = hub.target.calls
+        assert held is not None
+        await held.remove(SESSION)  # an ID no placement has
+        version = await shell(jobs.version_argv(), stdin=None, timeout=10.0, limit=64)
+        assert jobs.helper_version(version) == jobs.HELPER_VERSION
+        server = held.server(PLACEMENT)
+        assert server is not None
+        assert len(server.kept) == 1
+        await held.remove(PLACEMENT)
+        assert server.kept == {}
+        await held.remove(PLACEMENT)
+        assert held.placed == {}
+        await shell.close()
+        await asyncio.sleep(0.05)
+
+    asyncio.run(scene())
+
+
 def test_a_workspace_larger_than_a_fragment_arrives_byte_for_byte(tmp_path: Path) -> None:
     """A push of 256 KiB: its records of 64 KiB travel as fragments of at most 40 KiB (`more` while one goes on) against
     the receiver's credit, and the VM holds the file byte for byte, applied once."""

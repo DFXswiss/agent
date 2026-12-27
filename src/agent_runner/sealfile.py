@@ -95,7 +95,9 @@ def unbind(directory: Path | str) -> None:
 
 def forget(task_id: str) -> None:
     """Drop every binding to the task's seal (the task's wipe, with the destruction of its key): no `Seal` of a wiped
-    task stays in this process's memory, also not of a directory removed without `unbind`."""
+    task stays in this process's memory, also not of a directory removed without `unbind`. A file that is open then
+    keeps the key of this one file until its close, which its next segments need, and never the task's; whoever opens a
+    file with a `Seal` of its own drops it after the open."""
     with _lock:
         for bound in [bound for bound, seal in _bound.items() if seal is not None and seal.task_id == task_id]:
             del _bound[bound]

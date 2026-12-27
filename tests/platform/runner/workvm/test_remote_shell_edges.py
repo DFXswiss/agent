@@ -13,6 +13,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import errno
+import gc
 import tempfile
 import threading
 import time
@@ -185,9 +186,9 @@ def test_a_call_without_an_answer_times_out_after_its_attempts(monkeypatch: pyte
 
 
 def test_an_unreadable_answer_ends_the_attempts_with_a_broken_stream() -> None:
-    """A `call.close` without a whole number as its code, a record that is no bytes, and a record sealed with another
-    key each count the stream as broken: every attempt opens a new stream, and after `ATTEMPTS` the call raises
-    `LinkBroken`."""
+    """A `call.close` without a whole number as its code, a record that is no bytes, a record sealed with another key, a
+    record of a kind no target sends, and a refusal after a part of the output each count the stream as broken: every
+    attempt opens a new stream, and after `ATTEMPTS` the call raises `LinkBroken`."""
     keys = seal()
     other = seal()
     answers: dict[str, Answer] = {
@@ -197,6 +198,13 @@ def test_an_unreadable_answer_ends_the_attempts_with_a_broken_stream() -> None:
         "a text message": lambda _call: ["not a record"],
         "another key": lambda call: [
             remote.sealed(other, "target", 0, remote.CLOSE, {"call": call, "returncode": 0, "truncated": False})
+        ],
+        "a kind of the source": lambda call: [
+            remote.sealed(keys, "target", 0, remote.DATA, {"call": call, "more": False, "count": 1})
+        ],
+        "a refusal after an output": lambda call: [
+            remote.sealed(keys, "target", 0, remote.OUT, {"call": call}, body=b"part"),
+            remote.sealed(keys, "target", 1, remote.REFUSED, {"call": call, "error": "call_refused"}),
         ],
     }
 
@@ -210,6 +218,27 @@ def test_an_unreadable_answer_ends_the_attempts_with_a_broken_stream() -> None:
 
     for name, answer in answers.items():
         assert asyncio.run(one(answer)) == remote.ATTEMPTS, name
+
+
+def test_an_empty_answer_leaves_an_empty_output_file(tmp_path: Path) -> None:
+    """An answer without any output, for a caller that named a path: the file is there and empty, as the VM's own shell
+    leaves it, and nothing of an older file at that path stays."""
+    keys = seal()
+    closing = {"returncode": 0, "truncated": False, "count": 0}
+    opener, opened = scripted(lambda call: [remote.sealed(keys, "target", 0, remote.CLOSE, {"call": call, **closing})])
+    out = tmp_path / "out"
+    out.write_bytes(b"of an older call")
+
+    async def scene() -> ShellResult:
+        shell = remote.RemoteShell(opener, keys)
+        try:
+            return await shell(jobs.version_argv(), stdin=None, timeout=5.0, limit=64, out=out)
+        finally:
+            await shell.close()
+
+    assert asyncio.run(scene()) == ShellResult(0, b"", False)
+    assert out.read_bytes() == b""
+    assert opened[0] == 1
 
 
 def test_a_refusal_of_the_target_reaches_the_caller_as_the_refused_code() -> None:
@@ -419,6 +448,66 @@ def test_a_wipe_during_a_call_leaves_its_output_sealed(tmp_path: Path) -> None:
         await shell.close()
 
     asyncio.run(scene())
+
+
+@pytest.mark.parametrize("stalled", ["input", "vm", "output"])
+def test_a_wipe_during_a_stalled_call_leaves_no_key_of_the_task(tmp_path: Path, stalled: str) -> None:
+    """The wipe comes while a call waits for the rest of its input, for the VM, or for a source that takes no more of
+    its answer: nothing in this process holds the task's seal any more, however long the wait still is. An answer that
+    began goes out whole, since its open file needs only the key of that file; the call is refused otherwise."""
+    wiped = "0193002d-0000-7000-8000-0000000000b8"  # a task of this test alone: every seal of it is counted
+    output = b"o" * (3 * remote.CHUNK)
+    scratch = tmp_path / "kept"
+
+    def seals() -> int:
+        return sum(type(found) is sealfile.Seal and found.task_id == wiped for found in gc.get_objects())
+
+    async def scene() -> list[bytes]:
+        reached, go = asyncio.Event(), asyncio.Event()
+
+        async def vm(_argv: Any, *, out: Path | BinaryIO | None = None, **_options: Any) -> ShellResult:
+            reached.set()
+            if stalled == "vm":
+                await go.wait()
+            write_out(out, output)
+            return ShellResult(0, b"", False)
+
+        shell, hub = placed(vm, tmp_path)  # type: ignore[arg-type]
+        sealfile.bind(scratch, sealfile.task_seal(wiped))
+        keys, call, argv = hub.server.seal, "a" * 32, argv_of("browser.call")
+        inbox: asyncio.Queue[bytes | str | None] = asyncio.Queue()
+        outbox: asyncio.Queue[bytes | str | None] = asyncio.Queue(maxsize=1)  # the second record waits for the source
+        source = Pipe(outbox, inbox)
+        serving = asyncio.ensure_future(hub.server.serve(Pipe(inbox, outbox)))
+        header = {"call": call, "kind": "browser.call", "argv": argv, "timeout": 5.0, "limit": 1 << 20, "input": True}
+        last = remote.sealed(keys, "source", 2, remote.DATA, {"call": call, "more": False, "count": 2}, body=b"put")
+        await source.send(remote.sealed(keys, "source", 0, remote.OPEN, header))
+        await source.send(remote.sealed(keys, "source", 1, remote.DATA, {"call": call, "more": True}, body=b"in"))
+        if stalled != "input":
+            await source.send(last)
+        stages: dict[str, Callable[[], bool]] = {
+            "input": lambda: any(scratch.rglob("in")),
+            "vm": reached.is_set,
+            "output": outbox.full,
+        }
+        await until(stages[stalled])
+        assert seals() > 0
+        sealfile.forget(wiped)
+        await until(lambda: seals() == 0)
+        if stalled == "input":
+            await source.send(last)
+        go.set()
+        kinds: list[bytes] = []
+        while not kinds or kinds[-1] == remote.OUT:
+            kinds.append((await next_answer(source, keys))[0])
+        serving.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await serving
+        await shell.close()
+        return kinds
+
+    whole = [remote.OUT, remote.OUT, remote.OUT, remote.CLOSE]
+    assert asyncio.run(scene()) == (whole if stalled == "output" else [remote.REFUSED])
 
 
 async def next_answer(link: remote.Link, keys: remote.RecordSeal) -> tuple[bytes, Any, Any, int]:
