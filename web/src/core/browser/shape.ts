@@ -65,7 +65,7 @@ export interface BrowserAction {
   readonly tool: string;
   readonly action: string;
   readonly target: string | null;
-  /** What was typed; `"••••"` for a password field (masked by the runner). */
+  /** What was typed; `"••••"` for a password field and for a typing that did not succeed (masked by the runner). */
   readonly text: string | null;
   readonly url: string;
   readonly title: string;
