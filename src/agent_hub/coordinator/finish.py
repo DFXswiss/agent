@@ -76,7 +76,8 @@ _CHECKS = (
     " AND c.head_sha IN (p.head_sha, f.merge_sha) AND c.kind IN ('check_run', 'status')"
     " WHERE p.repo_id = %s AND p.number = %s"
 )
-"""The checks of the head and of its merge commit (`hubfacts.kept_many`), read only when a link names checks (`_named`)."""
+"""The checks of the head and of its merge commit (`hubfacts.kept_many`), read only when a link names checks
+(`_named`)."""
 
 
 def _judged(found: conditions.Facts, kept: Mapping[str, Any]) -> conditions.Facts:
