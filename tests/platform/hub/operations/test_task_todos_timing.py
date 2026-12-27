@@ -214,9 +214,9 @@ class Clock:
         return dict(response.json())
 
     def time(self, name: str, call: Callable[[], Any]) -> Any:
-        """The answer of `call`, its time kept under `name`. The test client's contract checks run in full right after the
-        timer (`contracts_after`), since they are no part of the hub's call (ADR-1191 section 2): the first check of a
-        process loads every schema, about 500 ms that the first timed call carried (#3332)."""
+        """The answer of `call`, its time kept under `name`. The test client's contract checks run in full right after
+        the timer (`contracts_after`), since they are no part of the hub's call (ADR-1191 section 2): the first check of
+        a process loads every schema, about 500 ms that the first timed call carried (#3332)."""
         with contracts_after():
             started = time.perf_counter()
             found = call()
