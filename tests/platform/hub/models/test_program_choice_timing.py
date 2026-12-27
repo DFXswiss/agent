@@ -71,6 +71,7 @@ def estate(keys: Keys, migrated_db: HubDatabase) -> Iterator[None]:
                 _shared(keys, kind, 20.0 + number % 70)
         _features(keys, keys.device, *RUNS)
         _desk(keys).online(keys.device, ROOM)
+        _desk(keys).offline(keys.issuer)
         _holds_key(keys)
         quiet(migrated_db, *SEEDED)
     yield

@@ -290,7 +290,7 @@ def _chosen(connection: Connection, asked: Asked, facts: Facts, preference: str)
         return kind, Choice(_api_key(connection, asked.user, keys), True)
     if kind == combinations.PLATFORM or (not logins and SECOND not in own):
         return kind, first
-    return kind, _subscription(connection, asked, facts, own, logins, seen)
+    return kind, _subscription(connection, asked, facts, own, logins=logins, seen=seen)
 
 
 def _api_key(connection: Connection, user: UUID, keys: Mapping[str, UUID]) -> str:
@@ -355,6 +355,7 @@ def _subscription(
     asked: Asked,
     facts: Facts,
     own: Mapping[str, UUID],
+    *,
     logins: Sequence[Access],
     seen: Seen,
 ) -> Choice:

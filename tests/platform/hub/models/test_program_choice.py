@@ -1,8 +1,8 @@
 """U-HUB-models (ADR-1027 section 5, "One choice across both agent programs"): the program the hub chooses.
 
 A new task that names no combination, in a workgroup without an admin-set default, and a subagent that names no model,
-of a task whose program the hub chose, take the program of the best free access of both kinds (`agent_hub.agents.choice`).
-Every rule is proven for the subscriptions of both programs with the same test (`KINDS`): the kind under test plays one
+of a task whose program the hub chose, take the program of the best free access of both kinds
+(`agent_hub.agents.choice`). Every rule is proven for the subscriptions of both programs with the same test (`KINDS`): the kind under test plays one
 role, the other kind the other one. The scene's device runs both programs and holds the organization's credential key;
 the other device is offline unless a test says otherwise."""
 
@@ -25,6 +25,7 @@ from agent_hub.device.features import (
     MODEL_ACCESS_ORDER,
     PROGRAM_RECORDS,
     SUBAGENT_RETRY,
+    TASK_MODEL,
 )
 from agent_hub.models import limits
 from agent_hub.models.access import SHARED
@@ -46,7 +47,15 @@ PROGRAM = {FIRST: "claude-code", SECOND: CODEX}
 KEYS = {FIRST: "anthropic_api_key", SECOND: "openai_api_key"}
 OTHER = {FIRST: SECOND, SECOND: FIRST}
 MODEL = {FIRST: "claude-sonnet-5-5", SECOND: "gpt-5.2-codex"}
-RUNS = (MODEL_ACCESS_ORDER, CAPACITY_MOVE, SUBAGENT_RETRY, CODEX_RUNTIME, PROGRAM_RECORDS, CHILD_PROGRAM)
+RUNS = (
+    MODEL_ACCESS_ORDER,
+    TASK_MODEL,
+    CAPACITY_MOVE,
+    SUBAGENT_RETRY,
+    CODEX_RUNTIME,
+    PROGRAM_RECORDS,
+    CHILD_PROGRAM,
+)
 """What a device of the current release announces that these rules read."""
 both = pytest.mark.parametrize("kind", KINDS)
 __all__ = ("_no_relay",)  # the fixture of the records' suite: no central relay serves a record here
@@ -57,6 +66,7 @@ def ready(keys: Keys) -> Iterator[None]:
     settings.bind(keys.hub.config)
     _features(keys, keys.device, *RUNS)
     _desk(keys).online(keys.device, ROOM)
+    _desk(keys).offline(keys.issuer)
     _holds_key(keys)
     yield
     settings.unbind()
@@ -82,13 +92,33 @@ def _own(keys: Keys, kind: str, used: float) -> str:
     writer = keys.bill.scene.writer.id
     _record(keys, writer, kind)
     [(record,)] = keys.rows("SELECT id::text FROM hub.credential WHERE owner_id = %s AND kind = %s", writer, kind)
-    _reading(keys, record, writer, used)
+    if kind == SECOND:
+        _reading(keys, record, writer, used)
+        return str(record)
+    # the primary record of the first program keeps its reading by its owner (`store.reading_of`)
+    for name, share in (("five_hour", used), ("seven_day", 0)):
+        keys.execute(
+            'INSERT INTO hub.quota_snapshot (owner_id, "window", used_percent, resets_at, severity, fetched_at,'
+            " device_id) VALUES (%s, %s, %s, %s, NULL, %s, %s)",
+            writer,
+            name,
+            share,
+            LATER,
+            T0,
+            keys.device.id,
+        )
     return str(record)
+
+
+def _lifted(keys: Keys, record: str) -> None:
+    """The limits of `record` end now."""
+    keys.execute("UPDATE hub.access_limit SET ended_at = %s WHERE access_key = %s", keys.hub.clock(), record)
 
 
 def _new(keys: Keys, **request: Any) -> tuple[str, str]:
     """A new task of the writer that names no combination: `(task, main session)`."""
     desk, writer, task = _desk(keys), keys.bill.scene.writer, new_id()
+    keys.hub.clock.advance(1)  # after every reading and placement before it: those count (`access.counted`)
     body = {"task_id": task, "wg_id": desk.wg, "events": desk.task_events(writer, task), **request}
     response = writer.browser.post("/v1/tasks", json=body)
     assert response.status_code == 200, response.text
@@ -184,7 +214,7 @@ def test_without_a_known_release_or_any_access_the_task_runs_the_first_program(k
     task, _session = _new(keys)
     assert _pin(keys, task) == (PROGRAM[FIRST], "subscription", True)
     [(second,)] = keys.rows("SELECT id::text FROM hub.credential WHERE kind = %s", SECOND)
-    keys.execute("DELETE FROM hub.access_limit WHERE access_key = %s", second)
+    _lifted(keys, second)
     _needs_login(keys, second)
     task, _session = _new(keys)
     assert _pin(keys, task) == (PROGRAM[FIRST], "subscription", True)
@@ -426,7 +456,7 @@ def test_a_subagent_keeps_the_tasks_program_while_that_is_the_better_one_or_was_
     _mark(keys, other)
     assert _runs(keys, _subagent(keys, session)["child_session_id"])[0] is None
     # a person named the program: its subagents keep it, whatever the other one has free
-    keys.execute("DELETE FROM hub.access_limit")
+    _lifted(keys, other)
     _shared(keys, OTHER[kind], 0)
     program, family = (CODEX, "openai") if kind == SECOND else (PROGRAM[FIRST], "claude")
     _task, session = _new(keys, agent_program=program, provider_family=family, access_kind="subscription")

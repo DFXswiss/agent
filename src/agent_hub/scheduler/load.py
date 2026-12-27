@@ -804,9 +804,7 @@ PROGRAM = (
 )
 
 
-def runtime_of(
-    connection: Connection, task_id: UUID | str | None, session_id: UUID | str | None = None
-) -> str | None:
+def runtime_of(connection: Connection, task_id: UUID | str | None, session_id: UUID | str | None = None) -> str | None:
     """The device feature a device needs to run the program the task is pinned to (module docstring); None for no
     task, a task without a pin, the first program - and every task while the switch `multi_agent` is off: then no
     device is asked for a runtime feature, the session is placed as any other and its access order fails it with

@@ -94,8 +94,8 @@ for a bound task (test workgroup, dedicated Mac) or a parent without `capacity.m
 announced the program's runtime and `capacity.move`; without another candidate that runs it, and for a bound task or a
 parent without `capacity.move`, `device_for` answers None; with one that runs it but none usable with room now it
 answers `Waits`, which waits like that of any child (`other_mover`): closed for new sessions, offline and full are
-states of the moment and never decide the program or the model of a child. Only where no other device could ever start it
-(`startable`: None, or `Waits` that is neither `routable` nor `full`) the registration takes the reviewer's fallback
+states of the moment and never decide the program or the model of a child. Only where no other device could ever start
+it (`startable`: None, or `Waits` that is neither `routable` nor `full`) the registration takes the reviewer's fallback
 model, or refuses it where the parent's device cannot start the fallback
 (`agent_hub.operations.register._review_fallback`).
 
@@ -676,17 +676,17 @@ def _beside_parent(
     weights = occupancy.weights({item.device_id: item.cores for item, _fit in judged})
     # ML-22: among equal occupancies the freer device, while every eligible one has a free figure (`core.free_ordered`)
     by_free = free_ordered(item for item, _fit in judged)
-    own = str(parent_device)
+    kept = str(parent_device)
     # the bookings of every eligible candidate in one read (`with_room`, ADR-1191), then the decision of before ML-17
     roomy = {item.device_id for item in with_room(connection, [item for item, _fit in judged], now)}
-    parent = next(((item, fit) for item, fit in judged if item.device_id == own and item.device_id in roomy), None)
+    parent = next(((item, fit) for item, fit in judged if item.device_id == kept and item.device_id in roomy), None)
     # a child elsewhere only on a device whose runner takes a remote child (`capacity.move`)
     older = set(outdated_devices(connection, [item.device_id for item, _fit in judged], CAPACITY_MOVE))
     other = next(
         (
             (item, fit)
             for item, fit in judged
-            if item.device_id != own and item.device_id not in older and item.device_id in roomy
+            if item.device_id != kept and item.device_id not in older and item.device_id in roomy
         ),
         None,
     )

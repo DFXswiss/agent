@@ -635,7 +635,7 @@ def test_a_task_of_the_second_program_takes_the_ordinary_path(keys: Keys, monkey
     review request of the preferred model is an ordinary child of the task's pin - no own combination, no exception."""
     _accepted(monkeypatch, accepted=True)
     desk = _desk(keys)
-    _obeying(keys, "agent.codex-app-server")
+    _obeying(keys, "agent.codex-app-server", "child.program")
     assert _put(keys, CODEX_LOGIN).status_code == 200
     _record(keys, keys.bill.scene.writer.id, "openai_subscription")
     task, session = desk.started()

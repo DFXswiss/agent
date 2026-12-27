@@ -879,6 +879,14 @@ def _mapping(value: object) -> Mapping[str, Any] | None:
     return value
 
 
+def _child_program(data: Mapping[str, object], child: object, elsewhere: object) -> tuple[str, Program] | None:
+    """The agent program the hub named for the child, only with a child this device starts; ValueError elsewhere."""
+    program = named_program(data.get("child_program"))
+    if program is not None and (child is None or elsewhere is not None):
+        raise ValueError("decision")
+    return program
+
+
 def parse_decision(data: Mapping[str, object]) -> Decision:
     """The hub's decision (`api/device-operations.response.json`); ValueError for anything else."""
     state = data.get("state")
@@ -905,9 +913,7 @@ def parse_decision(data: Mapping[str, object]) -> Decision:
         cpus = data.get("child_vm_cpus")
         if cpus is not None and (child is None or type(cpus) is not int or cpus not in vm_size.ALL_SIZES):
             raise ValueError("decision")  # a size of some class table, only with the child
-        program = named_program(data.get("child_program"))
-        if program is not None and (child is None or elsewhere is not None):
-            raise ValueError("decision")  # only with a child this device starts
+        program = _child_program(data, child, elsewhere)
         return Decision(
             "accepted",
             child_session_id=None if child is None else _uuid(child),
