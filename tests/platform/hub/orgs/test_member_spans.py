@@ -1,8 +1,9 @@
 """U-HUB-log (membership spans): `hub.org_member_span` keeps every membership of a member - a rejoin opens a new span
 and leaves the earlier one with its end, while `org_member` keeps only the newest - written by the projection of each
 append and equal after `agent-hub rebuild-projections`; and the one-time fill `orgs.fill_member_spans`, which writes
-the earlier memberships the migration could not copy, per org under its row lock, restartable and only once, and
-writes nothing where there is nothing to fill (02-data-model.md section 2.2, 08-monitoring.md section 6.3)."""
+the earlier memberships the migration could not copy, per org under its row lock, restartable and only once, writes
+nothing where there is nothing to fill, and waits for the disk in no statement (02-data-model.md section 2.2,
+08-monitoring.md section 6.3)."""
 
 from __future__ import annotations
 
@@ -10,13 +11,14 @@ import asyncio
 import threading
 import time
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 from uuid import UUID
 
 import psycopg
+import pytest
 from psycopg import sql
 from psycopg_pool import ConnectionPool
 
@@ -269,8 +271,7 @@ def test_a_stop_after_a_recorded_org_restarts_after_it(world: World) -> None:
 
 SEED = "20261227003000_org_member_span_fill_seed"
 MEMBERS = 24
-"""The memberships of the larger org of the filled hub: more than the 19 members an org of production had on
-2026-12-27."""
+"""The memberships of the larger org of the filled hub."""
 FLUSH = {"commit_delay": 100_000, "commit_siblings": 0}
 """PostgreSQL's own settings that make a flush of the write-ahead log slow without a slow disk: a commit that waits for
 it first sleeps `commit_delay` microseconds (the most the server takes), however few transactions are open."""
@@ -304,12 +305,14 @@ def waiting_commit(database: HubDatabase) -> float:
         return time.perf_counter() - begun
 
 
-def pass_on_a_slow_disk(database: HubDatabase, config: HubConfig, owner: str) -> list[timing.StatementFigures]:
-    """The hub's own figures of the statements of one pass that fills nothing, run while a commit that waits for the
-    disk takes over 100 ms."""
+def pass_on_a_slow_disk(
+    database: HubDatabase, config: HubConfig, owner: str, filled: int = 0
+) -> list[timing.StatementFigures]:
+    """The hub's own figures of the statements of one pass that fills `filled` orgs, run while a commit that waits for
+    the disk takes over 100 ms."""
     assert waiting_commit(database) > timing.BUDGET_SECONDS
     with slow_flush(database) as pool, timing.attributed(owner):
-        assert jobs.fill_member_spans(SimpleNamespace(pool=pool, config=config)) == 0
+        assert jobs.fill_member_spans(SimpleNamespace(pool=pool, config=config)) == filled
     return [item for item in timing.TIMINGS.snapshot().statements if item.owner == f"job {owner}"]
 
 
@@ -317,6 +320,10 @@ def within_the_budget(figures: list[timing.StatementFigures]) -> None:
     """One transaction that read the cursor, no write, and every statement within the budget, the `COMMIT` too."""
     assert [item.count for item in figures if item.shape.text == "COMMIT"] == [1]
     assert not [item.shape.text for item in figures if item.shape.text.startswith(("INSERT", "UPDATE", "DELETE"))]
+    no_statement_over_the_budget(figures)
+
+
+def no_statement_over_the_budget(figures: list[timing.StatementFigures]) -> None:
     largest = max(figures, key=lambda item: item.largest)
     assert largest.largest <= timing.BUDGET_SECONDS, largest
 
@@ -342,6 +349,83 @@ def test_a_pass_of_a_filled_hub_waits_for_no_disk(world: World, migrated_db: Hub
     filled = world.rows(SPANS)
     within_the_budget(pass_on_a_slow_disk(migrated_db, world.hub.config, "fill of a filled hub"))
     assert world.rows(SPANS) == filled == rebuilt(world)
+
+
+def test_a_pass_that_fills_waits_for_the_disk_in_no_statement(world: World, migrated_db: HubDatabase) -> None:
+    """The sweep of a hub migrated with orgs, then the retry of an org whose log verifies again: both write, and no
+    `COMMIT` of them holds the wait for the disk."""
+    _first, damaged, _last = orgs_with_a_rejoin(world, 3)
+    expected = world.rows(SPANS)
+    as_migrated(world)
+    (head,) = world.rows("SELECT log_head_hash FROM hub.org WHERE id = %s", damaged.id)
+    set_head(world, damaged, "0" * len(head[0]))
+    sweep = pass_on_a_slow_disk(migrated_db, world.hub.config, "fill of a migrated hub", filled=2)
+    assert sum(item.count for item in sweep if item.shape.text == "COMMIT") >= 5  # the entry, three orgs, the end
+    no_statement_over_the_budget(sweep)
+    set_head(world, damaged, head[0])
+    no_statement_over_the_budget(pass_on_a_slow_disk(migrated_db, world.hub.config, "fill of a repaired org", filled=1))
+    assert world.rows(SPANS) == expected == rebuilt(world)
+
+
+def set_head(world: World, draft: OrgDraft, head: str) -> None:
+    with world.hub.pool.connection() as connection, connection.transaction():
+        connection.execute("UPDATE hub.org SET log_head_hash = %s WHERE id = %s", (head, draft.id))
+
+
+def test_a_pass_that_wrote_ends_once_it_is_on_the_disk_and_a_vain_retry_writes_nothing(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    waits: list[int] = []
+    until_durable = jobs.until_durable
+
+    def wait(pool: Any) -> None:
+        waits.append(1)
+        until_durable(pool)
+
+    monkeypatch.setattr(jobs, "until_durable", wait)
+    (damaged,) = orgs_with_a_rejoin(world, 1)
+    as_migrated(world)
+    (head,) = world.rows("SELECT log_head_hash FROM hub.org WHERE id = %s", damaged.id)
+    set_head(world, damaged, "0" * len(head[0]))
+    assert jobs.fill_member_spans(context(world)) == 0
+    assert waits == [1]  # the sweep recorded the org and ended
+    # the cursor's row version stays the same, with no lock of a transaction that committed on it
+    row = "SELECT xmin::text, xmax::text, ctid::text FROM hub.org_member_span_fill"
+    status = "SELECT pg_catalog.pg_xact_status(%s::xid8)"
+    (before,) = world.rows(row)
+    assert jobs.fill_member_spans(context(world)) == 0
+    (after,) = world.rows(row)
+    assert (after[0], after[2]) == (before[0], before[2])
+    assert after[1] == before[1] or world.rows(status, after[1]) == [("aborted",)]
+    assert waits == [1]
+    set_head(world, damaged, head[0])
+    assert jobs.fill_member_spans(context(world)) == 1
+    assert waits == [1, 1]
+
+
+def test_until_durable_looks_again_until_the_log_is_on_the_disk(world: World) -> None:
+    """After its return a commit that did not wait is on the disk."""
+    with world.hub.pool.connection() as connection, connection.transaction():
+        connection.execute("SELECT pg_catalog.set_config('synchronous_commit', 'off', true)")
+        connection.execute("UPDATE hub.org_member_span_fill SET done = done WHERE id = 1")
+        ((end,),) = connection.execute("SELECT pg_catalog.pg_current_wal_insert_lsn()::text").fetchall()
+    jobs.until_durable(world.hub.pool)
+    # the mark lies behind the commit, which lies behind what its transaction wrote
+    assert world.rows(jobs.ON_DISK, end) == [(True,)]
+    # a log that is not on the disk yet is looked at again after each pause
+    answers = iter([("0/1",), (False,), (False,), (True,)])
+    pauses: list[float] = []
+    jobs.until_durable(scripted(answers), sleep=pauses.append)
+    assert pauses == [jobs.FLUSH_PAUSE_SECONDS] * 2
+    assert next(answers, None) is None
+
+
+def scripted(answers: Iterator[tuple[Any]]) -> Any:
+    """A pool whose statements answer `answers` in turn."""
+    connection = SimpleNamespace(
+        execute=lambda *_: SimpleNamespace(fetchone=lambda: next(answers)), transaction=nullcontext
+    )
+    return SimpleNamespace(connection=lambda: nullcontext(connection))
 
 
 def test_the_migration_finishes_the_fill_only_where_there_is_no_org(world: World) -> None:
