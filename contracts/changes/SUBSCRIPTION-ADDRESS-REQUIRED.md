@@ -46,4 +46,6 @@ No client writes a record before its login completed: `claude.login` takes the s
 - Until a device runs the new runner it is offered no login, and a login ordered on it is `409 peer_outdated`.
 - A page of before that is still open does not know the new form of `address` and is loaded again.
 - The previous hub code runs on the new schema, except that it cannot create a subscription record.
+- A new runner sends `address` and `addresses` only to a hub that announces the change, so a login ordered through an older hub is stored as before.
+- `claude.login` in mode `manual` without `subscription_id` carries the account's `email`, which that login names nowhere; the device refuses one without it, as from a page of before.
 - An older web client or agent tool that creates a subscription gets the refusal above; its user updates it.

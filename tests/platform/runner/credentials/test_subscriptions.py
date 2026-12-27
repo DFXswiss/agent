@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Awaitable, Callable
+from types import SimpleNamespace
 from typing import Any
 
 import httpx
@@ -18,6 +19,7 @@ from agent_runner.credentials.hints import HANDLERS as HINTS
 from agent_runner.credentials.reconcile import STEPS
 from agent_runner.crypto.ids import uuid7
 from agent_runner.quota.reader import QuotaOptions
+from agent_runner.sessions import service as session_service
 from agent_runner.sync.http import HubRefusal
 
 from .identity_kit import ORG_A
@@ -209,6 +211,26 @@ def test_a_login_sends_its_address_with_the_record(store_dsn: str) -> None:
         assert await subscriptions.store_login(env.context, ALICE, other, fields, request) == 3
         assert opened_addresses(hub.puts[-1]) == ("team@example.com", {})
         assert "team@example.com" not in env.log()
+
+    run(store_dsn, body)
+
+
+@pytest.mark.parametrize(
+    ("section", "sent"), [({"api": 10}, False), ({"api": 10, "outcomes": True, "addresses": True}, True)]
+)
+def test_only_a_hub_that_takes_it_gets_the_address_of_a_login(
+    store_dsn: str, section: dict[str, Any], sent: bool
+) -> None:
+    """An older hub refuses unknown fields: a login ordered through it is stored as before."""
+
+    async def body(env: Env, hub: SubscriptionHub) -> None:
+        await env.add_ck()
+        service = session_service.SessionService.__new__(session_service.SessionService)
+        service.env = SimpleNamespace(desired={"subscriptions": section})  # type: ignore[assignment]
+        setattr(env.context, session_service.ATTRIBUTE, service)
+        record = {"header": {"owner": ALICE, "id": NEW_ID, "epoch": 1}}
+        fields = await addresses.sealed(env.context, record, "team@example.com", {})
+        assert set(fields) == ({"address", "addresses"} if sent else set())
 
     run(store_dsn, body)
 

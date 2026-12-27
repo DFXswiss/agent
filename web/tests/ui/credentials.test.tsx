@@ -333,6 +333,7 @@ describe('credentials list', () => {
     expect(screen.queryByTestId('claude.flow')).toBeNull();
     fireEvent.click(await screen.findByTestId('claude.connect'));
     expect(await screen.findByTestId('claude.flow')).toBeVisible();
+    fireEvent.change(await screen.findByTestId('claude.email'), { target: { value: 'claude@example.com' } });
     fireEvent.click(await screen.findByTestId('claude.start'));
     await screen.findByTestId('claude.waiting');
     expect(d.sent[0]).toMatchObject({ kind: 'claude.login', follows: '' });
@@ -635,6 +636,7 @@ describe('Claude subscription', () => {
     // once the program is there, the device is offered and the login goes to it
     t.client.on('GET /v1/me/devices', () => ({ devices: [deviceRow(t)] }));
     fireEvent.click(screen.getByTestId('claude.devices.retry'));
+    fireEvent.change(await screen.findByTestId('claude.email'), { target: { value: 'claude@example.com' } });
     fireEvent.click(await screen.findByTestId('claude.start'));
     await screen.findByTestId('claude.waiting');
     expect(d.sent[0]).toMatchObject({ kind: 'claude.login', follows: '' });
@@ -648,7 +650,13 @@ describe('Claude subscription', () => {
     expect(await screen.findByTestId('claude.mode.automatic')).toBeDisabled();
     expect(screen.getByTestId('claude.mode')).toHaveTextContent('store a mailbox below first');
     expect(screen.getByTestId('claude.mode.manual')).toBeChecked();
-    fireEvent.click(await screen.findByTestId('claude.start'));
+    // the relay's login names no account: nothing starts without its address (ADR-1892 section 6e)
+    const start = await screen.findByTestId('claude.start');
+    expect(start).toBeDisabled();
+    fireEvent.change(screen.getByTestId('claude.email'), { target: { value: 'claude' } });
+    expect(start).toBeDisabled();
+    fireEvent.change(screen.getByTestId('claude.email'), { target: { value: ' claude@example.com ' } });
+    fireEvent.click(start);
     expect(await screen.findByTestId('claude.waiting')).toBeVisible();
     expect(d.sent[0]).toMatchObject({ kind: 'claude.login', follows: '' });
     await d.respond(0, { step: 'authorize', url: 'https://claude.ai/oauth/authorize?code=true' });
@@ -695,7 +703,9 @@ describe('Claude subscription', () => {
     credentialsPage(t);
     fireEvent.click(await screen.findByTestId('claude.connect'));
     expect(await screen.findByTestId('claude.mode.automatic')).toBeChecked();
+    expect(screen.queryByTestId('claude.email')).toBeNull();
     fireEvent.click(screen.getByTestId('claude.mode.manual'));
+    expect(screen.getByTestId('claude.email')).toBeVisible();
     fireEvent.click(screen.getByTestId('claude.mode.automatic'));
     fireEvent.click(await screen.findByTestId('claude.start'));
     await screen.findByTestId('claude.waiting');
@@ -715,6 +725,7 @@ describe('Claude subscription', () => {
     const d = device(t);
     credentialsPage(t);
     fireEvent.click(await screen.findByTestId('claude.connect'));
+    fireEvent.change(await screen.findByTestId('claude.email'), { target: { value: 'claude@example.com' } });
     fireEvent.click(await screen.findByTestId('claude.start'));
     await screen.findByTestId('claude.waiting');
     await d.respond(0, { step: 'authorize', url: 'https://claude.ai/x' });

@@ -11,7 +11,8 @@ No login of either agent program is stored without its account's address: the wr
 - `sealed(context, record, email, body)`: the fields `address` and `addresses` of the request that writes `record`:
   the address under the owner's credential key of the record's own epoch, and once per organization the record concerns
   whose current scope key this device holds - the owning organization, the ones its `use` names and the ones the hub
-  names for the owner (`GET /v1/device/subscription-addresses`; without an answer only the first two).
+  names for the owner (`GET /v1/device/subscription-addresses`; without an answer only the first two). None of both
+  for a hub whose device state does not take them (`quota.need.takes_address`): an older one refuses unknown fields.
 - `write(send, body, owner)`: the request. Only the owning organization's address is required of a login, so when the
   hub refuses one of `addresses` (an organization's key rotated meanwhile, or it lost the subscription) the login is
   sent once more with the owner's organization alone: a login a person just finished is not lost for another
@@ -102,6 +103,12 @@ def _used(body: Mapping[str, object]) -> set[str]:
 async def sealed(context: Any, record: Mapping[str, Any], email: str, body: Mapping[str, object]) -> Json:
     """`address` and `addresses` of the request that writes `record`, whose opened body is `body` (module docstring);
     `CredentialUnavailable("key_missing")` for an organization's record without that organization's scope key."""
+    from agent_runner.model.gateways import running_service  # noqa: PLC0415 - the session service imports this area
+    from agent_runner.quota.need import takes_address  # noqa: PLC0415 - it imports the login, which imports this area
+
+    service = running_service(context)
+    if service is not None and service.env.desired is not None and not takes_address(service.env.desired):
+        return {}
     header = record["header"]
     owner, record_id, epoch = str(header["owner"]), str(header["id"]), int(header["epoch"])
     key = await cache._key(context, owner, epoch)

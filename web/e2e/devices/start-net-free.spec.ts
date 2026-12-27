@@ -28,6 +28,7 @@ test('the start page shows net free of DFX Workspace and the two charts as "My s
   await page.getByTestId('login.submit').click();
   await page.getByTestId('claude.connect').click();
   await expect(page.getByTestId('claude.devices.select')).toHaveValue(user.device);
+  await page.getByTestId('claude.email').fill('claude@example.com');
   await page.getByTestId('claude.start').click();
   await expect(page.getByTestId('claude.waiting')).toBeVisible();
   await answer(user.device, [{ body: { step: 'authorize', url: 'https://claude.ai/oauth/authorize?code=true' } }]);

@@ -327,12 +327,14 @@ export async function authorizeAsPerson(
   }
 }
 
-/** Starts `claude.login` in the settings with the given mode on the preselected device. */
-export async function startLogin(page: Page, mode: 'manual' | 'automatic'): Promise<void> {
+/** Starts `claude.login` in the settings on the preselected device: the relay for the account `email`, or without one
+ * the mailbox automation. */
+export async function startLogin(page: Page, email: string | null): Promise<void> {
   await openSettings(page);
   await page.getByTestId('claude.connect').click();
   await expect(page.getByTestId('claude.devices.select')).toBeVisible({ timeout: 30_000 });
-  await page.getByTestId(`claude.mode.${mode}`).check();
+  await page.getByTestId(`claude.mode.${email === null ? 'automatic' : 'manual'}`).check();
+  if (email !== null) await page.getByTestId('claude.email').fill(email);
   await page.getByTestId('claude.start').click();
 }
 
@@ -366,7 +368,7 @@ export async function connectSubscription(
 ): Promise<Mailbox> {
   const mailbox = { email: `relay-${seed}@example.test`, password: randomText() };
   await loginDoubles(orchestrator, { seed, account: mailbox });
-  await startLogin(page, 'manual');
+  await startLogin(page, mailbox.email);
   await finishRelay(page, browser, orchestrator, mailbox, 'INBOX');
   await expect(page.getByTestId('credentials.item.claude_subscription')).toBeVisible();
   return mailbox;

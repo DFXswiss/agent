@@ -66,5 +66,5 @@ ALTER TABLE hub.subscription_need ADD CONSTRAINT subscription_need_cause_check
     'login_incomplete', 'unreadable'));
 ALTER TABLE hub.subscription_need
   ADD COLUMN record_version integer NULL,
-  ADD CONSTRAINT subscription_need_record_version CHECK ((cause = 'login_incomplete') = (record_version IS NOT NULL));
+  ADD CONSTRAINT subscription_need_record_version CHECK (cause <> 'login_incomplete' OR record_version IS NOT NULL);
 CREATE INDEX subscription_need_incomplete ON hub.subscription_need (credential_id) WHERE cause = 'login_incomplete';

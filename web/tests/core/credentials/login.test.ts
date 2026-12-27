@@ -44,10 +44,10 @@ describe('requests', () => {
   it('sends the login in both modes and the code as a follow-up of the original', async () => {
     const t = await credWorld();
     accept(t);
-    const original = await startLogin(t.context, t.device.id, 'manual');
+    const original = await startLogin(t.context, t.device.id, 'manual', 'claude@example.com');
     expect(await opened(t, 0)).toMatchObject({
       header: { kind: 'claude.login', follows: '', device: t.device.id },
-      body: { mode: 'manual' },
+      body: { mode: 'manual', email: 'claude@example.com' },
     });
     const followUp = await sendCode(t.context, original, '  abc-123#state  ');
     expect(followUp.follows).toBe(original.id);
@@ -55,7 +55,7 @@ describe('requests', () => {
       header: { kind: 'claude.login', follows: original.id },
       body: { code: 'abc-123#state' },
     });
-    await startLogin(t.context, t.device.id, 'automatic');
+    await startLogin(t.context, t.device.id, 'automatic', '');
     expect((await opened(t, 2)).body).toEqual({ mode: 'automatic' });
   });
 

@@ -325,7 +325,8 @@ export function validRequestBody(kind: RequestKind, body: unknown, followUp: boo
       // in every follow-up
       if (body.owner !== undefined && !isUuid7(body.owner)) return false;
       if (followUp) return isLoginFollowUp(withoutOwner(body));
-      // KOR-69 (ADR-090 section 2): a further subscription, its label and note and, automatic only, the address;
+      // KOR-69 (ADR-090 section 2): a further subscription, its label and note; the address the automation signs in
+      // with, or the account's in the relay (ADR-1892 section 6e);
       // KOR-73 (ADR-100 section 5): automatic only, the data of a new account; ADR-1892 section 6e: automatic and with
       // the subscription only, its own mailbox, which the device stores with the login (its values are checked by the
       // sender, `isMailbox` of `core/credentials/subscriptions.ts`)
@@ -341,7 +342,7 @@ export function validRequestBody(kind: RequestKind, body: unknown, followUp: boo
         optionalUuid(body.subscription_id) &&
         (body.name === undefined || isLabel(body.name, 64)) &&
         (body.note === undefined || isLabel(body.note, 500)) &&
-        (body.email === undefined || (body.mode === 'automatic' && matches(body.email, EMAIL_RE, 254))) &&
+        (body.email === undefined || matches(body.email, EMAIL_RE, 254)) &&
         (body.account === undefined || (body.mode === 'automatic' && isAccount(body.account))) &&
         (body.mailbox === undefined ||
           (body.mode === 'automatic' &&

@@ -677,9 +677,9 @@ def overview(
     if limit is None and models_count > MODELS_MAX:
         body["models_truncated"] = True
     if rights.can(connection, caller, rights.ORG_ADMIN, org_id=org):
-        listed = _by_cost(subscriptions)[: limit or SUBSCRIPTIONS_MAX]
-        body["subscriptions"] = _subscription_rows(connection, org, listed)
-        if limit is None and len(subscriptions) > SUBSCRIPTIONS_MAX:
+        listed = _subscription_rows(connection, org, _by_cost(subscriptions))
+        body["subscriptions"] = listed[: limit or SUBSCRIPTIONS_MAX]
+        if limit is None and len(listed) > SUBSCRIPTIONS_MAX:
             body["subscriptions_truncated"] = True
     return body
 

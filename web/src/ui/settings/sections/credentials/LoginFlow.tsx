@@ -2,13 +2,15 @@
 // (and, with a stored mailbox, the mode "automatic"), then the `claude.login` request. Relay: the device answers with
 // the authorization link (opened in a new tab), the user pastes the code shown there, which goes to the device as a
 // follow-up request; the device stores the subscription token itself (CK-encrypted) and answers with the account's
-// e-mail. Automatic: the device's progress is shown; if the automation fails (`login_automation_failed`) the relay
+// e-mail. The login of the relay names no account, so its address is asked for before the start (ADR-1892 section 6e).
+// Automatic: the device's progress is shown; if the automation fails (`login_automation_failed`) the relay
 // continues with the link it sends. The token never reaches this page. KOR-73 (ADR-100 section 4): a check for humans
 // in the device's login sandbox is shown as its picture (`HumanCheck`); the owner's click goes to the device, "sign in
 // myself" gives the automation up; the reason why the automation gave up is named with the link. Only devices that can
 // run the login are offered (`loginDevices`, never one whose login program is missing; 2026-12-07), with the cause
 // when none can.
 import { type FormEvent, useEffect, useState } from 'react';
+import { isEmail } from '../../../../core/credentials/records';
 import { loginDevices } from '../../../../core/credentials/subscriptions';
 import {
   type LoginMode,
@@ -222,10 +224,12 @@ export function LoginFlow({
   const reason = useRefusal();
   const [phase, setPhase] = useState<Phase>({ kind: 'pick' });
   const [mode, setMode] = useState<LoginMode>(automatic ? 'automatic' : 'manual');
+  const [email, setEmail] = useState('');
+  const ready = mode === 'automatic' || isEmail(email.trim());
   const start = async (device: string) => {
     setPhase({ kind: 'starting' });
     try {
-      setPhase({ kind: 'request', prepared: await startLogin(app.tasks, device, mode) });
+      setPhase({ kind: 'request', prepared: await startLogin(app.tasks, device, mode, email.trim()) });
     } catch (error) {
       setPhase({ kind: 'error', code: failureCode(error) });
     }
@@ -240,6 +244,7 @@ export function LoginFlow({
           startLabel={t('credentials.claude.start')}
           onPick={(device) => void start(device)}
           load={loginDevices}
+          ready={ready}
         >
           <fieldset className="flex flex-col gap-1" data-testid="claude.mode">
             <legend>{t('credentials.claude.mode.label')}</legend>
@@ -265,6 +270,21 @@ export function LoginFlow({
               {automatic ? t('credentials.claude.mode.automatic') : t('credentials.claude.mode.needs-mailbox')}
             </label>
           </fieldset>
+          {mode === 'manual' && (
+            <>
+              <label htmlFor="claude-email">{t('credentials.claude.email')}</label>
+              <input
+                id="claude-email"
+                type="email"
+                className="min-h-11 rounded border border-gray-400 px-4"
+                autoComplete="off"
+                maxLength={254}
+                value={email}
+                onChange={(event) => setEmail(event.target.value)}
+                data-testid="claude.email"
+              />
+            </>
+          )}
         </DevicePicker>
       )}
       {phase.kind === 'starting' && <p data-testid="claude.starting">{t('credentials.starting')}</p>}

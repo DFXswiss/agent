@@ -666,8 +666,9 @@ def test_the_caps_of_the_lists(ai: Value, monkeypatch: pytest.MonkeyPatch) -> No
         _task, session = costs.session()
         ai.tokens(session, top - H, 10, 10, model)
     costs.execute("UPDATE hub.task SET assignee_id = %s WHERE id = %s", ai.scene.reader.id, _task)
-    for _ in range(2):
-        record = ai.subscription(top - 30 * H)
+    # the first one, never measured, is not listed and takes no place of a listed one
+    records = [ai.subscription(top - 30 * H, measured=index > 0) for index in range(3)]
+    for record in records:
         ai.use(record, ai.org)
     params = {"period": "range", "from": format_time(top - 2 * H), "to": format_time(top)}
     monkeypatch.setattr(value, "PEOPLE_OVERVIEW", 1)
@@ -679,6 +680,7 @@ def test_the_caps_of_the_lists(ai: Value, monkeypatch: pytest.MonkeyPatch) -> No
     cut = ai.read(people="all", **params)
     assert (cut["people_truncated"], cut["models_truncated"], cut["subscriptions_truncated"]) == (True, True, True)
     assert (cut["models_count"], len(cut["models"]), len(cut["subscriptions"])) == (2, 1, 1)
+    assert cut["subscriptions"][0]["subscription_id"] == records[1]
     assert cut["limits"] == {"tasks": 10, "people": 1, "models": 1, "subscriptions": 1}
 
 

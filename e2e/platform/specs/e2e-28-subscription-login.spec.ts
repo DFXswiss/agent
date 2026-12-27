@@ -60,7 +60,7 @@ test('@E2E-28 @R-4.2 @R-4.4 @R-P.5 the subscription login stores the credential 
   // (a) Relay: link → the person's browser (magic link in INBOX) → code pasted → device stores the token.
   const doubles = await loginDoubles(orchestrator, { seed: seeds.relay, account: relayMailbox });
   expect(doubles.pages).toMatch(/^https:\/\/127\.0\.0\.1:\d+$/);
-  await startLogin(page, 'manual');
+  await startLogin(page, relayMailbox.email);
   // While the login CLI waits for the code, its temporary home exists below the runner's home ...
   await expect(page.getByTestId('claude.authorize.open')).toBeVisible({ timeout: 60_000 });
   expect(await loginDirs(orchestrator)).toHaveLength(1);
@@ -76,7 +76,7 @@ test('@E2E-28 @R-4.2 @R-4.4 @R-P.5 the subscription login stores the credential 
   // (b) Mailbox automation, magic link in INBOX: no human step; the device reports the address it signed in with.
   await loginDoubles(orchestrator, { seed: seeds.auto, account: mailbox });
   await storeMailbox(page, doubles, mailbox);
-  await startLogin(page, 'automatic');
+  await startLogin(page, null);
   await expect(page.getByTestId('claude.connected')).toContainText(mailbox.email, { timeout: 180_000 });
   await expect(page.getByTestId('claude.automation-failed')).toHaveCount(0);
   await expect(page.getByTestId('credentials.item.claude_subscription.detail')).toContainText(mailbox.email);
@@ -93,7 +93,7 @@ test('@E2E-28 @R-4.2 @R-4.4 @R-P.5 the subscription login stores the credential 
 
   // (c) Failure path: a human-verification page stops the automation; the relay link follows and completes.
   await loginDoubles(orchestrator, { seed: seeds.fallback, fault: 'email_page' });
-  await startLogin(page, 'automatic');
+  await startLogin(page, null);
   await expect(page.getByTestId('claude.automation-failed')).toHaveAttribute('data-code', 'login_automation_failed', {
     timeout: 180_000,
   });

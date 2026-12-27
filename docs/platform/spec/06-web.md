@@ -1192,9 +1192,11 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
      owner: "alle workspace mitglieder müssen alles aus diesem workspace sehen") the bar counts the total use of the
      subscriptions the page lists – every use of the user's own ones and every use of the workspace's (another owner's
      the user's sessions may use through the user's organizations) by the sessions of those organizations – and is split
-     into one stacked part per line of the course: "DFX Workspace · Claude", "View only · Claude", in the course's
+     into one stacked part per line of the course (category and provider): "DFX Workspace · Claude", "DFX Workspace · ChatGPT", "View only · Claude", in the course's
      colours and order, named so in the legend, the tooltip and the data table (one column per line); the user's own use
-     of subscriptions the page does not list is a last part of its own, "Other subscriptions (your use)".
+     of subscriptions the page does not list follows as the last parts, one per provider: "Other subscriptions (your use) · Claude".
+     Each part is named after the provider the hub sends with it, one the page has no name for by its ID, so a further provider needs no change of the chart (SUB-HOURS-PROVIDER).
+     The chart names six series colours, whose first four are those of the course, so with up to six parts no two share one.
      The note behind
      the (i) beside the title (`subscriptions.hours.note`) says so; a token file of a platform device adds nothing (no rows of use; the chart of the whole workspace below, ADR-896 §8, counts it as pool).
      The
@@ -4789,7 +4791,7 @@ German addresses the person as "du" and says "Session".
 - Target of [ADR-538](../adr/538-a-runner-is-only-hardware.md) (rule [E-62](../KONZEPT.md#e-62), step P2): the
   device requests `claude.login`, `credential.check` and `mailbox.check` below go to the central executor, never to
   a runner device of the platform.
-- **Claude subscription (setup-token relay):** device request `claude.login` → response shows the authorize link →
+- **Claude subscription (setup-token relay):** the account's e-mail address (required: this login names no account, and no subscription is stored without its address, ADR-1892 §6e; the start stays off until it is valid) → device request `claude.login` → response shows the authorize link →
   user authorizes in a new tab and pastes the displayed code into the field → follow-up device request message with
   the code → success shows the subscription e-mail; the token never appears in the UI.
   The device choice offers only
@@ -4808,8 +4810,8 @@ German addresses the person as "du" and says "Session".
   `program.login {kind: "openai_subscription"}`; the response `authorize` shows the address (opened in a new tab) and,
   where the program shows one, the code to confirm there; the device stores the `openai_subscription` record under
   `CK` itself and answers `done`, and the credentials list reads it again - the token never appears in the UI.
-  Alternatively a login's token is pasted (password type, the account's address, optional expiry) and stored by the browser.
-  The address the token names counts and fills the field; for a token that names none the person enters it, and until then the field says "Enter the account's e-mail address: no subscription is stored without it." and nothing is sent.
+  Alternatively a login's token is pasted (password type, optional expiry) and stored by the browser with the address the token names.
+  A token that names none is not stored: the field says so and points to the login on a device.
 - **Active organization of the settings** (KOR-68): a page outside `/o/:org` opened directly (no active org yet) makes
   the landing org active – the last one used on this browser, else the first that is not private, else the first
   (`AppSession.landingOrg`; also the target of `/app`).

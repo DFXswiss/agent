@@ -62,6 +62,7 @@ test('who used how much: the person, the tokens and the estimated share per peri
   await page.getByTestId('login.submit').click();
   await page.getByTestId('claude.connect').click();
   await expect(page.getByTestId('claude.devices.select')).toHaveValue(user.device);
+  await page.getByTestId('claude.email').fill('claude@example.com');
   await page.getByTestId('claude.start').click();
   await expect(page.getByTestId('claude.waiting')).toBeVisible();
   await answer(user.device, [{ body: { step: 'authorize', url: 'https://claude.ai/oauth/authorize?code=true' } }]);
@@ -187,6 +188,7 @@ test('the token use per hour: a bar per hour below "net free", its value under t
   await page.getByTestId('login.submit').click();
   await page.getByTestId('claude.connect').click();
   await expect(page.getByTestId('claude.devices.select')).toHaveValue(user.device);
+  await page.getByTestId('claude.email').fill('claude@example.com');
   await page.getByTestId('claude.start').click();
   await expect(page.getByTestId('claude.waiting')).toBeVisible();
   await answer(user.device, [{ body: { step: 'authorize', url: 'https://claude.ai/oauth/authorize?code=true' } }]);
@@ -301,6 +303,7 @@ test('"net free" over time stands at the top: a line per category and provider, 
   await page.getByTestId('login.submit').click();
   await page.getByTestId('claude.connect').click();
   await expect(page.getByTestId('claude.devices.select')).toHaveValue(user.device);
+  await page.getByTestId('claude.email').fill('claude@example.com');
   await page.getByTestId('claude.start').click();
   await expect(page.getByTestId('claude.waiting')).toBeVisible();
   await answer(user.device, [{ body: { step: 'authorize', url: 'https://claude.ai/oauth/authorize?code=true' } }]);
@@ -472,6 +475,7 @@ test('"Fable": on all three levels only what is left for Fable, off no Fable inf
   await page.getByTestId('login.submit').click();
   await page.getByTestId('claude.connect').click();
   await expect(page.getByTestId('claude.devices.select')).toHaveValue(user.device);
+  await page.getByTestId('claude.email').fill('claude@example.com');
   await page.getByTestId('claude.start').click();
   await expect(page.getByTestId('claude.waiting')).toBeVisible();
   await answer(user.device, [{ body: { step: 'authorize', url: 'https://claude.ai/oauth/authorize?code=true' } }]);
@@ -581,6 +585,7 @@ test('the readings: the overview without a list, one link to the list, one row t
   await page.getByTestId('login.submit').click();
   await page.getByTestId('claude.connect').click();
   await expect(page.getByTestId('claude.devices.select')).toHaveValue(user.device);
+  await page.getByTestId('claude.email').fill('claude@example.com');
   await page.getByTestId('claude.start').click();
   await expect(page.getByTestId('claude.waiting')).toBeVisible();
   await answer(user.device, [{ body: { step: 'authorize', url: 'https://claude.ai/oauth/authorize?code=true' } }]);

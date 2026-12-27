@@ -31,6 +31,7 @@ async function settings(page: Page): Promise<void> {
 async function connectRelay(page: Page, device: string): Promise<void> {
   await page.getByTestId('claude.connect').click();
   await expect(page.getByTestId('claude.devices.select')).toHaveValue(device);
+  await page.getByTestId('claude.email').fill('claude@example.com');
   await page.getByTestId('claude.start').click();
   await expect(page.getByTestId('claude.waiting')).toBeVisible();
 }
@@ -136,7 +137,7 @@ test('connects the subscription by the relay and rotates CK when the device leav
   await connectRelay(page, user.device);
   expect(
     await answer(user.device, [{ body: { step: 'authorize', url: 'https://claude.ai/oauth/authorize?code=true' } }]),
-  ).toMatchObject({ kind: 'claude.login', body: { mode: 'manual' } });
+  ).toMatchObject({ kind: 'claude.login', body: { mode: 'manual', email: 'claude@example.com' } });
   await expect(page.getByTestId('claude.authorize.open')).toHaveAttribute(
     'href',
     'https://claude.ai/oauth/authorize?code=true',
@@ -229,6 +230,7 @@ test('runs the mailbox automation, falls back to the relay and reports failures 
   // try again, then cancel while waiting: nothing is stored
   await page.getByTestId('claude.retry').click();
   await page.getByTestId('claude.mode.manual').check();
+  await page.getByTestId('claude.email').fill('claude@example.com');
   await page.getByTestId('claude.start').click();
   await expect(page.getByTestId('claude.waiting')).toBeVisible();
   await page.getByTestId('claude.close').click();
