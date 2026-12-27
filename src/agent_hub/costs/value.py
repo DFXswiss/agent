@@ -68,6 +68,7 @@ from agent_hub.events import paging
 from agent_hub.orgs import rights
 from agent_hub.orgs.logs import platform_state
 from agent_hub.subscriptions.shared import OWNER_IN_ORG, released_in
+from agent_hub.subscriptions.store import provider_of
 
 Tier = Literal["pro", "max_5x", "max_20x", "team_standard", "team_premium", "enterprise"]
 TIERS: tuple[str, ...] = get_args(Tier)
@@ -261,13 +262,13 @@ _SUBSCRIPTIONS = (
     f"WITH RECURSIVE {_EVER},"
     " found AS MATERIALIZED (SELECT r.id, true AS by_use, false AS served FROM unnest(%(released)s::uuid[]) r(id)"
     f" UNION ALL SELECT ever.id, false, true FROM ever WHERE ever.id IS NOT NULL AND {_SERVED_IN_SPAN} IS NOT NULL),"
-    " x AS (SELECT c.id, c.created_at, bool_or(f.by_use) AS by_use, bool_or(f.served) AS served,"
+    " x AS (SELECT c.id, c.kind, c.created_at, bool_or(f.by_use) AS by_use, bool_or(f.served) AS served,"
     " greatest(c.created_at, %(start)s) AS a_from, %(until)s::timestamptz AS a_to,"
     " (SELECT a.tier FROM hub.subscription_tier_assignment a WHERE a.org_id = %(org)s AND a.credential_id = c.id"
     f" ORDER BY a.set_at DESC LIMIT 1) AS tier, {_SHOWN_OWNER} AS owner, {_POOL} AS pool"
     " FROM found f JOIN hub.credential c ON c.id = f.id"
     " WHERE c.kind = 'claude_subscription' AND greatest(c.created_at, %(start)s) < %(until)s"
-    " GROUP BY c.id, c.created_at, c.owner_id),"
+    " GROUP BY c.id, c.kind, c.created_at, c.owner_id),"
     f" {_SEGMENTS},"
     " v AS MATERIALIZED (SELECT x.tier, x.a_from,"
     f" coalesce(sum(s.price::numeric * {_OVERLAP}) FILTER (WHERE s.price IS NOT NULL"
@@ -278,7 +279,7 @@ _SUBSCRIPTIONS = (
     " FROM (SELECT DISTINCT tier, a_from, a_to FROM x WHERE tier IS NOT NULL) x JOIN seg s ON s.tier = x.tier"
     " AND ((s.seg_to > x.a_from AND s.seg_from < x.a_to) OR s.seg_from = '-infinity')"
     " GROUP BY x.tier, x.a_from)"
-    " SELECT x.id, x.tier, x.created_at, x.by_use, x.served, x.owner, x.pool,"
+    " SELECT x.id, x.kind, x.tier, x.created_at, x.by_use, x.served, x.owner, x.pool,"
     " extract(epoch FROM (x.a_to - x.a_from)) * 1000000 AS active_us, coalesce(v.numerator, 0),"
     " coalesce(v.priced, false), coalesce(v.before_first, false)"
     " FROM x LEFT JOIN v ON v.tier = x.tier AND v.a_from = x.a_from"
@@ -320,6 +321,7 @@ class Subscription:
     """One counted subscription (`_SUBSCRIPTIONS`)."""
 
     id: UUID
+    provider: str
     tier: str | None
     created_at: datetime
     counted_by: str
@@ -337,12 +339,12 @@ class Subscription:
 
 def _subscriptions(connection: Connection, params: Mapping[str, Any]) -> list[Subscription]:
     found = []
-    for sub, tier, created, by_use, served, owner, pool, active_us, numerator, priced, before in connection.execute(
-        _SUBSCRIPTIONS, params, prepare=NO_GENERIC_PLAN
-    ).fetchall():
+    rows = connection.execute(_SUBSCRIPTIONS, params, prepare=NO_GENERIC_PLAN).fetchall()
+    for sub, kind, tier, created, by_use, served, owner, pool, active_us, numerator, priced, before in rows:
         found.append(
             Subscription(
                 id=sub,
+                provider=provider_of(kind),
                 tier=tier,
                 created_at=created,
                 counted_by="both" if by_use and served else ("use" if by_use else "served"),
@@ -519,6 +521,7 @@ def _by_cost(subscriptions: Sequence[Subscription]) -> list[Subscription]:
 def _subscription_row(sub: Subscription) -> dict[str, Any]:
     return {
         "subscription_id": str(sub.id),
+        "provider": sub.provider,
         "tier": sub.tier,
         "created_at": format_time(sub.created_at),
         "active_days": sub.active_days,
@@ -740,7 +743,7 @@ _NEWEST_ASSIGNMENTS = (
     " UNION ALL SELECT (SELECT a.credential_id FROM hub.subscription_tier_assignment a"
     " WHERE a.org_id = %(org)s AND a.credential_id > sub.id ORDER BY a.credential_id LIMIT 1)"
     " FROM sub WHERE sub.id IS NOT NULL)"
-    f" SELECT sub.id, n.tier, n.set_at, n.set_by, {_SHOWN_OWNER} FROM sub"
+    f" SELECT sub.id, c.kind, n.tier, n.set_at, n.set_by, {_SHOWN_OWNER} FROM sub"
     " JOIN LATERAL (SELECT a.tier, a.set_at, a.set_by FROM hub.subscription_tier_assignment a"
     " WHERE a.org_id = %(org)s AND a.credential_id = sub.id ORDER BY a.set_at DESC LIMIT 1) n ON true"
     " LEFT JOIN hub.credential c ON c.id = sub.id WHERE sub.id IS NOT NULL ORDER BY sub.id"
@@ -752,8 +755,8 @@ grows with the number of subscriptions, not with the history of their rows."""
 
 def settings(connection: Connection, org: UUID) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """The newest price of every tier with one and the newest tier of every subscription with an assignment, each
-    subscription with its owner as `subscriptions` of the overview names it (`_SHOWN_OWNER`; null also for a record
-    that no longer exists)."""
+    subscription with its owner as `subscriptions` of the overview names it (`_SHOWN_OWNER`) and its provider (each
+    null also for a record that no longer exists)."""
     prices = connection.execute(_NEWEST_PRICES, {"org": org, "tiers": list(TIERS)}, prepare=NO_GENERIC_PLAN).fetchall()
     assignments = connection.execute(
         _NEWEST_ASSIGNMENTS, {"org": org, "org_text": str(org)}, prepare=NO_GENERIC_PLAN
@@ -774,12 +777,13 @@ def settings(connection: Connection, org: UUID) -> tuple[list[dict[str, Any]], l
         [
             {
                 "subscription_id": str(sub),
+                "provider": None if kind is None else provider_of(kind),
                 "tier": tier,
                 "set_at": format_time(at),
                 "set_by": str(user),
                 "owner_id": None if owner is None else str(owner),
             }
-            for sub, tier, at, user, owner in assignments
+            for sub, kind, tier, at, user, owner in assignments
         ],
     )
 

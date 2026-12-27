@@ -832,11 +832,13 @@ A list that holds subscriptions of both programs must say which entry is which; 
    New are the own rows of `GET /v1/me/subscriptions`, `GET /v1/me/subscriptions/usage`, both lists of `GET /v1/orgs/{org}/subscriptions` and `GET /v1/device/subscriptions` (`contracts/changes/SUB-PROVIDER.md`).
    The provider is derived from the kind of the row the hub reads anyway, so no route has a further statement or a lookup per entry.
    It is named for another owner's subscription too; nothing else of the record is.
+   `GET /v1/orgs/{org}/costs/value` names it per entry of `subscriptions`, and the settings of that overview per entry of `assignments`, there null for a record that is gone.
    The usage route names it for the subscriptions of both programs, whose use the hub keeps since the section "Amendment of 2026-12-27: every subscription is an equal record".
 3. **The agent tool.**
    `subscriptions list` and `subscriptions org` name `provider` per entry and `providers`, the count per provider of exactly the entries listed beside it.
    The counts of `summary` are those of the page's categories, which hold more than one of these lists; the answer says so in `summary_counts`, and a line names its count per provider when it has several.
 4. **The web** names the provider in the line of every subscription of the full list; the count per provider stands at the head of its group, as before.
+   So do the rows of "Who used how much" per subscription and of the counted subscriptions of the AI value overview.
 
 ### Not built
 

@@ -294,15 +294,31 @@ Reading 20 subscriptions per statement brought it to 141.7 ms; what was left was
   Every other request gets the same figures as before without the lists; `sessions` still counts them.
 - **The figures come from the sums per hour** (§6), with the five-minute rows only at the edges of a span, so they stay exact to five minutes.
   The sums name no organization, so whose use a member sees (ADR-896) is decided by the session's organization, from which the hub writes that of the five-minute rows.
-- **Open: a long span over all subscriptions.**
+- **A long span over all subscriptions** is ordered since §9.
   At the volume of production the running windows, one subscription and one task are answered within 100 ms.
   `period=range` over all subscriptions still grows with the sessions of its span and took up to 233.0 ms for 30 days and 902.2 ms for 91 days ([V-PR3222](../hub-call-inventory/V-PR3222.md)); one subscription took at most 60.6 ms for 91 days.
-  With `task` or `session` such a span is not measured; it reads every subscription those sessions used.
-  It needs sums per day and a count of distinct sessions that does not read each of them; that repair follows on its own.
 - **The clients**: the page of a subscription asks for its subscription, `subscriptions usage --subscription <id>` as well.
   Without one of the three the tool shows `by_session` as null and says how to get it.
 - **Mixed versions**: an older hub refuses the unknown parameter, and both clients ask once more without it.
   An older client shows no list of sessions unless it asks with `session` or `task`; every figure stays (SUB-USAGE-SESSIONS).
+
+### 9. Change 2026-12-27: a chosen span is ordered and its answer fetched
+
+`period=range` covers up to 92 days, so its figures grow with every session of the span and cannot be made inside one request within 100 ms (§8, ADR-1191).
+Sums per day would shorten the reads but not the distinct sessions of each person over all subscriptions, which are counted from the sessions themselves.
+So the request accepts and returns, as the summary does ([ADR-2721](2721-read-the-course-from-prepared-rows-only.md), point 10).
+
+- **`order=new`** leaves an order and is answered at once with `order {id, state}` and without figures (`subscriptions`, `people` and `people_total` null).
+  The client asks again with that ID and its other parameters unchanged until the answer holds the figures (SUB-USAGE-ORDER).
+- **The orders are those of the summary** (`agent_hub.subscriptions.orders`): one thread makes both kinds in the order of arrival, so a long span delays a summary ordered after it by its own time, and the other way round.
+  An order belongs to its user and to the read it was left for (`Scope`); named on the other route it is unknown.
+- A span without `until` ends when the work of its order begins, so nothing between the request and its work is left out.
+- **Every filter works the same way**: `subscription`, `session` and `task` are part of the order.
+- **The clients** order the period `range` only; the running windows are answered within the request, as before.
+- **Mixed versions**: a request without `order` is answered with the figures at once, as before, so no released agent tool and no open page is refused.
+  Such a client's long span still takes its time inside the request, over 100 ms at the volume of production ([V-PR3222](../hub-call-inventory/V-PR3222.md)), until the client is updated.
+  ADR-2721 decided the other way for the summary, whose older agent tools report `response_invalid`; here the owner's order was that no released tool is refused.
+  An older hub refuses the unknown parameter, and both clients ask once more without it.
 
 ## Consequences
 

@@ -3,7 +3,7 @@
 | Route | Right |
 |---|---|
 | `GET /v1/me/subscriptions` | `user`: own subscriptions with reading and state (`store.rows_for`), `shared` (ADR-703) |
-| `GET /v1/me/subscriptions/usage` | `user`: who used how much (`usage.answer`, ADR-103, ADR-896) |
+| `GET /v1/me/subscriptions/usage` | `user`: who used how much (`usage.answer`, ADR-103), ordered with `order` |
 | `GET /v1/me/subscriptions/summary` | `user`: the figures of "My subscriptions" (`summary`, ADR-091 §3e) |
 | `GET /v1/me/subscriptions/usage/hours` | `user`: the tokens per hour (`hours.answer`, SUB-HOURS) |
 | `GET /v1/orgs/{org}/usage/hours` | `org:member`: a workspace's tokens per hour (`tokens.answer`, ADR-896 §8) |
@@ -113,6 +113,8 @@ Version = Annotated[int, Field(strict=True, ge=0, le=MAX_SAFE_INTEGER)]
 KIND = records.SUBSCRIPTION
 PROGRAM_KINDS = records.ORG_PRIMARY_KINDS
 """The kinds of the second program's subscriptions an organization holds, served here beside `KIND`."""
+ORDER_NEW = "new"
+"""`order` of the first request of who used how much (SUB-USAGE-ORDER): the client fetches the figures later."""
 
 
 class UseBody(BaseModel):
@@ -243,16 +245,35 @@ async def get_subscriptions_usage(
     session: str | None = None,
     task: str | None = None,
     subscription: str | None = None,
+    order: str | None = None,
 ) -> Response:
+    """Without `order` the figures at once, as every client before SUB-USAGE-ORDER asks for them; with it - `new` or
+    the ID of the answer before - the request reads no figure: it leaves an order or fetches the answer of one
+    (`agent_hub.subscriptions.orders`)."""
     user, now = user_id(principal), context.clock()
     name, fixed = usage.checked(period, since, until, now)
     narrow = usage.narrowed(session, task, subscription)
 
-    def work(connection: Any) -> dict[str, Any]:
-        platform = platform_state(connection, context.config.platform_root_key)
-        return usage.answer(connection, user, name, fixed, now, narrow=narrow, platform=platform)
+    def read(at: datetime) -> dict[str, Any]:
+        # a span without an end ends when it is read, so nothing between the request and its work is left out
+        span = usage.Span(fixed.since, at, None) if fixed is not None and until is None else fixed
+        with context.pool.connection() as connection, connection.transaction():
+            platform = platform_state(connection, context.config.platform_root_key)
+            return usage.answer(connection, user, name, span, at, narrow=narrow, platform=platform)
 
-    return await _encoded(await _in_transaction(context, work))
+    if order is None:
+        return await _encoded(await asyncio.to_thread(read, now))
+    found = orders.find(context, user, None if order == ORDER_NEW else order, scope=orders.USAGE)
+    if found is None:
+        asked = (period, since, until, session, task, subscription)
+        found = orders.place(context, user, asked, lambda: _json(read(context.clock())), scope=orders.USAGE)
+    elif found.answer.done():
+        return Response(found.answer.result(), media_type="application/json")
+    placed = {"id": found.id, "state": found.state}
+    return Response(
+        _json({"period": name, "subscriptions": None, "people": None, "people_total": None, "order": placed}),
+        media_type="application/json",
+    )
 
 
 @router.get(

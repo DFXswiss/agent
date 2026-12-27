@@ -125,6 +125,8 @@ export interface ValueTier {
 
 export interface ValueSubscription {
   readonly subscriptionId: string;
+  /** The provider family (`claude`, `openai`): `providerName` names it. */
+  readonly provider: string;
   readonly tier: Tier | null;
   readonly createdAt: number;
   readonly activeDays: number;
@@ -315,6 +317,8 @@ function subscriptionRow(value: unknown): ValueSubscription {
   const row = record(value);
   return {
     subscriptionId: text(row.subscription_id),
+    // an older hub names none
+    provider: typeof row.provider === 'string' ? row.provider : 'claude',
     tier: orNull(row.tier, tier),
     createdAt: time(row.created_at),
     activeDays: days(row.active_days),

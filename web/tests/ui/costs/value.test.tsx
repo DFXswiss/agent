@@ -783,6 +783,10 @@ describe('the counted subscriptions and their tiers', () => {
       'Ada Lovelace',
       'Operator pool',
     ]);
+    expect(screen.getAllByTestId('value.subscription.provider').map((item) => item.textContent)).toEqual([
+      'Claude',
+      'ChatGPT',
+    ]);
     expect(screen.getByTestId('value.subscriptions.page').textContent).not.toMatch(/shared-|0000000a|0000000b/);
     expect(screen.getAllByTestId('calm.copy-id')).toHaveLength(2);
     // the tier of each is the stored one

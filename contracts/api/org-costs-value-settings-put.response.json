@@ -74,6 +74,17 @@
           "subscription_id": {
             "$ref": "../common.json#/$defs/uuid"
           },
+          "provider": {
+            "anyOf": [
+              {
+                "$ref": "objects.json#/$defs/provider_family"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "ADR-1882 (amendment of 2026-12-27): the provider family of the record's agent program; null when the record no longer exists; absent from an older hub"
+          },
           "tier": {
             "anyOf": [
               {

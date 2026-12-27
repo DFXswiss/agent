@@ -276,6 +276,10 @@
           "subscription_id": {
             "$ref": "../common.json#/$defs/uuid"
           },
+          "provider": {
+            "$ref": "objects.json#/$defs/provider_family",
+            "description": "ADR-1882 (amendment of 2026-12-27): the provider family of the record's agent program: `claude` for a claude_subscription, `openai` for an openai_subscription; absent from an older hub"
+          },
           "tier": {
             "anyOf": [
               {
