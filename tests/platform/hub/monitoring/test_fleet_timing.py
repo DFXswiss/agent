@@ -102,10 +102,9 @@ FROM hub.vm v, generate_series(0, %(history)s - 1) k
 """
 _DEVICE_SAMPLES = """
 INSERT INTO hub.metric_sample (entity_kind, entity_id, ts, device_id, cpu_ratio, mem_used_bytes, mem_limit_bytes,
-  disk_used_bytes, disk_limit_bytes, net_rx_bytes, net_tx_bytes, uptime_seconds, reachable, state, free_vm_slots,
-  free_mem_bytes)
+  disk_used_bytes, disk_limit_bytes, net_rx_bytes, net_tx_bytes, uptime_seconds, reachable, state, free_mem_bytes)
 SELECT 'device', d.id::text, %(now)s - make_interval(secs => k * %(step)s + 2), d.id, 4.0, 32 * 2^30, 64 * 2^30,
-  2^38, 2^40, k, k, 86400, true, 'running', 2, 16 * 2^30
+  2^38, 2^40, k, k, 86400, true, 'running', 16 * 2^30
 FROM hub.device d, generate_series(0, %(history)s - 1) k
 """
 _WORK_SAMPLES = """

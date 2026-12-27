@@ -120,6 +120,9 @@ const VIEWS: Readonly<Record<string, string>> = {
   WorkLogsPage: 'src/ui/screens/task/work/WorkLogsScreen.tsx',
   // ADR-1012: how a task is handled, its one line and change on the tab "Details"
   TaskHandling: 'src/ui/task-tabs/details/DetailsTab.tsx',
+  // ADR-3234: how many measurements and tests each repository ignores, on the overview page of a GitHub owner only; the
+  // card of a repository below it names the ignored rows of one list beside its other states, by the owner's order
+  IgnoredTable: 'src/ui/screens/github-owner/OwnerScreen.tsx',
   // ADR-1516: GitHub's open pull requests per repository of the organization's setting, on its own page only - a
   // figure of its own, not the count "Open" of the repositories page, so no second rendering and no exception to E-61
   // (owner decision of 2026-12-18) -, and the setting on its page of the category "Organization"

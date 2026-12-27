@@ -1,0 +1,1 @@
+{"kind": "rule", "reason": "an older runner puts a session into a running VM that holds sessions of another agent program"}

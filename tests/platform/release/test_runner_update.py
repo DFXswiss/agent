@@ -326,6 +326,8 @@ class FakeDevice:
         self.service_takes = 0.0
         """How long the update service stays loaded after its `bootout`."""
         self.service_gone: float | None = None
+        self.service_answer: int | None = None
+        """What `launchctl print` ends with for the update service, whatever its state."""
         self.service_calls: list[str] = []
         """The `launchctl` actions on the update service that change something."""
         self.wrapper = base.parent / "wrapper"
@@ -502,7 +504,11 @@ class FakeDevice:
         self.calls.append(argv)
         if argv[1:] == ["-I", "-c", ru.UPDATE_PYTHON_CHECK]:  # root starts the service's Python
             assert self.may_start(argv[0], self.home, self.admin)
-            return ru.Done(0 if os.path.isfile(argv[0]) and not self.python_lacks else 1)
+            if self.python_lacks:
+                return ru.Done(
+                    1, "", "Traceback (most recent call last):\nModuleNotFoundError: No module named 'ssl'\n"
+                )
+            return ru.Done(0 if os.path.isfile(argv[0]) else 1)
         if argv[:2] == ["sudo", "-u"] and argv[2] != "runner":  # the administrator: Claude Code on the host
             assert argv[2:5] == [self.admin, "-H", "--"]
             assert argv[5:7] == ["/usr/bin/env", "PATH=/usr/bin"]  # into the daemon's PATH
@@ -605,6 +611,8 @@ class FakeDevice:
         if action == "print":
             if self.service_gone is not None and self.now >= self.service_gone:
                 self.service_loaded, self.service_gone = False, None
+            if self.service_answer is not None:
+                return ru.Done(self.service_answer)
             return ru.Done(0 if self.service_loaded else 113)
         self.service_calls.append(action)
         if action == "bootstrap":
@@ -5273,6 +5281,7 @@ def test_root_puts_and_starts_no_python_where_the_runner_account_can_write(mac: 
     owners.runners.add(str(mac.service))
     assert main(mac, "all", "--commit", NEW) == 4
     assert "reason=update_python exit=4" in line(mac, "release.red ")
+    assert mac.lines[-2] == "release.host update_python_output not_trusted"
     assert PYTHON_URL not in mac.fetched
     assert list(mac.service.iterdir()) == []
     owners.runners.discard(str(mac.service))
@@ -5283,6 +5292,7 @@ def test_root_puts_and_starts_no_python_where_the_runner_account_can_write(mac: 
     assert "host=do" in line(mac, "release.plan ")
     assert main(mac, "images", "--commit", NEW) == 4
     assert "reason=update_python exit=4" in line(mac, "release.red ")
+    assert "release.host update_python_output not_trusted" in mac.lines
 
 
 def test_the_python_of_the_service_is_whole_and_writable_by_root_alone(mac: FakeDevice) -> None:
@@ -5348,6 +5358,118 @@ def test_the_older_python_stays_until_the_older_service_is_gone(mac: FakeDevice,
     assert not older.exists()
 
 
+@pytest.mark.parametrize("answer", [ru.TIMED_OUT, 1])
+def test_an_unclear_answer_of_launchd_is_no_stopped_service(mac: FakeDevice, answer: int) -> None:
+    """Review 2 of 9420a46: only "not found" lets the older Python go."""
+    assert main(mac, "all", "--commit", NEW) == 0
+    older = mac.service_python
+    mac.python_tarball = python_build("3.12.17")
+    mac.python_pin = (PYTHON_URL, hashlib.sha256(mac.python_tarball).hexdigest())
+    mac.service_answer = answer
+    mac.service_calls.clear()
+    assert main(mac, "all", "--commit", OTHER) == 4
+    assert "reason=update_bootout exit=4" in line(mac, "release.red ")
+    assert mac.service_calls == ["bootout"]
+    assert older.is_file()
+    mac.service_answer = None
+    assert main(mac, "images", "--commit", OTHER) == 0
+    assert mac.service_loaded
+    assert not older.exists()
+
+
+@pytest.mark.parametrize(
+    ("code", "text", "loaded"), [(0, "", True), (113, "", False), (3, "Could not find service", False), (124, "", None)]
+)
+def test_what_launchd_says_of_the_update_service(mac: FakeDevice, code: int, text: str, loaded: bool | None) -> None:
+    system = dataclasses.replace(mac.system(), probe=lambda _argv, _timeout: ru.Done(code, "", text))
+    assert ru.update_loaded(SimpleNamespace(system=system)) is loaded
+
+
+def test_files_that_cannot_be_written_after_the_stop_are_red_and_the_next_run_repairs_them(
+    mac: FakeDevice, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of 9420a46: the service is stopped by then."""
+    assert main(mac, "all", "--commit", NEW) == 0
+    replace_file, plist = ru.replace_file, mac.service.with_suffix(".plist")
+
+    def full(path: Path, content: bytes, mode: int) -> None:
+        if path == plist:
+            raise OSError(errno.ENOSPC, "no space")
+        replace_file(path, content, mode)
+
+    mac.service_script = "# self_update.py of the next release\n"
+    with monkeypatch.context() as patched:
+        patched.setattr(ru, "replace_file", full)
+        assert main(mac, "all", "--commit", OTHER) == 4
+    assert "reason=update_install exit=4" in line(mac, "release.red ")
+    assert not mac.service_loaded
+    mac.lines.clear()
+    assert main(mac, "images", "--commit", OTHER) == 0
+    assert "release.host update=installed" in mac.lines
+    assert mac.service_loaded
+
+
+def damaged(mac: FakeDevice) -> Path:
+    """The installed service runs with a Python somebody changed, and says so."""
+    assert main(mac, "all", "--commit", NEW) == 0
+    program = mac.service_python.with_name("python3.12")
+    program.write_text("changed", encoding="utf-8")
+    (mac.service / "not-ready").touch()
+    mac.service_calls.clear()
+    return program
+
+
+def test_a_python_of_the_same_build_is_replaced_only_once_the_service_is_stopped(mac: FakeDevice) -> None:
+    """Review 2 of 9420a46: the running service still uses the one that is there."""
+    program = damaged(mac)
+    launch_service, seen = mac.launch_service, []
+
+    def launched(action: str, args: list[str]) -> Any:
+        if action == "bootout":
+            seen.append(program.read_text(encoding="utf-8"))
+        return launch_service(action, args)
+
+    mac.launch_service = launched  # type: ignore[method-assign]
+    assert main(mac, "images", "--commit", NEW) == 0
+    assert seen == ["changed"]
+    assert mac.service_calls == ["bootout", "bootstrap"]  # stopped once: a second stop could end red after the change
+    assert program.read_text(encoding="utf-8") == "Python 3.12.16\n"
+    assert mac.service_loaded
+
+
+def test_a_new_python_that_does_not_work_leaves_the_service_as_it_is(mac: FakeDevice) -> None:
+    program = damaged(mac)
+    mac.python_lacks = True
+    assert main(mac, "images", "--commit", NEW) == 4
+    assert "reason=update_python exit=4" in line(mac, "release.red ")
+    assert mac.lines[-2] == "release.host update_python_output ModuleNotFoundError: No module named 'ssl'"
+    assert (mac.service_loaded, mac.service_calls) == (True, [])
+    assert program.read_text(encoding="utf-8") == "changed"
+
+
+@pytest.mark.parametrize("there", [True, False], ids=["replaced", "first"])
+def test_a_python_that_cannot_be_put_in_place_gives_the_former_back(
+    mac: FakeDevice, monkeypatch: pytest.MonkeyPatch, there: bool
+) -> None:
+    program = damaged(mac) if there else mac.service_python.with_name("python3.12")
+    rename = Path.rename
+
+    def refused(path: Path, target: Path) -> Path:
+        if path.name == "python":
+            raise OSError(errno.EIO, "input/output error")
+        return rename(path, target)
+
+    with monkeypatch.context() as patched:
+        patched.setattr(ru.Path, "rename", refused)
+        assert main(mac, "all", "--commit", NEW) == 4
+    assert "reason=update_install exit=4" in line(mac, "release.red ")
+    assert program.exists() is there
+    assert not there or program.read_text(encoding="utf-8") == "changed"
+    assert main(mac, "images", "--commit", NEW) == 0
+    assert program.read_text(encoding="utf-8") == "Python 3.12.16\n"
+    assert mac.service_loaded
+
+
 def python_archive(name: str, kind: bytes, link: str = "") -> bytes:
     """An archive with one entry."""
     buffer = io.BytesIO()
@@ -5379,6 +5501,8 @@ def test_a_python_is_unpacked_without_the_filters_of_a_newer_tarfile(
     [
         ("../out", tarfile.REGTYPE, ""),
         ("/out", tarfile.REGTYPE, ""),
+        ("//out", tarfile.REGTYPE, ""),
+        ("python/out", tarfile.SYMTYPE, "//etc"),
         ("python/out", tarfile.SYMTYPE, "/etc"),
         ("python/out", tarfile.SYMTYPE, "../../out"),
         ("python/out", tarfile.LNKTYPE, "python/bin/python3"),

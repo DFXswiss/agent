@@ -255,10 +255,11 @@ describe('capture task with custom fields and labels', () => {
     mount(t, <CaptureForm org={t.org} wgs={[t.wg]} name={() => 'Default'} />);
     fireEvent.click(screen.getByTestId('tickets.capture.open'));
     fireEvent.change(screen.getByTestId('tickets.capture.title'), { target: { value: 'Many labels' } });
-    // the picker shows 20 at a time: the 21st is found by its name
-    for (const option of screen.getAllByTestId('tickets.capture.labels.option')) fireEvent.click(option);
-    fireEvent.change(screen.getByTestId('tickets.capture.labels.picker.search'), { target: { value: 'Label l20' } });
-    fireEvent.click(screen.getAllByTestId('tickets.capture.labels.option')[0]!);
+    // the picker shows ten at a time: the search finds l00 to l09, l10 to l19 and the 21st by their names
+    for (const search of ['Label l0', 'Label l1', 'Label l20']) {
+      fireEvent.change(screen.getByTestId('tickets.capture.labels.picker.search'), { target: { value: search } });
+      for (const option of screen.getAllByTestId('tickets.capture.labels.option')) fireEvent.click(option);
+    }
     fireEvent.click(screen.getByTestId('tickets.capture.submit'));
     const failed = await screen.findByTestId('tickets.capture.fields-error');
     expect(failed).toHaveAttribute('data-code', 'labels_too_many');

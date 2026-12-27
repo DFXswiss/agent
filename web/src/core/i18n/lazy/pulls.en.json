@@ -176,7 +176,6 @@
   "link.placeholder": "https://github.com/owner/repo/pull/1",
   "link.task": "Task",
   "link.task.choose": "Choose a task",
-  "link.task.search": "Search the tasks",
   "link.close": "Close",
   "link.submit": "Link",
   "link.invalid": "Paste the address of a pull request, e.g. https://github.com/owner/repo/pull/1 or owner/repo#1.",
