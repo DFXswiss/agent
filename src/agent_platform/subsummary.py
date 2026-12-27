@@ -46,8 +46,8 @@ tool's.
   in `summary` each category's `not_recovering` and the end of its line).
 - A subscription of another owner the user's sessions may use (ADR-703; the hub's source `shared`) counts in "DFX
   Workspace" as on the page: it is named by its address as `subscriptions list` names it (the address the hub returns
-  with its row, opened with the organization's member key, `agent_platform.subaddresses`), else by why there is none
-  with its ID, never by its owner, and marked `shared`; every one counts (the hub cuts none, ADR-788 section 2 l).
+  with its row, opened with the organization's member key, `agent_platform.subaddresses`), else by its ID, never by its
+  owner, and marked `shared`; every one counts (the hub cuts none, ADR-788 section 2 l).
 - `summary_lines(account, entries)`: the lines of `subscriptions summary` for `subscriptions list`: the line of every
   category and the line "Action needed".
 - ADR-1148: while the hub names it, `subscriptions summary` also gives `urgency_holds` - the thresholds of the urgency
@@ -263,7 +263,7 @@ def _named(entries: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
     return {entry["id"]: entry for entry in entries}
 
 
-NAMING_REASONS = ("address_missing", "address_fallback")
+NAMING_REASONS = ("address_fallback",)
 """The fields that give the reason of a title (`naming_of`)."""
 
 
@@ -279,29 +279,23 @@ def _naming(item: dict[str, Any], entries: dict[str, dict[str, Any]]) -> dict[st
     """The naming of a subscription as the page names it (owner order of 2026-12-23, `agent_platform.subaddresses`):
     `title`, its e-mail address - an own record's from the opened record, one of another owner from the address the
     hub returns with its row, the own login of the second program from its opened record (`title`, `program_titles`) -,
-    else why there is none with its ID and the repair, and then `address_missing` with the reason; a token file by the
-    sentence that names its label (`file`, as the page); one that does not verify never by what it claims; never an
-    owner's name."""
+    else its ID; a token file, which is no stored subscription, by its label (as the page); one that does not verify by
+    its ID, never by what it claims; never an owner's name."""
     key = str(item["key"])
     if item["source"] == "operator":
-        return subaddresses.missing("file", key, label=key.removeprefix("operator:"))
+        return {"title": key.removeprefix("operator:")}
     entry = entries.get(key, {})
     if item["verdict"] == "unverifiable" or entry.get("status") == "unverifiable":
-        return subaddresses.missing("unverifiable", key)
+        return subaddresses.title(key, None)
     if isinstance(entry.get("title"), str):
         return naming_of(entry)
-    if item["source"] == SHARED:
-        # one the list of `subscriptions list` does not hold (its titles name every one it holds)
-        return subaddresses.missing("gone", key)
-    if item["source"] == PROGRAM:
-        return subaddresses.missing("program", key)
+    # the titles name every subscription of another owner and every program login the caller's lists hold
     return subaddresses.own_title({"id": key, **entry})
 
 
 def naming_of(found: dict[str, Any]) -> dict[str, Any]:
-    """The naming of a title (`agent_platform.subaddresses`): `title` and `address_missing` or `address_fallback` when
-    it names a reason, so the reason reaches every row of the summary and of the history as a field of its own, never
-    only inside a text."""
+    """The naming of a title (`agent_platform.subaddresses`): `title` and `address_fallback` when it names a reason, so
+    the reason reaches every row of the summary and of the history as a field of its own, never only inside a text."""
     naming = {"title": str(found["title"])}
     for reason in NAMING_REASONS:
         if isinstance(found.get(reason), str):
@@ -316,9 +310,9 @@ def _line_name(part: dict[str, Any]) -> str:
 
 
 def _named_fields(item: dict[str, Any], entries: dict[str, dict[str, Any]]) -> dict[str, Any]:
-    """What a summary row says of its naming (11-agent-access.md, ADR-1892 section 6c): `title`, `address_missing` when
-    no address can be shown, `address_fallback` when it is the stored one of an undecodable token, and `name`,
-    the same text as `title`, which earlier answers carried."""
+    """What a summary row says of its naming (11-agent-access.md, ADR-1892 section 6c): `title`, `address_fallback` when
+    it is the stored one of an undecodable token, and `name`, the same text as `title`, which earlier answers
+    carried."""
     naming = naming_of(_naming(item, entries))
     return {"name": naming["title"], **naming}
 
@@ -429,8 +423,8 @@ def login_command(record_id: str) -> str:
 
 def _held_one(key: str, items: dict[str, dict[str, Any]], entries: dict[str, dict[str, Any]]) -> Json:
     """One subscription behind a reason of `held`: its key; its name by `_name` from its item of `subscriptions[]`, or
-    for a key not there (the hub sends none) as a verified record: by the tool's entry of it (its address, or why it
-    shows none with its ID); and `next` exactly when that entry has the login command as `next`
+    for a key not there (the hub sends none) as a verified record: by the tool's entry of it (its address, else its
+    ID); and `next` exactly when that entry has the login command as `next`
     (`login_command`) - the list's rule decides alone, so no entry (a token file, a shared one, an unlisted key), an
     entry without `next` (renewed, the primary one) or another command (a `duplicate` one's removal) gives none."""
     item = items.get(key, {"key": key, "source": "record", "verdict": "verified"})
@@ -620,8 +614,8 @@ def program_titles(
 ) -> dict[str, dict[str, Any]]:
     """`titles` with the naming of the own login of the second program when the hub's answer names one (a key of the
     source `PROGRAM`): its address from the opened own record, read once and only then (`subaddresses.own_program`;
-    the owner's second-program address is never taken from an address stored for the members); `unopened` or
-    `unloaded` with its key when it does not open or is another login."""
+    the owner's second-program address is never taken from an address stored for the members); its key when it does not
+    open or is another login."""
     titles = dict(titles or {})
     keys = sorted(
         {
@@ -649,9 +643,7 @@ def _listed(account: Account) -> tuple[list[dict[str, Any]], dict[str, dict[str,
     shared = [item for group in found["shared"] for item in group["subscriptions"]]
     opener = subaddresses.Opener(account)
     titles = {
-        str(item["id"]): naming_of(
-            subaddresses.named(opener, str(item["id"]), addresses.get(str(item["id"])), item.get("owner_id"))
-        )
+        str(item["id"]): naming_of(subaddresses.named(opener, str(item["id"]), addresses.get(str(item["id"]))))
         for item in shared
     }
     return entries, titles

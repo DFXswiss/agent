@@ -28,8 +28,8 @@ Every figure, share and order is the hub's; the tool computes nothing. It adds o
 `labels` (the names of the two values), `headline` (both values as USD text, display only - the amounts stay micro-USD
 integers), the member name of each person (`name` of a person, `responsible` of a task, `set_by_name` of a setting,
 `owner_name` of a subscription's `owner_id`; from the organization's verified member list, null when the list does not
-name them or cannot be read, or the hub names no owner) and the `title` of a subscription (its address, else why there
-is none with its ID, `subscriptions.OwnNames.title`). The assumption codes (`assumptions`) are printed as the hub
+name them or cannot be read, or the hub names no owner) and the `title` of a subscription (its address, else its ID,
+`subscriptions.OwnNames.title`). The assumption codes (`assumptions`) are printed as the hub
 sends them.
 
 The function is behind the hub's feature switch `ai_value` (ADR-1164 section 6), independent of `cost_monitoring`:

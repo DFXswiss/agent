@@ -327,11 +327,13 @@ The tool refuses such an account
 For a token that lasts a year (recommended), run once:
 
 ```sh
-agent-platform claude setup-token
+agent-platform claude setup-token --email me@example.com   # the address of the account your user authorizes
 ```
 
 This opens a claude.ai page; your user clicks "Authorize" there.
 No code needs to be copied.
+Nothing names the account of such a token, and no subscription is stored without its e-mail address, so without `--email`
+the command is refused before the page opens (`email_required`).
 
 `claude_login_missing`: Claude Code is not logged in on this computer – use `claude setup-token`.
 `claude_login_expired`: use Claude Code once, then `claude sync`, or use `claude setup-token` (not for an account that
@@ -341,6 +343,8 @@ was stored and nothing needs to be done – do not sync it again.
 `subscriptions list` marks an older copy `duplicate`;
 remove it with `subscriptions remove --id <id>`.
 `claude_account_unreadable`: the account behind the login could not be read, so nothing was stored; try again later.
+`login_unnamed`: neither the provider nor Claude Code names the e-mail address of the login, so nothing was stored; sign
+Claude Code in again, then repeat the command.
 
 **How much is left of the subscriptions: look it up, never compute it.**
 For every question like "how much is left",
@@ -1854,7 +1858,7 @@ same count, and equal devices take turns.
 agent-platform credentials list
 printf '%s' "$KEY" | agent-platform credentials set-api-key
 printf '%s' "$KEY" | agent-platform credentials set-api-key --family openai          # the second agent program's key
-printf '%s' "$TOKEN" | agent-platform credentials set-subscription --family openai  # its subscription login's token
+printf '%s' "$TOKEN" | agent-platform credentials set-subscription --family openai  # its subscription login's token; --email <address> when the token names none
 printf '%s' "$PASSWORD" | agent-platform credentials set-mailbox --imap-host imap.example.com --imap-user me --email me@example.com
 agent-platform credentials check --kind claude_subscription      # the device tests it; repeat with --request <id>
 agent-platform credentials delete --kind mailbox
@@ -1866,7 +1870,7 @@ agent-platform credentials provider remove --kind google_api_key    # also a kep
 agent-platform claude sync                                       # store the local Claude login again (own account only)
 agent-platform claude watch [--interval 300]                     # sync in a loop (the service runs this)
 agent-platform claude service remove                             # stop the background sync
-agent-platform claude login                                      # Claude login through a device; then
+agent-platform claude login --email me@example.com               # Claude login through a device; then
 printf '%s' "<code>" | agent-platform claude login --request <request_id> --code
 agent-platform program login           # the second agent program's subscription on a device (multi_agent on): your
                                        # user opens the address and enters the code; the device stores the login
@@ -2586,9 +2590,9 @@ agent-platform subscriptions hours --range 24h [--minute 30]     # tokens per ho
 agent-platform subscriptions workspace-hours --org <org_id> --range 24h   # the whole workspace per hour: per person, per access kind (hub's sums)
 agent-platform subscriptions add --name "Team" [--note "..."]    # logged in on a platform device; answers the link
 agent-platform subscriptions add --name "Mail" --automatic [--email <address>]  # through the mailbox, no browser
-agent-platform subscriptions add --name "Ada" --automatic --org <org_id>   # side by side: its own slot, used by that org
+agent-platform subscriptions add --name "Ada" --automatic --email ada@example.com --org <org_id>   # side by side: its own slot, used by that org
 printf '%s' "$PASSWORD" | agent-platform subscriptions add --name "Ada" --mailbox-host imap.example.com --mailbox-user ada@example.com --mailbox-email ada@example.com --mailbox-password-stdin   # its own mailbox
-agent-platform subscriptions add --name "Ben" --automatic --register-name "Ben Example" --birth-date 1990-04-01 --consent terms --consent age   # a new account; only consents the account holder gave
+agent-platform subscriptions add --name "Ben" --automatic --email ben@example.com --register-name "Ben Example" --birth-date 1990-04-01 --consent terms --consent age   # a new account; only consents the account holder gave
 agent-platform subscriptions add-many --file subscriptions.json --wait 120   # several at once, each in its own sandbox; one result each
 agent-platform subscriptions check --request <request_id> --out frame.jpg   # a check for humans: the picture for a person
 agent-platform subscriptions check --request <request_id> --click 0.31,0.52   # the person's click (signed as the user; never a model)
@@ -2740,8 +2744,17 @@ pool of DFX); nobody else's session uses it otherwise.
 Every list shows a subscription with its address and its reading from the first moment on: the device reads it right
 after the login, and it appears in the lists with that reading, seconds after `add` or `login` ended.
 A measurement that failed shows `failure` with its `cause`, the time `at` and a `text`, instead of the figures or beside those of an older reading.
-The device also stores the address, sealed for the members; `subscriptions addresses` is needed only for an
-organization whose own devices keep the platform out.
+No subscription is stored without the e-mail address of its account: whatever creates, uploads, moves or releases one
+stores the address with it, sealed for its owner and for the members who see it.
+Where the login does not name it before the record is written - `add` with `--org` or `--register-name`, an `add-many`
+entry with `orgs` or `account` - name it with `--email` (`email` in the file) unless the own mailbox does; else the
+command is refused before anything is sent (`email_required`).
+A subscription from before whose account nobody names shows its ID as `title` and is `login_needed` (cause
+`address_unknown`): the login stores the address.
+`address_required` is the hub's refusal of a write without it, and `address_key_missing` says that the current member key
+of an organization is not here yet, so its members could not read the address.
+`subscriptions addresses` is needed only when a member key changed and no device of the platform stores the addresses
+again.
 `subscriptions list` also lists, under `shared`, the
 subscriptions of other owners your user's sessions may use, grouped by organization (`org_id`, `org`) with the
 operator's pool last; one another member shared with an organization names its owner (`owner_id`, `owner`: the
@@ -2764,7 +2777,8 @@ that reading), unless the measuring device stored a need of its own or the provi
 (`provider_refused`).
 An older hub names no need: there such a subscription is `login_needed` with `since` that reading and without `need`.
 No status is `not_readable`.
-For the primary one no status gives a login command as `next`: log it in with `claude login`.
+For the primary one only a missing address (`address_unknown`) gives a login command as `next`: log it in with
+`claude login --email <address>`.
 A primary one marked `duplicate` gets as `next` the command that removes it.
 A login made since KOR-71
 lists `expires_at` (its access token, renewed by the device well before) and `plan` (`type`, `tier`).

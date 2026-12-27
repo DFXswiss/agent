@@ -17,8 +17,9 @@ measure only). The token is created on the device and never printed here.
   `relogin`: the measuring device could not renew it, KOR-71; never "not readable" (SUB-NEED): with the hub's `need`
   `login_needed`, `check_needed` (a check for humans) or `renewing` (the platform logs it in itself), with `need`
   `{cause, blocker}` and `since` - also a subscription the provider refuses (a `blocked` limit: `login_needed` since
-  the block, cause `provider_refused`, blocker `manual`, unless its device stored a need); a refused token without a
-  need (an older hub) is `login_needed` since the refusal;
+  the block, cause `provider_refused`, blocker `manual`, unless its device stored a need) and a record from before
+  whose account nobody names (`login_needed`, cause `address_unknown`, its `title` the record ID; the login stores the
+  address, ADR-1892 section 6e); a refused token without a need (an older hub) is `login_needed` since the refusal;
   `unverifiable` with its code), `use`, `login` (the kind: `oauth_login`, `setup_token`, `login_token`),
   `expires_at` of the access token, `plan` (`type`, `tier`) when the login reported it, for the primary record its
   own sealed name as `record_name` when it has one (`name` stays `own sessions`), the last reading
@@ -87,7 +88,8 @@ measure only). The token is created on the device and never printed here.
   the subscription (ADR-090 section 3): the sealed `use` of the record and, in the same `PUT`, its plaintext mirror
   for the hub (which tells the devices of those organizations); `--measure` switches every use off. `--pool` counts
   only for a user with the platform role `operator` (the organizations of the root-signed platform log). Every write
-  of `rename`, `note`, `logout` and `use` sends the mirror of the use it sealed.
+  of `rename`, `note`, `logout` and `use` sends the mirror of the use it sealed. A `use` that names an organization
+  the record was not released to before brings the account's address sealed for its members (`_released`).
 - A record that does not verify is listed `unverifiable` with its code and nothing of its body (no name, no use): it
   is never usable and never offered to a session (ADR-082 section 9.14). When its newest version was written by an
   agent of the user that its successor replaced (`author_not_writer`, `resign.Resigner.hint`), `next` names what
@@ -130,9 +132,11 @@ device names its subscription as the plaintext `slot`, so logins of different su
 - `subscriptions add` with `--mailbox-host`, `--mailbox-user`, `--mailbox-email` and the password on stdin
   (`--mailbox-password-stdin`, never on the command line), `--org` (use) or the registration (`--register-name`,
   `--birth-date`, `--consent terms|age|marketing`, only what the user gave) first creates the record without a token
-  (`PUT /v1/subscriptions/{id}`, version 0: `email` the address to sign in with or null, `kind` `oauth_login`, name,
-  note, `mailbox`, `use` and its mirror), then sends `claude.login {mode: "automatic", subscription_id, email?,
-  account?}`; a mailbox or a registration means the automatic login.
+  (`PUT /v1/subscriptions/{id}`, version 0: `email` the account's address - `--email`, else the own mailbox's, without
+  both `email_required` before anything is sent -, `kind` `oauth_login`, name, note, `mailbox`, `use` and its mirror,
+  with the sealed `address` and `addresses` of ADR-1892 section 6e, `agent_platform.subaddresses`), then sends
+  `claude.login {mode: "automatic", subscription_id, email?, account?}`; a mailbox or a registration means the automatic
+  login.
 - `subscriptions add-many --file F` (`-` = stdin): a JSON list of at most `MAX_MANY` (200) entries with the same
   fields (`name`, `note`, `email`, `automatic`, `mailbox`, `orgs`, `account`), all checked before anything is sent;
   then every login starts and the tool follows them up to `--wait` seconds, its starts and rounds of reads paced to
@@ -593,13 +597,14 @@ def record_kind(account: Account, answer: dict[str, Any]) -> str:
 def explain(error: PlatformError) -> None:
     """Names the reason of a hub refusal about a subscription in the failure, so its `next` says what to do: the limit
     of a program (`FULL`), a further second-program subscription while the switch is off (`program_exists` for a move,
-    `program_further_off` for a login) and a device whose runner keeps only one of them (`program_device_outdated`). The
-    hub's `detail` itself is never printed."""
+    `program_further_off` for a login), a device whose runner keeps only one of them (`program_device_outdated`) and a
+    write without the account's address (`address_required`). The hub's `detail` itself is never printed."""
     code, reason = error.fields.get("hub_error"), error.detail.get("reason")
     if code == "size_exceeded" and reason in FULL:
         error.fields["reason"] = str(reason)
     elif code == "conflict" and reason == "exists":
         error.fields["reason"] = "program_exists"
+    subaddresses.explain_required(error)
 
 
 def explain_login(error: PlatformError) -> None:
@@ -674,6 +679,8 @@ def _entry(
         # what is to be done (SUB-NEED), never "not readable"
         blocker = need.get("blocker")
         status = "renewing" if blocker is None else "check_needed" if blocker == "human_check" else "login_needed"
+        if need.get("cause") == subaddresses.UNKNOWN:
+            status = "login_needed"  # nothing but a login names the account
     elif "token" not in body:
         status = "relogin" if body.get("relogin") == RELOGIN else "not_logged_in"
     else:
@@ -707,17 +714,12 @@ def _entry(
 
 def _shared_entry(item: dict[str, Any], opener: subaddresses.Opener | None) -> dict[str, Any]:
     """A subscription of another owner as `list` shows it (module docstring): its `title`, the address the hub returns
-    with its row opened with the organization's member key, else why there is none with the repair
-    (`subaddresses.named`; owner order of 2026-12-23), and its owner's ID - never its owner's member name and never its
-    own name."""
+    with its row opened with the organization's member key (`subaddresses.named`; owner order of 2026-12-23), and its
+    owner's ID - never its owner's member name and never its own name."""
     reading = _reading(item)
     reading.pop("device_id", None)
     owner = item.get("owner_id")
-    title = (
-        {}
-        if opener is None
-        else subaddresses.named(opener, item["id"], item.get("address"), owner if isinstance(owner, str) else None)
-    )
+    title = {} if opener is None else subaddresses.named(opener, item["id"], item.get("address"))
     return {
         "id": item["id"],
         # null from an older hub, which lists both programs' records here without saying which
@@ -815,14 +817,17 @@ def overview(
     stored: dict[str, dict[str, Any]] = {}
     found, shared = listing(account, stored)
     keys = account.cred_keys() if found else {}
-    opener = subaddresses.Opener(account)
+    opener, owner = subaddresses.Opener(account), subaddresses.Owner(account.user_id, keys)
     resigner = Resigner(account)  # reads the logs only for a record a former author wrote
-    seen: dict[str, tuple[int, str]] = {} if versions is None else versions
+    seen:dict[str, tuple[int, str]] = {} if versions is None else versions
     entries = [entry for meta in found if (entry := _entry(account, meta, keys, resigner, seen)) is not None]
     for entry in entries:
-        # the one name of a subscription (owner order of 2026-12-23): its address, else why there is none
-        version = seen[entry["id"]][0] if entry["id"] in seen else None
-        subaddresses.fill(opener, entry, stored, version)
+        # the one name of a subscription (owner order of 2026-12-23): its address, else the stored one of its account
+        if entry.get("email") is None and entry["id"] in seen:
+            version = seen[entry["id"]][0]
+            entry["email"] = subaddresses.stored_address(opener, owner, stored.get(entry["id"]), version)
+        own = "agent-platform claude login --email <email>"
+        subaddresses.needs_login(entry, own if entry["primary"] else subsummary.login_command(entry["id"]))
         entry.update(subaddresses.own_title(entry))
     return {
         "providers": provider_counts(entries),
@@ -930,7 +935,9 @@ def _mailbox_body(value: object) -> dict[str, Any]:
 
 def entry_of(raw: object) -> dict[str, Any]:
     """One subscription to add, checked (module docstring): `mode` and, when it needs the record written before the
-    login, `extended`."""
+    login, `extended`. Such a record needs the account's address: `email`, else the one of its own mailbox
+    (`email_required` without both). Every other login names the address itself, and `email` is what it signs in
+    with."""
     if not isinstance(raw, dict) or not set(raw) <= ENTRY_FIELDS:
         raise PlatformError("invalid_argument", reason="entry")
     if not label(raw.get("name"), LIMITS["name"]) or not _optional_label(raw.get("note"), LIMITS["note"]):
@@ -952,11 +959,16 @@ def entry_of(raw: object) -> dict[str, Any]:
     automatic = raw.get("automatic") is True or "mailbox" in entry or "account" in entry
     email = raw.get("email")
     if email is not None:
-        if not automatic or not isinstance(email, str) or len(email) > 254 or not EMAIL_RE.fullmatch(email):
+        if not _address(email):
             raise PlatformError("invalid_argument", reason="email")
         entry["email"] = email
     entry["mode"] = "automatic" if automatic else "manual"
     entry["extended"] = any(name in entry for name in ("mailbox", "orgs", "account"))
+    if entry["extended"] and "email" not in entry:
+        # the record is written before the login, never without the account's address (ADR-1892 section 6e)
+        if "mailbox" not in entry:
+            raise PlatformError("invalid_argument", reason="email_required")
+        entry["email"] = entry["mailbox"]["email"]
     return entry
 
 
@@ -969,10 +981,12 @@ def _seal_put(
     *,
     org: str | None = None,
     kind: str = KIND,
+    named: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Seal `body` as the next version of the own further subscription under the newest `CK` - with `org` of the
     organization's subscription under the newest epoch of its key (ADR-1892) - and `PUT` it with the mirror of its
-    use (the first program's only: a second-program record has none); a new record of the organization names it
+    use (the first program's only: a second-program record has none) and what the write brings of the account's address
+    (`named`: `address`, `addresses`; `agent_platform.subaddresses`); a new record of the organization names it
     (`org_id`)."""
     latest = max(keys)
     fields = new_header(
@@ -985,7 +999,7 @@ def _seal_put(
         ts=format_time(datetime.now(UTC)),
     )
     record = seal_credential(keys[latest], fields, body_json(body), account.signer.sig)
-    put: dict[str, Any] = {"record": record, "expected_version": version}
+    put: dict[str, Any] = {"record": record, "expected_version": version, **(named or {})}
     if kind == KIND:
         put["use"] = body.get("use", {"pool": False, "orgs": []})
     if org is not None and version == 0:
@@ -1004,12 +1018,29 @@ def owner_keys(account: Account, answer: dict[str, Any]) -> tuple[str | None, di
     return owner, account.org_cred_keys(owner)
 
 
+def _named(
+    account: Account, record_id: str, entry: dict[str, Any], keys: dict[int, bytes], org: str | None
+) -> dict[str, Any]:
+    """The account's address of a new record (`subaddresses.address_fields`), sealed for its owner and with it for the
+    organizations whose members see it: the owning organization, or for a record of the user's own those it is released
+    to and every other one the user is a member of (`entry["members"]`, read here unless the caller read it)."""
+    released = list(entry.get("orgs", []))
+    if org is not None:
+        required, further = [org], released
+    else:
+        members = entry["members"] if "members" in entry else subaddresses.own_orgs(account)
+        required, further = [item for item in released if item in members], [*released, *members]
+    epoch = max(keys)
+    record = subaddresses.SealedFor(record_id, account.user_id if org is None else org, epoch, keys[epoch])
+    return subaddresses.address_fields(account, record, entry["email"], required, further)
+
+
 def _create(account: Account, record_id: str, entry: dict[str, Any], org: str | None = None) -> None:
     """The new record without a token (ADR-100 section 1): it holds the mailbox and the use before the login; with
-    `org` a record of that organization (`subscriptions add --for-org`). A failure of its `PUT`
-    after which it may exist all the same (`hub.may_have_taken_effect`) names it and the command
-    that sends its login (`subscriptions login --id`, `not_found` when nothing was written)."""
-    body: dict[str, Any] = {"email": entry.get("email"), "kind": "oauth_login", "name": entry["name"]}
+    `org` a record of that organization (`subscriptions add --for-org`). It names its account from the start
+    (`_named`). A failure of its `PUT` after which it may exist all the same (`hub.may_have_taken_effect`) names it
+    and the command that sends its login (`subscriptions login --id`, `not_found` when nothing was written)."""
+    body: dict[str, Any] = {"email": entry["email"], "kind": "oauth_login", "name": entry["name"]}
     for name in ("note", "mailbox"):
         if name in entry:
             body[name] = dict(entry[name]) if name == "mailbox" else entry[name]
@@ -1017,8 +1048,9 @@ def _create(account: Account, record_id: str, entry: dict[str, Any], org: str | 
         body["use"] = {"pool": False, "orgs": list(entry["orgs"])}
     try:
         keys = account.cred_keys() if org is None else account.org_cred_keys(org)
+        named = _named(account, record_id, entry, keys, org)
         try:
-            _seal_put(account, record_id, 0, body, keys, org=org)
+            _seal_put(account, record_id, 0, body, keys, org=org, named=named)
         except PlatformError as error:
             explain(error)
             if may_have_taken_effect(error):
@@ -1339,7 +1371,10 @@ def add_many(account: Account, args: Any, context: Context) -> dict[str, Any]:
     _wait_option(args)
     entries = _entries(args, context)
     target = _device(account, args.device, parallel=True)
-    started: list[tuple[str, dict[str, Any], dict[str, Any] | None]] = []
+    if any(entry["extended"] for entry in entries):
+        members = subaddresses.own_orgs(account)  # read once: the starts keep to `START_REQUESTS`
+        entries = [{**entry, "members": members} for entry in entries]
+    started:list[tuple[str, dict[str, Any], dict[str, Any] | None]] = []
     results: dict[str, dict[str, Any]] = {}
     for index, entry in enumerate(entries):
         if index:
@@ -1491,6 +1526,28 @@ PINNED_ANY = object()
 """`change(..., owner=PINNED_ANY)`: the record's current owner, whoever it is (the default)."""
 
 
+def _used_orgs(body: dict[str, Any]) -> list[str]:
+    """The organizations the use of a record's body names."""
+    return list(body.get("use", {}).get("orgs", []))
+
+
+def _released(
+    account: Account, header: dict[str, Any], body: dict[str, Any], before: list[str], org: str | None
+) -> dict[str, Any]:
+    """`addresses` of a change that releases the record to organizations its use did not name `before`: their members
+    see it from this write on, so its address comes with it (ADR-1892 section 6e). The account stays, so nothing else is
+    sent and the addresses stored for other organizations stay. A record whose account nobody names is refused
+    (`address_unknown`): logging it in stores the address."""
+    new = [item for item in _used_orgs(body) if item not in before]
+    if not new:
+        return {}
+    email = subaddresses.record_address(account, header, body, org)
+    if email is None:
+        raise PlatformError("invalid_argument", reason=subaddresses.UNKNOWN, subscription_id=str(header["id"]))
+    members = subaddresses.own_orgs(account) if org is None else []
+    return subaddresses.org_fields(account, str(header["id"]), email, [item for item in new if item in members], new)
+
+
 def change(
     account: Account,
     record_id: str,
@@ -1523,13 +1580,16 @@ def change(
             header, body = open_own(account, record_id, answer, keys, resigner, org=org, kind=kind)
         except Unverifiable as error:
             raise unverified(error.code) from None
+        before = _used_orgs(body)
         (edit if kind == KIND else program_edit)(body)
         version = int(str(header["version"]))
         try:
-            stored = _seal_put(account, record_id, version, body, keys, org=org, kind=kind)
+            named = _released(account, header, body, before, org)
+            stored = _seal_put(account, record_id, version, body, keys, org=org, kind=kind, named=named)
         except PlatformError as error:
             if error.fields.get("hub_error") in CONCURRENT:
                 continue
+            subaddresses.explain_required(error)
             raise
         finally:
             body.pop("mailbox", {}).clear()
@@ -1696,7 +1756,7 @@ class OwnNames:
         self.addresses: dict[str, object] = {}
         """The hub's `address` of each subscription of another owner the list holds, by its ID."""
         self.opener = subaddresses.Opener(account)
-        self.program: subaddresses.Program | str | None = None
+        self.program: subaddresses.Program | None = None
         self.program_read = False
 
     def get(self, record_id: str) -> dict[str, Any]:
@@ -1712,27 +1772,20 @@ class OwnNames:
     def title(self, record_id: str) -> dict[str, Any]:
         """The one name of the subscription `record_id` (owner order of 2026-12-23): an own one's address as `list`
         opens it, one of another owner the user's sessions may use by the address sealed for the members, one the list
-        does not hold by that fact with its ID - never an owner's name."""
+        does not hold by its ID - never an owner's name."""
         own = self.get(record_id)
         if own:
             return subaddresses.own_title({"id": record_id, **own})
         if record_id not in self.owners:
-            return self.own_program(record_id) or subaddresses.missing("gone", record_id)
-        owner = self.owners[record_id]
-        return subaddresses.named(
-            self.opener, record_id, self.addresses.get(record_id), owner if isinstance(owner, str) else None
-        )
+            return self.own_program(record_id) or subaddresses.title(record_id, None)
+        return subaddresses.named(self.opener, record_id, self.addresses.get(record_id))
 
     def addressed(self, record_id: str, row: dict[str, Any]) -> dict[str, Any]:
         """The `title` of a row of an organization's answer that carries the record's `address`: one the user's list
-        does not hold is named by that address, never as gone."""
+        does not hold is named by that address."""
         if self.get(record_id) or record_id in self.owners or "address" not in row:
             return self.title(record_id)
-        owner = row.get("owner_id")
-        found = self.own_program(record_id)
-        return found or subaddresses.named(
-            self.opener, record_id, row["address"], owner if isinstance(owner, str) else None
-        )
+        return self.own_program(record_id) or subaddresses.named(self.opener, record_id, row["address"])
 
     def own_program(self, record_id: str) -> dict[str, Any] | None:
         """The title of the user's own login of the second program when `record_id` is it (its address from the opened
@@ -1741,17 +1794,16 @@ class OwnNames:
             self.program = subaddresses.own_program(self.account)
             self.program_read = True
         found = self.program
-        # a login that does not open names no ID: it cannot be told apart from another record, which stays `gone`
-        if isinstance(found, tuple) and found[0] == record_id:
+        # a login that does not open names no ID: it cannot be told apart from another record, named by its ID
+        if found is not None and found[0] == record_id:
             return subaddresses.program_title(found, record_id)
         return None
 
     def named(self, entry: dict[str, Any]) -> dict[str, Any]:
         """`entry` (a record's `subscription_id`, `owner_id` and `primary`) with `own`, the `name` the user may read and
-        its `title` (owner order of 2026-12-23: its address, else why there is none with its ID and repair,
-        `agent_platform.subaddresses`): an own record's name as `list` shows it (one that does not verify with its
-        `status` and `code`), the own login of the second program by its token's address, another owner's record by the
-        address the hub returns with the entry (else with its row of the list; `foreign`), never by its owner's
+        its `title` (owner order of 2026-12-23: its address, else its ID, `agent_platform.subaddresses`): an own
+        record's name as `list` shows it (one that does not verify with its `status` and `code`), the own login
+        of the second program by its token's address, another owner's record by the address the hub returns with the entry (else with its row of the list; `foreign`), never by its owner's
         name."""
         own = entry["owner_id"] == self.account.user_id
         found = self.get(entry["subscription_id"]) if own else {}
@@ -1764,21 +1816,20 @@ class OwnNames:
         if found.get("status") == "unverifiable":
             shown.update({key: found[key] for key in ("status", "code") if key in found})
         elif own:
-            # the address of its account (null: the record names none) and what the page shows for it (`email_text`)
+            # the address of its account (null: nobody names it) and what the page shows for it (`email_text`)
             shown.update(email=found.get("email"), email_text=email_text(found))
         if own:
             if found:
                 return {**shown, **subaddresses.own_title({"id": entry["subscription_id"], **found})}
             record_id = str(entry["subscription_id"])
-            return {**shown, **(self.own_program(record_id) or subaddresses.missing("gone", record_id))}
+            return {**shown, **(self.own_program(record_id) or subaddresses.title(record_id, None))}
         if "address" not in entry:
-            # an answer without the address of its rows (`subscriptions usage`): the row of the list names it
+            # an older hub's answer without the address of its rows: the row of the list names it
             return {**foreign(shown), **self.title(str(entry["subscription_id"]))}
-        owner = entry.get("owner_id")
-        title = subaddresses.named(
-            self.opener, str(entry["subscription_id"]), entry["address"], owner if isinstance(owner, str) else None
-        )
-        return {**foreign(shown), **title}
+        return {
+            **foreign(shown),
+            **subaddresses.named(self.opener, str(entry["subscription_id"]), entry["address"]),
+        }
 
 
 TITLE_DETAIL = "{title} ({detail})"
@@ -1787,10 +1838,10 @@ TITLE_DETAIL = "{title} ({detail})"
 
 
 def email_text(found: dict[str, Any]) -> str | None:
-    """The address of an own record as the page shows it (`emailText`/`shownEmail` of the web): the address its own
-    record names, None for one that names none (a setup token, whose account the provider never names), one that does
-    not verify and one the tool does not know. No placeholder: "e-mail unknown" beside an expired login read as a lost
-    account (owner's instruction of 2026-12-16), and an address is never taken from another record."""
+    """The address of an own record as the page shows it (`emailText`/`shownEmail` of the web): the address of its
+    account, None for a record from before whose account nobody names (it needs a login), one that does not verify and
+    one the tool does not know. No placeholder: "e-mail unknown" beside an expired login read as a lost account
+    (owner's instruction of 2026-12-16), and an address is never taken from another record."""
     if not found or found.get("status") == "unverifiable":
         return None
     email = found.get("email")
@@ -1972,7 +2023,7 @@ def _candidate(item: dict[str, Any], names: OwnNames) -> dict[str, Any]:
     (`subaddresses.address_fallback`)."""
     record, free = item.get("subscription_id"), item.get("free_percent")
     own = {} if record is None else names.get(record)
-    # the one name of a subscription (owner order of 2026-12-23): its address, else why there is none
+    # the one name of a subscription (owner order of 2026-12-23): its address, else its ID
     naming: dict[str, Any] = {} if record is None else names.title(str(record))
     return {
         **{key: value for key, value in item.items() if key != "free_percent"},
@@ -2219,7 +2270,12 @@ def usage_overview(
             }
             for person in entry["people"]
         ]
-        row: dict[str, Any] = {**entry, "name": named.get("name"), "email": named.get("email"), "people": people}
+        row: dict[str, Any] = {
+            **{key: value for key, value in entry.items() if key != "address"},  # opened below, never shown
+            "name": named.get("name"),
+            "email": named.get("email"),
+            "people": people,
+        }
         if named.get("status") == "unverifiable":
             # a record that does not verify says so here too, with its code and repair (ADR-082 section 9.14)
             row.update({key: named[key] for key in ("status", "code", "next") if key in named})
@@ -2264,7 +2320,11 @@ def _usage(account: Account, args: Any, _context: Context) -> dict[str, Any]:
 
 def _login_options(sub: Any) -> None:
     sub.add_argument("--automatic", action="store_true", help="sign in through the user's mailbox (no browser)")
-    sub.add_argument("--email", help="with --automatic: the address to sign in with (default: the mailbox's)")
+    sub.add_argument(
+        "--email",
+        help="the account's e-mail address; required where the record is written before the login and its own mailbox "
+        "names none (add with --org or --register-name); with --automatic: the address to sign in with",
+    )
     sub.add_argument("--device", help="the platform device (default: an online one that can do it)")
     sub.add_argument("--wait", type=int, default=DEFAULT_WAIT_S, help="seconds to wait for the device (0-600)")
     sub.add_argument(
@@ -2390,7 +2450,12 @@ def register(tree: Tree) -> None:
         words="mehrere abos hinzufügen parallel registrieren postfach several subscriptions batch register mailbox",
         then="agent-platform subscriptions check --request <request_id>",
     )
-    sub.add_argument("--file", required=True, help="a JSON list of entries (name, note, email, mailbox, orgs, account)")
+    sub.add_argument(
+        "--file",
+        required=True,
+        help="a JSON list of entries (name, note, email, mailbox, orgs, account); an entry with orgs or account needs "
+        "email unless its mailbox names one",
+    )
     sub.add_argument("--device", help="the platform device (default: an online one that can do it)")
     sub.add_argument("--wait", type=int, default=DEFAULT_WAIT_S, help="seconds to follow the logins (0-600)")
     sub = tree.command(
