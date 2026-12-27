@@ -21,7 +21,7 @@ from agent_runner.crypto.credential import new_header, open_credential, seal_cre
 from agent_runner.crypto.encoding import b64u_encode, body_json, parse_json
 from agent_runner.crypto.ids import uuid7
 from agent_runner.crypto.log.state import ORG as LOG_ORG
-from agent_runner.crypto.subaddress import seal_address
+from agent_runner.crypto.subaddress import open_owner_address, seal_address
 
 from .conftest import Tool, wait_for
 from .fakes.relay import opened, relay
@@ -112,7 +112,7 @@ def test_add_and_login_send_the_subscription_to_a_capable_device(tool: Tool, hub
         ("add", "--name", ""),
         ("add", "--name", "a\nb"),
         ("add", "--name", "x", "--note", "n" * 501),
-        ("add", "--name", "x", "--email", "a@example.com"),
+        ("add", "--name", "x", "--email", "bad"),
         ("add", "--name", "x", "--automatic", "--email", "bad"),
         ("add", "--name", "x", "--wait", "700"),
     ):
@@ -261,11 +261,8 @@ def test_list_shows_status_use_and_reading_never_a_token(tool: Tool, hub: HubFak
         # the one name of a subscription, its address (owner order of 2026-12-23)
         "title": "team@example.com",
     }
-    # one that does not verify says that its address cannot be read, with its ID
-    assert entries[stranger]["title"].startswith(
-        f"Address cannot be read: the subscription does not verify (subscription {stranger})"
-    )
-    assert entries[stranger]["address_missing"] == "unverifiable"
+    # one that does not verify is named by its ID, its status says why
+    assert (entries[stranger]["title"], entries[stranger]["status"]) == (stranger, "unverifiable")
     assert (entries[primary["header"]["id"]]["name"], entries[primary["header"]["id"]]["use"]) == (
         "own sessions",
         "own_sessions",
@@ -422,8 +419,7 @@ def test_the_contract_check_decides_every_fixture_of_the_first_programs_contract
 
 def test_both_checks_refuse_a_use_that_repeats_an_organization() -> None:
     """Review 2 of #2355 at dcc0ee5: `orgs` of `use` names each organization at most once (`uniqueItems`); the strict
-    `contract_body` refuses a repeated one like the opener's `valid_use`, also with `email` null, which would end a
-    stored address."""
+    `contract_body` refuses a repeated one like the opener's `valid_use`, also with `email` null."""
     org = "0190f000-0000-7000-8000-0000000000d1"
     body = {"email": None, "kind": "setup_token", "use": {"pool": False, "orgs": [org, org]}}
     assert (subscriptions.contract_body(body), subscriptions.valid_body(body)) == (False, False)
@@ -441,8 +437,8 @@ def test_the_address_writers_admit_only_a_record_its_contract_allows(
     """Second Review 2 of #2355 at 6daec3d: every fixture of both credential contracts, really sealed as the owner's
     record and as an organization's, each with a stored address. An invalid body is never admitted to the writer
     (`subscriptions.contract_body`, `credentials.valid_program_subscription`): nothing is written, the stored address
-    stays. A valid one is: its address is written, or, naming none, the stored one ends - bound to its version and
-    signature."""
+    stays. A valid one is: its address is written, bound to its version and signature; one that names none is skipped
+    until a login names it (ADR-1892 section 6e)."""
     path, kind, validity, stem = case
     content = json.loads((CONTRACTS / "fixtures" / "credentials" / kind / validity / f"{stem}.json").read_text())
     org_key = bytes(range(32))
@@ -491,7 +487,7 @@ def test_the_address_writers_admit_only_a_record_its_contract_allows(
         monkeypatch.setattr(f"{module}.cred_readers", readers)
     # the member keys are no part of this test: every admitted address goes to the organization as it is, and the stored
     # one does not open, so it names no record that carries no address
-    monkeypatch.setattr(subaddresses.Opener, "open", lambda *_args: False)
+    monkeypatch.setattr(subaddresses.Opener, "open", lambda *_args: None)
     monkeypatch.setattr(subaddresses, "_targets", lambda _opener, _entry, _email: [ORG])
     monkeypatch.setattr(
         subaddresses,
@@ -505,6 +501,9 @@ def test_the_address_writers_admit_only_a_record_its_contract_allows(
     # both kinds: no token of the fixtures of the second program names an address, so the one its record keeps counts
     # (`subaddresses.program_address`, ADR-1882, amendment of 2026-12-24)
     address = content.get("email")
+    if address is None:
+        assert (puts, [item["reason"] for item in found["skipped"]]) == ([], ["needs_login"])
+        return
     written = {"version": 1, "sig": record["sig"], "addresses": [{"org_id": ORG, "epoch": 1, "sealed": address}]}
     assert puts == [(record_id, written)]
 
@@ -516,11 +515,6 @@ def _window_use(tokens: int, measured: Json | None, estimated: float | None) -> 
             else 0, "token_share": share, "estimated_percent": estimated}  # fmt: skip
 
 
-def _missing(reason: str) -> Json:
-    """The hub's `address` of a row without one (ADR-1892 section 6c as amended)."""
-    return {"sealed": None, "missing": reason}
-
-
 def _sealed_for(tool: Tool, org: str, record: str, email: str, *, epoch: int | None = None) -> Json:
     """The hub's `address` of a row: `email` sealed for `org` with its member key, as a writer stores it."""
     opened = Account.open(Home.from_env(tool.env))
@@ -530,7 +524,7 @@ def _sealed_for(tool: Tool, org: str, record: str, email: str, *, epoch: int | N
     finally:
         opened.close()
     text = seal_address(key, org_id=org, epoch=current, record_id=record, email=email)
-    return {"sealed": {"org_id": org, "epoch": current if epoch is None else epoch, "sealed": text}, "missing": None}
+    return {"sealed": {"org_id": org, "epoch": current if epoch is None else epoch, "sealed": text}}
 
 
 def _shared_row(
@@ -561,7 +555,7 @@ def _shared_row(
             "week": _window_use(mine, None, None),
         },
         "tasks": [task] if mine else [],
-        # an older hub sends no address (`unloaded`)
+        # an older hub sends no address: the row is named by its ID
         **({} if address is None else {"address": address}),
     }
 
@@ -581,8 +575,8 @@ def test_list_shows_the_subscriptions_of_other_owners_apart(
 ) -> None:
     """ADR-703, ADR-754: the subscriptions of other owners the user's sessions may use, under `shared`, grouped by the
     organization they are usable through (by organization ID, the operator's pool last), most room first in each group
-    - labelled by their ID, with their reading (no device), the user's use and tasks; an organization share names its
-    owner by ID and by the member name the organization's verified names give, the pool names nobody."""
+    - named by their address, with their reading (no device), the user's use and tasks; an organization share names its
+    owner by ID, the pool names nobody."""
     hub.anchor_user(account)
     acme, beta = team(tool, "Acme"), team(tool, "Beta")
     bob, _bob_tool = paired(hub, tmp_path, "Bob")
@@ -593,10 +587,14 @@ def test_list_shows_the_subscriptions_of_other_owners_apart(
     pooled, org_share, unread, both, elsewhere = uuid7(), uuid7(), uuid7(), uuid7(), uuid7()
     measured = {key: value for key, value in reading(70.0).items() if key != "device_id"}
     roomy = {**measured, "windows": [{**measured["windows"][0], "used_percent": 20.0}]}
+
+    def named(org: str, record: str, name: str) -> Json:
+        return _sealed_for(tool, org, record, f"{name}@example.com")
+
     state_of(hub).shared = [
-        _shared_row(pooled, measured, pool=True, mine=4000, address=_missing("outside")),
-        _shared_row(org_share, roomy, pool=False, org=acme, owner=bob.id, address=_missing("owner")),
-        _shared_row(unread, None, pool=False, org=acme, owner=bob.id, address=_missing("owner_login")),
+        _shared_row(pooled, measured, pool=True, mine=4000, address=named(acme, pooled, "pool")),
+        _shared_row(org_share, roomy, pool=False, org=acme, owner=bob.id, address=named(acme, org_share, "share")),
+        _shared_row(unread, None, pool=False, org=acme, owner=bob.id, address=named(acme, unread, "unread")),
         # usable through both organizations: listed once, under the first by ID, its use names both
         {
             **_shared_row(
@@ -605,11 +603,11 @@ def test_list_shows_the_subscriptions_of_other_owners_apart(
                 pool=False,
                 org=acme,
                 owner=bob.id,
-                address=_sealed_for(tool, acme, both, "both@example.com"),
+                address=named(acme, both, "both"),
             ),
             "via": {"pool": True, "orgs": [beta, acme]},
         },
-        _shared_row(elsewhere, None, pool=False, org=beta, owner=stranger, address=_missing("owner")),
+        _shared_row(elsewhere, None, pool=False, org=beta, owner=stranger, address=named(beta, elsewhere, "beta")),
     ]
     code, listed = tool.run("subscriptions", "list")
     assert code == 0, listed
@@ -618,28 +616,17 @@ def test_list_shows_the_subscriptions_of_other_owners_apart(
     assert [group["org"] for group in listed["shared"]] == ["Acme", "Beta", None]
     (first, middle, third), (other,), (second,) = (group["subscriptions"] for group in listed["shared"])
     # never an owner's member name (owner order of 2026-12-23): the owner's ID and the title - the address the hub
-    # returns with the row opened with the organization's member key, else the hub's reason with the ID and the repair
-    assert (first["owner_id"], first["address_missing"], third["address_missing"], "owner" in first) == (
-        bob.id,
-        "owner",
-        "owner_login",
-        False,
-    )
-    assert first["title"] == (
-        f"Address not stored yet (subscription {org_share}) - the platform stores it with the next measurement; an"
-        " organization with devices of its own keeps the platform out, there the subscription's owner runs"
-        " `agent-platform subscriptions addresses` or opens “My subscriptions”."
-    )
-    assert (middle["title"], "address_missing" in middle) == ("both@example.com", False)
+    # returns with the row opened with the organization's member key
+    assert (first["owner_id"], "owner" in first) == (bob.id, False)
+    assert [entry["title"] for entry in (first, middle, third)] == [
+        "share@example.com",
+        "both@example.com",
+        "unread@example.com",
+    ]
     assert middle["use"] == {"pool": True, "orgs": [beta, acme]}
-    # the operator's pool names nobody; the hub says that no operator is a member of the user's organizations, so
-    # nobody can store its address there - the step that works is an admin's invitation (Review 1 of #2260, D3)
-    assert (other["owner_id"], other["address_missing"], second["owner_id"], second["address_missing"]) == (
-        stranger,
-        "owner",
-        None,
-        "outside",
-    )
+    # the operator's pool names nobody but its account's address
+    assert (other["owner_id"], other["title"]) == (stranger, "beta@example.com")
+    assert (second["owner_id"], second["title"]) == (None, "pool@example.com")
     assert "sealed" not in str(listed)  # the sealed address is opened, never shown
     assert ("label" in second, second["use"]) == (False, {"pool": True, "orgs": []})
     assert (second["week_percent"], second["state"]["usable"], "device_id" in second) == (70.0, True, False)
@@ -647,16 +634,16 @@ def test_list_shows_the_subscriptions_of_other_owners_apart(
     assert len(second["tasks"]) == 1
     assert (third["measured_at"], third["state"], third["tasks"]) == (None, None, [])
     assert (second["tasks_truncated"], third["tasks_truncated"]) == (False, False)  # an older hub sends none
-    assert not {"name", "email", "note"} & set(first)
+    assert (first["email"], {"name", "note"} & set(first)) == ("share@example.com", set())
     # the hub's bound of sessions cut the tasks (ADR-086 section 2): said per subscription
     state_of(hub).shared = [{**_shared_row(pooled, None, pool=True), "tasks_truncated": True}]
     assert tool.run("subscriptions", "list")[1]["shared"][0]["subscriptions"][0]["tasks_truncated"] is True
-    # an older hub names no owner and no address: the groups stay, nobody is named, the address is not loaded
+    # an older hub names no owner and no address: the groups stay, nobody is named, the subscription by its ID
     state_of(hub).shared = [_shared_row(org_share, roomy, pool=False, org=acme), _shared_row(pooled, None, pool=True)]
     older = tool.run("subscriptions", "list")[1]
     assert _ids(older) == [(acme, [org_share]), (None, [pooled])]
     older_entry = older["shared"][0]["subscriptions"][0]
-    assert (older_entry["owner_id"], older_entry["address_missing"]) == (None, "unloaded")
+    assert (older_entry["owner_id"], older_entry["title"], "email" in older_entry) == (None, org_share, False)
     # only shared ones: no own record is opened
     del state_of(hub).records[own]
     assert _ids(tool.run("subscriptions", "list")[1]) == [(acme, [org_share]), (None, [pooled])]
@@ -762,9 +749,9 @@ def test_the_names_of_shared_subscriptions_are_read_only_for_list_and_never_brea
         (bob.id, False, False),
         (bob.id, False, False),
     ]
-    # an address sealed under an epoch whose member key the user does not hold is not loaded, one that does not open
-    # with the key cannot be opened - never "not stored" (D8 of Review 1 of #2260); an organization whose names cannot
-    # be read leaves its group unnamed; the list stands
+    # an address sealed under an epoch whose member key the user does not hold and one that does not open with the key
+    # name the subscription by its ID alone; an organization whose names cannot be read leaves its group unnamed; the
+    # list stands
     foreign = _sealed_for(tool, acme, one, "one@example.com")
     foreign["sealed"]["sealed"] = _sealed_for(tool, acme, two, "two@example.com")["sealed"]["sealed"]
     state_of(hub).shared = [
@@ -788,8 +775,7 @@ def test_the_names_of_shared_subscriptions_are_read_only_for_list_and_never_brea
     hub.restore("r_events")
     assert code == 0, partly
     assert [group["org"] for group in partly["shared"]] == ["Acme", None]
-    assert [entry["address_missing"] for entry in _entries(partly)] == ["unopened", "unloaded"]
-    assert _entries(partly)[0]["title"].startswith(f"Address cannot be opened (subscription {one}) - run the command")
+    assert [(entry["title"], "email" in entry) for entry in _entries(partly)] == [(one, False), (two, False)]
 
 
 def test_the_re_seal_after_a_rotation_leaves_what_it_cannot_open(
@@ -1078,13 +1064,18 @@ def test_usage_names_a_shared_subscription_by_its_address(tool: Tool, hub: HubFa
              "measured": None, "total": None, "people": [_person(account.id, 5, 0.5, None)]}  # fmt: skip
     state_of(hub).usage = {"period": "five_hour", "subscriptions": [entry]}
     [shown] = tool.run("subscriptions", "usage")[1]["subscriptions"]
-    gone = f"Subscription {pooled} is no longer in your list - it was removed or is no longer shared with you."
-    assert ("label" in shown, "owner_id" in shown, shown["title"]) == (False, False, gone)
+    assert ("label" in shown, "owner_id" in shown, shown["title"]) == (False, False, pooled)
     own = add(hub, account.id, sealed(hub, account, body(name="Team")), reading(40.0))
     mine: Json = {**entry, "subscription_id": own, "owner_id": account.id, "own": True, "total": {}}
     state_of(hub).usage = {"period": "five_hour", "subscriptions": [mine, entry]}
     first, second = tool.run("subscriptions", "usage")[1]["subscriptions"]
-    assert (first["name"], first["title"], second["title"]) == ("Team", "team@example.com", gone)
+    assert (first["name"], first["title"], second["title"]) == ("Team", "team@example.com", pooled)
+    # the hub's address of the row names one the list does not hold (ADR-1892 section 6e)
+    acme = team(tool, "Acme")
+    addressed = {**entry, "address": _sealed_for(tool, acme, pooled, "pool@example.com")}
+    state_of(hub).usage = {"period": "five_hour", "subscriptions": [addressed]}
+    [shown] = tool.run("subscriptions", "usage")[1]["subscriptions"]
+    assert (shown["title"], "address" in shown, "owner_id" in shown) == ("pool@example.com", False, False)
     state_of(hub).usage = {"period": "five_hour", "subscriptions": []}
     assert tool.run("subscriptions", "usage")[1]["subscriptions"] == []
 
@@ -1125,16 +1116,96 @@ def test_every_cause_of_the_hub_has_its_text() -> None:
 
 
 def test_a_setup_token_shows_the_address_the_platform_stored(tool: Tool, hub: HubFake, account: User) -> None:
-    """ADR-1892 section 6d: a record that names no address shows the one the measuring device had from the provider and
-    sealed for the members; `subscriptions addresses` never ends it."""
+    """ADR-1892 sections 6d and 6e: a record from before that names no address shows the one the measuring device had
+    from the provider and stored; one nobody names is named by its ID and needs a login."""
     acme = team(tool, "Acme")
     record = add(hub, account.id, sealed(hub, account, body(name="Team", email=None)), reading(40.0))
     [bare] = tool.run("subscriptions", "list")[1]["subscriptions"]
-    assert bare["address_missing"] == "none"
+    login = f"agent-platform subscriptions login --id {record}"
+    assert (bare["title"], bare["status"], bare["next"]) == (record, "login_needed", login)
+    assert bare["need"] == {"cause": "address_unknown", "blocker": None}
+    # the hub's own need of such a record reads the same, with its time
+    since = "2026-12-27T14:00:00.000Z"
+    state_of(hub).needs[record] = {"cause": "address_unknown", "blocker": None, "since": since}
+    [needed] = tool.run("subscriptions", "list")[1]["subscriptions"]
+    assert (needed["title"], needed["status"], needed["since"]) == (record, "login_needed", since)
+    state_of(hub).needs.clear()
     kept = _sealed_for(tool, acme, record, "holder@example.com")["sealed"]
     entry = {"id": record, "kind": "claude_subscription", "version": 1, "sealed": [kept], "due": []}
     state_of(hub).own_addresses = [entry]
     [named] = tool.run("subscriptions", "list")[1]["subscriptions"]
-    assert (named["title"], "address_missing" in named) == ("holder@example.com", False)
+    assert (named["title"], named["status"], "need" in named) == ("holder@example.com", "logged_in", False)
     code, stored = tool.run("subscriptions", "addresses")
     assert (code, stored["written"], stored["skipped"]) == (0, [], []), stored
+
+
+def _opened_for(tool: Tool, record: str, sent: Json) -> tuple[str, str]:
+    """The organization of an address a write brought and the address itself, opened with its member key."""
+    account = Account.open(Home.from_env(tool.env))
+    try:
+        email = subaddresses.Opener(account).open(record, sent)
+    finally:
+        account.close()
+    assert email is not None
+    return sent["org_id"], email
+
+
+def test_a_new_record_names_its_account_for_everyone_who_sees_it(tool: Tool, hub: HubFake, account: User) -> None:
+    """ADR-1892 section 6e: the record `add` writes before the login brings the account's address in the same request,
+    for its owner and for the user's organizations; without an address nothing is sent."""
+    acme, beta = team(tool, "Acme"), team(tool, "Beta")
+    _org, _wg, device = assign_device(tool, hub, account)
+    state_of(hub).parallel.add(device)
+    argv = ("subscriptions", "add", "--name", "Team", "--org", acme, "--wait", "0")
+    code, refused = tool.run(*argv)
+    assert (code, refused["error"], refused["reason"]) == (1, "invalid_argument", "email_required")
+    assert "--email <address>" in refused["next"]
+    assert (state_of(hub).puts, relay(hub).requests) == ([], {})
+    code, added = tool.run(*argv, "--email", "team@example.com")
+    assert code == 0, added
+    record = added["subscription_id"]
+    assert stored(hub, account, record)["email"] == "team@example.com"
+    [put] = state_of(hub).puts
+    assert put["address"]["epoch"] == put["record"]["header"]["epoch"] == 1
+    owned = open_owner_address(
+        account.cred_keys[1], owner_id=account.id, epoch=1, record_id=record, sealed=put["address"]["sealed"]
+    )
+    assert owned == "team@example.com"
+    found = dict(_opened_for(tool, record, item) for item in put["addresses"])
+    assert set(found) >= {acme, beta}
+    assert set(found.values()) == {"team@example.com"}
+
+
+def test_a_use_that_names_a_new_organization_brings_its_address(tool: Tool, hub: HubFake, account: User) -> None:
+    """ADR-1892 section 6e: only the newly named organization's address goes with the write, which names no account
+    anew (no `address`); a write that names none new brings nothing, and a record nobody names is refused."""
+    acme, beta = team(tool, "Acme"), team(tool, "Beta")
+    record = add(hub, account.id, sealed(hub, account, body(name="Team", use={"pool": False, "orgs": [acme]})))
+    code, done = tool.run("subscriptions", "use", "--id", record, "--org", acme, "--org", beta)
+    assert code == 0, done
+    put = state_of(hub).puts[-1]
+    assert "address" not in put
+    assert [_opened_for(tool, record, item) for item in put["addresses"]] == [(beta, "team@example.com")]
+    assert tool.run("subscriptions", "use", "--id", record, "--org", acme)[0] == 0
+    assert not {"address", "addresses"} & set(state_of(hub).puts[-1])
+    bare = add(hub, account.id, sealed(hub, account, body(name="Old", email=None)))
+    writes = len(state_of(hub).puts)
+    code, refused = tool.run("subscriptions", "use", "--id", bare, "--org", acme)
+    assert (code, refused["reason"], refused["subscription_id"]) == (1, "address_unknown", bare)
+    assert len(state_of(hub).puts) == writes
+
+
+def test_the_hubs_refusal_of_a_record_without_its_address_is_explained(
+    tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The hub refuses a write that brings no address (`address_required`): the tool says so in its own words."""
+    _org, _wg, device = assign_device(tool, hub, account)
+    state_of(hub).parallel.add(device)
+    monkeypatch.setattr(subaddresses, "address_fields", lambda *_args, **_options: {})
+    code, refused = tool.run(
+        "subscriptions", "add", "--name", "x", "--automatic", "--email", "x@example.com", "--org", ORG
+    )
+    assert (code, refused["error"], refused["reason"]) == (1, "hub_refused", "address_required")
+    assert "stores no subscription without its account's e-mail address" in refused["next"]
+    assert state_of(hub).records == {}
+    assert relay(hub).requests == {}

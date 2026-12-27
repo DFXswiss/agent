@@ -6,7 +6,8 @@ section 4.8):
 - `GET /v1/me/subscriptions`: the caller's records, newest first, with their readings, and `shared` as it is (ADR-703);
 - `GET /v1/subscriptions/{id}`: an own record, else `404`;
 - `PUT /v1/subscriptions/{id}`: an own further record (the primary one is `403 forbidden`) signed by the caller under
-  the current `CK` epoch (`409 epoch_stale`), at the stored version (`409 version_conflict`);
+  the current `CK` epoch (`409 epoch_stale`), at the stored version (`409 version_conflict`), a new one only with its
+  `address` (`400 request_invalid`, reason `address_required`; ADR-1892 section 6e);
 - `DELETE /v1/subscriptions/{id}`: an own record (also the primary one), else `404`;
 - `GET /v1/me/subscriptions/usage`: the answer in `usage` as it is (ADR-103), the queries in `usage_queries`;
 - `GET /v1/me/subscriptions/summary`: the answer in `summary` as it is (SUB-SUMMARY: an answer of the real hub, e.g.
@@ -225,6 +226,9 @@ def install(hub: HubFake) -> None:  # noqa: PLR0915
             return 200, {"version": version}
         if body["expected_version"] != version:
             return 409, {"error": "version_conflict", "detail": {"expected": version}}
+        if version == 0 and (body.get("address") or {}).get("epoch") != checked["epoch"]:
+            detail = {"pointers": ["/address"], "reason": "address_required"}
+            return 400, {"error": "request_invalid", "detail": detail}
         found.records[record_id] = {"owner_id": user.id, "record": record}
         return 200, {"version": checked["version"]}
 

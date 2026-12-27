@@ -38,12 +38,6 @@ def fixture(kind: str, name: str, **changes: Any) -> dict[str, Any]:
     return {**found, **changes}
 
 
-def gone(row: Json) -> str:
-    """The title of a subscription the reader's own list does not hold: that fact with its ID, never a label made of the
-    ID (ADR-1892 section 6d)."""
-    return str(subaddresses.missing("gone", row["subscription_id"])["title"])
-
-
 def answer_of(org: str, name: str = "admin") -> dict[str, Any]:
     return fixture("org-costs-value.response", name, org_id=org)
 
@@ -129,9 +123,10 @@ def test_a_subscription_the_own_list_does_not_hold_is_named_by_the_address_of_it
     assert code == 0, shown
     assert [row["title"] for row in shown[key]][:1] == ["seat@example.com"]
     assert all("address" not in row for row in shown[key])
-    if command == "value":
-        outside = answer[key][1]
-        assert shown[key][1]["title"] == subaddresses.missing("outside", outside["subscription_id"])["title"]
+    # one that does not open here is named by its ID
+    monkeypatch.setattr(subaddresses.Opener, "open", lambda *_args: None)
+    shown = tool.run("costs", command, "--org", org)[1]
+    assert [row["title"] for row in shown[key]] == [row["subscription_id"] for row in answer[key]]
 
 
 def test_value_prints_the_hub_answer_with_labels_names_and_headline(
@@ -161,7 +156,8 @@ def test_value_prints_the_hub_answer_with_labels_names_and_headline(
     assert [row["name"] for row in shown["people"]] == ["Bob", None]
     assert stranger == shown["people"][1]["user_id"]
     assert [row["responsible"] for row in shown["tasks"]] == ["Bob", None]
-    assert [row["title"] for row in shown["subscriptions"]] == [gone(row) for row in answer["subscriptions"]]
+    # one the reader's own list does not hold is named by its ID (ADR-1892 section 6d)
+    assert [row["title"] for row in shown["subscriptions"]] == [r["subscription_id"] for r in answer["subscriptions"]]
     # the owner named from the member list; the pool's subscription has none
     assert [row["owner_name"] for row in shown["subscriptions"]] == ["Bob", None]
     assert "view_only_not_counted" in shown["assumptions"]
@@ -366,7 +362,7 @@ def test_settings_send_exact_micro_usd_and_print_the_hub_answer(
     assert [{k: v for k, v in r.items() if k != "set_by_name"} for r in shown["prices"]] == answer["prices"]
     assert [row["set_by_name"] for row in shown["prices"]] == ["Bob", None]
     assert shown["assignments"] == [
-        {**answer["assignments"][0], "title": gone(answer["assignments"][0]), "owner_name": "Bob"}
+        {**answer["assignments"][0], "title": answer["assignments"][0]["subscription_id"], "owner_name": "Bob"}
         | {"set_by_name": None}
     ]
 
@@ -520,7 +516,7 @@ def test_settings_without_options_read_the_stored_settings(
     assert [row["set_by_name"] for row in shown["prices"]] == ["Bob", None]
     assert [{k: v for k, v in r.items() if k != "set_by_name"} for r in shown["prices"]] == answer["prices"]
     assert shown["assignments"] == [
-        {**answer["assignments"][0], "title": gone(answer["assignments"][0]), "owner_name": "Bob"}
+        {**answer["assignments"][0], "title": answer["assignments"][0]["subscription_id"], "owner_name": "Bob"}
         | {"set_by_name": None}
     ]
 

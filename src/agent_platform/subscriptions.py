@@ -819,7 +819,7 @@ def overview(
     keys = account.cred_keys() if found else {}
     opener, owner = subaddresses.Opener(account), subaddresses.Owner(account.user_id, keys)
     resigner = Resigner(account)  # reads the logs only for a record a former author wrote
-    seen:dict[str, tuple[int, str]] = {} if versions is None else versions
+    seen: dict[str, tuple[int, str]] = {} if versions is None else versions
     entries = [entry for meta in found if (entry := _entry(account, meta, keys, resigner, seen)) is not None]
     for entry in entries:
         # the one name of a subscription (owner order of 2026-12-23): its address, else the stored one of its account
@@ -1802,9 +1802,9 @@ class OwnNames:
     def named(self, entry: dict[str, Any]) -> dict[str, Any]:
         """`entry` (a record's `subscription_id`, `owner_id` and `primary`) with `own`, the `name` the user may read and
         its `title` (owner order of 2026-12-23: its address, else its ID, `agent_platform.subaddresses`): an own
-        record's name as `list` shows it (one that does not verify with its `status` and `code`), the own login
-        of the second program by its token's address, another owner's record by the address the hub returns with the entry (else with its row of the list; `foreign`), never by its owner's
-        name."""
+        record's name as `list` shows it (one that does not verify with its `status` and `code`), the own login of the
+        second program by its token's address, another owner's record by the address the hub returns with the entry
+        (else with its row of the list; `foreign`), never by its owner's name."""
         own = entry["owner_id"] == self.account.user_id
         found = self.get(entry["subscription_id"]) if own else {}
         # the sealed address is opened below, never shown

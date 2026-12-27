@@ -77,7 +77,8 @@ def test_add_with_mailbox_use_and_registration_writes_the_record_first(tool: Too
     assert f"subscriptions check --request {added['request_id']} --out frame.jpg" in added["next"]
     record_id = added["subscription_id"]
     assert stored(hub, account, record_id) == {
-        "email": None,
+        # the own mailbox's address, no `--email` given
+        "email": "sub@example.com",
         "kind": "oauth_login",
         "name": "Ada",
         "note": "team",
@@ -90,6 +91,7 @@ def test_add_with_mailbox_use_and_registration_writes_the_record_first(tool: Too
         "mode": "automatic",
         "subscription_id": record_id,
         "extended": True,
+        "email": "sub@example.com",
         "account": {"name": "Ada Example", "birth_date": "1990-04-01", "consents": ["terms", "age"]},
     }
     assert slot_of(hub, added["request_id"]) == record_id
@@ -117,6 +119,10 @@ def test_add_with_mailbox_use_and_registration_writes_the_record_first(tool: Too
         ("--register-name", "Ada", "--birth-date", "01.04.1990"),
         ("--register-name", "x" * 101),
         ("--org", "not-an-org"),
+        # the record written before the login needs the account's address (ADR-1892 section 6e)
+        ("--org", ORG),
+        ("--org", ORG, "--automatic"),
+        ("--register-name", "Ada"),
         ("--mailbox-host", "bad host", "--mailbox-user", "u", *MAILBOX_EMAIL, "--mailbox-password-stdin"),
     ],
 )
@@ -129,7 +135,7 @@ def test_add_refuses_malformed_options(tool: Tool, hub: HubFake, account: User, 
 
 def test_new_fields_need_a_device_that_runs_logins_side_by_side(tool: Tool, hub: HubFake, account: User) -> None:
     _org, _wg, device = assign_device(tool, hub, account)
-    found = tool.run("subscriptions", "add", "--name", "x", "--org", ORG)[1]
+    found = tool.run("subscriptions", "add", "--name", "x", "--org", ORG, "--email", "x@example.com")[1]
     assert (found["error"], found["reason"]) == ("no_device", "device_outdated")
     # the new login of a record with its own mailbox too; without one the device from before is fine
     boxed = add(hub, account.id, sealed(hub, account, body(token=None, name="Boxed", mailbox=BOX)))
@@ -270,7 +276,7 @@ def test_add_many_starts_every_login_then_follows_them(tool: Tool, hub: HubFake,
     # a login that cannot start is reported with its error, the others still run (stdin as the file)
     state_of(hub).refuse_put = True
     relay(hub).script["claude.login"] = [[({"step": "failed", "code": "timeout"}, True)]]
-    mixed = [{"name": "Refused", "orgs": [ORG]}, {"name": "Failed"}]
+    mixed = [{"name": "Refused", "orgs": [ORG], "email": "x@example.com"}, {"name": "Failed"}]
     rows = tool.run("subscriptions", "add-many", "--file", "-", "--wait", "5", stdin=json.dumps(mixed))[1]
     assert [(row["name"], row.get("error"), row.get("step")) for row in rows["subscriptions"]] == [
         ("Refused", "hub_refused", None),
@@ -388,7 +394,10 @@ def test_add_many_waits_when_the_hub_limits_its_rate(
         ('[{"name": "x", "account": {"name": "Ann", "consents": ["age", "age"]}}]', 0),
         ('[{"name": "x", "orgs": "org"}]', 0),
         (json.dumps([{"name": "x", "orgs": [str(uuid7()) for _ in range(51)]}]), 0),
-        ('[{"name": "x", "email": "a@example.com"}]', 0),
+        ('[{"name": "x", "email": "bad"}]', 0),
+        # a record written before its login names its account: `email`, else the own mailbox's (ADR-1892 section 6e)
+        (json.dumps([{"name": "x"}, {"name": "x", "orgs": [ORG]}]), 1),
+        ('[{"name": "x", "account": {"name": "Ann"}}]', 0),
         ('[{"name": "x", "automatic": true, "email": "bad"}]', 0),
     ],
 )

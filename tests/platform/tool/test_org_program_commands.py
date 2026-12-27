@@ -663,25 +663,29 @@ def test_a_new_first_program_subscription_is_sealed_for_the_organization_and_its
     monkeypatch.setattr(subscriptions, "wait", lambda *_args: {"step": "waiting"})
     context: Any = SimpleNamespace(environ={}, read_stdin=lambda: "mail-password\n")
     argv = ["subscriptions", "add", "--for-org", found.org, "--name", "Team", "--note", "reviews"]
-    box = ["--mailbox-host", "imap.example.com", "--mailbox-user", "team", "--mailbox-email", "team@example.com"]
+    email = "team@example.com"
+    box = ["--mailbox-host", "imap.example.com", "--mailbox-user", "team", "--mailbox-email", email]
     args = cli.build_parser().parse_args([*argv, *box, "--mailbox-password-stdin"])
     rid = subscriptions.add(found, args, context)["subscription_id"]  # type: ignore[arg-type]
 
     [write] = writes
     assert write["org_id"] == found.org
     assert write["use"] == {"pool": False, "orgs": []}
+    # the record names its account from the start (ADR-1892 section 6e), here the address of its mailbox
+    assert (write["address"]["epoch"], [item["org_id"] for item in write["addresses"]]) == (1, [found.org])
     assert found.hub.owners == {rid: found.org}
     record = found.hub.records[rid]
     assert (record["header"]["kind"], record["header"]["epoch"]) == ("claude_subscription", 1)
     kept = json.loads(open_credential(found.ok[1], record, found.signer.sig_public()))
-    assert (kept["name"], kept["note"], "token" in kept) == ("Team", "reviews", False)
-    assert (kept["mailbox"]["email"], kept["mailbox"]["imap_password"]) == ("team@example.com", "mail-password")
+    assert (kept["name"], kept["note"], kept["email"], "token" in kept) == ("Team", "reviews", email, False)
+    assert (kept["mailbox"]["email"], kept["mailbox"]["imap_password"]) == (email, "mail-password")
     with pytest.raises(CryptoError) as closed:
         open_credential(found.ck[1], record, found.signer.sig_public())
     assert closed.value.code == "decrypt_failed"
     login, body = sent()
     assert (login["org_id"], login["slot"]) == (found.org, rid)
-    assert body == {"mode": "automatic", "subscription_id": rid, "owner": found.org, "extended": True}
+    named = {"subscription_id": rid, "owner": found.org, "email": email}
+    assert body == {"mode": "automatic", "extended": True, **named}
 
     # without options of its own the device writes the record: only the login goes out, with the words of the record
     plain = subscriptions.add(found, cli.build_parser().parse_args(argv), context)  # type: ignore[arg-type]

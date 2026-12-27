@@ -52,7 +52,7 @@ def test_every_session_names_its_subscriptions(real: RealHub) -> None:
     account = account_of(ada)
     try:
         team = uuid7()
-        subscriptions._create(account, team, {"name": "Team", "note": "for the reviews"})
+        subscriptions._create(account, team, {"name": "Team", "note": "for the reviews", "email": "team@example.com"})
     finally:
         account.close()
     org = str(

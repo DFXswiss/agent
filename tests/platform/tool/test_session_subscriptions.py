@@ -12,7 +12,7 @@ from typing import Any
 
 import pytest
 
-from agent_platform import orgsubs, subaddresses, subscriptions
+from agent_platform import orgsubs, subscriptions
 from agent_runner.crypto.ids import uuid7
 
 from .conftest import Tool
@@ -28,6 +28,8 @@ from .test_subscriptions import body, reading, sealed
 CONTRACTS = Path(__file__).resolve().parents[3] / "contracts"
 SPAN = {"first_at": "2026-12-04T10:00:00.000Z", "last_at": "2026-12-04T10:05:00.000Z"}
 FIGURES = {"requests": 2, "input_tokens": 10, "output_tokens": 5, "cache_read_tokens": 80, "cache_write_tokens": 5}
+UNREADABLE = {"org_id": "01930001-0000-7000-8000-0000000000ab", "epoch": 1, "sealed": "A" * 86}
+"""An address sealed for an organization the reader is no member of: it does not open here."""
 
 
 def _served(record: str, owner: str, share: float, *, primary: bool = False) -> Json:
@@ -49,7 +51,7 @@ def test_session_show_names_the_subscriptions_that_served_it(tool: Tool, hub: Hu
     colleague = uuid7()
     task = new_task(tool, default_wg(hub, account))
     session = add_session(hub, task)
-    theirs = {**_served(uuid7(), colleague, 0.25), "address": {"sealed": None, "missing": "owner"}}
+    theirs = {**_served(uuid7(), colleague, 0.25), "address": {"sealed": UNREADABLE}}
     mine = _served(own, account.id, 0.5)
     odd = _served(stranger, account.id, 0.25)
     sessions_of(hub).served[session] = _block("subscription", _now(theirs), theirs, mine, odd, unattributed=40)
@@ -58,11 +60,10 @@ def test_session_show_names_the_subscriptions_that_served_it(tool: Tool, hub: Hu
     found = shown["subscriptions"]
     assert (found["access"], found["unattributed_tokens"]) == ("subscription", 40)
     # another owner's further subscription: by the title of the address the hub returns with the entry, never by a
-    # label or its owner (ADR-703, ADR-1892 section 6d: none stored here, so the title says so with its ID); the
-    # one in use now takes the address of its served entry
+    # label or its owner (ADR-703, ADR-1892 section 6d: this one does not open here, so its ID names it); the one in
+    # use now takes the address of its served entry
     now = {key: value for key, value in _now(theirs).items() if key != "owner_id"}
-    title = subaddresses.missing("owner", theirs["subscription_id"])
-    assert found["now"] == {**now, "own": False, "name": None, **title}
+    assert found["now"] == {**now, "own": False, "name": None, "title": theirs["subscription_id"]}
     assert "address" not in found["served"][0]
     first, second, third = found["served"]
     assert (first["own"], first["name"], first["tokens"], first["first_at"]) == (False, None, 100, SPAN["first_at"])
@@ -112,10 +113,9 @@ def test_an_own_record_is_named_with_its_address_or_without_one(tool: Tool, hub:
         return found["subscriptions"]
 
     found = show(named, _served(named, account.id, 0.5), _served(stranger, account.id, 0.5))
-    # no placeholder, and not the address `team@example.com` of the user's other record `unnamed`: that it names no
-    # address with its ID and the repair, its name beside it (owner order of 2026-12-23)
-    missing = subaddresses.missing("none", named)["title"]
-    assert found["decision"]["text"].startswith(f"Runs on {missing} (Team) \N{EN DASH} 40% free")
+    # no placeholder, and not the address `team@example.com` of the user's other record `unnamed`: a record from before
+    # without an address is named by its ID, its name beside it (ADR-1892 section 6e)
+    assert found["decision"]["text"].startswith(f"Runs on {named} (Team) \N{EN DASH} 40% free")
     assert "unknown" not in found["decision"]["text"]
     assert "team@example.com" not in found["decision"]["text"]
     first, second = found["served"]
@@ -237,10 +237,9 @@ def test_session_show_says_why_the_session_runs_on_its_subscription(tool: Tool, 
     assert "owner_id" not in str(found)
     # a kept subscription that is not the freest any more, one without a reading, and one without a name
     kept = shown(_decision(_candidate(12.0, subscription_id=theirs), most_free=False))
-    # one the reader's list does not hold: that fact with its ID (owner order of 2026-12-23), never a label as a name
-    gone = subaddresses.missing("gone", theirs)["title"]
+    # one the reader's list does not hold: by its ID (owner order of 2026-12-23), never a label as a name
     assert kept["text"] == (
-        f"Runs on {gone} \N{EN DASH} 12% free. It keeps the subscription it runs on while that stays usable."
+        f"Runs on {theirs} \N{EN DASH} 12% free. It keeps the subscription it runs on while that stays usable."
     )
     unread = shown(_decision(_candidate(subscription_id=own), most_free=False))
     # an own record by its address with its name in brackets, as the page (`fullName`)
@@ -440,7 +439,7 @@ def test_task_usage_names_the_subscriptions_per_session(tool: Tool, hub: HubFake
     assert third["subscriptions"] is None
     # only subscriptions of other people, each with its address as the hub names it: no own record is opened
     state_of(hub).raw_list = {"subscriptions": "broken"}  # `subscriptions list` would fail on it
-    foreign = {**_served(uuid7(), uuid7(), 1.0), "address": {"sealed": None, "missing": "owner"}}
+    foreign = {**_served(uuid7(), uuid7(), 1.0), "address": {"sealed": UNREADABLE}}
     rows = [_session_row(main, _block("subscription", None, foreign))]
     consumption(hub).answers[task] = {**empty(task), "sessions": rows}
     assert tool.run("task", "usage", "--task", task)[1]["sessions"][0]["subscriptions"]["served"][0]["own"] is False
@@ -636,23 +635,21 @@ def test_session_show_names_a_further_subscription_of_another_owner_by_its_addre
     session = add_session(hub, task)
     pooled, owner = uuid7(), uuid7()
     state_of(hub).raw_list = {"subscriptions": "broken"}  # `subscriptions list` would fail on it
-    unstored = {"sealed": None, "missing": "owner"}
-    shared = {**_served(pooled, owner, 0.5), "address": unstored}
-    primary = {**_served(uuid7(), owner, 0.5, primary=True), "address": unstored}
+    shared = {**_served(pooled, owner, 0.5), "address": {"sealed": UNREADABLE}}
+    primary = {**_served(uuid7(), owner, 0.5, primary=True), "address": {"sealed": UNREADABLE}}
     sessions_of(hub).served[session] = _block("subscription", _now(shared), shared, primary)
     code, shown = tool.run("session", "show", "--session", session)
     assert code == 0, shown
     found = shown["subscriptions"]
-    # its title: the address the hub returns with the entry, here none - that fact with its ID and who stores it
-    # (owner order of 2026-12-23), never the owner's name
-    title = subaddresses.missing("owner", pooled)
+    # its title: the address the hub returns with the entry, here one that does not open - its ID, never the owner's
+    # name
     assert found["now"] == {
         "subscription_id": pooled,
         "primary": False,
         "own": False,
         "name": None,
-        **title,
+        "title": pooled,
     }
     first, second = found["served"]
-    assert ("label" in first, "owner_id" in first, first["title"]) == (False, False, title["title"])
-    assert (second["owner_id"], "label" in second, second["address_missing"]) == (owner, False, "owner")
+    assert ("label" in first, "owner_id" in first, first["title"]) == (False, False, pooled)
+    assert (second["owner_id"], "label" in second, second["title"]) == (owner, False, primary["subscription_id"])

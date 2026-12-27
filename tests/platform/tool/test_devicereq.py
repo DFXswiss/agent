@@ -28,6 +28,8 @@ DEVICE_CODE = {
     "verification_uri": "https://github.com/login/device",
     "expires_in": 900,
 }
+LOGIN_EMAIL = ("--email", "ada@example.com")
+"""The address of the account, which a manual `claude login` needs (ADR-1892 section 6e)."""
 GITHUB_BODY = {"token": "gho_x", "login": "octo", "user_id": 7, "scopes": ["repo"], "created_at": now_ms_text()}
 
 
@@ -186,14 +188,28 @@ def test_claude_login_goes_only_to_a_device_with_its_login_program(tool: Tool, h
     hub.candidates[wg] = [{"device_id": device, "platform_seq": seq}]
     state_of(hub).cli_missing.add(device)
     relay(hub).script["claude.login"] = [[({"step": "done"}, True)]]
-    code, refused = tool.run("claude", "login", "--wait", "5")
+    code, refused = tool.run("claude", "login", *LOGIN_EMAIL, "--wait", "5")
     assert (code, refused["error"], refused["reason"]) == (1, "no_device", "login_cli_missing")
     assert "login program" in refused["next"]
     assert not relay(hub).requests  # nothing was sent to the device
-    named = tool.run("claude", "login", "--device", device, "--wait", "5")[1]
+    named = tool.run("claude", "login", *LOGIN_EMAIL, "--device", device, "--wait", "5")[1]
     assert (named["error"], named["reason"]) == ("no_device", "login_cli_missing")
     state_of(hub).cli_missing.clear()
-    assert tool.run("claude", "login", "--wait", "5")[1]["step"] == "done"
+    assert tool.run("claude", "login", *LOGIN_EMAIL, "--wait", "5")[1]["step"] == "done"
+
+
+def test_a_manual_claude_login_names_its_address_before_anything_is_sent(
+    tool: Tool, hub: HubFake, account: User
+) -> None:
+    """ADR-1892 section 6e: nothing names the account of the token a manual login makes, so it starts only with the
+    address; one out of form is refused as well."""
+    state_of(hub).announce = True
+    assign_device(tool, hub, account)
+    code, refused = tool.run("claude", "login", "--wait", "5")
+    assert (code, refused["error"], refused["reason"]) == (1, "invalid_argument", "email_required")
+    assert "--email <address>" in refused["next"]
+    assert tool.run("claude", "login", "--email", "nobody", "--wait", "5")[1]["reason"] == "email"
+    assert not relay(hub).requests
 
 
 def test_claude_login_relay(tool: Tool, hub: HubFake, account: User) -> None:
@@ -202,12 +218,12 @@ def test_claude_login_relay(tool: Tool, hub: HubFake, account: User) -> None:
     authorize = {"step": "authorize", "url": "https://claude.ai/oauth/authorize?x=1"}
     relay(hub).script["claude.login"] = [[(authorize, False)], [({"step": "done", "email": "ada@example.com"}, True)]]
     seen = len(tool.opened())
-    code, started = tool.run("claude", "login", "--wait", "5")
+    code, started = tool.run("claude", "login", *LOGIN_EMAIL, "--wait", "5")
     assert code == 0, started
     assert (started["step"], started["url"]) == ("authorize", authorize["url"])
     assert wait_for(lambda: tool.opened()[seen:]) == [authorize["url"]]
     request = started["request_id"]
-    assert opened(hub, request) == {"mode": "manual"}
+    assert opened(hub, request) == {"mode": "manual", "email": "ada@example.com"}
     code, done = tool.run("claude", "login", "--request", request, "--code", "--wait", "5", stdin=" code#123 \n")
     assert code == 0, done
     assert (done["step"], done["email"]) == ("done", "ada@example.com")
@@ -220,11 +236,11 @@ def test_claude_login_relay(tool: Tool, hub: HubFake, account: User) -> None:
     automatic = tool.run("claude", "login", "--mode", "automatic", "--wait", "0")[1]
     assert (automatic["step"], automatic["stage"]) == ("progress", "browser_started")
     assert opened(hub, automatic["request_id"]) == {"mode": "automatic"}
-    fallback = tool.run("claude", "login", "--device", device, "--wait", "5")[1]
+    fallback = tool.run("claude", "login", *LOGIN_EMAIL, "--device", device, "--wait", "5")[1]
     assert fallback["automation"] == "failed"
     relay(hub).script["claude.login"] = [[({"step": "done"}, True)], [({"step": "done", "email": "bad"}, True)]]
-    assert "email" not in tool.run("claude", "login", "--wait", "5")[1]
-    assert tool.run("claude", "login", "--wait", "0")[1]["step"] == "waiting"
+    assert "email" not in tool.run("claude", "login", *LOGIN_EMAIL, "--wait", "5")[1]
+    assert tool.run("claude", "login", *LOGIN_EMAIL, "--wait", "0")[1]["step"] == "waiting"
     for argv, stdin in (
         (("--code",), "x"),
         (("--request", request, "--code"), " "),

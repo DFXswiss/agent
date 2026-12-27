@@ -25,6 +25,8 @@ from .test_tasks import default_wg
 
 LIMITED = (429, {"error": "rate_limited"}, {"Retry-After": "1"})
 REQUESTS = ("POST", "/v1/device-requests")
+RELEASED = ("--org", ORG, "--email", "seat@example.com")
+"""The options of a record written before its login, which names its account from the start (ADR-1892 section 6e)."""
 
 
 @pytest.fixture(autouse=True)
@@ -58,7 +60,7 @@ def test_add_waits_out_the_rate_and_writes_one_record(
     parallel_device(tool, hub, account)
     relay(hub).script["claude.login"] = [[(AUTHORIZE, False)]]
     hub.hooks[REQUESTS] = refused(2)
-    code, added = tool.run("subscriptions", "add", "--name", "Sven", "--org", ORG, "--wait", "0")
+    code, added = tool.run("subscriptions", "add", "--name", "Sven", *RELEASED, "--wait", "0")
     assert code == 0, added
     assert added["step"] == "authorize"
     assert list(state_of(hub).records) == [added["subscription_id"]]
@@ -75,7 +77,7 @@ def test_add_names_the_written_record_when_its_login_cannot_be_sent(
     one."""
     parallel_device(tool, hub, account)
     hub.hooks[REQUESTS] = refused(1000)
-    code, failed = tool.run("subscriptions", "add", "--name", "Sven", "--org", ORG, "--wait", "0")
+    code, failed = tool.run("subscriptions", "add", "--name", "Sven", *RELEASED, "--wait", "0")
     assert (code, failed["error"], failed["hub_error"], failed["retry_after"]) == (1, "hub_refused", "rate_limited", 1)
     record, request = failed["subscription_id"], failed["request_id"]
     assert list(state_of(hub).records) == [record]
@@ -112,7 +114,7 @@ def test_add_names_the_record_whose_write_failed_after_it_may_have_taken_effect(
 
     with monkeypatch.context() as patched:
         patched.setattr(hub, "handle", lost)
-        failed = tool.run("subscriptions", "add", "--name", "Sven", "--org", ORG, "--wait", "0")[1]
+        failed = tool.run("subscriptions", "add", "--name", "Sven", *RELEASED, "--wait", "0")[1]
     assert len(sends) > 1
     assert (failed["error"], failed["hub_error"]) == ("hub_refused", "rate_limited")
     [stored] = state_of(hub).records
@@ -145,7 +147,7 @@ def test_a_record_whose_first_answer_was_lost_is_answered_as_unchanged_on_the_re
 
     with monkeypatch.context() as patched:
         patched.setattr(hub, "handle", lost_once)
-        code, added = tool.run("subscriptions", "add", "--name", "Sven", "--org", ORG, "--wait", "0")
+        code, added = tool.run("subscriptions", "add", "--name", "Sven", *RELEASED, "--wait", "0")
     assert code == 0, added
     assert len(sends) == 2
     assert list(state_of(hub).records) == [added["subscription_id"]]
@@ -157,7 +159,7 @@ def test_a_written_record_whose_login_the_hub_refused_is_named(tool: Tool, hub: 
     command that sends its login, no request; that command logs it in without a second record."""
     parallel_device(tool, hub, account)
     hub.hooks[REQUESTS] = refused(1, (403, {"error": "forbidden"}))
-    failed = tool.run("subscriptions", "add", "--name", "Sven", "--org", ORG, "--wait", "0")[1]
+    failed = tool.run("subscriptions", "add", "--name", "Sven", *RELEASED, "--wait", "0")[1]
     assert (failed["error"], failed["hub_error"]) == ("hub_refused", "forbidden"), failed
     [record] = state_of(hub).records
     assert failed["subscription_id"] == record
@@ -185,7 +187,7 @@ def test_a_record_whose_write_the_hub_refused_is_not_named(
 
     with monkeypatch.context() as patched:
         patched.setattr(hub, "handle", forbidden)
-        failed = tool.run("subscriptions", "add", "--name", "Sven", "--org", ORG, "--wait", "0")[1]
+        failed = tool.run("subscriptions", "add", "--name", "Sven", *RELEASED, "--wait", "0")[1]
     assert (failed["error"], failed["hub_error"]) == ("hub_refused", "forbidden"), failed
     assert not {"subscription_id", "resume", "request_id"} & set(failed)
     assert state_of(hub).records == {}
@@ -256,14 +258,14 @@ def test_a_failure_after_the_login_was_sent_names_the_request(
 
     with monkeypatch.context() as patched:
         patched.setattr(hub, "handle", broken)
-        failed = tool.run("subscriptions", "add", "--name", "Sven", "--org", ORG, "--wait", "0")[1]
+        failed = tool.run("subscriptions", "add", "--name", "Sven", *RELEASED, "--wait", "0")[1]
     assert (failed["error"], failed["hub_error"]) == ("hub_refused", "forbidden")
     [request] = relay(hub).requests
     [record] = state_of(hub).records
     assert (failed["request_id"], failed["subscription_id"]) == (request, record)
     assert failed["resume"] == f"agent-platform subscriptions check --request {request}"
     relay(hub).script["claude.login"] = [[({"step": "failed", "code": "timeout"}, True)]] * 2
-    lost = tool.run("subscriptions", "add", "--name", "Ida", "--org", ORG, "--wait", "5")[1]
+    lost = tool.run("subscriptions", "add", "--name", "Ida", *RELEASED, "--wait", "5")[1]
     assert (lost["error"], lost["failure"]) == ("device_request_failed", "timeout")
     assert lost["subscription_id"] in state_of(hub).records
     assert lost["resume"] == f"agent-platform subscriptions login --id {lost['subscription_id']}"
@@ -272,7 +274,7 @@ def test_a_failure_after_the_login_was_sent_names_the_request(
     assert not {"subscription_id", "resume"} & set(plain)
 
 
-@pytest.mark.parametrize("extra", [(), ("--org", ORG)])
+@pytest.mark.parametrize("extra", [(), RELEASED])
 def test_a_failed_screen_take_over_names_the_login_that_goes_on(
     tool: Tool, hub: HubFake, account: User, extra: tuple[str, ...]
 ) -> None:

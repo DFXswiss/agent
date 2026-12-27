@@ -73,7 +73,7 @@ def write_records(who: Person) -> dict[str, str]:
     account = account_of(who)
     try:
         sub = uuid7()
-        subscriptions._create(account, sub, {"name": "Team", "note": "measure only"})
+        subscriptions._create(account, sub, {"name": "Team", "note": "measure only", "email": "team@example.com"})
         mailboxes.create(account, {**MAILBOX, "email": "first@example.com", "name": "first"})
         mailbox = mailboxes.create(account, {**MAILBOX, "email": "second@example.com", "name": "second"})["mailbox_id"]
         github_identity(account, "example-primary")
