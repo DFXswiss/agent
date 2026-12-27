@@ -191,6 +191,21 @@ def test_the_total_leaves_out_what_the_caller_ignores(desk: Desk, seed: Seed, re
     assert get(desk, "", ignored="1", limit="1", total="true")["total"] == 1
 
 
+def test_a_count_of_the_overview_page_has_pages_and_a_total(desk: Desk, seed: Seed, repos: dict[str, str]) -> None:
+    """`counted_as` with `limit` and `total` (ADR-2895): the pages hold only the pull requests of that count, and the
+    total counts them with the ones the reader ignores."""
+    for number in (21, 22, 23):
+        seed.pull(repos["web"], number, ci="failure")
+    row = {"id": seed.id(), "org_id": desk.scene.org, "user_id": desk.scene.reader.id, "created_at": seed.now}
+    seed.insert("core_pull_ignore", {**row, "core_pull_id": seed.pull(repos["web"], 24, ci="failure")})
+    red = [("dfxswiss/web", number) for number in (24, 23, 22, 21)]
+    for counted_as, every in (("red", red), ("open", [*red, *(("dfxswiss/web", number) for number in (3, 2, 1))])):
+        for limit in (1, 2, len(every)):
+            found, answers = pages(desk, limit, repo="dfxswiss/web", counted_as=counted_as)
+            assert (found, answers[0]["total"]) == (every, len(every)), (counted_as, limit)
+            assert [item["number"] for body in answers for item in body["pulls"] if item["ignored"]] == [24]
+
+
 def test_the_later_pages_of_the_ignored_and_of_the_merged_ones(desk: Desk, seed: Seed, repos: dict[str, str]) -> None:
     """Three ignored and three merged pull requests of two repositories: every page brings the next ones once."""
     merged = {"state": "merged", "merged_by": "someone", "merged_at": seed.now, "closed_at": seed.now}

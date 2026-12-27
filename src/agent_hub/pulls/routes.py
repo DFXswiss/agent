@@ -44,7 +44,8 @@ transaction); off, the answer is the one before. The routes of the records thems
 
 Each read is the caller's: the pull requests the caller ignores (ADR-1035 amendment 1, `agent_hub.pulls.ignores`) are
 left out (`ignored=0`, the default) or listed alone (`ignored=1`) - in the list and the feed; the summary leaves them
-out of its counts and names how many it left out.
+out of its counts and names how many it left out. Only `counted_as` of the list, the pull requests behind a count of the
+overview page of a GitHub owner, holds them beside the others, as that count does.
 """
 
 from __future__ import annotations
@@ -266,6 +267,7 @@ async def get_pulls(
     author: str | None = None,
     task: str | None = None,
     ignored: str | None = None,
+    counted_as: str | None = None,
     after: str | None = None,
     limit: str | None = None,
     total: str | None = None,
@@ -280,8 +282,13 @@ async def get_pulls(
         author=_match("author", author, AUTHOR_RE),
         no_task=_choice("task", task, ("none",)) is not None,
         ignored=_flag("ignored", ignored) is True,
+        counted_as=_choice("counted_as", counted_as, read.COUNTED_AS),
         after=_id("after", after),
     )
+    # a count of the overview page is one repository's open pull requests, ignored ones too and no release: another
+    # word for these would only contradict it
+    if counted_as is not None and (repo is None or any(value is not None for value in (state, release, ignored))):
+        raise _invalid("counted_as")
     rows, counted = _limit(limit, read.ROWS_MAX), _choice("total", total, ("true",)) is not None
     if counted and rows is None:
         raise _invalid("total")  # a count goes only with a short page (`read.ROWS_MAX`)

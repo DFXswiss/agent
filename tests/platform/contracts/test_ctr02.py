@@ -65,6 +65,8 @@ def words(text: str) -> set[str]:
 SPEC_GUEST = {
     ("GET", "/v1/health"): ("", "guest_version claude_version state org_id wg_id sessions landlock_abi boot_id"),
     ("POST", "/v1/assign"): ("vm_id org_id wg_id", ""),
+    # the session VM's own link to the hub: src/agent_guest/contract_changes/GUEST-HUB-LINK.json (ML-06 second part)
+    ("POST", "/v1/hub-link"): ("code expires_at hub", ""),
     ("POST", "/v1/sessions"): (
         # restore: contracts/changes/KOR-33.md; profile: contracts/changes/KOR-51.md; fs_key:
         # contracts/changes/GUEST-FSCRYPT.md; agent_program: src/agent_guest/contract_changes/ADR-1027-programs.json;
@@ -761,12 +763,12 @@ def test_notice_text(contracts: Contracts, n: int, kinds: list[str], ok: bool) -
 
 def test_deny_reason_file_matches_the_schema(deny: dict[str, Any], contracts: Contracts) -> None:
     reasons = deny["pre_tool_use"]
-    assert {row["rule"] for row in reasons} == {1, 2, 3, 4, 5, 6}  # rule 1: question_passed (KOR-39)
+    assert {row["rule"] for row in reasons} == {2, 3, 4, 5, 6}  # rules 1 and 7 allow (ADR-2911: no rule 1a)
     assert "input_invalid" in {row["id"] for row in reasons}
     assert len({row["id"] for row in reasons}) == len(reasons)
     fixed = [row["text"] for row in reasons if "text" in row]
     schema = contracts.schemas["mcp/objects.json"]["$defs"]["deny_reason"]
-    assert sorted(schema["anyOf"][0]["enum"]) == sorted(fixed)  # same sentences; the file lists rule 1 first
+    assert sorted(schema["anyOf"][0]["enum"]) == sorted(fixed)  # same sentences
     template = next(row for row in reasons if "template" in row)
     assert template["template"] == SPEC_TOOL_FORBIDDEN.replace("<name>", "{name}")
     rel = "mcp/hooks/PreToolUse.response.json"
@@ -890,7 +892,7 @@ SPEC_OPS: dict[str, tuple[str, str, str, int | None]] = {
     "workvm.release": ("scope", "released workvm_id in_use", "", None),
     # KOR-43 (ADR-080 section 1; 13-work-vm.md section 12)
     "test.run": (
-        "kind command cwd timeout_seconds cpus vault files files_from",
+        "kind command cwd timeout_seconds cpus vault files files_from model",
         "run_id state exit_code duration_ms ready_ms summary log tail reason resources lifetime files files_from",
         "",
         None,

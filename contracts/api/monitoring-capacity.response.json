@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/monitoring-capacity.response.json",
   "title": "GET /v1/monitoring/capacity response",
-  "description": "the free device capacity of an organization over time (08-monitoring.md section 6.3, agent_hub.monitoring.capacity): one point per step of the window [from, to), ts the step's start; free_percent (0..100) the average of the device-free values (1 - CPU utilisation) x (1 - RAM utilisation) of the devices available in the step, each weighted by its CPU cores (sum(cpus x free) / sum(cpus)), measured headroom and not schedulable capacity, null without an available device or when an available device has no figure; available the number of devices that sent a sample in each step; devices each device that was the organization's device in the window with its own free percent per step (null where it was not available or had no figure), only while at most DEVICE_LINES (3) devices are listed (device_points). Every figure is the hub's. Only while the feature device_capacity_charts is on.",
+  "description": "the free device capacity of an organization over time (08-monitoring.md section 6.3, agent_hub.monitoring.capacity): one point per step of the window [from, to), ts the step's start; free_percent (0..100) the average of the device-free values (1 - CPU utilisation) x (1 - RAM utilisation) of the devices available in the step, each weighted by its CPU cores (sum(cpus x free) / sum(cpus)), measured headroom and not schedulable capacity, null without an available device or when an available device has no figure; available the number of devices that sent a sample in each step; devices each device that was the organization's device in the window with its own free percent per step (null where it was not available or had no figure), only while at most DEVICE_LINES (3) devices are listed (device_points); total_missing why a total is missing. The central executor's host (a device that announced host.central_executor or that any stored central certificate names, removed and retired ones included) is no device of this answer: not in devices, not counted in available or the total, in no step, and it takes no place under the cap of devices. Every figure is the hub's. Only while the feature device_capacity_charts is on.",
   "$defs": {
     "free_points": {
       "type": "array",
@@ -74,6 +74,70 @@
       "minItems": 0,
       "maxItems": 360
     },
+    "total_missing": {
+      "description": "why the total of a step is missing: null when every step with an available device has a total; else steps the number of steps that have an available device but no total, all true when no step of the window has a total, devices at most MISSING_MAX (10) devices without a figure in such steps, by their steps descending, then in the order of devices, each with its reason (no_cores: its reported capacity names no positive number of cores; no_measurement: it has cores, but its samples of the step gave no CPU or memory share) and its steps, the number of those steps in which it had no figure, and devices_total the number of such devices before the cut. The central executor's host is never one of them: it is no device of this answer",
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "steps": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "all": {
+              "type": "boolean"
+            },
+            "devices": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "device_id": {
+                    "$ref": "../common.json#/$defs/uuid"
+                  },
+                  "name_hint": {
+                    "$ref": "../common.json#/$defs/device_name_hint"
+                  },
+                  "reason": {
+                    "type": "string",
+                    "enum": [
+                      "no_cores",
+                      "no_measurement"
+                    ]
+                  },
+                  "steps": {
+                    "type": "integer",
+                    "minimum": 1
+                  }
+                },
+                "required": [
+                  "device_id",
+                  "reason",
+                  "steps"
+                ],
+                "additionalProperties": false
+              },
+              "minItems": 1,
+              "maxItems": 10
+            },
+            "devices_total": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          "required": [
+            "steps",
+            "all",
+            "devices",
+            "devices_total"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
     "devices": {
       "type": "array",
       "items": {
@@ -126,6 +190,7 @@
     "rollup",
     "points",
     "available",
+    "total_missing",
     "devices",
     "devices_truncated",
     "device_points"

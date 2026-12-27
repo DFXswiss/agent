@@ -13,8 +13,14 @@
 // - in a component, a function or a constant that is itself used only behind the symbol.
 //
 // Whatever the scan cannot follow counts as visible, so it rather asks for a decision too often than misses a text. It
-// misses one that is named only by a variable called `key` or `id`: such a variable mostly names a row or an entry of a
-// cache. The topic of the symbol is a visible name and no explanation: only the children count.
+// misses a visible place in two cases:
+//
+// - the text is named only by a variable or a component attribute called `key` or `id` (`const key = 'a.one'`,
+//   `<Row id="a.one" />`): both mostly name a row or an entry of a cache;
+// - an export is read from a whole file (`import * as texts`, `import()`) in another way than `texts.WHY` of an
+//   `import * as`, for example `const { WHY } = texts` or `texts['WHY']`.
+//
+// The topic of the symbol is a visible name and no explanation: only the children count.
 import ts from 'typescript';
 
 /** The components whose children are shown only once a person opened the symbol. */

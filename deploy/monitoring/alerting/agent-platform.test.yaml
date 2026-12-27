@@ -694,7 +694,8 @@ tests:
         alertname: agent-hub-device-start-failing
         exp_alerts: []
 
-  # The delay of a runner: a prompt that waits longer than 10 s fires after 2 minutes; a short wait never does.
+  # The delay of a runner: the hub keeps a wait over 10 s in the series for 4 minutes, so each one fires after 2
+  # minutes; a series that is above 10 for less than that is not one the hub writes and does not fire.
   - interval: 15s
     input_series:
       - series: 'agent_hub_device_prompt_wait_seconds{server="hub-host", device="late-device"}'

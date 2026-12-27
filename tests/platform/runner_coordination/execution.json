@@ -61,6 +61,7 @@
     "central_device_builds": "execution:CI",
     "central_minted": "credential",
     "central_operations": "credential",
+    "ci_measuring": "execution:CI",
     "ci_placed_checks": "execution:CI",
     "credentials": "credential",
     "decisions": "execution:support",
@@ -144,6 +145,9 @@
     },
     "agent_runner.ci.placed": {
       "/v1/device/ci-placements": "execution:CI"
+    },
+    "agent_runner.ci.measuring": {
+      "/v1/device/measuring-jobs": "execution:CI"
     },
     "agent_runner.ci.starts": {
       "/v1/device/ci-starts": "execution:CI",
@@ -294,6 +298,9 @@
     "agent_runner.relay.loop": {
       "/v1/device/relay-grants": "credential"
     },
+    "agent_runner.relay.runs": {
+      "/v1/device/run-relay-grants": "credential"
+    },
     "agent_runner.relay.secrets": {
       "/v1/device/central-secrets": "credential"
     },
@@ -333,6 +340,9 @@
     },
     "agent_runner.vaultuse.item": {
       "/v1/device/vault/items/{id}/use": "credential"
+    },
+    "agent_runner.vm.guest_hub": {
+      "/v1/device/guest-links": "execution:VM"
     },
     "agent_runner.vnc.requests": {
       "/v1/device/vnc/{request}": "execution:session"

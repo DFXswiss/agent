@@ -20,12 +20,14 @@ import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
 
-from agent_runner import sealfile
+from agent_runner import bulkio, sealfile
 from agent_runner.crypto.encoding import b64u_encode
 from agent_runner.operations.extensions import OperationFailed
 from agent_runner.runplace import seal, source, stream
 from agent_runner.runplace.source import Keys, Order, Source
 from agent_runner.sync.http import HubRefusal, HubTransportError
+
+from ..held import no_frame_kept
 
 SESSION, TASK, OPERATION, PLACEMENT, TARGET, OWN = (f"0193002d-0000-7000-8000-00000000000{n}" for n in range(1, 7))
 ORDER = Order(
@@ -203,6 +205,18 @@ def test_an_impossible_answer_without_a_message_names_the_size() -> None:
     with pytest.raises(OperationFailed) as failed:
         go(made, Path("unused"))
     assert failed.value.message == "No device can ever hold this VM size."
+
+
+def test_a_model_access_the_hub_refuses_is_a_fault_of_the_parameters() -> None:
+    """ADR-2970: the hub's sentence reaches the session, and the same request again would be refused again."""
+    made, _logs = make(Hub([{"state": "impossible", "reason": "model", "message": "model-x is not allowed."}]))
+    with pytest.raises(OperationFailed) as failed:
+        go(made, Path("unused"))
+    assert (failed.value.code, failed.value.retryable, failed.value.message) == (
+        "params_invalid",
+        False,
+        "model-x is not allowed.",
+    )
 
 
 def test_a_hub_that_is_away_or_busy_is_asked_again_and_a_refusal_ends_the_run() -> None:
@@ -504,7 +518,9 @@ def test_the_files_of_a_run_come_after_its_result_and_a_broken_archive_never_cos
     made.connect = streams(end)
     out = tmp_path / "files.tar"
     wanted = dataclasses.replace(ORDER, files=ASKED, files_to=out)
-    assert go(made, Path("unused"), order=wanted) == {"state": "passed"}  # the transfer's key goes no further
+    with no_frame_kept(Source._files):  # its frame names the transfer's key
+        assert go(made, Path("unused"), order=wanted) == {"state": "passed"}  # the transfer's key goes no further
+        bulkio.shutdown()  # a thread of the pool holds the failure of its last step until it lets the step go
     assert end.sent == [stream.TAKEN]
     if case == "whole":
         assert sealfile.read_bytes(out) == b"archive"
@@ -580,7 +596,9 @@ def test_a_full_disk_costs_the_files_and_never_the_result(at: str, monkeypatch: 
     made.connect = streams(end)
     monkeypatch.setattr(sealfile, "open_write", opened)
     wanted = dataclasses.replace(ORDER, files=ASKED, files_to=Path("gone/files.tar"))
-    assert go(made, Path("unused"), order=wanted) == {"state": "passed"}
+    with no_frame_kept(Source._files):
+        assert go(made, Path("unused"), order=wanted) == {"state": "passed"}
+        bulkio.shutdown()  # as above: the thread that found no file to remove
     assert end.sent == [stream.TAKEN]
     assert logs == [f"runner.runplace files_refused placement_id={PLACEMENT} error=OSError"]
 
