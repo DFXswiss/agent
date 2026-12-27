@@ -19,6 +19,7 @@ from agent_hub.attention.derive import MERGE, PULL_LACKS
 from agent_hub.attention.pulls import GAVE_UP, LINK_HOLDS, Outside, Pull, furthest, lack, lack_outside
 from agent_hub.automerge import conditions, selfmerge
 from agent_hub.crypto.ids import uuid7
+from agent_hub.evaluation import decide
 from agent_hub.features import PULL_RECORDS, PULL_RECORDS_ALL_REPOSITORIES, Switches
 from agent_hub.records import outside
 from agent_hub.stream.publish import MemoryPublisher
@@ -163,6 +164,17 @@ def _outside(**fields: Any) -> dict[str, Any]:
         # its own merge happened: nobody waits for a person's until the hub reads it at GitHub
         (_outside(request="merged"), "pull_hub_merge"),
         (_outside(request="refused"), "merge"),
+        # the refusal names what a person waits for as well, or only what keeps the hub from merging
+        (_outside(request="refused", blockers=frozenset({"changes_requested", "fork"})), "pull_held"),
+        (_outside(request="refused", blockers=frozenset({"protected_path"})), "merge"),
+        # the build after the refusal: held, or finished and never asked a second time
+        (_outside(request="refused", hold="held:pr_text"), "pull_held"),
+        (_outside(request="refused", blockers=frozenset({"pr_text"}), hold="held:asked"), "merge"),
+        (_outside(request="queued", hold="held:pr_text"), "pull_hub_merge"),
+        # the base changed after the ask: no request of the new base, the hub asks no second time
+        (_outside(hold="held:asked"), "merge"),
+        (_outside(hold="held:release_base"), "merge"),
+        (_outside(hold="held:changes_requested"), "pull_held"),
     ],
 )
 def test_what_a_pull_request_outside_the_core_repositories_lacks(fields: dict[str, Any], expected: str) -> None:
@@ -297,13 +309,13 @@ class Pulls:
         rules = [["review1", "pass", "clean"], *([code, "fail", (words or {}).get(code)] for code in codes)]
         self.desk.execute(
             "INSERT INTO hub.core_pull_decision (repo_id, number, org_id, head_sha, assessed_sha, verdict, blockers,"
-            " rule_version, assessed_at, facts_built_at, rules, source_changed_at) SELECT p.repo_id, p.number, %s, %s,"
-            " %s, %s, %s, 'mp-x', %s, %s, %s, p.changed_at FROM hub.core_pull p WHERE p.repo_id = %s"
-            " AND p.number = %s ON CONFLICT (repo_id, number)"
+            " rule_version, assessed_at, facts_built_at, rules, ready_sha, source_changed_at) SELECT p.repo_id,"
+            " p.number, %s, %s, %s, %s, %s, 'mp-x', %s, %s, %s, %s, p.changed_at FROM hub.core_pull p"
+            " WHERE p.repo_id = %s AND p.number = %s ON CONFLICT (repo_id, number)"
             " DO UPDATE SET head_sha = excluded.head_sha, assessed_sha = excluded.assessed_sha,"
             " verdict = excluded.verdict, blockers = excluded.blockers, assessed_at = excluded.assessed_at,"
             " facts_built_at = excluded.facts_built_at, rules = excluded.rules,"
-            " source_changed_at = excluded.source_changed_at",
+            f" source_changed_at = excluded.source_changed_at, {decide.READY_KEPT}",
             self.desk.org,
             head,
             assessed or head,
@@ -312,6 +324,7 @@ class Pulls:
             self.situation.hub.clock(),
             self.situation.hub.clock(),
             Jsonb({"head": head, "stage": "feature", "authorization": "person_order", "rules": rules}),
+            decide.Decision(verdict, assessed or head, codes).ready(),
             self.repo(),
             number,
         )
@@ -515,7 +528,9 @@ def test_a_later_head_never_takes_the_reason_of_an_earlier_one(kept: Pulls) -> N
     kept.change(1, release=True, head_sha=OLD_HEAD)
     kept.decide(1, "unknown", "facts", head=OLD_HEAD)
     record = kept.desk.rows("SELECT category, reason, since FROM hub.task_attention WHERE task_id = %s", kept.task)
-    # before the hub built the facts of the new head, and with them
+    # before the hub built the facts of the new head, and with them; the record stands as if it was not read since, so
+    # its time lies after the push of the new head
+    record = [(*record[0][:2], kept.situation.hub.clock() + timedelta(seconds=30))]
     for built in (False, True):
         kept.desk.execute(
             "UPDATE hub.task_attention SET category = %s, reason = %s, since = %s WHERE task_id = %s",
@@ -525,6 +540,17 @@ def test_a_later_head_never_takes_the_reason_of_an_earlier_one(kept: Pulls) -> N
         if built:
             kept.facts(1)
         assert kept.kind() == ("done", "pull_undecided")
+
+
+def test_a_ready_head_of_a_fork_keeps_the_merge_over_a_push_to_the_base(kept: Pulls) -> None:
+    """The facts of a fork's head name the time of their build, not of its push: only the decision says it was ready."""
+    kept.pull(1)
+    kept.decide(1, "blocked", "fork")
+    assert kept.kind() == WAITS
+    kept.change(1, mergeable_current=False)
+    kept.facts(1)
+    kept.decide(1, "wait", "not_mergeable", "fork")
+    assert kept.kind() == WAITS
 
 
 def test_a_ready_head_stands_until_the_hub_decides_again(kept: Pulls) -> None:
@@ -551,6 +577,20 @@ def test_a_check_of_the_merge_commit_that_is_newer_than_the_decision(kept: Pulls
     assert kept.kind() == ("done", "pull_checks_red")
     kept.desk.execute("UPDATE hub.core_check SET conclusion = 'success'")
     assert kept.kind() == WAITS
+
+
+def test_a_newer_check_that_runs_hides_no_failed_one_of_the_merge_commit(kept: Pulls) -> None:
+    kept.pull(1)
+    kept.merge_check()
+    kept.desk.execute("UPDATE hub.core_check SET name = 'lint', status = 'completed', conclusion = 'failure'")
+    kept.situation.hub.clock.advance(5)
+    kept.decide(1, "wait", "checks", words={"checks": "failure"})
+    assert kept.kind() == ("done", "pull_checks_red")
+    kept.situation.hub.clock.advance(5)
+    kept.merge_check()
+    assert kept.kind() == ("done", "pull_checks_red")
+    kept.desk.execute("UPDATE hub.core_check SET conclusion = 'success' WHERE name = 'lint'")
+    assert kept.kind() == ("done", "pull_checks_running")
 
 
 def test_the_decision_tells_a_failed_a_running_and_a_missing_check_apart(kept: Pulls) -> None:
@@ -767,10 +807,15 @@ def test_a_pull_request_outside_the_core_repositories_reads_its_review_records(
     assert kept.kind() == ("done", "pull_hub_merge")
     kept.desk.execute("UPDATE hub.merge_request SET state = 'refused', ended_at = %s", now)
     assert kept.kind() == WAITS
+    kept.desk.execute("UPDATE hub.merge_request SET blockers = '{changes_requested,fork}'")
+    assert kept.kind() == ("done", "pull_held")
     # the refused request was one into the earlier base
     seen(base_ref="release")
     kept.desk.execute("UPDATE hub.pull_record_pull SET merge_base = 'release' WHERE number = 7")
     assert kept.kind() == ("done", "pull_undecided")
+    # its next build passes, and the hub asks for a head once
+    kept.desk.execute("UPDATE hub.pull_record_pull SET merge_failure = 'held:asked' WHERE number = 7")
+    assert kept.kind() == WAITS
     kept.desk.execute("UPDATE hub.pull_record_pull SET state = 'merged'")
     assert kept.kind() == ("done", "idle")
     # off: the hub keeps none of them

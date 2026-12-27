@@ -546,7 +546,8 @@ def test_a_decision_whose_write_a_newer_computation_won_is_not_stored_and_answer
     assert found is not None
     assert found.stored is False
     assert [sql for sql, _params in lost.asked[:2]] == [decide._ROW_RECORDED, decide._WRITE_GUARDED]
-    assert len(lost.asked[1][1]) == 14
+    assert len(lost.asked[1][1]) == 15
+    assert lost.asked[1][1][14] == HEAD  # the head the decision found ready
     assert lost.asked[1][1][11:13] == (7, 5)  # the freeze's and the repository's revisions the decision read
     assert lost.asked[1][1][13].obj == found.rules
     won = FakePool([], rows)
@@ -568,6 +569,26 @@ def test_a_decision_whose_write_a_newer_computation_won_is_not_stored_and_answer
     assert decide._WRITE_GUARDED.endswith(" AND " + decide._STORED_ORDER)
     assert decide._STORED_ORDER.startswith("(COALESCE(EXCLUDED.source_changed_at, '-infinity'),")
     assert decide._STORED_ORDER.endswith("hub.core_pull_decision.assessed_at)")
+
+
+@pytest.mark.parametrize(
+    ("verdict", "blockers", "ready"),
+    [
+        ("merge", (), True),
+        ("person", (), True),
+        ("blocked", ("fork", "protected_path"), True),
+        ("blocked", ("protected_path", "frozen"), False),
+        ("wait", ("not_mergeable",), False),
+        ("unknown", ("facts",), False),
+        ("unknown", (), False),
+        ("blocked", (), False),
+    ],
+)
+def test_a_decision_names_its_head_ready_only_while_nothing_but_the_merge_is_missing(
+    verdict: str, blockers: tuple[str, ...], ready: bool
+) -> None:
+    assert decide.Decision(verdict, HEAD, blockers).ready() == (HEAD if ready else None)
+    assert decide.Decision(verdict, None, blockers).ready() is None
 
 
 @pytest.mark.parametrize("change_class", ["tests", "none"])
@@ -605,8 +626,8 @@ def test_with_records_off_the_write_has_no_guard_and_the_decision_is_always_stor
     assert found is not None
     assert (found.verdict, found.stored) == ("merge", True)
     assert [sql for sql, _params in pool.asked] == [decide._ROW, decide._WRITE] * 2
-    assert decide._WRITE.endswith("source_changed_at = EXCLUDED.source_changed_at, rules = EXCLUDED.rules")
-    assert f" VALUES ({', '.join(['%s'] * 12)}) ON CONFLICT" in decide._WRITE
+    assert decide._WRITE.endswith("rules = EXCLUDED.rules, " + decide.READY_KEPT)
+    assert f" VALUES ({', '.join(['%s'] * 13)}) ON CONFLICT" in decide._WRITE
     assert "WHERE" not in decide._WRITE
     assert "freeze_revision" not in decide._WRITE
     assert "repo_revision" not in decide._WRITE  # a write with the switch off leaves both revisions as they are

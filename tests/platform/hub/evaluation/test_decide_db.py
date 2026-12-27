@@ -155,7 +155,44 @@ def _write(
     `at`; the rows it wrote."""
     head, assessed, verdict, blockers, built, changed = computed
     params = (repo, OPEN_WITH_FACTS, ORG, head, assessed, verdict, blockers, engine.VERSION, at, built, changed)
-    return int(connection.execute(decide._WRITE_GUARDED, (*params, revision, repo_revision, None)).rowcount)
+    ready = decide.Decision(verdict, assessed, tuple(blockers)).ready()
+    return int(connection.execute(decide._WRITE_GUARDED, (*params, revision, repo_revision, None, ready)).rowcount)
+
+
+def _ready_sha(owner: psycopg.Connection[Any], repo: UUID) -> Any:
+    row = owner.execute(
+        "SELECT ready_sha FROM hub.core_pull_decision WHERE repo_id = %s AND number = %s", (repo, OPEN_WITH_FACTS)
+    ).fetchone()
+    assert row is not None
+    return row[0]
+
+
+def test_the_ready_head_stays_only_while_the_same_head_waits_for_github(owner: psycopg.Connection[Any]) -> None:
+    """`decide.READY_KEPT`: a push to the base makes the hub wait for GitHub's state again on a head it found ready; any
+    other open condition, and a later head, end that."""
+    repo = _seed(owner)
+
+    def decided(head: str, assessed: str | None, verdict: str, *blockers: str) -> Any:
+        computed = (head, assessed, verdict, list(blockers), NOW - timedelta(minutes=1), _changed_at(owner, repo))
+        assert _write(owner, repo, computed) == 1
+        return _ready_sha(owner, repo)
+
+    assert decided(HEAD, None, "unknown", "facts") is None
+    assert decided(HEAD, HEAD, "blocked", "protected_path") == HEAD
+    assert decided(HEAD, None, "unknown", "facts") == HEAD
+    assert decided(HEAD, HEAD, "wait", "not_mergeable", "protected_path") == HEAD
+    assert decided(HEAD, HEAD, "wait", "not_mergeable", "pr_text") is None
+    assert decided(HEAD, None, "unknown", "facts") is None  # once ended, waiting alone never brings it back
+    assert decided(HEAD, HEAD, "merge") == HEAD
+    owner.execute(
+        "UPDATE hub.core_pull SET head_sha = %s, read_at = %s WHERE repo_id = %s AND number = %s",
+        ("b" * 40, NOW, repo, OPEN_WITH_FACTS),
+    )
+    assert decided("b" * 40, None, "unknown", "facts") is None
+    assert decided("b" * 40, "b" * 40, "person") == "b" * 40
+    owner.execute("UPDATE hub.core_pull SET state = 'closed', closed_at = %s WHERE repo_id = %s", (NOW, repo))
+    owner.execute(decide._END, (NOW, decide.ENDED_BATCH))
+    assert _ready_sha(owner, repo) is None
 
 
 def _waiting(watch: psycopg.Connection[Any], backend: list[int]) -> None:
