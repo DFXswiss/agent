@@ -26,6 +26,9 @@ so a removed file whose lines are all under `PIECES` bytes never reaches the hal
 line. Both branches may remove the same one. What a file is superseded by stands in the tree it is removed from, and
 newer entries only supersede more, so no order of merges loses the newest one.
 
+A reader holds no lock (`held`): it sees each entry whole or not at all, and each row as it was before a call or as
+it is after it.
+
 This file stands twice, byte for byte: in `scripts/`, which the checks run without the hub's code, and in
 `src/agent_hub/pulls/`, which the hub runs without the scripts. It needs the standard library alone.
 """
@@ -56,6 +59,8 @@ FILE = re.compile(r"(\d{8}T\d{6}Z)-[0-9a-f]{8}\.csv", re.ASCII)
 PIECES = 128
 """Two pieces of 64 bytes, which is how git compares files (module docstring)."""
 TIDIED = 10
+READS = 100
+"""How often a reader starts again because a call changed the folder meanwhile."""
 FIRST = datetime.min.replace(tzinfo=UTC)
 
 
@@ -259,10 +264,22 @@ def folder(file: Path) -> Path:
 
 
 def held(file: Path) -> dict[str, str]:
-    """The texts of the entries of the list `file` by their name; what is no `.csv` file, such as a note, is none."""
+    """The texts of the entries of the list `file` by their name; what is no `.csv` file, such as a note, is none. It
+    reads again when a call added or removed one meanwhile; ValueError when one cannot be read however often."""
     place = folder(file)
-    found = sorted(place.glob("*.csv")) if place.is_dir() else []
-    return {path.name: path.read_text(encoding="utf-8") for path in found}
+
+    def listed() -> list[Path]:
+        return sorted(place.glob("*.csv")) if place.is_dir() else []
+
+    for _ in range(READS):
+        found = listed()
+        try:
+            texts = {path.name: path.read_text(encoding="utf-8") for path in found}
+        except FileNotFoundError:
+            continue
+        if found == listed():
+            return texts
+    raise ValueError(f"{place} changed during each of {READS} readings, or a file in it cannot be read")
 
 
 def write(form: Form, file: Path, base: Mapping[str, Values], new: Mapping[str, Values], now: datetime) -> None:
@@ -285,10 +302,13 @@ def write(form: Form, file: Path, base: Mapping[str, Values], new: Mapping[str, 
         added = _named(form, files, [back, lines | gone, _anew(form, again, kept), again], now)
     place = folder(file)
     place.mkdir(parents=True, exist_ok=True)
-    for name, text in added.items():
-        (place / name).write_text(text, encoding="utf-8")
+    # for a reader meanwhile (`held`): each entry whole, and the last one first, so that `GONE` finds those after it
+    for name in reversed(added):
+        part = place / f"{name}.new"
+        part.write_text(added[name], encoding="utf-8")
+        part.replace(place / name)
     for old in superseded(form, base, files | added):
-        (place / old).unlink()
+        (place / old).unlink(missing_ok=True)
 
 
 def _gone(form: Form, held: Values | None) -> Values:

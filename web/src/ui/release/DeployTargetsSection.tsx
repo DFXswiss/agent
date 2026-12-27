@@ -175,6 +175,7 @@ interface MemberChoice {
 
 const memberKey = (item: MemberChoice): string => item.id;
 const memberText = (item: MemberChoice): string => item.name;
+const memberChosen = (item: MemberChoice): string | null => (item.chosen ? item.name : null);
 
 function MemberRow({ item }: RowProps<MemberChoice>) {
   return (
@@ -241,6 +242,7 @@ function MemberPicker({
         Row={MemberRow}
         testId={`${testId}.picker`}
         label={t('release.targets.ask.search')}
+        chosen={memberChosen}
       />
     </fieldset>
   );

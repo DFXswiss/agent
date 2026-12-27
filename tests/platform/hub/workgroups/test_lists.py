@@ -25,7 +25,7 @@ from tests.platform.hub.orgs.support import World, new_id
 from tests.platform.hub.tasks.support import CAPACITY, LOAD, Desk
 
 FIGURES = Path(__file__).parents[4] / "contracts/fixtures/api/org-devices.response/valid/capacity-figures.json"
-FIGURE_KEYS = ("capacity_low", "capacity_reasons", "memory_use", "session_limit")
+FIGURE_KEYS = ("capacity_low", "capacity_reasons", "memory_use")
 LOAD_KEYS = ("score_pct", "cpu_pct", "memory_pct", "fresh")
 
 
@@ -48,19 +48,25 @@ def load_of(desk: Desk, device: Any, cpu: int = LOAD[0], memory: int = LOAD[1]) 
     }
 
 
-def capacity(free: int, total: int = 8, used: int = 0, pool: int = 0) -> dict[str, int]:
+def capacity(used: int = 0) -> dict[str, int]:
+    """What a runner reports: its VM memory budget, the used part and the free RAM."""
     return {
         "vm_memory_budget_mib": 65536,
         "vm_memory_used_mib": used,
-        "vm_slots_total": total,
-        "vm_slots_free": free,
-        "pool_ready": pool,
+        "pool_ready": 0,
+        "memory_free_mib": 65536 - used,
     }
+
+
+UNREPORTED = {key: value for key, value in capacity().items() if key != "memory_free_mib"}
+"""The capacity of a runner that reports no free RAM."""
 
 
 def test_workgroup_lists_devices_and_members(desk: Desk) -> None:
     desk.offline(desk.scene.other_device)
-    desk.set_capacity(desk.scene.other_device, capacity(0))
+    reported = {**CAPACITY, "memory_free_mib": 57344}
+    desk.set_capacity(desk.scene.device, reported)
+    desk.set_capacity(desk.scene.other_device, UNREPORTED)
     body = desk.scene.reader.browser.get(f"/v1/workgroups/{desk.wg}").json()
     assert (body["wg_id"], body["org_id"], body["is_default"], body["epoch"]) == (desk.wg, desk.org, False, 1)
     devices = {item["device_id"]: item for item in body["devices"]}
@@ -68,13 +74,12 @@ def test_workgroup_lists_devices_and_members(desk: Desk) -> None:
         "device_id": desk.scene.device.id,
         "kind": "org",
         "online": True,
-        "capacity": CAPACITY,
+        "capacity": reported,
         "capacity_low": False,
         "capacity_reasons": [],
         "memory_use": {"used_mib": 8192, "budget_mib": 65536, "share": 0.125, "short": False, "low_below_mib": 6553.6},
         # the device's load score with its two figures (ADR-819); the row has no `cpu_use` any more
         "load": load_of(desk, desk.scene.device),
-        "session_limit": None,
         "assigned_via": "workgroup",
         "vms": [],
         # the test devices are Mac minis M6 that reported their hardware (`tests/platform/hub/orgs/support.py`)
@@ -83,7 +88,7 @@ def test_workgroup_lists_devices_and_members(desk: Desk) -> None:
     assert body["placement"] is None
     assert devices[desk.scene.other_device.id]["online"] is False
     assert devices[desk.scene.other_device.id]["capacity_low"] is True
-    assert devices[desk.scene.other_device.id]["capacity_reasons"] == ["slots"]
+    assert devices[desk.scene.other_device.id]["capacity_reasons"] == ["unreported"]
     members = {item["user_id"]: item["access"] for item in body["members"]}
     assert members == {desk.scene.admin.id: "write", desk.scene.writer.id: "write", desk.scene.reader.id: "read"}
     default = desk.scene.reader.browser.get(f"/v1/workgroups/{desk.scene.draft.default_wg}").json()
@@ -98,8 +103,6 @@ def test_device_lists_carry_the_load_and_the_warning_names_no_cpu(desk: Desk) ->
     room = {
         "vm_memory_budget_mib": 499712,
         "vm_memory_used_mib": 234496,
-        "vm_slots_total": 59,
-        "vm_slots_free": 31,
         "pool_ready": 0,
         "cpus": 36,
         "memory_free_mib": 265216,
@@ -128,7 +131,7 @@ def test_device_lists_carry_the_load_and_the_warning_names_no_cpu(desk: Desk) ->
 def test_every_device_list_serves_the_figures_of_the_shared_fixture(desk: Desk) -> None:
     """M6 (`contracts/fixtures/api/org-devices.response/valid/capacity-figures.json`, which the web client renders and
     the agent tool prints as well): for the capacity and the load measurement a device reports, every device list
-    serves exactly the fixture's reasons, memory use, load and session limit - the scheduler's own rule
+    serves exactly the fixture's reasons, memory use and load - the scheduler's own rule
     (`Capacity.fields`, `agent_hub.scheduler.load.load_json`)."""
     figures = json.loads(FIGURES.read_text())["devices"]
     reader = desk.scene.reader.browser
@@ -178,8 +181,8 @@ def test_the_org_device_list_names_the_host_name_of_a_platform_device(world: Wor
     an organization's own device never carries one (the hub never stores it)."""
     draft = world.private_org()
     desk = Desk.build(world)
-    named, seq = platform_ready(fleet, desk, 4)
-    unnamed, other_seq = platform_ready(fleet, desk, 4)
+    named, seq = platform_ready(fleet, desk)
+    unnamed, other_seq = platform_ready(fleet, desk)
     for device, platform_seq in ((named, seq), (unnamed, other_seq)):
         draft.add("device_assign", draft.founder, device=device.id, wg=draft.default_wg, platform_seq=platform_seq)
         response = draft.post(draft.founder, draft.wraps(draft.founder, "wg", draft.default_wg, 1, [device]))
@@ -207,32 +210,32 @@ def test_workgroup_rights(desk: Desk) -> None:
     assert response.status_code == 404
 
 
-def platform_ready(fleet: Fleet, desk: Desk, free: int, *, online: bool = True, used: int = 0) -> Any:
+def platform_ready(fleet: Fleet, desk: Desk, *, online: bool = True, used: int = 0) -> Any:
     device, seq = fleet.platform_device()
-    desk.set_capacity(device, capacity(free, used=used))
+    desk.set_capacity(device, capacity(used))
     if online:
-        desk.online(device, capacity(free, used=used))
+        desk.online(device, capacity(used))
     return device, seq
 
 
 def test_candidates_are_ordered_by_availability(world: World, fleet: Fleet) -> None:
     draft = world.private_org()
     desk = Desk.build(world)
-    # the free RAM orders them; the number of VMs a report still counts does not
-    low = platform_ready(fleet, desk, 0, used=60000)
-    many = platform_ready(fleet, desk, 1)
-    more_memory = platform_ready(fleet, desk, 6, used=1000)
-    less_memory = platform_ready(fleet, desk, 7, used=2000)
-    offline = platform_ready(fleet, desk, 8, online=False, used=1000)
+    # the free RAM orders them
+    low = platform_ready(fleet, desk, used=60000)
+    empty = platform_ready(fleet, desk)
+    more_memory = platform_ready(fleet, desk, used=1000)
+    less_memory = platform_ready(fleet, desk, used=2000)
+    offline = platform_ready(fleet, desk, online=False, used=1000)
     # its connection ended within the online window of its last heartbeat: offline, the stored time stays
-    ended = platform_ready(fleet, desk, 9)
+    ended = platform_ready(fleet, desk)
     desk.offline(ended[0])
     pending = fleet.platform_device()[0]
     desk.execute("UPDATE hub.device SET certified_seq = NULL WHERE id = %s", pending.id)
     founder = draft.founder.browser
     body = founder.get(f"/v1/workgroups/{draft.default_wg}/device-candidates").json()
     assert [item["device_id"] for item in body["candidates"]] == [
-        many[0].id,
+        empty[0].id,
         more_memory[0].id,
         less_memory[0].id,
         low[0].id,
@@ -240,10 +243,10 @@ def test_candidates_are_ordered_by_availability(world: World, fleet: Fleet) -> N
         offline[0].id,
     ]
     first = body["candidates"][0]
-    assert first["platform_seq"] == many[1]
-    assert first["pub"] == many[0].pub
+    assert first["platform_seq"] == empty[1]
+    assert first["pub"] == empty[0].pub
     assert (first["online"], first["capacity_low"], first["capacity_reasons"]) == (True, False, [])
-    assert (body["candidates"][3]["capacity_low"], body["candidates"][3]["capacity_reasons"]) == (True, ["slots"])
+    assert (body["candidates"][3]["capacity_low"], body["candidates"][3]["capacity_reasons"]) == (True, ["memory"])
     assert body["candidates"][4]["online"] is False
 
 
@@ -252,9 +255,9 @@ def test_candidates_are_ordered_by_the_free_figure_while_every_online_one_has_it
     their free RAM; while one online device has none the free RAM orders them all, as the placement does."""
     draft = world.private_org()
     desk = Desk.build(world)
-    roomy = platform_ready(fleet, desk, 7)[0].id
-    freer = platform_ready(fleet, desk, 0, used=30000)[0].id
-    away = platform_ready(fleet, desk, 7, online=False)[0].id  # without a figure, and offline: it changes no order
+    roomy = platform_ready(fleet, desk)[0].id
+    freer = platform_ready(fleet, desk, used=30000)[0].id
+    away = platform_ready(fleet, desk, online=False)[0].id  # without a figure, and offline: it changes no order
     url = f"/v1/workgroups/{draft.default_wg}/device-candidates"
 
     def listed() -> list[str]:
@@ -271,8 +274,8 @@ def test_a_candidate_whose_connection_ended_is_offline(world: World, fleet: Flee
     within the online window, yet the candidate is offline and comes after an online one with less free RAM."""
     draft = world.private_org()
     desk = Desk.build(world)
-    ended = platform_ready(fleet, desk, 8)
-    online = platform_ready(fleet, desk, 1, used=50000)
+    ended = platform_ready(fleet, desk)
+    online = platform_ready(fleet, desk, used=50000)
     desk.offline(ended[0])
     body = draft.founder.browser.get(f"/v1/workgroups/{draft.default_wg}/device-candidates").json()
     found = {item["device_id"]: item for item in body["candidates"]}
@@ -304,7 +307,7 @@ def test_candidates_name_what_is_short(world: World, fleet: Fleet) -> None:
 def test_assigned_devices_and_orgs_without_platform_access_have_no_candidates(world: World, fleet: Fleet) -> None:
     draft = world.private_org()
     desk = Desk.build(world)
-    device, seq = platform_ready(fleet, desk, 4)
+    device, seq = platform_ready(fleet, desk)
     draft.add("device_assign", draft.founder, device=device.id, wg=draft.default_wg, platform_seq=seq)
     response = draft.post(draft.founder, draft.wraps(draft.founder, "wg", draft.default_wg, 1, [device]))
     assert response.status_code == 200, response.text
@@ -319,11 +322,11 @@ def test_assigned_devices_and_orgs_without_platform_access_have_no_candidates(wo
 def test_org_devices(world: World, fleet: Fleet) -> None:
     draft = world.private_org()
     desk = Desk.build(world)
-    device, seq = platform_ready(fleet, desk, 0)
+    device, seq = platform_ready(fleet, desk)
     draft.add("device_assign", draft.founder, device=device.id, wg=draft.default_wg, platform_seq=seq)
     assert draft.post(draft.founder, draft.wraps(draft.founder, "wg", draft.default_wg, 1, [device])).status_code == 200
     seen = desk.hub.clock() - timedelta(seconds=40)
-    desk.online(device, capacity(0), seen=seen, load=None)  # that last heartbeat carried no load measurement
+    desk.online(device, UNREPORTED, seen=seen, load=None)  # that last heartbeat carried no load measurement
     body = draft.founder.browser.get(f"/v1/orgs/{draft.id}/devices").json()
     assert body == {
         "devices": [
@@ -334,14 +337,13 @@ def test_org_devices(world: World, fleet: Fleet) -> None:
                 "online": False,
                 "last_seen_at": seen.isoformat(timespec="milliseconds").replace("+00:00", "Z"),
                 "agent_version": "0.1.0",
-                "capacity": capacity(0),
+                "capacity": UNREPORTED,
                 "capacity_low": True,
-                # an older runner without free memory and load: judged by its VM slots
-                "capacity_reasons": ["slots"],
-                "memory_use": {"used_mib": 0, "budget_mib": 65536, "share": 0, "short": True, "low_below_mib": 6553.6},
+                # an older runner without its free memory: reported as exactly that (contracts/changes/VM-SLOTS.md)
+                "capacity_reasons": ["unreported"],
+                "memory_use": {"used_mib": 0, "budget_mib": 65536, "share": 0, "short": False, "low_below_mib": 6553.6},
                 # the newest measurement the hub stored, of an earlier heartbeat (ADR-819 section 3)
                 "load": load_of(desk, device),
-                "session_limit": None,
                 "assigned_wgs": [draft.default_wg],
                 "assigned_org": False,
                 "vms": [],
@@ -522,7 +524,7 @@ def test_candidates_page_in_enrolment_order_and_are_capped(
 ) -> None:
     draft = world.private_org()
     desk = Desk.build(world)
-    devices = [platform_ready(fleet, desk, 4, used=used)[0].id for used in (3000, 1000, 2000)]
+    devices = [platform_ready(fleet, desk, used=used)[0].id for used in (3000, 1000, 2000)]
     founder = draft.founder.browser
     url = f"/v1/workgroups/{draft.default_wg}/device-candidates"
     ranked = [item["device_id"] for item in founder.get(url).json()["candidates"]]
@@ -550,7 +552,7 @@ def test_every_page_of_the_candidates_names_the_total(
     draft = world.private_org()
     desk = Desk.build(world)
     for _ in range(3):
-        platform_ready(fleet, desk, 1)
+        platform_ready(fleet, desk)
     founder = draft.founder.browser
     url = f"/v1/workgroups/{draft.default_wg}/device-candidates"
     assert "total" not in founder.get(url).json()
@@ -571,7 +573,7 @@ def test_candidates_are_searched_by_their_id(world: World, fleet: Fleet) -> None
     and never as a pattern, and the total counts them alone; an empty or too long text and a NUL are refused."""
     draft = world.private_org()
     desk = Desk.build(world)
-    ids = [platform_ready(fleet, desk, 1)[0].id for _ in range(3)]
+    ids = [platform_ready(fleet, desk)[0].id for _ in range(3)]
     founder = draft.founder.browser
     url = f"/v1/workgroups/{draft.default_wg}/device-candidates"
 
