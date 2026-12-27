@@ -301,6 +301,7 @@ async def get_pulls(
         lambda connection, org_id, user: read.pulls(
             connection, org_id, user, found, records=decides, limit=rows or read.PULLS_MAX, total=counted
         ),
+        one_state=counted,  # the page and its total from one snapshot
     )
 
 

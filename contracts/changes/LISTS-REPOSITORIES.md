@@ -35,6 +35,7 @@ Both ship in one hub image and one release, so there is no separate deployment a
 
 - `agent_hub.pulls.read.summary` keeps its one statement and picks the repositories out of its rows: the totals need every one of them.
 - `agent_hub.pulls.read.pulls` counts the filter in a second statement, only when the first page does not hold every pull request and only up to 1,001, so no counter is stored.
+  With `total` both statements read one snapshot (`REPEATABLE READ`), so a pull request written meanwhile is in both or in neither.
   An exact count reads the row of every pull request changed since the last vacuum, up to 316 ms for 10,000 open ones from a cold disk.
   `total` goes only with `limit`: a page of 1000 rows is near the bound of 100 ms already (`docs/platform/hub-call-inventory/V37.md`), and a count beside it would add to it.
 - Page and count read the repositories first and the pull requests of each by its own range of an index, and ask per pull request whether the caller ignores it (`agent_hub.pulls.ignores.NOT_IGNORED`).

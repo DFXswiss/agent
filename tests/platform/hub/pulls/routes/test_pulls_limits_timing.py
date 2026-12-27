@@ -11,10 +11,10 @@ count meets its end (`read.TOTAL_MAX`) or reads the whole filter; every filter b
 part, the one of `RARE` only `RARE_ROWS`, so a filter with few or no matches is measured against the whole history -,
 a late page over every repository, which goes on in the last one of the list with such rows, the full page a request
 without `limit` gets of the merged ones (`FULL`), and in the first part every form of the summary; once, there, every
-page of the list page of one repository. Every request, from the client's call to its answer through the hub app, and
-every statement of the two routes the hub records (`agent_hub.http.timing`) must hold the bound - no percentile and no
-second round (ADR-1191 section 2). The test prints the figures a pull request names. Marked `timing`: CI runs it
-without coverage tracing (CONTRIBUTING, "Tests marked `timing`")."""
+page of the list page of one repository. Every request, the first one of the process included, from the client's call to
+its answer through the hub app, and every statement of the two routes the hub records (`agent_hub.http.timing`) must
+hold the bound - no percentile and no second round (ADR-1191 section 2). The test prints the figures a pull request
+names. Marked `timing`: CI runs it without coverage tracing (CONTRIBUTING, "Tests marked `timing`")."""
 
 from __future__ import annotations
 
@@ -188,10 +188,9 @@ def test_every_short_page_answers_within_100_ms(
     figures = timing.Timings()
     measured: dict[str, list[float]] = {}
     call = _caller(desk, measured)
-    whole = call("whole", "/summary", {})  # the first call of the process is checked and not measured
+    monkeypatch.setattr(timing, "TIMINGS", figures)  # before the first call, which counts like every other one
+    whole = call("summary: whole, the first call", "/summary", {})
     assert (len(whole["repos"]), whole["totals"]["open"] > read.TOTAL_MAX) == (REPOS, True)
-    measured.clear()
-    monkeypatch.setattr(timing, "TIMINGS", figures)
     names = [str(row[0]) for row in owner.execute(ENDS, params).fetchall()]
     for _ in range(ROUNDS):
         for name, query in SUMMARIES.items():
