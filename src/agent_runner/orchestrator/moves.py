@@ -168,7 +168,9 @@ async def _keep(
 ) -> str:
     """Seal `state` under the owner's newest credential key and keep it with its VM and digest; the outcome. Only while
     the session's row is still `handed_over` with this pairing (`withdrawn` else): a state read just before the pairing
-    was revoked is never written back after `store.ended` or `store.forget` deleted it."""
+    was revoked is never written back after `store.ended` or `store.forget` deleted it. The same transaction confirms
+    `vm` (`store.confirm`), also before the claim was ever reported: on another VM the session is then no first
+    connection, and its prompts are held there (`gate`)."""
     owner = str(session.owner_id)
     cred = await _newest_cred(env, owner)
     if cred is None:
@@ -185,13 +187,12 @@ async def _keep(
             " vm_id = EXCLUDED.vm_id, saved_at = EXCLUDED.saved_at, state_sha256 = EXCLUDED.state_sha256",
             (session.id, row.pairing_id, owner, epoch, ct, vm.id, env.now(), state_sha256(state)),
         )
+        await store.confirm(conn, session.id, row.pairing_id, vm.id)
     return "saved"
 
 
 async def save(env: OrchestratorEnv, session: LocalSession, row: store.Pairing) -> str:
-    """Read and keep the claimed orchestrator's state of the session's running VM (module docstring); the outcome.
-    A kept state confirms that VM (`store.confirm`), also before the claim was ever reported: on another VM the session
-    is then no first connection, and its prompts are held there (`gate`)."""
+    """Read and keep the claimed orchestrator's state of the session's running VM (module docstring); the outcome."""
     vm = await _running_vm(env, session)
     if vm is None:
         return "not_running"
@@ -200,11 +201,7 @@ async def save(env: OrchestratorEnv, session: LocalSession, row: store.Pairing) 
     state = await _export(env, vm, session.id, row.pairing_id)
     if isinstance(state, str):
         return state
-    outcome = await _keep(env, session, row, vm, state)
-    if outcome == "saved":
-        async with env.sessions.transaction() as conn:
-            await store.confirm(conn, session.id, row.pairing_id, vm.id)
-    return outcome
+    return await _keep(env, session, row, vm, state)
 
 
 async def restore(
@@ -239,8 +236,8 @@ async def restore(
     if sealed_for is not None:
         return cast(dict[str, Any], state)
     async with env.sessions.transaction() as conn:
+        await store.confirm(conn, session.id, saved["pairing_id"], vm.id)  # its row first, as in `_keep`
         await conn.execute("UPDATE runner.orchestrator_state SET vm_id = %s WHERE session_id = %s", (vm.id, session.id))
-        await store.confirm(conn, session.id, saved["pairing_id"], vm.id)
     return RESTORED
 
 

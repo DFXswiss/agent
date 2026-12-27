@@ -143,10 +143,12 @@ async def ended(conn: AsyncConnection[Any], session_id: str, pairing_id: str) ->
 
 
 async def hold(conn: AsyncConnection[Any], session_id: str, pairing_id: str) -> bool:
-    """Whether the session's row is `handed_over` with this pairing; it stays so until the transaction ends."""
+    """Whether the session's row is `handed_over` with this pairing; it stays so until the transaction ends.
+    The lock is the one of an update, since the caller also confirms the VM in the row (`confirm`): two that share it
+    would wait for each other."""
     cur = await conn.execute(
         "SELECT 1 FROM runner.orchestrator WHERE session_id = %s AND pairing_id = %s AND state = 'handed_over'"
-        " FOR SHARE",
+        " FOR NO KEY UPDATE",
         (session_id, pairing_id),
     )
     return await cur.fetchone() is not None

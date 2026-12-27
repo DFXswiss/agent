@@ -647,6 +647,28 @@ def test_scenario_golden_switch_before_the_claim_was_ever_reported(store_dsn: st
     run(store_dsn, body)
 
 
+def test_a_state_is_never_kept_without_its_vm_confirmed(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Both are written in one transaction: a kept state alone would let the session move as a first connection."""
+
+    async def failing(*_args: object) -> None:
+        raise RuntimeError("confirm")
+
+    async def body(k: Kit) -> None:
+        await k.add_vm()
+        await _ck(k)
+        sid = await _claimed(k)
+        session, row = await _session(k, sid), await _row(k, sid)
+        with monkeypatch.context() as patch:
+            patch.setattr(store, "confirm", failing)
+            with pytest.raises(RuntimeError):
+                await moves.save(k.env, session, row)
+        assert await moves.saved_state(k.env, sid) is None
+        assert await moves.save(k.env, session, row) == "saved"
+        assert await k.rows("SELECT confirmed_vm_id FROM runner.orchestrator") == [(VM,)]
+
+    run(store_dsn, body)
+
+
 def test_scenario_vm_made_anew_after_a_failed_restart(store_dsn: str) -> None:
     async def body(k: Kit) -> None:
         await k.add_vm()

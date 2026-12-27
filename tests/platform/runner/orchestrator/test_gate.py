@@ -289,21 +289,24 @@ def test_every_registration_of_a_prompt_at_a_guest_asks_the_gate() -> None:
 
 
 def test_the_migration_confirms_the_vm_of_a_claim_measured_before(store_dsn: str) -> None:
-    """The update of the runner holds no prompt of a session that did not move: a stored `claimed` with a kept state is
-    confirmed on the VM that state was read from; a missing claim, or one without a kept state, is not."""
+    """The update of the runner holds no prompt of a session that did not move: a kept state whose claim is `claimed`
+    or was never reported is confirmed on the VM it was read from; a missing claim, or one without a kept state, is
+    not."""
 
     async def body(k: Kit) -> None:
         sql = (Path(agent_runner.__file__).parent / "store/migrations/20261226101959_orchestrator_gate.sql").read_text(
             encoding="utf-8"
         )
         update = sql[sql.index("UPDATE runner.orchestrator") :]
-        sids = [await _session(k, n) for n in (1, 2, 3)]
+        sids = [await _session(k, n) for n in (1, 2, 3, 4)]
         async with k.env.sessions.transaction() as conn:
-            for sid, claim, kept in zip(sids, ("claimed", "missing", "claimed"), (True, True, False), strict=True):
+            cases = (("claimed", True), ("missing", True), ("claimed", False), (None, True))
+            for sid, (claim, kept) in zip(sids, cases, strict=True):
                 pairing = uuid7()  # unique per row
                 await store.register(conn, sid, pairing, k.env.now())
                 await store.handed_over(conn, sid, k.env.now())
-                await store.reported(conn, sid, pairing, claim, None)
+                if claim is not None:
+                    await store.reported(conn, sid, pairing, claim, None)
                 if kept:
                     await conn.execute(
                         "INSERT INTO runner.orchestrator_state (session_id, pairing_id, owner_id, epoch, ct, vm_id,"
@@ -312,6 +315,6 @@ def test_the_migration_confirms_the_vm_of_a_claim_measured_before(store_dsn: str
                     )
             await conn.execute(update)
         rows = await k.rows("SELECT session_id::text, confirmed_vm_id FROM runner.orchestrator")
-        assert dict(rows) == {sids[0]: OTHER_VM, sids[1]: None, sids[2]: None}
+        assert dict(rows) == {sids[0]: OTHER_VM, sids[1]: None, sids[2]: None, sids[3]: OTHER_VM}
 
     run(store_dsn, body)

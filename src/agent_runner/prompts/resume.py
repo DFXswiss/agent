@@ -403,31 +403,34 @@ class Resumer:
             raise  # a busy store fails nothing (`resume`)
         except Exception as exc:
             placed = exc  # failed below like any other failure of the resume
-        if reason is None and isinstance(placed, VmRow) and await gate.begins(env, session, placed.id):
-            reason = PLATFORM_WAKE  # its prompt waits for the orchestrator's tools: the session becomes `idle` first
-        current = await self._move(sid, reason)
-        if current is None or current.state != "resuming":
-            return self._not_moved(sid, current)
         try:
-            if isinstance(placed, Exception):
-                raise placed
-            # the proposal `_resume` resolves lives only for this attempt (`access.attempt`): a failure before the
-            # delivery, a retry the session waits for in `resuming` and a cancellation leave none
-            with access.attempt(env.context, sid):
-                await self._resume(session, desired, placed, amend, made)
-        except Withdrawn:
-            # the withdrawal failed the session with its cause (`model_access_unavailable`) and stopped its guest; that
-            # cause is never overwritten
-            env.line(f"resume_withdrawn session_id={sid}")
-            self.attempts.pop(sid, None)
-            return ENDED
-        except (StartFailed, OrderPending) as exc:
-            return await self._not_resumed(session, exc)
-        except PoolTimeout:
-            raise  # a busy store fails nothing (`resume`)
-        except Exception as exc:
-            env.line(f"resume_error session_id={sid} error={type(exc).__name__}")
-            return await self._fail(sid, UNEXPECTED)
+            if reason is None and isinstance(placed, VmRow) and await gate.begins(env, session, placed.id):
+                reason = PLATFORM_WAKE  # its prompt waits for the orchestrator's tools: `idle` comes first
+            current = await self._move(sid, reason)
+            if current is None or current.state != "resuming":
+                return self._not_moved(sid, current)
+            try:
+                if isinstance(placed, Exception):
+                    raise placed
+                # the proposal `_resume` resolves lives only for this attempt (`access.attempt`): a failure before the
+                # delivery, a retry the session waits for in `resuming` and a cancellation leave none
+                with access.attempt(env.context, sid):
+                    await self._resume(session, desired, placed, amend, made)
+            except Withdrawn:
+                # the withdrawal failed the session with its cause (`model_access_unavailable`) and stopped its guest;
+                # that cause is never overwritten
+                env.line(f"resume_withdrawn session_id={sid}")
+                self.attempts.pop(sid, None)
+                return ENDED
+            except (StartFailed, OrderPending) as exc:
+                return await self._not_resumed(session, exc)
+            except PoolTimeout:
+                raise  # a busy store fails nothing (`resume`)
+            except Exception as exc:
+                env.line(f"resume_error session_id={sid} error={type(exc).__name__}")
+                return await self._fail(sid, UNEXPECTED)
+        finally:  # no cycle with the traceback of a failed choice (`GitHubClient._ask`)
+            del placed
         self.attempts.pop(sid, None)
         env.line(f"resumed session_id={sid}")
         return RESUMED

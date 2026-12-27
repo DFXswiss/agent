@@ -561,6 +561,28 @@ def test_a_failing_import_leaves_no_orchestrator(
         assert not tool.serving
 
 
+def test_an_import_whose_record_is_not_saved_keeps_no_prompt_waiting(
+    orch: Orchestrator, context: ControlContext, reloads: Reloads, *, session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Without a record no reload follows and nothing else would end the wait for the tools; the next import works
+    as the first one."""
+    set_state(context, "idle")
+
+    def closed(_record: Record | None) -> None:
+        raise JournalError("closed")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(orch, "_save", closed)
+        with pytest.raises(JournalError):
+            orch.import_state(SESSION_ID, STATE)
+    assert orch.record() is None
+    assert reloads.calls == []
+    assert not orch.awaits_tools(SESSION_ID)
+    orch.import_state(SESSION_ID, STATE)
+    assert reloads.calls == [SESSION_ID]
+    assert orch.awaits_tools(SESSION_ID)
+
+
 # -- the state directory of the account -------------------------------------------------------------------------------
 
 

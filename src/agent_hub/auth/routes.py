@@ -15,6 +15,7 @@ from starlette.requests import Request
 
 from agent_hub.auth import approval_passkeys, jobs, login, passkeys_manage, recovery, register, sessions
 from agent_hub.auth.fields import Empty
+from agent_hub.events.routes import parse_count
 from agent_hub.http.context import Context, CurrentPrincipal
 from agent_hub.http.pipeline import limit_source
 from agent_hub.http.routing import HubRouter
@@ -35,8 +36,17 @@ async def register_finish(
 
 
 @router.get("/v1/me/approval-passkeys", auth="browser", right="user", read_resource="me.approval_passkeys")
-async def approval_passkeys_list(context: Context, principal: CurrentPrincipal) -> dict[str, Any]:
-    return await asyncio.to_thread(approval_passkeys.listing, context, principal)
+async def approval_passkeys_list(
+    context: Context,
+    principal: CurrentPrincipal,
+    limit: str | None = None,
+    after: str | None = None,
+    first: str | None = None,
+) -> dict[str, Any]:
+    size = parse_count(limit, approval_passkeys.PAGE_MAX, 1, approval_passkeys.PAGE_MAX)
+    start = None if after is None else approval_passkeys.decode_cursor(after)
+    front = None if first is None else approval_passkeys.decode_first(first)
+    return await asyncio.to_thread(approval_passkeys.listing, context, principal, limit=size, after=start, first=front)
 
 
 @router.post("/v1/me/approval-passkeys/register/begin", auth="browser", right="user")

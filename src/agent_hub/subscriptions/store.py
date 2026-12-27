@@ -46,7 +46,7 @@ readings are kept with the record (`subscription_quota`), those of its primary o
 from __future__ import annotations
 
 import json
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
@@ -232,13 +232,22 @@ def access_keys(identity: Identity) -> list[str]:
 
 
 def rows_for(
-    connection: Connection, user: UUID, now: datetime, identities: list[Identity] | None = None
+    connection: Connection,
+    user: UUID,
+    now: datetime,
+    identities: list[Identity] | None = None,
+    *,
+    held: Mapping[str, list[limits.Limit]] | None = None,
 ) -> list[dict[str, Any]]:
     """`GET /v1/me/subscriptions` (module docstring); `identities`: the user's records when the caller read them
     already (`owner_records`), so they are read once. Also the rows of an organization's records of both programs
     (`orgowned.org_records`), in the same statements: a record of the second program is judged as a further one, and the
     limits of its primary one are those under its ID and under the family's key of the organization, as the access
-    decision reads them (`agent_hub.models.access.org_program_step`)."""
+    decision reads them (`agent_hub.models.access.org_program_step`). `held`: the limits that hold for the keys of
+    every record (`access_keys`) and for the owner's own one, when the caller read them already (`limits.active`).
+    Nothing is read for no record."""
+    if identities is not None and not identities:
+        return []
     readings = _further_readings(connection, "owner_id = %s", user)
     duplicate = bool(duplicate_owners(connection, [user]))
     needs = need.of_owner(connection, user)
@@ -247,19 +256,22 @@ def rows_for(
     # owner's key (`limits.own_key`, ended by `limits.renewed`)
     own = limits.own_key(user)
     keys = {identity.id: access_keys(identity) for identity in records}
-    active = limits.active(connection, [own, *(key for found in keys.values() for key in found)], now)
+    asked = [own, *(key for found in keys.values() for key in found)]
+    active = limits.active(connection, asked, now) if held is None else held
     found = []
     for identity in records:
-        held = [limit for key in keys[identity.id] for limit in active.get(key, [])]
-        blocked = blocked_since(held)
+        its = [limit for key in keys[identity.id] for limit in active.get(key, [])]
+        blocked = blocked_since(its)
         if identity.primary and identity.kind == SUBSCRIPTION:
             reading = _primary_reading(connection, user)
-            state = None if reading is None else own_usage(connection, user, reading["windows"], now)
-            fable = None if reading is None else own_usage(connection, user, reading["windows"], now, fable=True)
+            state, fable = (
+                None if reading is None else own_usage(connection, user, reading["windows"], now, fable=f, held=its)
+                for f in (False, True)
+            )
         else:
             reading = readings.get(identity.id)
             # the state everybody reads, with the limit the hub keeps centrally (ADR-818 section 6)
-            windows, limit = None if reading is None else reading["windows"], limits.state(held)
+            windows, limit = None if reading is None else reading["windows"], limits.state(its)
             state = further_state(windows, now, limit)
             fable = further_state(windows, now, limit, fable=True)
         row = {**subscription_meta(identity), "reading": reading, "state": state, "fable_state": fable}

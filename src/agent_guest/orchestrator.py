@@ -1046,7 +1046,11 @@ class Orchestrator:
                 self._save(None)
                 raise OrchestratorError("unavailable") from None
             self._unlisted[session_id] = None  # before the answer: the runner may hand a prompt over right after it
-            self._save(claimed)
+            try:
+                self._save(claimed)
+            except BaseException:
+                del self._unlisted[session_id]  # no reload follows, so nothing would end the wait
+                raise
         self.spawn(lambda: self._reload_when_idle(claimed))
 
     def _end(self, record: Record) -> None:

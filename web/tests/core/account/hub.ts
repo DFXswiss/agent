@@ -24,6 +24,7 @@ import { entryHash } from '../../../src/core/log/entries';
 import { requestText, responseText, sha256Hex } from '../../../src/core/net/responseCheck';
 import { sessionKeyId } from '../../../src/core/passkey/statement';
 import fixture from '../../fixtures/net/signing.json';
+import { keysAnswer } from '../release/key-pages';
 
 export const ORIGIN = 'https://hub.example:8443';
 export const HOST = 'hub.example:8443';
@@ -60,6 +61,10 @@ export interface SimUser {
   recoveryRotation?: string | null;
   /** The active approval passkeys (ADR-849 section 5), oldest first: b64u credential ID and 65-byte public point. */
   approvalKeys?: { id: string; point: string }[];
+  /** The sign-in passkeys that can approve, most recently used first, and how many cannot (a key that is not ES256). A
+   *  test sets them: the fake authenticator's sign-in passkeys have no key of their own. */
+  signInKeys?: { id: string; point: string }[];
+  signInUnusable?: number;
 }
 
 export interface SimOrg {
@@ -261,14 +266,21 @@ export class SimHub {
       };
     }
     if (method === 'GET' && path === '/v1/me/approval-passkeys') {
-      return (_b, user) => ({
-        rp_id: 'hub.example',
-        approval_passkeys: (user!.approvalKeys ?? []).map((key) => ({
-          credential_id: key.id,
-          public_key: key.point,
-          created_at: formatTime(T0),
-        })),
+      const listed = (key: { id: string; point: string }) => ({
+        credential_id: key.id,
+        public_key: key.point,
+        created_at: formatTime(T0),
       });
+      return (_b, user, target) =>
+        keysAnswer(
+          {
+            rpId: 'hub.example',
+            signIn: (user!.signInKeys ?? []).map(listed),
+            dedicated: (user!.approvalKeys ?? []).map(listed),
+            unusable: user!.signInUnusable ?? 0,
+          },
+          target,
+        );
     }
     if (method === 'POST' && path === '/v1/me/approval-passkeys/register/begin') {
       return (body, user) => this.#approvalBegin(body as Record<string, unknown>, user!);
