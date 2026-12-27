@@ -6,16 +6,20 @@ belongs to its user, and what is no longer kept is ordered anew."""
 
 from __future__ import annotations
 
+import gc
 import threading
 import time
+import weakref
 from collections.abc import Callable, Iterator
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, wait
+from datetime import timedelta
 from typing import Any
 from uuid import UUID, uuid4
 
 import httpx
 import pytest
 
+from agent_hub.crypto.encoding import format_time, parse_time
 from agent_hub.errors import HubError
 from agent_hub.http import timing
 from agent_hub.subscriptions import orders, summary
@@ -181,6 +185,87 @@ def test_a_user_with_too_many_waiting_orders_loses_the_oldest_and_nobody_else_on
     assert other.answer.result(WAIT) == b"other"
 
 
+def test_nothing_of_a_dropped_order_stays(hub_context: _Hub, held: _Held) -> None:
+    """While the thread is held a user asks for ever other figures: only the orders kept for them hold their work."""
+
+    class Work:
+        def __call__(self) -> bytes:
+            return b""
+
+    seen: list[weakref.ref[Work]] = []
+    for number in range(200):
+        work = Work()
+        seen.append(weakref.ref(work))
+        _place(hub_context, str(number), work=work)
+        del work
+    gc.collect()
+    assert [ref() is not None for ref in seen] == [False] * (200 - orders.WAITING) + [True] * orders.WAITING
+    held.free()
+
+
+def test_the_answers_are_trimmed_when_they_are_made(
+    hub_context: _Hub, held: _Held, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Without a further request, too."""
+    monkeypatch.setattr(orders, "KEPT", 3)
+    placed = [_place(hub_context, "a", uuid4()) for _ in range(6)]
+    held.free()
+    for order in placed:
+        order.answer.result(WAIT)
+    assert [order.id in orders._ORDERS for order in placed] == [False] * 3 + [True] * 3
+
+
+def test_an_order_being_made_is_not_dropped_and_the_stop_waits_for_it() -> None:
+    """Its user leaves more orders than are kept while it is made: the oldest waiting one goes, never this one."""
+    context, begun, go = _Hub(), threading.Event(), threading.Event()
+
+    def work() -> bytes:
+        begun.set()
+        assert go.wait(WAIT)
+        return b"made"
+
+    running = _place(context, "running", work=work)
+    assert begun.wait(WAIT)
+    waiting = [_place(context, str(number)) for number in range(orders.WAITING + 3)]
+    assert orders.find(context, USER, running.id) is running
+    assert [order.answer.cancelled() for order in waiting] == [True] * 3 + [False] * orders.WAITING
+    with ThreadPoolExecutor(1) as pool:
+        stopping = pool.submit(orders.stop, context)
+        time.sleep(0.05)
+        assert not stopping.done()
+        go.set()
+        stopping.result(WAIT)
+    assert running.answer.result(0) == b"made"
+    assert all(order.answer.cancelled() for order in waiting)
+
+
+def test_many_requests_and_stops_at_once_lose_no_order() -> None:
+    """Sharing, dropping, taking and stopping at the same time: every order ends, made or dropped, and after the stop of
+    its hub no work of it runs."""
+    hubs = [_Hub() for _ in range(4)]
+    stopped: set[int] = set()
+    late: list[int] = []
+
+    def ask(number: int) -> list[orders.Order]:
+        hub = hubs[number]
+
+        def work() -> bytes:
+            if number in stopped:
+                late.append(number)
+            return b""
+
+        found = [_place(hub, str(turn % 13), work=work) for turn in range(400)]
+        orders.stop(hub)
+        stopped.add(number)
+        return found
+
+    with ThreadPoolExecutor(len(hubs)) as pool:
+        placed = [order for orders_of in pool.map(ask, range(len(hubs))) for order in orders_of]
+    assert all(order.answer.done() for order in placed)
+    assert late == []
+    assert not any(order.context in hubs for order in orders._ORDERS.values())
+
+
 def test_a_stopping_hub_waits_for_the_order_being_made_and_drops_its_others() -> None:
     context, begun, go = _Hub(), threading.Event(), threading.Event()
     ended: list[str] = []
@@ -259,6 +344,34 @@ def test_the_request_makes_no_figure_and_the_order_gives_them(keys: Keys, held: 
     assert len(reads) == 2
 
 
+@pytest.mark.parametrize("fails", [False, True])
+def test_the_request_that_leaves_an_order_names_it_also_when_its_answer_is_there_at_once(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch, fails: bool
+) -> None:
+    writer = keys.bill.meter.scene.writer
+    place = orders.place
+
+    def at_once(context: Any, user: UUID, asked: Any, work: Callable[[], bytes]) -> orders.Order:
+        def run() -> bytes:
+            if fails:
+                raise HubError("unavailable")
+            return work()
+
+        order = place(context, user, asked, run)
+        wait([order.answer], WAIT)
+        return order
+
+    monkeypatch.setattr(orders, "place", at_once)
+    placed = _first(writer)
+    assert placed.status_code == 200, placed.text
+    order = placed.json()["order"]
+    assert (placed.json()["general"], order["state"]) == (None, "working")
+    fetched = _first(writer, order=order["id"])
+    assert fetched.status_code == (503 if fails else 200)
+    if not fails:
+        assert fetched.json()["general"]["subscriptions"] == []
+
+
 def test_the_figures_are_never_older_than_the_request(keys: Keys, held: _Held) -> None:
     """A record stored after an earlier read and before the request is in its answer, also when that request shares the
     waiting order of the earlier one."""
@@ -274,6 +387,24 @@ def test_the_figures_are_never_older_than_the_request(keys: Keys, held: _Held) -
     later = _first(writer).json()["order"]["id"]
     assert later != earlier
     assert {item["key"] for item in _fetched(writer, later)["general"]["subscriptions"]} == {record, second}
+
+
+def test_the_figures_are_those_of_the_time_the_work_begins(keys: Keys, held: _Held) -> None:
+    """An order that waited ten minutes: its answer is of the time it was made, and a span without `until` ends then;
+    one with `until` ends where it was asked to."""
+    writer = keys.bill.meter.scene.writer
+    asked = keys.hub.clock()
+    span = {"since": format_time(asked - timedelta(hours=1)), "step": "300"}
+    closed = {**span, "until": format_time(asked)}
+    opened, ended = (_first(writer, **params).json()["order"]["id"] for params in (span, closed))
+    keys.hub.clock.advance(600)
+    now = keys.hub.clock()
+    held.free()
+    answers = _fetched(writer, opened, **span), _fetched(writer, ended, **closed)
+    assert [answer["at"] for answer in answers] == [format_time(now)] * 2
+    until = [parse_time(answer["general"]["history"]["until"]) for answer in answers]
+    assert now <= until[0] < now + timedelta(seconds=300)
+    assert asked <= until[1] < asked + timedelta(seconds=300)
 
 
 def test_an_unknown_order_and_one_of_another_user_start_the_callers_own(keys: Keys) -> None:

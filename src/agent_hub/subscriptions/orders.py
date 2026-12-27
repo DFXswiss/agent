@@ -12,6 +12,9 @@ here (`place`) and answers at once with its ID and its state; one thread of this
 - **The order of arrival.** Every order is worked off in it; none is refused and none has a time limit. A user with more
   than `WAITING` orders not begun yet - more than any client leaves - loses the oldest of them, and a request that still
   asks for that one leaves a new order.
+- **One lock** holds the orders that wait and the one being made: the thread takes the next one, a request shares or
+  drops one, and the stop finds the one being made under it. So an order whose work began is neither shared nor dropped,
+  and nothing of a dropped one stays.
 - **The answers** lie only in the memory of the process (exactly one hub process serves a database): `KEPT_SECONDS`
   after they were made and at most `KEPT` of them. What is no longer kept, also after a restart of the hub, is an
   unknown order: the client's next request leaves a new one.
@@ -24,10 +27,10 @@ import re
 import secrets
 import threading
 import time
-from collections import OrderedDict
+from collections import OrderedDict, deque
 from collections.abc import Callable, Hashable
 from concurrent.futures import Future, ThreadPoolExecutor, wait
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 from uuid import UUID
 
@@ -55,7 +58,9 @@ class Order:
     context: Any
     user: UUID
     asked: Hashable
-    answer: Future[bytes]
+    work: Callable[[], bytes] | None
+    """What makes the answer; None once the thread took it."""
+    answer: Future[bytes] = field(default_factory=Future)
     ended: float | None = None
 
     @property
@@ -71,23 +76,59 @@ class Order:
 _worker = ThreadPoolExecutor(max_workers=WORKERS, thread_name_prefix="agent-hub-summary")
 _LOCK = threading.Lock()
 _ORDERS: OrderedDict[str, Order] = OrderedDict()
-"""The orders this process keeps, oldest first."""
+"""The orders this process keeps, oldest first: those that wait, the one being made and the answers."""
+_WAITING: deque[Order] = deque()
+"""The orders whose work has not begun, in the order of arrival."""
+_busy = [False]
+"""Whether the thread works the waiting orders off (`_work_off`): it is started for the first one."""
 
 
-def _dropped(found: list[Order]) -> None:
-    for order in found:
-        order.answer.cancel()  # one that runs or ended goes on: only nobody finds it any more
-        _ORDERS.pop(order.id, None)
+def _drop(order: Order) -> None:
+    """Under the lock: an order that waits, or one with its answer."""
+    if order.waiting:
+        _WAITING.remove(order)
+        order.work = None
+        order.answer.cancel()
+    _ORDERS.pop(order.id, None)
 
 
 def _tidy() -> None:
-    """Drop the answers that are no longer kept (module docstring)."""
+    """Under the lock: drop the answers that are no longer kept (module docstring)."""
     clock = monotonic()
     ended = [order for order in _ORDERS.values() if order.ended is not None]
-    late = [order for order in ended if order.ended is not None and clock - order.ended > KEPT_SECONDS]
-    _dropped(late)
-    kept = [order for order in ended if order.id in _ORDERS]
-    _dropped(kept[: max(0, len(kept) - KEPT)])
+    for position, order in enumerate(ended):
+        late = order.ended is not None and clock - order.ended > KEPT_SECONDS
+        if late or position < len(ended) - KEPT:
+            _drop(order)
+
+
+def _work_off() -> None:
+    """The thread: make the answers in the order of arrival until none waits."""
+    while True:
+        with _LOCK:
+            if not _WAITING:
+                _busy[0] = False
+                return
+            order = _WAITING.popleft()
+            order.answer.set_running_or_notify_cancel()
+            work, order.work = order.work, None
+        _make(order, work)
+
+
+def _make(order: Order, work: Callable[[], bytes] | None) -> None:
+    made, failure = b"", None
+    try:
+        assert work is not None
+        made = work()
+    except BaseException as error:  # the answer of the request that fetches it, whatever it is
+        failure = error
+    with _LOCK:
+        order.ended = monotonic()
+        _tidy()
+    if failure is None:
+        order.answer.set_result(made)
+    else:
+        order.answer.set_exception(failure)
 
 
 def place(context: Any, user: UUID, asked: Hashable, work: Callable[[], bytes]) -> Order:
@@ -95,18 +136,19 @@ def place(context: Any, user: UUID, asked: Hashable, work: Callable[[], bytes]) 
     answer after this request. It never waits for an order."""
     with _LOCK:
         _tidy()
-        waiting = [
-            order for order in _ORDERS.values() if order.context is context and order.user == user and order.waiting
-        ]
+        waiting = [order for order in _WAITING if order.context is context and order.user == user]
         for order in waiting:
             if order.asked == asked:
                 return order
-        _dropped(waiting[: max(0, len(waiting) - WAITING + 1)])
+        for order in waiting[: max(0, len(waiting) - WAITING + 1)]:
+            _drop(order)
         # the thread carries no context: its statements count under `OWNER` and not under this request
-        answer = _worker.submit(timing.owned("task", OWNER, work))
-        order = Order(secrets.token_urlsafe(16), context, user, asked, answer)
+        order = Order(secrets.token_urlsafe(16), context, user, asked, timing.owned("task", OWNER, work))
         _ORDERS[order.id] = order
-    answer.add_done_callback(lambda _answer: setattr(order, "ended", monotonic()))
+        _WAITING.append(order)
+        if not _busy[0]:
+            _busy[0] = True
+            _worker.submit(_work_off)
     return order
 
 
@@ -126,6 +168,11 @@ def stop(context: Any) -> None:
     """Drop the orders of this hub and wait for the one being made. The hub calls it in its stop, before its pool
     closes."""
     with _LOCK:
-        found = [order for order in _ORDERS.values() if order.context is context]
-        _dropped(found)
-    wait([order.answer for order in found if not order.answer.cancelled()])
+        made = []
+        for order in [order for order in _ORDERS.values() if order.context is context]:
+            if order.answer.running():
+                made.append(order.answer)
+                _ORDERS.pop(order.id)
+            else:
+                _drop(order)
+    wait(made)

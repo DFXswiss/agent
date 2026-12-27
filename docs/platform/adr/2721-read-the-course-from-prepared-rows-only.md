@@ -95,8 +95,10 @@ Neither the page size nor autovacuum caused it; the first reads of a server that
       The client asks again with that ID and its other parameters unchanged until the answer holds the figures.
     - One thread of the hub (`agent-hub-summary`) reads, computes and encodes the answers one after the other, outside every request.
       The request that fetches one sends the prepared bytes.
-    - An order's work begins after the request that left it, so no figure is older than its request.
+    - An order's work begins after the request that left it, and its figures are those of the time it begins, so no figure is older than its request.
+      A span without an end ends at that time as well.
       Requests of one user for the same figures share an order that has not begun, and never one that has.
+      One lock holds the orders that wait and the one being made, so none changes between the two while a request shares or drops it, and the hub's stop finds the one being made.
     - An order belongs to the user who left it; anybody else's request with its ID leaves an order of its own.
     - An answer lies in the memory of the process for 60 seconds, at most 64 of them.
       An order no longer kept, also after a restart of the hub, is an unknown one, and the request with it leaves a new one.
@@ -144,7 +146,7 @@ Rejected:
   Each of them meets a new connection without caches and reads from the disk, at the same time as the other five.
   That is a remaining violation of ADR-1191; this decision does not excuse it.
   That was measured before decision 10, with the work of the summary inside its requests.
-  With decision 10 none of 223 requests of the summary went over with six at once right after such a restart, at most 59.5 ms, and none of 5,275 without a restart with up to ten at once, at most 91.5 ms ([F-PR3134](../hub-call-inventory/F-PR3134.md)).
+  With decision 10 none of 243 requests of the summary went over with six at once right after such a restart, at most 54.6 ms, and none of 5,345 without a restart with up to ten at once, at most 94.2 ms ([F-PR3134](../hub-call-inventory/F-PR3134.md)).
 - A push waits at most 4.0 ms for the device's row a step of the backfill holds ([F-PR2958](../hub-call-inventory/F-PR2958.md)).
 - A single request still goes over 100 ms when one of its commits meets a stall of the disk: in a test VM at most 192.2 ms, 139.2 ms of it the `COMMIT`, and at most 454.0 ms on develop without this change (F-PR2721).
   The disk of that VM stalls without PostgreSQL as well, and develop without this change fails the same test.

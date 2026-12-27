@@ -326,8 +326,8 @@ async def get_subscriptions_summary(
     found = orders.find(context, user, order)
     if found is None:
         params = {"names": names, "since": since, "until": until, "step": step, "ahead": ahead, "variant": variant}
-        found = _ordered(context, user, summary.checked(params, now), tuple(params.values()), now)
-    if found.answer.done():
+        found = _ordered(context, user, summary.checked(params, now), tuple(params.values()))
+    elif found.answer.done():
         return Response(found.answer.result(), media_type="application/json")
     placed = {"id": found.id, "state": found.state}
     return Response(
@@ -335,24 +335,25 @@ async def get_subscriptions_summary(
     )
 
 
-def _ordered(
-    context: HubContext, user: UUID, query: summary.Query, asked: tuple[str | None, ...], now: datetime
-) -> orders.Order:
-    """The order of the summary for `query`, asked at `now` (`orders.place`)."""
+def _ordered(context: HubContext, user: UUID, query: summary.Query, asked: tuple[str | None, ...]) -> orders.Order:
+    """The order of the summary for `query` (`orders.place`). Its figures are those of the time its work begins, so also
+    a request that shares a waiting order gets none older than itself."""
     held = context.config.features.enabled(URGENCY_QUOTA_PAUSE)
     programs = context.config.features.enabled(MULTI_AGENT)
 
-    def work(connection: Any) -> tuple[summary.Inputs, dict[str, Any] | None]:
+    def work(connection: Any, begun: summary.Query, now: datetime) -> tuple[summary.Inputs, dict[str, Any] | None]:
         platform = platform_state(connection, context.config.platform_root_key)
         holds = urgency.summary_holds(connection, user, now) if held else None
-        return summary.read(connection, user, query, platform, now, programs=programs), holds
+        return summary.read(connection, user, begun, platform, now, programs=programs), holds
 
     def answer() -> bytes:
+        now = context.clock()
+        begun = query.begun(now)
         # the reads in the transaction; the computation (the course of up to 400 steps) and its encoding after it, once
         # the connection is given back
         with context.pool.connection() as connection, connection.transaction():
-            inputs, holds = work(connection)
-        body = summary.compute(inputs, query, now)
+            inputs, holds = work(connection, begun, now)
+        body = summary.compute(inputs, begun, now)
         if holds is not None:
             body["urgency_holds"] = holds
         return _json(body)

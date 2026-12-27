@@ -190,6 +190,15 @@ class Query:
     variants: tuple[bool, ...] = (False, True)
     """The variants of the switch "Fable" the answer computes (`variant`): both by default, else the one asked for;
     the other one is null in the answer."""
+    open_end: bool = False
+    """A span asked for without `until` ends when its work begins (`begun`)."""
+
+    def begun(self, now: datetime) -> Query:
+        """The query whose work begins at `now`, after the request that asked for it (`agent_hub.subscriptions.orders`).
+        The span was checked at the request; `stepcourse.held` keeps its steps within their bound."""
+        if self.span is None or not self.open_end:
+            return self
+        return replace(self, span=replace(self.span, until=max(self.span.until, now)))
 
 
 AHEAD_RE = re.compile(r"^[1-9][0-9]{0,7}$")
@@ -225,7 +234,7 @@ def checked(params: Mapping[str, str | None], now: datetime) -> Query:
         names[record] = key
     since, until, step = params.get("since"), params.get("until"), params.get("step")
     span = None if since is None and until is None and step is None else history.checked(since, until, step, now)
-    return Query(names, span, _ahead(params.get("ahead"), span), _variants(params.get("variant")))
+    return Query(names, span, _ahead(params.get("ahead"), span), _variants(params.get("variant")), until is None)
 
 
 VARIANTS = {"general": (False,), "fable": (True,)}

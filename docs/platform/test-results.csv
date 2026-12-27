@@ -147,7 +147,7 @@ hub/models: replay and refusals,2026-12-26T16:07:13Z,145.602,2,pass,
 
 hub/models: reviews,2026-12-27T02:29:05Z,661.897,4,fail,2027-01-24T00:00:00Z
 
-hub/models: subscriptions,2026-12-27T03:20:10Z,361.379,4,pass,
+hub/models: subscriptions,2026-12-27T04:27:00Z,324.292,4,pass,
 
 hub/monitor operations,2026-12-27T01:30:00Z,186.587,4,pass,
 
@@ -215,7 +215,7 @@ hub/stream,2026-12-26T18:12:29Z,165.177,4,fail,2027-01-10T00:00:00Z
 
 hub/stream: terminal,2026-12-25T03:53:59Z,15.366,4,pass,
 
-hub/subscriptions,2026-12-27T03:15:00Z,424.249,4,pass,
+hub/subscriptions,2026-12-27T04:23:25Z,280.538,4,pass,
 
 hub/supervision,2026-12-26T16:49:43Z,160.712,2,pass,
 
