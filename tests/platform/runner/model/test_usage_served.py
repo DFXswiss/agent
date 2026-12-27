@@ -1,19 +1,21 @@
 """U-RUN-model (KOR-75, ADR-103 section 1): towards a hub whose device state has `subscriptions.api >= 2` a `usage`
-item names the Claude subscription record that served the request (`model.served`): the owner's own primary record,
+item names the subscription record that served the request (`model.served`): the owner's own primary record,
 the record of a shared pool entry `sub-<id>` - also after the renewal dropped the binding (the label and access key
-the last resolution stored, ADR-103 section 5) -, and nothing for a token file of the operator, for a session without
-a stored label that was provisioned from the pool once, or for any other access; an older hub gets no
-`subscription_id`."""
+the last resolution stored, ADR-103 section 5) -, the record a session of the second program runs
+on, and nothing for a token file of the operator, for a session without a stored label that was provisioned from the
+pool once, or for any other access; an older hub gets no `subscription_id`."""
 
 from __future__ import annotations
 
 from datetime import UTC, datetime
+from types import SimpleNamespace
 from typing import Any
 
+import pytest
 from psycopg.types.json import Jsonb
 
 from agent_runner.crypto.ids import uuid7
-from agent_runner.model import served
+from agent_runner.model import access, orders, served
 from agent_runner.sessions.records import LocalSession
 
 from ..model.kit import ALICE, FLASH, Env
@@ -43,6 +45,55 @@ def _session(model_access: str | None = "subscription", owner: str | None = ALIC
         ready_at=None,
         ended_at=None,
     )
+
+
+SECOND = "01930001-0000-7000-8000-0000000000c2"
+OWN_SECOND = "01930001-0000-7000-8000-0000000000c3"
+CODEX = "codex-app-server"
+
+
+def _order(source: str | None, kind: str = "subscription", record: str | None = None) -> orders.Order:
+    return orders.Order(seq=1, kind=kind, source=source, subscription_id=record)
+
+
+@pytest.mark.parametrize(
+    ("given", "stamp", "program", "expected"),
+    [
+        # the organization's subscription: the record the order names, opened here or in the relay form
+        (_order(orders.SHARED, record=SECOND), {"record": SECOND}, CODEX, SECOND),
+        (_order(orders.SHARED, record=SECOND), {"grant": "g"}, CODEX, SECOND),
+        (_order(orders.SHARED, record=SECOND), {"grant": "g"}, None, SECOND),
+        # the owner's own: the record it was opened from, in the relay form the owner's cached one of the family
+        (_order(orders.OWN), {"record": SECOND}, CODEX, SECOND),
+        (_order(orders.OWN), {"opened": RECORD}, None, RECORD),
+        (_order(orders.OWN), {"grant": "g"}, CODEX, OWN_SECOND),
+        (_order(orders.OWN), {"grant": "g"}, "claude-code", RECORD),
+        (_order(orders.OWN), {"grant": "g"}, "antigravity-cli", None),  # no record of its family on a device
+        # a token file of the operator and every access that is no subscription name none
+        (orders.Order(seq=1, kind="subscription", source=orders.FILE, file="team"), {}, None, None),
+        (_order(orders.OWN, "api_key"), {"access": "api_key", "record": SECOND}, CODEX, None),
+        (_order(None, "platform"), {"access": "platform"}, None, None),
+    ],
+)
+def test_the_record_a_carried_out_order_runs_the_session_on_is_kept(
+    store_dsn: str, given: orders.Order, stamp: dict[str, Any], program: str | None, expected: str | None
+) -> None:
+    async def body(env: Env) -> None:
+        session = _session()
+        async with env.pool.connection() as conn:
+            await _stored(conn, session, "subscription", None)
+            await conn.execute("UPDATE runner.session SET served_record = 'before' WHERE id = %s", (session.id,))
+            for kind, record in (("claude_subscription", RECORD), ("openai_subscription", OWN_SECOND)):
+                await conn.execute(
+                    "INSERT INTO runner.credential_cache (owner_id, kind, version, record) VALUES (%s, %s, 1, %s)",
+                    (ALICE, kind, Jsonb({"header": {"id": record}})),
+                )
+        held = access.Stamp(**{"access": "subscription", "owner_id": ALICE, **stamp})
+        for _again in range(2):  # the same order again changes nothing
+            await served.keep(SimpleNamespace(context=env.context), session.id, ALICE, given, held, program=program)
+        assert await env.rows("SELECT served_record FROM runner.session") == [(expected,)]
+
+    run(store_dsn, body)
 
 
 def test_api_needs_version_two() -> None:
@@ -165,11 +216,24 @@ def test_a_pool_session_whose_binding_was_dropped_still_names_its_subscription(s
             )
             assert await served.subscription(conn, bound) == RECORD
             # a session of the second program (its own record or its organization's subscription, ADR-1882 as
-            # amended): no Claude record serves it, whatever label it keeps; the first program's names its record
-            for program, expected in (("codex-app-server", None), ("claude-code", RECORD)):
+            # amended) names the record its last order ran it on, never the owner's record of the first program; the
+            # first program's names its record
+            for program, kept, expected in (
+                ("codex-app-server", None, None),  # no order was carried out since the migration
+                ("codex-app-server", SECOND, SECOND),
+                ("claude-code", SECOND, RECORD),
+            ):
                 further = _session()
                 await _stored(conn, further, "subscription", None)
-                await conn.execute("UPDATE runner.session SET agent_program = %s WHERE id = %s", (program, further.id))
+                await conn.execute(
+                    "UPDATE runner.session SET agent_program = %s, served_record = %s WHERE id = %s",
+                    (program, kept, further.id),
+                )
                 assert await served.subscription(conn, further) == expected, program
+            # the relay form of a subscription of the pool keeps no access key: the kept record names it
+            relayed = _session()
+            await _stored(conn, relayed, "operator", None)
+            await conn.execute("UPDATE runner.session SET served_record = %s WHERE id = %s", (SECOND, relayed.id))
+            assert await served.subscription(conn, relayed) == SECOND
 
     run(store_dsn, body)

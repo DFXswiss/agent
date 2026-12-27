@@ -2,6 +2,7 @@
 
 Status: Accepted (2026-12-26), on the owner's order of 2026-12-25.
 It extends [ADR-1137](1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md) sections 3 and 4.
+Amended by [ADR-3245](3245-two-branches-never-conflict-in-a-result-list.md) (2026-12-27): a list may have a folder of entries, which the same two queries read, and one ID stands for the file with its folder.
 
 - [KONZEPT](../KONZEPT.md): [E-54](../KONZEPT.md#e-54), [E-59](../KONZEPT.md#e-59), [E-66](../KONZEPT.md#e-66), [E-67](../KONZEPT.md#e-67)
 - Deviates from DESIGN.md: no
@@ -35,7 +36,7 @@ It extends [ADR-1137](1137-the-hub-keeps-the-pull-requests-of-the-core-repositor
    The hub keeps the values of these two lists and no other content of a repository, and never the file itself.
    This is an exception to [E-67](../KONZEPT.md#e-67) by the owner's decision of 2026-12-26 („mach alles vollständig!“, on the question whether the hub may store the values of exactly these two lists).
 7. A file that is no text, or has another header, a row without a name or with one over 1,024 bytes, or more than 5,000 rows, is refused as a whole, and the rows of the last file stay.
-   So is a file over 512,000 bytes: GitHub cuts a longer text, and the bound limits what one file makes the database write (since #3284).
+   So is a list over 512,000 bytes, its entries (ADR-3245) merged into it: GitHub cuts a longer text of one file, and the bound limits what one list makes the database write (since #3284).
    It is read again only once the file changes, also after a release that would accept it.
 8. A failed read of the lists neither fails the reconciliation nor counts as a failed read of the repository, because no pull request rests on it.
    The next reconciliation names the files again.
