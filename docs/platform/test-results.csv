@@ -107,7 +107,7 @@ hub/devices,2026-12-27T05:53:35Z,336.373,8,fail,2027-01-10T00:00:00Z
 
 hub/early stop,2026-12-25T14:38:40Z,203.858,2,pass,
 
-hub/evaluation and glance,2026-12-27T04:37:44Z,121.551,2,fail,2027-01-10T00:00:00Z
+hub/evaluation and glance,2026-12-27T08:21:11Z,124.621,4,pass,
 
 hub/failover,2026-12-27T06:11:12Z,104.813,2,pass,
 
