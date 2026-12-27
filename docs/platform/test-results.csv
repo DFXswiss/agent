@@ -125,7 +125,7 @@ hub/main agents and me,2026-12-26T20:06:23Z,80.296,2,pass,
 
 hub/measuring runs,2026-12-27T06:27:10Z,59.122,4,pass,
 
-hub/merging,2026-12-27T05:40:41Z,469.482,4,fail,2027-01-10T00:00:00Z
+hub/merging,2026-12-27T07:02:34Z,388.701,4,fail,2027-01-10T00:00:00Z
 
 hub/merging: merge managers,2026-12-25T02:47:11Z,113.112,4,pass,
 
@@ -185,13 +185,13 @@ hub/profiles and reports,2026-12-26T20:20:24Z,169.956,2,pass,
 
 hub/pull request flow,2026-12-27T05:47:08Z,272.152,4,pass,
 
-hub/pulls,2026-12-27T04:39:13Z,247.293,4,fail,2027-01-10T00:00:00Z
+hub/pulls,2026-12-27T07:13:54Z,286.338,4,pass,
 
 hub/pulls: open counts and age filter,2026-12-25T03:38:03Z,135.444,4,pass,
 
 hub/pulls: routes,2026-12-27T04:43:17Z,453.833,4,pass,
 
-hub/records,2026-12-27T05:00:19Z,148.580,4,pass,
+hub/records,2026-12-27T06:55:31Z,122.361,4,pass,
 
 hub/requests,2026-12-26T11:39:53Z,59.974,2,pass,
 
