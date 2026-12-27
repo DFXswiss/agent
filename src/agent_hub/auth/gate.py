@@ -40,7 +40,7 @@ from agent_core.signing import (
     response_text,
     sha256_hex,
 )
-from agent_hub.auth.keys import KEY_ID_RE, KeyContext, KeyResolver, Principal, Verify, resolver_for
+from agent_hub.auth.keys import KEY_ID_RE, KeyContext, KeyResolver, Principal, ResolvedKey, Verify, resolver_for
 from agent_hub.clock import epoch_seconds
 from agent_hub.errors import HubError
 from agent_hub.http.context import PENDING_KEY, PRINCIPAL_KEY, SIGNED_KEY
@@ -127,8 +127,9 @@ def check_time(context: KeyContext, signed: SignedHeaders) -> None:
         raise HubError("time_skew")
 
 
-async def verify_with(context: KeyContext, scope: Scope, signed: SignedHeaders, body: bytes, verify: Verify) -> None:
-    """Checks 3 to 5: time window, signature over the received request, nonce."""
+def _verify(context: KeyContext, scope: Scope, signed: SignedHeaders, body: bytes, verify: Verify) -> None:
+    """Checks 3 to 5: time window, signature over the received request, nonce. It records the nonce in the database, so
+    it runs in a worker thread."""
     now = context.clock()
     check_time(context, signed)
     method = scope.get("method", "GET")
@@ -143,7 +144,7 @@ async def verify_with(context: KeyContext, scope: Scope, signed: SignedHeaders, 
     )
     if not verify(signed.signature, text):
         raise HubError("signature_invalid")
-    if not await asyncio.to_thread(insert_nonce, context.pool, signed.key_id, signed.nonce, now):
+    if not insert_nonce(context.pool, signed.key_id, signed.nonce, now):
         raise HubError("nonce_replayed")
 
 
@@ -157,10 +158,19 @@ async def verify_request(
     """The whole gate for a request whose key a resolver knows; the principal on success."""
     check_time(context, signed)
     resolver = resolver_for(resolvers, signed.key_id)
-    resolved = None if resolver is None else await asyncio.to_thread(resolver, context, signed.key_id)
-    if resolved is None:
+    if resolver is None:
         raise HubError("key_unknown")
-    await verify_with(context, scope, signed, body, resolved.verify)
+
+    def verified() -> ResolvedKey:
+        """The key lookup and the checks with it in one worker thread: each hand-over to a thread costs the hub's one
+        process two switches of the interpreter lock (ADR-1191)."""
+        resolved = resolver(context, signed.key_id)
+        if resolved is None:
+            raise HubError("key_unknown")
+        _verify(context, scope, signed, body, resolved.verify)
+        return resolved
+
+    resolved = await asyncio.to_thread(verified)
     if resolved.refusal is not None:
         scope[SIGNED_KEY] = signed  # the holder of the key signed it: the refusal is response-signed
         raise HubError(resolved.refusal)
@@ -176,7 +186,7 @@ async def verify_enrollment(request: Request, context: KeyContext, verify: Verif
     pending = request.scope.get(PENDING_KEY)
     if not isinstance(pending, PendingSignature) or principal.key_id != pending.signed.key_id:
         raise HubError("signature_missing")
-    await verify_with(context, request.scope, pending.signed, pending.body, verify)
+    await asyncio.to_thread(_verify, context, request.scope, pending.signed, pending.body, verify)
     request.scope[PRINCIPAL_KEY] = principal
     request.scope[SIGNED_KEY] = pending.signed
 
