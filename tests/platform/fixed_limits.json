@@ -16,8 +16,7 @@
  },
  "constants": {
   "src/agent_hub/jobs/runner.py": {
-   "JOB_WORKERS_MAX": "rate",
-   "OFFSET_MAX_SECONDS": "time"
+   "JOB_WORKERS_MAX": "rate"
   },
   "src/agent_hub/capacity/held.py": {
    "MESSAGE_MAX": "size"
