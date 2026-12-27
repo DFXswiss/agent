@@ -23,6 +23,8 @@ CHECK_LIMIT_S = 300
 MAX_LINES = 1 << 20
 """How much of the lines of a check is read."""
 OPEN_POINT_RE = re.compile(r"^[\s>*_`-]*Open for a person:(.*)$", re.MULTILINE)
+WORD_RE = re.compile(r"[^\W\d_]{4,}|\d+")
+"""The words that carry a meaning, and numbers."""
 PARTS = 3
 """`<what> | <why> | <link or command>`."""
 Run = Callable[[Path, str], tuple[int, str]]
@@ -160,9 +162,18 @@ def _holds(line: str, texts: Sequence[str]) -> bool:
     return all(text in line.casefold() for text in texts)
 
 
+def told_by_title(case: Case) -> list[str]:
+    """The words and numbers of the title the instruction does not hold. The session reads the title of its task, so a
+    title that describes the result or the trap of the case gives them away."""
+    title, prompt = (WORD_RE.findall(text.casefold()) for text in (str(case.facts["title"]), case.prompt))
+    return [word for word in title if word not in prompt]
+
+
 def proof(case: Case, graders: Path = GRADERS) -> list[str]:
-    """What is wrong with a case itself: its reference must pass every measure, its unchanged start must fail."""
-    problems = []
+    """What is wrong with a case itself: its title says no more than its instruction, its reference must pass every
+    measure, its unchanged start must fail."""
+    told = told_by_title(case)
+    problems = [f"the title says more than the instruction: {', '.join(told)}"] if told else []
     with tempfile.TemporaryDirectory(prefix="harness-proof-") as scratch:
         for name in ("start", "reference"):
             workspace = Path(scratch) / name
