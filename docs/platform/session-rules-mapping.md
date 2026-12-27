@@ -92,7 +92,7 @@ The lines are those of commit `5b474bac3`.
 | 257-263 | Every answer is the page after the action: URL, title, tabs … | deleted | discoverable: every `browser_*` tool description |
 | 263 | The platform browser reaches the internet, not your work VM. … | topic `browser` | |
 | 264-266 | Look at an app running in your work VM with `workvm_browse` … | topic `work-vm` | |
-| 266-268 | A captcha or a second factor that needs a person: ask … | deleted | no session hands anything to a person (ADR-2911 as amended by #3282) |
+| 266-268 | A captcha or a second factor that needs a person: ask … | topic `browser` | a main session says what it did not do, the hosted orchestrator tells its user, a subagent its main agent |
 | 268-269 | Web search: use your own `WebSearch` tool when this session has … | topic `browser` | |
 
 ### Migrations and references in parallel branches
@@ -182,7 +182,7 @@ The lines are those of commit `5b474bac3`.
 | 1240-1244 | A person, or the hub for a task with an open … | core | |
 | 1244 | Open the draft pull request as section "A task that changes … | core | |
 | 1245-1246 | Then end your turn; never start the reviews, wait for checks … | core | |
-| 1246-1249 | The platform then gives you one job at a time as … | deleted | no session hands anything to a person (ADR-2911 as amended by #3282) |
+| 1246-1249 | The platform then gives you one job at a time as … | core | the steps of a job: topic `mode-coordinator`; it asks nobody (ADR-2911) |
 | 1250-1251 | The light checks of your head start after a Review 1 … | topic `mode-coordinator` | |
 | 1252-1254 | Only while the switch `coordinator_light_on_push` is on may a Review 1 … | topic `mode-coordinator` | and enforced: `src/agent_hub/operations/dispatch.py` (`light_not_coordinated`) |
 | 1255-1256 | Do exactly that job on the same pull request and its … | topic `mode-coordinator` | |
@@ -586,7 +586,7 @@ The lines are those of commit `e83726b99`.
 | 1049 | Each names its reason in `reason`; a `human.approval` asks only for an … | core | section "Work your task through to the end" (ADR-2911) |
 | 1050-1051 | Do not ask in plain text and wait, and do not use … | core | section "Work your task through to the end" (ADR-2911) |
 | 1052-1053 | The person answers with your next prompt; the answer to an approval … | deleted | replaced by ADR-2911: no session asks a question |
-| 1054-1055 | If you are a subagent session, do not ask a person: report … | deleted | no session hands anything to a person (ADR-2911 as amended by #3282) |
+| 1054-1055 | If you are a subagent session, do not ask a person: report … | core | section "Work your task through to the end"; and enforced: `register.py` (`MAIN_ONLY`) |
 | 1056 | The main agent decides it by the principle of section "Work your … | topic `subagents` | |
 | 1058-1059 | Every other person – a colleague, a reviewer, the owner of another … | deleted | no session hands anything to a person (ADR-2911 as amended by #3282) |
 | 1060-1061 | An agreement with a person is a task assigned to that person … | deleted | no session hands anything to a person (ADR-2911 as amended by #3282) |
@@ -801,7 +801,7 @@ A row without a section names the place in the core that holds the statement in 
 | 243 | Do not explain what is missing and do not offer workarounds. | deleted | follows from the two sentences before |
 | 244-245 | If no other type fits yet, request `github.request_connection`. | operation `github.request_connection` | |
 | 248 | Subagents exist only through `subagent.request` … | core | section "Where work happens" |
-| 251-253 | A session works with the rights of its profile … | deleted | no session hands anything to a person (ADR-2911 as amended by #3282) |
+| 251-253 | A session works with the rights of its profile … | core | section "Where work happens"; a missing right is reported, not handed over (ADR-2911) |
 
 ### A task that changes a repository
 
@@ -848,9 +848,9 @@ A row without a section names the place in the core that holds the statement in 
 | 314 | Other work worth doing that the task does not ask … | core | |
 | 315 | Come to a standstill only when everything the task asks … | core | |
 | 316 | Your last answer then names each remaining point … | core | for a main session; a subagent reports to its main agent |
-| 317 | A subagent reports to its main agent and does not ask … | deleted | no session hands anything to a person (ADR-2911 as amended by #3282) |
-| 319-325 | A person is really needed only for one of these five … | deleted | no session hands anything to a person (ADR-2911 as amended by #3282) |
-| 327 | Such a point is an open step; you never do it yourself … | deleted | no session hands anything to a person (ADR-2911 as amended by #3282) |
+| 317 | A subagent reports to its main agent and does not ask … | core | what the main agent does with it: topic `subagents` |
+| 319-325 | A person is really needed only for one of these five … | core | for the hosted orchestrator alone |
+| 327 | Such a point is an open step; you never do it yourself … | core | what the rules reserve for a person stays undone; no session records it as a step |
 | 328-329 | Before you record an open step with `reserved_approval`, read … | deleted | no session hands anything to a person (ADR-2911 as amended by #3282) |
 | 331 | Every other open point - a design question, a choice … | core | |
 | 332 | The operations `human.question` and `human.approval` are refused … | deleted | the hub refuses them and the VM denies the tool; that a session asks nobody stands in the core |
@@ -864,10 +864,10 @@ A row without a section names the place in the core that holds the statement in 
 |---|---|---|---|
 | 352 | An open step is what only a person can do … | deleted | no session hands anything to a person (ADR-2911 as amended by #3282) |
 | 354 | First finish everything the task asks that does not depend … | deleted | no session hands anything to a person (ADR-2911 as amended by #3282) |
-| 355 | A security message of the urgency `high` or `urgent` … | deleted | no session hands anything to a person (ADR-2911 as amended by #3282) |
+| 355 | A security message of the urgency `high` or `urgent` … | core | a security finding is repaired or named first in the last answer (ADR-2911) |
 | 356 | Reach a person this way alone … | deleted | no session hands anything to a person (ADR-2911 as amended by #3282) |
 | 357-358 | The step waits in the person's list until its task … | deleted | no session hands anything to a person (ADR-2911 as amended by #3282) |
-| 359 | A closed step is no approval, and neither is silence … | deleted | no session hands anything to a person (ADR-2911 as amended by #3282) |
+| 359 | A closed step is no approval, and neither is silence … | core | silence is no approval; no session records a step |
 | 360 | Do not record the same step twice … | deleted | no session hands anything to a person (ADR-2911 as amended by #3282) |
 | 361 | A subagent records no open step … | deleted | no session hands anything to a person (ADR-2911 as amended by #3282) |
 

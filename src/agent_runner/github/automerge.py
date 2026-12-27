@@ -668,8 +668,9 @@ TELL_TEXTS: Mapping[str, str] = {
     NOT_DISPATCHED: (
         "The hub had the light checks of pull request {repo}#{number} at head {head} started, but the start with the"
         " workgroup's merge account failed ({code}), so they did not start and the hub does not start them again for"
-        " this head. Bring the base in with github.merge_base and push the new head, so the hub starts them again. When"
-        " that fails too, the merge account lacks `Actions: write`: say so in your answer; ask nobody."
+        " this head. Bring the base in with github.merge_base, or commit with allow_empty: true when it answers"
+        " up_to_date, and push the new head, so the hub starts them again. When that fails too, the merge account"
+        " lacks `Actions: write`: say so in your answer; ask nobody."
     ),
     NOT_READY: (
         "Pull request {repo}#{number} is finished at head {head}, but the hub's own marking of the draft ready for"
@@ -700,7 +701,8 @@ NOT_READY_TEXTS: Mapping[str, str] = {
     "stopped": (
         "Pull request {repo}#{number} is finished at head {head}, but the hub's own marking of the draft ready for"
         " review did not happen three times ({code}), so it is still a draft and the hub does not ask for it again for"
-        " this head. Bring the base in with github.merge_base and push the new head, so the hub asks again."
+        " this head. Bring the base in with github.merge_base, or commit with allow_empty: true when it answers"
+        " up_to_date, and push the new head, so the hub asks again."
     ),
     "ready_writer_unavailable": (
         "Pull request {repo}#{number} is finished at head {head}, but the hub cannot mark the draft ready for review"

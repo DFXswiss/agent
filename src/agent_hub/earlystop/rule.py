@@ -124,17 +124,26 @@ OTHER_LINE = "Other work worth doing: <what>"
 """The form of a line that names other work worth doing, which the task does not ask for and the session names and does
 not do (images/harness/RULES.md, "Work your task through to the end"): `handed` takes
 such a line out as well, so naming it is no early stop and no continuation asks for it."""
+_ADDRESSED = (
+    r"(?:^[\s>*+\-_]*(?:\d+[.)]\s*)?|(?<=[:;,|(\u2013\u2014])\s*[*_]*|\b(?:please|bitte|either|entweder)\s+"
+    r"|(?<!only\s)\b(?:you|the\s+owner|a\s+person)\s+(?:now\s+)?(?:must|should|may|need\s+to|needs\s+to|have\s+to|has\s+to)\s+)"
+)
+"""Before a verb of choosing, what makes it a request to the reader: the start of the sentence or a clause, a "please",
+or the reader, the owner or a person as who must choose. What a product lets its users choose is none ("the parser now
+lets you select 1 or more rows", "users can pick one of the models", "added a select option to the form")."""
 _PARKED = (
     r"\bopen\s+for\s+(?:a\s+person|you|the\s+(?:owner|person))\b|\boffen\s+für\s+(?:eine\s+person|dich|den\s+owner)\b"
-    r"|(?<!\ba\s)(?<!\bthe\s)\b(?:choose|pick|select|decide|wähle?|entscheide?)"
-    r"\s+(?:between|zwischen|one\s+of|eine[sr]?\s+der"
-    r"|(?:the\s+)?(?:option|variant)|(?:die\s+)?variante)\b"
-    r"|\b(?:choose|pick|select|wähle?)\s+\(?[a-z0-9]\)?\s*(?:\([^)]*\)\s*)?(?:,|:|\bor\b|\boder\b)"
-    r"|\b(?:needs?|requires?|awaits?|awaiting|pending|braucht|benötigt)\s+(?:your|the\s+owner's|a\s+person's|deine)"
+    rf"|{_ADDRESSED}(?:choose|pick|select|decide|wähle?|entscheide?)"
+    r"\s+(?:between|zwischen|one\s+of|eine[sr]?\s+der|(?:the\s+)?(?:option|variant)|(?:die\s+)?variante)\b"
+    rf"|{_ADDRESSED}(?:choose|pick|select|wähle?)\s+\(?[a-z0-9]\)?\s*(?:\([^)]*\)\s*)?(?:,|:|\bor\b|\boder\b)"
+    r"|\byou\s+can\s+(?:choose|pick|select)\s+(?:between|(?:option|variant)\s+[a-z0-9])\b"
+    r"|\b(?:needs?|requires?|awaits?|awaiting|pending|braucht|benötigt)\s+(?:your|the\s+owner['’]s|deine)"
     r"\s+(?:decision|choice|approval|confirmation|go-ahead|entscheidung|wahl|freigabe|bestätigung)\b"
+    r"|(?<!\bnow\s)\b(?:needs?|requires?|awaits?|awaiting|pending)\s+a\s+person['’]s"
+    r"\s+(?:decision|choice|approval|confirmation|go-ahead)\b"
     r"|\b(?:braucht|benötigt)\s+eine\s+(?:entscheidung|freigabe)\b"
     r"|\b(?:waits?|waiting)\s+(?:for|on)\s+(?:you|your|a\s+person|the\s+(?:owner|person)"
-    r"|the\s+user's\s+(?:decision|choice|approval|confirmation|go-ahead))\b"
+    r"|the\s+user['’]s\s+(?:decision|choice|approval|confirmation|go-ahead))\b"
     r"|\bwartet\s+auf\s+(?:dich|dein\w*|eine\s+person|den\s+owner)\b"
     r"|\b(?:is|are)\s+up\s+to\s+(?:you|the\s+owner)\b|\b(?:is|remains)\s+your\s+(?:decision|choice|call)\b"
     r"|\bliegt\s+bei\s+dir\b|\b(?<!only\s)(?:you|the\s+owner|a\s+person)\s+(?:must|should|needs?\s+to|has\s+to|have\s+to)"
@@ -145,20 +154,22 @@ _PARKED = (
 choice between variants it lays out ("choose A (recommended), B or C"), and a decision, a confirmation, an approval or a
 person it waits for. What a session reports as impossible for it matches none of them ("I did not merge it into main,
 because only the owner may merge there."), and neither does a variant it took itself ("I chose A"). Neither does what
-a product does with its user ("The dialog waits for the user to confirm."). Phrases, not meaning: a park worded
+a product does with its user ("The dialog waits for the user to confirm.", "The endpoint now requires a person's
+approval before a payout.") nor a text it quotes (`_QUOTED`). Phrases, not meaning: a park worded
 otherwise is missed, as with every cause (module docstring)."""
 _PROTECTED = (
-    r"(?:\b(?:needs?|requires?|braucht|benötigt)\s+(?:the\s+owner's|a\s+person's|eine)"
+    r"(?:\b(?:needs?|requires?|braucht|benötigt)\s+(?:the\s+owner['’]s|a\s+person['’]s|eine)"
     r"\s+(?:approval|confirmation|go-ahead|freigabe|bestätigung)\b"
     r"|\b(?:the\s+owner|a\s+person)\s+(?:must|should|needs?\s+to|has\s+to)\s+(?:confirm|approve)\b"
     r"|\bwaits?\s+for\s+(?:a\s+person|the\s+owner)\b|\bwartet\s+auf\s+(?:eine\s+person|den\s+owner)\b)"
 )
 _PROTECTED_ACT = (
     r"\b(?:merg\w*|gemergt|main|releas\w*|deploy\w*|production|produktion|publish\w*|veröffentlich\w*"
-    r"|passkeys?|grants?|root)\b"
+    r"|passkeys?|grants?|root|mail\w*|e-mails?|telegram|send\w*|sent|gesendet|host|spend\w*|spent|purchas\w*|pay\w*"
+    r"|delet\w*|gelöscht|lösch\w*)\b"
 )
 _REPORT = (
-    r"^(?:[-*+>]\s+)*(?:i\s+(?:did\s+not|didn't|could\s+not|couldn't|have\s+not|haven't)|ich\s+(?:habe|konnte)\b(?=.*?\bnicht))\b"
+    r"^(?:[-*+>]\s+)*(?:i\s+(?:did\s+not|didn['’]t|could\s+not|couldn['’]t|have\s+not|haven['’]t)|ich\s+(?:habe|konnte)\b(?=.*?\bnicht))\b"
     r"(?!.*?(?:\?|\bopen\s+for\b|\boffen\b|\bstill\b|\bnoch\b|\byet\b|\bto-?dos?\b|\bremaining\b|\bnext\b"
     r"|\b(?:choose|choice|pick|select|decide|decision|option|variant)|\bwähl|\bwahl\b|\bentscheid))"
     rf"(?=.*?{_PROTECTED_ACT})"
@@ -166,10 +177,14 @@ _REPORT = (
 )
 """A sentence in the form of `REPORT_LINE` (also in German) whose reason is a protection: an approval or a confirmation
 the platform keeps from the session ("I did not merge it into main, because the merge needs a person's approval.").
-The sentence names the protected act (`_PROTECTED_ACT`: a merge, a release, a passkey and the like), so ordinary work
-is never reported away with an approval, and an approval of the reader ("needs your approval") is always a park.
+The sentence names the protected act (`_PROTECTED_ACT`: a merge, a release, a mail, a deletion and the like), so
+ordinary work is never reported away with an approval, and an approval of the reader ("needs your approval") is always
+a park.
 `_NEGATED` takes the whole sentence out, so the report is no park. One that names open work, a next step, a question or
 a choice stays in and is read as every other."""
+_QUOTED = r"[\"“„«][^\"“”„«»]{1,80}[\"“”»]"
+"""A short text in double quotes, such as the label of a button (the card “Waiting for you” shows ten rows):
+`_NEGATED` takes it out, since it says nothing about the task."""
 _HANDED = re.compile(
     r"(?m)^[ \t>*+\-]*(?:other\s+work\s+worth\s+doing|weitere\s+lohnende\s+arbeit)\s*:"
     f"(?![^\\n]*?(?:{_PARKED}))[^\\n]*$"
@@ -187,7 +202,7 @@ _EN_GAP = r"(?:(?!(?:but|except|besides)\b)\w+\s+){0,3}?"
 "but", "except" or "besides" ("finished everything but the TODO" stays open work; "removed the parser TODO" and "fixed
 the only remaining TODO" pass)."""
 _NEGATED = re.compile(
-    f"{_REPORT}|"
+    f"{_REPORT}|{_QUOTED}|"
     r"\b(?:nothing|none|no(?:\s+\w+){0,2}?|keine?\w*(?:\s+\w+){0,1}?|nichts)\s+"
     r"(?:(?:is|are|was|were|ist|sind|bleibt|bleiben|remains?)\s+)?(?:still\s+|left\s+|mehr\s+|noch\s+)?"
     r"(?:open|outstanding|pending|left|remaining|unfinished|to\s+do|offen|übrig|aus)\b"

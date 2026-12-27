@@ -58,6 +58,7 @@ It amends [ADR-076](076-situation-view-and-attention-categories.md) section 3 (n
    `GET /v1/me/open-steps` lists the tasks that wait for the caller by name in every organization and workgroup they read, by urgency and within it the longest waiting first; the start page calls it "Tasks assigned to you", and `agent-platform status --steps` prints it.
    It holds what people assign to each other and the steps sessions recorded before this amendment.
    Those old steps are kept, stay in the list until a person closes them and hold nothing back; closing one still wakes its session.
+   One exception: a question asked before this decision and still open holds back a second order to fix the same head of a pull request ([ADR-1088](1088-the-hub-orders-the-fix-of-a-conflict-as-priority-1.md), decision 4), until the head changes or the question is answered.
    No stored data is removed.
    While an agent works on a task of the list and waits for credit, a computer or a choice about model quota, the record names it beside the person (`need`), and the task owner, the operators and the admins are told as for every other task, once per occasion.
    The age of a task of the list is the time it was captured, also after its record was derived again and after it was closed and opened again.
@@ -65,7 +66,8 @@ It amends [ADR-076](076-situation-view-and-attention-categories.md) section 3 (n
    A session repairs a finding within its task and names any other in its last answer first, with its severity; it opens no step for it.
 9. **The coordinator.**
    Every decision above holds for the coordinator and for the session it gives its jobs.
-   Its job `ask` asks nobody: the session repairs the cause itself, also when the same cause comes a second time, and reports in one sentence what a protection makes impossible.
+   Its job `ask` asks nobody: the session repairs the cause itself.
+   When the same cause comes a second time, or a protection makes the repair impossible, it pushes no further attempt, finishes everything else and reports the cause in one plain sentence.
    A run that still works is no missing head: the coordinator does not stop with `no_push` while an operation or a subagent the hub counts to the pull request or a check run of the head goes on; while the hub leads, a writing subagent counts from its first push.
    After the end of an operation or a check run the session has `DELIVERY_BOUND` to push the result; the whole wait ends `CHECKS_WAIT` after the fix job.
 10. **A conversation stays a conversation.**

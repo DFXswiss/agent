@@ -401,17 +401,19 @@ WORK_THROUGH = [
     " go on.",
     "Carry out a recommendation you have; get missing data with your own tools, or go on with an assumption you"
     " record.",
-    "Hand nothing to a person and wait for none: ask no question, offer no choice, record no step and leave none open.",
-    "Your recommendation is the decision; an unclear method, a name, a conflict, an unclear review finding or two"
-    " orders that contradict each other you settle yourself, by the newest order and what exists.",
     "Work the task does not ask for you name and do not do, each in a line that begins with `Other work worth doing:`.",
 ]
 NOT_HOSTED = [
+    "Hand nothing to a person and wait for none: ask no question, offer no choice, record no step and leave none open.",
+    "Your recommendation is the decision; an unclear method, a name, a conflict, an unclear review finding or two"
+    " orders that contradict each other you settle yourself, by the newest order and what exists.",
     "The protections stay: never look for a way around a refusal, a merge grant, a release route, a passkey or a"
     " missing right, and never treat silence as an approval.",
     "What such a protection makes technically impossible for you stays undone: finish everything else, then say it in"
     " your last answer in one plain sentence, `I did not <what>, because <why>.` It is a report: it asks nothing, names"
     " no step for anybody, and nothing waits for it.",
+    "Repair a security finding within your task, and name every other one first in your last answer, with its"
+    " severity.",
 ]
 MAIN_ALONE = [
     "`human.question`, `human.approval`, `person.request` and `AskUserQuestion` are refused, and a last answer that"
@@ -419,7 +421,10 @@ MAIN_ALONE = [
     "Only when a person started the session to talk, or the instruction asks for your view or for a choice to be laid"
     " out, answer in the chat, also with a question back.",
 ]
-HOSTED_ALONE = "What needs your user are only these five reasons:"
+HOSTED_ALONE = (
+    "Your recommendation is the decision: an unclear method, a name, a conflict or an unclear review finding you settle"
+    " yourself. - What needs your user are only these five reasons:"
+)
 SUBAGENT_ALONE = "Report to it what you decided and what you did not do; you ask no person and book no task."
 
 
