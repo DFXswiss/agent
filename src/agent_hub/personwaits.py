@@ -32,7 +32,8 @@ _END: LiteralString = (
     "(SELECT p.id FROM hub.pr_link_auto_merge s JOIN hub.core_pull p ON p.repo_id = s.repo_id AND p.number = s.number"
     " WHERE s.wg_id = %(wg)s AND s.epoch = %(epoch)s AND s.tag = %(tag)s),"
     " (SELECT p.id FROM hub.pr_link_pull n JOIN hub.core_repo r ON r.org_id = n.org_id"
-    " AND r.full_name = n.repo JOIN hub.core_pull p ON p.repo_id = r.id AND p.number = n.number"
+    " AND r.full_name = n.repo AND r.unlisted_at IS NULL"
+    " JOIN hub.core_pull p ON p.repo_id = r.id AND p.number = n.number"
     " WHERE n.wg_id = %(wg)s AND n.epoch = %(epoch)s AND n.tag = %(tag)s),"
     " (SELECT u.id FROM hub.pr_link_pull n JOIN hub.pull_record_pull u ON u.org_id = n.org_id"
     " AND u.repo = n.repo AND u.number = n.number"
@@ -52,7 +53,7 @@ def end(connection: Any, *, wg: UUID, epoch: int, tag: str, user: UUID, now: dat
     """End the wait of the pull request of a link by the person `user`; whether there was one. The pull request is the
     one the link's setting row keeps (`hub.pr_link_auto_merge`, written before), else the one of its naming row
     (`hub.pr_link_pull`): one pull request, also when the two rows name different ones, so a setting never ends the
-    wait of a second one. Every table is read by a unique key.
+    wait of a second one. Every table is read by a unique key (a repository's name is unique among the listed ones).
 
     The wait belongs to the pull request and not to a link. So a link of any workgroup of the organization that names
     the pull request ends it, on purpose: the caller has checked that the person may write in the link's workgroup."""

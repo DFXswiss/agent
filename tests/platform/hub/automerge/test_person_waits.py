@@ -119,6 +119,36 @@ def test_a_setting_ends_the_wait_of_one_pull_request_only(checkpoints: Checkpoin
     assert ended == [(False, False), (True, True)]
 
 
+def test_an_unlisted_row_of_the_repository_is_passed_over(checkpoints: Checkpoints) -> None:
+    """A repository that got or changed its alias keeps its old, unlisted row with its pull requests beside the new."""
+    switched(checkpoints, facts())
+    desk = checkpoints.outbox.desk
+    assert setting(checkpoints, "on")[0] == 200
+    named(checkpoints, "core_pull")
+    old = uuid7()
+    desk.execute(
+        "INSERT INTO hub.core_repo SELECT (jsonb_populate_record(r, jsonb_build_object('id', %s::text,"
+        " 'unlisted_at', now()))).* FROM hub.core_repo r JOIN hub.core_pull p ON p.repo_id = r.id WHERE p.number = %s",
+        str(old),
+        NUMBER,
+    )
+    desk.execute(
+        "INSERT INTO hub.core_pull SELECT (jsonb_populate_record(p, jsonb_build_object('id', %s::text,"
+        " 'repo_id', %s::text))).* FROM hub.core_pull p WHERE p.number = %s",
+        str(uuid7()),
+        str(old),
+        NUMBER,
+    )
+    person_waits.wait(desk, number=NUMBER)
+    assert setting(checkpoints, "on")[0] == 200
+    ended = desk.rows(
+        "SELECT w.ended_at IS NOT NULL, p.repo_id = %s FROM hub.pull_person_wait w"
+        " JOIN hub.core_pull p ON p.id = w.pull_id ORDER BY 1",
+        old,
+    )
+    assert ended == [(False, True), (True, False)]
+
+
 @pytest.mark.parametrize("table", ["core_pull", "pull_record_pull"])
 def test_an_unchanged_setting_ends_the_wait_of_the_pull_request_the_link_names(
     checkpoints: Checkpoints, table: str
