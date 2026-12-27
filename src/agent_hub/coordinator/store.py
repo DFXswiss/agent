@@ -74,7 +74,7 @@ from __future__ import annotations
 
 import logging
 from bisect import bisect_right
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime
 from functools import partial
@@ -230,7 +230,24 @@ _PULLS = (
     " p.repo_id, coalesce(f.checks_read, false), p.author,"
     # the inputs of auto-merge's own test whether its facts may be decided on (`hubfacts.fresh`)
     " f.head_sha, f.facts, f.failure, f.built_at, f.source_read_at, p.changed_at, r.reader, r.read_error,"
-    " r.read_failure, p.head, p.base, p.changed_files, p.changed_files_head, p.review_decision, p.org_id"
+    " r.read_failure, p.head, p.base, p.changed_files, p.changed_files_head, p.review_decision,"
+    # what the machine decides on without a fresh read of GitHub (machine docstring, point 4a)
+    " coalesce(p.mergeable_head_sha = p.head_sha, false),"
+    # what GitHub's deliveries say of the head, also while the reader is throttled (`Delivered`)
+    " ARRAY(SELECT c.name FROM hub.core_check c WHERE c.repo_id = p.repo_id AND c.head_sha = p.head_sha"
+    " AND c.kind = 'status'),"
+    " ARRAY(SELECT DISTINCT c.workflow FROM hub.core_check c WHERE c.repo_id = p.repo_id AND c.head_sha = p.head_sha"
+    " AND c.kind = 'check_run' AND c.conclusion IS DISTINCT FROM 'skipped'"
+    # a run without a name counts only until the mirror tells its workflow by its check suite, or that it has none
+    " AND (c.workflow <> '' OR NOT EXISTS (SELECT 1 FROM hub.gh_check_run g WHERE g.id = c.github_id"
+    " AND g.owner = split_part(r.full_name, '/', 1) AND (g.app_slug <> 'github-actions' OR EXISTS (SELECT 1"
+    " FROM hub.gh_workflow_run w WHERE w.repository_id = g.repository_id AND w.check_suite_id = g.suite_id"
+    " AND w.owner = g.owner AND w.workflow_file IS NOT NULL))))),"
+    " ARRAY(SELECT DISTINCT w.workflow_file FROM hub.gh_workflow_run w WHERE w.repository_id = r.github_id"
+    " AND w.head_sha = p.head_sha AND w.owner = split_part(r.full_name, '/', 1)"
+    " AND w.workflow_file IS NOT NULL AND w.conclusion IS DISTINCT FROM 'skipped'),"
+    # whose writer re-runs a red head (`_hub_reruns`)
+    " p.org_id"
     " FROM hub.core_pull_task ct"
     " JOIN hub.core_pull p ON p.repo_id = ct.repo_id AND p.number = ct.number JOIN hub.core_repo r ON r.id = p.repo_id"
     " LEFT JOIN hub.core_pull_facts f ON f.repo_id = p.repo_id AND f.number = p.number"
@@ -867,8 +884,9 @@ def _facts_of(
     unread = review2_unread(rows, model)
     carry_on = switches is not None and switches.enabled(COORDINATOR_REVIEW_CARRY)
     scope_on = switches is not None and switches.enabled(COORDINATOR_REVIEW1_SCOPE)
+    unreadable = pull[19] != "ok" or pull[20] is not None
     # the reader reads the repository: a judgement can come, only for the newest one (`own`)
-    reads = own and pull[19] == "ok" and pull[20] is None
+    reads = own and not unreadable
     found_runs: frozenset[int] = frozenset()
     if reads and ((carry_on and not private) or scope_on):
         from . import carry  # noqa: PLC0415 - the carry-over reads this module
@@ -946,12 +964,18 @@ def _facts_of(
         ),
         # GitHub's count of the files of the diff against the merge base, read for exactly this head (ADR-1417
         # addendum of 2026-12-22); a count of another head, or none yet, is not counted yet (`change_read` false): a
-        # newly observed head waits at most `CARRY_WAIT` for it, a head observed earlier decides as before
+        # newly observed head waits at most `CARRY_WAIT` for it, a head observed earlier decides as before; while the
+        # reader cannot count, the change of an earlier head of the pull request counts for the new one
         unchanged=pull[24] == 0 and pull[25] == head,
-        change_read=pull[25] == head,
+        change_read=pull[25] == head or (unreadable and (pull[24] or 0) > 0),
+        merge_last=mergeable if pull[27] else None,
+        unreadable=unreadable,
         wait=wait_of(connection, task_id, kept, triage, pull=(repo_id, number)) if ci == "pending" else machine.NO_WHY,
         **({} if work is None else _led(connection, work, pull, kept if ci == "failure" else None, merge)),
     )
+    first = found.review1
+    if found.leads and light_absent(repo, Delivered(*pull[28:31]), kept, built, None if first is None else first.at):
+        found = replace(found, light_absent=True)
     return found, device
 
 
@@ -965,9 +989,61 @@ def _hub_reruns(
 
     own = kept is not None and kept.get("fork") is False
     return {
-        "hub_reruns": own and live.reruns(switches, cast(UUID, pull[27])),
+        "hub_reruns": own and live.reruns(switches, cast(UUID, pull[31])),
         "hub_reran": live.reran_at(connection, pull[10], int(pull[2]), str(pull[4])),
     }
+
+
+@dataclass(frozen=True)
+class Delivered:
+    """What GitHub's deliveries say of the checks of a head, without a read of the hub (`_PULLS`)."""
+
+    statuses: Sequence[str] = ()
+    workflows: Sequence[str] = ()
+    """The workflows of the check runs that were not skipped (`hub.core_check`), `''` for a run whose workflow neither
+    the reader named yet (`agent_hub.pulls.handoff._suite_workflow`) nor the mirror, by the run's check suite."""
+    files: Sequence[str] = ()
+    """The files of the workflow runs that were not skipped (`hub.gh_workflow_run`, empty while the mirror is off)."""
+
+    def light_missing(self, repo: str) -> bool:
+        """A light workflow of `repo` has no run, by its name or its file; not claimed where the hub knows none, or
+        while a run of an unknown workflow lies on the head."""
+        if "" in self.workflows:
+            return False
+        files = {file.rpartition("/")[2] for file in self.files}
+        pairs = zip(light.workflows_of(repo), light.runs_of(repo), strict=True)
+        return any(file not in files and name not in self.workflows for file, name in pairs)
+
+
+def light_absent(
+    repo: str,
+    delivered: Delivered,
+    kept: dict[str, Any] | None,
+    built: dict[str, Any] | None,
+    reviewed_at: datetime | None = None,
+) -> bool:
+    """The hub knows that a light check of the head has no run (`machine.Facts.light_absent`). Where the platform's CI
+    controller runs the light checks (`light.platform_runs`), their aggregate `light.STATUS` is missing among the
+    delivered statuses, whatever else lies on the head. Elsewhere the usable facts of the head (`kept`) say whether a
+    required workflow has no run (`light_missing`), unless their build could not read the runs
+    (`hubfacts.LIGHT_UNREAD`); without such an answer, as while the reader is throttled, the delivered runs say it
+    (`Delivered.light_missing`). There the hub
+    starts none for the head of a fork or a draft a person holds (`agent_hub.prflow.start`), so none is owed - as the
+    newest facts of the pull request say (`built`, also those of an earlier head; without any it is not known); a
+    Review 1 of the head newer than the hold (`reviewed_at`) ends it, as at the start."""
+    from agent_hub.automerge.rules import draft_hold  # noqa: PLC0415 - the rules read the GitHub app's errors
+
+    if light.platform_runs(repo):
+        return light.STATUS not in delivered.statuses
+    if built is None or built.get("fork") is True:
+        return False
+    if built.get("draft_hold", "none") != "none":
+        since = built.get("draft_held_at")
+        if built["draft_hold"] != "held" or not isinstance(since, str) or not draft_hold.released(since, reviewed_at):
+            return False
+    if kept is not None and "light_missing" in kept and kept.get(hubfacts.LIGHT_UNREAD) is not True:
+        return kept["light_missing"] is True
+    return delivered.light_missing(repo)
 
 
 def _led(connection: Connection, work: Work, pull: Any, red: dict[str, Any] | None, merge: str) -> dict[str, Any]:
@@ -1461,12 +1537,27 @@ def step(
 
 
 def _log_silent(task_id: UUID, decisions: list[Decision]) -> None:
-    """An error in the hub's log for every pull request that began to wait without a named reason (`machine.SILENT`);
-    its audit row names the reason `silent` as well (`_rows`)."""
+    """An error in the hub's log for every pull request that began to wait without a named reason (`machine.SILENT`) and
+    for every one whose review job or light checks became late (`machine.State.late`); the audit rows name the reasons
+    `silent`, `review_late` and `light_late` as well (`_rows`)."""
     for item in decisions:
+        pull = f"{item.after.repo}#{item.after.number}"
         if item.after.wait_reason == machine.SILENT and item.before.wait_reason != machine.SILENT:
-            pull = f"{item.after.repo}#{item.after.number}"
             LOG.error("coordinator task=%s pull=%s step=%s waits without a reason", task_id, pull, item.after.step)
+        if _became_late(item.before, item.after):
+            late = _LATE.get(cast(str, item.after.late), REVIEW_LATE)
+            LOG.error("coordinator task=%s pull=%s %s cause=%s", task_id, pull, late, item.after.late)
+
+
+REVIEW_LATE, LIGHT_LATE = "review_late", "light_late"
+"""The audit reasons of a late start (`machine.State.late`): the head's review job, or its light checks after a clean
+Review 1."""
+_LATE = {machine.LIGHT_MISSING: LIGHT_LATE}
+
+
+def _became_late(before: machine.State, after: machine.State) -> bool:
+    """The start of the pull request's head became late with this decision (logged and audited once)."""
+    return after.late is not None and (before.late is None or before.head != after.head)
 
 
 def _closing_records(
@@ -1721,6 +1812,10 @@ def _rows(before: machine.State, after: machine.State, *, extra: dict[str, int])
             reason["read_code"] = named[1]
         reason.update(named[2])
         rows.append({**reason, **extra})
+    if _became_late(before, after):  # an error of its own, beside the reason of the wait
+        rows.append(
+            {"mode": MODE, "step": after.step, "reason": _LATE.get(cast(str, after.late), REVIEW_LATE), **extra}
+        )
     if order is not None and order.woken is not None and (old is None or new_job or old.woken is None):
         rows.append({"mode": MODE, "step": after.step, **_job(order), "reason": SESSION_ENDED, **extra})
     return rows, new_job or overdue
