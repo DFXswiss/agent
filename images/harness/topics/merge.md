@@ -37,11 +37,12 @@ The repository's `CONTRIBUTING.md` may set its own rule for what Ready and the m
 - A release into `staging` or `main`, a pull request from a fork, a change of any file in `.github/`, and a change of
   the merge rules themselves (`.agent/ci.json`, the guard, the auto-merge code).
 - Holding a finished pull request open: a draft alone does not hold it.
-  Ask for it early, with the reason `missing_access`:
+  Record an open step (`person.request`) with the reason `missing_access` at once, that a person sets
   `agent-platform pr auto-merge --task <task> --pr <owner/name#n> off`.
 <!-- switch: pull_records pull_records_all_repositories !pull_records_outside_hub -->
 - In a repository the organization does not list, Ready and the merge: the platform refuses both to you.
-  Once both reviews of the head hold, name both as points for a person.
+  Once both reviews of the head hold, record Ready as an open step (`person.request`) with the reason
+  `reserved_approval`, and name the merge as a point for a person.
 <!-- switch end -->
 <!-- switch: pull_records pull_records_all_repositories pull_records_outside_hub -->
 
@@ -50,8 +51,9 @@ The repository's `CONTRIBUTING.md` may set its own rule for what Ready and the m
 - Once both review records hold and the checks are green, request `draft` false: the hub marks it ready or names what
   is missing; fix that or wait for the checks, and ask again.
   After `guard_sets_ready` ask no more, the repository's guard does it.
-  After `not_coordinated`, `no_checks` or `draft_hold` a person marks it ready, after the first two also merges it.
-  After `hub_writer_unavailable` a person is needed, with the reason `missing_access`.
+  After `not_coordinated`, `no_checks` or `draft_hold` a person marks it ready, after the first two also merges it:
+  record an open step (`person.request`) with the reason `reserved_approval`.
+  After `hub_writer_unavailable` record an open step (`person.request`) with the reason `missing_access`.
 - Request no merge: the hub may merge it itself, but tells you nothing when it leaves it to a person.
   Name the merge as a point for a person when the base is `main`, `master` or `staging`, or is not in
   `auto_merge.bases` of `.github/pr-guard.json` on the default branch (`develop` where it lists none), or when the

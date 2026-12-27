@@ -2011,6 +2011,9 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Ein Browser kann kein Programm starten; deshalb registriert `agent-platform window install` einmal
   einen kleinen Handler für Links `dfx-agent://open?task=<id>&session=<id>`, der nur genau diese Form annimmt und
   nichts anderes ausführt als `window open <task> --session <session>` in einem neuen Terminal-Fenster.
+  Seit dem 2026-12-26 nimmt derselbe Handler eine zweite Form an, den Link `dfx-agent://screen?…` des Buttons
+  „Bildschirm übernehmen“, und öffnet damit genau diesen einen Bildschirm in der Bildschirmfreigabe von macOS
+  ([ADR-106](adr/106-vnc-when-a-human-is-needed.md) Abschnitt 3a).
   Ist der Handler
   nicht installiert, sagt die Seite in Worten, wie man ihn installiert. macOS fragt beim ersten Klick einmal, ob „DFX
   Agent Link“ das Terminal steuern darf (der Browser fragt einmal, ob er den Link öffnen darf); wird das verweigert,
@@ -2759,6 +2762,17 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
     Was eine Zeile enthielt, steht nach der Faltung in `hub.github_budget_hour`, `hub.github_limit_change`, `hub.github_call_hour`, `hub.github_task_hour` und im Mangelsignal (Zähler und Audit-Zeile `github.quota_wait`); ein Durchlauf, der scheitert, löscht nichts.
   - **Warum:** Dauerhaft behalten wäre jede Zeile eine Kopie des Gefalteten, etwa 8.640 Zeilen am Tag je aktivem Ausführer, 16 bis 70 MB am Tag und 6 bis 26 GB im Jahr; das erlaubt die Regel von `agent_hub.storage.bounds` nicht.
   - **Wo:** `agent_hub.github_budgets.store.FOLDED`, `agent_hub.storage.history.EXEMPT` (Klasse `owner-exception`), Migration `20261221151506_github_capacity` (der Writer darf auf dieser Tabelle löschen); erfasst unter [Offene Abweichungen](#d-offen).
+- **Ergänzt am 2026-12-26 – das Archiv entfernter Kontext-Chunks behält 72 Stunden, zwei Arten von Ereignissen bleiben 14 Tage, Arbeits-VMs schreiben keine Ereignisse:**
+  - **Anlass:** Die Datenbank der Produktion hatte am 2026-12-26 96 GB, und jeder Release sichert sie ganz; der Auftrag war, zu finden, was ohne Bedarf wächst, und es zu begrenzen ([ADR-3022](adr/3022-what-the-hub-stops-keeping.md)).
+  - **Was:** `hub.context_chunk_removed` behält einen Chunk 72 Stunden nach seinem Entfernen; danach löscht ihn der Job `storage.context_archive`.
+    Das ersetzt den Teil des Entscheids B vom 2026-12-14, nach dem der letzte Checkpoint jeder Session ohne Grenze im Archiv blieb.
+    Ereignisse der Arten `session.hook` und `platform.read` löscht der Job `storage.event_retention` 14 Tage nach dem Speichern, erst nachdem das Audit sie gezählt hat, und bucht sie in `hub.event_pruned`.
+    `workvm.run` und `workvm.state` schreibt kein Runner mehr, und der Hub speichert keine mehr; die gespeicherten bleiben, darüber ist nicht entschieden.
+  - **Warum:** Das Archiv verschob nur, was eine Aufbewahrungsregel entfernte, und machte weder die Datenbank noch ihre Sicherung kleiner; ausser dem Export einer Organisation liest es niemand.
+    Was von den beiden Ereignisarten bleiben muss, steht im Audit (`hook.denied`, `read.session.<tool>`).
+  - **Wo:** die Regeln stehen in der Datenbank (`hub.context_archive_expired`, `hub.event_expired`, Migration `20261226200100_bounded_retention`), die Jobs in `agent_hub.storage.jobs`.
+  - **Bleibt:** die Metadaten jedes entfernten Objekts (`context_object_removed`), jedes andere Ereignis und jede Audit-Zeile.
+  - **Zurück** nach diesen Fristen nur aus einem Backup.
 
 <a id="e-67"></a>
 
@@ -4517,6 +4531,15 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Bezug:** Anlass: Der Task #2560 stand ab dem 2026-12-22 17:35 UTC still, auf einer Entwurfsfrage zum Pull Request #2029, die [E-76](#e-76) schon beantwortete.
   Überträgt den Grundsatz von [ADR-989](adr/989-orchestrator-decides-obvious-choices-itself.md) (der gehostete Orchestrator entscheidet offensichtliche Wahlen selbst) auf jede Session; hält [E-72](#e-72) (die Session handelt als Agent ihres Tasks).
 - **Umsetzung:** offen – [ADR-2194](adr/2194-sessions-work-their-task-through-to-the-end.md), Pull Request #2194: die Regeltexte; die Prüfung des Grundes einer Frage und das Weiterführen eines frühen Stillstands hinter dem Schalter `work_through` (`src/agent_hub/features.json`); das Ein- oder Ausschalten in einer Umgebung ist ein einzeiliger Pull Request für sich (CONTRIBUTING.md).
+- **Amendment of 2026-12-26:** Point 5 names no reason to ask any more: asking is forbidden for every session.
+  **Wortlaut:** „ja, rückfragen ganz verbieten, auch für den koordinator“ (Anweisung des Auftraggebers vom 2026-12-26.)
+  So neither the coordinator nor the session it gives its jobs asks: the work goes on by itself, and a running check or run of the pull request is no missing head.
+  A session with a recommendation carries it out and records the decision with its reason.
+  What only a person can do is an open step of that person (`person.request`), with what to do, why only a person can do it, and the link or command.
+  The list of point 5 names the reasons of such a step, with `security` for a security message; spending money and an irreversible or destructive act are `reserved_approval`.
+  A step with `reserved_approval` names the sentence of the rule that reserves it for a person; without such a sentence the session does it itself.
+  Each person sees their open steps of every organization in one list until each is closed.
+  A session started only to talk answers in the chat ([ADR-2911](adr/2911-sessions-ask-nothing-open-steps-for-a-person.md)).
 
 <a id="e-99"></a>
 
@@ -5213,6 +5236,7 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     die Kontext-Archive höchstens etwa 19 GB (0,8 GB/h am 30. November, seither kleiner, ohne Zahl im Repository – das Hauptrisiko); in `row_history` je Session, die den ganzen Tag Anfragen stellt, bis 8 640 Zeilen / 2,9 MB (`usage_counter`, ein Eintrag je 10 s), je Gerät bis 5 760 Zeilen / 2,9 MB (Kapazität, Herzschlag alle 15 s) und bis 115 MB bei voller,
     sich mit jeder Messung ändernder VM-Startwarteschlange, je Abo etwa 0,06–0,1 MB (Lesungen alle 900 s) und ab Tag 90 weitere 0,09 MB (Abo-Verlauf); die Zahl der Sessions, Geräte und Abos nennt das Repository nicht; vor dem Rollout misst der Betreiber die Tagessumme der Grössen von `session.context_saved` im Audit, diese Anzahlen und den freien Platz und bemisst die Platte.
     Ergänzt am 2026-12-14 (Entscheid B, Migration `20261214164822_narrow_archives`, [E-66](#e-66)): `outbox_receipt_removed` und `request_nonce_removed` wachsen nicht mehr, `metric_sample_removed` nur noch um Rohmesswerte ohne Rollup, `context_chunk_removed` nur noch um die Chunks des letzten Checkpoints jeder Session, von Protokollen und Uploads.
+    Ergänzt am 2026-12-26 ([E-66](#e-66), [ADR-3022](adr/3022-what-the-hub-stops-keeping.md)): `context_chunk_removed` behält 72 Stunden, die Ereignisse `session.hook` und `platform.read` bleiben 14 Tage; beides ist keine offene Abweichung, sondern in der Ergänzung vom 2026-12-26 geregelt.
     Ergänzt am 2026-12-15 (zweiter Entscheid, [E-66](#e-66)): Fünf Klassen von `agent-hub storage-cleanup` (`checkpoint-oversized` bis `log-archive`) entfernen von Hand Live-Checkpoints über 32 MiB, versiegelt vor dem 2026-12-11, und Protokolle, angenommen vor dem 2026-12-13, beide von Tasks, an denen keine Session arbeitet, mit ihren archivierten Chunks.
   - Schließt: (a), (d), (e), (f): bleiben mit diesem Grund; (b) und (c): Entscheid des Auftraggebers (bei (c) zwischen E-46 und E-66); Speicher: Messung vor dem Rollout
 - Regel / Stelle: [E-66](#e-66) Der Hub löscht nicht – gefaltete GitHub-Budgetberichte ([ADR-1914](adr/1914-every-github-quota-wait-is-a-defect.md) Lücke G6)

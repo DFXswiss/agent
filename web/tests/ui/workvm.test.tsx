@@ -1,21 +1,22 @@
-// U-WEB-ui-workvm: the work VM time of the session page's overview (`useWorkvmTimes` of `WorkvmRuntime.tsx`, sums over
-// the session's and the task's work VMs, ticking while one is created) and every branch of the chat items `workvm.run` and `workvm.state`, rendered
-// on their own, and the session's work VM panel (`WorkvmPanel`: none, starting with countdown, running, deleted; its
-// runs are the chat items since ADR-642).
+// U-WEB-ui-workvm: the measured work VMs of a session (`useSessionWorkvms` of `WorkvmRuntime.tsx`: read once, every
+// minute while the session runs, after a failure never "none"), the session's work VM panel (`WorkvmPanel`: none,
+// loading, not readable, starting with countdown, measured; a work VM is not logged, ADR-3022), and every branch of the
+// chat items `workvm.run` and `workvm.state` of events written before that, rendered on their own.
 // The chat timeline with these items is covered by `chat.test.tsx`.
-import { act, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createI18n } from '../../src/core/i18n';
-import { putEvents, type EventEntry } from '../../src/core/store/slices/events';
+import { HubError } from '../../src/core/net/signedFetch';
+import type { SessionEntry } from '../../src/core/store/slices/tasks';
 import { type OperationRow, putOperations } from '../../src/core/store/slices/operations';
 import { chatItem as runItem } from '../../src/ui/chat-items/workvm.run';
 import { chatItem as stateItem } from '../../src/ui/chat-items/workvm.state';
 import { I18nProvider } from '../../src/ui/i18n';
 import { WorkvmPanel } from '../../src/ui/screens/session/WorkvmPanel';
-import { useWorkvmTimes } from '../../src/ui/screens/session/WorkvmRuntime';
-import { formatRuntime } from '../../src/core/chat/workvm';
+import { REFRESH_MS, useSessionWorkvms } from '../../src/ui/screens/session/WorkvmRuntime';
+import { consumptionBody } from '../core/consumption/world';
 import { type TaskWorld, taskWorld } from '../core/tasks/world';
-import { MAIN, mount, TASK, verified } from './chat-world';
+import { MAIN, mount, TASK } from './chat-world';
 
 afterEach(() => vi.useRealTimers());
 
@@ -51,87 +52,6 @@ const job = (overrides: Record<string, unknown> = {}) => ({
   output: 'line 1\n',
   output_bytes: 7,
   ...overrides,
-});
-
-/** The figures of the tile "Work VM time" of the session page's overview, as one line. */
-function Times({ wg }: { readonly wg: string }) {
-  const times = useWorkvmTimes(wg, TASK, MAIN);
-  if (times === null) return null;
-  return (
-    <span data-testid="session.workvm-runtime" data-running={times.running}>
-      {`${formatRuntime(times.sessionMs)} | ${formatRuntime(times.taskMs)}`}
-    </span>
-  );
-}
-
-async function header() {
-  const t = await taskWorld();
-  mount(t, [{ path: '/s', element: <Times wg={t.wg} /> }], '/s');
-  return t;
-}
-
-const put = (t: TaskWorld, ...entries: EventEntry[]) => act(() => putEvents(t.store, t.wg, entries));
-
-describe('work VM time of the session page (the tile of its overview)', () => {
-  it('shows nothing while the task had no work VM', async () => {
-    const t = await header();
-    expect(screen.queryByTestId('session.workvm-runtime')).toBeNull();
-    // other kinds, other tasks, unverified entries and invalid bodies do not count
-    const ofOtherTask = verified(t, 'workvm.state', vm(), { session: MAIN });
-    const unverified = verified(t, 'workvm.state', vm(), { session: MAIN });
-    put(
-      t,
-      verified(t, 'prompt', { text: 'hi' }, { session: MAIN }),
-      verified(t, 'workvm.state', 'odd', { session: MAIN }),
-      { ...ofOtherTask, header: { ...ofOtherTask.header!, task: 'other' } },
-      { ...unverified, status: 'unverifiable', code: 'signature_invalid' } as EventEntry,
-    );
-    expect(screen.queryByTestId('session.workvm-runtime')).toBeNull();
-  });
-
-  it('sums the deleted VMs of the session and of the whole task', async () => {
-    const t = await header();
-    put(
-      t,
-      // a VM of this session: created, then deleted after 1 h 2 min 3 s
-      verified(t, 'workvm.state', vm(), { session: MAIN }),
-      verified(t, 'workvm.state', vm({ state: 'deleted', reason: 'released', runtime_ms: 3_723_000 }), {
-        session: MAIN,
-      }),
-      // a VM of another session of the task: 5 min
-      verified(t, 'workvm.state', vm({ workvm_id: 'wvm-0000000b', scope: 'task', implicit: true }), {
-        session: OTHER,
-      }),
-      verified(
-        t,
-        'workvm.state',
-        vm({ workvm_id: 'wvm-0000000b', state: 'deleted', reason: 'idle', runtime_ms: 300_000 }),
-        { session: OTHER },
-      ),
-    );
-    const runtime = screen.getByTestId('session.workvm-runtime');
-    expect(runtime).toHaveAttribute('data-running', 'false');
-    expect(runtime.textContent).toBe('1 h 2 min 3 s | 1 h 7 min 3 s');
-  });
-
-  it('ticks every second while a VM is created and not deleted', async () => {
-    const t = await header();
-    vi.useFakeTimers({ now: START + 65_000 });
-    put(
-      t,
-      verified(t, 'workvm.state', vm({ workvm_id: 'wvm-0000000b' }), { session: OTHER }),
-      verified(t, 'workvm.state', vm({ workvm_id: 'wvm-0000000b', state: 'deleted', runtime_ms: 4000 }), {
-        session: OTHER,
-      }),
-      verified(t, 'workvm.state', vm(), { session: MAIN }),
-    );
-    act(() => vi.advanceTimersByTime(1000));
-    const runtime = screen.getByTestId('session.workvm-runtime');
-    expect(runtime).toHaveAttribute('data-running', 'true');
-    expect(runtime.textContent).toBe('1 min 6 s | 1 min 10 s');
-    act(() => vi.advanceTimersByTime(2000));
-    expect(runtime.textContent).toBe('1 min 8 s | 1 min 12 s');
-  });
 });
 
 function renderItem(item: typeof runItem, body: unknown, at = START) {
@@ -338,27 +258,79 @@ const request = (t: TaskWorld, overrides: Partial<OperationRow> = {}): Operation
   ...overrides,
 });
 
-async function panel(locale: 'en' | 'de' = 'en') {
+const measured = (workvmId: string, session: string, ms: number, lastAt: string, rest: object = {}) => ({
+  workvm_id: workvmId,
+  session_id: session,
+  measured_ms: ms,
+  first_at: '2026-11-21T11:00:00.000Z',
+  last_at: lastAt,
+  cpu: null,
+  memory: null,
+  ...rest,
+});
+
+/** The task's consumption with the given measured work VMs. */
+const answer = (workvms: readonly { measured_ms: number }[]) => {
+  const body = consumptionBody(TASK, { workvms });
+  const total = body.total as Record<string, unknown>;
+  const ms = workvms.reduce((sum, row) => sum + row.measured_ms, 0);
+  return { ...body, total: { ...total, workvms: workvms.length, workvm_measured_ms: ms } };
+};
+
+/** The panel with the hook that reads its figures, as the session page joins them. */
+function Panel({ state }: { readonly state: string }) {
+  const runtime_since = state === 'closed' ? null : '2026-11-21T11:00:00.000Z';
+  const workvms = useSessionWorkvms({ task_id: TASK, session_id: MAIN, state, runtime_since } as SessionEntry['row']);
+  return (
+    <>
+      <span data-testid="times">{`${workvms.status} ${workvms.sessionMs} ${workvms.taskMs} ${workvms.vms}`}</span>
+      <WorkvmPanel task={TASK} session={MAIN} workvms={workvms} />
+    </>
+  );
+}
+
+async function panel(read: () => unknown, locale: 'en' | 'de' = 'en', state = 'working') {
   const t = await taskWorld();
   t.client.on(`GET /v1/tasks/${TASK}/operations`, () => ({ operations: [], next_before: null }));
-  mount(t, [{ path: '/s', element: <WorkvmPanel wg={t.wg} task={TASK} session={MAIN} /> }], '/s', locale);
+  t.client.on(`GET /v1/tasks/${TASK}/consumption`, read);
+  mount(t, [{ path: '/s', element: <Panel state={state} /> }], '/s', locale);
   await waitFor(() => expect(t.client.of(`GET /v1/tasks/${TASK}/operations`)).toHaveLength(1));
   return t;
 }
 
+const phase = (name: string) =>
+  waitFor(() => expect(screen.getByTestId('workvm.panel')).toHaveAttribute('data-phase', name));
+
 describe('work VM panel of the session', () => {
-  it('shows that the session has no work VM yet', async () => {
-    await panel();
-    const box = screen.getByTestId('workvm.panel');
-    expect(box).toHaveAttribute('data-phase', 'none');
-    expect(screen.getByTestId('workvm.panel.state')).toHaveTextContent('none');
-    expect(screen.getByTestId('workvm.panel.note')).toHaveTextContent('This session has no work VM.');
-    expect(screen.queryByTestId('workvm.panel.runs')).toBeNull();
+  it('says that no work VM was measured, not that the session has none', async () => {
+    await panel(() => answer([measured('wvm-0000000b', OTHER, 300_000, '2026-11-21T11:30:00.000Z')]));
+    await phase('none');
+    expect(screen.getByTestId('workvm.panel.state')).toHaveTextContent('none measured');
+    expect(screen.getByTestId('workvm.panel.note')).toHaveTextContent('No work VM of this session has been measured.');
     expect(screen.queryByTestId('workvm.panel.countdown')).toBeNull();
+    // the other session's VM counts for the task only
+    expect(screen.getByTestId('times')).toHaveTextContent('ready 0 300000 1');
   });
 
-  it('counts down while the request is open, then shows the running VM ticking every second', async () => {
-    const t = await panel();
+  it('says "loading" until the figures are read and when they cannot be read, never "none"', async () => {
+    let fail: () => void = () => undefined;
+    await panel(
+      () =>
+        new Promise((_, reject) => {
+          fail = () => reject(new HubError('unavailable', 503));
+        }),
+    );
+    await phase('loading');
+    expect(screen.getByTestId('workvm.panel.state')).toHaveTextContent('loading …');
+    await act(async () => fail());
+    await phase('unknown');
+    expect(screen.getByTestId('workvm.panel.state')).toHaveTextContent('could not be read');
+    expect(screen.getByTestId('workvm.panel.note')).toHaveTextContent('keeps no log of a work VM');
+  });
+
+  it('counts down while the request is open', async () => {
+    const t = await panel(() => answer([]));
+    await phase('none');
     vi.useFakeTimers({ now: START + 3_000 });
     act(() => putOperations(t.store, [request(t)]));
     expect(screen.getByTestId('workvm.panel')).toHaveAttribute('data-phase', 'starting');
@@ -371,63 +343,77 @@ describe('work VM panel of the session', () => {
     expect(text).toHaveAttribute('data-overdue', 'true');
     expect(text).toHaveTextContent('Delayed: starting for 11.5 s.');
     expect(screen.getByTestId('countdown.digits')).toHaveTextContent('0.0');
-    act(() => {
-      putEvents(t.store, t.wg, [verified(t, 'workvm.state', vm(), { session: MAIN })]);
-      putOperations(t.store, [request(t, { state: 'succeeded' })]);
-    });
-    expect(screen.getByTestId('workvm.panel')).toHaveAttribute('data-phase', 'running');
-    expect(screen.getByTestId('workvm.panel.state')).toHaveTextContent('running');
-    expect(screen.getByTestId('workvm.panel.resources')).toHaveTextContent('Standard: 4 CPU, 8 GiB RAM, 50 GiB disk');
-    expect(screen.getByTestId('workvm.panel.runtime')).toHaveTextContent('Runtime 11 s');
-    act(() => vi.advanceTimersByTime(2_000));
-    expect(screen.getByTestId('workvm.panel.runtime')).toHaveTextContent('Runtime 13 s');
-    expect(screen.getByTestId('workvm.panel.note')).toHaveTextContent('releases its work VM');
+    act(() => putOperations(t.store, [request(t, { state: 'succeeded' })]));
+    expect(screen.getByTestId('workvm.panel')).toHaveAttribute('data-phase', 'none');
   });
 
-  it('shows the deleted VM with its reason; the runs are the chat items of the session only (ADR-642)', async () => {
-    const t = await panel('de');
-    put(
-      t,
-      verified(t, 'workvm.state', vm(), { session: MAIN }),
-      verified(t, 'workvm.run', job(), { session: MAIN }),
-      verified(
-        t,
-        'workvm.run',
-        job({ state: 'exited', exit_code: 1, ended_at: '2026-11-21T12:00:03.000Z', duration_ms: 2000 }),
-        { session: MAIN },
-      ),
-      verified(
-        t,
-        'workvm.run',
-        job({ job_id: 'j-00000000000b', command: 'npm ci', started_at: '2026-11-21T12:01:00.000Z' }),
-        { session: MAIN },
-      ),
-      verified(t, 'workvm.run', job({ job_id: 'j-00000000000c' }), { session: OTHER }),
-      verified(t, 'workvm.state', vm({ state: 'deleted', reason: 'idle', runtime_ms: 1_800_000 }), {
-        session: MAIN,
-      }),
+  it('shows the work VM of the session measured last with its measured use', async () => {
+    const cpu = { core_seconds: 90, mean_cores: 0.4, peak_cores: 1, measured_seconds: 75 };
+    const memory = { mean_bytes: 2048, peak_bytes: 4096, gib_hours: 0.25, measured_seconds: 75 };
+    await panel(
+      () =>
+        answer([
+          measured('wvm-0000000b', OTHER, 300_000, '2026-11-21T11:50:00.000Z'),
+          measured('wvm-0000000c', MAIN, 1_800_000, '2026-11-21T11:40:00.000Z', { cpu, memory }),
+          measured('wvm-0000000a', MAIN, 60_000, '2026-11-21T11:20:00.000Z'),
+        ]),
+      'de',
     );
-    expect(screen.getByTestId('workvm.panel')).toHaveAttribute('data-phase', 'deleted');
-    expect(screen.getByTestId('workvm.panel.state')).toHaveTextContent('Arbeits-VM gelöscht (inaktiv)');
-    expect(screen.getByTestId('workvm.panel.runtime')).toHaveTextContent('Laufzeit 30 min');
-    expect(screen.queryByTestId('workvm.panel.runs')).toBeNull();
-    expect(screen.queryAllByTestId('chat.workvm.run')).toHaveLength(0);
+    await phase('measured');
+    expect(screen.queryByTestId('workvm.panel.state')).toBeNull();
+    expect(screen.getByTestId('workvm.panel.id')).toHaveTextContent('wvm-0000000c');
+    expect(screen.getByTestId('workvm.panel.runtime')).toHaveTextContent('Gemessen 30 min');
+    expect(screen.getByTestId('workvm.panel.cpu')).toHaveTextContent('CPU 1 min 30 s (Spitze 1,00 Kerne)');
+    expect(screen.getByTestId('workvm.panel.memory')).toHaveTextContent('Spitze 4,0 KiB');
+    expect(screen.getByTestId('workvm.panel.last').querySelector('time')).toHaveAttribute(
+      'datetime',
+      '2026-11-21T11:40:00.000Z',
+    );
+    expect(screen.getByTestId('times')).toHaveTextContent('ready 1860000 2160000 3');
   });
 
-  it('shows a deletion without a reason', async () => {
-    const t = await panel();
-    put(
-      t,
-      verified(t, 'workvm.state', vm(), { session: MAIN }),
-      verified(t, 'workvm.state', vm({ state: 'deleted', runtime_ms: 1000 }), { session: MAIN }),
+  it('leaves out CPU and memory that were never measured', async () => {
+    await panel(() => answer([measured('wvm-0000000a', MAIN, 60_000, '2026-11-21T11:20:00.000Z')]));
+    await phase('measured');
+    expect(screen.queryByTestId('workvm.panel.cpu')).toBeNull();
+    expect(screen.queryByTestId('workvm.panel.memory')).toBeNull();
+  });
+
+  it('reads the figures again every minute while the session runs, not once it ended', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    const t = await panel(() => answer([]));
+    const reads = () => t.client.of(`GET /v1/tasks/${TASK}/consumption`).length;
+    await phase('none');
+    expect(reads()).toBe(1);
+    await act(async () => vi.advanceTimersByTime(REFRESH_MS));
+    // not `waitFor` of the testing library: its polling interval is one of the faked timers
+    await vi.waitFor(() => expect(reads()).toBe(2));
+    cleanup();
+    const ended = await panel(() => answer([]), 'en', 'closed');
+    await phase('none');
+    await act(async () => vi.advanceTimersByTime(3 * REFRESH_MS));
+    expect(ended.client.of(`GET /v1/tasks/${TASK}/consumption`)).toHaveLength(1);
+  });
+
+  it('drops an answer that arrives after the page closed', async () => {
+    let release: () => void = () => undefined;
+    await panel(
+      () =>
+        new Promise((resolve) => {
+          release = () => resolve(answer([]));
+        }),
     );
-    expect(screen.getByTestId('workvm.panel.state')).toHaveTextContent('Work VM deleted');
+    await phase('loading');
+    cleanup();
+    await act(async () => release());
+    expect(screen.queryByTestId('workvm.panel')).toBeNull();
   });
 
   it('stays usable when the operations cannot be loaded', async () => {
     const t = await taskWorld();
-    mount(t, [{ path: '/s', element: <WorkvmPanel wg={t.wg} task={TASK} session={MAIN} /> }], '/s');
+    t.client.on(`GET /v1/tasks/${TASK}/consumption`, () => answer([]));
+    mount(t, [{ path: '/s', element: <Panel state="working" /> }], '/s');
     await waitFor(() => expect(t.client.of(`GET /v1/tasks/${TASK}/operations`)).toHaveLength(1));
-    expect(screen.getByTestId('workvm.panel')).toHaveAttribute('data-phase', 'none');
+    await phase('none');
   });
 });

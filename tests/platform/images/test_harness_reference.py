@@ -247,7 +247,7 @@ POINTERS = {
     "; the rules above": "\n- Never edit, rename or remove a migration",
     "is on the base branch, as above": "\n- Never edit, rename or remove a migration",
     "the repair of a duplicate ID, as above": "\n- Repair of a duplicate:",
-    "that something is one of the two above": "\nOnly two things wake a main session",
+    "that something is one of the three above": "\nOnly three things wake a main session",
     "switched on `coordinator` as said below": "the hub itself switches `coordinator` on",
     'section "Working mode: <name>" below': "\n## Working mode: ",
     "then the sections above": "\n## Your work VM\n",
@@ -310,11 +310,11 @@ def test_no_text_points_to_what_its_reader_does_not_have(rules: harness.Rules) -
 
 SIZES = {
     # role: (lines, bytes)
-    "main": (717, 51366),
-    "subagent": (715, 51218),
-    "analysis": (739, 52404),
-    "hosted": (838, 63661),
-    "orchestrator": (752, 54285),
+    "main": (731, 52886),
+    "subagent": (729, 52745),
+    "analysis": (753, 53924),
+    "hosted": (853, 65298),
+    "orchestrator": (766, 55793),
 }
 """The most the platform may put into a session of each role: rules, context, tool list and brief, without the task
 owner's personal rules and the organization's skills, in the worst combination of switches. The end state is a core of

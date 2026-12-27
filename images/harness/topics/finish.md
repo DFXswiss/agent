@@ -4,8 +4,8 @@
 
 - `task.complete` with the result in one sentence, then your answer; the platform closes the task after the turn.
   A person who writes into it afterwards opens it again.
-- Do not book while a pull request is open, a question or an approval you asked has no answer, a task you opened with
-  `person.request` is not closed, or work you announced is left.
+- Do not book while a pull request is open, an open step you recorded with `person.request` is not closed, or work
+  you announced is left.
 - A task whose pull requests are all merged or closed is booked by the platform itself.
 <!-- switch: task_todos -->
 - An open to-do holds back both your booking and the platform's.

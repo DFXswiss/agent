@@ -15,11 +15,9 @@ from agent_guest import harness
 from agent_hub.automerge import declared
 from agent_hub.profiles import model
 from agent_hub.records import lists
-from agent_platform import tasks
 from tests.platform import harness_text
 
 TOPICS = (
-    "asking-a-person",
     "ci",
     "finish",
     "merge",
@@ -114,7 +112,7 @@ def test_a_topic_a_text_names_can_be_read_by_the_same_session(rules: harness.Rul
             pointers = set(re.findall(r"topic `([a-z][a-z-]*)`", text))
             assert pointers <= readable, f"{name}, read by a {session}, {state}"
             named |= pointers
-    assert set(TOPICS) - {"finish", "asking-a-person", "subagents"} <= named
+    assert set(TOPICS) - {"finish", "subagents"} <= named
 
 
 def test_no_topic_states_the_rule_of_a_switch_that_is_off(topics: dict[str, str]) -> None:
@@ -164,8 +162,6 @@ def test_a_topic_is_short_enough_to_be_read_at_once(topics: dict[str, str]) -> N
 
 def test_the_topics_state_the_forms_of_the_mechanisms(topics: dict[str, str]) -> None:
     flat = {name: " ".join(text.split()) for name, text in topics.items()}
-    for words in tasks.DECISIONS.values():  # the first line of a person's answer to an approval
-        assert f"`{words}`" in flat["asking-a-person"]
     assert declared.CONFIRMED_LINE.search("Auto-merge class confirmed: bugfix")
     assert "`Auto-merge class confirmed: <class>`" in flat["reviews-by-comment"]
     for klass in ("bugfix", "feature_off"):

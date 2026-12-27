@@ -293,17 +293,17 @@ The lines are those of commit `e83726b99`.
 
 | Lines | Statement (its first words) | Now | Note |
 |---|---|---|---|
-| 1046 | If you are the main session and a point needs a person … | core | the way to ask: topic `asking-a-person` |
-| 1047-1048 | Then ask with `mcp__platform__request_operation` of type `human.question` or `human.approval` and then end … | topic `asking-a-person` | |
-| 1049 | Each names its reason in `reason`; a `human.approval` asks only for an … | topic `asking-a-person` | |
-| 1050-1051 | Do not ask in plain text and wait, and do not use … | topic `asking-a-person` | |
-| 1052-1053 | The person answers with your next prompt; the answer to an approval … | topic `asking-a-person` | |
-| 1054-1055 | If you are a subagent session, do not ask a person: report … | core | and enforced: `register.py` (`MAIN_ONLY`) |
+| 1046 | If you are the main session and a point needs a person … | core | section "Open steps of a person" (ADR-2911) |
+| 1047-1048 | Then ask with `mcp__platform__request_operation` of type `human.question` or `human.approval` and then end … | deleted | replaced by ADR-2911: no session asks a question |
+| 1049 | Each names its reason in `reason`; a `human.approval` asks only for an … | core | section "Work your task through to the end" (ADR-2911) |
+| 1050-1051 | Do not ask in plain text and wait, and do not use … | core | section "Work your task through to the end" (ADR-2911) |
+| 1052-1053 | The person answers with your next prompt; the answer to an approval … | deleted | replaced by ADR-2911: no session asks a question |
+| 1054-1055 | If you are a subagent session, do not ask a person: report … | core | section "Open steps of a person" (ADR-2911); and enforced: `register.py` (`MAIN_ONLY`) |
 | 1056 | The main agent decides it by the principle of section "Work your … | topic `subagents` | |
-| 1058-1059 | Every other person – a colleague, a reviewer, the owner of another … | topic `asking-a-person` | |
-| 1060-1061 | An agreement with a person is a task assigned to that person … | topic `asking-a-person` | |
-| 1062-1065 | The person is notified at once; each answer on that task's whiteboard … | topic `asking-a-person` | |
-| 1066-1067 | GitHub carries only the content of a pull request: review findings and … | topic `asking-a-person` | |
+| 1058-1059 | Every other person – a colleague, a reviewer, the owner of another … | core | section "Open steps of a person" (ADR-2911) |
+| 1060-1061 | An agreement with a person is a task assigned to that person … | core | section "Open steps of a person" (ADR-2911) |
+| 1062-1065 | The person is notified at once; each answer on that task's whiteboard … | operation `person.request` | as ADR-2911 states it |
+| 1066-1067 | GitHub carries only the content of a pull request: review findings and … | core | section "Open steps of a person" (ADR-2911) |
 
 ### When your task is done
 

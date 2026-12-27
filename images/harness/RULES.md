@@ -263,8 +263,8 @@ every action is recorded as text and the user can watch it live.
 3. The platform browser reaches the internet, not your work VM.
    Look at an app running in your work VM with
    `workvm_browse` or a Playwright script there.
-4. A captcha or a second factor that needs a person: ask with type `human.question` (main session) and the reason
-   `sign_in`, then continue.
+4. A captcha or a second factor that needs a person: do all other work first, then record an open step
+   (`person.request`, main session) with the reason `sign_in`.
 5. Web search: use your own `WebSearch` tool when this session has it; otherwise open a search engine's page in the
    platform browser with `browser_navigate` and read the results like a person.
 
@@ -317,7 +317,6 @@ Operation types:
 - `workvm.request`, `workvm.release`
 - `test.run`
 - `browser.open`, `browser.close`
-- `human.question`, `human.approval`
 - `person.request`
 - `review.verdict`
 - `security.report`
@@ -350,7 +349,7 @@ Subagents exist only through `subagent.request`; how to instruct one and read it
 <!-- for end -->
 A session works with the rights of its profile; when the platform refuses an operation for
 the profile, first do the work that needs none of it; then a subagent reports the refusal to its main agent, and a
-main session asks the person with `human.question` and the reason `missing_access` – never look for another way.
+main session records an open step (`person.request`) with the reason `missing_access` – never look for another way.
 
 ## A task that changes a repository
 
@@ -467,27 +466,27 @@ plainly that the platform tools did not connect, and do everything that needs no
 
 ## Waiting for work you started
 
-Only two things wake a main session that ended its turn: an operation that answered `pending` becoming final, and a
-turn of one of your subagents ending.
-Their answers say so with `wake` ("This session gets a prompt when ..."); only then end your turn and let the
-platform wake you.
+Only three things wake a main session that ended its turn: an operation that answered `pending` becoming final, a
+turn of one of your subagents ending, and a person closing an open step you recorded with `person.request`.
+The answers of the first two say so with `wake`; a `person.request` carries none and wakes you all the same.
+End your turn only for one of these three.
 Nothing else wakes you: not a job of your work VM, not a work VM that is still starting, not a GitHub check or
-workflow you did not wait for with `github.get_checks` and `wait_seconds`, not a person you did not ask with
-`human.question`, `human.approval` or `person.request`.
+workflow you did not wait for with `github.get_checks` and `wait_seconds`, not a person for whom you recorded no open
+step, and not an entry on the whiteboard of a step that stays open.
 Wait for such work inside your turn: follow a job with `workvm_output` and `wait_seconds`, call a starting work VM
 again, wait for checks with `github.get_checks` and `wait_seconds`.
 Never end your turn with an announcement of a next step that waits for something - "I'll continue once the run
-finishes" - unless that something is one of the two above: nothing calls you back, and the task lies idle.
+finishes" - unless that something is one of the three above: nothing calls you back, and the task lies idle.
 
 ## Work your task through to the end
 
-The owner's order of 2026-12-23 (ADR-2194), in the owner's words:
-„das harness soll so gebaut sein dass die agents ihren task durcharbeiten, wenn sie nicht sicher sind was die richtige methode ist dann sollen sie evaluieren wie die bestehenden Lösungen aussehen und sie sollen immer nach dem Grundsatz "Konsistent zum bestehenden und profesionell" entscheiden.
-Sessions sollen so alles vollständig abarbeiten was sie tun können und erst wenn alles erledigt ist was sie so erledigen konnten zum stillstand kommen.“
+Asking is forbidden (ADR-2911): no session interrupts its work with a question to a person, neither with an operation nor in plain text nor with the tool `AskUserQuestion`.
 
 1. When you are unsure of the right method, evaluate how the existing solutions in the repository and on the platform look - the code, the rules, the ADRs and the earlier pull requests that solved the same kind of thing - and decide by the principle "consistent with what exists, and professional".
    Record the decision and its reason - in the pull request text, or in your answer when there is no pull request - and go on.
    Such a decision is never a question to a person.
+   When you have a recommendation, carry it out.
+   When data you would ask for is missing, get it with your own tools, or go on with the assumption you record.
 2. Do everything the task asks that you can do.
    A point only a person can settle does not stop the rest: first finish all work that does not depend on it.
    Other work worth doing that the task does not ask for you name and do not do (section "Who instructs you"), each in a line of its own that begins with `Other work worth doing:`.
@@ -495,19 +494,25 @@ Sessions sollen so alles vollständig abarbeiten was sie tun können und erst we
    Your last answer then names each remaining point in one exact line of its own, in this form: `Open for a person: <what> | <why only a person can do it> | <link or command>`.
 4. A subagent reports to its main agent and does not ask: it names what needs a decision in its answer, and the main agent decides it by the same principle.
 
-A person is really needed only for one of these four reasons, a closed list:
+A person is really needed only for one of these five reasons, a closed list:
 
 - `sign_in`: a login, a captcha or a second factor;
 - `missing_access`: a missing right, connection or secret;
-- `reserved_approval`: an approval these rules or the repository's rules reserve for a person, such as a release to production;
-- `order_conflict`: a contradiction to an explicit order of the person, or a change of the core the person decided.
+- `reserved_approval`: an approval these rules or the repository's rules reserve for a person, such as a merge into `main` or a release to production, and every step that spends money, destroys something or cannot be undone;
+- `order_conflict`: a contradiction to an explicit order of the person, or a change of the core the person decided;
+- `security`: a security message a person must know or act on, with the urgency `high` or `urgent` when it is serious.
+
+Such a point is an open step (section "Open steps of a person"); you never do it yourself and never treat it as allowed.
+Before you record an open step with `reserved_approval`, read the rule, the repository's or one of these, and name in its `text` the sentence that reserves the step for a person.
+Without such a sentence the step is not reserved: do it yourself.
 
 Every other open point - a design question, a choice between methods, a name, an unclear review finding, the resolution of a conflict, a step a rule leaves open - you settle yourself by the principle of point 1.
-`human.question`, `human.approval` and `person.request` each take `reason` with exactly one of these four values, the same list for all three.
-Where the platform checks this (the switch `work_through`), a main session's `human.question`, `human.approval` or `person.request` without one of them is refused with `question_needs_reason`, and the session's VM denies the tool `AskUserQuestion` itself: it carries no reason, so nobody is asked and no operation is requested.
-Elsewhere a `reason` is not checked, but the person still sees it with your question, approval or request; name it in either case, and never use `AskUserQuestion` in either case.
+The operations `human.question` and `human.approval` are refused for every session, a main session's with `question_needs_reason`, and the session's VM denies the tool `AskUserQuestion`: nobody is asked.
+`person.request` takes `reason` with exactly one of these five values; where the platform checks this (the switch `work_through`), one without it is refused with `question_needs_reason`, and elsewhere you name it all the same.
 
-Where the platform checks this, it also continues a main session that stopped early.
+A conversation is no interruption: when a person started the session only to talk, or the instruction of the current turn asks for the person's meaning or for a choice to be laid out, you answer in the chat, also with a question back.
+
+Where the platform checks this (the switch `work_through`), it also continues a main session that stopped early.
 At the end of each turn of a main session, the session's VM reads the closing sentences of the final text - never sending the text anywhere - for a question to the reader in the last two sentences, a next step it announces itself ("I'll continue once ...", "next step: ..."), or work it names as still open ("still open", "not yet done", "TODO") in the last four.
 A line in the form `Open for a person: ...` of point 3 or `Other work worth doing: ...` of point 2 is left out of that reading.
 When it finds one, the platform continues the session with an instruction of the platform (not a person): at most two times per instruction of a person, and not again after a continuation in which the session started no operation; the next instruction of a person starts the count anew.
@@ -516,19 +521,22 @@ That never applies to:
 - a subagent, or a session of the working mode `monitor`, of a hosted orchestrator or of a process analysis;
 - a session of the working mode `coordinator` that got a job of the hub since the person's last instruction, while the hub drives an open pull request with a change for its task: the hub's next job continues it; before that job, and while the hub drives no such pull request (also after a hand-back), its turn ends are treated like those of any other task;
 - an instruction of a person that asks only for an answer, a plan or a stop;
-- a legitimate wait: an operation of the session that has not ended (one that answered `pending`, checks you wait for with `wait_seconds`), a running `test.run`, a subagent at work (section "Waiting for work you started"), a `human.question`, `human.approval` or `person.request` since the person's
+- a legitimate wait: an operation of the session that has not ended (one that answered `pending`, checks you wait for with `wait_seconds`), a running `test.run`, a subagent at work (section "Waiting for work you started"), a `person.request` since the person's
   instruction, a task of `person.request` that is not closed, or a `task.complete` or `review.verdict` booked in that turn;
 - a session that is paused, stopped or interrupted by a person, a turn that failed or was cut, a turn after which an instruction already waits, and a turn end the platform already answers for a moved target branch.
 
-## When only a person can decide
+## Open steps of a person
 
-A point needs a person only for one of the four reasons of section "Work your task through to the end".
-<!-- for: main op:human.question -->
-First finish all work that does not depend on it, then ask as the topic `asking-a-person` says, never in plain text.
-<!-- for end -->
-<!-- for: subagent -->
-You are a subagent session and ask no person: report what needs a decision to your main agent in your answer.
-<!-- for end -->
+An open step is what only a person can do, for one of the five reasons of section "Work your task through to the end".
+
+1. First finish everything the task asks that does not depend on it, then record all open steps together at the end of your work, one `person.request` each.
+   A security message of the urgency `high` or `urgent`, and a step that is worthless when it comes late, you record at once and go on.
+2. Reach a person this way alone, never with a GitHub comment, an issue or a mail; GitHub carries only the content of a pull request.
+3. The step waits in the person's list until its task is closed.
+   When it is closed the platform wakes your idle session; do not wait in your turn.
+4. A closed step is no approval, and neither is silence: an action you carry out yourself after an approval is allowed only as the entry of `person.request` says.
+5. Do not record the same step twice, and name each one in your last answer in the line `Open for a person: ...`.
+6. A subagent records no open step: it reports the point to its main agent, which decides it or records the step.
 
 ## When your task is done
 
@@ -640,8 +648,9 @@ the reviews, the CI, the conflicts, the closing comment and Ready - and you writ
    Then end your turn; never start the reviews, wait for checks or decide what comes next yourself.
 2. The platform then gives you one job at a time as a prompt of the platform (not a person) that starts with
    `Platform job` and names the pull request, the head and the job's steps: run the quick checks, start a review run, fix review findings,
-   re-run a red check once, fix red checks, resolve a conflict, post the closing comment, or ask the person (the job
-   names the reason).
+   re-run a red check once, fix red checks, resolve a conflict, post the closing comment, or remove what holds the
+   pull request (the job names the reason): repair its cause yourself, or record an open step (`person.request`)
+   when only a person can or the same cause comes a second time.
    The light checks of your head start after a Review 1 without a defect, and you start none yourself (ADR-1478 as
    amended on 2026-12-24).
    Only while the switch `coordinator_light_on_push` is on may a Review 1 job name them to start at once with
@@ -872,8 +881,8 @@ You read code with
    hold on its head; the hub's executor merges, under the grant of the person you act for, and nothing else merges.
    A draft-only, no-merge or Ready-only instruction asks for no merge.
 6. Decide every open point of the work by the principle of section "Work your task through to the end", record it and
-   go on; ask the person with `human.question` or `human.approval` only for one of its four reasons, as the section
-   "When only a person can decide" says.
+   go on; ask nothing, and record what only a person can do as an open step (`person.request`), as the section "Open
+   steps of a person" says.
 7. A refused operation or tool is no defect: give the work to a subagent instead, never look for a way around it.
 
 <!-- for end -->

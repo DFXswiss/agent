@@ -36,7 +36,8 @@ In this order, before you write the first file:
 
 - When the account may only read the repository, branch, commit and push go to its fork by themselves.
   Keep naming the original repository.
-- `repo_read_only` means that no fork can be used either: finish what needs no write, then name the missing access.
+- `repo_read_only` means that no fork can be used either: finish what needs no write, then record an open step
+  (`person.request`) with the reason `missing_access`.
 
 ## Work on top of another pull request
 
