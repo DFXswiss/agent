@@ -48,6 +48,7 @@ import shutil
 import subprocess
 import threading
 import time
+import weakref
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
@@ -161,18 +162,41 @@ _cut_off: set[str] = set()
 Never emptied: the process ends."""
 
 
-_ends: dict[str, int] = {}
-"""Per instance how often it was ended by force or deleted (`Lima.halt`, `Lima.delete`), counted before the call."""
+class Asked:
+    """One start of an instance, from the moment it is asked for (`ask`) until nobody holds it any more. A caller that
+    hands a start to a thread asks first and gives it to `Lima.start`: an end that comes before the thread begins then
+    counts as well."""
+
+    __slots__ = ("__weakref__", "ended", "name")
+
+    def __init__(self, name: str) -> None:
+        self.name = name
+        self.ended = False
+        """The instance was ended by force or deleted since (`Lima.halt`, `Lima.delete`, `end_starts`)."""
+
+    def over(self) -> bool:
+        return self.ended or self.name in _cut_off
 
 
-def ends(name: str) -> int:
-    """How often the instance was ended so far. A caller that hands a start to a thread reads it first and gives it to
-    `Lima.start`: an end that comes before the thread begins then counts as well."""
-    return _ends.get(name, 0)
+_asked: weakref.WeakSet[Asked] = weakref.WeakSet()
+"""The starts asked for and not over: one leaves by itself with its last holder, the caller or its thread."""
+_asked_lock = threading.Lock()
 
 
-def _ended_since(name: str, before: int) -> bool:
-    return name in _cut_off or ends(name) != before
+def ask(name: str) -> Asked:
+    """A new start of the instance (its full name); every end from now on holds for it."""
+    asked = Asked(name)
+    with _asked_lock:
+        _asked.add(asked)
+    return asked
+
+
+def end_starts(ended: Callable[[str], bool]) -> None:
+    """The starts asked for so far of the instances `ended` names leave none of them running (`Lima.start`)."""
+    with _asked_lock:
+        for asked in list(_asked):
+            if ended(asked.name):
+                asked.ended = True
 
 
 def cut_off(lima: Lima, name: str) -> None:
@@ -180,7 +204,12 @@ def cut_off(lima: Lima, name: str) -> None:
     daemon ends. `drain` waits for the call before the event loop ends; its result and its failure are not read. A start
     of the instance that still runs in its thread tries no further attempt, and stops it again when it came up."""
     _cut_off.add(name)
-    _submit(functools.partial(lima.halt, name))
+    hand_over(lima.halt, name)
+
+
+def hand_over(call: Callable[..., Any], /, *args: Any) -> None:
+    """Submit a blocking call nobody waits for but `drain`, at the end of the daemon (`cut_off`)."""
+    _submit(functools.partial(call, *args))
 
 
 async def settled[T](call: Callable[..., T], /, *args: Any, **keywords: Any) -> T:
@@ -478,7 +507,7 @@ class Lima:
         *,
         params: Mapping[str, str] | None = None,
         timeout: float | None = None,
-        ended: int | None = None,
+        asked: Asked | None = None,
     ) -> None:
         """Start (and wait until ready); `params` become `--set '.param.KEY="VALUE"'` before boot (05 section 3.2).
 
@@ -488,17 +517,17 @@ class Lima:
         again after a pause, `START_ATTEMPTS` times in all; the last failure keeps its reason (`LimaError.reason`) and
         the number of attempts (`LimaError.attempts`).
 
-        An instance that is ended by force or deleted (`halt`, `delete`, `cut_off`) after this start was asked for never
-        stays up: this start makes no further attempt, and after an attempt that was under way, whatever it answered,
-        the instance is ended again (`lima_cut_off`). `ended` is `ends` at the time the start was asked for (default:
-        now). A later start of the instance is another one and goes ahead."""
+        An instance that is ended by force or deleted (`halt`, `delete`, `end_starts`, `cut_off`) after this start was
+        asked for never stays up: this start makes no further attempt, and after an attempt that was under way, whatever
+        it answered, the instance is ended again (`lima_cut_off`). `asked` is the start as it was asked for (`ask`;
+        default: now). A later start of the instance is another one and goes ahead."""
         argv = ["start", "-y"]
         for key, value in sorted((params or {}).items()):
             if not _PARAM_RE.fullmatch(key) or not _PARAM_VALUE_RE.fullmatch(value):
                 raise LimaError("lima_param_invalid", "start")
             argv += ["--set", f'.param.{key}="{value}"']
         own = self._own(name, "start")
-        before = ends(own) if ended is None else ended
+        asked = asked or ask(own)
         attempt = 0
         while True:  # every attempt returns, raises or pauses for the next one: the last one never pauses
             attempt += 1
@@ -508,14 +537,14 @@ class Lima:
                 # instance may have been deleted meanwhile (a cancelled start whose thread still waited; review of
                 # HOT-42)
                 self._require(name, "start")
-                if _ended_since(own, before):
+                if asked.over():
                     raise LimaError("lima_cut_off", "start")
                 failed: LimaError | None = None
                 try:
                     self._call("start", [*argv, own], timeout=timeout)
                 except LimaError as exc:
                     failed = exc
-                if _ended_since(own, before):  # the end may have come before the instance ran
+                if asked.over():  # the end may have come before the instance ran
                     self._end_again(own)
                     raise LimaError("lima_cut_off", "start") from failed
                 if failed is None:
@@ -546,7 +575,7 @@ class Lima:
         """`stop -f`: end the instance's processes at once, without its guest's shutdown; its disk stays. A start asked
         for before it does not bring the instance up again (`start`)."""
         own = self._own(name, "stop")
-        _ends[own] = ends(own) + 1  # first: a start that runs now then sees it, whichever of the two ends first
+        end_starts(own.__eq__)  # first: a start that runs now then sees it, whichever of the two ends first
         self._call("stop", ["stop", "-f", own])
 
     def delete(self, name: str, *, missing_ok: bool = True) -> bool:
@@ -556,7 +585,7 @@ class Lima:
         asked for before it does not bring the instance up again (`start`).
         """
         own = self._own(name, "delete")
-        _ends[own] = ends(own) + 1  # before the call, as in `halt`
+        end_starts(own.__eq__)  # before the call, as in `halt`
         try:
             result = self._call("delete", ["delete", "-f", own])
         except LimaError as exc:

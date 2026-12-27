@@ -197,12 +197,36 @@ def test_an_end_counts_from_the_time_the_start_was_asked_for_and_a_later_start_g
     """The start may wait for a thread: an end in that time holds for it. The next start is not refused."""
     answers = Answers((0, ""))
     home = made(answers, [])
-    before = lima.ends("wp-test-a")
+    before = lima.ask("wp-test-a")
     home.halt("wp-test-a")
     with pytest.raises(LimaError, match="lima_cut_off"):
-        home.start("wp-test-a", ended=before)
-    home.start("wp-test-a", ended=lima.ends("wp-test-a"))
+        home.start("wp-test-a", asked=before)
+    home.start("wp-test-a", asked=lima.ask("wp-test-a"))
     assert answers.ops() == ["stop -f", "start -y"]
+
+
+def test_an_ended_instance_leaves_nothing_behind_while_a_waiting_start_stays_ended() -> None:
+    """Review 2 of #3189: a count per instance stayed for ever, so the memory grew with every work VM deleted."""
+    home = made(Answers(), [])
+    waiting = lima.ask("wp-test-a")
+    for number in range(200):
+        home.delete(f"wp-test-{number}")
+        lima.ask(f"wp-test-{number}")
+    home.delete("wp-test-a")
+    assert [asked.name for asked in lima._asked if asked.name.startswith("wp-test-")] == ["wp-test-a"]
+    with pytest.raises(LimaError, match="lima_cut_off"):
+        home.start("wp-test-a", asked=waiting)
+
+
+def test_every_start_asked_for_is_ended_at_once() -> None:
+    answers = Answers((0, ""))
+    home = made(answers, [])
+    ended, other = lima.ask("wp-test-a"), lima.ask("wp-other-a")
+    lima.end_starts(lambda name: name.startswith("wp-test-"))
+    assert (ended.over(), other.over()) == (True, False)
+    with pytest.raises(LimaError, match="lima_cut_off"):
+        home.start("wp-test-a", asked=ended)
+    assert answers.ops() == []
 
 
 def test_the_end_of_an_ended_instance_is_tried_again() -> None:

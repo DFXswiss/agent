@@ -953,9 +953,11 @@ refused address-independently; private ranges are in the table.
   The host filter is the boundary to the device and the other VMs, not only to the internet, so no VM runs without it.
 - What the guard does with a VM, all of them side by side:
   - the work VM of a session or task, and one the hub placed here: it gets at most 5 seconds to write its page cache to its disk, then its processes on the host are ended by force (`limactl stop -f`), and its network with them.
+    A start or stop in progress does not hold this up: the VM is ended by force first and settled once that step is over.
     It stays `stopped` with its disk (log `runner.workvm stopped … reason=failed unsaved=not_looked`): a look for unsaved work would keep it running, so it counts as unsaved.
     Its running jobs and processes end (`lost`).
-    One that Lima cannot end stays `stopping`, closed to every call, and the next round tries again: the slot pass sets no VM `running` while the boundary does not hold;
+    One that Lima cannot end stays `stopping`, and the next round tries again: the slot pass sets no VM `running` while the boundary does not hold.
+    The next request or call of its session asks for that end once more; while it is not confirmed the answer is `workvm_unavailable` and the files stay;
   - a pool entry, a new VM that never ran, the VM of a test run, CI check, browser or login, and a VM of a slot the daemon cannot act as (§6.1): deleted (reason `failed`).
   - The log line `runner.workvm boundary_failed stopped=<n> deleted=<n>` counts both.
   - The pool entries are taken out of the pool before the live VMs are read, so a VM assigned from the pool meanwhile ends too.
@@ -968,6 +970,10 @@ refused address-independently; private ranges are in the table.
     That is one whose row or pool entry could not be read or taken out, one whose deletion failed, and one without a row.
     The next round tries again what Lima refuses.
   - A start that was asked for before the forced end or the deletion of its VM never leaves it running (`Lima.start`): it makes no further attempt, and after an attempt under way it ends the VM again.
+    The guard ends every start of a work VM asked for so far before it reads anything, so this holds for a VM no list names as well.
+    A new VM looks at the boundary and at its row again right before its clone.
+  - A VM that was started again since the guard began, after the boundary came back, stays: neither its row nor Lima's list ends it, and a start waits for a forced end still under way.
+  - After a restart of the daemon a VM listed neither as running nor as stopped (`Broken`) is `stopping`, not `stopped`, until its end is confirmed.
   - Limit: when the process of the daemon ends before these calls do (its time limit at the stop, a crash), a VM may run on until the first round of the next daemon.
 - A stopped VM does not start while the boundary does not hold: the call or request is refused with the reason and the sentence that the VM is kept with its files.
   It starts again with its disk on the next call once the boundary holds (§7).

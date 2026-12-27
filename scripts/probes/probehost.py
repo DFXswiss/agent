@@ -99,9 +99,9 @@ class TimedLima(lima.Lima):
         *,
         params: Mapping[str, str] | None = None,
         timeout: float | None = None,
-        ended: int | None = None,
+        asked: lima.Asked | None = None,
     ) -> None:
-        super().start(name, params=params, timeout=timeout, ended=ended)
+        super().start(name, params=params, timeout=timeout, asked=asked)
         self.marks.set("started")
 
 
