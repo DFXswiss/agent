@@ -357,12 +357,12 @@ test('"net free" over time stands at the top: a line per category and provider, 
   if (phone) {
     // a sparkline of every line, labelled with its value at now (the list's figure, never a foreseen one) and the
     // preview's caption, with its dashed preview; the preview is as long as the range (24 h), "now" in the middle of
-    // the 120 wide sparkline – the week resets after it, so no dot at 100 %
+    // the drawing over the full width (1200 of its coordinates) – the week resets after it, so no dot at 100 %
     const spark = history.getByTestId('monitoring.chart.sparkline');
     await expect(spark).toHaveText('DFX Workspace · Claude: 29.5% (now) · Preview · without further use');
     await expect(spark.locator('path[data-part="preview"]')).toHaveCount(1);
-    await expect(spark.locator('line')).toHaveAttribute('x1', '60');
-    await expect(spark.locator('circle')).toHaveCount(0);
+    await expect(spark.locator('line')).toHaveAttribute('x1', '600');
+    await expect(spark.locator('[data-part="dot"]')).toHaveCount(0);
   } else {
     // the uPlot chart: legend and the tooltip with the exact value and time under the cursor; "now" in the middle of
     // the axis, at the right end the preview 24 hours later, marked as such (the 5 hours free again: 50 %)
