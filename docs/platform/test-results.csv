@@ -45,7 +45,7 @@ hub/automerge: read reasons,2026-12-26T18:23:51Z,233.771,2,pass,
 
 hub/backup,2026-12-27T03:14:31Z,117.251,2,pass,
 
-hub/backup: restore,2026-12-26T23:58:19Z,911.317,4,fail,2027-01-10T00:00:00Z
+hub/backup: restore,2026-12-27T00:26:36Z,300.691,2,fail,2027-01-10T00:00:00Z
 
 hub/backup: split and memory,2026-12-26T10:23:28Z,275.665,4,pass,
 
@@ -173,7 +173,7 @@ hub/operations: register and dispatch,2026-12-27T00:38:49Z,596.943,4,fail,2027-0
 
 hub/orchestration,2026-12-26T17:19:13Z,73.306,2,pass,
 
-hub/organizations,2026-12-26T20:45:37Z,249.045,4,pass,
+hub/organizations,2026-12-27T00:30:42Z,162.845,2,fail,2027-01-10T00:00:00Z
 
 hub/outbox,2026-12-26T20:31:06Z,245.269,4,pass,
 
