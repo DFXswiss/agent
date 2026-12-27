@@ -406,10 +406,10 @@ index 000000000..6d928baad
 +  return <Every org={org} repo={`${owner}/${name}`} />;
 +}
 diff --git a/web/src/ui/screens/repos/RepoScreen.tsx b/web/src/ui/screens/repos/RepoScreen.tsx
-index f7c4f47d7..489eef37d 100644
+index f7c4f47d7..3478af26f 100644
 --- a/web/src/ui/screens/repos/RepoScreen.tsx
 +++ b/web/src/ui/screens/repos/RepoScreen.tsx
-@@ -1,272 +1,125 @@
+@@ -1,272 +1,129 @@
 -// One core repository's pull requests (ADR-1035 section 7 as ADR-1137 section 9 keeps it): `/o/:org/repos/:owner/:name`
 -// - the hub's figures of the repository from the summary, its CI of develop / staging / main, and every open pull
 -// request of `GET /v1/orgs/{org}/pulls?repo=owner/name` with number, title, author, draft, head and base branch,
@@ -653,7 +653,9 @@ index f7c4f47d7..489eef37d 100644
 -  );
 -  const items: Item[] = pulls.map((item) => ({ ...item, org }));
 +  const items: readonly Item[] = status.kind === 'ready' ? status.pulls.map((item) => ({ ...item, org })) : [];
-+  const total = status.kind === 'ready' ? (status.total ?? 0) : 0;
++  // a hub that names no number: the link stands while it has more than it answered, and names none
++  const total = status.kind === 'ready' ? status.total : 0;
++  const more = total === null ? status.kind === 'ready' && status.next !== null : total > OVERVIEW_LIMIT;
    return (
 -    <FullListPage<Item>
 -      title={repo}
@@ -761,17 +763,19 @@ index f7c4f47d7..489eef37d 100644
 -      }
 -      testId="repos.repo"
 -    />
-+          {total > OVERVIEW_LIMIT && (
++          {more && (
 +            <div className="border-t border-gray-200 px-4 py-2">
 +              <Link
 +                className={MORE_LINK}
 +                to={addressWith(repoPullsPath(org, repo), values)}
 +                data-testid="repos.repo.show-all"
-+                data-total={total}
++                {...(total !== null && { 'data-total': total })}
 +              >
-+                {total > PULLS_COUNTED
-+                  ? t('repos.repo.show-all.over', { count: formatNumber(PULLS_COUNTED, locale) })
-+                  : t('calm.overview.show-all', { count: formatNumber(total, locale) })}
++                {total === null
++                  ? t('calm.overview.show-all.unknown')
++                  : total > PULLS_COUNTED
++                    ? t('repos.repo.show-all.over', { count: formatNumber(PULLS_COUNTED, locale) })
++                    : t('calm.overview.show-all', { count: formatNumber(total, locale) })}
 +              </Link>
 +            </div>
 +          )}
@@ -1965,7 +1969,7 @@ index 0e166ff9c..59d4917e3 100644
      expect(result.current.status).toMatchObject({ kind: 'ready' });
    });
 diff --git a/web/tests/ui/repos.test.tsx b/web/tests/ui/repos.test.tsx
-index 76b63fd11..d41c69d67 100644
+index 76b63fd11..2163015f8 100644
 --- a/web/tests/ui/repos.test.tsx
 +++ b/web/tests/ui/repos.test.tsx
 @@ -5,19 +5,20 @@
@@ -2194,7 +2198,7 @@ index 76b63fd11..d41c69d67 100644
      expect(within(rows[0]!).getByRole('link', { name: /#1 Change 1/ })).toHaveAttribute(
        'href',
        'https://github.com/dfxswiss/backend/pull/1',
-@@ -269,14 +374,85 @@ describe('a repository', () => {
+@@ -269,14 +374,89 @@ describe('a repository', () => {
      expect(tasks[1]).toHaveTextContent('no task');
      expect(rows[0]).toHaveTextContent('ready to merge');
      expect(rows[1]).toHaveTextContent('changes requested');
@@ -2214,7 +2218,7 @@ index 76b63fd11..d41c69d67 100644
 +    const t = await taskWorld();
 +    serveSummary(t);
 +    const queries: string[] = [];
-+    let total = 1000;
++    let total: number | undefined = 1000;
 +    t.client.on(`GET /v1/orgs/${t.org}/pulls`, (_body, target) => {
 +      queries.push(target.split('?')[1] ?? '');
 +      const pulls = Array.from({ length: 10 }, (_, index) => pullRow(index + 1));
@@ -2234,8 +2238,12 @@ index 76b63fd11..d41c69d67 100644
 +    await waitFor(() =>
 +      expect(screen.getByTestId('repos.repo.show-all')).toHaveTextContent('Show all, more than 1,000'),
 +    );
++    // a hub that names no number: ten of more are never shown as all of them
++    total = undefined;
++    act(() => frames.pulls(t.store, { org_id: t.org }));
++    await waitFor(() => expect(screen.getByTestId('repos.repo.show-all')).toHaveTextContent(/^Show all$/));
 +    expect(queries).toEqual(
-+      Array(2).fill('repo=dfxswiss%2Fbackend&class=draft&author=other&release=1&limit=10&total=true'),
++      Array(3).fill('repo=dfxswiss%2Fbackend&class=draft&author=other&release=1&limit=10&total=true'),
 +    );
 +  });
 +
@@ -2281,7 +2289,7 @@ index 76b63fd11..d41c69d67 100644
    });
  
    it('sends the filters of the address and the switches for release and ignored pull requests to the hub', async () => {
-@@ -285,7 +461,9 @@ describe('a repository', () => {
+@@ -285,7 +465,9 @@ describe('a repository', () => {
      const queries = servePulls(t);
      mount(t, `/o/${t.org}/repos/dfxswiss/backend?class=draft&author=other&task=none`);
      await screen.findAllByTestId('repos.pull');
@@ -2292,7 +2300,7 @@ index 76b63fd11..d41c69d67 100644
      fireEvent.click(screen.getByTestId('repos.repo.release'));
      await waitFor(() =>
        expect(screen.getAllByTestId('repos.pull').map((row) => row.dataset.class)).toEqual(['release']),
-@@ -351,7 +529,7 @@ describe('a repository', () => {
+@@ -351,7 +533,7 @@ describe('a repository', () => {
      expect(facts).toHaveTextContent('Issues –');
    });
  
@@ -2301,7 +2309,7 @@ index 76b63fd11..d41c69d67 100644
      const t = await taskWorld();
      serveSummary(t);
      const held: { reject?: () => void } = {};
-@@ -365,17 +543,17 @@ describe('a repository', () => {
+@@ -365,17 +547,17 @@ describe('a repository', () => {
        }
        return { pulls: [pullRow(1)], more: true, next: '0190f000-0000-7000-8000-0000000b0001' };
      });
@@ -2324,7 +2332,7 @@ index 76b63fd11..d41c69d67 100644
      await waitFor(() => expect(held.reject).toBeDefined());
      act(() => frames.pulls(t.store, { org_id: t.org }));
      await act(async () => {
-@@ -386,7 +564,7 @@ describe('a repository', () => {
+@@ -386,7 +568,7 @@ describe('a repository', () => {
        await new Promise((resolve) => setTimeout(resolve, 0));
      });
      expect(screen.queryByTestId('repos.error')).toBeNull();
@@ -2333,7 +2341,7 @@ index 76b63fd11..d41c69d67 100644
      expect(screen.getAllByTestId('repos.pull').map((row) => row.dataset.number)).toEqual(['1']);
    });
  
-@@ -403,9 +581,9 @@ describe('a repository', () => {
+@@ -403,9 +585,9 @@ describe('a repository', () => {
        if (query.get('ignored') === '1') return { pulls: [pullRow(5, { ignored: true })], more: false, next: null };
        return { pulls: [pullRow(1)], more: true, next: '0190f000-0000-7000-8000-0000000b0001' };
      });
@@ -2345,7 +2353,7 @@ index 76b63fd11..d41c69d67 100644
      await waitFor(() => expect(held.release).toBeDefined());
      fireEvent.click(screen.getByTestId('repos.repo.ignored'));
      await waitFor(() => expect(screen.getAllByTestId('repos.pull').map((row) => row.dataset.number)).toEqual(['5']));
-@@ -437,14 +615,14 @@ describe('a repository', () => {
+@@ -437,14 +619,14 @@ describe('a repository', () => {
          next: '0190f000-0000-7000-8000-0000000b0002',
        };
      });
@@ -2362,7 +2370,7 @@ index 76b63fd11..d41c69d67 100644
        await new Promise((resolve) => setTimeout(resolve, 0));
      });
      expect(further).toHaveLength(0);
-@@ -461,7 +639,7 @@ describe('a repository', () => {
+@@ -461,7 +643,7 @@ describe('a repository', () => {
      const t = await taskWorld();
      serveSummary(t);
      const queries = servePulls(t);
@@ -2371,7 +2379,7 @@ index 76b63fd11..d41c69d67 100644
      await screen.findAllByTestId('repos.pull');
      const before = queries.length;
      act(() => frames.pulls(t.store, { org_id: t.org }));
-@@ -469,7 +647,7 @@ describe('a repository', () => {
+@@ -469,7 +651,7 @@ describe('a repository', () => {
      await act(async () => {
        await new Promise((resolve) => setTimeout(resolve, 0));
      });
@@ -2380,7 +2388,7 @@ index 76b63fd11..d41c69d67 100644
      await waitFor(() => expect(screen.getAllByTestId('repos.pull')).toHaveLength(3));
      expect(queries.at(-1)!.get('after')).toBe('0190f000-0000-7000-8000-0000000b0002');
    });
-@@ -572,6 +750,7 @@ describe('the routes and navigation', () => {
+@@ -572,6 +754,7 @@ describe('the routes and navigation', () => {
        '/o/:org/repos',
        '/o/:org/repos/all',
        '/o/:org/repos/:owner/:name',

@@ -759,7 +759,7 @@ index a84990c7f..22bb9f99b 100644
      '/github/:owner',
      '/github/:owner/tests',
 diff --git a/web/src/core/records/api.ts b/web/src/core/records/api.ts
-index 567b5cc78..241357757 100644
+index 567b5cc78..d0dfc66e1 100644
 --- a/web/src/core/records/api.ts
 +++ b/web/src/core/records/api.ts
 @@ -11,15 +11,16 @@
@@ -791,19 +791,27 @@ index 567b5cc78..241357757 100644
    PAGE,
    type PullCounts,
    type PullRecord,
-@@ -75,8 +75,9 @@ export function pullPath(org: string, ref: PullRef): string {
+@@ -75,8 +75,17 @@ export function pullPath(org: string, ref: PullRef): string {
  
  const todosPath = (task: string): string => `/v1/tasks/${enc(task)}/todos`;
  
 -/** The query of a page: `before` the `next` of the page before (none: the first page). */
 -const pageQuery = (cursor: string | null): string => (cursor === null ? '' : `?before=${enc(cursor)}`);
-+/** The hub's number of a whole list (`total`); null from an older hub, whose answer names none. */
-+const totalOf = (value: unknown): number | null =>
-+  value === undefined ? null : Number.isSafeInteger(value) && (value as number) >= 0 ? (value as number) : invalid();
++/** The most records the hub counts exactly (contracts/changes/pull-records-limits-totals.md): one more says that there
++ *  are more than these. */
++export const RECORDS_COUNTED = 10_000;
++
++/** The hub's number of a whole list (`total`); null past the bound of its count, where `next` alone says that there are
++ *  more, and from an older hub, whose answer names none. */
++function totalOf(value: unknown): number | null {
++  if (value === undefined) return null;
++  if (!Number.isSafeInteger(value) || (value as number) < 0) return invalid();
++  return (value as number) > RECORDS_COUNTED ? null : (value as number);
++}
  
  /** The cursor of the next page (`next`), handed back unread as `before`: a text or a number of the hub, null at the
   *  end. */
-@@ -213,24 +214,30 @@ export async function readOutside(
+@@ -213,24 +222,30 @@ export async function readOutside(
    };
  }
  
@@ -811,7 +819,7 @@ index 567b5cc78..241357757 100644
 -  readonly rows: readonly RecordRow[];
 -  readonly nextCursor: string | null;
 +/** One page of a list of the records: `next` the cursor of the next page (null at the end), `total` the hub's number of
-+ *  every entry (null from an older hub). */
++ *  every entry (null: `totalOf`). */
 +export interface RecordPage<T> {
 +  readonly rows: readonly T[];
 +  readonly next: string | null;
@@ -842,7 +850,7 @@ index 567b5cc78..241357757 100644
  }
  
  /** The answer of one record with its findings (`GET …/records/{record}/findings`), its record checked. */
-@@ -238,23 +245,42 @@ async function recordAnswer(
+@@ -238,23 +253,42 @@ async function recordAnswer(
    context: Pick<Client, 'client'>,
    org: string,
    record: string,
@@ -3049,7 +3057,7 @@ index 1d84ed0af..a27fe3637 100644
      "attention.overview.empty.merge": "empty",
      "attention.overview.empty.person": "empty",
 diff --git a/web/tests/core/records/api.test.ts b/web/tests/core/records/api.test.ts
-index 2a806c66f..5d3a65292 100644
+index 2a806c66f..fca530263 100644
 --- a/web/tests/core/records/api.test.ts
 +++ b/web/tests/core/records/api.test.ts
 @@ -17,17 +17,19 @@ import {
@@ -3073,7 +3081,7 @@ index 2a806c66f..5d3a65292 100644
  import todoDone from './contract/todo-done.json';
  import todoDoneRequest from './contract/todo-done-request.json';
  import todoDrop from './contract/todo-drop.json';
-@@ -493,23 +495,34 @@ describe('readRecords and readFindings', () => {
+@@ -493,23 +495,37 @@ describe('readRecords and readFindings', () => {
      t.client.on(`GET ${pullPath(t.org, RECORDS_REF)}/records`, (_body, target) =>
        target.includes('before=') ? recordsBasic : recordsMore,
      );
@@ -3104,6 +3112,9 @@ index 2a806c66f..5d3a65292 100644
 +    const page = await readRecords(t.context, t.org, RECORDS_REF, null, 10);
 +    expect(t.client.calls[0]!.target).toBe(`${pullPath(t.org, RECORDS_REF)}/records?heads=earlier&limit=10`);
 +    expect([page.rows.length, page.next, page.total]).toEqual([1, recordsTotal.next, 1202]);
++    // past the bound of its count the hub names no number of the list
++    t.client.on(`GET ${pullPath(t.org, RECORDS_REF)}/records`, () => ({ ...recordsTotal, total: 10_001 }));
++    expect((await readRecords(t.context, t.org, RECORDS_REF, null, 10)).total).toBeNull();
    });
  
    it('takes the codes and login of closing and notice records, and no code out of the catalog (#2350)', async () => {
@@ -3115,7 +3126,7 @@ index 2a806c66f..5d3a65292 100644
      expect(page.rows.map((row) => [row.record.kind, row.record.codes, row.record.login])).toEqual([
        ['closing', ['finished', 'review2_carried'], null],
        ['notice', ['waits_for'], 'owner-login'],
-@@ -524,7 +537,7 @@ describe('readRecords and readFindings', () => {
+@@ -524,7 +540,7 @@ describe('readRecords and readFindings', () => {
        { ...closing, kind: 'local_ci' },
      ]) {
        t.client.on(`GET ${pullPath(t.org, RECORDS_REF)}/records`, () => ({ records: [wrong], next: null }));
@@ -3124,7 +3135,7 @@ index 2a806c66f..5d3a65292 100644
      }
    });
  
-@@ -538,22 +551,28 @@ describe('readRecords and readFindings', () => {
+@@ -538,22 +554,28 @@ describe('readRecords and readFindings', () => {
        { records: [], next: 3.5 },
      ]) {
        t.client.on(`GET ${pullPath(t.org, REF)}/records`, () => answer);
@@ -3164,7 +3175,7 @@ index 2a806c66f..5d3a65292 100644
    });
  
    it('refuses a merge blocker without its harm, a finding of another record and an answer of another record', async () => {
-@@ -566,12 +585,12 @@ describe('readRecords and readFindings', () => {
+@@ -566,12 +588,12 @@ describe('readRecords and readFindings', () => {
      ];
      for (const findings of bad) {
        t.client.on(`GET /v1/orgs/${t.org}/records/${R1}/findings`, () => findingsAnswer(record, findings));

@@ -1461,7 +1461,7 @@ index 20cc2dd0b..39ce35466 100644
 +  });
 +});
 diff --git a/web/src/core/deploy/targets.ts b/web/src/core/deploy/targets.ts
-index 67e24a877..44feb79a3 100644
+index 67e24a877..521188f9c 100644
 --- a/web/src/core/deploy/targets.ts
 +++ b/web/src/core/deploy/targets.ts
 @@ -12,9 +12,9 @@
@@ -1489,7 +1489,7 @@ index 67e24a877..44feb79a3 100644
  const DEVICE_LINE = /^ssh-ed25519 [A-Za-z0-9+/]{68}$/;
  
  /** The record format (04-crypto.md section 4.4b). */
-@@ -419,20 +418,55 @@ export async function loadTarget(context: RequestsContext, org: string, wg: stri
+@@ -419,20 +418,59 @@ export async function loadTarget(context: RequestsContext, org: string, wg: stri
    return opened;
  }
  
@@ -1504,6 +1504,9 @@ index 67e24a877..44feb79a3 100644
 +  /** How many targets the workgroup has, retired ones included, null when it was not asked for (`total`). */
 +  readonly total: number | null;
 +}
++
++/** The most targets the hub counts exactly (`total`): one more says that there are more. */
++export const TARGETS_COUNTED = 10_000;
 +
 +/** One page of the workgroup's targets, newest first, from the place `before`
 + *  (`GET /v1/workgroups/{wg}/deploy-targets?before=&limit=&total=` -> `{targets, more, total?}`). */
@@ -1525,11 +1528,12 @@ index 67e24a877..44feb79a3 100644
 +  if (count !== null && !(Number.isSafeInteger(count) && (count as number) >= answer.targets.length)) return invalid();
    const targets: DeployTarget[] = [];
 +  for (const row of answer.targets) targets.push(await openTarget(context, org, wg, row));
-+  return { targets, next: answer.more ? (targets.at(-1)?.id ?? null) : null, total: count as number | null };
++  const next = answer.more ? (targets.at(-1)?.id ?? null) : null;
++  return { targets, next, total: count === null || (count as number) > TARGETS_COUNTED ? null : (count as number) };
 +}
 +
 +/** The newest target of the workgroup that `fits`, null for none: the hub's pages up to the first one, at most
-+ *  `MAX_PAGES`. */
++ *  `MAX_PAGES`. A search that ends at this bound fails: "none" would say more than it knows. */
 +export async function findTarget(
 +  context: RequestsContext,
 +  org: string,
@@ -1551,7 +1555,7 @@ index 67e24a877..44feb79a3 100644
 +    before = next;
    }
 -  return targets;
-+  return null;
++  return invalid();
  }
  
  /** Retires a target (`POST /v1/deploy-targets/{id}/retire` -> `{}`) and reads it again; it stays readable. */
@@ -2228,7 +2232,7 @@ index 000000000..578594b68
 +  );
 +}
 diff --git a/web/src/ui/release/DeployTargetsSection.tsx b/web/src/ui/release/DeployTargetsSection.tsx
-index d25d8a1d4..e8c6d9282 100644
+index d25d8a1d4..840ff4fc7 100644
 --- a/web/src/ui/release/DeployTargetsSection.tsx
 +++ b/web/src/ui/release/DeployTargetsSection.tsx
 @@ -1,7 +1,8 @@
@@ -2273,7 +2277,7 @@ index d25d8a1d4..e8c6d9282 100644
    | { readonly kind: 'loading' }
    | { readonly kind: 'failed'; readonly code: string }
 -  | { readonly kind: 'ready'; readonly targets: readonly DeployTarget[] };
-+  | ({ readonly kind: 'ready' } & Pick<TargetPage, 'targets' | 'total'>);
++  | ({ readonly kind: 'ready' } & Pick<TargetPage, 'targets' | 'next' | 'total'>);
 +
 +/** The address of the list page of the workgroup's deploy targets. */
 +export const targetsPath = (org: string, wg: string): string =>
@@ -2364,7 +2368,7 @@ index d25d8a1d4..e8c6d9282 100644
 -    listTargets(app.tasks, org, wg).then(
 -      (targets) => live && setLoad({ kind: 'ready', targets }),
 +    targetsPage(app.tasks, org, wg, { limit: OVERVIEW_LIMIT, total: true }).then(
-+      ({ targets, total }) => live && setLoad({ kind: 'ready', targets, total }),
++      (page) => live && setLoad({ kind: 'ready', ...page }),
        (caught: unknown) => live && setLoad({ kind: 'failed', code: requestErrorCode(caught) }),
      );
      return () => {
@@ -2385,7 +2389,7 @@ index d25d8a1d4..e8c6d9282 100644
    const entries = useMemo(
      () =>
        load.kind !== 'ready'
-@@ -682,14 +700,15 @@ function Section({ org, wg, writer, members }: SectionProps) {
+@@ -682,14 +700,20 @@ function Section({ org, wg, writer, members }: SectionProps) {
          </p>
        )}
        {load.kind === 'ready' && load.targets.length > 0 && (
@@ -2397,7 +2401,12 @@ index d25d8a1d4..e8c6d9282 100644
 -          limit={entries.length}
 -          testId="release.targets.list"
 -        />
-+        <Overview total={load.total} allTo={targetsPath(org, wg)} testId="release.targets.first">
++        <Overview
++          total={load.total}
++          more={load.next !== null}
++          allTo={targetsPath(org, wg)}
++          testId="release.targets.first"
++        >
 +          <OverviewList
 +            items={entries}
 +            getKey={targetKey}
@@ -2409,7 +2418,7 @@ index d25d8a1d4..e8c6d9282 100644
        )}
        {created !== null && (
          <div role="status" className="flex min-w-0 flex-col gap-2" data-testid="release.targets.created_notice">
-@@ -704,7 +723,9 @@ function Section({ org, wg, writer, members }: SectionProps) {
+@@ -704,7 +728,9 @@ function Section({ org, wg, writer, members }: SectionProps) {
            members={members}
            onCreated={(target) => {
              setCreated(target);
@@ -4820,7 +4829,7 @@ index 000000000..ef44fa3ef
 +  );
 +}
 diff --git a/web/src/ui/release/RolloutSteps.tsx b/web/src/ui/release/RolloutSteps.tsx
-index ed91511db..fd4601ec7 100644
+index ed91511db..122c14292 100644
 --- a/web/src/ui/release/RolloutSteps.tsx
 +++ b/web/src/ui/release/RolloutSteps.tsx
 @@ -5,8 +5,8 @@
@@ -4968,7 +4977,7 @@ index ed91511db..fd4601ec7 100644
    const { t } = useI18n();
    const { status, records, flow, cut, beforeApproval } = rollout;
    // the target's own mark for steps it cannot tell of is no record this page fails to read: the flow says it
-@@ -143,29 +158,16 @@ function Reported({ rollout }: { readonly rollout: Rollout }) {
+@@ -143,29 +158,22 @@ function Reported({ rollout }: { readonly rollout: Rollout }) {
            {t('release.rollout.lost', { count: lost })}
          </p>
        )}
@@ -4977,9 +4986,14 @@ index ed91511db..fd4601ec7 100644
 -          key={fold[0]!.n}
 -          summary={t('release.rollout.earlier', { range: rangeOf(fold) })}
 -          testId="release.rollout.earlier"
--        >
 +      {records.rows.length > 0 && (
-+        <Overview total={records.rows.length} allTo={allTo} testId="release.rollout.newest">
++        // while newer reports may be missing (`cut`) the steps read are not all of them: the link names no number
++        <Overview
++          total={cut ? null : records.rows.length}
++          more={records.rows.length > OVERVIEW_LIMIT}
++          allTo={allTo}
++          testId="release.rollout.newest"
+         >
            <OverviewList
 -            items={fold}
 -            getKey={rowKey}
@@ -5004,7 +5018,7 @@ index ed91511db..fd4601ec7 100644
        )}
      </>
    );
-@@ -204,7 +206,7 @@ function FlowLine({ flow }: { readonly flow: FlowState }) {
+@@ -204,7 +212,7 @@ function FlowLine({ flow }: { readonly flow: FlowState }) {
    );
  }
  
@@ -5015,10 +5029,10 @@ index ed91511db..fd4601ec7 100644
    return (
 diff --git a/web/src/ui/release/RolloutStepsAll.tsx b/web/src/ui/release/RolloutStepsAll.tsx
 new file mode 100644
-index 000000000..d4e0342aa
+index 000000000..c278d4a2c
 --- /dev/null
 +++ b/web/src/ui/release/RolloutStepsAll.tsx
-@@ -0,0 +1,74 @@
+@@ -0,0 +1,86 @@
 +// The list page of every step of the rollout of a release (ADR-1821 section 11;
 +// `/github/:owner/:repo/pull/:number/release-steps/:org/:wg`), below the release section of the pull request's page,
 +// which shows the newest ten (`RolloutSteps.tsx`): the steps the target reported, in their order, read again while the
@@ -5054,6 +5068,7 @@ index 000000000..d4e0342aa
 +  const { pull, org, wg } = place ?? NONE;
 +  const { rollout, read, failed } = useRollout(org, wg, pull.number, '', on && place !== null);
 +  const name = place === null ? '' : pullLabel(pull);
++  const cut = rollout?.cut === true;
 +  const status = read ? 'ready' : failed ? 'failed' : 'loading';
 +  return (
 +    <FullListPage<Row>
@@ -5066,12 +5081,23 @@ index 000000000..d4e0342aa
 +      items={rollout?.records.rows ?? []}
 +      getKey={stepKey}
 +      Row={StepRow}
++      // the read ended at its bound: the page says so and states no number of the steps
++      hasMore={cut}
 +      {...(read &&
-+        failed && {
++        (failed || cut) && {
 +          intro: (
-+            <p role="alert" className="m-0 text-sm text-red-800" data-testid="release.steps.stale">
-+              {t('release.rollout.failed')}
-+            </p>
++            <>
++              {failed && (
++                <p role="alert" className="m-0 text-sm text-red-800" data-testid="release.steps.stale">
++                  {t('release.rollout.failed')}
++                </p>
++              )}
++              {cut && (
++                <p className="m-0 text-sm text-amber-900" data-testid="release.steps.cut">
++                  {t('release.rollout.cut')}
++                </p>
++              )}
++            </>
 +          ),
 +        })}
 +      ready={read}
@@ -5599,7 +5625,7 @@ index 1bd2e1070..b166a006a 100644
    }
  
 diff --git a/web/tests/core/deploy/targets.test.ts b/web/tests/core/deploy/targets.test.ts
-index 121eb732b..73e3eb1f5 100644
+index 121eb732b..dffef28da 100644
 --- a/web/tests/core/deploy/targets.test.ts
 +++ b/web/tests/core/deploy/targets.test.ts
 @@ -9,8 +9,8 @@ import * as signed from '../../../src/core/crypto/signed';
@@ -5631,7 +5657,7 @@ index 121eb732b..73e3eb1f5 100644
      const changed = await changeAsk(t.context, t.org, created, []);
      expect([changed.ask, changed.version]).toEqual([[], 2]);
      // a change at a version read before is refused by the hub
-@@ -178,32 +179,48 @@ describe('a deploy target from draft to retirement', () => {
+@@ -178,32 +179,52 @@ describe('a deploy target from draft to retirement', () => {
  });
  
  describe('the list', () => {
@@ -5673,6 +5699,10 @@ index 121eb732b..73e3eb1f5 100644
 +    hub.client.on(route, () => ({ targets: [], more: true }));
 +    expect((await targetsPage(t.context, t.org, t.wg, {})).next).toBeNull();
 +    const total = { targets: [hub.rows[0]], more: false };
++    // past the bound of its count the hub names no number of the list
++    hub.client.on(route, () => ({ ...total, more: true, total: 10_001 }));
++    const beyond = await targetsPage(t.context, t.org, t.wg, { total: true });
++    expect([beyond.total, beyond.next]).toEqual([null, hub.rows[0]!.id]);
 +    const none = [null, { targets: {}, more: false }, { targets: [], more: 'no' }, total, { ...total, total: 0 }];
 +    for (const answer of none) {
 +      hub.client.on(route, () => answer);
@@ -5693,9 +5723,9 @@ index 121eb732b..73e3eb1f5 100644
 +    expect(t.client.of(route)).toHaveLength(2);
 +    expect(await labelled('none')).toBeNull();
 +    expect(t.client.of(route)).toHaveLength(5);
-+    // a hub that always says more: the search stops after its bound
++    // a hub that always says more: the search stops after its bound, and never says that there is none
 +    hub.client.on(route, () => ({ targets: [hub.rows[0]], more: true }));
-+    expect(await labelled('none')).toBeNull();
++    expect(await failure(() => labelled('none'))).toBe('unavailable');
 +    expect(t.client.of(route)).toHaveLength(5 + MAX_PAGES);
 +  });
  });
@@ -6882,10 +6912,10 @@ index cf10820f9..0a6785231 100644
        bodies.push(body);
 diff --git a/web/tests/ui/release-lists.test.tsx b/web/tests/ui/release-lists.test.tsx
 new file mode 100644
-index 000000000..e3e300a21
+index 000000000..9898f3d06
 --- /dev/null
 +++ b/web/tests/ui/release-lists.test.tsx
-@@ -0,0 +1,269 @@
+@@ -0,0 +1,290 @@
 +// The list pages of the release views in jsdom: everything a release brings (`ReleaseListAll.tsx`), every step of its
 +// rollout (`RolloutStepsAll.tsx`), the deploy targets of a workgroup (`DeployTargetsAll.tsx`) and the people to ask of
 +// one (`DeployTargetPeople.tsx`). Each shows every entry, filters and searches it, changes a row in its place, says in
@@ -7056,6 +7086,27 @@ index 000000000..e3e300a21
 +    const rows = await screen.findAllByTestId('release.rollout.step');
 +    expect(rows.map((row) => row.dataset.n)).toEqual(steps.map((_, index) => String(index + 1)));
 +    expect(screen.getByTestId('release.steps.title')).toHaveTextContent('DFXswiss/agent#2274');
++    expect(screen.queryByTestId('release.steps.stale')).toBeNull();
++  });
++
++  it('says that newer steps may be missing when a read ends at its bound', async () => {
++    const { t, hub } = await world();
++    const { target } = await stored(t);
++    hub.approvals.unshift({
++      request_id: REQUEST,
++      pull: 2274,
++      approvals: [],
++      count: 0,
++      state: 'ordered',
++      merge_request: null,
++    });
++    let seq = 0;
++    t.client.on(`GET /v1/deploy-targets/${target.id}/entries`, () => {
++      seq += 1;
++      return { entries: [{ entry: {}, received: '2026-12-19T09:00:05.000Z', seq }], more: true, next: seq };
++    });
++    open(t, page(t));
++    expect(await screen.findByTestId('release.steps.cut')).toBeVisible();
 +    expect(screen.queryByTestId('release.steps.stale')).toBeNull();
 +  });
 +

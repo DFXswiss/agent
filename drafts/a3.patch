@@ -348,7 +348,7 @@ index d45c9e55a..0db8f0150 100644
      '/o/:org/pulls/repos/:owner/:name',
      '/o/:org/w/:wg/pulls',
 diff --git a/web/src/core/pulls/links.ts b/web/src/core/pulls/links.ts
-index ba764de19..fcd286581 100644
+index ba764de19..6f64e2d2d 100644
 --- a/web/src/core/pulls/links.ts
 +++ b/web/src/core/pulls/links.ts
 @@ -52,10 +52,10 @@
@@ -386,10 +386,13 @@ index ba764de19..fcd286581 100644
  
  /** Links per page of a list (the hub's default; at most 200). */
  export const LIST_LIMIT = 100;
-@@ -217,15 +213,28 @@ export function parseCounts(value: unknown): PullCounts | null | undefined {
+@@ -217,15 +213,31 @@ export function parseCounts(value: unknown): PullCounts | null | undefined {
    return COUNT_KEYS.every((key) => counts[key] <= counts.open) ? counts : undefined;
  }
  
++/** The most links `total` counts exactly (LISTS-LINKED-PULLS): one more says that there are more than these. */
++export const LINKS_COUNTED = 10_000;
++
 +/** A total of a list answer: absent (not asked for, a later page) or a count. */
 +const isTotal = (value: unknown): value is number | undefined =>
 +  value === undefined || (Number.isSafeInteger(value) && (value as number) >= 0);
@@ -418,7 +421,7 @@ index ba764de19..fcd286581 100644
        : null,
    );
    if (people.some((item) => item === null)) return undefined;
-@@ -308,16 +317,10 @@ function listQuery(
+@@ -308,16 +320,10 @@ function listQuery(
    cursor: string | null,
    limit: number,
    obligations = false,
@@ -435,7 +438,7 @@ index ba764de19..fcd286581 100644
    if (cursor !== null) params.set('cursor', cursor);
    params.set('limit', String(limit));
    return params.toString();
-@@ -341,10 +344,18 @@ async function readPage(
+@@ -341,10 +347,18 @@ async function readPage(
    cursor: string | null,
    limit: number,
    obligations = false,
@@ -457,7 +460,7 @@ index ba764de19..fcd286581 100644
    const body = await context.client.request('GET', `/v1/workgroups/${encodeURIComponent(wg)}/pr-links?${query}`);
    const counts = isRecord(body) ? parseCounts(body.counts) : undefined;
    const stalePeople = isRecord(body) ? parseStalePeople(body.stale_people) : undefined;
-@@ -357,7 +368,9 @@ async function readPage(
+@@ -357,7 +371,9 @@ async function readPage(
      !(body.next_cursor === null || typeof body.next_cursor === 'string') ||
      counts === undefined ||
      stalePeople === undefined ||
@@ -468,7 +471,7 @@ index ba764de19..fcd286581 100644
    ) {
      throw new HubError('unavailable', 200);
    }
-@@ -366,7 +379,14 @@ async function readPage(
+@@ -366,7 +382,15 @@ async function readPage(
      (row) => task === null || row.task_id === task || row.watching_task_id === task,
    );
    const items = await Promise.all(rows.map((row) => openLink(context.store, org, wg, row.epoch!, row.tag!, row)));
@@ -477,14 +480,15 @@ index ba764de19..fcd286581 100644
 +    counts,
 +    stalePeople,
 +    openPeople,
-+    total: body.total ?? null,
++    // past the bound the hub names no number of the list: none is kept, and `nextCursor` says that there are more
++    total: body.total === undefined || body.total > LINKS_COUNTED ? null : body.total,
 +    openPeopleTotal: body.open_people_total ?? null,
 +  };
 +  return { items, nextCursor: body.next_cursor as string | null, figures };
  }
  
  /** The number of the newest read of each list of a store (module comment: only the newest read writes its list). */
-@@ -386,10 +406,9 @@ function beginRead(store: Store, key: string): () => boolean {
+@@ -386,10 +410,9 @@ function beginRead(store: Store, key: string): () => boolean {
  
  /**
   * The first page (`more` false) or the next page of the links of `wg` (of one task with `task`; with `obligations`
@@ -498,7 +502,7 @@ index ba764de19..fcd286581 100644
   */
  export async function loadLinks(
    context: TasksContext,
-@@ -400,15 +419,11 @@ export async function loadLinks(
+@@ -400,15 +423,11 @@ export async function loadLinks(
    options: {
      readonly autoFix?: boolean;
      readonly obligations?: boolean;
@@ -515,7 +519,7 @@ index ba764de19..fcd286581 100644
    const known = store.getState().pulls.lists[key];
    if (more && (known === undefined || known.status === 'loading' || known.nextCursor === null)) return;
    const generation = store.generation;
-@@ -419,7 +434,7 @@ export async function loadLinks(
+@@ -419,7 +438,7 @@ export async function loadLinks(
    let page: Page;
    try {
      const cursor = more ? known!.nextCursor : null;
@@ -524,7 +528,7 @@ index ba764de19..fcd286581 100644
    } catch (error) {
      if (current()) listFailed(store, key, sendErrorCode(error));
      return;
-@@ -429,6 +444,40 @@ export async function loadLinks(
+@@ -429,6 +448,40 @@ export async function loadLinks(
    if (options.autoFix === true) await readAutoFix(context, org, pullsOf(page.items));
  }
  
@@ -565,7 +569,7 @@ index ba764de19..fcd286581 100644
  /** The epochs of `wg` whose key the browser holds, newest first. */
  export function heldEpochs(store: Store, org: string, wg: string): number[] {
    const prefix = epochKey(WG, wg, 0).slice(0, -1);
-@@ -517,6 +566,8 @@ export async function linkPull(
+@@ -517,6 +570,8 @@ export async function linkPull(
      await refreshCounts(context, org, wg);
      // the new row shows its pull request's auto-fix as the hub holds it (module comment)
      if (store.generation === generation) await readAutoFix(context, org, pullsOf([link]));
@@ -574,7 +578,7 @@ index ba764de19..fcd286581 100644
    }
    return answer.created ? { status: 'created', link } : { status: 'exists', links: [link] };
  }
-@@ -526,48 +577,15 @@ export async function linkPull(
+@@ -526,48 +581,15 @@ export async function linkPull(
   *  `stale_people` (the client computes no figure, CONTRIBUTING "The frontend shows what the database holds"). Nothing
   *  is read for a list that is not loaded or has no figures (an older hub); a failed read keeps the figures it had. */
  export async function refreshCounts(context: TasksContext, org: string, wg: string): Promise<void> {
@@ -630,7 +634,7 @@ index ba764de19..fcd286581 100644
    } catch {
      // the figures stay as the last read gave them
    }
-@@ -588,6 +606,7 @@ export async function unlinkPull(context: TasksContext, link: PullLink): Promise
+@@ -588,6 +610,7 @@ export async function unlinkPull(context: TasksContext, link: PullLink): Promise
    // an answer after a sign-out writes nothing into the next person's store
    if (context.store.generation !== generation) return;
    removeLink(context.store, link);
@@ -638,7 +642,7 @@ index ba764de19..fcd286581 100644
  }
  
  /** Sets the responsible person of a link (null: the one of its task again; module comment) of organization `org`: the
-@@ -619,25 +638,11 @@ export async function setAssignee(
+@@ -619,25 +642,11 @@ export async function setAssignee(
    setLinkAssignee(context.store, link, answer.assignee_id as string | null, person);
    // the counts do not change with a link's person, only its breakdown per person: read anew only for a list that holds
    // the hub's breakdown, so a hub with the feature off gets no request more than before
@@ -3379,15 +3383,17 @@ index d8fcde1b7..c0d00f0b9 100644
        .map((item) => ({
 diff --git a/web/tests/core/pulls/queries.test.ts b/web/tests/core/pulls/queries.test.ts
 new file mode 100644
-index 000000000..028d6ddc2
+index 000000000..cd9f1e481
 --- /dev/null
 +++ b/web/tests/core/pulls/queries.test.ts
-@@ -0,0 +1,72 @@
+@@ -0,0 +1,86 @@
 +// The query of a list of linked pull requests (`core/pulls/queries.ts`): what each list asks the hub for, its key in the
 +// store, and which lists are read again after a change of a link.
 +import { describe, expect, it, vi } from 'vitest';
++import { LINKS_COUNTED, loadQuery } from '../../../src/core/pulls/links';
 +import { LINK_SORTS, linkSearch, linkSort, queryKey, rereadQueries, watchQuery } from '../../../src/core/pulls/queries';
 +import type { Store } from '../../../src/core/store/store';
++import { taskWorld } from '../tasks/world';
 +
 +const params = (search: string) => Object.fromEntries(new URLSearchParams(search));
 +
@@ -3449,6 +3455,18 @@ index 000000000..028d6ddc2
 +    expect(mine).toHaveBeenCalledTimes(1);
 +    expect(other).not.toHaveBeenCalled();
 +    expect(gone).not.toHaveBeenCalled();
++  });
++
++  it('keeps the total of the hub, and none past the bound of its count', async () => {
++    const t = await taskWorld();
++    const search = linkSearch({ limit: 10 });
++    const totals: (number | undefined)[] = [];
++    for (const total of [LINKS_COUNTED, LINKS_COUNTED + 1]) {
++      t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => ({ items: [], next_cursor: 'c', total }));
++      await loadQuery(t.context, t.org, t.wg, search);
++      totals.push(t.store.getState().pulls.lists[queryKey(t.wg, search)]?.total);
++    }
++    expect(totals).toEqual([LINKS_COUNTED, undefined]);
 +  });
 +
 +  it('reads nothing for a store without a list on the screen', async () => {
