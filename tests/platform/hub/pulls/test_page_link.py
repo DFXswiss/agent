@@ -186,14 +186,11 @@ class Writer:
     def known(self) -> bool:
         return self.scope_known
 
-    def decides(self, repo: str) -> bool:
-        return self.decided
-
     def organizations(self) -> frozenset[str]:
         return frozenset({ORG}) if self.acting else frozenset()
 
-    def permits(self, org: str, name: str) -> bool:
-        return self._permits
+    def permission(self, org: str, name: str) -> bool | None:
+        return self._permits if self.decided else None
 
     def read(self, target: Target) -> tuple[str | None, str]:
         self.reads.append(target)
@@ -1190,13 +1187,10 @@ class Reading(page_link.TextWriter):
     def known(self) -> bool:
         return True
 
-    def decides(self, repo: str) -> bool:
-        return True
-
     def organizations(self) -> frozenset[str]:
         return frozenset({ORG})
 
-    def permits(self, org: str, repo: str) -> bool:
+    def permission(self, org: str, repo: str) -> bool | None:
         return True
 
 

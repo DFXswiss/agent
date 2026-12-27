@@ -240,7 +240,7 @@ def test_the_installation_s_repositories_are_read_bounded_and_kept_outside_reque
     now = [1000.0]
     scope = github_access.Scope(ORG_A, source, clock=lambda: now[0])
     scope.refresh_installed()
-    assert len(scope._installed) == github_access.MAX_INSTALLED  # 10 pages, the rest in no scope
+    assert len(scope.installed) == github_access.MAX_INSTALLED  # 10 pages, the rest in no scope
     assert calls.count("/installation/repositories") == 10
     before = len(calls)
     now[0] += 10
@@ -249,7 +249,7 @@ def test_the_installation_s_repositories_are_read_bounded_and_kept_outside_reque
     failing[0] = True
     now[0] += github_access.INSTALLED_SECONDS
     scope.refresh_installed()
-    assert len(scope._installed) == github_access.MAX_INSTALLED  # a failed read keeps the last answer
+    assert len(scope.installed) == github_access.MAX_INSTALLED  # a failed read keeps the last answer
     source.close()
 
 
@@ -418,7 +418,7 @@ def test_the_installation_s_repositories_are_read_only_with_exactly_a_metadata_t
     scope.refresh_installed()
     if case == "exact":
         assert scope.known
-        assert scope._installed == frozenset({"synthetic-org/alpha"})
+        assert scope.installed == frozenset({"synthetic-org/alpha"})
         assert calls[-1] == "/installation/repositories"
     else:
         assert scope.known is False
@@ -536,7 +536,7 @@ def test_the_merge_writer_acts_only_for_the_organization_and_its_scope(
     with pool.connection() as connection:
         assert scope.refresh(connection) == frozenset({"synthetic-org/alpha"})
     tokens = Tokens()
-    merger = AppWriter(tokens, access=scope.permits, transport=httpx.MockTransport(github), api_url=API)
+    merger = AppWriter(tokens, access=scope.permission, transport=httpx.MockTransport(github), api_url=API)
     assert merger.merge(_pinned(ORG_A, "synthetic-org/alpha"), "squash").outcome == "merged"
     assert (set(tokens.asked), seen) == ({"synthetic-org/alpha"}, [(HOST, "/repos/synthetic-org/alpha/pulls/5/merge")])
     asked = len(tokens.asked)

@@ -120,8 +120,10 @@ class Coordinating:
     def decides(self, repo: str) -> bool:
         return self.scope_known and repo != UNDECIDED
 
-    def permits(self, org: str, repo: str) -> bool:
-        return self.scope_known and org == str(self.org).lower() and repo.lower() in self.repos
+    def permission(self, org: str, repo: str) -> bool | None:
+        if not self.decides(repo):
+            return None
+        return org == str(self.org).lower() and repo.lower() in self.repos
 
 
 def _write(kind: str = "ci_dispatch", repo: str = REPO, org: UUID | None = ORG) -> Write:

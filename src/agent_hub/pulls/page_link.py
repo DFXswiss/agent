@@ -542,9 +542,10 @@ def _target(pool: Any, noted: Noted, writer: Any) -> Target | str:
     if not mine:
         return NOT_COORDINATED
     org, name = mine[0]
-    if not writer.decides(name):
+    permitted = writer.permission(org, name)
+    if permitted is None:
         return _code(HELD, "scope_unknown")  # GitHub did not answer for its account yet (ADR-2842): the note stays
-    if not writer.permits(org, name):
+    if not permitted:
         return "refused:not_found"
     return Target(repo=name, number=noted.number, org=org)
 

@@ -30,8 +30,8 @@ review columns (`start.StartAssessor`, on kept facts of any age without fresh on
 checks, `live.RECHECK`; the second start after a time limit only on fresh facts, `_deciding`, since the kept ones cannot
 say what ended a run), the claim committed before the call, the call outside every transaction and its outcome in a
 second transaction - so each intent is carried out at most once, also when `prflow.live` runs as well. The write
-(`Dispatcher.write`) refuses a repository outside the organization's scope (`refused:not_found`, `Scope.permits`, as the
-coordination executor does) and otherwise sends the dispatches of `live.GitHubWriter` - each light workflow of the
+(`Dispatcher.write`) refuses a repository outside the organization's scope (`refused:not_found`, `Scope.permission`, as
+the coordination executor does) and otherwise sends the dispatches of `live.GitHubWriter` - each light workflow of the
 repository on the head branch with the inputs `head`, `pr` and, where the workflow takes it, `base` - through the
 provider's role `coordinator` and its existing operation `actions.dispatch` (`dfx_app.json`: `actions` write, `metadata`
 and `contents` read), whose client meters every answer in the hub's meter; no new App, key, secret, permission or
@@ -192,7 +192,10 @@ class Dispatcher:
         if write.kind not in RECORDS_WRITES:
             raise live.WriteRefused("unknown_kind")
         org = str(write.org).lower()
-        if write.org is None or not self._coordination.permits(org, write.repo):
+        permitted = False if write.org is None else self._coordination.permission(org, write.repo)
+        if permitted is None:  # the scope decided before the claim (`_held`) and no longer does: planned again
+            raise live.WriteRefused(SCOPE_UNKNOWN, unsent=True)
+        if not permitted:
             raise live.WriteRefused("not_found")
         provider = self._source()
         if provider is None:

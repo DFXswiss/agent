@@ -122,9 +122,10 @@ class ReadyWriter:
         the write (module docstring)."""
         if write.org is None or str(write.org).lower() != self._org:
             raise live.WriteRefused(live.ORG_REFUSED)
-        if not self.decides(write.repo):
+        scope = self._scope()
+        found = None if scope is None else scope.seen()  # both questions of one answer of GitHub
+        if found is not None and not found.decides(write.repo):
             raise live.WriteRefused(live.SCOPE_UNKNOWN, unsent=True)
-        found = self._scope()
         if found is None or not found.reaches(write.repo):
             raise live.WriteRefused(github_access.NOT_FOUND)
         provider = self._source()

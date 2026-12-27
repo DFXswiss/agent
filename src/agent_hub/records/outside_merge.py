@@ -364,17 +364,18 @@ def assessed(pool: Any, request: Pinned, now: datetime, criteria: merge_engine.C
     return Assessment(False, found.head_sha or "", merge_engine.VERSION, None, (reason,), blockers=codes or (reason,))
 
 
-def access(scope: Any, switches: Any) -> Callable[[Any, str | None], bool]:
-    """The merge writer's scope (`github_writer.AppWriter`, `access`): the organization's scope (`Scope.permits`), and
-    while the hub acts outside the core repositories also a repository its installation reaches and the organization
-    does not list (`outside_ready.reached`), from memory."""
+def access(scope: Any, switches: Any) -> Callable[[Any, str], bool | None]:
+    """The merge writer's scope (`github_writer.AppWriter`, `access`): the organization's scope (`Scope.permission`),
+    and while the hub acts outside the core repositories also a repository its installation reaches and the organization
+    does not list (`outside_ready.reached`), from memory and all of one answer of GitHub (`Scope.seen`); None while that
+    answer does not decide on the repository."""
 
-    def permitted(org_id: Any, repo: str | None) -> bool:
-        if scope.permits(org_id, repo):
-            return True
-        if repo is None or switches is None or not outside_read.acting(switches):
-            return False
-        return outside_ready.reached(scope, org_id, repo) and not scope.lists(org_id, repo)
+    def permitted(org_id: Any, repo: str) -> bool | None:
+        seen: github_access.Seen = scope.seen()
+        found = seen.permission(org_id, repo)
+        if found is not False or switches is None or not outside_read.acting(switches):
+            return found
+        return outside_ready.reached(seen, org_id, repo) and not seen.lists(org_id, repo)
 
     return permitted
 

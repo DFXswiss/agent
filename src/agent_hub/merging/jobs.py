@@ -135,7 +135,7 @@ def wire(context: Any) -> bool:
         # organization does not list (switch `pull_records_outside_hub`, `agent_hub.records.outside_merge.access`)
         from agent_hub.records import outside_merge  # noqa: PLC0415 - the records area imports the merging area
 
-        writer = AppWriter(tokens, access=outside_merge.access(scope, context.config.features), known=scope.decides)
+        writer = AppWriter(tokens, access=outside_merge.access(scope, context.config.features))
         label = "the shared provider"
     elif source == INSTALLATION:
         installation = github_access.installation_of(context.config)
@@ -144,7 +144,7 @@ def wire(context: Any) -> bool:
             return False
         scope = found
         own = github_access.InstallationTokens(installation, scope)
-        writer = AppWriter(own, access=scope.permits, known=scope.decides, api_url=installation.api_url)
+        writer = AppWriter(own, access=scope.permission, api_url=installation.api_url)
         label = "the organization's installation"
     else:
         return False

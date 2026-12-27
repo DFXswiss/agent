@@ -43,10 +43,10 @@ deletion (E-66); `merge_base` and the resolution of a conflict stay with the ses
      draft without `ci`; a write that no longer applies is ended `stale`; one the executor cannot write for the
      organization now is ended `refused:hub_writer_unavailable`, visibly, and the machine gives a label or closing
      comment back to the session (`machine._given_back`). The repository must lie in the organization's scope of
-     ADR-1778 (`Coordination.permits`): the scope the merge executor wires and refreshes, so this executor reads
+     ADR-1778 (`Coordination.permission`): the scope the merge executor wires and refreshes, so this executor reads
      nothing at GitHub itself (KONZEPT E-93); outside it the write is ended `refused:not_found`. While that scope is not
      known, `writes_for` is false: the hub records none of these writes and ends an open one `UNAVAILABLE`; so it ends
-     one of a repository on which the scope does not decide yet (`Coordination.decides`, ADR-2842).
+     one of a repository on which the scope does not decide yet (ADR-2842).
      Its text is built (`texts.hub_closing_comment`, `texts.review_record`; a record the hub's own copy of the
      guard's parser does not read as a clean review of the run and head is ended `refused:record_invalid`), and the
      write is claimed (`claimed_at`);
@@ -176,9 +176,15 @@ class Coordination:
 
     def decides(self, repo: str) -> bool:
         """That scope decides on `repo` (`Scope.decides`): not while GitHub's answer may still lack the repositories of
-        its account (ADR-2842). Until then no write there is refused as outside the scope; asked before `permits`."""
+        its account (ADR-2842). Until then no write there is refused as outside the scope."""
         found = self._scope()
         return found is not None and found.decides(repo)
+
+    def permission(self, org: str, repo: str) -> bool | None:
+        """`permits`, or None while that scope does not decide on `repo`, both of one answer of GitHub
+        (`Scope.permission`): the question of every write that is ended for good on a refusal."""
+        found = self._scope()
+        return None if found is None else found.permission(org, repo)
 
     def available(self) -> bool:
         provider = self._source()
@@ -410,10 +416,10 @@ def _claim(
     outcome: str | None = None
     if not _checked(state, write, pull) or (records and write.kind in ENDED_BY_RECORDS):
         outcome = machine.STALE_WRITE
-    elif not writes_for(task.org_id) or not writer.decides(repo):
+    elif not writes_for(task.org_id) or (permitted := writer.permission(str(task.org_id), repo)) is None:
         outcome = UNAVAILABLE
-    elif not writer.permits(str(task.org_id), repo):
-        outcome = OUT_OF_SCOPE  # the scope decides on it (`decides`): outside it the write is refused (ADR-1778)
+    elif not permitted:
+        outcome = OUT_OF_SCOPE  # the scope decides on it: outside it the write is refused (ADR-1778)
     elif text is None:
         outcome = "refused:record_invalid"
     after = _ended(state, write.id, now, outcome)

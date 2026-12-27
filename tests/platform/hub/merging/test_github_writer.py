@@ -399,10 +399,13 @@ def test_every_answer_and_every_rate_limit_of_the_writer_is_in_the_hub_meter(mon
 
 
 class TwoInstallations(MeteredTokens):
-    """The fake provider with a further installation (`HubTokens.meter_identity_on`, ADR-2842)."""
+    """The fake provider with a further installation (`HubTokens.metered_token`, ADR-2842)."""
 
-    def meter_identity_on(self, repo: str) -> str:
-        return "installation:7373" if repo.startswith("gift-org/") else self.meter_identity
+    further = "installation:7373"
+
+    def metered_token(self, repo: str, permissions: Mapping[str, str], *, org: str) -> tuple[str, str]:
+        served = self.further if repo.startswith("gift-org/") else self.meter_identity
+        return self.token(repo, permissions, org=org), served
 
 
 def test_each_request_is_metered_under_the_installation_of_its_repository(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -432,7 +435,7 @@ def test_an_answer_is_metered_under_the_installation_of_its_token_also_when_that
     github, gift, tokens = GitHub(), replace(REQUEST, repo="gift-org/shop"), TwoInstallations()
 
     def ended_meanwhile(request: httpx.Request) -> httpx.Response:
-        monkeypatch.setattr(tokens, "meter_identity_on", lambda _repo: tokens.meter_identity)
+        tokens.further = tokens.meter_identity
         return github(request)
 
     told = {"x-ratelimit-limit": "5000", "x-ratelimit-remaining": "40", "x-ratelimit-reset": "1800000900"}
@@ -442,6 +445,32 @@ def test_an_answer_is_metered_under_the_installation_of_its_token_also_when_that
         asking.queued(gift)
     taken = {(item.identity, item.resource): (item.remaining, dict(item.held)) for item in meter.drain()}
     assert taken == {("installation:7373", "graphql"): (40, {"write": 1})}
+
+
+def test_a_second_attempt_with_a_token_of_another_installation_is_metered_there(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """GitHub answers `401` to the token of an installation that another one replaced meanwhile: each answer goes to
+    the installation of its own token; before, both went to the first one's."""
+    meter = hub_meter.Meter()
+    monkeypatch.setattr(hub_meter, "METER", meter)
+    github, gift, tokens = GitHub(), replace(REQUEST, repo="gift-org/shop"), TwoInstallations()
+
+    def replaced_meanwhile(request: httpx.Request) -> httpx.Response:
+        tokens.further = "installation:8484"
+        return github(request)
+
+    def told(status: int, remaining: int) -> httpx.Response:
+        left = {"x-ratelimit-limit": "5000", "x-ratelimit-remaining": str(remaining), "x-ratelimit-reset": "1800000900"}
+        return httpx.Response(status, headers=left, json={"merged": False})
+
+    github.on("GET", PULL.replace("dfxswiss/agent", gift.repo), told(401, 70), told(200, 4000))
+    asking = AppWriter(tokens, access=lambda _org, _repo: True, transport=httpx.MockTransport(replaced_meanwhile))
+    assert asking.merged_at(gift) is None
+    assert {item.identity: item.remaining for item in meter.drain()} == {
+        "installation:7373": 70,
+        "installation:8484": 4000,
+    }
 
 
 @pytest.mark.parametrize("status", [405, 409])

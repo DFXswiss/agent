@@ -46,6 +46,7 @@ from typing import Any
 from agent_hub.dfx_app import identity as identity_file
 from agent_hub.dfx_app import shared, socket_key
 from agent_hub.dfx_app.provider import DfxAppError, DfxAppProvider
+from agent_hub.github_budgets import hub_meter
 from agent_hub.merging.policy import TokenUnavailable
 
 ROLE = "writer"
@@ -78,12 +79,6 @@ class HubTokens:
         the process has no provider."""
         provider = self._source()
         return None if provider is None else provider.meter_identity
-
-    def meter_identity_on(self, repo: str) -> str | None:
-        """The installation whose token serves `repo` as the hub's meter names it (`DfxAppProvider.meter_identity_on`,
-        ADR-2842), None while the process has no provider."""
-        provider = self._source()
-        return None if provider is None else provider.meter_identity_on(repo)
 
     def _operation(self, permissions: Mapping[str, str]) -> str:
         name = self._operations.get(tuple(sorted((str(k), str(v)) for k, v in permissions.items())))
@@ -121,13 +116,18 @@ class HubTokens:
         return None if provider is None else provider.reach()
 
     def token(self, repo: str, permissions: Mapping[str, str], *, org: str) -> str:
+        return self.metered_token(repo, permissions, org=org)[0]
+
+    def metered_token(self, repo: str, permissions: Mapping[str, str], *, org: str) -> tuple[str, str | None]:
+        """`token` and the installation it was minted for as the hub's meter names it (ADR-2842), from the key of that
+        very token: the installation that serves the repository may change before GitHub answers."""
         name = self._operation(permissions)
         provider = self._provider()
         try:
-            token, _key = provider.writer_token(name, repo, tenant=org)
+            token, key = provider.writer_token(name, repo, tenant=org)
         except DfxAppError as error:
             raise TokenUnavailable(error.code) from None
-        return token
+        return token, hub_meter.identity_of(key.installation_id)
 
     def drop(self, repo: str, permissions: Mapping[str, str], token: str, *, org: str) -> None:
         name = self._operation(permissions)

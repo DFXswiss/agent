@@ -436,7 +436,8 @@ def _written(writers: live.OrgWriters, write: live.Write) -> tuple[str, str | No
     try:
         answered = writers.write(write)
     except live.WriteRefused as refused:
-        return _refused(refused.code), None
+        # a write that never left the hub is named so (`store.UNSENT`), as `prflow.live` records it
+        return _refused(f"unsent_{refused.code}" if refused.unsent else refused.code), None
     except Exception:  # an error the writer did not name is recorded as `failed` and never stops the pass
         LOG.exception("prflow.ready repo=%s number=%d org=%s failed", write.repo, write.number, write.org)
         return "failed", None

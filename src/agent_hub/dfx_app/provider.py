@@ -543,13 +543,6 @@ class DfxAppProvider:
             return self.meter_identity
         return hub_meter.identity_of(installation)
 
-    def meter_identity_on(self, repo: str) -> str | None:
-        """The meter's identity of the installation on the account of `repo` (`owner/name`), from memory: a verified
-        further one's own, else the provider's (`meter_identity`). For the requests a caller sends with its own client
-        (`agent_hub.dfx_app.tokens.HubTokens`)."""
-        found = self.further_on(repo.partition("/")[0])
-        return self._meter_of(False, None if found is None else found.installation_id)
-
     def guard_of(self, installation: int | None) -> RateGuard:
         """The rate guard of a request for `installation`, also of the App's JWT for it: a further installation's own,
         so its hold never holds the provider's own one, else the provider's (`guard`)."""

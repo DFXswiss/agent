@@ -60,7 +60,7 @@ def _writer(scope: github_access.Scope, github: GitHub) -> AppWriter:
         token=lambda repo, permissions, *, org: "ghs_synthetic",
         drop=lambda repo, permissions, token, *, org: None,
     )
-    return AppWriter(tokens, access=scope.permits, known=scope.decides, transport=httpx.MockTransport(github))
+    return AppWriter(tokens, access=scope.permission, transport=httpx.MockTransport(github))
 
 
 def test_an_unknown_scope_ends_nothing_and_a_known_one_merges(checkpoints: Checkpoints) -> None:

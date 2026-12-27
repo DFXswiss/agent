@@ -49,7 +49,7 @@ import re
 import threading
 import time
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any
 
 from cryptography.hazmat.primitives import serialization
@@ -237,9 +237,76 @@ def installation_for(config: Any, org_id: Any) -> Installation | None:
     return found if found is not None and str(org_id) == found.org_id else None
 
 
+@dataclass(frozen=True)
+class _Answer:
+    """What the last asks of GitHub said about the installation's repositories, published as one value (`Scope`)."""
+
+    installed: frozenset[str] = frozenset()
+    partial: bool = False
+    """The answer may lack the repositories of a further installation, as its source said with it (`Scope`, `reach`,
+    ADR-2842): it is asked again as soon as a failed read, and `Seen.decides` answers for no account without a
+    repository in it."""
+    installed_at: float | None = None
+    """When GitHub last answered which repositories the installation reaches (None: never)."""
+    failed_at: float | None = None
+    """When the last read failed (None: the last read answered); the next is due after `INSTALLED_RETRY_SECONDS`."""
+    answered_on: float | None = None
+    failed_on: float | None = None
+    answers: int = 0
+    failures: int = 0
+    asked: int = 0
+    """The number of the ask this is the result of (`Scope.refresh_installed`)."""
+
+
+@dataclass(frozen=True)
+class Seen:
+    """The scope at one moment (`Scope.seen`): every question to it is answered by the same answer of GitHub, so a
+    refresh of another thread never comes between `decides` and `permits` or `reaches` of one decision."""
+
+    org_id: str
+    listed: frozenset[str]
+    installed: frozenset[str]
+    partial: bool
+    known: bool
+
+    def decides(self, repo: str) -> bool:
+        """Whether GitHub's answer decides on `repo` (`owner/name`, any case): `known`, and not while that answer may
+        lack the account of `repo` (`partial`), so no writer of the hub ends a write to a further account for good only
+        because GitHub did not answer for it yet."""
+        if not self.partial:
+            return self.known
+        owner = repo.lower().partition("/")[0]
+        return any(name.partition("/")[0] == owner for name in self.installed)
+
+    def covers(self, repo: str) -> bool:
+        """`Scope.covers`."""
+        name = repo.lower()
+        return name in self.listed and name in self.installed
+
+    def reaches(self, repo: str) -> bool:
+        """`Scope.reaches`."""
+        return repo.lower() in self.installed
+
+    def permits(self, org_id: Any, repo: str | None) -> bool:
+        """`Scope.permits`."""
+        return repo is not None and str(org_id) == self.org_id and self.covers(repo)
+
+    def permission(self, org_id: Any, repo: str) -> bool | None:
+        """`permits`, or None while this answer does not decide on `repo` (`decides`): no refusal then."""
+        if self.permits(org_id, repo):
+            return True
+        return False if self.decides(repo) else None
+
+    def lists(self, org_id: Any, repo: str | None) -> bool:
+        """`Scope.lists`."""
+        return repo is not None and str(org_id) == self.org_id and repo.lower() in self.listed
+
+
 class Scope:
     """The authorized repositories of one organization's installation (module docstring): what it lists (`refresh`)
-    and what its installation reaches (`refresh_installed`), both as last read. Empty until both were read."""
+    and what its installation reaches (`refresh_installed`), both as last read. Empty until both were read.
+    The jobs of several threads refresh and ask one scope, so GitHub's answer is one immutable value with one
+    assignment (`_Answer`), and a decision that asks more than one question takes `seen` once."""
 
     def __init__(
         self,
@@ -255,28 +322,36 @@ class Scope:
         self._reach = reach
         """The source of several installations (ADR-2842), asked in place of `installed`: the repositories and, in the
         same answer, whether it may lack those of a further installation."""
-        self._partial = False
-        """Whether the last answer may lack the repositories of a further installation, as its source said with it
-        (`reach`, ADR-2842): it is asked again as soon as a failed read, and `decides` answers for no account without a
-        repository in it."""
         self._clock = clock
         self._wall = wall
-        self.answered_on: float | None = None
+        self._listed: frozenset[str] = frozenset()
+        self._answer = _Answer()
+        self._lock = threading.Lock()
+        """Held only while an ask takes its number or its result is published, never during a request to GitHub."""
+        self._asked = 0
+        """The number of the newest ask."""
+
+    @property
+    def answered_on(self) -> float | None:
         """The wall time (seconds since the epoch) of GitHub's last answer on the installation's repositories, the time
         the synchronizer keeps with it (`agent_hub.pulls.linked.keep_installed`); None before the first."""
-        self.failed_on: float | None = None
+        return self._answer.answered_on
+
+    @property
+    def failed_on(self) -> float | None:
         """The wall time of the newest failed ask after that answer (None: the last ask answered)."""
-        self._listed: frozenset[str] = frozenset()
-        self._installed: frozenset[str] = frozenset()
-        self._installed_at: float | None = None
-        """When GitHub last answered which repositories the installation reaches (None: never)."""
-        self._failed_at: float | None = None
-        """When the last read failed (None: the last read answered); the next is due after `INSTALLED_RETRY_SECONDS`."""
-        self.answers = 0
+        return self._answer.failed_on
+
+    @property
+    def answers(self) -> int:
         """How often GitHub answered which repositories the installation reaches (the synchronizer keeps each new
         answer in `hub.installation_reach`, `agent_hub.pulls.linked.keep_installed`)."""
-        self.failures = 0
+        return self._answer.answers
+
+    @property
+    def failures(self) -> int:
         """How often that ask failed."""
+        return self._answer.failures
 
     def refresh(self, connection: Any) -> frozenset[str]:
         """Read what the organization lists (`AUTHORIZED`, one keyed statement); the scope after it."""
@@ -284,11 +359,17 @@ class Scope:
         self._listed = frozenset(str(row[0]) for row in rows)
         return self.repos
 
+    def seen(self) -> Seen:
+        """The scope at this moment, for a decision that asks it more than one question; from memory only."""
+        answer = self._answer
+        return Seen(self.org_id, self._listed, answer.installed, answer.partial, answer.installed_at is not None)
+
     def _due(self, now: float) -> bool:
-        if self._failed_at is not None:
-            return now - self._failed_at >= INSTALLED_RETRY_SECONDS
-        kept = INSTALLED_RETRY_SECONDS if self._partial else INSTALLED_SECONDS
-        return self._installed_at is None or now - self._installed_at >= kept
+        last = self._answer
+        if last.failed_at is not None:
+            return now - last.failed_at >= INSTALLED_RETRY_SECONDS
+        kept = INSTALLED_RETRY_SECONDS if last.partial else INSTALLED_SECONDS
+        return last.installed_at is None or now - last.installed_at >= kept
 
     def _ask(self) -> tuple[frozenset[str], bool] | None:
         """The source's answer: the repositories and whether it may lack some; None for no answer."""
@@ -300,63 +381,77 @@ class Scope:
     def refresh_installed(self) -> frozenset[str]:
         """Ask GitHub again which repositories the installation reaches when due (never inside a request or a
         transaction): `INSTALLED_SECONDS` after its last answer, `INSTALLED_RETRY_SECONDS` after one that may lack
-        repositories (`_partial`) and after a failed read, which
-        keeps the last answer and is no answer (`known` stays as it was). The scope after it."""
+        repositories (`_Answer.partial`) and after a failed read, which
+        keeps the last answer and is no answer (`known` stays as it was). When two threads ask at once, the result of
+        the ask that began later counts, whichever ends first. The scope after it."""
         now = self._clock()
         if (self._source is not None or self._reach is not None) and self._due(now):
-            answer = self._ask()
-            if answer is None:
-                self._failed_at, self.failed_on = now, self._wall()
-                self.failures += 1
-            else:
-                found, partial = answer
-                # another thread may ask meanwhile: it never sees repositories missing while the answer looks complete
-                self._partial = self._partial or partial
-                self._installed, self._installed_at, self._failed_at = found, now, None
-                self._partial = partial
-                self.answered_on, self.failed_on = self._wall(), None
-                self.answers += 1
+            asked = self._number()
+            found = self._ask()
+            self._publish(asked, now, found)
         return self.repos
+
+    def _number(self) -> int:
+        """The number of an ask that begins now."""
+        with self._lock:
+            self._asked += 1
+            return self._asked
+
+    def _publish(self, asked: int, now: float, found: tuple[frozenset[str], bool] | None) -> None:
+        """Put the result of ask number `asked`, begun at `now`, in place of the last one (None: a failed ask, which
+        keeps GitHub's last answer); a result that comes after the one of a later ask is dropped."""
+        wall = self._wall()
+        with self._lock:
+            last = self._answer
+            if asked < last.asked:
+                return
+            if found is None:
+                self._answer = replace(last, failed_at=now, failed_on=wall, failures=last.failures + 1, asked=asked)
+                return
+            self._answer = _Answer(
+                installed=found[0],
+                partial=found[1],
+                installed_at=now,
+                answered_on=wall,
+                answers=last.answers + 1,
+                failures=last.failures,
+                asked=asked,
+            )
 
     def set_installed(self, repos: frozenset[str]) -> None:
         """Take the installation's repositories as read elsewhere (a caller that read them itself, and tests)."""
-        self._installed = frozenset(repo.lower() for repo in repos)
-        self._installed_at, self._failed_at, self._partial = self._clock(), None, False
-        self.answered_on, self.failed_on = self._wall(), None
-        self.answers += 1
+        self._publish(self._number(), self._clock(), (frozenset(repo.lower() for repo in repos), False))
 
     @property
     def known(self) -> bool:
         """Whether GitHub has answered at least once which repositories the installation reaches: before that a
         repository outside the scope is unknown, not refused (the merge writer then waits instead of ending a
         request, ADR-1778)."""
-        return self._installed_at is not None
+        return self._answer.installed_at is not None
 
     def decides(self, repo: str) -> bool:
-        """Whether GitHub's answer decides on `repo` (`owner/name`, any case): `known`, and not while that answer may
-        lack the account of `repo` (`_partial`), so no writer of the hub ends a write to a further account for good only
-        because GitHub did not answer for it yet. A caller in another thread than the refresh asks this before
-        `permits` or `reaches`: a full answer that arrives in between then never refuses what the one before lacked."""
-        if not self._partial:
-            return self.known
-        owner = repo.lower().partition("/")[0]
-        return any(name.partition("/")[0] == owner for name in self._installed)
+        """Whether GitHub's answer decides on `repo` (`Seen.decides`). A caller that also asks `permits` or `reaches`
+        takes `seen` or `permission`: between two questions to the scope itself another answer may arrive."""
+        return self.seen().decides(repo)
+
+    def permission(self, org_id: Any, repo: str) -> bool | None:
+        """`permits`, or None while GitHub's answer does not decide on `repo`, both of one answer (`Seen`)."""
+        return self.seen().permission(org_id, repo)
 
     @property
     def repos(self) -> frozenset[str]:
-        return self._listed & self._installed
+        return self._listed & self._answer.installed
 
     def covers(self, repo: str) -> bool:
         """Whether `repo` (`owner/name`, any case) is in the scope."""
-        name = repo.lower()
-        return name in self._listed and name in self._installed
+        return self.seen().covers(repo)
 
     @property
     def installed(self) -> frozenset[str]:
         """What the installation reaches as GitHub last answered (`owner/name` in lower case; empty before its first
         answer): the repositories of ADR-1316 D-2, whose linked pull requests the hub names and reads
         (`agent_hub.pulls.linked`), never a grant of anything else."""
-        return self._installed
+        return self._answer.installed
 
     def reaches(self, repo: str) -> bool:
         """Whether the installation reaches `repo` (`owner/name`, any case) as GitHub last reported it, listed or not:
@@ -364,16 +459,16 @@ class Scope:
         (`agent_hub.records.outside_read`, switch `pull_records_outside_hub`), and the read of linked pull requests
         (ADR-1316 D-2, `linked_client_for`), which reads only their state; it widens neither `covers` nor
         `permits`, and the provider still refuses a repository outside the installation's account."""
-        return repo.lower() in self._installed
+        return self.seen().reaches(repo)
 
     def permits(self, org_id: Any, repo: str | None) -> bool:
         """Whether organization `org_id` may have `repo` read or written through this installation."""
-        return repo is not None and str(org_id) == self.org_id and self.covers(repo)
+        return self.seen().permits(org_id, repo)
 
     def lists(self, org_id: Any, repo: str | None) -> bool:
         """Whether `repo` is one organization `org_id`, this installation's own, lists (`refresh`): one side of the
         head read installation's scope (`head_reader_for`), never a grant by itself."""
-        return repo is not None and str(org_id) == self.org_id and repo.lower() in self._listed
+        return self.seen().lists(org_id, repo)
 
 
 def repo_of_path(path: str) -> str | None:

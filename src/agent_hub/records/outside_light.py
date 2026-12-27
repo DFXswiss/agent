@@ -22,7 +22,9 @@ Outside them the hub keeps no row of `hub.core_pull`, so the record marks its ro
 3. Outside every transaction, the light workflows are dispatched on the head branch with the inputs `head` and `pr`
    (`live.GitHubWriter`, kind `ci_dispatch`) through the provider's role `coordinator` and its existing operation
    `actions.dispatch` (`dfx_app.json`: `actions` write, `metadata` and `contents` read), only in a repository the
-   installation reaches (`github_access.Scope.reaches`); the outcome is `done`, `refused:<code>` or `failed`.
+   installation reaches (`github_access.Scope.reaches`); the outcome is `done`, `refused:<code>` or `failed`. When
+   GitHub's answer stopped deciding on the repository after the claim, nothing is sent and the row waits again without
+   an outcome (`live.SCOPE_UNKNOWN`, ADR-2842).
 
 No device and no request reads or writes GitHub for it (KONZEPT E-88, E-93). Statements: `MARK` in the record's
 transaction; `SETTLE`, `PENDING`, `HELD`, `outside.LISTED` and `OUTCOME` in the job, none while GitHub is called.
@@ -123,7 +125,10 @@ class Dispatches:
 
     def write(self, write: live.Write, names: tuple[str, ...]) -> None:
         """Dispatch `names` for `write` (step 3); `live.WriteRefused` with a code when it cannot."""
-        found = self._scope()
+        scope = self._scope()
+        found = None if scope is None else scope.seen()  # both questions of one answer of GitHub
+        if found is not None and not found.decides(write.repo):
+            raise live.WriteRefused(live.SCOPE_UNKNOWN, unsent=True)
         if found is None or not found.reaches(write.repo):
             raise live.WriteRefused(github_access.NOT_FOUND)
         provider = self._source()
@@ -182,14 +187,15 @@ def _claim(connection: Any, pending: Any, now: datetime, writer: Dispatches) -> 
 
 
 def _carried_out(row: Any, writer: Dispatches) -> str:
-    """Step 3 of the module docstring, outside every transaction: the outcome of the dispatches."""
+    """Step 3 of the module docstring, outside every transaction: the outcome of the dispatches; `WAIT` when GitHub's
+    answer on the installation no longer decides on the repository, so nothing was sent and the row waits again."""
     facts = row[6]
     names = dispatch.names_of(facts.get("light_workflows"))
     write = live.Write(str(row[2]), int(row[3]), str(facts["head_ref"]), str(row[8]), "ci_dispatch", {}, org=row[1])
     try:
         writer.write(write, names)
     except live.WriteRefused as refused:
-        return f"refused:{refused.code}"[:64]
+        return WAIT if refused.code == live.SCOPE_UNKNOWN else f"refused:{refused.code}"[:64]
     except Exception:  # an error the writer did not name is recorded as `failed` and never stops the pass
         LOG.exception("records.outside_light repo=%s number=%d failed", write.repo, write.number)
         return "failed"
@@ -203,8 +209,8 @@ def _one(pool: Any, pending: Any, now: datetime, writer: Dispatches) -> str:
             outcome, row = _claim(connection, pending, now, writer)
         if row is not None:
             outcome = _carried_out(row, writer)
-            with transaction(pool) as connection:
-                connection.execute(OUTCOME, (outcome, now, row[0], row[8]))
+            with transaction(pool) as connection:  # `WAIT` has no outcome: a later pass takes the row again
+                connection.execute(OUTCOME, (None if outcome == WAIT else outcome, now, row[0], row[8]))
     except Exception:  # one start's failure is logged and never stops the others; a claim is never run again
         LOG.exception("records.outside_light row=%s failed", pending[0])
         outcome = "error"

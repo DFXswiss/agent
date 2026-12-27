@@ -699,25 +699,27 @@ def test_a_rate_limit_of_the_further_account_holds_it_alone(
     assert _rest(reader, GIFT).data == {}
 
 
-def test_the_guard_and_the_meter_of_a_repository_are_those_of_its_installation(
+def test_the_guard_of_a_repository_and_the_meter_of_a_token_are_those_of_its_installation(
     world: World, key: rsa.RSAPrivateKey
 ) -> None:
     made = _verified(world, key)
     reader, tokens = _reader(world, made), HubTokens(lambda: made)
     assert reader.guard_on("Gift-Org/shop") is made.guard_of(7373) is not made.guard
-    assert tokens.meter_identity_on("Gift-Org/shop") == hub_meter.identity_of(7373)
     # the provider's own account, and one no installation is on
     for repo in ("DFXswiss/agent", "nobody/site"):
         assert reader.guard_on(repo) is made.guard
-        assert tokens.meter_identity_on(repo) == made.meter_identity
-    assert HubTokens(lambda: None).meter_identity_on(GIFT) is None
+    named, merge = {}, made.identity.operations["merge"].permissions
+    for repo in ("Gift-Org/shop", "DFXswiss/agent"):
+        token, named[repo] = tokens.metered_token(repo, merge, org=TENANT)
+        assert token == tokens.token(repo, merge, org=TENANT)  # the kept one
+    assert named == {"Gift-Org/shop": hub_meter.identity_of(7373), "DFXswiss/agent": made.meter_identity}
 
 
-def test_the_guard_and_the_meter_are_answered_while_github_is_asked(world: World, key: rsa.RSAPrivateKey) -> None:
+def test_the_guard_is_answered_while_github_is_asked(world: World, key: rsa.RSAPrivateKey) -> None:
     """The pull reader asks for the guard inside its transaction: it never waits for the provider's lock, which another
     thread holds during its requests to GitHub (`verify`)."""
     made = _verified(world, key)
-    reader, tokens = _reader(world, made), HubTokens(lambda: made)
+    reader = _reader(world, made)
     asked, answered = threading.Event(), threading.Event()
     handler = world.own.handler
 
@@ -733,14 +735,12 @@ def test_the_guard_and_the_meter_are_answered_while_github_is_asked(world: World
             assert asked.wait(30)
             repos = (GIFT, "DFXswiss/agent")
             guards = threads.submit(lambda: [reader.guard_on(repo) for repo in repos]).result(timeout=10)
-            meters = threads.submit(lambda: [tokens.meter_identity_on(repo) for repo in repos]).result(timeout=10)
             assert not verifying.done()
         finally:
             answered.set()
         verifying.result(timeout=30)
     assert guards[0] is made.guard_of(7373) is not made.guard
     assert guards[1] is made.guard
-    assert meters == [hub_meter.identity_of(7373), made.meter_identity]
 
 
 def test_a_graphql_limit_and_reading_of_the_further_account_go_to_its_own_guard(

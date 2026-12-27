@@ -72,14 +72,13 @@ class Writer:
         self.decided = True
         """Whether the known scope decides on the repository (`Coordination.decides`)."""
 
-    def permits(self, org: str, repo: str) -> bool:
+    def permission(self, org: str, repo: str) -> bool | None:
+        if not (self.known() and self.decided):
+            return None
         return self.scoped is True and org.lower() == self.org.lower() and repo == REPO
 
     def known(self) -> bool:
         return self.scoped is not None
-
-    def decides(self, repo: str) -> bool:
-        return self.known() and self.decided
 
     def available(self) -> bool:
         return self.up
@@ -248,10 +247,14 @@ def test_the_executor_asks_the_scope_whether_it_decides() -> None:
     scope = github_access.Scope(TENANT, reach=lambda: answers[0])
     executor = writes.Coordination(lambda: None, lambda: scope)
     assert executor.decides("gift-org/shop") is False  # no answer yet
+    assert executor.permission(TENANT, "DFXswiss/app") is None
     scope.refresh_installed()
     assert executor.known()
-    assert [executor.decides(repo) for repo in ("DFXswiss/app", "gift-org/shop")] == [True, False]
-    assert writes.Coordination(lambda: None, lambda: None).decides("DFXswiss/app") is False
+    repos = ("DFXswiss/app", "gift-org/shop")
+    assert [executor.decides(repo) for repo in repos] == [True, False]
+    assert [executor.permission(TENANT, repo) for repo in repos] == [False, None]
+    unscoped = writes.Coordination(lambda: None, lambda: None)
+    assert (unscoped.decides("DFXswiss/app"), unscoped.permission(TENANT, "DFXswiss/app")) == (False, None)
 
 
 def test_a_write_the_hub_cannot_make_ends_visibly_and_goes_back_to_the_session(ops: Ops, writer: Writer) -> None:

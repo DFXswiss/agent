@@ -91,6 +91,9 @@ class Scope:
     def __init__(self, *, known: bool = True, undecided: str = "") -> None:
         self.known, self.undecided = known, undecided
 
+    def seen(self) -> Scope:
+        return self
+
     def decides(self, repo: str) -> bool:
         return self.known and repo != self.undecided
 
@@ -206,6 +209,8 @@ def test_a_write_to_an_account_github_did_not_answer_for_is_planned_again(kind: 
     orgs = live.OrgWriters({ORG: writer(provider, scope)})
     assert [orgs.decides(ORG, repo) for repo in (REPO, "example-org/elsewhere")] == [True, False]
     assert not orgs.decides(UUID(int=7), REPO)  # no writer of that organization
+    asked = ((ORG, REPO), (ORG, "example-org/elsewhere"), (UUID(int=7), REPO), (None, REPO))
+    assert [orgs.undecided(org, repo) for org, repo in asked] == [False, True, False, False]
 
 
 def test_a_start_without_light_workflows_sends_nothing() -> None:

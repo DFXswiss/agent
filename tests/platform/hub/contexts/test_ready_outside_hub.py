@@ -432,6 +432,9 @@ class Installation:
         self.org_id, self.known = org, True
         self.reached, self.listed = reached, listed
 
+    def seen(self) -> Installation:
+        return self
+
     def decides(self, _repo: str) -> bool:
         return self.known
 
