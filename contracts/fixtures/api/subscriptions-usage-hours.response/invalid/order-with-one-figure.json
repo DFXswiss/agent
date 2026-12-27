@@ -1,0 +1,39 @@
+{
+  "since": "2026-12-11T12:00:00.000Z",
+  "until": "2026-12-12T12:00:00.000Z",
+  "minute": 0,
+  "hours": null,
+  "lines": [
+    {
+      "category": "workspace",
+      "provider": "claude",
+      "tokens": [
+        1200,
+        0,
+        30
+      ]
+    },
+    {
+      "category": "view",
+      "provider": "claude",
+      "tokens": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "category": "other",
+      "provider": "claude",
+      "tokens": [
+        50,
+        0,
+        7
+      ]
+    }
+  ],
+  "order": {
+    "id": "Y2FsbGVycy1ob3Vycy1hYg",
+    "state": "working"
+  }
+}

@@ -2,7 +2,8 @@
 /v1/orgs/{org}/usage/hours` read and encode no figure in the request. It leaves an order
 (`agent_hub.subscriptions.orders`, the helper of the summary) and answers at once without figures; a request that names
 the order gets them once they are made. The right is checked in both; an order is no way to the figures of another user,
-organization or route; every reader ends with figures, also one whose order was dropped."""
+organization or route; every reader ends with figures, also one whose order was dropped. An answer is handed out only
+while the caller may still see all it shows, and a fetch goes by the span its order was checked with."""
 
 from __future__ import annotations
 
@@ -21,8 +22,11 @@ from agent_hub.crypto.encoding import format_time
 from agent_hub.errors import HubError
 from agent_hub.subscriptions import hours, orders, tokens
 from tests.platform.hub.models.test_subscription_orders import WAIT, _Held
-from tests.platform.hub.orgs.support import Actor
+from tests.platform.hub.orgs.support import Actor, insert_platform_entries
 from tests.platform.hub.usage.support import Meter
+from tests.platform.hub.usage.test_subscription_hours import _use as _used
+from tests.platform.hub.usage.test_subscription_shared import _platform
+from tests.platform.hub.usage.test_subscription_usage import _record, _use
 from tests.platform.hub.usage.test_workspace_hours import _row
 
 ME = "/v1/me/subscriptions/usage/hours"
@@ -117,6 +121,126 @@ def test_the_right_is_checked_when_the_answer_is_fetched_too(meter: Meter) -> No
     assert own["order"]["id"] != order
 
 
+LEFT = "UPDATE hub.org_member SET removed_seq = joined_seq + 1 WHERE org_id = %s AND principal_id = %s"
+
+
+def _withdraw(meter: Meter, change: str, record: str) -> None:
+    """What `change` names, as the hub keeps it afterwards."""
+    org, writer, reader = meter.desk.org, meter.scene.writer.id, meter.scene.reader.id
+    statement, *values = {
+        "membership": (LEFT, org, writer),
+        "owner": (LEFT, org, reader),
+        "sharing": ("UPDATE hub.subscription_use SET orgs = '[]' WHERE credential_id = %s", record),
+        "pool": ("UPDATE hub.subscription_use SET pool = false WHERE credential_id = %s", record),
+        "record": ("UPDATE hub.credential SET owner_id = %s WHERE id = %s", reader, record),
+    }[change]
+    meter.execute(str(statement), *values)
+
+
+def _sums(answer: dict[str, Any]) -> dict[str, int]:
+    return {line["category"]: sum(line["tokens"]) for line in answer["lines"]}
+
+
+@pytest.mark.parametrize("made", [True, False], ids=["made", "waiting"])
+@pytest.mark.parametrize("change", ["membership", "owner", "sharing", "pool", "grant", "record"])
+def test_figures_the_caller_may_no_longer_see_are_not_handed_out(
+    meter: Meter, held: _Held, change: str, made: bool
+) -> None:
+    """Between the order and its fetch the caller leaves the organization, the owner of a shared subscription does, its
+    release ends, the operator's pool is no longer released or granted, or the caller's own subscription goes to
+    somebody else: the answer made before is not handed out but ordered anew, without the use of the others. The
+    workspace's figures count every session whatever it ran on, so only the membership decides there."""
+    writer, reader, admin, org = meter.scene.writer, meter.scene.reader, meter.scene.admin, meter.desk.org
+    slot, asked = meter.hub.clock() - timedelta(hours=1), _since(meter)
+    pooled = change in ("pool", "grant")
+    owner = writer if change == "record" else admin if pooled else reader
+    record = _record(meter, owner, primary=False)
+    if change != "record":
+        _use(meter, record, owner, pool=pooled, orgs=None if pooled else [org])
+    log = _platform(meter, operator=admin)
+    for person, tokens_ in ((reader, 100), (writer, 7)):
+        _used(meter, record, owner=owner, person=person, slot=slot, tokens=tokens_)
+    _row(meter, slot=slot, person=reader, access="shared", tokens=100)
+    meter.sum_hours()
+    if made:
+        held.free()
+    mine, whole = (_first(writer, path, **asked).json()["order"]["id"] for path in (ME, _org(meter)))
+    if made:
+        assert _sums(_fetched(writer, ME, mine, **asked).json()) == {"workspace": 107}
+        assert _fetched(writer, _org(meter), whole, **asked).json()["total"] == 100
+    if change == "grant":
+        log.add("org_operator_subscriptions", org=org, granted=False)
+        insert_platform_entries(meter.hub.pool, log.entries[-1:], meter.hub.clock())
+    else:
+        _withdraw(meter, change, record)
+    held.free()
+    if made:
+        again = _first(writer, ME, **asked, order=mine).json()
+        assert (again["hours"], again["lines"]) == (None, None)
+        assert again["order"]["id"] != mine
+        mine = again["order"]["id"]
+    assert _sums(_fetched(writer, ME, mine, **asked).json()) == {"other": 7}
+    fetched = _fetched(writer, _org(meter), whole, **asked)
+    if change == "membership":
+        assert (fetched.status_code, fetched.json()) == (404, {"error": "not_found"})
+    else:
+        assert fetched.json()["total"] == 100
+
+
+def test_an_answer_stays_while_everything_it_shows_may_be_seen(meter: Meter, reads: list[str]) -> None:
+    """One more shared subscription, or a release for a further organization, takes nothing from the answer: it is
+    handed out as it was made, and nothing is read for it again."""
+    writer, reader, asked = meter.scene.writer, meter.scene.reader, _since(meter)
+    record = _record(meter, reader, primary=False)
+    _use(meter, record, reader, orgs=[meter.desk.org])
+    _record(meter, writer, primary=True)
+    order = _first(writer, ME, **asked).json()["order"]["id"]
+    found = _fetched(writer, ME, order, **asked).json()
+    _use(meter, _record(meter, reader, primary=False), reader, orgs=[meter.desk.org])
+    meter.execute(
+        "UPDATE hub.subscription_use SET orgs = orgs || to_jsonb(%s::text) WHERE credential_id = %s",
+        str(uuid4()),
+        record,
+    )
+    assert _first(writer, ME, **asked, order=order).json() == found
+    assert len(reads) == 1
+
+
+def test_the_longest_span_stays_valid_while_its_answer_is_made(meter: Meter, held: _Held) -> None:
+    """A span without an end of exactly 92 days is one the hub takes; a moment later the same start is too long ago.
+    A fetch goes by the span as it was checked at the order; a request that leaves a new order is checked."""
+    writer, asked = meter.scene.writer, {"since": format_time(meter.hub.clock() - timedelta(days=92))}
+    placed = {path: _first(writer, path, **asked).json() for path in (_org(meter), ME)}
+    meter.hub.clock.advance(7)
+    for path, answer in placed.items():
+        assert _first(writer, path, **asked, order=answer["order"]["id"]).json() == answer
+    held.free()
+    for path, answer in placed.items():
+        order = answer["order"]["id"]
+        found = _fetched(writer, path, order, **asked)
+        assert found.status_code == 200, found.text
+        assert (found.json()["since"], found.json()["until"]) == (answer["since"], format_time(meter.hub.clock()))
+        for further in ({}, {"order": "A" * 22}):
+            refused = _first(writer, path, **asked, **further)
+            assert (refused.status_code, refused.json()["detail"]) == (400, {"pointers": ["/since"]})
+
+
+def test_an_order_is_one_for_its_span_alone(meter: Meter) -> None:
+    """Named with other parameters it is unknown: they are checked, and the request leaves an order of its own."""
+    writer, asked = meter.scene.writer, _since(meter)
+    for path in (_org(meter), ME):
+        order = _first(writer, path, **asked).json()["order"]["id"]
+        assert "order" not in _fetched(writer, path, order, **asked).json()
+        other = _first(writer, path, **{**asked, "minute": "30"}, order=order).json()
+        assert (other["minute"], other["hours"]) == (30, None)
+        assert other["order"]["id"] != order
+        plain = {"contract": False, "one_answer": True}
+        for further, pointer in (({"minute": "7"}, "/minute"), ({"since": ""}, "/since")):
+            params = {**asked, **further, "order": order}
+            answer = writer.browser.get(path, params=params, extensions=plain)
+            assert (answer.status_code, answer.json()["detail"]) == (400, {"pointers": [pointer]})
+
+
 def test_an_order_names_no_figures_of_another_user_organization_or_route(meter: Meter) -> None:
     writer, admin, asked = meter.scene.writer, meter.scene.admin, _since(meter)
     paths = {_org(meter): asked, ME: asked, SUMMARY: {}}
@@ -181,10 +305,18 @@ def test_malformed_values_are_refused_at_once(meter: Meter, held: _Held) -> None
             ({"order": "a order"}, "/order"),
             ({"minute": "7"}, "/minute"),
             ({"since": ""}, "/since"),
+            ({"partial": "false"}, "/partial"),
+            ({"partial": ""}, "/partial"),
+            ({"partial": "TRUE"}, "/partial"),
         ):
             params = {**_since(meter), **further}
             answer = meter.scene.writer.browser.get(path, params=params, extensions=plain)
             assert (answer.status_code, answer.json()["detail"]) == (400, {"pointers": [pointer]}), (path, further)
+        # also when the request fetches an order
+        order = _first(meter.scene.writer, path, **_since(meter)).json()["order"]["id"]
+        params = {**_since(meter), "order": order, "partial": "false"}
+        answer = meter.scene.writer.browser.get(path, params=params, extensions=plain)
+        assert (answer.status_code, answer.json()["detail"]) == (400, {"pointers": ["/partial"]})
 
 
 @pytest.mark.parametrize("module", [hours, tokens])

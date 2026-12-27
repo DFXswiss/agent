@@ -10,19 +10,23 @@ For `GET /v1/me/subscriptions/usage/hours` and `GET /v1/orgs/{org}/usage/hours`:
 
 - `api/subscriptions-usage-hours.request.json` and `api/org-usage-hours.request.json`: the optional query parameter `order`, the `order.id` of the answer before.
   A malformed one is `400 request_invalid` with the pointer `/order`.
-- `api/subscriptions-usage-hours.response.json` and `api/org-usage-hours.response.json`: the optional `order` `{id, state}`.
-  An answer with it holds no figures yet: every field of figures is null, and `state` is `waiting` or `working`.
-  `since`, `until` and `minute` are those of the request.
+- `api/subscriptions-usage-hours.response.json` and `api/org-usage-hours.response.json`: two distinct shapes.
+  `pending` has `order` `{id, state}` and no figures yet: every field of figures is null, `prepared` is absent, and `state` is `waiting` or `working`.
+  `complete` has every figure and no `order`; `prepared` may be absent, so the answers of an older hub are valid.
+  `since`, `until` and `minute` of a pending answer are those of the request that left the order.
 - A request without `order` leaves an order and answers at once.
   The client asks again with `order` and its other parameters unchanged until the answer holds the figures.
 - A request with an order the hub does not keep leaves a new one, and its answer names it: the client goes on with that one.
 - Every answer with figures names `prepared` ([SUB-HOURS-PREPARED](SUB-HOURS-PREPARED.md)).
-  `partial` is accepted and ignored.
+  `partial=true` changes nothing; any other value is `400 request_invalid` with the pointer `/partial`.
 
 ## Hub
 
-- An order belongs to the user who left it, to its route and to its organization: named anywhere else it is unknown.
+- An order belongs to the user who left it, to its route, to its organization and to its `since`, `until` and `minute`: named with anything else it is unknown.
+- The span is checked when the order is left and not again when it is fetched; every request that leaves an order is checked.
 - The membership in the organization is checked in every request, also in one that only fetches the answer.
+- A made answer of the caller's own route is handed out only while the caller may still see every subscription it shows.
+  When a membership, a release, the pool or a record is lost, the request leaves a new order.
 - The work begins after the request, so no figure is older than its request; a span without `until` ends when the work begins.
 
 ## Clients
@@ -33,11 +37,11 @@ For `GET /v1/me/subscriptions/usage/hours` and `GET /v1/orgs/{org}/usage/hours`:
 ## Fixtures
 
 - `org-usage-hours.request` and `subscriptions-usage-hours.request`: valid `order`; invalid `order-malformed`.
-- `org-usage-hours.response` and `subscriptions-usage-hours.response`: valid `order`; invalid `order-state-unknown`.
+- `org-usage-hours.response` and `subscriptions-usage-hours.response`: valid `order`; invalid `order-state-unknown`, `order-with-one-figure`, `order-with-prepared`, `figures-with-order`, `one-figure-null` and `null-figures-without-order`.
 
 ## Compatibility
 
 - These clients with an older hub: it sends no `order`, so the first answer holds the figures, and without `prepared` they miss nothing.
 - An older agent tool with this hub reports `response_invalid` for `subscriptions hours` and `subscriptions workspace-hours` until it is updated.
 - The hub delivers the web client itself (`src/agent_hub/static`), so both change together.
-  A page left open over the update shows the error of an unreadable answer in place of the bars until it is loaded again: it reads the null figures as malformed, never as zero.
+  A page left open over the update shows the error of an unreadable answer until it is loaded again, beside the bars it may already have: it reads the null figures as malformed, never as zero.

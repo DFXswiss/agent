@@ -20,7 +20,7 @@
       "enum": ["true"]
     },
     "order": {
-      "description": "SUB-HOURS-ORDER: the `order.id` of the answer before, sent with the same other parameters: the figures once they are made, else the order again. The hub starts a new order from the other parameters for one it does not keep: of another user or route, from before a restart, one whose answer was made more than 60 seconds ago or is not among the 64 newest, or the oldest of more than eight orders of the user that have not begun.",
+      "description": "SUB-HOURS-ORDER: the `order.id` of the answer before, sent with the same other parameters: the figures once they are made, else the order again. The hub starts a new order from the other parameters for one it does not keep: of another user, route or span, from before a restart, one whose answer was made more than 60 seconds ago or is not among the 64 newest, or the oldest of more than eight orders of the user that have not begun.",
       "type": "string",
       "pattern": "^[A-Za-z0-9_-]{22}$"
     }

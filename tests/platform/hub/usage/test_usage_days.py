@@ -511,8 +511,8 @@ def test_the_first_start_passes_over_the_weeks_before_the_use(meter: Meter, use:
 
 
 def test_the_parameter_of_older_clients_changes_nothing(meter: Meter, use: Use) -> None:
-    """SUB-HOURS-PREPARED: every answer reads a bounded number of rows and says whether it lacks hours, with `partial`,
-    without it and whatever its value: none passes a part off as the whole."""
+    """SUB-HOURS-PREPARED: every answer reads a bounded number of rows and says whether it lacks hours, with `partial`
+    and without it: none passes a part off as the whole. Any other value than `true` is refused."""
     use.write(200)
     _enter(meter)
     now = meter.hub.clock()
@@ -527,9 +527,11 @@ def test_the_parameter_of_older_clients_changes_nothing(meter: Meter, use: Use) 
     assert org["total"] < whole["total"]
     get = meter.scene.writer.browser.get
     for path, former in ((f"/v1/orgs/{use.org}/usage/hours", org), ("/v1/me/subscriptions/usage/hours", me)):
-        for further in ({}, {"partial": "true"}, {"partial": "false"}):
-            response = get(path, params={**asked, **further}, extensions={"contract": False})
+        for further in ({}, {"partial": "true"}):
+            response = get(path, params={**asked, **further})
             assert (response.status_code, response.json()) == (200, former), further
+        refused = get(path, params={**asked, "partial": "false"}, extensions={"contract": False})
+        assert (refused.status_code, refused.json()["detail"]) == (400, {"pointers": ["/partial"]})
 
 
 def test_the_hours_after_the_summed_ones_are_bounded_too(meter: Meter, use: Use) -> None:

@@ -25,7 +25,7 @@ from tests.platform.hub.usage.test_subscription_usage import COUNTS, _prompts, _
 TOKENS = sum(COUNTS.values())
 
 
-def _platform(meter: Meter, *, operator: Actor | None = None, granted: bool = True) -> None:
+def _platform(meter: Meter, *, operator: Actor | None = None, granted: bool = True) -> PlatformLog:
     """The verified platform log: the operator's subscriptions granted to the scene's org, `operator` its holder."""
     log = PlatformLog()
     log.add("root", pub=b64u_encode(log.root.public_key().public_bytes_raw()))
@@ -33,6 +33,7 @@ def _platform(meter: Meter, *, operator: Actor | None = None, granted: bool = Tr
         log.add("role_grant", subject=operator.id, role="operator")
     log.add("org_operator_subscriptions", org=meter.desk.org, granted=granted)
     insert_platform_entries(meter.hub.pool, log.entries, meter.hub.clock())
+    return log
 
 
 def _signed(meter: Meter, owner: Actor, *, forged: bool = False) -> str:

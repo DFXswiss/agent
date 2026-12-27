@@ -3,12 +3,13 @@ the bar chart "Token use per hour" at a production-like volume, and so do every 
 that sums the hours and every write of a five-minute row (ADR-2880, ADR-1191).
 
 Volume: 90 days of use of 40 people, `SESSIONS` sessions at a time, so `DAYS` x 288 x `SESSIONS` five-minute rows of
-each source, on `RECORDS` subscriptions of the caller. Each route is read for 1 h, 5 h, 24 h, 7, 30 and 90 days, with
-hours that begin at :00, :30 and :45, by one reader who follows the orders (SUB-HOURS-ORDER): while no hour is summed;
-then the job sums them all, each step measured; then beside late rows; then after old use was reported that lies before
-the past the job summed; then by `READERS` readers of one user at once, who all get their figures. Every request and
-every statement, also those of the orders' thread, must hold the bound, no percentile (ADR-1191 section 2). Marked
-`timing`: CI runs it without coverage tracing."""
+each source, on `RECORDS` subscriptions of the caller, beside `SHARED` of another member the caller's workspace may use,
+which every fetch of an answer checks again (`hours.still_shown`). Each route is read for 1 h, 5 h, 24 h, 7, 30 and 90
+days, with hours that begin at :00, :30 and :45, by one reader who follows the orders (SUB-HOURS-ORDER): while no hour
+is summed; then the job sums them all, each step measured; then beside late rows; then after old use was reported that
+lies before the past the job summed; then by `READERS` readers of one user at once, who all get their figures. Every
+request and every statement, also those of the orders' thread, must hold the bound, no percentile (ADR-1191 section 2).
+Marked `timing`: CI runs it without coverage tracing."""
 
 from __future__ import annotations
 
@@ -26,7 +27,7 @@ import pytest
 from agent_hub.crypto.encoding import format_time
 from agent_hub.db.pool import transaction
 from agent_hub.http import timing
-from agent_hub.subscriptions import hours, tokens, usagedays
+from agent_hub.subscriptions import hours, shared, tokens, usagedays
 from agent_hub.subscriptions.outbox import slot_of
 from agent_platform import subsummary
 from tests.platform.hub.conftest import HubDatabase
@@ -34,7 +35,7 @@ from tests.platform.hub.quiet import quiet
 from tests.platform.hub.usage.support import Meter
 from tests.platform.hub.usage.test_subscription_usage import _record
 
-DAYS, SESSIONS, PEOPLE, RECORDS = 90, 10, 40, 40
+DAYS, SESSIONS, PEOPLE, RECORDS, SHARED = 90, 10, 40, 40, 200
 SPANS = tuple(timedelta(hours=hours_) for hours_ in (1, 5, 24, 7 * 24, 30 * 24, 90 * 24))
 LONGEST = timedelta(days=92)
 """The longest span a request may name."""
@@ -58,6 +59,8 @@ TABLES = (
     "hub.subscription_usage_person_day",
     "hub.token_usage_late",
     "hub.subscription_usage_late",
+    "hub.credential",
+    "hub.subscription_use",
 )
 UUID7 = "overlay(overlay(md5({0}) PLACING '7' FROM 13) PLACING '8' FROM 17)::uuid"
 """An ID of a text in the form of the contracts: the answers are checked against them."""
@@ -80,6 +83,16 @@ SEED = (
     " input_tokens, output_tokens, cache_read_tokens, cache_write_tokens) SELECT slot, session, %(org)s, person,"
     f" (%(records)s::uuid[])[1 + (k * 5 + block) %% %(count)s], %(caller)s, {COUNTS}{SOURCE}",
 )
+SEED_SHARED = (
+    "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at, created_at,"
+    f" is_primary) SELECT {UUID7.format("'c' || k")}, %(owner)s, 'claude_subscription', 1, 1, 'h',"
+    " decode(repeat('00', 32), 'hex'), decode(repeat('00', 64), 'hex'), %(now)s, %(now)s, false"
+    " FROM generate_series(1, %(shared)s) k",
+    "INSERT INTO hub.subscription_use (credential_id, owner_id, pool, orgs, set_at)"
+    " SELECT id, owner_id, false, jsonb_build_array(%(org)s::text), %(now)s FROM hub.credential"
+    " WHERE owner_id = %(owner)s AND NOT is_primary",
+)
+"""Subscriptions of another member released for the organization: the caller's answer shows its use of each."""
 LATE = (
     "UPDATE hub.{0} SET input_tokens = input_tokens + 1 WHERE slot = %(slot)s"
     " AND session_id = (SELECT session_id FROM hub.{0} WHERE slot = %(slot)s LIMIT 1)"
@@ -106,6 +119,9 @@ def _seed(meter: Meter, database: HubDatabase) -> None:
         admin.execute("SELECT set_config('agent_hub.restoring', 'on', true)")
         for statement in SEED:
             admin.execute(statement, params)
+        owner = {"owner": meter.scene.reader.id, "org": meter.desk.org, "now": meter.hub.clock(), "shared": SHARED}
+        for statement in SEED_SHARED:
+            admin.execute(statement, owner)
 
 
 def _sum(meter: Meter) -> float:
@@ -247,6 +263,9 @@ def _report(figures: timing.Timings) -> None:
     shapes = {(kept.owner, kept.shape.digest) for kept in snapshot.statements}
     assert (ORG_WORK, timing.shape_of(tokens.HOURS).digest) in shapes
     assert (ME_WORK, timing.shape_of(hours.HOURS).digest) in shapes
+    # the fetch checked again what the answer shows, the caller's records and the released ones
+    assert (ME_ROUTE, timing.shape_of(hours.OWNED).digest) in shapes
+    assert (ME_ROUTE, timing.shape_of(shared.RELEASED).digest) in shapes
     for route, work in ((ORG_ROUTE, ORG_WORK), (ME_ROUTE, ME_WORK)):
         hub = max(found.largest for found in snapshot.routes if f"{found.method} {found.route}" == route)
         longest = max(

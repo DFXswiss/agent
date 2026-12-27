@@ -54,7 +54,7 @@ Amended by #3305 (2026-12-27): the figures are ordered and fetched (point 9), an
    When that leaves something of the span out, the answer says so: `prepared` is false (`contracts/changes/SUB-HOURS-PREPARED.md`), as the course of "net free" says it ([ADR-2721](2721-read-the-course-from-prepared-rows-only.md)).
    The web names the state above the bars and `agent-platform` in a `note`; it ends by itself with the passes of the job.
    Until #3305 only a request with `partial=true` was read this way, and every other one read all that was not summed, however long that took, because a client from before the field would have shown a part as the whole.
-   Since point 9 such a client gets no figure at all, so it cannot do that; `partial` is accepted and ignored.
+   Since point 9 such a client gets no figure at all, so it cannot do that; `partial=true` changes nothing, and any other value is refused as before.
 6. **Nothing received is deleted** ([E-66](../KONZEPT.md#e-66)): the five-minute rows stay, and a late row is a derived difference that goes once it is in the day rows.
    A subscription's day rows and late rows go with its record, as its five-minute rows do.
 7. No export carries the seven tables: a restored hub has no mark and sums the five-minute rows again at its first start.
@@ -68,10 +68,19 @@ Amended by #3305 (2026-12-27): the figures are ordered and fetched (point 9), an
    The client asks again with that ID until the figures are there.
    - An order belongs to its user, its route and its organization (`orders.Scope`); named anywhere else it is unknown, and that request leaves an order of its own.
    - The membership in the organization is checked in every request, when it orders and when it fetches.
+   - What the workspace's answer shows depends on nothing but that membership, because it counts every session whatever it ran on.
+     The caller's answer holds other people's use of the listed subscriptions, so an order keeps which ones it shows (`hours.Shown`).
+     Before a made answer is handed out, `hours.still_shown` checks them again: the records are still the caller's, and the one rule of the workspace still names each shared one with its organization.
+     When one is lost, the request leaves a new order, and the figures made before are given to nobody; one that came on top needs none, because the figures are those of the time the work began.
+     That costs a primary key read and the statements of the list of shared subscriptions, no figure (Measured).
+   - An order is one for its span as well: `since`, `until` and `minute` as the request names them.
+     The span is checked when the order is left, and its fetch goes by that check: a start exactly 92 days back would otherwise be too long ago at the first fetch.
+     The same ID with another span is unknown, and that span is checked as any other.
    - The figures are those of the time the work begins; a span without an end ends then.
    - The statements of the work count under the read's own name (`task org.usage.hours`, `task me.subscriptions.usage.hours`) and hold the same bound of 100 ms.
    - A reader whose order was dropped or is no longer kept gets a new one and ends with figures.
    - A web page from before this change reads the null figures as an unreadable answer and shows its error with "reload"; an agent tool from before it reports `response_invalid`.
+     Such a page may keep the bars it already shows beside the error.
      Neither shows an empty chart, and neither waits.
    - The kept answers lie in the memory of the hub: at most 64, over 90 days of 40 people about 1 MB each.
 

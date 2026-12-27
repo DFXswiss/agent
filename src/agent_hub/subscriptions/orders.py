@@ -12,7 +12,8 @@ client fetches its own with a request that names the order (`find`).
 - **An order belongs to its user**, to the hub that took it and to what it was left for (`Scope`: the route and its
   organization): named by anybody else, on another route or for another organization it is as unknown as one that does
   not exist, and the request then leaves an order of its own. So a route that checks a right for an organization checks
-  it for the figures it hands out, also when it only fetches them.
+  it for the figures it hands out, also when it only fetches them. An answer that depends on more than that is checked
+  by its route before it is handed out, by what the order keeps `about` it (`agent_hub.subscriptions.routes._hours`).
 - **The order of arrival.** Every order is worked off in it; none is refused and none has a time limit. A user with more
   than `WAITING` orders not begun yet - more than any client leaves - loses the oldest of them, and a request that still
   asks for that one leaves a new order.
@@ -77,6 +78,8 @@ class Order:
     asked: Hashable
     work: Callable[[], bytes] | None
     """What makes the answer; None once the thread took it."""
+    about: Any = None
+    """What the read that left the order keeps with it for the requests that fetch the answer (`place`)."""
     answer: Future[bytes] = field(default_factory=Future)
     ended: float | None = None
 
@@ -148,9 +151,17 @@ def _make(order: Order, work: Callable[[], bytes] | None) -> None:
         order.answer.set_exception(failure)
 
 
-def place(context: Any, user: UUID, asked: Hashable, work: Callable[[], bytes], *, scope: Scope = SUMMARY) -> Order:
+def place(
+    context: Any,
+    user: UUID,
+    asked: Hashable,
+    work: Callable[[], bytes],
+    *,
+    scope: Scope = SUMMARY,
+    about: Any = None,
+) -> Order:
     """The order of `user` for the figures `asked` of `scope`: one that waits already, else a new one, whose `work`
-    makes the answer after this request. It never waits for an order."""
+    makes the answer after this request and which keeps `about`. It never waits for an order."""
     with _LOCK:
         _tidy()
         waiting = [order for order in _WAITING if order.context is context and order.user == user]
@@ -160,7 +171,8 @@ def place(context: Any, user: UUID, asked: Hashable, work: Callable[[], bytes], 
         for order in waiting[: max(0, len(waiting) - WAITING + 1)]:
             _drop(order)
         # the thread carries no context: its statements count under the read's own name and not under this request
-        order = Order(secrets.token_urlsafe(16), context, user, scope, asked, timing.owned("task", scope.owner, work))
+        owned = timing.owned("task", scope.owner, work)
+        order = Order(secrets.token_urlsafe(16), context, user, scope, asked, owned, about)
         _ORDERS[order.id] = order
         _WAITING.append(order)
         if not _busy[0]:

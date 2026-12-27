@@ -31,7 +31,8 @@ exactly one hour, so the figures are exact; the last hour counts only the slots 
 The figures come from the stored day rows (`agent_hub.subscriptions.usagedays`, ADR-2880). The hub reads a bounded
 number of rows whatever it has still to sum, and every answer says with `prepared` whether it holds every hour
 (SUB-HOURS-PREPARED): then it equals the sums of the five-minute rows; false means that tokens may be missing. The
-answer is made after the request (`agent_hub.subscriptions.orders`, SUB-HOURS-ORDER).
+answer is made after the request (`agent_hub.subscriptions.orders`, SUB-HOURS-ORDER) and handed out only while the
+caller may still see all it shows (`still_shown`).
 
 Numbers only: no person, no session, no subscription.
 """
@@ -65,6 +66,8 @@ CATEGORIES = (WORKSPACE, VIEW)
 PROVIDER = "claude"
 RELEASED = "SELECT credential_id FROM hub.subscription_use WHERE owner_id = %s"
 """The caller's records whose use names the pool or an organization (`summary._records`)."""
+OWNED = "SELECT count(*) FROM hub.credential WHERE id = ANY(%s::uuid[]) AND owner_id = %s"
+"""How many of the records still belong to the caller (`still_shown`), by the primary key."""
 
 
 def _single(rows: str, tokens: str, within: str) -> str:
@@ -180,6 +183,21 @@ class Listed:
         held = {*self.own.values(), *([WORKSPACE] if self.shared else [])}
         return [category for category in CATEGORIES if category in held]
 
+    def shown(self) -> Shown:
+        """Whose use besides the caller's own an answer over these subscriptions holds."""
+        return Shown(
+            frozenset(self.own), frozenset((record, org) for record, orgs in self.shared.items() for org in orgs)
+        )
+
+
+@dataclass(frozen=True)
+class Shown:
+    """What an answer shows of other people's use: everybody's on the records `own` of the caller, and the use of the
+    sessions of an organization on a record of the workspace, one pair of record and organization each (`shared`)."""
+
+    own: frozenset[UUID] = frozenset()
+    shared: frozenset[tuple[UUID, str]] = frozenset()
+
 
 def listed(connection: Connection, caller: UUID, platform: PlatformState | None) -> Listed:
     """The subscriptions the page lists for the caller (module docstring)."""
@@ -199,10 +217,35 @@ def listed(connection: Connection, caller: UUID, platform: PlatformState | None)
     return Listed(own, shared)
 
 
-def answer(connection: Connection, caller: UUID, query: Query, platform: PlatformState | None = None) -> dict[str, Any]:
-    """`GET /v1/me/subscriptions/usage/hours` (module docstring); `platform` the verified platform state (the
-    operator's pool counts for the caller's workspace only with it)."""
-    found = listed(connection, caller, platform)
+def still_shown(connection: Connection, caller: UUID, shown: Shown, platform: PlatformState | None) -> bool:
+    """Whether the caller may still see everything an answer made before shows (`Listed.shown`): the records are still
+    the caller's, and each organization's use of a shared one still counts for the caller by the one rule of the
+    workspace (`shared.usable_by`: the caller's and the owner's membership, the release, the pool and its grant). It
+    reads no figure and no record's content, and nothing for an answer that shows none. Subscriptions the caller sees
+    since then need no new answer: the figures are those of the time their work began."""
+    if shown.own:
+        row = connection.execute(OWNED, (list(shown.own), caller)).fetchone()
+        if row is None or row[0] != len(shown.own):
+            return False
+    if not shown.shared:
+        return True
+    return shown.shared <= {
+        (item.id, org) for item in usable_by(connection, caller, platform) for org in item.workspace()
+    }
+
+
+def answer(
+    connection: Connection,
+    caller: UUID,
+    query: Query,
+    platform: PlatformState | None = None,
+    found: Listed | None = None,
+) -> dict[str, Any]:
+    """`GET /v1/me/subscriptions/usage/hours` (module docstring) over the subscriptions `found`, without them those of
+    `listed`; `platform` the verified platform state (the operator's pool counts for the caller's workspace only with
+    it)."""
+    if found is None:
+        found = listed(connection, caller, platform)
     pairs = [(record, org) for record, orgs in found.shared.items() for org in orgs]
     span = usagedays.span_of(query.since, query.until, query.minute, query.now)
     params = {
