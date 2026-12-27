@@ -13,8 +13,8 @@ controller takes on its next poll. A head is owed one when
 - the aggregate status `light.STATUS`, which the controller posts once it took the head, is not among the statuses
   GitHub delivered for it (`hub.core_check`; the job asks GitHub nothing);
 - no start of the head is under way: none open, none refused within `store.OPEN_FOR_S`, none taken within
-  `AGAIN_AFTER_S`. An unanswered start is over after `store.OPEN_FOR_S` (`expired`), so the start is ordered again for as
-  long as the checks are missing and the head stays the same.
+  `AGAIN_AFTER_S`. An unanswered start is over after `store.OPEN_FOR_S` (`expired`), so the start is ordered again
+  for as long as the checks are missing and the head stays the same.
 
 Each start is a transaction of its own. The job runs where the starts themselves exist (`ci_start_action`, without which
 no controller reads one) and has no switch of its own."""

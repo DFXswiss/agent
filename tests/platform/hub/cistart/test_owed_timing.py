@@ -31,13 +31,15 @@ OWING = (
     "UPDATE hub.core_pull SET state = 'open', head_sha = 'e' || lpad(to_hex(number), 39, '0'), review1_count = 1,"
     " review1_result = 'no_defect', review1_head_sha = 'e' || lpad(to_hex(number), 39, '0'), mergeable = 'clean'"
     f" WHERE repo_id = {MINE} AND number <= %(pulls)s",
-    "INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, source, at) SELECT gen_random_uuid(), org_id,"
-    f" repo_id, number, %(task)s, 'title', %(now)s FROM hub.core_pull WHERE repo_id = {MINE} AND number <= %(pulls)s",
+    "INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, source, at) SELECT gen_random_uuid(),"
+    " org_id, repo_id, number, %(task)s, 'title', %(now)s FROM hub.core_pull"
+    f" WHERE repo_id = {MINE} AND number <= %(pulls)s",
     "WITH r AS (INSERT INTO hub.pull_record (id, org_id, wg_id, repo_id, number, kind, head_sha, session_id, task_id,"
     " at, run, passes, models, blockers, todos, hints) SELECT gen_random_uuid(), org_id, gen_random_uuid(), repo_id,"
     " number, 'review', head_sha, gen_random_uuid(), gen_random_uuid(), %(now)s, 1, 1, ARRAY['model-one'], 0, 0, 0"
-    f" FROM hub.core_pull WHERE repo_id = {MINE} AND number <= %(pulls)s RETURNING id, org_id, repo_id, number, head_sha)"
-    " INSERT INTO hub.core_review (id, org_id, repo_id, number, record_id, run, head_sha, result, defects, author, at,"
+    f" FROM hub.core_pull WHERE repo_id = {MINE} AND number <= %(pulls)s RETURNING id, org_id, repo_id, number,"
+    " head_sha) INSERT INTO hub.core_review (id, org_id, repo_id, number, record_id, run, head_sha, result, defects,"
+    " author, at,"
     " read_at) SELECT gen_random_uuid(), org_id, repo_id, number, id, 1, head_sha, 'no_defect', 0, 'dev-one',"
     " %(now)s - interval '1 hour', %(now)s FROM r",
     "INSERT INTO hub.core_check (id, org_id, repo_id, head_sha, kind, name, status, github_id, read_at)"
