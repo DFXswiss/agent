@@ -79,9 +79,10 @@ runs with 0 s, so the estimate erred on the long side. The setup is the smaller 
 STATIC_ESTIMATE = 5
 """The job `static` of platform-static on a push since ADR-2775: its head check and one shell step, no checkout and no
 setup. The dispatched runs of a pull request measured 2 s (`COLD_UPDATE`); no push has run since ADR-2775."""
+SETUP_RUN = "51644832146"
 SETUP_SAVED = 31
-"""The setup the static checks no longer make on a runner of their own since ADR-2775, as run 51644832146 measured it
-for a job of platform-pr-check: 4 s job start, 1 s set up, 12 s checkout, 3 s Python, 11 s pip."""
+"""The setup the static checks no longer make on a runner of their own since ADR-2775, as `SETUP_RUN` measured it for a
+job of platform-pr-check: 4 s job start, 1 s set up, 12 s checkout, 3 s Python, 11 s pip."""
 SAVES_ESTIMATE = 20
 """The saves of the Python environment and of mypy's cache in the part `platform` (ADR-2775) where a push run writes
 them, which no push run has measured yet: a push writes mypy's cache on every head."""
@@ -456,12 +457,31 @@ def documented() -> list[tuple[str, tuple[str, ...], Rows]]:
     return [
         (
             "## Limits",
-            ("Limit", "Seconds"),
+            ("Limit", "Seconds", "What it means"),
             [
-                ("Budget", str(BUDGET_SECONDS)),
-                ("Warning of `check`", str(LIMIT_SECONDS)),
-                ("Warning of a part", str(WARN_SECONDS)),
-                ("Safety net", str(SAFETY_NET_MINUTES * 60)),
+                (
+                    "Budget",
+                    str(BUDGET_SECONDS),
+                    "All automatic jobs of one push or one pull request update together take at most"
+                    f" {BUDGET_SECONDS // 60} runner-minutes.",
+                ),
+                (
+                    "Warning of `check`",
+                    str(LIMIT_SECONDS),
+                    "The job `check` warns when the whole event passes it, and never fails or cancels a job for it.",
+                ),
+                (
+                    "Warning of a part",
+                    str(WARN_SECONDS),
+                    f"A part of `platform-pr-check` that takes longer than {WARN_SECONDS // 60} minutes warns in its"
+                    " run.",
+                ),
+                (
+                    "Safety net",
+                    str(SAFETY_NET_MINUTES * 60),
+                    f"`timeout-minutes: {SAFETY_NET_MINUTES}` of every light job stops a hung one; it is not the"
+                    " budget.",
+                ),
             ],
         ),
         ("## Sum per event", ("Event", "Seconds"), [(EVENT_NAMES[event], str(total)) for event, total in SUMS.items()]),
@@ -476,12 +496,28 @@ def documented() -> list[tuple[str, tuple[str, ...], Rows]]:
         ),
         (
             "## Basis of the estimates",
-            ("Term of an estimate", "Seconds"),
+            ("Term of an estimate", "Seconds", "Basis"),
             [
-                (f"{job_cell('web')} on a push", str(PUSH_ESTIMATE)),
-                (f"{job_cell('static')} on a push", str(STATIC_ESTIMATE)),
-                ("Setup the static checks no longer make", str(SETUP_SAVED)),
-                ("Saves of the two caches", str(SAVES_ESTIMATE)),
+                (
+                    f"{job_cell('web')} on a push",
+                    str(PUSH_ESTIMATE),
+                    "The job starts, decides that a push does not need its work and ends.",
+                ),
+                (
+                    f"{job_cell('static')} on a push",
+                    str(STATIC_ESTIMATE),
+                    "One head check and one shell step, without checkout or setup.",
+                ),
+                (
+                    "Setup the static checks no longer make",
+                    str(SETUP_SAVED),
+                    f"measured by run {run_link(SETUP_RUN)}",
+                ),
+                (
+                    "Saves of the two caches",
+                    str(SAVES_ESTIMATE),
+                    "an allowance for the Python environment and mypy's results",
+                ),
             ],
         ),
         (

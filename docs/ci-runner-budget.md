@@ -32,7 +32,7 @@ The sum of a push is partly estimated, because its jobs changed after their last
 
 ## Seconds per job
 
-Every automatic job of every event stands here with its longest measured running time.
+Every automatic job of every event stands here with its longest measured running time, or with an estimate until a run measures it.
 A longer measurement replaces its figure, and a shorter one lowers it only when the job itself changed in kind.
 A push to `develop` or `staging` also updates the open release pull request, so the jobs that run for that update count toward the push.
 
@@ -75,6 +75,7 @@ A push run that measures one of these jobs replaces its estimate.
 
 `platform tests` runs the static checks since ADR-2775, which ran on a runner of their own before.
 Its estimate adds both jobs as measured before, takes off the setup the static checks no longer make and adds the saves of the two caches.
+The runs of `staging` and `main` are from before these branches held the step `scripts/due_tests.py check`, so their estimates leave its time out.
 
 | Pushed branch | Platform tests before | Run of the platform tests | Static checks before | Run of the static checks | Estimate |
 | --- | ---: | --- | ---: | --- | ---: |
