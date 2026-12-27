@@ -36,8 +36,9 @@ it); an unknown wrapper is `wrap_unauthorized`, and at the hub (`require_active`
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
+from functools import cache
 from typing import cast
 
 from agent_hub.crypto import wrap as wrap_format
@@ -147,17 +148,37 @@ def may_wrap(
     log: VerifiedLog, slot: WrapSlot, wrapped_by: str, excluded: Iterable[str] = (), roster: Roster | None = None
 ) -> bool:
     """W1/W2 for an `org` or `wg` scope of this log; `roster` the support persons (ADR-096)."""
-    state = log.state
-    if slot.scope not in (ORG, WG) or not 1 <= slot.epoch <= state.epoch(slot.scope, slot.scope_id):
-        return False
-    readers = state.readers(slot.scope, slot.scope_id, excluded)
-    member = slot.recipient in readers
-    if not member and not (slot.scope == WG and state.support_reads(roster or {}, slot.recipient, slot.scope_id)):
-        return False
-    # W1 only for a reader of the log: a support person never wraps, not even for itself
-    if member and wrapped_by == slot.recipient:
-        return True
-    return wrapped_by in log.epoch_holders(slot.scope, slot.scope_id, slot.epoch) | set(readers)
+    return wrappable(log, wrapped_by, excluded, roster)(slot)
+
+
+def wrappable(
+    log: VerifiedLog, wrapped_by: str, excluded: Iterable[str] = (), roster: Roster | None = None
+) -> Callable[[WrapSlot], bool]:
+    """`may_wrap` for many slots of one wrapper: the readers of a scope and the epochs of it the wrapper held are
+    worked out once per scope, not once per slot (a new admin lacks every epoch of every workgroup, ADR-1191)."""
+    state, skip = log.state, frozenset(excluded)
+
+    @cache
+    def readers(scope: str, scope_id: str) -> frozenset[str]:
+        return frozenset(state.readers(scope, scope_id, skip))
+
+    @cache
+    def held(scope: str, scope_id: str) -> frozenset[int]:
+        return log.held_epochs(wrapped_by, scope, scope_id)
+
+    def allowed(slot: WrapSlot) -> bool:
+        scope = (slot.scope, slot.scope_id)
+        if slot.scope not in (ORG, WG) or not 1 <= slot.epoch <= state.epoch(*scope):
+            return False
+        member = slot.recipient in readers(*scope)
+        if not member and not (slot.scope == WG and state.support_reads(roster or {}, slot.recipient, slot.scope_id)):
+            return False
+        # W1 only for a reader of the log: a support person never wraps, not even for itself
+        if member and wrapped_by == slot.recipient:
+            return True
+        return wrapped_by in readers(*scope) or slot.epoch in held(*scope)
+
+    return allowed
 
 
 def may_wrap_cred(
