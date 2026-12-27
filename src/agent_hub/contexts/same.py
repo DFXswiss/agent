@@ -239,13 +239,19 @@ class Change:
 
 
 _MEMBERS = (
-    "SELECT epoch, tag, task_id, created_at, same_epoch, same_tag FROM hub.pr_link WHERE wg_id = %(wg)s"
-    " AND ((epoch, tag) IN (SELECT * FROM unnest(%(epochs)s::int[], %(tags)s::text[]))"
-    " OR (same_epoch, same_tag) IN (SELECT * FROM unnest(%(epochs)s::int[], %(tags)s::text[])))"
-    ' ORDER BY epoch, tag COLLATE "C" FOR UPDATE'
+    "WITH named AS MATERIALIZED (SELECT * FROM unnest(%(epochs)s::int[], %(tags)s::text[]) AS n(epoch, tag)),"
+    " keys AS MATERIALIZED (SELECT epoch, tag FROM named UNION SELECT m.epoch, m.tag FROM named n"
+    " CROSS JOIN LATERAL (SELECT s.epoch, s.tag FROM hub.pr_link s WHERE s.wg_id = %(wg)s AND s.same_epoch = n.epoch"
+    " AND s.same_tag = n.tag AND s.same_tag IS NOT NULL OFFSET 0) m)"
+    " SELECT l.epoch, l.tag, l.task_id, l.created_at, l.same_epoch, l.same_tag FROM hub.pr_link l"
+    " WHERE l.wg_id = %(wg)s AND (l.epoch, l.tag) IN (SELECT epoch, tag FROM keys)"
+    ' ORDER BY l.epoch, l.tag COLLATE "C" FOR UPDATE OF l'
 )
 """The links named by the tags and those marked with one of them, locked in one order (two requests for the same pull
-request wait for each other instead of deadlocking): by the primary key and the partial index `pr_link_same`."""
+request wait for each other instead of deadlocking): the marked ones are looked up per tag by the partial index
+`pr_link_same`, then every link by the primary key. As one condition with OR it read the whole table for each request
+while it held the workgroup's lock (3.5 ms at 35,000 links, 0.15 ms by key; ADR-1191). The marks it reads first cannot
+change before the rows are locked: every writer of a mark holds that lock (`serialize`)."""
 
 
 @dataclass(frozen=True)

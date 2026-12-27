@@ -3,6 +3,7 @@
 Status: working basis, 2026-12-22, read at `develop` 5c5a013; the states of the work packages and of the work elsewhere read again on 2026-12-23 at `develop` 614fd22 and on 2026-12-24 at `develop` 0081b9a, ML-15 and the switches at `develop` 6be630f; the state below, ML-06, ML-15, ML-18 and the switches read again on 2026-12-27 at `develop` 7d69364.
 Defect a of ML-15 read again on 2026-12-27 at `develop` 17e2d3b.
 ML-05 and ML-06 read again on 2026-12-27 at `develop` 8fada99.
+ML-15 read again on 2026-12-27 at `develop` 1dcddca, ML-17 at `develop` e486697.
 Owner's rule [E-96](KONZEPT.md#e-96) (2026-12-22, [ADR-2020](adr/2020-a-runner-device-runs-only-a-minimal-vm-launcher-on-macos.md)): on the macOS of a runner device runs at most one very small program that starts, stops and deletes Lima VMs for the hub.
 All other agent logic runs on the hub wherever possible and inside a Lima VM where it must be on the device, never on macOS; the worst case of a failure is one blocked VM.
 This inventory lists everything the platform runs or changes on the macOS of a runner device today, read from the code: processes and daemons, databases, accounts, packet filter, sudo rules, volumes, files, periodic jobs, and every place where code on the host looks up a user or a group or starts a process.
@@ -333,7 +334,8 @@ State on 2026-12-24 (`develop` 0081b9a; #1894, #2160 and #2167 at `develop` f750
   - Of the conditions #2588 (`develop` 80a273b) names as not met, those of `central_images` and `child_anywhere` are open points of ML-05 and ML-17.
 - Not started, no pull request: steps 3 to 5 of the second part of ML-05 and ML-07 to ML-13.
   - The rest of ML-06 after its second part and #3176 has no merged code; whether another pull request of it exists is not verified.
-- Closed without code of its own: defect a of ML-15, by ADR-2928 (#2928), read on 2026-12-27 at `develop` 17e2d3b (see its package); with defect b nothing of ML-15 is left.
+- Closed without code of its own: defect a of ML-15, by ADR-2928 (#2928), read on 2026-12-27 at `develop` 17e2d3b (see its package).
+  - Still open of ML-15: one to-do of the reviews of #2232 that #2651 named and left open, and the review to-dos of #2232 and #2651 not judged here (see its package).
 - What runs on macOS is unchanged: the launcher is built and signed (ML-04) but installed on no device until ML-08, so every item of the tables above still runs there, the runner daemon included.
 "Release first" says whether a release must bring the devices first (E-89, [platform-release.md §1.2](runbooks/platform-release.md#12-a-release-that-raises-the-runner-version)); "Owner" says whether the package waits for a decision of ADR-2020 section 9.
 
@@ -440,16 +442,25 @@ State on 2026-12-24 (`develop` 0081b9a; #1894, #2160 and #2167 at `develop` f750
   - Owner: no
 - Package: ML-15
   - Title: The hub's work start grants: an unused work VM gives its disk promise back to a waiting ticket instead of holding it for its idle time (defect a), and a device gets several grants at once within its free room (defect b)
-  - State: defect b merged (#2232, `develop` 9292064), not behind a switch; the follow-ups of its reviews merged with #2651 (`develop` 7a85da7); defect a closed by ADR-2928 (below); nothing of the package is left
+  - State: defect b merged (#2232, `develop` 9292064), not behind a switch; the follow-ups of its reviews merged with #2651 (`develop` 7a85da7); defect a closed by ADR-2928 (below); open: the to-dos below
+  - Open, read on 2026-12-27 at `develop` 1dcddca:
+    - A timing scene of `room.pick` (`agent_hub/capacity/room.py:519`, its batch `booked_many` at line 540) with many moves booking its candidates: the text of #2651 names it as an open to-do of this task ("one needs a commit"), and no test under `tests/platform/hub/capacity` builds such a volume; `room.pick` is measured only with few booked devices
+    - The review texts of #2232 and #2651 are not readable to the session that wrote this: `github.list_reviews` (operations 01a2b877-9a9d-7a7e-b292-8d414077e732 and 01a2b877-a308-7c8e-b576-1445bc807038) shows only passed verdicts without text, and neither pull request has a comment; the review to-dos of #2232 and #2651 the task holds are open and not judged here
+    - Not of ML-15: the placing admission of ML-18 above 100 ms that #2232 measured (2 of 40 calls), the open point of #2142 in [V23](hub-call-inventory/V23.md), belongs to ML-18
   - Defect a: closed on `develop` without a pull request of its own, read again on 2026-12-27 at `develop` 17e2d3b; no code is left, and ML-15 has no change document
     - The hub holds no promise of a work VM for its idle time: [ADR-2928](adr/2928-a-device-takes-work-by-what-its-disk-really-holds.md) (#2928) judges a start by the measured free space less the reserve less what the hub granted since that measurement
     - Code of that judgement: `agent_hub/capacity/disk.py` `judge_measured` and `agent_hub/scheduler/diskroom.py` `volume_rooms`; what the disks could still grow to decides nothing
-    - A grant counts only until the device's next measurement, at most `WINDOW` of 10 minutes (`diskroom.RESERVED_SQL`: `hub.work_start.granted_at` after `disk_measured_s` less `SKEW`)
+    - A grant counts while `hub.work_start.granted_at` is later than `_SINCE` and later than the floor `now - WINDOW` (`agent_hub/scheduler/diskroom.py:206-210`, `RESERVED_SQL` at line 241, the floor at line 361)
+    - `_SINCE` is the earlier of the time the hub received the device's capacity (`hub.device.updated_at`) and the device's measurement time `disk_measured_s` less `SKEW` of 60 s (line 202); a device that names no measurement time has only `updated_at`
+    - So the first measurement that ends a grant is one the device took at least 60 s after the grant and the hub received after it; a measurement taken within 60 s of the grant leaves it counted, so a grant can survive the device's next measurement (a device reports every 15 s)
+    - `WINDOW` of 10 minutes (line 276) ends every grant at the latest 10 minutes after `granted_at`, whether such a measurement came or not
     - After that only the disk the VM really wrote counts, as the device measured it
-    - The device gives the disk of unused VMs back while a ticket waits for disk: `WorkVms.space_pass` (`agent_runner/workvm/manager.py`, ADR-2928 point 9)
-    - It deletes one unused VM per round while the measured room holds no further start (`diskfit.START_GIB`), so exactly while the hub places no start there
-    - Its order: a ready pool entry, else a ready warm session VM, else the oldest stopped work VM (`_drop_one_stopped`, one without unsaved work first)
-    - A work VM nobody uses is stopped before that, and `space_pass` then deletes it in a later round of the same loop (`workvm/tasks.py` runs `idle_pass` before `space_pass`)
+    - The device's own reclamation is not the hub's refusal of a start: `WorkVms.space_pass` (`agent_runner/workvm/manager.py:3348`, ADR-2928 point 9) acts by the device's own figure alone, no ticket and no answer of the hub
+    - Its threshold: the room it measures (`diskfit.Figures.room_mib`, `agent_runner/vm/diskfit.py:143`: of each volume the free space less its reserve less the VMs it is starting, the smallest) below `START_GIB` of 16 GiB (`manager.py:3359`)
+    - The hub refuses a start instead by its own judgement: the measured free space less the reserve less what it granted since that measurement, against that start's charge (above); the two can differ, for a grant the device has not started yet or one the hub still counts after the device's VM exists
+    - At most one eligible VM goes per pass, and none when the figures are not known or the volume of the slot homes is away (`manager.py:3355-3376`)
+    - Its order: a ready pool entry, else a ready warm session VM (`claim_agent_pool`), else the oldest stopped work VM (`_drop_one_stopped`, one without unsaved work first)
+    - A work VM nobody uses is stopped by `idle_pass`, which runs before `space_pass` in each round of the same loop (`agent_runner/workvm/tasks.py:96` and `:101`), so `space_pass` can delete it in the same round as well as in a later one
     - Who stops it: `idle_pass` after `decisions.idle.workvm_s` without use; `pause` at once for a suspended session without a running job (`workvm/session_state.py`)
     - A VM of an ended session is deleted at once (`WorkVms.session_ended`)
     - Verified in the code and by `tests/platform/runner/workvm/test_disk_figures.py` (`test_a_short_disk_gives_unused_vms_back_one_per_pass`): the three kinds go one per pass while the room is short, and a running work VM in use stays
@@ -474,10 +485,18 @@ State on 2026-12-24 (`develop` 0081b9a; #1894, #2160 and #2167 at `develop` f750
   - On develop 0081b9a `placement.py` has `order`, `device_for` and `other_mover`
   - State on 2026-12-24: the text of #2046 makes switching `child_anywhere` on wait for the acceptance of ADR-1774 section 6 on two devices
   - Open: #2588 (merged, `develop` 80a273b) changed the environments of `child_anywhere` and names that acceptance as not run
-  - Left, first part: the acceptance of ADR-1774 section 6 on two devices; (a) a runner feature that starts a hub-placed child from the request its device holds, so the parent's device is a candidate like any other; (b) the child of a test workgroup's shared task VM (ADR-112)
-  - Left, second part: (c) a parent whose runner lacks `capacity.move`; (d) a review subagent of its own program never starts on its parent's device (#1988, stated as a rule by the amendment of 2026-12-21 of ADR-1882), which ends with (a)
+  - Left, first part: the acceptance of ADR-1774 section 6 on two devices; (b) the child of a test workgroup's shared task VM (ADR-112)
+  - Point (a), a runner feature that starts a hub-placed child from the request its device holds: closed by #2965 (merged, `develop` 457deb2) with the feature `subagent.beside` (ADR-2928, [contracts/changes/START-CONFIRMED.md](../../contracts/changes/START-CONFIRMED.md), ADR-1774 gap V5 (a)), not behind a switch
+    - The runner announces `subagent.beside` (`agent_runner/sync/ws.py`, `FEATURES`; `agent_hub/device/features.py` `SUBAGENT_BESIDE`)
+    - The hub's filter of a child placed later takes the parent's device like every other one once that runner announced it (`agent_hub/sessions/child_retry.py` `taking`), for a first child that waited and for the next attempt of a refused or withdrawn child alike
+    - The hub lists such a child in the parent's device's own `sessions` with `child_prompts` and without `parent_elsewhere`; that runner starts it like a child of a parent elsewhere, from its own request, and follows it as a local child from its session row on (`agent_runner/subagents/remote.py`, "Beside its parent")
+    - A first child of its task's program also waits, instead of being denied, where only the parent's device of such a runner could ever take it (`agent_hub/operations/placement.py` `_by_order`, beside `other_mover`)
+    - Not run: the acceptance on two devices; the hub places no child on its parent's device until that device's runner release announces the feature
+    - #3402 built the same point with a feature of its own and, after #2965 merged, keeps none of that code
+  - Left, second part: (c) a parent whose runner lacks `capacity.move`; (d) a review subagent of its own program never starts on its parent's device at its registration (#1988, stated as a rule by the amendment of 2026-12-21 of ADR-1882)
+    - Since #2965 (d) holds only at the registration: one that waited, or the next attempt, goes to its parent's device by (a) (ADR-1774 gap V5 (d), ADR-1882 as amended by ADR-2928)
   - Depends on: none; a child needs no workspace of its parent
-  - Release first: no for the hub part; yes for point (a), a runner release
+  - Release first: no for the hub part; yes for point (a), a runner release; until it, no device announces `subagent.beside` and the hub places as before
   - Owner: no
 - Package: ML-18
   - Title: A work VM and a browser VM start on any eligible device with room: the hub grants the start on the best device by the occupancy order, the caller's own device only as one candidate among the others, and the session's calls and changed files reach the VM through the stream of ML-19 (ADR-1774 V1, V3 and V4, ADR-2020 D-2020-13)
@@ -496,6 +515,9 @@ State on 2026-12-24 (`develop` 0081b9a; #1894, #2160 and #2167 at `develop` f750
     - `agent_runner/workvm/placed_source.py`: the start, the calls, the end and the daemon pass `workvm_placed` of a placed VM
     - `HubLink.start_request` takes `placed`, `_central_start` makes no local `attempt()` for it, `Deps.shell_for` returns its `PlacedShell` over `RemoteShell`
     - the record of the VM names its placement, target and sealed call key (runner migration `20261226224858_workvm_placed`)
+  - Covered by, the source's own conditions: pull request #3328, without effect until a runner announces `work.placed` ([contracts/changes/ML-18-UNREADY-DEVICE.md](../../contracts/changes/ML-18-UNREADY-DEVICE.md))
+    - a session's device without a work image, without the volume of its slot homes or without its boundary asks the hub before it refuses (`WorkVms._elsewhere`), and its polls name the reason as `unready`
+    - the hub leaves that device out while the polls name it (`agent_hub.workplace.store.admit`)
   - Covered by, fifth part, the target: pull request #2802 (merged, `develop` 1c0f509), inert until a device announces `work.placed`
     - `agent_runner/workvm/placed_target.py` carries out `work_placements` (the reconcile step of that name) and joins the calls at the hint `work.call`
     - the scratch files of a placement's calls are sealed with its task's key, and none is written without it (#3335, ADR-776 section 2b)
