@@ -161,13 +161,13 @@ hub/monitoring: github,2026-12-26T12:03:42Z,233.589,2,pass,
 
 hub/moved target,2026-12-24T18:01:54Z,113.140,8,pass,
 
-hub/operations,2026-12-27T07:51:42Z,298.895,4,pass,
+hub/operations,2026-12-27T07:53:35Z,269.466,4,pass,
 
 hub/operations: central,2026-12-27T03:42:41Z,125.406,4,pass,
 
 hub/operations: child sessions,2026-12-27T05:36:31Z,286.881,4,pass,
 
-hub/operations: records,2026-12-27T02:34:46Z,273.322,4,pass,
+hub/operations: records,2026-12-27T03:27:28Z,581.691,4,fail,2027-01-10T00:00:00Z
 
 hub/operations: register and dispatch,2026-12-27T04:18:41Z,367.443,2,fail,2027-01-03T00:00:00Z
 
@@ -185,7 +185,7 @@ hub/profiles and reports,2026-12-27T07:14:52Z,141.903,4,fail,2027-01-10T00:00:00
 
 hub/pull request flow,2026-12-27T06:11:34Z,113.179,4,pass,
 
-hub/pulls,2026-12-27T05:01:17Z,246.499,4,pass,
+hub/pulls,2026-12-27T05:02:48Z,263.538,4,pass,
 
 hub/pulls: open counts and age filter,2026-12-25T03:38:03Z,135.444,4,pass,
 
@@ -345,7 +345,7 @@ runner/organizations,2026-12-24T13:40:37Z,91.103,4,pass,
 
 runner/prompts,2026-12-27T07:48:23Z,106.939,2,pass,
 
-runner/queries,2026-12-26T22:25:30Z,64.803,4,pass,
+runner/queries,2026-12-27T02:40:50Z,141.442,4,pass,
 
 runner/quota,2026-12-26T22:14:39Z,48.461,2,pass,
 

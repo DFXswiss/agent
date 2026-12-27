@@ -37,7 +37,15 @@ NOTES = {
     ),
 }
 ASK = frozenset(
-    {"human.question", "human.approval", "person.request", "task.capture", "task.complete", "task.todo_add"}
+    {
+        "human.question",
+        "human.approval",
+        "person.request",
+        "pull.note",
+        "task.capture",
+        "task.complete",
+        "task.todo_add",
+    }
 )
 """The operation types of the class `ask` (`contracts/ops/classes.json`): no wake and no sentence for them."""
 
