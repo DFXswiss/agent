@@ -148,6 +148,9 @@ def test_a_marker_in_a_comment_or_a_docstring_counts_not() -> None:
         (SPEC, "\\`"),
         (SPEC, "\\' /**/ "),
         (SPEC, "don't\n"),
+        (SPEC, "[=/]"),
+        (SPEC, "=/["),
+        (SPEC, "(\n"),
         (PY, '\\"""\n'),
         (PY, "\\'''\n"),
         (PY, "\\'"),
@@ -173,6 +176,26 @@ def test_what_nothing_closes_hides_neither_a_marker_nor_a_comment() -> None:
         assert found(line + marker) == [(line.count("\n") + 2, SKIP)], line
         # a backtick in the comment pairs with none before it
         assert found(f"{line} /* why `x`{marker}\n*/{marker}") == [(line.count("\n") + 4, SKIP)], line
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        r"const a = /\'[^']+/;",
+        r'const a = /\"[^"]+/;',
+        "a.replace(/'/g, b);",
+        "a.match(\n  /[/']/,\n);",
+        "return /'/;",
+        "const a = (b) => /'/;",
+        r"const a = /https?:\/\/'/;",
+        "const a = /[/;",  # nothing closes it, so the comment behind it is one
+        "const a = b / c;",
+    ],
+)
+def test_a_quote_in_a_regular_expression_opens_no_string(line: str) -> None:
+    marker = "\nit.skip('a', () => {});"
+    text = f"{line} /* don't run{marker}\n*/{marker}"
+    assert found(text) == [(line.count("\n") + 4, SKIP)]
 
 
 def test_the_lines_of_a_string_enclose_nothing() -> None:
