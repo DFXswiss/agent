@@ -1215,8 +1215,11 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
      keyboard).
      Loading, failure with reload and the empty state ("No data", for a range without any use) as the course
      shows them.
-     Every read asks with `partial=true` and so gets an answer in time, also while the hub still sums hours of the range; a hub that refuses the parameter is asked once more without it.
-     While the hub still sums them (`prepared` false, SUB-HOURS-PREPARED), a line above the bars says that older hours may be missing (`subscriptions.hours.unprepared`), also in the chart of the whole workspace below.
+     Every read asks with `partial=true`: the hub then reads a bounded number of rows, however many hours of the range it has still to sum ([ADR-2880](../adr/2880-the-token-use-per-hour-is-read-from-day-rows.md)); a hub that refuses the parameter is asked once more without it.
+     The bounded read does not yet hold every request within 100 ms.
+     On a machine with one core for the hub, the database and the client, single requests over 90 days took up to 200.6 ms with six readers at once and up to 199.4 ms with one reader.
+     Both calls are open violations of that limit ([V-PR2880-b](../hub-call-inventory/V-PR2880-b.md)), and so is the read without the parameter, which has no bound while hours are not summed.
+     While the hub has still to sum hours that hold use of the chart (`prepared` false, SUB-HOURS-PREPARED), a line above the bars says that older hours may be missing (`subscriptions.hours.unprepared`), also in the chart of the whole workspace below.
      Read when shown, when the range changes and every minute; only the user
      reads it.
      A person whose page lists no subscription (none of their own, none of another owner their sessions may
@@ -3563,8 +3566,9 @@ A reason without a sentence of its own says so and shows its code on demand.
 The page shows the five newest runs, and "Show all measuring runs" leads to their list page `/o/:org/repos/measuring/runs/all` (§12.3c C3); the hub names no total of the runs, so the link names none.
 It has no opening summary (§12.3c C14): the newest runs with their counts are the summary, and the hub sends no figures over all runs.
 On the desktop the repositories stand in two columns, so that the page keeps the height of C2 with seven of them.
-The list page has the search and the filters repository and state, both over the runs read so far; the next ten come while scrolling.
+The list page has the search, the filters repository and state and the orders newest first and repository, all over the runs read so far; the next ten come while scrolling.
 An administrator of the organization starts a run of one repository or of all, stops one that is under way and does not publish yet, and changes the setting, each in a dialog; a start says for each repository whether a run began, one was under way already, or why none began.
+The dialog of a start says that its VMs are billed to the task of the setting, and what a start gave is said until the newest runs show the end of that run.
 Until the setting names a task no run can start, and the page says so.
 
 ### 5.6 Pull requests and "Fix conflicts" (KOR-48, ADR-084)

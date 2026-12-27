@@ -191,6 +191,23 @@ def test_a_review_read_against_a_side_branch_lapses_once_the_pull_request_goes_i
     assert app.asked[-1] == "retargets"  # read last, so a change of the base during the comparison is seen
 
 
+def test_the_comparison_keeps_the_tip_of_the_base_it_read_before_the_history(app: App) -> None:
+    """ADR-3099: two heads can have several merge bases and GitHub names one, so the kept commit is the tip of the
+    base itself. A changed base keeps none, nor does an answer without the tip."""
+    compared = app.answers[f"compare/develop...{HEAD}"]
+    compared["base_commit"] = {"sha": LATER}
+    assert judge(app) == Judged("patch", None, OLD_BASE, MAIN, LATER)
+    compared["files"] = []
+    assert judge(app) == Judged(None, "own_change", OLD_BASE, MAIN, LATER)
+    app.retargets = [{"__typename": "BaseRefForcePushedEvent"}]
+    assert judge(app) == Judged(None, "retargeted", OLD_BASE, MAIN)
+    app.retargets = []
+    unusable: tuple[Any, ...] = (None, [], {}, {"sha": None}, {"sha": "develop"})
+    for named in unusable:
+        compared["base_commit"] = named
+        assert judge(app).kept_base is None
+
+
 def test_a_merge_of_another_branch_or_too_many_merges_lapse(app: App) -> None:
     app.compared(MAIN, OLD_BASE, status="ahead")
     assert judge(app) == Judged(reason="other_branch")
@@ -210,6 +227,9 @@ def test_a_merge_of_another_branch_or_too_many_merges_lapse(app: App) -> None:
 def test_another_own_change_lapses(app: App, files: tuple[dict[str, Any], ...]) -> None:
     app.compared(HEAD, MAIN, *files)
     assert judge(app) == Judged(None, "own_change", OLD_BASE, MAIN)
+    assert app.asked[-1] == "retargets"  # `own_change` says as well that the base never changed (ADR-3099)
+    app.retargets = [{"__typename": "BaseRefForcePushedEvent"}]
+    assert judge(app) == Judged(None, "retargeted", OLD_BASE, MAIN)
 
 
 def listed(app: App, head: str) -> None:
@@ -438,15 +458,25 @@ def keep(writer: psycopg.Connection[Any], found: Due, judged: Judged) -> bool:
 PROVEN = Judged("lists", None, OLD_BASE, MAIN)
 
 
+def kept_bases(writer: psycopg.Connection[Any]) -> list[str | None]:
+    """The tip of the unchanged base each stored comparison kept (ADR-3099), by run."""
+    return [row[0] for row in writer.execute("SELECT kept_base FROM hub.pull_record_comparison ORDER BY run")]
+
+
 def test_a_clean_review_of_an_earlier_head_is_due_once_per_run(writer: psycopg.Connection[Any], scene: Scene) -> None:
     assert due(writer, scene) == []
     first, second = reviewed(writer, scene), reviewed(writer, scene, Finding("task_todo"), run=2)
     assert due(writer, scene) == [(1, first, OTHER), (2, second, OTHER)]
     assert review_carry.pending(writer, scene.repo, NUMBER, HEAD) == {1, 2}
-    assert not keep(writer, item(scene, record=first), Judged(None, "own_change", OLD_BASE, MAIN))
+    assert not keep(writer, item(scene, record=first), Judged(None, "own_change", OLD_BASE, MAIN, LATER))
+    assert kept_bases(writer) == [LATER]
     assert due(writer, scene) == [(2, second, OTHER)]
     assert review_carry.pending(writer, scene.repo, NUMBER, HEAD) == {2}
     assert review_carry.due(writer, []) == []
+    # the other run's comparison, read later, saw a change of the base: each run keeps its own answer
+    lapsed = Judged(None, "retargeted", OLD_BASE, MAIN)
+    assert not keep(writer, item(scene, run=2, record=second), lapsed)
+    assert kept_bases(writer) == [LATER, None]
 
 
 @pytest.mark.parametrize(
@@ -572,6 +602,7 @@ def test_a_lapsed_review_names_why_and_decides_nothing(writer: psycopg.Connectio
     assert not keep(writer, item(scene, record=record), Judged(reason="own_commit"))
     assert store.head_records(writer, scene.org, scene.repo, NUMBER, HEAD) == []
     assert columns(writer, scene)[3] is False
+    assert kept_bases(writer) == [None]
     [carry] = store.review_carries(writer, scene.repo, NUMBER, HEAD)
     assert (carry["proof"], carry["reason"], carry["reviewed_head"]) == (None, "own_commit", OTHER)
 

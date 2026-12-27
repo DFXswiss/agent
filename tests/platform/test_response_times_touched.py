@@ -333,8 +333,9 @@ def test_a_measurement_in_a_folder_of_entries_counts(listed: Listed, capsys: pyt
         assert ("- GET /one: measured again, 150.0 ms, over 100 ms\n" in out) == (code == 0)
 
 
-def test_a_slow_value_ignored_before_its_commit_stays_the_one_of_the_branch(listed: Listed) -> None:
-    """Whatever was fast before and after it: the entry is judged by the list it was made in."""
+@pytest.mark.parametrize("committed", [True, False])
+def test_a_slow_value_ignored_before_its_commit_stays_the_one_of_the_branch(listed: Listed, committed: bool) -> None:
+    """Whatever was fast before and after it, and also before the entry is committed."""
     times, (root, file, enter, commit) = touched.times, listed
     enter(NEW, "2.0")
     commit()
@@ -344,10 +345,29 @@ def test_a_slow_value_ignored_before_its_commit_stays_the_one_of_the_branch(list
     commit()
     enter("2026-12-24T10:00:00.000Z", "150.0")
     times.ignore(file, "GET /one", "2027-01-10T00:00:00Z", datetime.fromisoformat("2026-12-24T10:02:00Z"))
-    commit()
+    if committed:
+        commit()
     git(root, "merge", "-q", "-m", "take the base in", "base")
     assert times.held_in(file)["GET /one"].duration_ms == "2.0"
     assert touched.entered(root, "base", ["GET /one"])["GET /one"].duration_ms == "150.0"
+
+
+def test_an_entry_with_an_unreadable_value_holds_the_branch_only_until_it_is_removed(listed: Listed) -> None:
+    """Also when the commit that removes it ignores a row, which is compared with the list before that commit."""
+    times, (root, file, enter, commit) = touched.times, listed
+    git(root, "checkout", "-q", "-b", "own")
+    (root / ROUTES).write_text(TREE[ROUTES].replace("read(1)", "read(2)"), "utf-8")
+    enter("2026-12-24T09:00:00.000Z", "3.0")
+    commit()
+    wrong = times.entries.folder(file) / "20261224T100000Z-0011aabb.csv"
+    wrong.write_text("0011aabb,2026-12-24T10:00:00.000Z,slow,,GET /one\n", "utf-8")
+    commit()
+    with pytest.raises(ValueError, match="an entry holds a value of another form"):
+        times.held_in(file)
+    wrong.unlink()
+    times.ignore(file, "GET /one", "2027-01-10T00:00:00Z", datetime.fromisoformat("2026-12-24T10:02:00Z"))
+    commit()
+    assert touched.renewed(root, "base", ["GET /one"])["GET /one"].duration_ms == "3.0"
 
 
 def test_an_ignored_row_is_named_and_holds_nothing_back(
