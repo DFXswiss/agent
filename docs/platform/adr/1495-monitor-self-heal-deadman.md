@@ -191,7 +191,7 @@ It also amends [ADR-371](371-stuck-tasks-the-platform-repairs-itself.md) §2: th
     Before, it stayed open, so the subagent never rested and no later instruction was handed over.
     A first prompt refused while the subagent still starts is left to the watch over starts, as before.
     The parent is pinged and reads `texts.NOT_TAKEN` as the result; a parent on another device reads an empty result, also when a person types into the subagent afterwards (`remote.NO_ANSWER`).
-  - `Resumer.resume` answers `resumed` without a request to a caller that read the session `suspended` after another attempt of this process resumed it.
+  - `Resumer.resume` answers `resumed` without a request to a caller that read the session `suspended` after another attempt of this process resumed it, or `retry` while the orchestrator's gate holds its prompt (`orchestrator.gate.waking`).
     A caller that read it `resuming` still sends one, because it wants a prompt the guest lost handed over again.
 - **What stays with the watchdog**: a request that went out and an agent that never reports ready.
   So does a session whose runner restarted before any request went out and whose prompt was then withdrawn: which requests went out is known in memory only.

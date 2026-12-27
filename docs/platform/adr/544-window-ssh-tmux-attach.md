@@ -287,8 +287,8 @@ Pull request #643.
    request went out keeps `resuming`: the guest may have taken it with only its answer lost, and its agent's ready
    report then makes the child `idle`.
    A wake of a child that was `resuming` already keeps `resuming` too, also when
-   its own request never went out: an earlier wake or hand-over may have reached the guest, whose agent would then run
-   under a `suspended` row.
+   its own request never went out, once a request of an earlier attempt went out or the runner restarted since: an earlier
+   wake or hand-over may have reached the guest, whose agent would then run under a `suspended` row.
    What stays as before: a request that went out but never reached the guest, after which the
    window closes, is not tried again; the hub's watchdog ends that child once it waited too long in `resuming`.
    A
