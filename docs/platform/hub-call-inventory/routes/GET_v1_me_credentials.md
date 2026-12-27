@@ -1,3 +1,3 @@
 | Method | Path | Auth | Kind | State |
 |---|---|---|---|---|
-| GET | `/v1/me/credentials` | browser | plain | partly measured [P-PR2900](../P-PR2900.md) |
+| GET | `/v1/me/credentials` | browser | plain | holds [M-PR2808](../M-PR2808.md) |
