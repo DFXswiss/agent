@@ -53,7 +53,7 @@
   "review.lapsed.own_change": "die eigene Änderung des Pull Requests ist nicht mehr dieselbe",
   "review.lapsed.too_large": "die Änderung ist zu gross für den Vergleich",
   "review.lapsed.unreadable": "GitHub hat die Änderung nicht in vergleichbarer Form geliefert",
-  "review.lapsed.retargeted": "der Pull Request hatte schon einen anderen Ziel-Branch",
+  "review.lapsed.retargeted": "der Ziel-Branch des Pull Requests wurde gewechselt oder neu geschrieben",
   "review.summary": "Zusammenfassung",
   "findings": "Funde ({count})",
   "findings.label": "Funde des Reviews",

@@ -256,7 +256,7 @@ One row per distinct call site: one endpoint in one function.
 | H-107 | src/agent_hub/pulls/review_carry.py | `Reads.text` | REST | `GET …/contents/{path}?ref={sha}` | The same comparison, only for a list of test runs or response times and for a file both sides changed | 4 per list, 2 per such file | Reader, core bucket (note 1) | The rows of a list, or whether a change has one place | Per commit, immutable |
 | H-108 | src/agent_hub/pulls/review_carry.py | `Reads.entries` | GraphQL | `Entries`: `Commit.file(path){mode oid}` of the changed files at four commits | The same comparison | One per 50 files (`FILES_PER_QUERY`) | Reader, GraphQL bucket | The mode and blob of each changed file | Per commit, immutable |
 | H-109 | src/agent_hub/pulls/review_carry.py | `Reads.pull` | REST | `GET …/pulls/{n}` | The same comparison, only outside the core repositories | One per comparison | Reader, core bucket (note 1) | Whether it is open, its head, its base branch and the default branch | Seconds |
-| H-110 | src/agent_hub/pulls/review_carry.py | `Reads.retargeted` | GraphQL | `RETARGETS`: `PullRequest.timelineItems` of the changes of the base branch | The same comparison, only when everything else proved the review | One per comparison | Reader, GraphQL bucket | Whether the pull request ever had another base branch | Until the next change |
+| H-110 | src/agent_hub/pulls/review_carry.py | `Reads.retargeted` | GraphQL | `RETARGETS`: `PullRequest.timelineItems` of the changes, forced pushes and deletions of the base branch | The same comparison, only when everything else proved the review | One per comparison | Reader, GraphQL bucket | Whether the base branch of the pull request was ever changed or rewritten | Until the next change |
 
 Notes:
 

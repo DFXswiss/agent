@@ -177,8 +177,11 @@ def test_two_merges_of_develop_keep_it_and_an_own_commit_does_not(app: App) -> N
 def test_a_review_read_against_a_side_branch_lapses_once_the_pull_request_goes_into_develop(app: App) -> None:
     """Reviewed against a side branch, then retargeted to develop, which it takes in: both heads hold the same change
     against develop, the side branch's unreviewed commits included, so only GitHub's history tells it."""
-    app.retargets = [{"__typename": "BaseRefChangedEvent"}]
-    assert judge(app) == Judged(None, "retargeted", OLD_BASE, MAIN)
+    for event in ("BaseRefChangedEvent", "BaseRefForcePushedEvent"):  # another branch, or the same name rewritten
+        app.retargets = [{"__typename": event}]
+        assert judge(app) == Judged(None, "retargeted", OLD_BASE, MAIN)
+    kinds = ("BASE_REF_CHANGED", "AUTOMATIC_BASE_CHANGE_SUCCEEDED", "BASE_REF_FORCE_PUSHED", "BASE_REF_DELETED")
+    assert all(f"{kind}_EVENT" in review_carry.RETARGETS for kind in kinds)
     app.retargets = None  # no list: nothing is proven
     assert judge(app) == Judged(reason="unreadable")
     app.retargets = []

@@ -10,8 +10,8 @@ review.
   only its green checks, so order no review of it.
 - The hub carries nothing over after a commit of the branch's own or a conflict resolution, except one that keeps the
   rows of both sides in a list of test runs or response times.
-  Neither does it for a pull request that ever changed its base branch, nor while the newest record of either run names
-  a merge blocker.
+  Neither does it for a pull request whose base branch was ever changed or rewritten, nor while the newest record of
+  either run names a merge blocker.
 - A row of the two lists your branch renewed before it took the base in stays renewed, also when the newer row of the
   base replaced it: a take-in alone needs no new run and no new measurement.
 - When a later head only merged the pull request's own base branch since the last head with a clean record of a run,

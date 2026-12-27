@@ -27,9 +27,10 @@ the one definition for every repository: no list, file or switch names one.
      same (`agent_hub.pulls.own_change`): by its patches, their places, modes and contents (`patch`), or with a list
      that holds both sides (`lists`). Another difference, a conflict resolved in a code file included, is `own_change`;
      a comparison GitHub may have cut (`MAX_FILES` files, a next page) proves nothing (`too_large`);
-  3. the pull request never changed its base branch, by GitHub's own history of it (`retargeted`), read last: a review
-     given while it went into a side branch read its change against that branch only, so what the side branch holds
-     would count as reviewed. No stored time tells which base a review read, so any change of the base ends it.
+  3. the pull request never changed its base branch, and that branch was never rewritten under its name (a forced
+     push, a deletion), by GitHub's own history of it (`retargeted`), read last: a review given while it went into a
+     side branch, or while the base held commits a rewrite dropped since, read its change against that state only, so
+     those commits would count as reviewed. No stored time tells which base a review read, so any such change ends it.
 - **Failed reads**: one the budget holds ends the pass (raised); any other one is tried again after `RETRY_SECONDS`, and
   a refusal GitHub repeats `TRIES` times is `unreadable`. A failure that may pass (`TRANSIENT`) is never recorded. A
   pull request outside the core repositories that GitHub names closed, at another head, as a release or into another
@@ -96,9 +97,11 @@ OWN_CHANGE, TOO_LARGE, UNREADABLE, RETARGETED = "own_change", "too_large", "unre
 RETARGETS: LiteralString = (
     "query($owner: String!, $name: String!, $number: Int!) { rateLimit { remaining resetAt }"
     " repository(owner: $owner, name: $name) { pullRequest(number: $number) { timelineItems(first: 1,"
-    " itemTypes: [BASE_REF_CHANGED_EVENT, AUTOMATIC_BASE_CHANGE_SUCCEEDED_EVENT]) { nodes { __typename } } } } }"
+    " itemTypes: [BASE_REF_CHANGED_EVENT, AUTOMATIC_BASE_CHANGE_SUCCEEDED_EVENT, BASE_REF_FORCE_PUSHED_EVENT,"
+    " BASE_REF_DELETED_EVENT]) { nodes { __typename } } } } }"
 )
-"""The first change of a pull request's base branch, by a person or by GitHub when the branch was deleted."""
+"""The first change of a pull request's base branch: another branch, by a person or by GitHub, or the same name with
+another history (a forced push, a deletion), which can leave commits no review read in the pull request's own change."""
 
 _NEWEST: LiteralString = (
     "SELECT DISTINCT ON (y.run) y.run, y.id, y.head_sha, y.blockers, y.at FROM hub.pull_record y WHERE {pull}"
@@ -290,7 +293,7 @@ class Reads:
         return OwnChange(base, tuple(_file(item) for item in files))
 
     async def retargeted(self) -> bool:
-        """Whether the pull request ever went into another base branch (`RETARGETS`)."""
+        """Whether the base branch of the pull request was ever changed or rewritten (`RETARGETS`)."""
         owner, _, name = self.item.repo.partition("/")
         variables = {"owner": owner, "name": name, "number": self.item.number}
         found: Any = (await self.app.graphql(RETARGETS, variables)).data

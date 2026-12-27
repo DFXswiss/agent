@@ -58,7 +58,8 @@ It amends [ADR-1193](1193-reduced-review-of-merge-only-and-markdown-only-heads.m
    What stands on it went through its own reviews.
    A review of a pull request into another branch is never carried, and a comparison is not kept when the pull request of a core repository changed its target meanwhile.
    Otherwise a pull request could target a side branch for a moment, take unreviewed commits in from it and keep its reviews when it targets the working branch again.
-   A pull request that ever changed its base branch, by a person or by GitHub, keeps no review at a new head either (`retargeted`).
+   A pull request that ever changed its base branch, by a person or by GitHub, or whose base branch was rewritten under its name by a forced push or a deletion, keeps no review at a new head either (`retargeted`).
+   Commits a rewrite dropped from the base count as the pull request's own change from then on, and no review read them there.
    A review given while it went into a side branch read only the change against that branch, and once it goes into the working branch the side branch's commits would count as reviewed.
    GitHub's own history of the pull request tells it, as the last read of the comparison, so a change of the base while the heads are compared is seen as well.
    A release pull request, one from `develop` or `staging`, is never carried either.
@@ -105,7 +106,7 @@ It amends [ADR-1193](1193-reduced-review-of-merge-only-and-markdown-only-heads.m
   The light checks at the new head and the heavy test runs of the release cover it.
 - Five kinds of pull request are not covered.
   One into another branch than the working branch is reviewed again at every new head.
-  So is one that ever changed its base branch, such as a stacked one, also when its review is newer than the change: no stored time proves which base a review read.
+  So is one that ever changed its base branch, such as a stacked one, or whose base branch was rewritten, also when its review is newer than the change: no stored time proves which base a review read.
   One of a repository the organization lists for the overview only keeps its review comments, so there is no record to carry; the reduced review of ADR-1193 stays there.
   One of a repository the hub's GitHub App is not installed for cannot be compared, and its review lapses as before.
   One outside the core repositories whose head no session named within the last day, for example a head pushed past the platform, is reviewed again.
