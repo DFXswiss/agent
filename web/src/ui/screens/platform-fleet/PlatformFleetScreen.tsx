@@ -789,7 +789,7 @@ function Landing({ fleet, names }: { readonly fleet: Fleet; readonly names: Know
           />
         </div>
       </Card>
-      {/* the platform's load and the work it carries over time, closed until asked for (C6) */}
+      {/* the platform's load and the work it carries over time, open at load (06-web.md 7.6, a C6 exception) */}
       <PlatformChartsSection />
       {/* no number beside the title: the rows are the loaded devices (the hub may cut them) after the filters; the
           hub's total stands below the first tile. The filters stand in the card of the table they filter, below its

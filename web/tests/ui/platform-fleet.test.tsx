@@ -36,7 +36,7 @@ import {
   OUTDATED_RETRY_MS,
 } from '../../src/ui/screens/platform-fleet/useFleet';
 import { Nav } from '../../src/ui/shell/Nav';
-import { orgWorld, type OrgWorld } from '../core/org/world';
+import { orgWorld as bareWorld, type OrgWorld } from '../core/org/world';
 import type { PlatformConfig } from '../../src/core/config/check';
 import { setConfig } from '../../src/core/store/slices/config';
 import {
@@ -74,6 +74,24 @@ const OWNER = '01930003-0000-7000-8000-000000000001';
 const OTHER_DEVICE = '01930014-0000-7000-8000-000000000015';
 const UUID = /[0-9a-f]{8}-[0-9a-f]{4}-/;
 const GET = 'GET /v1/platform/fleet';
+const SERIES = 'GET /v1/platform/fleet/series';
+
+/** The org world of these suites. The charts of the overview stand open at load (06-web.md section 7.6), so every
+ *  overview also reads the platform's series: the world answers it as the hub does before its first pass (no step
+ *  computed yet), and a failed or missing series never stands in for what a test says about the devices. The charts
+ *  themselves are tested in platform-fleet-charts.test.tsx. */
+async function orgWorld(options?: Parameters<typeof bareWorld>[0]): Promise<OrgWorld> {
+  const w = await bareWorld(options);
+  w.client.on(SERIES, () => ({
+    range: '24h',
+    from: '2026-12-25T12:00:00.000Z',
+    to: '2026-12-26T12:00:00.000Z',
+    step: 300,
+    computed_through: null,
+    points: [],
+  }));
+  return w;
+}
 
 /** Grants a platform role to the world's user in the browser's verified platform log. */
 function role(w: OrgWorld, granted: string) {
