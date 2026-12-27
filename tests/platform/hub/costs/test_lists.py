@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import time
 from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from datetime import timedelta
 from functools import partial
 from typing import Any
@@ -643,3 +644,40 @@ def test_tasks_without_an_assignee_are_read_within_100_ms(without_assignee: Valu
     _slowest(ai, ai.read, _choices(value.PARTS, WHOLE), VOLUME_TASKS)
     own = len(range(1, VOLUME_TASKS + 1, 31))
     _slowest(ai, partial(ai.costs.person, PERSON), _choices(read.PERSON_PARTS), own)
+
+
+@pytest.mark.timing
+def test_the_job_of_the_openers_holds_the_audit_lock_briefly(
+    without_assignee: Value, migrated_db: HubDatabase, owner: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Every audited write of the hub waits while `costs.openers` holds the audit lock. Each of its writes, from before
+    the lock to after the commit, stays within the bound when no task at volume has its opener, and so does each read
+    before it."""
+    with statement_budget.fixture_setup("no task has its opener"):
+        owner.execute("UPDATE hub.task SET opener_id = NULL")
+    quiet(migrated_db, "hub.task")
+    took: dict[str, list[float]] = {"read": [], "write": []}
+    enter = openers.enter
+    writes: list[int] = []
+
+    def entered(connection: psycopg.Connection[Any], found: Any) -> int:
+        writes.append(enter(connection, found))
+        return writes[-1]
+
+    @contextmanager
+    def timed(pool: Any) -> Iterator[psycopg.Connection[Any]]:
+        before = len(writes)
+        with pool.connection() as connection:
+            started = time.perf_counter()
+            with connection.transaction():
+                yield connection
+            took["write" if len(writes) > before else "read"].append((time.perf_counter() - started) * 1000)
+
+    monkeypatch.setattr(openers, "transaction", timed)
+    monkeypatch.setattr(openers, "enter", entered)
+    assert openers.run(without_assignee.costs.hub.app.state.hub, sleep=lambda _seconds: None) == 2 * VOLUME_TASKS
+    assert len(took["write"]) == len(writes) >= 2 * VOLUME_TASKS // openers.ROWS
+    for name, times in took.items():
+        times.sort()
+        print(f"{name}: {len(times)}, median {times[len(times) // 2]:.1f} ms, slowest {times[-1]:.1f} ms")
+    assert max(took["read"] + took["write"]) <= BOUND_MS

@@ -611,7 +611,7 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
     ("invalid_argument", "human_only"): (
         "The device takes a click into a login's check for humans only from the person. Open the screen of the check "
         "for your user with `agent-platform vnc --login <request_id>`, or let your user click into the picture in the "
-        'web ("Meine Abos"); `agent-platform subscriptions check --request <request_id> --relay` gives the automation '
+        'web ("Alle Abos"); `agent-platform subscriptions check --request <request_id> --relay` gives the automation '
         "up."
     ),
     ("invalid_argument", "owner_only"): (
