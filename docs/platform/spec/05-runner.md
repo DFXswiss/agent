@@ -155,7 +155,7 @@ Nothing of this section is extended on macOS; fixes until its package are allowe
   save_failed`) still happens but is not counted by the next daemon.
   When the daemon fails after it decided to end,
   its exit watchdog stays armed.
-  The passes of the tasks `workvm`, `workvm_health`, `workvm_disk`, `workvm_placed`,
+  The passes of the tasks `workvm`, `workvm_guard`, `workvm_health`, `workvm_disk`, `workvm_placed`,
   `vm-pool` and `vm-idle` catch a failure per VM, pool entry and instance (`runner.workvm step_failed`) and per pass
   (`pass_failed`); the first failure of a pass raises `runner.alert pass_failing` once, also one of the whole device
   such as `errno=EMFILE`.
@@ -2540,6 +2540,7 @@ processed (a child: its inherited stamp), for a work VM the acting user when it 
 To a hub whose device state has `subscriptions.api >= 2`, `usage` items carry
 `subscription_id` (`model.served`): the record of a shared pool entry `sub-<id>`, the cached primary record of the
 session's owner for the own subscription, null for a token file of the operator and for any other access.
+For a session of the second program, and for a pool session in the relay form, which keeps no access key, it is `runner.session.served_record`: the record the last carried out order names or was opened from (`model.served.keep`, runner migration `20261227103522_session_served_record`; ADR-1882 amendment of 2026-12-27).
 A pool
 session whose binding the renewal dropped (it is not live any more) still names the entry its stored access key names
 (`runner.session.model_label` `operator`, `model_key` `operator:<entry>`; ADR-103 §5), so its last requests are kept;
@@ -4042,7 +4043,8 @@ platform budget counts the pending cost (§10.2), every pending item besides the
   the exchange (HOT-26, ADR-092 §5): right after the row is stored and before the write, the new token becomes the
   pool's entry `sub-<id>` (identity of the coming version) and the sessions of this device bound to it are provisioned
   at once (`model.gateways.hand_over`; a failure only logs `runner.renewal hand_over_failed`).
-- The second program's subscription login (`openai_subscription`, owner decision of 2026-12-14; `quota/program_quota.py`): only a central executor reads the quota of the owner's login, when it is the polling device of the owner, after the login's renewal in the same tick, only towards a hub with `subscriptions.api >= 8`;
+- The second program's subscription login (`openai_subscription`, owner decision of 2026-12-14; `quota/program_quota.py`): only a central executor reads the quota of the owner's logins, when it is the polling device of the owner, after their renewal in the same tick, only towards a hub with `subscriptions.api >= 8`;
+  every record of the owner is measured alike and by its ID (amendment of 2026-12-27 of ADR-1882); towards a hub with `subscriptions.api` 8 or 9, which takes no record ID with `family`, only the record of `/v1/device/credentials` is read, as before;
   an organization that holds the record (ADR-1882 as amended on 2026-12-21) is such an owner, measured by the central executor the hub elects for it (ADR-1892 section 6 as amended, [KONZEPT E-95](../KONZEPT.md#e-95)).
   A device that is no central executor (`central.role.acting`), and so every device that provides VMs, never reads it: it opens no login for it, fetches no record for it and never asks the endpoint.
   Decision of 2026-12-22 (orchestrator in the owner's mandate of 2026-12-19 "decide yourself", variant B): the second program's quota is read only by a central executor, because decision A of KONZEPT E-78 allows no further extension of the open deviation of rule E-62 (condition 4); ADR-1027 §2.
@@ -4050,10 +4052,14 @@ platform budget counts the pending cost (§10.2), every pending item besides the
   It reads `GET config.PROGRAM_USAGE_URL` (`https://chatgpt.com/backend-api/wham/usage`, fixed in the code), the request the pinned program reads its windows with (tag `rust-v0.166.0`, `codex-rs/backend-client/src/client/rate_limit_resets.rs` lines 69-80 and 124-129).
   It sends the header set of that client (`client.rs` lines 257 and 294-313): its `User-Agent` for the pinned version `config.PROGRAM_VERSION` (`program_quota.user_agent`), `Authorization: Bearer <access token>` and `ChatGPT-Account-Id: <account>`, and no `Accept` of its own.
   The system part of that `User-Agent` is the host's as the client's `os_info` names it (`program_quota.os_part`): on Linux the distribution by `ID` and `VERSION_ID` of `/etc/os-release` (`Ubuntu 24.4.0`, `Debian 12.0.0`), `Linux Unknown` for another distribution or without the file (the fallback of `os_info` 3.14.0, the version the client pins), on macOS `Mac OS <version>`.
-  The windows come from `rate_limit.primary_window` and `.secondary_window`, named by their length (5 hours `five_hour`, a week `seven_day`, `parsers.program_windows`); the rules of the schedule are the first program's (900 s, `429`, 24 h after a refusal of the login unless a new login).
-  A refusal is a `401` or a `403` whose body is the endpoint's JSON error; a `403` with any other body (a challenge page of an edge in front of the endpoint) is a failed read, read again after 900 s and never reported `unavailable`.
-  The items are `quota {owner_id, family: "openai", windows | unavailable, fetched_at}` without `subscription_id`, `account_ref`, `limited` and `need`; the hub keeps them with the record and decides from them under the family's own key `own:openai:<owner>` (03-api.md §6.1); while its feature `multi_agent` is off it drops them like an item it ignores.
+  The windows come from `rate_limit.primary_window` and `.secondary_window`, named by their length (5 hours `five_hour`, a week `seven_day`, `parsers.program_windows`);
+  the rules of the schedule are the first program's, per record (900 s, `429`, 24 h after a refusal of the login unless a new login, a version not read yet at once, its first reading tried again after 30, 60, 120 and 240 s when it failed for a passing reason).
+  A refusal is a `401` or a `403` whose body is the endpoint's JSON error; a `403` with any other body (a challenge page of an edge in front of the endpoint) is a failed read, read again as any failed read and never reported `unavailable`.
+  The items are `quota {owner_id, family: "openai", subscription_id, windows | unavailable, fetched_at}` without `account_ref`, `limited` and `need` (without `subscription_id` towards a hub below `subscriptions.api` 10);
+  the hub keeps them with the record and decides from them under the record's own access keys (03-api.md §6.1); while its feature `multi_agent` is off it drops them like an item it ignores.
   The hub refuses such an item from a device that is no central executor taking the measurement with `403 forbidden` and keeps nothing of it (03-api.md §6.1).
+- A login is measured at once (`quota/after_login.py`; amendment of 2026-12-27 of ADR-1882): when the owner's records were read again on the hub's change notice, and when this device stored a login itself, one round of the task `quota` runs without waiting for the next tick, for both programs.
+  A central executor whose last desired state does not name it for the owner yet - the first subscription of an owner - fetches the state first; a device the hub does not name reads nothing.
 - Platform key: `GET <openrouter>/api/v1/key` every 900 s → `spend_snapshot` → device metrics
   (`agent_runner_device_model_spend_*`), operators only.
 - Tokens are never logged, never written to disk outside the encrypted credential record (and its sealed pending
