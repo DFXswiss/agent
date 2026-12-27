@@ -208,10 +208,9 @@ def test_a_fact_of_another_head_is_no_agreement(name: str) -> None:
 
 
 @pytest.mark.parametrize("outcome", ["stale", "failed", "refused:github_422"])
-@pytest.mark.parametrize("name", KINDS)
+@pytest.mark.parametrize("name", [name for name in KINDS if name not in (*parity.ORDERS, "merge_request")])
 def test_a_write_that_ended_otherwise_is_no_agreement(name: str, outcome: str) -> None:
-    if name in (*parity.ORDERS, "merge_request"):
-        pytest.skip("the hub writes no such step itself")
+    """Of every step the hub writes itself."""
     found = _judged(name, _history(name, _intent(name, outcome), KINDS[name].fact(5, A)))
     assert "agree" not in {result for result, _ in found}
     assert found[0] == (("explained", "stale") if outcome == "stale" else ("unexplained", "write_failed"))
@@ -241,13 +240,11 @@ UNCOVERED: dict[str, tuple[dict[str, Any], Callable[[str], bool]]] = {
 }
 
 
-@pytest.mark.parametrize("why", UNCOVERED)
-@pytest.mark.parametrize("name", KINDS)
+@pytest.mark.parametrize(
+    ("name", "why"), [(name, why) for why, (_, applies) in UNCOVERED.items() for name in KINDS if applies(name)]
+)
 def test_what_the_planner_does_not_cover_is_no_difference(name: str, why: str) -> None:
-    fields, applies = UNCOVERED[why]
-    if not applies(name):
-        pytest.skip("the planner covers the step there")
-    fields = dict(fields)
+    fields = dict(UNCOVERED[why][0])
     more: Rows = {}
     if fields.pop("left", None):
         more = {"changes": (Change("head", _at(4.8), C, A), Change("head", _at(5.3), A, B))}
