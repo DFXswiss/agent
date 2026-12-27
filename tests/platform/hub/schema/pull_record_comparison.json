@@ -21,7 +21,7 @@
   ],
   "closed": [
     ["proof", ["patch", "lists"]],
-    ["reason", ["own_commit", "other_branch", "too_many", "own_change", "too_large", "unreadable"]]
+    ["reason", ["own_commit", "other_branch", "too_many", "own_change", "too_large", "unreadable", "retargeted"]]
   ],
   "plaintext_allowed": [
     "repo_id"

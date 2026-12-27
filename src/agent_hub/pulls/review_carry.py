@@ -26,7 +26,10 @@ the one definition for every repository: no list, file or switch names one.
   2. the own change of both heads - GitHub's comparison with the base branch, the diff against the merge base - is the
      same (`agent_hub.pulls.own_change`): by its patches, their places, modes and contents (`patch`), or with a list
      that holds both sides (`lists`). Another difference, a conflict resolved in a code file included, is `own_change`;
-     a comparison GitHub may have cut (`MAX_FILES` files, a next page) proves nothing (`too_large`).
+     a comparison GitHub may have cut (`MAX_FILES` files, a next page) proves nothing (`too_large`);
+  3. the pull request never changed its base branch, by GitHub's own history of it (`retargeted`), read last: a review
+     given while it went into a side branch read its change against that branch only, so what the side branch holds
+     would count as reviewed. No stored time tells which base a review read, so any change of the base ends it.
 - **Failed reads**: one the budget holds ends the pass (raised); any other one is tried again after `RETRY_SECONDS`, and
   a refusal GitHub repeats `TRIES` times is `unreadable`. A failure that may pass (`TRANSIENT`) is never recorded. A
   pull request outside the core repositories that GitHub names closed, at another head, as a release or into another
@@ -88,7 +91,14 @@ ON_BASE = frozenset({"behind", "identical"})
 
 PATCH, LISTS = "patch", "lists"
 OWN_COMMIT, OTHER_BRANCH, TOO_MANY = "own_commit", "other_branch", "too_many"
-OWN_CHANGE, TOO_LARGE, UNREADABLE = "own_change", "too_large", "unreadable"
+OWN_CHANGE, TOO_LARGE, UNREADABLE, RETARGETED = "own_change", "too_large", "unreadable", "retargeted"
+
+RETARGETS: LiteralString = (
+    "query($owner: String!, $name: String!, $number: Int!) { rateLimit { remaining resetAt }"
+    " repository(owner: $owner, name: $name) { pullRequest(number: $number) { timelineItems(first: 1,"
+    " itemTypes: [BASE_REF_CHANGED_EVENT, AUTOMATIC_BASE_CHANGE_SUCCEEDED_EVENT]) { nodes { __typename } } } } }"
+)
+"""The first change of a pull request's base branch, by a person or by GitHub when the branch was deleted."""
 
 _NEWEST: LiteralString = (
     "SELECT DISTINCT ON (y.run) y.run, y.id, y.head_sha, y.blockers, y.at FROM hub.pull_record y WHERE {pull}"
@@ -279,6 +289,17 @@ class Reads:
             raise Unproven(TOO_LARGE)
         return OwnChange(base, tuple(_file(item) for item in files))
 
+    async def retargeted(self) -> bool:
+        """Whether the pull request ever went into another base branch (`RETARGETS`)."""
+        owner, _, name = self.item.repo.partition("/")
+        variables = {"owner": owner, "name": name, "number": self.item.number}
+        found: Any = (await self.app.graphql(RETARGETS, variables)).data
+        for key in ("repository", "pullRequest", "timelineItems", "nodes"):
+            found = found.get(key) if isinstance(found, dict) else None
+        if not isinstance(found, list):
+            raise Unproven(UNREADABLE)
+        return bool(found)
+
     async def entries(
         self, files: Sequence[own_change.File], places: tuple[str, str, str, str]
     ) -> dict[str, own_change.Entries]:
@@ -396,6 +417,8 @@ async def judge(app: GitHubApp, item: Due) -> Judged:
             same = same and await asyncio.to_thread(own_change.placed, file, old_base, new_base)
         if not same:
             return Judged(None, OWN_CHANGE, before.base, after.base)
+        if await reads.retargeted():
+            return Judged(None, RETARGETED, before.base, after.base)
         return Judged(LISTS if found.lists else PATCH, None, before.base, after.base)
     except Unproven as error:
         return Judged(reason=error.reason)

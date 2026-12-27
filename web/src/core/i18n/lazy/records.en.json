@@ -53,6 +53,7 @@
   "review.lapsed.own_change": "the pull request's own change is no longer the same",
   "review.lapsed.too_large": "the change is too large to compare",
   "review.lapsed.unreadable": "GitHub did not give the change in a comparable form",
+  "review.lapsed.retargeted": "the pull request once had another base branch",
   "review.summary": "Summary",
   "findings": "Findings ({count})",
   "findings.label": "Findings of the review",

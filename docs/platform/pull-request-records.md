@@ -335,7 +335,7 @@ For both:
 A review record stays valid at a head that only takes the base branch in and leaves the pull request's own change as it was reviewed ([ADR-2930](adr/2930-a-review-stays-valid-when-the-head-only-takes-develop-in.md)); that decision says what counts as the same change.
 
 - `agent_hub.pulls.review_carry` compares the heads in the hub's reader, never in a request: every two seconds it takes at most five open pull requests whose newest review record without a merge blocker names another head than theirs, of the listed, coordinated core repositories and as many of the others.
-  It runs while `records_decide` is on, for every repository whose reviews are records, only for a pull request into the repository's working branch and never for a release pull request.
+  It runs while `records_decide` is on, for every repository whose reviews are records, only for a pull request that always went into the repository's working branch and never for a release pull request.
   Outside the core repositories it needs `pull_records_all_repositories`, which gives such a pull request its row and its records, but not `pull_records_outside_hub`.
 - `hub.pull_record_comparison` keeps one row per head and run: the reviewed head, both merge bases, and the proof or the reason of the lapse.
   A read GitHub fails on for a while is tried again; three refusals of another kind are the reason `unreadable`.

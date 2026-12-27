@@ -256,6 +256,7 @@ One row per distinct call site: one endpoint in one function.
 | H-107 | src/agent_hub/pulls/review_carry.py | `Reads.text` | REST | `GET …/contents/{path}?ref={sha}` | The same comparison, only for a list of test runs or response times and for a file both sides changed | 4 per list, 2 per such file | Reader, core bucket (note 1) | The rows of a list, or whether a change has one place | Per commit, immutable |
 | H-108 | src/agent_hub/pulls/review_carry.py | `Reads.entries` | GraphQL | `Entries`: `Commit.file(path){mode oid}` of the changed files at four commits | The same comparison | One per 50 files (`FILES_PER_QUERY`) | Reader, GraphQL bucket | The mode and blob of each changed file | Per commit, immutable |
 | H-109 | src/agent_hub/pulls/review_carry.py | `Reads.pull` | REST | `GET …/pulls/{n}` | The same comparison, only outside the core repositories | One per comparison | Reader, core bucket (note 1) | Whether it is open, its head, its base branch and the default branch | Seconds |
+| H-110 | src/agent_hub/pulls/review_carry.py | `Reads.retargeted` | GraphQL | `RETARGETS`: `PullRequest.timelineItems` of the changes of the base branch | The same comparison, only when everything else proved the review | One per comparison | Reader, GraphQL bucket | Whether the pull request ever had another base branch | Until the next change |
 
 Notes:
 
@@ -489,7 +490,7 @@ Amended on 2026-12-26 (#3054): also the files of its pull are no longer read aga
 | H-101, H-103 | Builds of pulls that change a migration × (2 per series, plus 1 per series with a rename), mostly 304 |
 | H-102 | Once per blob SHA of a new migration |
 | H-104 | About 4 per head of an open pull request: waits, started, runs, ended; ≤ 60 per minute |
-| H-105 to H-109 | Once per head whose clean review names an earlier head; per pass ≤ 5 in and 5 outside the core repositories |
+| H-105 to H-110 | Once per head whose clean review names an earlier head; per pass ≤ 5 in and 5 outside the core repositories |
 
 Notes to the formulas:
 
@@ -690,6 +691,7 @@ The packages are those of ADR-2032 section 9; `-` means the row stays unchanged.
 | H-107 | `c-key` | No delivery carries a file | Once per head, its result kept (ADR-2930) | - |
 | H-108 | `c-key` | No delivery names a file's mode and blob | Once per head, its result kept (ADR-2930) | - |
 | H-109 | `c-key` | The hub keeps no base branch of a pull request outside the core repositories | Once per comparison, its result kept (ADR-2930) | - |
+| H-110 | `c-key` | The hub keeps no history of a pull request's base branch | Once per proven comparison, its result kept (ADR-2930) | - |
 
 Notes to the verdicts:
 
@@ -764,9 +766,9 @@ A row that ends gets no new work in any package; its verdict and package above s
 | `a + c-key` | 1 |
 | `b` | 8 |
 | `c-event` | 9 |
-| `c-key` | 27 |
+| `c-key` | 28 |
 | `c-content` | 0 |
 | `c-token` | 10 |
 | `write` | 13 |
 | `none` | 7 |
-| Total | 105 |
+| Total | 106 |

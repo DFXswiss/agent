@@ -4,6 +4,7 @@ This holds for Review 1 and Review 2 in every repository whose reviews are recor
 The hub proves it itself and carries both records over, so such a head needs no new review, only its green checks.
 A conflict resolution voids the records, except one that keeps the rows of both sides in a list of test runs or response times.
 So does an own commit after the reviewed head.
+A pull request that ever changed its base branch keeps no review at a new head.
 While the newest record of either run names a merge blocker, neither run is carried over.
 The hub compares a new head within seconds; order no review of it before.
 The page of the pull request names a review that was carried over, and for a core repository why one lapsed.

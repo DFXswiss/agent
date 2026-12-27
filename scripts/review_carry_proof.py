@@ -5,11 +5,12 @@
     git fetch origin <base branch> pull/<number>/head
     python3 scripts/review_carry_proof.py <reviewed head> <new head> [--base origin/<base branch>]
 
-It judges a pull request of any repository the same way; without `--base` the base branch is `develop`. The base branch
-has to be the working branch of the repository: into any other branch the hub carries no review. The reviewed head is
-the one the review names, never a head a review was carried over to. The script prints one JSON object and exits 0 when
-the review stays valid, 1 when it lapses and 2 when an argument does not read. It works in any clone (call it by its
-path from there), needs only Python and Git, and writes nothing.
+It judges a pull request of any repository the same way; without `--base` the base branch is `develop`. The base
+branch has to be the working branch of the repository: into any other branch the hub carries no review, nor for a pull
+request that ever changed its base branch, which no clone knows: look at its timeline. The reviewed head is the one
+the review names, never a head a review was carried over to. The script prints one JSON object and exits 0 when the
+review stays valid, 1 when it lapses and 2 when an argument does not read. It works in any clone (call it by its path
+from there), needs only Python and Git, and writes nothing.
 """
 
 from __future__ import annotations

@@ -14,7 +14,7 @@ It holds for every repository whose reviews are records, inside and outside the 
   - A record carried over has the kind `review`, no finding and the time of the carry; a client that does not know `carried` shows it as a review of the head.
 - Contract: `api/pull.response.json`
   - Added: the optional `review_carry`: at most one `{run, reviewed_head, record_id, proof, reason, at}` per run, the hub's comparison of the head with the head its newest review names; exactly one of `proof` and `reason` is set.
-    `reason` is why the review lapsed: `own_commit`, `other_branch`, `too_many`, `own_change`, `too_large` or `unreadable`.
+    `reason` is why the review lapsed: `own_commit`, `other_branch`, `too_many`, `own_change`, `too_large`, `unreadable` or `retargeted`.
 
 No field of an existing answer changes.
 

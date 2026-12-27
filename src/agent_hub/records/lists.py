@@ -40,7 +40,15 @@ DECIDING_OUTSIDE: Final[LiteralString] = DECIDING.replace(
 CARRY_PROOFS: Final = ("patch", "lists")
 """`hub.pull_record.carried_proof` and `hub.pull_record_comparison.proof`: every file has the same patch, or a list of
 test runs or response times holds both sides as well."""
-CARRY_REASONS: Final = ("own_commit", "other_branch", "too_many", "own_change", "too_large", "unreadable")
+CARRY_REASONS: Final = (
+    "own_commit",
+    "other_branch",
+    "too_many",
+    "own_change",
+    "too_large",
+    "unreadable",
+    "retargeted",
+)
 """`hub.pull_record_comparison.reason`: why the review does not stay valid (`agent_hub.pulls.review_carry`)."""
 
 CLOSING_CODES: Final = ("finished", "review1_carried", "review2_carried")

@@ -57,7 +57,8 @@ CREATE TABLE hub.pull_record_comparison (
   record_id      uuid        NOT NULL REFERENCES hub.pull_record (id),
   proof          text        NULL CHECK (proof IN ('patch', 'lists')),
   reason         text        NULL
-                 CHECK (reason IN ('own_commit', 'other_branch', 'too_many', 'own_change', 'too_large', 'unreadable')),
+                 CHECK (reason IN ('own_commit', 'other_branch', 'too_many', 'own_change', 'too_large', 'unreadable',
+                                   'retargeted')),
   old_base       text        NULL CHECK (old_base ~ '^([0-9a-f]{{40}}|[0-9a-f]{{64}})$'),
   new_base       text        NULL CHECK (new_base ~ '^([0-9a-f]{{40}}|[0-9a-f]{{64}})$'),
   at             timestamptz NOT NULL,

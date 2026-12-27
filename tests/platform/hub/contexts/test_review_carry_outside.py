@@ -64,6 +64,7 @@ class Outside(App):
     """GitHub's answers for `REPO#544`, whose head `NEWER` merges `BASE` into the reviewed head `HEAD`."""
 
     repo = REPO.lower()
+    number = NUMBER
 
     def __init__(self) -> None:
         super().__init__()

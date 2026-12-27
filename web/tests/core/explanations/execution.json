@@ -493,6 +493,7 @@
     "records.review.lapsed.other_branch": "state",
     "records.review.lapsed.own_change": "state",
     "records.review.lapsed.own_commit": "state",
+    "records.review.lapsed.retargeted": "state",
     "records.review.lapsed.unreadable": "state",
     "records.reviews.none": "empty",
     "records.tasks.rest": "label",

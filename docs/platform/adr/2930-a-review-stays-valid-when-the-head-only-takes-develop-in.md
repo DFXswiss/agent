@@ -58,6 +58,9 @@ It amends [ADR-1193](1193-reduced-review-of-merge-only-and-markdown-only-heads.m
    What stands on it went through its own reviews.
    A review of a pull request into another branch is never carried, and a comparison is not kept when the pull request of a core repository changed its target meanwhile.
    Otherwise a pull request could target a side branch for a moment, take unreviewed commits in from it and keep its reviews when it targets the working branch again.
+   A pull request that ever changed its base branch, by a person or by GitHub, keeps no review at a new head either (`retargeted`).
+   A review given while it went into a side branch read only the change against that branch, and once it goes into the working branch the side branch's commits would count as reviewed.
+   GitHub's own history of the pull request tells it, as the last read of the comparison, so a change of the base while the heads are compared is seen as well.
    A release pull request, one from `develop` or `staging`, is never carried either.
 
 ### How the hub carries it
@@ -100,12 +103,14 @@ It amends [ADR-1193](1193-reduced-review-of-merge-only-and-markdown-only-heads.m
 
 - A reviewer never sees the combination of the pull request with what the base branch brought.
   The light checks at the new head and the heavy test runs of the release cover it.
-- Four kinds of pull request are not covered.
+- Five kinds of pull request are not covered.
   One into another branch than the working branch is reviewed again at every new head.
+  So is one that ever changed its base branch, such as a stacked one, also when its review is newer than the change: no stored time proves which base a review read.
   One of a repository the organization lists for the overview only keeps its review comments, so there is no record to carry; the reduced review of ADR-1193 stays there.
   One of a repository the hub's GitHub App is not installed for cannot be compared, and its review lapses as before.
   One outside the core repositories whose head no session named within the last day, for example a head pushed past the platform, is reviewed again.
 - Outside the core repositories the hub marks Ready and merges by itself only with the switch `pull_records_outside_hub`.
   Without it a person does both, and the page of the pull request and the answers to a device show the carried reviews.
-- A comparison costs at most one read per merge commit, one per merged commit of the base branch, two of the changes, one per 50 files, four per list and two per file both sides changed; outside the core repositories one of the pull request more.
+- A comparison costs at most one read per merge commit, one per merged commit of the base branch, two of the changes, one per 50 files, four per list, two per file both sides changed and one of the changes of the base branch; outside the core repositories one of the pull request more.
 - The commands for the same comparison by hand are `python3 scripts/review_carry_proof.py --help`; the script loads the hub's own comparison.
+  A clone does not hold the history of the base branch, so the script cannot name `retargeted`: look at the page of the pull request for it.

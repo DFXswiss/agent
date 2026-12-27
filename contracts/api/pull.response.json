@@ -680,7 +680,8 @@
                   "too_many",
                   "own_change",
                   "too_large",
-                  "unreadable"
+                  "unreadable",
+                  "retargeted"
                 ]
               },
               {

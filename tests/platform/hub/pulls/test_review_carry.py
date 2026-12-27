@@ -60,15 +60,23 @@ class App:
     entry of a file at a commit is `entries`, else a plain file with one content for all commits."""
 
     repo = NAME
+    number = NUMBER
 
     def __init__(self) -> None:
         self.answers: dict[str, Any] = {}
         self.entries: dict[tuple[str, str], tuple[int, str] | None] = {}
         self.asked: list[str] = []
+        self.retargets: Any = []
+        """The changes of the base branch GitHub names (`RETARGETS`)."""
 
     async def graphql(self, query: str, variables: Mapping[str, Any] | None = None) -> GraphQLAnswer:
-        """The entries `_query` asks for: every name and commit is a declared variable of it."""
+        """The entries `_query` asks for - every name and commit is a declared variable of it - or the retargets."""
         found = dict(variables or {})
+        if query == review_carry.RETARGETS:
+            self.asked.append("retargets")
+            assert found == dict(zip(("owner", "name"), self.repo.split("/"), strict=True)) | {"number": self.number}
+            timeline = {"timelineItems": {"nodes": self.retargets}}
+            return GraphQLAnswer({"repository": {"pullRequest": timeline}}, ())
         self.asked.append("entries")
         assert "rateLimit { remaining resetAt }" in query
         assert (found["owner"] + "/" + found["name"], query.count("{"), query.count("mode oid")) == (
@@ -164,6 +172,18 @@ def test_two_merges_of_develop_keep_it_and_an_own_commit_does_not(app: App) -> N
     assert judge(app) == Judged(reason="own_commit")
     app.commit(LATER, OTHER, MAIN, OLD_BASE)  # three parents
     assert judge(app) == Judged(reason="own_commit")
+
+
+def test_a_review_read_against_a_side_branch_lapses_once_the_pull_request_goes_into_develop(app: App) -> None:
+    """Reviewed against a side branch, then retargeted to develop, which it takes in: both heads hold the same change
+    against develop, the side branch's unreviewed commits included, so only GitHub's history tells it."""
+    app.retargets = [{"__typename": "BaseRefChangedEvent"}]
+    assert judge(app) == Judged(None, "retargeted", OLD_BASE, MAIN)
+    app.retargets = None  # no list: nothing is proven
+    assert judge(app) == Judged(reason="unreadable")
+    app.retargets = []
+    assert judge(app).proof == "patch"
+    assert app.asked[-1] == "retargets"  # read last, so a change of the base during the comparison is seen
 
 
 def test_a_merge_of_another_branch_or_too_many_merges_lapse(app: App) -> None:
@@ -565,11 +585,11 @@ def test_a_pass_compares_both_runs_at_once_and_carries_them(
     reviewed(writer, scene, run=2)
     hub, pace = Hub(writer), Pace()
     assert hub.judge(app, scene, pace) == {scene.org}
-    assert len(app.asked) == len(set(app.asked)) == 5  # one commit, the merged one, both own changes and their files
+    assert len(app.asked) == len(set(app.asked)) == 6  # one commit, the merged one, both changes, their files, the base
     assert told == [(signals.RECORDED, NUMBER)] * 2
     assert [found.run for found in store.head_records(writer, scene.org, scene.repo, NUMBER, HEAD)] == [1, 2]
     assert hub.judge(app, scene, pace, review_carry.PASS_SECONDS) == set()
-    assert len(app.asked) == 5
+    assert len(app.asked) == 6
 
 
 def test_while_the_comments_decide_nothing_is_compared(

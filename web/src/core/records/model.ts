@@ -132,6 +132,7 @@ export const CARRY_REASONS = [
   'own_change',
   'too_large',
   'unreadable',
+  'retargeted',
 ] as const;
 export type CarryReason = (typeof CARRY_REASONS)[number];
 
