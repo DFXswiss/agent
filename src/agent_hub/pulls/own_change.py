@@ -546,8 +546,9 @@ def _holds(old: list[Row], own: list[Row], new: list[Row], now: list[Row]) -> bo
     headed = header is not None or _headed(old, own, new)
     sides = [table[1:] if headed else table for table in (old, own, new)]
     width = 1 if header is not None else _name(sides)
-    leads = (now[0] if now else None) in _first(old, own, new, header)
-    if not (leads or (not headed and _known(old, own, new))) or not (headed or width == 1):
+    first = now[0] if now else None
+    leads = first in _first(old, own, new, header) if headed else width == 1 and _leads(old, own, new, first)
+    if not leads:
         return False
     if header is None and _replaced(sides, width):
         return False
@@ -564,11 +565,14 @@ def _holds(old: list[Row], own: list[Row], new: list[Row], now: list[Row]) -> bo
     return len(full) == len(tables) and _each(full, header)
 
 
-def _known(old: list[Row], own: list[Row], new: list[Row]) -> bool:
-    """Whether the first row of both sides stood in the old file already: without a header it is a row like every other
-    one, judged by its name. One a side put first has to stay there, because it may be a header."""
+def _leads(old: list[Row], own: list[Row], new: list[Row], first: Row | None) -> bool:
+    """Whether a row may stand first in a file without a header. One a side put first has to stay there, because it may
+    be a header; else the first row is one like every other, judged by its name."""
     names = {row[:1] for row in old}
-    return all(table and table[0][:1] in names for table in (own, new))
+    put = [table[0] for table in (own, new) if table and table[0][:1] not in names]
+    if put:
+        return first in put
+    return bool(own and new) or first in _first(old, own, new, None)
 
 
 def _replaced(sides: list[list[Row]], width: int | None) -> bool:
