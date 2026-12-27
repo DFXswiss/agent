@@ -124,6 +124,7 @@ import { type Tone, TONE_TEXT } from '../../calm/tone';
 import { useUrlFilters } from '../../calm/useQuery';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
+import { PickerSelect } from '../../lists/PickerSelect';
 import { type RowProps, WindowedList } from '../../lists/WindowedList';
 import { useAppEnv } from '../../shell/context';
 import { FeaturesDiffer } from '../devices/FeaturesDiffer';
@@ -907,27 +908,22 @@ function Landing({ fleet, names }: { readonly fleet: Fleet; readonly names: Know
               data-testid="platform-fleet.filter.search"
             />
           </label>
-          <label htmlFor={ids.sort} className={`${FIELD_LABEL} min-w-40 max-w-72 grow basis-44`}>
-            {t('platform-fleet.filter.sort')}
-            <select
+          <div className={`${FIELD_LABEL} min-w-40 max-w-72 grow basis-44`}>
+            <label htmlFor={ids.sort}>{t('platform-fleet.filter.sort')}</label>
+            <PickerSelect
               id={ids.sort}
               className={FIELD}
+              options={[
+                { value: '', label: t('platform-fleet.sort.hub') },
+                // every sortable head of the table has its option, so the field always names the order shown
+                ...DEVICE_SORTS.map((column) => ({ value: column, label: t(`platform-fleet.landing.sort.${column}`) })),
+              ]}
               value={sort?.column ?? ''}
-              onChange={(event) => {
-                const column = event.target.value;
-                setSort(column === '' ? null : { column, direction: firstOf(column) });
-              }}
-              data-testid="platform-fleet.filter.sort"
-            >
-              <option value="">{t('platform-fleet.sort.hub')}</option>
-              {/* every sortable head of the table has its option, so the select always names the order shown */}
-              {DEVICE_SORTS.map((column) => (
-                <option key={column} value={column}>
-                  {t(`platform-fleet.landing.sort.${column}`)}
-                </option>
-              ))}
-            </select>
-          </label>
+              onChange={(column) => setSort(column === '' ? null : { column, direction: firstOf(column) })}
+              testId="platform-fleet.filter.sort"
+              overlay
+            />
+          </div>
           <label htmlFor={ids.state} className={`${FIELD_LABEL} min-w-40 max-w-72 grow basis-44`}>
             {t('platform-fleet.col.state')}
             <select

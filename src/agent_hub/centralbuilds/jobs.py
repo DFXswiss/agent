@@ -27,8 +27,8 @@ from agent_hub.centralbuilds import store
 from agent_hub.db.pool import transaction
 from agent_hub.dfx_app.binding import HEAD_READ_BOUND, head_read_of
 from agent_hub.jobs import Job
-from agent_hub.pulls import overview
-from agent_hub.pulls.github_app import GitHubApp, GitHubAppError
+from agent_hub.pulls import etag_figures, overview
+from agent_hub.pulls.github_app import GitHubApp, GitHubAppError, named
 from agent_hub.pulls.reader import app_of as reader_app_of
 from agent_hub.scheduler import settings
 from agent_hub.stream.publish import hint
@@ -117,12 +117,12 @@ def heads_of(context: Any) -> Heads:
     again (ADR-1759 section 7)."""
     found = _state["heads"]
     if found is None:
-        found = Heads(reader_app_of(context.config), github_access.scope_of(context))
+        found = Heads(named(reader_app_of(context.config), etag_figures.BUILDS), github_access.scope_of(context))
         _state["heads"] = found
     elif found.app is None and getattr(context.config, "dfx_app", None) is not None:
-        found.app = reader_app_of(context.config)
+        found.app = named(reader_app_of(context.config), etag_figures.BUILDS)
     # the head read installation (ADR-1778 section 9): from memory, None while its switch is off
-    found.head_app = github_access.head_reader_for(context.config, found.head_app)
+    found.head_app = named(github_access.head_reader_for(context.config, found.head_app), etag_figures.HEADS)
     return found
 
 

@@ -21,12 +21,15 @@ hold current and settles the links whose pull request ended (ADR-1316 D-2, `agen
 `pulls.page_link` puts the address of a pull request's page first in the text of a pull request opened or edited on
 GitHub itself, from the noted `pull_request` deliveries, every `page_link.INTERVAL_SECONDS` while the switch
 `pull_page_link` is on (PR-2319, `agent_hub.pulls.page_link`).
+
+`pulls.skips` looks every 30 seconds for a core repository whose head moved since the hub counted the tests its
+code skips, and reads one (ADR-3234, `agent_hub.pulls.skips`).
 """
 
 from __future__ import annotations
 
 from agent_hub.jobs import Job
-from agent_hub.pulls import history, linked, page_link, ready
+from agent_hub.pulls import history, linked, page_link, ready, skips
 from agent_hub.pulls.reader import PASS_SECONDS, read_pulls
 from agent_hub.pulls.sync import sync_overview, sync_repos
 from agent_hub.tasks.obligations import sweep_job
@@ -56,4 +59,5 @@ JOBS = (
     Job("pulls.open_history", history.PASS_SECONDS, history.run_job),
     Job("pulls.linked", linked.PASS_SECONDS, linked.run_job, initial_delay_seconds=linked.PASS_SECONDS),
     Job("pulls.page_link", page_link.INTERVAL_SECONDS, page_link.run_job),
+    skips.JOB,
 )

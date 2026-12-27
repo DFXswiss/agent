@@ -18,7 +18,7 @@ import psycopg
 import pytest
 
 from agent_hub import features
-from agent_hub.automerge import review_columns, visual_carry
+from agent_hub.automerge import heldchecks, review_columns, visual_carry
 from agent_hub.automerge.hubfacts import Built, Checked
 from agent_hub.automerge.rules import guard, guard_reviews
 from agent_hub.automerge.rules.read import Params
@@ -91,6 +91,29 @@ def words(writer: psycopg.Connection[Any], scene: Scene) -> tuple[str, str]:
     row = writer.execute(COLUMNS, (scene.repo, NUMBER)).fetchone()
     assert row is not None
     return review_columns.words(row)
+
+
+def test_a_draft_with_carried_reviews_takes_no_checks_from_the_mirror(
+    writer: psycopg.Connection[Any], scene: Scene
+) -> None:
+    """`heldchecks.ROW`: the hub may take a draft with a clean Review 1 out of draft, so its checks are read at
+    GitHub."""
+    writer.execute("UPDATE hub.core_pull SET draft = true WHERE repo_id = %s", (scene.repo,))
+    writer.execute(
+        "UPDATE hub.core_repo SET github_id = 7, reader = 'ok', read_error = NULL, reconcile_seconds = 60,"
+        " reconciled_at = %s WHERE id = %s",
+        (NOW, scene.repo),
+    )
+
+    def found() -> bool:
+        values = {"repo": scene.repo, "number": NUMBER, "since": NOW}
+        return writer.execute(heldchecks.ROW, values).fetchone() is not None
+
+    reviewed(writer, scene)
+    approval = store.insert_visual(writer, visual_record(scene), APPROVED)
+    assert found()
+    kept(writer, scene, [{"base": REVIEWED, "record": str(approval.id)}])
+    assert not found()
 
 
 def test_a_carried_head_counts_both_clean_reviews_and_a_later_rejection_withdraws_them(
