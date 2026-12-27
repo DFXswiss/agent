@@ -141,6 +141,22 @@ def test_a_chosen_device_is_left_while_it_is_delayed() -> None:
 # --- the measurement in the process ---
 
 
+def test_the_running_vm_of_a_delayed_device_is_no_reason_to_wait_for_its_runner() -> None:
+    """ADR-3028: a new session joins a running session VM first, but not behind a delayed runner while another device
+    can make a VM; where every device is delayed, the running VM counts again."""
+    joinable = replace(late(A), vms=dev(A, vm="running").vms)
+    decision = choose([joinable, dev(B, load=90)], now=NOW)
+    assert isinstance(decision, Placement)
+    assert decision.device_id == B
+    decision = choose([late(B, load=1), joinable], now=NOW)
+    assert isinstance(decision, Placement)
+    assert decision.device_id == A
+    # the device an earlier attempt failed on offers its VM no more while another one is there, delayed or not
+    decision = choose([late(B, load=1), joinable], now=NOW, avoid=A)
+    assert isinstance(decision, Placement)
+    assert decision.device_id == B
+
+
 def test_a_measurement_counts_for_three_intervals_and_then_says_nothing() -> None:
     delivery.STATE.keep(delivery.Measured(NOW, {A: delivery.Waits(4, 278.0)}))
     assert delivery.STATE.counts(NOW + timedelta(seconds=delivery.FRESH_SECONDS)) == {A: 4}

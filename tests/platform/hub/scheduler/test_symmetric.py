@@ -284,8 +284,9 @@ def test_the_pending_count_of_the_candidates_names_the_states_of_its_index() -> 
 
 def test_the_awaited_sessions_of_the_reservations_name_the_states_of_their_index() -> None:
     """The reservations of every placement (`diskroom.RESERVED_SQL`) read a device's sessions without a VM by the states
-    and the time of the partial index `session_device_awaited`, and the index holds every column they read: a drift
-    would drop the index silently and bring back the walk of every pending session of every candidate (ADR-2928)."""
+    and the time of the partial index `session_device_awaited`: a drift would drop the index silently and bring back the
+    walk of every pending session of every candidate (ADR-2928). The program and `join_vm_id` (ADR-3028) come from the
+    rows it finds."""
     migrations = Path(__file__).resolve().parents[4] / "src/agent_hub/db/migrations"
     (path,) = migrations.glob("*_session_device_awaited.sql")
     index = path.read_text().split("CREATE INDEX CONCURRENTLY session_device_awaited", 1)[1].split(";", 1)[0]
@@ -295,8 +296,9 @@ def test_the_awaited_sessions_of_the_reservations_name_the_states_of_their_index
     named = index.split("state IN (", 1)[1].rsplit(")", 1)[0]
     assert [part.strip().strip("'") for part in named.split(",")] == list(occupancy.OCCUPYING)
     states = ", ".join(repr(state) for state in occupancy.OCCUPYING)
-    assert f"s.device_id = d.id AND s.vm_id IS NULL AND s.state IN ({states})" in diskroom.RESERVED_SQL
-    assert "AND coalesce(s.placed_at, s.created_at) > %(pending)s GROUP BY s.wg_id" in diskroom.RESERVED_SQL
+    asked = "s.device_id = i.id AND s.vm_id IS NULL"
+    recent = "coalesce(s.placed_at, s.created_at) > %(pending)s AND s.join_vm_id IS NULL"
+    assert f"WHERE {asked} AND s.state IN ({states}) AND {recent}" in diskroom.RESERVED_SQL
 
 
 def test_the_turn_rotates_by_the_round() -> None:
@@ -403,7 +405,8 @@ def test_a_child_stays_with_its_parent_only_while_the_parent_is_as_little_occupi
     busier = dev(A, units=5)
     assert placement.balance_key((busier, busier.fit()), weights) > placement.balance_key((other, other.fit()), weights)
     strained = dev(B, units=0, queued=1024)
-    assert placement.balance_key((strained, strained.fit()), weights)[0] == (False, room_key(strained, strained.fit()))
+    first = (False, strained.fit().reuse, room_key(strained, strained.fit()))
+    assert placement.balance_key((strained, strained.fit()), weights)[0] == first
     assert placement.balance_key(pair, weights) < placement.balance_key((strained, strained.fit()), weights)
 
 

@@ -120,13 +120,16 @@ _DISK_RESTORED = (
 `capacity.move`), for the due poll after them."""
 _SEVERAL = (
     "UPDATE hub.device SET features = array_remove(features, 'capacity.move'), capacity = capacity ||"
-    " jsonb_build_object('disk_container_free_mib', 10485760, 'disk_container_growth_mib', 0) WHERE id = %(caller)s"
+    " jsonb_build_object('disk_container_free_mib', 10485760, 'disk_container_growth_mib', 0,"
+    " 'memory_free_mib', 4000000) WHERE id = %(caller)s"
 )
 """ML-15: the caller reports its measured disk (10 TiB free, nothing growing) beside its free RAM, so it may hold
-several grants (`starts.several`), and takes part in no move: every start of the path stays on it."""
+several grants (`starts.several`), and takes part in no move: every start of the path stays on it. Its RAM holds the
+session VMs its main sessions, placed a moment ago without a VM, wait for (ADR-3028)."""
 _ONE_AT_A_TIME = (
     "UPDATE hub.device SET features = array_append(array_remove(features, 'capacity.move'), 'capacity.move'),"
-    " capacity = capacity - 'disk_container_free_mib' - 'disk_container_growth_mib' WHERE id = %(caller)s"
+    " capacity = (capacity - 'disk_container_free_mib' - 'disk_container_growth_mib')"
+    " || jsonb_build_object('memory_free_mib', 1000000) WHERE id = %(caller)s"
 )
 """The caller as before `_SEVERAL`, for the due poll after it."""
 CLOSED = 1_000_000
