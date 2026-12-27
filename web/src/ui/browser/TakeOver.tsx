@@ -37,13 +37,16 @@ export interface TakeOverProps {
 
 type Sending = Promise<PreparedRequest>;
 
-/** The newest take-over of each browser by store, from the click on: the chat replaces the card of a browser that
- *  closed, and the person must still see there why the connection ended. */
+/** The newest take-over of each screen (`screenOf`) by store, from the click on: the chat replaces the card of a browser
+ *  that closed, and the person must still see there why the connection ended. */
 const HELD = new WeakMap<object, Map<string, Sending>>();
 
-function hold(store: object, browser: string, sending: Sending): void {
+/** A browser of a session: the ID of a browser is unique on its device only. */
+const screenOf = (session: string, browser: string | null): string => `${session} ${browser}`;
+
+function hold(store: object, screen: string, sending: Sending): void {
   const held = HELD.get(store) ?? new Map<string, Sending>();
-  HELD.set(store, held.set(browser, sending));
+  HELD.set(store, held.set(screen, sending));
 }
 
 /** The requests whose viewer opened by itself already: a replaced card does not open it again. */
@@ -141,7 +144,7 @@ export function TakeOver({ session, browser, open }: TakeOverProps) {
   if (session !== shown.session || (browser !== null && browser !== shown.browser)) setShown({ session, browser });
   return (
     <Screen
-      key={`${shown.session} ${shown.browser}`}
+      key={screenOf(shown.session, shown.browser)}
       session={shown.session}
       browser={shown.browser}
       open={open && browser !== null}
@@ -154,8 +157,8 @@ function Screen({ session, browser, open }: TakeOverProps) {
   const { t } = useI18n();
   const reason = useReason();
   const device = useOwnDevice(session);
-  const [sending, setSending] = useState<Sending | null>(() =>
-    browser === null ? null : (HELD.get(app.store)?.get(browser) ?? null),
+  const [sending, setSending] = useState<Sending | null>(
+    () => HELD.get(app.store)?.get(screenOf(session, browser)) ?? null,
   );
   const [prepared, setPrepared] = useState<PreparedRequest | null>(null);
   const [progress, setProgress] = useState<TakeOverProgress | null>(sending === null ? null : { step: 'waiting' });
@@ -181,7 +184,7 @@ function Screen({ session, browser, open }: TakeOverProps) {
   const running = progress?.step === 'waiting' || progress?.step === 'offered';
   const start = (from: string, shown: string) => {
     const asked = offerScreen(app.tasks, from, session, shown);
-    hold(app.store, shown, asked);
+    hold(app.store, screenOf(session, shown), asked);
     setProgress({ step: 'waiting' });
     setSending(asked);
   };
