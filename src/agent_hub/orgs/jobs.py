@@ -179,7 +179,14 @@ def fill_member_spans(context: Any) -> int:
 
 
 JOBS = (
-    Job("orgs.fill_member_spans", FILL_INTERVAL_SECONDS, fill_member_spans, at_start=True),
+    # the pass at start has just run, so the first one beside the requests comes an interval later
+    Job(
+        "orgs.fill_member_spans",
+        FILL_INTERVAL_SECONDS,
+        fill_member_spans,
+        initial_delay_seconds=FILL_INTERVAL_SECONDS,
+        at_start=True,
+    ),
     # the totals of the accounts and access the admins ask for (ADR-1811 section 5, `agent_hub.orgs.access_totals`)
     Job("orgs.access_totals", access_totals.INTERVAL_SECONDS, access_totals.count_totals),
 )
