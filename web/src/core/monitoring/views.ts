@@ -29,7 +29,7 @@ export const VIEW_PATTERNS = {
   whiteboard: ['/o/:org/whiteboard', '/o/:org/w/:wg/whiteboard'],
   notifications: ['/notifications'],
   community: ['/community'],
-  members: ['/o/:org/members'],
+  members: ['/o/:org/members', '/o/:org/members/all', '/o/:org/members/invites'],
   devices: ['/o/:org/devices', '/o/:org/devices/all', '/o/:org/devices/invites', '/o/:org/devices/:device'],
   github: ['/o/:org/github'],
   workgroups: ['/o/:org/workgroups', '/o/:org/workgroups/:wg/vms'],
@@ -98,7 +98,7 @@ export const VIEW_PATTERNS = {
     '/o/:org/settings/task-handling',
     '/o/:org/settings/pull-overview',
   ],
-  'platform-invites': ['/platform/invites'],
+  'platform-invites': ['/platform/invites', '/platform/invites/all'],
   'platform-fleet': [
     '/platform/fleet',
     '/platform/fleet/all',

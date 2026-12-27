@@ -111,6 +111,8 @@ SPA_ROUTES = (
     "/o/{org}/whiteboard",
     "/o/{org}/w/{wg}/whiteboard",
     "/o/{org}/members",
+    "/o/{org}/members/all",
+    "/o/{org}/members/invites",
     "/o/{org}/messages",
     "/o/{org}/messages/all",
     "/o/{org}/messages/{member}",
@@ -214,6 +216,7 @@ SPA_ROUTES = (
     # the full list of the organizations' KAS logins (ADR-418); the web client hides it while the feature is off
     "/subscriptions/access/kas",
     "/platform/invites",
+    "/platform/invites/all",
     "/platform/fleet",
     "/platform/fleet/all",
     "/platform/fleet/work-starts",

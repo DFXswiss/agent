@@ -47,7 +47,7 @@ import { FullListPage, type SortDef } from '../../calm/FullListPage';
 import { Info, InfoField, InfoRow } from '../../calm/Info';
 import { RowMenu, type RowMenuItem } from '../../calm/RowMenu';
 import { ActionDialog, BUTTON, PRIMARY } from '../members/ActionDialog';
-import { memberName } from '../members/MembersScreen';
+import { memberName } from '../members/MemberTable';
 import { NoName } from '../../names/names';
 import { useDeviceNames } from '../devices/labels';
 import { useRetiredDevices } from '../devices/retired';

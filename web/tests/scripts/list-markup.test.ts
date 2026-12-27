@@ -780,6 +780,7 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
       'the summary figures of an overview (at most OVERVIEW_FIGURES = 6) and the first rows of a list on a landing ' +
       'page (at most OVERVIEW_LIMIT = 10; the whole list is a WindowedList on its sub-page, FullListPage)',
   },
+  'src/ui/calm/ColumnRow.tsx': { count: 3, reason: 'the cells of one row, by the columns of its table (a handful)' },
   'src/ui/calm/ResponsiveTable.tsx': {
     count: 4,
     reason:
@@ -834,7 +835,7 @@ const NATIVE_SELECTS: Readonly<Record<string, Allowed>> = {
     count: 2,
     reason: 'the two roles and the seven expiries at most (EXPIRY_HOURS)',
   },
-  'src/ui/screens/members/MembersScreen.tsx': { count: 1, reason: 'the access of a grant: read, write' },
+  'src/ui/screens/members/member-org.tsx': { count: 1, reason: 'the access of a grant: read, write' },
   'src/ui/screens/milestones/MilestonesScreen.tsx': { count: 1, reason: 'the two orders' },
   'src/ui/screens/offers/Offers.tsx': { count: 1, reason: 'the seven sizes of the memory' },
   'src/ui/screens/open-pulls/EveryOpenPull.tsx': { count: 1, reason: 'the four orders (SORTS)' },

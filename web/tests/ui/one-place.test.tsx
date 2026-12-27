@@ -121,7 +121,7 @@ const VIEWS: Readonly<Record<string, string>> = {
   // ADR-1811: the accounts and access of the members (`screens/members/AccessParts.tsx`), on the members page only - the
   // summary above the member card and a person's details in the dialog of its row's menu, no second list
   AccessSummary: 'src/ui/screens/members/MembersScreen.tsx',
-  AccessDialog: 'src/ui/screens/members/MembersScreen.tsx',
+  AccessDialog: 'src/ui/screens/members/member-org.tsx',
   // ADR-2813: the unique name of an organization in its links, set, changed and removed on the page "Workgroups" only
   UniqueNameDialog: 'src/ui/screens/workgroups/WorkgroupsScreen.tsx',
   // ADR-775: the release of a workgroup for production logs and the record of its log queries
@@ -747,7 +747,7 @@ const LINKS: Readonly<Record<string, readonly string[]>> = {
   // conversations of the organization and the way back of its full list of messages; `paths.ts` holds the link helper
   // `conversationPath` they use
   '/o/:org/messages/:member': [
-    'src/ui/screens/members/MembersScreen.tsx',
+    'src/ui/screens/members/member-org.tsx',
     'src/ui/screens/notifications/useOpen.ts',
     'src/ui/screens/messages/MessagesScreen.tsx',
     'src/ui/screens/messages/ConversationScreen.tsx',
@@ -877,6 +877,19 @@ const SUB_PAGES: Readonly<
   '/o/:org/w/:wg/settings/profiles': {
     landing: '/o/:org/w/:wg/settings',
     module: 'src/ui/screens/wg-settings/ProfilesScreen.tsx',
+  },
+  // the list pages of the members of an organization (06-web.md section 7.1) and of the platform invitations (7.4)
+  '/o/:org/members/all': {
+    landing: '/o/:org/members',
+    module: 'src/ui/screens/members/AllMembersScreen.tsx',
+  },
+  '/o/:org/members/invites': {
+    landing: '/o/:org/members',
+    module: 'src/ui/screens/members/MemberInvitesScreen.tsx',
+  },
+  '/platform/invites/all': {
+    landing: '/platform/invites',
+    module: 'src/ui/screens/platform-invites/PlatformInvitesAllScreen.tsx',
   },
   // the list pages of the devices of an organization (06-web.md section 7.3)
   '/o/:org/devices/all': {

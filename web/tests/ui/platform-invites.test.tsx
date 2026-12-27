@@ -10,11 +10,13 @@ import { HubError } from '../../src/core/net/signedFetch';
 import type { PlatformInviteRow } from '../../src/core/platform/invites';
 import { setPlatform } from '../../src/core/store/slices/orgs';
 import { setActiveOrg } from '../../src/core/store/slices/session';
+import { PlatformInvitesAllScreen } from '../../src/ui/screens/platform-invites/PlatformInvitesAllScreen';
 import { PlatformInvitesScreen } from '../../src/ui/screens/platform-invites/PlatformInvitesScreen';
 import { CategoryNav } from '../../src/ui/shell/CategoryNav';
 import { Nav } from '../../src/ui/shell/Nav';
 import { orgWorld, type OrgWorld } from '../core/org/world';
 import { mount } from './org-world';
+import { readOn } from './reach';
 
 const at = [
   {
@@ -28,6 +30,8 @@ const at = [
     ),
   },
 ];
+
+const all = [{ path: '/platform/invites/all', element: <PlatformInvitesAllScreen /> }];
 
 /** Grants (or not) the role `inviter` to the world's user in the browser's verified platform log. */
 function inviter(w: OrgWorld, granted: boolean) {
@@ -189,6 +193,29 @@ describe('platform invitations', () => {
     await waitFor(() => expect(screen.getByTestId('platform-invites.list.empty')).toBeVisible());
   });
 
+  it('asks for the ten newest and names the total of the hub in its one link', async () => {
+    const w = await orgWorld();
+    inviter(w, true);
+    const newest = Array.from({ length: 10 }, (_, n) => row(`i${n}`));
+    w.client.on('GET /v1/platform/invites', () => ({ invites: newest, next_before: 'c1', total: 57 }));
+    mount(w, at, '/platform/invites');
+    await waitFor(() => expect(screen.getAllByTestId('platform-invites.item')).toHaveLength(10));
+    expect(w.client.of('GET /v1/platform/invites').map((call) => call.target)).toEqual([
+      '/v1/platform/invites?limit=10',
+    ]);
+    const link = screen.getByTestId('platform-invites.newest.show-all');
+    expect(link).toHaveAttribute('href', '/platform/invites/all');
+    expect(link).toHaveAttribute('data-total', '57');
+  });
+
+  it('keeps the list page to verified inviters and reads nothing for anyone else', async () => {
+    const w = await orgWorld();
+    inviter(w, false);
+    mount(w, all, '/platform/invites/all');
+    expect(screen.getByTestId('platform-invites.forbidden')).toBeVisible();
+    expect(w.client.of('GET /v1/platform/invites')).toHaveLength(0);
+  });
+
   it('reads the hub list page by page, keeps the loaded range on a re-read and shows a cut answer', async () => {
     const w = await orgWorld();
     inviter(w, true);
@@ -200,11 +227,11 @@ describe('platform invitations', () => {
         : { invites: [row('a')], next_before: 'c1' },
     );
     w.client.on('POST /v1/platform/invites/a/revoke', () => ({}));
-    mount(w, at, '/platform/invites');
+    mount(w, all, '/platform/invites/all');
     await waitFor(() => expect(screen.getAllByTestId('platform-invites.item')).toHaveLength(1));
-    fireEvent.click(screen.getByTestId('platform-invites.rows.load-more'));
+    readOn('platform-invites.all.rows');
     await waitFor(() => expect(screen.getAllByTestId('platform-invites.item')).toHaveLength(2));
-    expect(screen.queryByTestId('platform-invites.rows.load-more')).toBeNull();
+    expect(screen.queryByTestId('platform-invites.all.rows.older')).toBeNull();
     // a revocation reads both loaded pages again
     older = 'c';
     fireEvent.click(screen.getByTestId('platform-invites.item.menu.more'));

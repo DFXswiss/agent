@@ -24,7 +24,5 @@
   "column.state": "State",
   "column.when": "When",
   "column.actions": "Actions",
-  "menu.name": "Invitation of {time}",
-  "list.above": "{count} invitations above – show",
-  "list.more": "{count} more invitations – show"
+  "menu.name": "Invitation of {time}"
 }
