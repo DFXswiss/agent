@@ -192,6 +192,7 @@ them alike from the verified events of the task:
 - **Live and loading:** the web pulls these events with the work VM and Mac states (up to ten pages, newest first) and
   says "loading" or "could not be read" until they are known, never 0; when older events remain beyond the ten pages
   (ADR-086 section 1: never every page), a line says that these figures miss them.
+  The jobs stored before [ADR-3022](3022-what-the-hub-stops-keeping.md) are read apart from them (up to five pages), so they never displace a test run or a Mac, and a line says when older ones are missing.
   While the tab is open it shows the
   task and these events as a paged list (ADR-086 section 1), so live test runs and jobs reach it (the live channel
   stores a bulk event only for a shown task) and the bounded event store keeps them before everything else; if it

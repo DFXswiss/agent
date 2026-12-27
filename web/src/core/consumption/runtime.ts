@@ -13,10 +13,15 @@ import type { StoreState } from '../store/store';
 
 const WORKVM_RUN_KIND = 'workvm.run';
 
-/** The event kinds the machines' figures come from (also the test runs and the stored jobs of ADR-477 section 6), and
- * the pages of them the tab reads (newest first). */
-export const MACHINE_KINDS: readonly string[] = [MAC_STATE_KIND, TEST_RUN_KIND, WORKVM_RUN_KIND];
+/** The event kinds the machines' figures come from (also the test runs of ADR-477 section 6), and the pages of them the
+ * tab reads (newest first). */
+export const MACHINE_KINDS: readonly string[] = [MAC_STATE_KIND, TEST_RUN_KIND];
 export const MACHINE_PAGES = 10;
+
+/** The stored jobs have a read of their own, so that they never take a page from the machines' events; as many pages as
+ * the bounded event store holds of them (`MAX_EVENTS`). */
+export const JOB_KINDS: readonly string[] = [WORKVM_RUN_KIND];
+export const JOB_PAGES = 5;
 
 export interface MachineStates {
   readonly macs: readonly MacState[];
@@ -53,7 +58,7 @@ const machineOf = memoize((entry: EventEntry): Timed<unknown> | null => {
  * once, not every event of the scope at every change (KOR-35, the tab "Consumption" of the volume task).
  */
 function collect(scope: ScopeEvents | undefined, task: string): MachineStates {
-  const found = new Map<string, Timed<unknown>[]>(MACHINE_KINDS.map((kind) => [kind, []]));
+  const found = new Map<string, Timed<unknown>[]>(Object.keys(PARSERS).map((kind) => [kind, []]));
   const mine = [...(scope?.entries.values() ?? [])].filter(
     (entry) =>
       entry.status === 'verified' && entry.header!.task === task && Object.hasOwn(PARSERS, String(entry.header!.kind)),
