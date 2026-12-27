@@ -2,7 +2,7 @@
   "annotations": {
     "list": []
   },
-  "description": "Runner devices of the agent platform: VM slots, pool, VM memory budget, VMs and sessions by state, outbox backlog, hub connection and sync state (08-monitoring.md section 5).",
+  "description": "Runner devices of the agent platform: free RAM, CPU and disk, pool, VM memory budget, VMs and sessions by state, outbox backlog, hub connection and sync state (08-monitoring.md section 5).",
   "editable": true,
   "fiscalYearStartMonth": 0,
   "graphTooltip": 1,
@@ -25,8 +25,8 @@
   "panels": [
     {
       "id": 1,
-      "title": "VM slots",
-      "description": "VM slots of the device memory budget (total).",
+      "title": "Free RAM for VMs",
+      "description": "RAM above the device's reserve that the host does not use.",
       "type": "stat",
       "gridPos": {
         "h": 4,
@@ -45,7 +45,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "agent_runner_device_vm_slots{server=~\"$server\"}",
+          "expr": "clamp_min(agent_runner_device_vm_memory_budget_bytes{server=~\"$server\"} - agent_runner_device_vm_memory_used_bytes{server=~\"$server\"}, 0)",
           "legendFormat": "{{server}}",
           "instant": true,
           "range": false
@@ -53,7 +53,7 @@
       ],
       "fieldConfig": {
         "defaults": {
-          "unit": "none",
+          "unit": "bytes",
           "noValue": "—",
           "decimals": 0
         },
@@ -76,8 +76,8 @@
     },
     {
       "id": 2,
-      "title": "Free VM slots",
-      "description": "",
+      "title": "Idle CPU cores",
+      "description": "Idle cores of the host over the last 5 minutes (node_exporter).",
       "type": "stat",
       "gridPos": {
         "h": 4,
@@ -96,7 +96,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "agent_runner_device_vm_slots_free{server=~\"$server\"}",
+          "expr": "sum by (server) (rate(node_cpu_seconds_total{server=~\"$server\", mode=\"idle\"}[5m]))",
           "legendFormat": "{{server}}",
           "instant": true,
           "range": false
@@ -105,6 +105,57 @@
       "fieldConfig": {
         "defaults": {
           "unit": "none",
+          "noValue": "—",
+          "decimals": 1
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "none",
+        "graphMode": "none",
+        "textMode": "value_and_name",
+        "justifyMode": "auto",
+        "orientation": "auto"
+      }
+    },
+    {
+      "id": 17,
+      "title": "Free disk",
+      "description": "Space of the root volume that can still be written (node_exporter); on APFS the volumes of a container share it.",
+      "type": "stat",
+      "gridPos": {
+        "h": 4,
+        "w": 4,
+        "x": 8,
+        "y": 0
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "max by (server) (node_filesystem_avail_bytes{server=~\"$server\", mountpoint=\"/\"})",
+          "legendFormat": "{{server}}",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes",
           "noValue": "—",
           "decimals": 0
         },
@@ -132,8 +183,8 @@
       "type": "stat",
       "gridPos": {
         "h": 4,
-        "w": 4,
-        "x": 8,
+        "w": 3,
+        "x": 12,
         "y": 0
       },
       "datasource": {
@@ -183,8 +234,8 @@
       "type": "stat",
       "gridPos": {
         "h": 4,
-        "w": 4,
-        "x": 12,
+        "w": 3,
+        "x": 15,
         "y": 0
       },
       "datasource": {
@@ -265,8 +316,8 @@
       "type": "stat",
       "gridPos": {
         "h": 4,
-        "w": 4,
-        "x": 16,
+        "w": 3,
+        "x": 18,
         "y": 0
       },
       "datasource": {
@@ -347,8 +398,8 @@
       "type": "stat",
       "gridPos": {
         "h": 4,
-        "w": 4,
-        "x": 20,
+        "w": 3,
+        "x": 21,
         "y": 0
       },
       "datasource": {
@@ -424,12 +475,12 @@
     },
     {
       "id": 7,
-      "title": "VM slots total and free",
-      "description": "",
+      "title": "CPU cores total and idle",
+      "description": "Cores of the host and those idle over the last 5 minutes (node_exporter).",
       "type": "timeseries",
       "gridPos": {
         "h": 8,
-        "w": 12,
+        "w": 8,
         "x": 0,
         "y": 4
       },
@@ -444,7 +495,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "agent_runner_device_vm_slots{server=~\"$server\"}",
+          "expr": "count by (server) (node_cpu_seconds_total{server=~\"$server\", mode=\"idle\"})",
           "legendFormat": "{{server}} total",
           "range": true
         },
@@ -454,18 +505,8 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "agent_runner_device_vm_slots_free{server=~\"$server\"}",
-          "legendFormat": "{{server}} free",
-          "range": true
-        },
-        {
-          "refId": "C",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "expr": "agent_runner_device_pool_ready{server=~\"$server\"}",
-          "legendFormat": "{{server}} pool ready",
+          "expr": "sum by (server) (rate(node_cpu_seconds_total{server=~\"$server\", mode=\"idle\"}[5m]))",
+          "legendFormat": "{{server}} idle",
           "range": true
         }
       ],
@@ -489,7 +530,73 @@
           "showLegend": true,
           "calcs": [
             "lastNotNull",
-            "max"
+            "min"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 18,
+      "title": "Disk total and free",
+      "description": "Size and free space of the root volume (node_exporter); on APFS the volumes of a container share the free space.",
+      "type": "timeseries",
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 16,
+        "y": 4
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "max by (server) (node_filesystem_size_bytes{server=~\"$server\", mountpoint=\"/\"})",
+          "legendFormat": "{{server}} total",
+          "range": true
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "max by (server) (node_filesystem_avail_bytes{server=~\"$server\", mountpoint=\"/\"})",
+          "legendFormat": "{{server}} free",
+          "range": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes",
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "showPoints": "never",
+            "spanNulls": false
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true,
+          "calcs": [
+            "lastNotNull",
+            "min"
           ]
         },
         "tooltip": {
@@ -505,8 +612,8 @@
       "type": "timeseries",
       "gridPos": {
         "h": 8,
-        "w": 12,
-        "x": 12,
+        "w": 8,
+        "x": 8,
         "y": 4
       },
       "datasource": {

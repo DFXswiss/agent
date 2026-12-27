@@ -32,22 +32,18 @@ a workgroup VM's start reads the room again and is refused when it is still shor
 workgroups' own warm pool VMs nobody uses give way the same way (`VmManager._make_room`), so the free RAM reported to
 the hub counts them as well (`measured_free_mib`, `memory_free_mib`, ADR-2928).
 
-The counters `vm_slots_total` and `vm_slots_free` of the heartbeat decide no admission, on the device or at the hub
-(ADR-2928; the hub's density order still asks `vm_slots_free`, `agent_hub.placement.density.can_start_vm`); they stay
-only until the contract drops them (`common.json#/$defs/capacity`) and say how many VMs of the pool's size
-(`decisions.vm_size.cpus`) the RAM above the reserve holds and how many fit into `room_mib` now - derived
-from the bytes, no number of their own. `vm_memory_used_mib` is the measured use. `capacity_low` is the runner's
+The heartbeat names no number of VM places (contracts/changes/VM-SLOTS.md): the capacity of a device is its RAM, CPU
+and disk. `vm_memory_used_mib` is the measured use. `capacity_low` is the runner's
 warning (its metric and alert): less than 10 % of the RAM above the reserve is free for a new VM - by the real
 room (without a measurement also by the promise room, whichever is smaller).
 The heartbeat names every input of that warning as optional counters
 (contracts/changes/CAPACITY-STATE.md, `vm.lifecycle.VmManager.report`): `memory_free_mib`
-(`Capacity.memory_free_mib`, the room - the figure `vm_slots_free` is derived from),
-`memory_measured_free_mib` (`Capacity.measured_free_mib`, the real room alone), `memory_promised_mib` with its bound
-`memory_promise_max_mib` (`Capacity.promised_mib`, `Capacity.promise_max_mib`) and the work and CI VMs waiting in the
-device's queue (`memory_queued_mib`, `vms_queued`, `admission.Admission.queued`), so the hub names which of them is
-short (really free RAM, the promise or the queue) and the web and the agent tool show it with its numbers. The CPU is
-no part of the capacity (ADR-819 section 8): the free slots say only what the RAM holds, and the device's CPU use and
-RAM use go to the hub as the load measurement of the heartbeat (`vm.hostload`), which the hub orders the devices by.
+(`Capacity.memory_free_mib`, the room), `memory_measured_free_mib` (`Capacity.measured_free_mib`, the real room alone),
+`memory_promised_mib` with its bound `memory_promise_max_mib` (`Capacity.promised_mib`, `Capacity.promise_max_mib`) and
+the work and CI VMs waiting in the device's queue (`memory_queued_mib`, `vms_queued`, `admission.Admission.queued`), so
+the hub names which of them is short (really free RAM, the promise or the queue) and the web and the agent tool show it
+with its numbers. The CPU is no part of these figures (ADR-819 section 8): the device's CPU use and RAM use go to the
+hub as the load measurement of the heartbeat (`vm.hostload`), which the hub judges and orders the devices by.
 
 `lru_victim(...)` picks the VM to stop when a session needs room and none is free: the least recently used
 running VM of *another* workgroup that has no active session and no suspended session younger than
@@ -137,8 +133,6 @@ NO_USAGE = Usage()
 class Capacity:
     budget_mib: int
     used_mib: int
-    slots_total: int
-    slots_free: int
     pool_ready: int
     other_vms: int = 0
     """VMs of other runner areas (`work_vms_running`)."""
@@ -179,8 +173,6 @@ class Capacity:
         return {
             "vm_memory_budget_mib": self.budget_mib,
             "vm_memory_used_mib": self.used_mib,
-            "vm_slots_total": self.slots_total,
-            "vm_slots_free": self.slots_free,
             "pool_ready": self.pool_ready,
         }
 
@@ -198,15 +190,14 @@ def compute(
     """Capacity from the VM rows `(state, memory_mib)` plus `in_flight` VMs of the default size being created, the
     VMs of `other` areas and the memory the host really uses (`measured_used_mib`, None: unknown) - module docstring.
     Every VM costs its memory plus its host share (`VM_HOST_MIB`); `reserve_mib` None: the host's own base need
-    (`host_reserve_mib`). `vm_memory_mib` only converts the room into VMs of the default size for the heartbeat; it
-    never bounds what runs."""
+    (`host_reserve_mib`). `vm_memory_mib` is the memory of a VM of the default size, what each VM of `in_flight` is
+    promised; it never bounds what runs."""
     reserve = host_reserve_mib(reserve_mib)
     budget = max(physical_mib - reserve, 0)
     measured_used_mib = plausible_used_mib(measured_used_mib, physical_mib)
-    size = vm_footprint_mib(vm_memory_mib)
     occupying = [memory for state, memory in vms if state in SLOT_STATES]
     pool_ready = sum(1 for state, _ in vms if state == "pool")
-    flight = in_flight * size
+    flight = in_flight * vm_footprint_mib(vm_memory_mib)
     promised = sum(vm_footprint_mib(memory) for memory in occupying) + flight + other.memory_mib
     promised += other.vms * VM_HOST_MIB
     yielding = other.yielding_mib + other.yielding_vms * VM_HOST_MIB
@@ -230,8 +221,6 @@ def compute(
     return Capacity(
         budget_mib=budget,
         used_mib=used,
-        slots_total=budget // size,
-        slots_free=room // size,
         pool_ready=pool_ready,
         other_vms=other.vms,
         room_mib=room,

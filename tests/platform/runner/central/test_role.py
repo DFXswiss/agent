@@ -46,7 +46,7 @@ def test_every_runner_announces_what_a_central_executor_takes() -> None:
 def test_the_capacity_follows_the_role(monkeypatch: pytest.MonkeyPatch) -> None:
     """While a valid certificate names this installation it reports no VM capacity, whatever the VM manager would
     say; otherwise the manager's report."""
-    reported = {"vm_slots_total": 3}
+    reported = {"pool_ready": 3}
 
     class Manager:
         async def report(self, measure: bool) -> dict[str, object]:
@@ -60,13 +60,11 @@ def test_the_capacity_follows_the_role(monkeypatch: pytest.MonkeyPatch) -> None:
     assert found == {
         "vm_memory_budget_mib": 0,
         "vm_memory_used_mib": 0,
-        "vm_slots_total": 0,
-        "vm_slots_free": 0,
         "pool_ready": 0,
     }
     assert found is not heartbeat.NO_CAPACITY
     acting[0] = False
-    assert asyncio.run(heartbeat.capacity(context, regular=False)) == {"vm_slots_total": 3, "measured": False}
+    assert asyncio.run(heartbeat.capacity(context, regular=False)) == {"pool_ready": 3, "measured": False}
 
 
 def test_the_flag_of_the_desired_state() -> None:

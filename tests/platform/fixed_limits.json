@@ -240,6 +240,9 @@
    "ETAGS_MAX_ANSWER_BYTES": "size",
    "limit": "external"
   },
+  "src/agent_hub/pulls/etag_figures.py": {
+   "DROPPED_MAX": "resource"
+  },
   "src/agent_hub/loki/answer.py": {
    "MAX_ANSWER_BYTES": "size",
    "MAX_LINE": "size",
@@ -1009,6 +1012,9 @@
   },
   "src/agent_hub/scheduler/core.py": {
    "MAX_COUNT": "integer"
+  },
+  "src/agent_hub/scheduler/sessionroom.py": {
+   "LOAD_MAX": "setting"
   },
   "src/agent_hub/scheduler/waiting.py": {
    "WAITING_MAX": "time"
@@ -2934,6 +2940,11 @@
   },
   "src/agent_hub/automerge/orders.py": {
    "MAX_OPEN": "open"
+  },
+  "src/agent_hub/pulls/skips.py": {
+    "MAX_ARCHIVE_BYTES": "size",
+    "MAX_FILE_BYTES": "size",
+    "MAX_MARKERS": "answer"
   },
   "src/agent_hub/pulls/lists.py": {
    "MAX_ROWS": "answer",

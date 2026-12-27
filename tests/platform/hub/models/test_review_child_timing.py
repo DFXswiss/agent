@@ -65,8 +65,6 @@ LOG_QUERIES = 50_000
 RUNTIME = "agent.codex-app-server"
 ROOM = {
     **CAPACITY,
-    "vm_slots_total": 128,
-    "vm_slots_free": 128,
     "vm_memory_budget_mib": 128 * placement.CHILD_MIB,
     "memory_free_mib": 128 * placement.CHILD_MIB,
 }

@@ -286,7 +286,7 @@ Runtime of a dedicated Mac
 ## 9. Capacity, device overview, billing
 - The heartbeat's `capacity` gains `macs_total` (boxes not retired), `macs_free`, `macs_assigned`, `macs_erasing`
   (erasing or in `setup`) when the device has a stock (`<area>/capacity.py:REPORT`).
-  A box holds no RAM or VM slot of
+  A box holds no RAM of
   the controller (`USAGE` empty).
   The hub keeps them with the device's capacity; the device overview shows them.
 - Billing (ADR-062, 12-billing.md §4): every assigned Mac is metered to the second as `vm_kind` `mac`, price-list size
