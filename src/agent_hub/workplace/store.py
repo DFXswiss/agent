@@ -656,7 +656,11 @@ def unjudged(  # noqa: PLR0911 - a new, due, ended, answered and held ticket ans
     transaction holds the ticket's row (a report, a judgement) its placement is answered as an unlocked read finds
     it, under the task's and the session's rows and only to a request of the ticket's cores (`starts.same`);
     `starts.Ended` when the session is over then, the placement's lease ran out and it waits to be settled, or one of
-    those two rows is held as well and the placement lives."""
+    those two rows is held as well and the placement lives.
+
+    A closed ticket answers its placement for every session that has not ended, a suspended one as well: another
+    session of the task may use the VM meanwhile, and its device asks with the ticket of the session that requested it.
+    Only that session's own device reads it (`starts._owner`), by the session, the ticket and the caller together."""
     from agent_hub.capacity import starts  # noqa: PLC0415 - starts calls this module from its dispatch
 
     if req.action != "poll":
@@ -683,8 +687,10 @@ def unjudged(  # noqa: PLR0911 - a new, due, ended, answered and held ticket ans
         with db.transaction():
             task, session = starts._lock_owner(db, device, req, task_id)
             _task_id, state, task_state, _depth, _moved, _held = session
-            # a suspended or resuming session keeps the ticket of its running `test.run`, as `starts.dispatch` does
-            if task_state == "closed" or not starts._live(db, device, req, task_id, state):
+            # a suspended or resuming session keeps the ticket of its running `test.run`, as `starts.dispatch` does; a
+            # closed ticket starts nothing any more, so only the end of its session takes the answer from it
+            over = task_state == "closed" or state in SESSION_ENDED
+            if over or not (closed or starts._live(db, device, req, task_id, state)):
                 return starts.close_ended(db, key, now)
             try:
                 return dispatch(db, device, req, now, 0, task=task, key=key, effects=None, judge=False)
