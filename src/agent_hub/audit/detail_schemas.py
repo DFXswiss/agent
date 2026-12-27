@@ -2634,6 +2634,73 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         },
         "required": ["type", "error_code", "duplicate_of", "local_check"],
     },
+    "orchestration.claim": {
+        "properties": {
+            "step": [{"type": "string", "enum": ["take", "renew", "handover", "release"]}],
+            "holder": [{"type": "string", "pattern": "^[a-z][a-z0-9-]{0,31}$"}],
+            "holder_agent": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"},
+                {"type": "null"},
+            ],
+            "to": [{"type": "string", "pattern": "^[a-z][a-z0-9-]{0,31}$"}],
+            "to_agent": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"},
+                {"type": "null"},
+            ],
+            "until": [
+                {
+                    "type": "string",
+                    "pattern": (
+                        "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]"
+                        ":[0-5][0-9]\\.[0-9]{3}Z$"
+                    ),
+                }
+            ],
+        },
+        "required": ["step", "holder", "holder_agent"],
+    },
+    "orchestration.lead": {
+        "properties": {
+            "step": [{"type": "string", "enum": ["set", "handover", "end"]}],
+            "forced": [{"type": "boolean"}],
+            "holder": [{"type": "string", "pattern": "^[a-z][a-z0-9-]{0,31}$"}],
+            "holder_agent": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"},
+                {"type": "null"},
+            ],
+            "before": [{"type": "string", "pattern": "^[a-z][a-z0-9-]{0,31}$"}],
+            "before_agent": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"},
+                {"type": "null"},
+            ],
+            "to": [{"type": "string", "pattern": "^[a-z][a-z0-9-]{0,31}$"}],
+            "to_agent": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"},
+                {"type": "null"},
+            ],
+            "until": [
+                {
+                    "type": "string",
+                    "pattern": (
+                        "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]"
+                        ":[0-5][0-9]\\.[0-9]{3}Z$"
+                    ),
+                }
+            ],
+        },
+        "required": ["step", "forced"],
+    },
+    "orchestration.watch": {
+        "properties": {
+            "step": [{"type": "string", "enum": ["add", "remove"]}],
+            "holder": [{"type": "string", "pattern": "^[a-z][a-z0-9-]{0,31}$"}],
+            "holder_agent": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"},
+                {"type": "null"},
+            ],
+        },
+        "required": ["step"],
+    },
     "org.ai_value_settings": {
         "properties": {
             "prices": [{"type": "integer", "minimum": 0, "maximum": 9007199254740991}],
@@ -3426,6 +3493,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.me": {"properties": {}, "required": []},
     "read.me.mailboxes": {"properties": {}, "required": []},
     "read.me.model_credentials": {"properties": {}, "required": []},
+    "read.me.orchestration": {"properties": {}, "required": []},
     "read.me.orchestrator": {"properties": {}, "required": []},
     "read.me.personal_rules": {"properties": {}, "required": []},
     "read.me.pr_involvement": {"properties": {}, "required": []},
@@ -3802,6 +3870,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.task.operations": {"properties": {}, "required": []},
     "read.task.queue": {"properties": {}, "required": []},
     "read.task.rule_runs": {"properties": {}, "required": []},
+    "read.task.sessions": {"properties": {}, "required": []},
     "read.task.todos": {"properties": {}, "required": []},
     "read.task.transitions": {"properties": {}, "required": []},
     "read.task.watchers": {"properties": {}, "required": []},
