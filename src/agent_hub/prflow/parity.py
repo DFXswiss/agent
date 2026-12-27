@@ -29,8 +29,8 @@ and since when (`_views`). `PLANNED` says of every kind and status whether the p
   no agreement, and without an intent it is no case.
 - `review_2`: as `review_1`, after a clean Review 1 and green light checks. It may follow the merge (ADR-1153).
 - `fix_review`: a review with defects; `fix_checks`: a red light check after its re-run, or at once where the retries
-  are a person's; `conflict`: GitHub's conflict at the head. Each once per head (and review): the coordinator's job, for
-  a conflict also an auto-fix order.
+  are a person's, and at once for missing rows of the heavy runs (ADR-3478); `conflict`: GitHub's conflict at the
+  head. Each once per head (and review): the coordinator's job, for a conflict also an auto-fix order.
 - `ci_dispatch`, `ci_recover`: no light run after a clean Review 1, or without one for a pull request no task leads,
   and still none after the first start; once per head and open cycle. A start dispatches every light workflow, so each
   needs a dispatched run of its own in the time of the intent, all within `LEFT_WITHIN`. A start the hub repeats after
@@ -78,7 +78,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import NamedTuple
 
-from .plan import PENDING, RERUN_WAIT_SECONDS, TIME_LIMIT
+from .plan import HEAVY_ROWS, PENDING, RERUN_WAIT_SECONDS, TIME_LIMIT
 from .runs import RED
 
 AGREE, EXPLAINED_RESULT, UNEXPLAINED, NOT_JUDGED_RESULT = "agree", "explained", "unexplained", "not_judged"
@@ -208,11 +208,11 @@ PASSED = (
     *("waits_for", "earlier_open", "not_admin", "summary_missing", "ready_allowed", "ready_refused"),
     *("merge_allowed", "merge_refused"),
 )
-"""The statuses of a head with a clean Review 1 and green light checks that no Review 2 holds: it is clean, or it
-follows the merge (ADR-1153) and may be missing."""
+"""The statuses of a head with a clean Review 1, green light checks and the rows of its heavy runs that no Review 2
+holds: it is clean, or it follows the merge (ADR-1153) and may be missing."""
 STATUSES = (
     *("held", "conflict", "review1_missing", "review1_invalid", "review1_defects"),
-    *("light_missing", "light_pending", "light_failed", "light_unreadable"),
+    *("light_missing", "light_pending", "light_failed", "light_unreadable", HEAVY_ROWS),
     *("review2_missing", "review2_invalid", "review2_defects", *PASSED, "release_needs_person"),
 )
 """Every status the planner records of a head it assessed on a route (`plan._explain`; a test keeps both equal); `held`
@@ -230,7 +230,7 @@ PLANNED: Mapping[str, Mapping[str, str]] = {
     "review_1": _planned(("review1_missing", "review1_invalid")),
     "review_2": _planned(("review2_missing", "review2_invalid"), PASSED),
     "fix_review": _planned(("review1_defects", "review2_defects")),
-    "fix_checks": _planned((), ("light_failed",)),
+    "fix_checks": _planned((HEAVY_ROWS,), ("light_failed",)),
     "conflict": _planned(("conflict",)),
     "ci_dispatch": _planned(("light_missing",)),
     "ci_recover": _planned((), ("light_missing", "light_failed")),
@@ -629,7 +629,8 @@ def _answers(history: History, intent: Intent, fact: Fact, until: datetime | Non
     if kind == "fix_checks":  # the state began with the first red run
         reds = _reds(history, head)
         if not reds:  # no run is kept: the status that names it, which the planner recorded within a pass
-            reds = [since - PASS - CLOCKS for since, _, text in _views(history, head) if text == "light_failed"]
+            named = ("light_failed", HEAVY_ROWS)
+            reds = [since - PASS - CLOCKS for since, _, text in _views(history, head) if text in named]
         return any(red <= at for red in reds)
     # what began the state: for a review the last one of its run, for a fix the review it is for, a conflict its change
     begun = [r.at for r in history.reviews if r.head == head and kind in ("fix_review", f"review_{r.run}")]

@@ -16,6 +16,8 @@ import json
 from dataclasses import replace
 from typing import cast
 
+from agent_hub.automerge.rules.checks import HEAVY_ROWS
+
 from . import light, machine
 from .machine import Order
 
@@ -191,7 +193,15 @@ def text(
     if order.kind == machine.HAND_BACK:
         return hand_back(order, repo, number, outside=outside, hub=hub)
     head = HEAD.format(kind=order.kind, repo=repo, number=number, head=_short(order.head), id=order.id)
-    return "\n".join((head, *_steps(order, cast(str, repo), cast(int, number), classes), END))
+    again = (AGAIN,) if order.leads and (order.reoffered or order.rested) else ()
+    return "\n".join((head, *again, *_steps(order, cast(str, repo), cast(int, number), classes), END))
+
+
+AGAIN = (
+    "This job came before and its result is still missing: look first at what is there already (the branch, your"
+    " workspace, your subagents and operations), and go on from there."
+)
+"""The line of a job the hub offers again (`Order.reoffered`, `Order.rested`, ADR-3364)."""
 
 
 HAND_BACK_REASON = {
@@ -351,9 +361,17 @@ BASE_STEP = (
 )
 """Step 1b of a `fix_checks` job (test (a) of 2026-12-23, gap 7): a failure a red base caused is not fixed in the pull
 request, and a base that turned green is brought into a pull request whose checks are red from the old base."""
+ROWS_STEP = (
+    f"1c. When {HEAVY_ROWS} is the only red check, no job failed and nothing is to be fixed: every light check of this"
+    " head is green, so its heavy test runs may start now, once Review 1 of this head has no defect. The status names"
+    " the runs; start each once with test.run, enter its row and commit all rows in one push. The new head starts with"
+    " Review 1 again."
+)
+"""Step 1c of a `fix_checks` job: the check of the rows of the heavy runs (ADR-3478) asks for runs, not for a fix."""
 FIX_CHECKS_STEPS = (
     "1. A check of this head failed: read the failed jobs with github.get_job_logs for the pull request.",
     BASE_STEP,
+    ROWS_STEP,
     "2. Fix the cause on the pull request's branch, run the targeted tests, commit and push to the same branch.",
     "3. A failure the change did not cause: re-run its run with github.rerun. A red approval gate that waits for the"
     f" local CI report of a private repository: {NO_SUITE}",
@@ -877,7 +895,8 @@ end")."""
 def _ask(order: Order, repo: str, number: int) -> list[str]:
     """The steps of the job `ask`: the coordinator is stuck, and the session finds the cause and repairs it itself
     (ADR-2911: no session asks a question). A new head starts the head's steps again with the rounds at zero
-    (`machine._observed`), so the second stop for the same cause ends in an open step: the attempts stay bounded."""
+    (`machine._observed`). While the hub leads, the job comes again until there is one (ADR-3364), so an open step for
+    a person is only for what a right of a person holds, and ends no work."""
     reason = REASON_TEXT[cast(str, order.reason)].format(run=order.run, tries=machine.REVIEW_TRIES)
     return [
         f"1. The coordinator stopped at this head: {reason}. Ask nothing and decide yourself how it goes on.",
@@ -887,9 +906,9 @@ def _ask(order: Order, repo: str, number: int) -> list[str]:
         " again. When no file needs a change, bring the base in with github.merge_base, commit with merge: true and"
         " push; when it answers up_to_date, commit with allow_empty: true instead and push. Record the cause and"
         " your decision in the pull request.",
-        "4. When this job came for the same cause before, or only a person can remove it, push no further attempt:"
-        " finish every other work of this task and record an open step with person.request - the reason that applies,"
-        " order_conflict when the working mode cannot finish the pull request - that names"
+        "4. When this job came for the same cause before, the earlier repair did not remove it: take another way, not"
+        " the same one again. Only when a right that a person alone has is missing, finish everything else of the pull"
+        " request first and then record an open step with person.request and the reason that applies, that names"
         f" {repo}#{number}, the cause, what you tried and the exact action you recommend.",
     ]
 
