@@ -45,7 +45,7 @@ from urllib.parse import quote
 import httpx
 
 from agent_runner.cfpages.access import Token
-from agent_runner.httpshare import tls_context
+from agent_runner.httpshare import AsyncClient, tls_context
 
 API = "https://api.cloudflare.com/client/v4"
 TIMEOUT_SECONDS = 60.0
@@ -171,7 +171,7 @@ class Api:
         self._token = token
         self._jwt: str | None = None
         self._jwt_until = 0.0
-        self._client = httpx.AsyncClient(
+        self._client = AsyncClient(
             timeout=TIMEOUT_SECONDS,
             transport=transport,
             follow_redirects=False,
@@ -397,7 +397,7 @@ async def smoke(url: str, probe: tuple[str, str] | None, marker: str) -> Smoke:
     `marker` makes every probe request a new one for the caches. Each try ends after `SMOKE_DEADLINE` at the latest."""
     status: int | None = None
     matched: bool | None = None
-    async with httpx.AsyncClient(
+    async with AsyncClient(
         timeout=SMOKE_TIMEOUT, transport=transport, follow_redirects=False, verify=tls_context()
     ) as client:
         for attempt in range(1, SMOKE_ATTEMPTS + 1):

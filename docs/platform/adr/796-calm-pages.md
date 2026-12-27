@@ -373,7 +373,7 @@ The list only shrinks:
 C1 defines the sizes.
 C4, C5, C6, C10, C11, C13 and C14 are checked by the review and by the tests of the building
 blocks and pages.
-C15 is checked by the review.
+C15 is checked by the review and by the unit test `web/tests/core/explanations.test.ts` (06-web.md §12.3c).
 
 ### 5. The pages converted here
 
