@@ -26,7 +26,8 @@ A line that sets a time may say in its first field, after the mark, why its row 
 repairs it, or the statement or call that took over `BOUND_MS`, as `106.2 ms: <statement>` (ADR-3374, `repairs`).
 Whoever reads the rows alone passes over that field, so an older reader takes such a line like any other. A later line
 with the same time says it again until that time has come (`write`). A time set for an overrun counts for the run
-it was given for alone: once a newer run is there, whichever branch or file it came from, the row counts again.
+it was given for alone: once a newer run is there, whichever branch or file it came from, the row counts again. A later
+line that names a task for the same run and time lifts that, but only for a time at most `TASK_AHEAD` after its entry.
 
 `write` also removes files no row needs any more (`Merged.used`), at most `TIDIED` per call and none with a longer
 line, unless each of its lines names a task and its times have come: no new line does for such a time, so none is half
@@ -66,6 +67,9 @@ STAMP = "%Y%m%dT%H%M%SZ"
 FILE = re.compile(r"(\d{8}T\d{6}Z)-[0-9a-f]{8}\.csv", re.ASCII)
 TASK = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}", re.ASCII)
 """The ID of a task of agent.dfx.swiss, as a line names it."""
+TASK_AHEAD = timedelta(days=3)
+"""How far after its entry a time may lie that a task takes over from an overrun; `IGNORE_DAYS` of
+`scripts/last_test_results.py`."""
 BOUND_MS = 100
 OVERRUN = re.compile(r"(\d{1,9}(?:\.\d{1,3})?) ms: [^\s\x00-\x1f\x7f][^\x00-\x1f\x7f]{0,299}", re.ASCII)
 """A measured value and its statement or call, as a line names an overrun (`overrun`)."""
@@ -237,16 +241,16 @@ def merged(form: Form, base: Mapping[str, Values], files: Mapping[str, str]) -> 
     entries: dict[str, list[tuple[str, Values]]] = {}
     overruns: dict[str, set[tuple[str, str]]] = {}
     for file in sorted(files):
-        _entered(file)
+        entered = _entered(file)
         rows_of = read(form, file, files[file])
         for name, values in rows_of.items():
             entries.setdefault(name, []).append((file, values))
         if overruns or " ms: " in files[file]:
             for (name, until), why in repairs(form, {file: files[file]}).items():
-                given = (rows_of[name][form.time], until)
+                given, ends = (rows_of[name][form.time], until), moment(until)
                 if overrun(why):
                     overruns.setdefault(name, set()).add(given)
-                elif why:  # a later entry names a task for the same run and time
+                elif why and ends is not None and ends <= entered + TASK_AHEAD:  # a task for the same run and time
                     overruns.get(name, set()).discard(given)
     rows = dict(base)
     used: set[str] = set()

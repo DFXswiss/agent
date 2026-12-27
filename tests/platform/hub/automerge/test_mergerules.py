@@ -386,7 +386,8 @@ def test_an_admin_sets_the_release_gate_of_main_and_takes_it_back(checkpoints: C
     assert gated() == ()
     assert put(checkpoints, **gate)[0] == 200
     assert (gated(), gated("DFXswiss/app"), gated(org=seed.id())) == (("main",), (), ())
-    change = {"repository": AGENT, "base": "main", "before_pulls": "all", "pulls": "all"}
+    change: dict[str, object] = {"repository": AGENT, "base": "main", "before_pulls": "all", "pulls": "all"}
+    change |= {"before_repair_ignores": False, "repair_ignores": False}
     set_, back = {"merge_after": "release_gate"}, {"merge_after": "both"}
     assert audited(checkpoints)[-1][1] == {**change, "before_merge_after": "both", **set_}
     assert put(checkpoints, **{**gate, **back})[0] == 200

@@ -415,15 +415,22 @@ def test_a_failure_the_measuring_run_folds_never_hides_behind_an_overrun(tmp_pat
     assert entries.merged(TESTS, base | {"a": ran(20, "fail")}, task).rows["a"] == ran(20, "fail", UNTIL)
 
 
-def test_a_task_named_after_a_long_overrun_keeps_the_time_for_a_newer_run(tmp_path: Path) -> None:
-    """The long line of the overrun stays beside the one with the task, whose reason is the later one."""
+@pytest.mark.parametrize(("days", "kept"), [(2, True), (4, False)])
+def test_a_task_named_after_a_long_overrun_keeps_only_a_near_time_for_a_newer_run(
+    tmp_path: Path, days: int, kept: bool
+) -> None:
+    """The long line of the overrun stays beside the one with the task, whose reason is the later one. A task takes over
+    no time further ahead than one it may set itself: that would ignore any later failure for up to 30 days."""
+    assert entries.TASK_AHEAD == timedelta(days=results.IGNORE_DAYS)
+    until = f"{at(12) + timedelta(days=days):%Y-%m-%dT%H:%M:%SZ}"
     made = Tests(tmp_path)
     made.renew("a", 10, bad=True)
-    results.ignore(made.file, "a", UNTIL, at(11), LONG_OVER)
-    results.ignore(made.file, "a", UNTIL, at(12), TASK)
+    results.ignore(made.file, "a", until, at(11), LONG_OVER)
+    results.ignore(made.file, "a", until, at(12), TASK)
     texts, base = entries.held(made.file), results.file_rows(made.file)
     assert len(texts) > 1
-    assert entries.merged(TESTS, base | {"a": ran(20, "fail")}, texts).rows["a"] == ran(20, "fail", UNTIL)
+    newer = entries.merged(TESTS, base | {"a": ran(20, "fail")}, texts).rows["a"]
+    assert newer == ran(20, "fail", until if kept else "")
 
 
 @ORDERS
