@@ -282,8 +282,9 @@ def adds_ci_text(method: str, path: str, text: str, query: str = "") -> bool:
 
 
 def person_text(method: str, path: str, text: str, query: str = "") -> bool:
-    """Whether a write request may set a label `waits-for:<login>` (module docstring): its body as sent, its decoded
-    texts and the readings of its path and query string are searched."""
+    """Whether a write request may set a label `waits-for:<login>` (module docstring): its body as sent and
+    without its percent escapes (a form), its decoded texts and the readings of its path and query string are
+    searched."""
     if method.upper() not in WRITES:
         return False
     paths = readings(path)[0]
@@ -294,4 +295,4 @@ def person_text(method: str, path: str, text: str, query: str = "") -> bool:
         body = [] if too_deep(value) else _strings(value)
     except (ValueError, RecursionError):
         body = []
-    return any(PERSON_PREFIX in found.casefold() for found in (*paths, *readings(query)[0], text, *body))
+    return any(PERSON_PREFIX in found.casefold() for found in (*paths, *readings(query)[0], *readings(text)[0], *body))

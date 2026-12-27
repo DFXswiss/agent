@@ -1021,6 +1021,8 @@ def test_a_label_that_names_a_person_is_named_for_the_hub(store_dsn: str, name: 
         ({"url": f"{ISSUE_URL}/labels", "method": "POST", "body": '["waits-for:dev-one"]'}, True),
         ({"url": ISSUE_URL, "method": "PATCH", "body": '{"labels":["\\u0077aits-for:dev-one"]}'}, True),
         ({"url": GRAPHQL_URL, "method": "POST", "body": '{"query":"mutation { x(name: \\"Waits-for:a\\") }"}'}, True),
+        ({"url": f"{ISSUE_URL}/labels", "method": "POST", "body": "labels[]=waits-for%3Adev-one"}, True),
+        ({"url": f"{ISSUE_URL}/labels", "method": "POST", "body": "labels[]=bug%3Adev-one"}, False),
         ({"url": ISSUE_URL, "method": "PATCH", "body": '{"labels":["bug"]}'}, False),
         ({"url": f"{ISSUE_URL}/labels/waits-for%3Adev-one", "method": "GET"}, False),
         ({"url": "https://example.com/x", "method": "POST", "body": "waits-for:dev-one"}, False),

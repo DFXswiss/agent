@@ -1377,7 +1377,7 @@ Each kind is built behind its own switch, and every kind starts in the one activ
 - `src/agent_cli/a38_visual.py:452`, `src/agent_cli/a38_visual.py:519` and `src/agent_hub/automerge/rules/visual_copy.py:393`: the visual review of screenshot baselines is written as a comment and read by the guard and by auto-merge.
   Replaced by: the `visual_review` record.
   Precondition: the start of the kind `visual_review`.
-- `src/agent_hub/notices/pull.py:82` and `src/agent_hub/notices/pull.py:89`, with `src/agent_hub/openpulls/store.py:263`: a notice asks the session to close a pull request with a comment that says why; since 2026-12-27 it no longer asks for a wait.
+- `CLOSE` and `CLOSE_RECORDED` of `src/agent_hub/notices/pull.py`, with the guard `src/agent_hub/openpulls/store.py`: a notice asks the session to close a pull request with a comment that says why; since 2026-12-27 it no longer asks for a wait.
   The guard of open pull requests leaves a pull request alone that waits for a person by the hub's row.
   Replaced by: a `notice` the session gives, with the reason in its sealed half (the parameter `notice` of `github.update_issue`, which records only a close).
   Precondition: the start of the kind `notice`, the switch `pull_records_notice`, with `records_decide` (section "Closing and notice records"); there the notice names `CLOSE_RECORDED` instead.
