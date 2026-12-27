@@ -13,8 +13,9 @@ the same row. The list as it stands is the CSV file with every entry on top (`me
   its row has, so an older good run of another branch does not take it back. Of one run the later entry decides.
   When `write` removed a good run because a newer bad one replaced it, a time another branch set before that good run
   holds the bad one if it is merged only then (ADR-3245 point 5).
-- **`NEW`** gives a row that never ran, **`GONE`** takes a row away with everything entered before. Its line has the
-  time of the row in the CSV file: that row is gone too, but one a later run wrote there counts again (`_stays`).
+- **`NEW`** gives a row that never ran, **`GONE`** takes a row away for good: also a later run of a branch that still
+  had the row does not bring it back, only an entry with `NEW` after it does. The line with `GONE` has the time of the
+  row in the CSV file, which stays gone then too, but one a later run wrote there counts again (`_stays`).
 
 A line has the mark of its file first and the name last. git takes a removed file and an added one for a renamed file
 when half of it is the same, compared in pieces of 64 bytes, and two branches that renamed one file differently do
@@ -37,7 +38,7 @@ import math
 import re
 import secrets
 from collections import Counter
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Collection, Iterable, Mapping
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import NamedTuple
@@ -155,11 +156,12 @@ def _one(form: Form, held: Values | None, entries: list[tuple[str, Values]]) -> 
     gone, and the files that decide it (module docstring)."""
     gone, line = max(((file, values) for file, values in entries if values[-1] == GONE), default=("", form.never))
     live = [(file, values) for file, values in entries if file > gone]
+    anew = max((file for file, values in live if values[-1] == NEW), default="")
+    if gone and not anew:
+        return None, {gone}
     if gone and held is not None and not _stays(form, held, gone, line):
         held = None
-    if held is None and not live:
-        return None, {gone}
-    used = {gone} - {""}
+    used = {gone, anew} if gone else set()
     timed: list[tuple[datetime, str, Values]] = [] if held is None else [(moment(held[form.time]) or FIRST, "", held)]
     for file, values in live:
         at = moment(values[form.time])
@@ -267,17 +269,20 @@ def write(form: Form, file: Path, base: Mapping[str, Values], new: Mapping[str, 
     """Enter what turns the list `file`, whose own rows are `base`, into the rows `new`, and tidy its folder (module
     docstring); nothing is written when nothing changes. The caller holds the list from its reading on."""
     files = held(file)
-    lines = changes(form, merged(form, base, files).rows, new)
+    rows = merged(form, base, files).rows
+    lines = changes(form, rows, new)
     if not lines:
         return
     lines |= {name: _gone(form, base.get(name)) for name, values in lines.items() if values[-1] == GONE}
-    added = _named(form, files, [lines], now)
+    went = {name for one, text in files.items() for name, values in read(form, one, text).items() if values[-1] == GONE}
+    back = _anew(form, lines, went - rows.keys())
+    added = _named(form, files, [back, lines], now)
     found = merged(form, base, files | added).rows
     if kept := {name for name in lines if found.get(name) != new.get(name)}:
-        # the row holds a run no newer one replaces: it goes, and the entry after it gives the new one
+        # the row holds a run no newer one replaces: it goes, and the entries after that give the new one
         gone = {name: _gone(form, base.get(name)) for name in kept}
         again = changes(form, {}, {name: new[name] for name in kept if name in new})
-        added = _named(form, files, [lines | gone, again], now)
+        added = _named(form, files, [back, lines | gone, _anew(form, again, kept), again], now)
     place = folder(file)
     place.mkdir(parents=True, exist_ok=True)
     for name, text in added.items():
@@ -292,11 +297,16 @@ def _gone(form: Form, held: Values | None) -> Values:
     return (*form.never[: form.time], at, *form.never[form.time + 1 : -1], GONE)
 
 
+def _anew(form: Form, lines: Rows, names: Collection[str]) -> Rows:
+    """The lines that bring those of `names` back which `lines` give a run or an ignored time."""
+    return {name: (*form.never[:-1], NEW) for name in names if name in lines and lines[name][-1] not in (NEW, GONE)}
+
+
 def _named(form: Form, files: Iterable[str], entries: Iterable[Rows], now: datetime) -> dict[str, str]:
     """The texts of new entries by their names, each later than every one before it, so that of two calls in one second
     the second one decides."""
     at = max([now.astimezone(UTC).replace(microsecond=0), *(_entered(name) + timedelta(seconds=1) for name in files)])
-    marks = ((number, secrets.token_hex(4), rows) for number, rows in enumerate(entries))
+    marks = ((number, secrets.token_hex(4), rows) for number, rows in enumerate(filter(None, entries)))
     return {
         f"{(at + timedelta(seconds=number)).strftime(STAMP)}-{mark}.csv": text_of(form, mark, rows)
         for number, mark, rows in marks

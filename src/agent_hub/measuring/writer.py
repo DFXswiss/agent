@@ -101,13 +101,19 @@ class Repository:
         same = found["tree"]["sha"] == tree and parents[-1:] == [base] and found["message"].strip() == message.strip()
         return same and _verified(found)
 
-    def _text(self, path: str, ref: str) -> str:
-        blob = self._ask("list", "GET", f"contents/{path}", params={"ref": ref})["sha"]
-        found = self._ask("list", "GET", f"git/blobs/{blob}")
+    def _list(self, path: str, ref: str) -> tuple[str, bool]:
+        """The text of the list and whether it has the folder of its entries (ADR-3245): the directory both are in
+        names them in one request."""
+        beside = self._ask("list", "GET", f"contents/{path.rpartition('/')[0]}", params={"ref": ref})
+        kinds = {(one["path"], one["type"]): one["sha"] for one in beside}
+        if (path, "file") not in kinds:
+            raise NotWritten("list_missing")
+        found = self._ask("list", "GET", f"git/blobs/{kinds[path, 'file']}")
         try:
-            return base64.b64decode(found["content"]).decode()
+            text = base64.b64decode(found["content"]).decode()
         except (binascii.Error, UnicodeDecodeError) as error:
             raise NotWritten("list_unreadable") from error
+        return text, (path.removesuffix(".csv"), "dir") in kinds
 
     def standing(self) -> Standing:
         base = self._head(BASE)
@@ -121,7 +127,8 @@ class Repository:
         """Write the commit and the pull request with the changed lines of each file (module docstring)."""
         files, newer = [], {}
         for path, lines in changes.items():
-            carried = carry(self._text(path, standing.base), lines)
+            held, entries = self._list(path, standing.base)
+            carried = carry(held, lines, entries=entries)
             newer[path] = carried.newer
             files.append({"path": path, "mode": "100644", "type": "blob", "content": carried.text})
         if all(len(newer[path]) == len(lines) for path, lines in changes.items()):
