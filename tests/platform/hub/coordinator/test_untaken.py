@@ -1,5 +1,5 @@
-"""U-HUB-coordinator, a job no session takes (ADR-3370; `machine.retold`, `store.wake`, `agent_hub.coordinator.untaken`),
-against a real PostgreSQL."""
+"""U-HUB-coordinator, a job no session takes (ADR-3370; `machine.retold`, `store.wake`,
+`agent_hub.coordinator.untaken`), against a real PostgreSQL."""
 
 from __future__ import annotations
 
@@ -97,7 +97,7 @@ def test_the_device_is_told_of_an_undelivered_job_at_growing_intervals(ops: Ops,
 def test_a_hub_that_was_down_tells_the_device_once() -> None:
     now = datetime.fromisoformat("2026-12-27T12:00:00+00:00")
     order = machine.Order(id=UUID(int=1), kind=machine.REVIEW_1, head="a" * 40, at=now)
-    assert machine.retold(order, now + machine.DELIVERY_BOUND) == order
+    assert machine.retold(order, now + timedelta(minutes=15)) == order
     late = machine.retold(order, now + timedelta(hours=8))
     assert (late.overdue, late.told) == (True, 5)
     assert machine.retold(late, now + timedelta(hours=8, minutes=1)) == late

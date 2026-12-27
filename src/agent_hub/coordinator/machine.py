@@ -753,8 +753,8 @@ class Order:
     """The newest main session the hub started for this job because the task's newest main session had ended or did not
     take the job (`store.wake`)."""
     told: int = 0
-    """How often the device was told of the undelivered job again after it became `overdue` (`retold`); kept only when it
-    was, as `starts`."""
+    """How often the device was told of the undelivered job again after it became `overdue` (`retold`); kept only when
+    it was, as `starts`."""
     starts: int = 0
     """How many main sessions the hub started for this job before `woken`; each more waits longer (`start_wait`)."""
     involved: tuple[tuple[str, str], ...] = ()
@@ -1444,7 +1444,8 @@ def _unconfirmed(facts: Facts, state: State, now: datetime) -> State:
 
 def growing(times: int) -> timedelta:
     """The wait after `times` repetitions: 15, 30, 60 and then every 120 minutes (`FIX_WAIT`), as `_idle` counts."""
-    return min(DELIVERY_BOUND * 2 ** min(times, REST_DOUBLINGS), FIX_WAIT)
+    wait: timedelta = min(DELIVERY_BOUND * 2 ** min(times, REST_DOUBLINGS), FIX_WAIT)
+    return wait
 
 
 def retold(order: Order, now: datetime) -> Order:
