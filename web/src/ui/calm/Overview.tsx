@@ -45,6 +45,8 @@ export interface OverviewProps {
   readonly total?: number;
   readonly limit?: number;
   readonly allTo?: string;
+  /** What the link to the sub-page carries in the history entry (`location.state`), for example where it was shown. */
+  readonly allState?: unknown;
   readonly remainder?: Remainder;
   /** The figures side by side in one wrapping row, each as wide as it is, instead of the grid of the summary: for a
    *  figure that stands beside the controls of its chart (the start page of net free, ADR-1189). */
@@ -113,7 +115,13 @@ export function Overview(props: OverviewProps) {
       {((allTo !== undefined && total > limit) || (remainder !== undefined && 'to' in remainder)) && (
         <div className="flex min-w-0 flex-wrap gap-x-6" data-testid={`${testId}.more`}>
           {allTo !== undefined && total > limit && (
-            <Link className={LINK} to={allTo} data-testid={`${testId}.show-all`} data-total={total}>
+            <Link
+              className={LINK}
+              to={allTo}
+              state={props.allState}
+              data-testid={`${testId}.show-all`}
+              data-total={total}
+            >
               {t('calm.overview.show-all', { count: formatNumber(total, locale) })}
             </Link>
           )}

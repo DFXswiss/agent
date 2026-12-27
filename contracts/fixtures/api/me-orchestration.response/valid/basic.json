@@ -1,0 +1,53 @@
+{
+  "caller": {
+    "agent_id": "01930030-0000-7000-8000-000000000030",
+    "name": "laptop"
+  },
+  "claim": {
+    "holder": {
+      "agent_id": "01930030-0000-7000-8000-000000000030",
+      "name": "laptop"
+    },
+    "own": true,
+    "since": "2026-12-26T12:00:00.000Z",
+    "expires_at": "2026-12-26T12:30:00.000Z",
+    "way": "taken"
+  },
+  "leads": [
+    {
+      "target": {
+        "task_id": "01930020-0000-7000-8000-000000000020"
+      },
+      "holder": {
+        "agent_id": "01930030-0000-7000-8000-000000000030",
+        "name": "laptop"
+      },
+      "own": true,
+      "since": "2026-12-26T12:00:00.000Z",
+      "until": "2026-12-26T12:30:00.000Z",
+      "way": "set"
+    },
+    {
+      "target": {
+        "repo": "example-org/example-repo",
+        "number": 42
+      },
+      "holder": {
+        "agent_id": null,
+        "name": "hosted"
+      },
+      "own": false,
+      "since": "2026-12-26T12:00:00.000Z",
+      "until": "2026-12-26T12:30:00.000Z",
+      "way": "handed_over"
+    }
+  ],
+  "leads_cut": false,
+  "watched": [
+    {
+      "task_id": "01930020-0000-7000-8000-000000000020",
+      "since": "2026-12-26T12:00:00.000Z"
+    }
+  ],
+  "watched_cut": false
+}

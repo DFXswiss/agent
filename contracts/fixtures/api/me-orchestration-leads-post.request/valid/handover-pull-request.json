@@ -1,0 +1,11 @@
+{
+  "action": "handover",
+  "target": {
+    "repo": "example-org/example-repo",
+    "number": 42
+  },
+  "to": {
+    "name": "hosted"
+  },
+  "force": true
+}

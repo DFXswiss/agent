@@ -17,6 +17,7 @@ import { REFRESH_MS, useSessionWorkvms } from '../../src/ui/screens/session/Work
 import { consumptionBody } from '../core/consumption/world';
 import { type TaskWorld, taskWorld } from '../core/tasks/world';
 import { MAIN, mount, TASK } from './chat-world';
+import { explained } from './explained';
 
 afterEach(() => vi.useRealTimers());
 
@@ -306,7 +307,7 @@ describe('work VM panel of the session', () => {
     await panel(() => answer([measured('wvm-0000000b', OTHER, 300_000, '2026-11-21T11:30:00.000Z')]));
     await phase('none');
     expect(screen.getByTestId('workvm.panel.state')).toHaveTextContent('none measured');
-    expect(screen.getByTestId('workvm.panel.note')).toHaveTextContent('No work VM of this session has been measured.');
+    expect(explained('workvm.panel.info')).toContain('requests a work VM as soon as it needs to run something');
     expect(screen.queryByTestId('workvm.panel.countdown')).toBeNull();
     // the other session's VM counts for the task only
     expect(screen.getByTestId('times')).toHaveTextContent('ready 0 300000 1');
@@ -325,7 +326,7 @@ describe('work VM panel of the session', () => {
     await act(async () => fail());
     await phase('unknown');
     expect(screen.getByTestId('workvm.panel.state')).toHaveTextContent('could not be read');
-    expect(screen.getByTestId('workvm.panel.note')).toHaveTextContent('keeps no log of a work VM');
+    expect(explained('workvm.panel.info')).toContain('keeps no log of a work VM');
   });
 
   it('counts down while the request is open', async () => {

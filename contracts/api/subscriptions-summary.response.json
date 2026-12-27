@@ -2,11 +2,33 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/subscriptions-summary.response.json",
   "title": "GET /v1/me/subscriptions/summary response",
-  "description": "The figures of \"My subscriptions\", computed by the hub once (03-api.md section 4.8, ADR-091 sections 3b-3d): `at` the hub's time they are computed at, then the same figures with the switch \"Fable\" off (`general`) and on (`fable`). The page and the agent tool show them as they are.",
+  "description": "The figures of \"My subscriptions\", computed by the hub once (03-api.md section 4.8, ADR-091 sections 3b-3d): `at` the hub's time they are computed at, then the same figures with the switch \"Fable\" off (`general`) and on (`fable`). The page and the agent tool show them as they are. The hub makes the figures after the request (SUB-SUMMARY-ORDER): an answer with `order` holds none yet, and the client asks again with its `id`.",
   "type": "object",
   "properties": {
     "at": {
       "$ref": "../common.json#/$defs/time"
+    },
+    "order": {
+      "description": "SUB-SUMMARY-ORDER (ADR-2721 point 10): the figures are not made yet, `general` and `fable` are null. `id`: the order the hub keeps for them, sent as the query parameter `order` to fetch them; `state`: `waiting` while other orders are made before it, `working` while it is made. Absent when the answer holds the figures, and from an older hub.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{22}$"
+        },
+        "state": {
+          "type": "string",
+          "enum": [
+            "waiting",
+            "working"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "state"
+      ],
+      "additionalProperties": false
     },
     "owner_requests": {
       "description": "the subscriptions that ask the caller to act, once for both variants (SUB-REFUSED): an own record the hub verifies whose `need` names a blocker, a token file that cannot be read; `subscriptions` their keys as `subscriptions[].key` names them, in the order of the rows, `count` their number - the figure \"Action needed\" of the page and its list \"Waiting for your login or check\"; an older hub sends none",
@@ -33,7 +55,7 @@
       "additionalProperties": false
     },
     "general": {
-      "description": "Null only when the request asked for `variant=fable` (SUB-VARIANT).",
+      "description": "Null only when the request asked for `variant=fable` (SUB-VARIANT) or the figures are not made yet (`order`).",
       "anyOf": [
         {
           "$ref": "#/$defs/variant"
@@ -44,7 +66,7 @@
       ]
     },
     "fable": {
-      "description": "Null only when the request asked for `variant=general` (SUB-VARIANT).",
+      "description": "Null only when the request asked for `variant=general` (SUB-VARIANT) or the figures are not made yet (`order`).",
       "anyOf": [
         {
           "$ref": "#/$defs/variant"
@@ -58,7 +80,7 @@
       "$ref": "#/$defs/urgency_holds"
     },
     "history_page": {
-      "description": "SUB-COURSE-PAGED (ADR-2469): with a course, how far its pages reach. The hub reads the prepared rows of the course of at most a page of subscriptions per request and sums it with the pages before (the hub computes every figure): `history` of both variants is the course of the `counted` subscriptions of the pages so far, of `total`; `next` the `cursor` of the next page, null when the course is complete; `restarted` true when the cursor asked for was not continued (an unknown or expired pass, or the subscriptions changed) and this is the first page of a new pass. `prepared` false while the hub still prepares the course of older measurements, so that a step may miss its value (SUB-COURSE-PREPARED; an older hub sends none, its course misses none). A client never shows a course with `next` set or `prepared` false as complete. Absent without a course and from an older hub, whose course is complete.",
+      "description": "with a course, how much of it the answer holds. This hub sends the whole course in one answer (SUB-SUMMARY-ORDER): `next` null, `counted` equal to `total`, `restarted` false. An earlier hub sent it in pages (SUB-COURSE-PAGED, ADR-2469): `history` of both variants is the course of the `counted` subscriptions of the pages so far, of `total`; `next` the `cursor` of the next page, null when the course is complete; `restarted` true when the cursor asked for was not continued (an unknown or expired pass, or the subscriptions changed) and this is the first page of a new pass. `prepared` false while the hub still prepares the course of older measurements, so that a step may miss its value (SUB-COURSE-PREPARED; an older hub sends none, its course misses none). A client never shows a course with `next` set or `prepared` false as complete. Absent without a course and from an older hub, whose course is complete.",
       "type": "object",
       "properties": {
         "next": {

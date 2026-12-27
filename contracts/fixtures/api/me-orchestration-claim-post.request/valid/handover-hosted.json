@@ -1,0 +1,6 @@
+{
+  "action": "handover",
+  "to": {
+    "name": "hosted"
+  }
+}
