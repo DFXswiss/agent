@@ -283,7 +283,7 @@ def _gave_none(item: ItemContext, body: QuotaBody, subscription: UUID | None, fe
     if record is not None and body.failure is not None:
         outcomes.fail(item.connection, record=record, owner=owner, cause=body.failure, at=fetched, device=item.device)
     elif record is not None:
-        outcomes.ended(item.connection, record=record, owner=owner, at=fetched)
+        outcomes.ended(item.connection, record=record, owner=owner, kind=kind, at=fetched)
     return body.failure is not None
 
 

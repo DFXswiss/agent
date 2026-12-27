@@ -79,7 +79,10 @@ FAIL = (
     " ON CONFLICT (credential_id) DO UPDATE SET cause = EXCLUDED.cause, failed_at = EXCLUDED.failed_at,"
     " device_id = EXCLUDED.device_id WHERE hub.subscription_failure.failed_at <= EXCLUDED.failed_at"
 )
-END = "DELETE FROM hub.subscription_failure WHERE credential_id = %s AND owner_id = %s AND failed_at <= %s"
+END = (
+    "DELETE FROM hub.subscription_failure x WHERE x.credential_id = %s AND x.owner_id = %s AND x.failed_at <= %s"
+    " AND EXISTS (SELECT 1 FROM hub.credential c WHERE c.id = x.credential_id AND c.kind = %s)"
+)
 FAILURES = "SELECT credential_id, cause, failed_at FROM hub.subscription_failure WHERE credential_id = ANY(%s::uuid[])"
 EXPIRE = (
     "INSERT INTO hub.subscription_failure (credential_id, owner_id, cause, failed_at)"
@@ -112,9 +115,10 @@ def fail(connection: Connection, *, record: UUID, owner: UUID, cause: str, at: d
     connection.execute(FAIL, names)
 
 
-def ended(connection: Connection, *, record: UUID, owner: UUID, at: datetime) -> None:
-    """End the failure of a record that was read at `at` (module docstring)."""
-    connection.execute(END, (record, owner, at))
+def ended(connection: Connection, *, record: UUID, owner: UUID, kind: str, at: datetime) -> None:
+    """End the failure of a record that was read at `at` (module docstring). `kind`: the kind the report reads; a
+    renewal report of the second program names no family and is about no reading, so it ends nothing."""
+    connection.execute(END, (record, owner, at, kind))
 
 
 def failures(connection: Connection, records: Iterable[UUID | str]) -> dict[UUID, dict[str, Any]]:

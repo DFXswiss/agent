@@ -22,7 +22,7 @@ UNUSABLE = {"usable": False, "binding": None, "release": None}
 def _report(meter: Meter, record: str | None, at: str, *, family: str | None = None, **extra: Any) -> None:
     """A refused reading of a record of the writer (None: the own one), or with `windows` one that worked."""
     body: dict[str, Any] = {"owner_id": meter.scene.writer.id, "fetched_at": at, **extra}
-    if "windows" not in extra:
+    if not {"windows", "failure"} & set(extra):
         body["unavailable"] = True
     named = {} if record is None else {"subscription_id": record}
     of = {} if family is None else {"family": family}
@@ -101,6 +101,10 @@ def test_a_renewal_of_the_second_program_says_nothing_about_a_refused_reading(me
     worked: it ends the need of the renewal, never the one of the reading."""
     writer = meter.scene.writer
     record = _record(meter, writer, PROGRAM)
+    # nor about a measurement that failed: the record would else have no outcome and leave every list
+    _report(meter, record, meter.time(-50), family="openai", failure="unreachable")
+    _report(meter, record, meter.time(-45))
+    assert _listed(writer)[record]["failure"]["cause"] == "unreachable"
     failed = {"cause": "renewal_failed", "blocker": "manual"}
     _report(meter, record, meter.time(-40), need=failed)
     _report(meter, record, meter.time(-35), family="openai")
