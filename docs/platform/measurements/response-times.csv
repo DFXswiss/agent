@@ -859,7 +859,7 @@ POST /v1/orgs/{org}/credentials/rotations/{id}/records,2.2,2026-12-25T02:13:46.2
 
 GET /v1/orgs/{org}/deploy-attention,2.2,2026-12-26T10:53:26.534Z,
 
-GET /v1/orgs/{org}/devices,15.9,2026-12-26T11:07:19.334Z,
+GET /v1/orgs/{org}/devices,13.4,2026-12-27T00:56:16.483Z,
 
 PUT /v1/orgs/{org}/devices/{device}/operator-root,8.3,2026-12-26T14:00:27.910Z,
 
@@ -1383,7 +1383,7 @@ GET /v1/workgroups/{wg}/deploy-targets,2.4,2026-12-26T10:53:08.488Z,
 
 POST /v1/workgroups/{wg}/deploy-targets,3.1,2026-12-26T10:53:38.757Z,
 
-GET /v1/workgroups/{wg}/device-candidates,3.4,2026-12-26T21:04:34.831Z,
+GET /v1/workgroups/{wg}/device-candidates,18.4,2026-12-27T00:56:24.336Z,
 
 PUT /v1/workgroups/{wg}/host,2.9,2026-12-26T09:27:04.050Z,
 
