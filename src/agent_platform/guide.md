@@ -1401,6 +1401,25 @@ agent-platform pr ci-start <owner>/<name>#<n> --head <sha> --check <check>  # st
 agent-platform pr ci-starts <owner>/<name>#<n>                              # one page of the starts with their state and reason; --before <start> for older ones
 ```
 
+**Start and re-run GitHub workflows** (contracts/changes/WORKFLOW-RUNS.md): `workflow-run start` has the hub start a permitted workflow, `workflow-run rerun` has it run a finished run again (the failed jobs; `--all`: every job).
+Use them for what a task cannot start itself: a missing heavy suite on the head of develop, staging or main, or a red run there whose cause is gone.
+`workflow-run list` shows which workflows of a repository are permitted on which branches (`pull`: the branch of an open pull request) and the newest runs the hub keeps.
+No workflow whose name holds deploy, release, prd, prod, production or publish is ever permitted.
+On develop, staging and main you need your user's admin right in the organization; on the branch of a pull request write rights in a workgroup of its task are enough.
+On the branch of a pull request nothing starts or runs again before a clean Review 1 of its current head (`review1_missing`), nor while another orchestrator of your user leads the pull request (`led_by_other`).
+One heavy run at a time holds a branch, whoever started it: a second one is refused (`run_active`) with the `run_id` or the `request` in its way; wait for its end instead of asking again and again.
+`runs_unknown` means that the hub's copy of the runs is not current, `head_unknown` the same of the pull request, and `not_the_head` that its head moved: ask again later.
+A re-run keeps the inputs of its run: one the hub cannot vouch for is refused (`inputs_unknown`), so start the workflow anew.
+The hub stores a request at once and sends it within seconds, at most once: `workflow-run show` tells `queued`, `sent` with the run, `refused` with the reason, or `unsettled` (GitHub may have started it: look at `workflow-run list` before you ask anew).
+Your user's local agents and hosted orchestrator have these commands alike; an agent acting as a session of a task is refused (`mode_needs_instruction`).
+
+```
+agent-platform workflow-run list --repo <owner>/<name> --branch develop     # permitted workflows with their branches, the newest kept runs; --org <org_id>
+agent-platform workflow-run start --repo <owner>/<name> --workflow platform-web.yml --branch develop  # one start; --key <key> repeats a request, --org <org_id>
+agent-platform workflow-run rerun --repo <owner>/<name> --run <run_id>      # the failed jobs of a finished run again; --all: every job
+agent-platform workflow-run show <request_id>                               # state, reason and the run it made
+```
+
 ```
 agent-platform merge target <owner>/<name>#<n> --wg <wg_id>          # base, head, state, draft as the hub keeps them: what you confirm
 agent-platform merge request <owner>/<name>#<n> --wg <wg_id> --base develop --head <sha>   # the full head sha; --release for staging or main; --key <key> repeats a request
@@ -1492,8 +1511,9 @@ Nothing merges while the
 workgroup's switch is off or names no merge account (`wg auto-merge`, a company account of the organization, set by
 its admins).
 It never merges into `staging` or `main` - people merge the releases - and never a pull request that
-changes a protected path (the workflows, the guard and its configuration, the auto-merge driver): those stay with a
-person.
+changes a protected path (every file below `.github/`, the guard and its configuration, the hub's CI configuration
+`.agent/ci.json`, and the code that decides and carries out the merges with its documents and contracts): those stay
+with a person.
 `pr show` and `pr list` carry each link's `auto_merge` as the hub decided it (`setting`, `conditions`,
 `effective`, `state`: `waiting`, `merging`, `merged`, `stopped`; `reason`: the first condition missing, such as `guard`,
 `review2`, `checks`, `release_base`, `protected_path`; `refusals`) and `auto_merge_line` (`Auto-merge: waiting -

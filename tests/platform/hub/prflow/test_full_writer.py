@@ -88,8 +88,14 @@ class Provider:
 class Scope:
     """The installation's scope (`github_access.Scope`): `REPO` alone, once GitHub reported it."""
 
-    def __init__(self, *, known: bool = True) -> None:
-        self.known = known
+    def __init__(self, *, known: bool = True, undecided: str = "") -> None:
+        self.known, self.undecided = known, undecided
+
+    def seen(self) -> Scope:
+        return self
+
+    def decides(self, repo: str) -> bool:
+        return self.known and repo != self.undecided
 
     def reaches(self, repo: str) -> bool:
         return self.known and repo.lower() == REPO
@@ -189,6 +195,22 @@ def test_another_organization_or_a_repository_outside_the_scope_is_refused_befor
     with pytest.raises(live.WriteRefused, match=code):
         writer(provider).write(write(kind, **changes))
     assert (provider.asked, provider.sent) == ([], [])
+
+
+@pytest.mark.parametrize("kind", sorted(plan.WRITES))
+def test_a_write_to_an_account_github_did_not_answer_for_is_planned_again(kind: str) -> None:
+    """ADR-2842: such a write is unsent, never refused for good."""
+    provider = Provider()
+    scope = Scope(undecided="example-org/elsewhere")
+    with pytest.raises(live.WriteRefused, match=f"^{live.SCOPE_UNKNOWN}$") as raised:
+        writer(provider, scope).write(write(kind, repo="example-org/elsewhere"))
+    assert (raised.value.unsent, raised.value.limited) == (True, False)
+    assert (provider.asked, provider.sent) == ([], [])
+    orgs = live.OrgWriters({ORG: writer(provider, scope)})
+    assert [orgs.decides(ORG, repo) for repo in (REPO, "example-org/elsewhere")] == [True, False]
+    assert not orgs.decides(UUID(int=7), REPO)  # no writer of that organization
+    asked = ((ORG, REPO), (ORG, "example-org/elsewhere"), (UUID(int=7), REPO), (None, REPO))
+    assert [orgs.undecided(org, repo) for org, repo in asked] == [False, True, False, False]
 
 
 def test_a_start_without_light_workflows_sends_nothing() -> None:

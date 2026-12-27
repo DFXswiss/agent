@@ -9,6 +9,7 @@ from typing import Any
 import pytest
 
 from agent_doubles.github.repos import SeedError, World
+from agent_runner.github import rebase
 
 REPO = "octo-org/hello"
 READER = "classic-reader"  # not a secret: the double only compares it
@@ -212,3 +213,47 @@ def test_the_old_name_of_a_renamed_repository_redirects(
 def test_fork_seeds_are_checked(data: dict[str, Any], text: str) -> None:
     with pytest.raises(SeedError, match=text):
         World().seed(data)
+
+
+def test_update_refs_moves_a_branch_only_from_the_commit_it_names(
+    start_github: Callable[..., Any], seed: Callable[[], Any]
+) -> None:
+    """The mutation `updateRefs` as the runner sends it (`rebase.MOVE`): `beforeOid` is the lease."""
+    gh = start_github(forked_seed(seed))
+    fork = "/repos/octo-user/hello-mine"
+    main = gh.get(f"{fork}/git/ref/heads/main", token=READER)["object"]["sha"]
+    tree = gh.get(f"{fork}/git/commits/{main}", token=READER)["tree"]["sha"]
+
+    def commit(message: str) -> str:
+        body = {"message": message, "tree": tree, "parents": [main]}
+        return str(gh.api("POST", f"{fork}/git/commits", body, token=READER).json()["sha"])
+
+    one, other = commit("One."), commit("Other.")
+    gh.api("POST", f"{fork}/git/refs", {"ref": "refs/heads/work", "sha": one}, token=READER)
+    node = gh.get(fork, token=READER)["node_id"]
+    values = {"repository": node, "name": "refs/heads/work", "before": one, "after": other}
+
+    def move(**changed: Any) -> Any:
+        body = {"query": rebase.MOVE, "variables": {**values, **changed}}
+        return gh.api("POST", "/graphql", body, token=READER).json()
+
+    def refusal(**changed: Any) -> str:
+        return str(move(**changed)["errors"][0]["type"])
+
+    def head() -> str:
+        return str(gh.get(f"{fork}/git/ref/heads/work", token=READER)["object"]["sha"])
+
+    assert refusal(before=main) == refusal(name=1) == refusal(name="refs/heads/none") == "UNPROCESSABLE"
+    assert refusal(after="0" * 40) == "UNPROCESSABLE"
+    assert refusal(repository="none") == "NOT_FOUND"
+    parent = gh.get(f"/repos/{REPO}", token=READER)["node_id"]
+    assert refusal(repository=parent) == "NOT_FOUND"  # the token only reads the parent
+    assert head() == one
+    assert move() == {"data": {"updateRefs": {"clientMutationId": None}}}
+    assert head() == other
+    assert refusal() == "UNPROCESSABLE"  # the branch has moved: never a second time from the same commit
+    # the lease is the field of the mutation, not the variable: a text without it overwrites, as at GitHub
+    bare = {"query": rebase.MOVE.replace("beforeOid: $before, ", ""), "variables": {**values, "after": one}}
+    assert bare["query"] != rebase.MOVE
+    assert "errors" not in gh.api("POST", "/graphql", bare, token=READER).json()
+    assert head() == one

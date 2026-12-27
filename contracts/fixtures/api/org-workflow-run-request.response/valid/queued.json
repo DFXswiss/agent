@@ -1,0 +1,17 @@
+{
+  "id": "0193002d-0000-7000-8000-000000000001",
+  "repo": "dfxswiss/agent",
+  "action": "start",
+  "workflow": "platform-web.yml",
+  "branch": "develop",
+  "number": null,
+  "head_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "run_id": null,
+  "failed_only": null,
+  "actor_id": "0193002d-0000-7000-8000-000000000002",
+  "state": "queued",
+  "reason": null,
+  "created_at": "2026-12-26T10:00:00.000Z",
+  "ended_at": null,
+  "run": null
+}
