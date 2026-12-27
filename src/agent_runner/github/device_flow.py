@@ -290,15 +290,18 @@ class Account:
 
 def parse_request(body: dict[str, Any]) -> Request:
     """The body of the request (module docstring); `ConnectFailed` for anything else."""
-    invalid = ConnectFailed("upstream_error", "step=request kind=body")
+
+    def invalid() -> ConnectFailed:
+        return ConnectFailed("upstream_error", "step=request kind=body")
+
     app = body.get("app")
     if set(body) - BODY_KEYS or ("token" in body and "app" in body) or ("app" in body and app not in APPS):
-        raise invalid
+        raise invalid()
     for name in ("identity_id", "org_id", "release_wg"):
         if name in body and not (isinstance(body[name], str) and UUID_RE.fullmatch(body[name])):
-            raise invalid
+            raise invalid()
     if not isinstance(body.get("signing_key", False), bool):
-        raise invalid
+        raise invalid()
     token = body.get("token")
     if "token" in body and (not isinstance(token, str) or not TOKEN_RE.fullmatch(token)):
         raise ConnectFailed("token_invalid", "step=request kind=token")

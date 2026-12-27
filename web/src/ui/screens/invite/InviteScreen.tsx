@@ -279,7 +279,8 @@ export function InviteScreen() {
                 disabled={step.step === 'create_passkey'}
                 data-testid="invite.display-name"
               />
-              <p id="invite-display-name-hint" className="text-sm text-gray-700">
+              {/* who sees the name is a consent: it stays in the open (C15) */}
+              <p id="invite-display-name-hint" className="text-sm text-gray-700" data-testid="invite.display-name.hint">
                 {t('invite.name.hint')}
               </p>
               {nameInvalid && (
@@ -289,7 +290,6 @@ export function InviteScreen() {
               )}
             </>
           )}
-          <p>{t('invite.create.explain')}</p>
           <button
             type="submit"
             className={PRIMARY}
