@@ -60,17 +60,22 @@ BLOCKING = ("develop", "staging")
 """A red CI on one of these branches blocks every merge there (ADR-1035 section 6)."""
 NO_JIT: LiteralString = overview.NO_JIT
 """Run before the statement of `summary` and of `pulls`, in the route's transaction (`agent_hub.pulls.routes._read`,
-`SET LOCAL` ends with it): the planner's estimate of the tests of `review_source.hidden` (up to four probes of
-`core_review_number` per pull request, over every open one for the summary's `merge_ready` and over a page of
+`SET LOCAL` ends with it): the planner's estimate of the tests of the review columns (then up to four probes
+of `core_review_number` per pull request, over every open one for the summary's `merge_ready` and over a page of
 `PULLS_MAX` for the list) passes `jit_above_cost`, and compiling took 44 of the list's 61 ms in the database at 50
 repositories of 1,000 open pull requests on one core, which put both reads over 100 ms (ADR-1191; as
 `overview.NO_JIT`, `agent_hub.monitoring.capacity._no_jit` and `agent_hub.models.access.NO_JIT` found for theirs)."""
+PREPARE = False
+"""The statement of `summary` and of `pulls` is never prepared (as `overview._prepare`): PostgreSQL plans it with its
+parameters each time, in less than 1 ms, and never keeps a generic plan. Prepared, a connection changed to the generic
+plan after some calls: at 50 repositories of 1,000 open pull requests the list with `task=none` then took 17.5 ms where
+the plan for its parameters takes 5.2 ms (ADR-1191)."""
 
 _SHOWN = review_source.SHOWN
 """The review columns, `merge_ready` and the class as a page answers them (`review_source.SHOWN` over the join
 `SHOWN_JOIN`, the parameter `%(records)s` of `review_source.params`)."""
-SHOWN_JOIN: LiteralString = review_source.join()
-"""The tests `PULL_COLUMNS` reads, once per row (`review_source.join`)."""
+SHOWN_JOIN: LiteralString = review_source.join_once()
+"""The tests `PULL_COLUMNS` reads, once per row and from one lookup of its reviews (`review_source.join_once`)."""
 PULL_COLUMNS: LiteralString = (
     "p.id, r.full_name, r.alias, p.number, p.title, p.author, p.draft, p.labels, p.state, p.base, p.head, p.head_sha,"
     " p.merged_by, p.created_at, p.updated_at, p.merged_at, p.closed_at, p.review_decision, p.mergeable,"
@@ -105,34 +110,54 @@ COUNT_COLUMNS: LiteralString = (
     " count(*) FILTER (WHERE p.counted AND p.class = 'draft') AS draft,"
     " count(*) FILTER (WHERE p.counted AND p.class = 'conflict') AS conflict,"
     " count(*) FILTER (WHERE p.counted AND p.class = 'red') AS red,"
-    " count(*) FILTER (WHERE p.counted AND "
-    + review_source.ready((review_source.hidden(1, None), review_source.hidden(2, None)))
-    + ") AS merge_ready,"
     " count(*) FILTER (WHERE p.counted AND p.class = 'superseded') AS superseded,"
     " count(*) FILTER (WHERE p.release) AS release"
 )
-"""The counts of the open pull requests `p` (`COUNTS`). The summary counts them once over the open pull requests of
-the listed repositories (`c`, each repository by its own range of an index: grouped over all of them at once, the
+"""The counts of the open pull requests `p` (`COUNTS`) without `merge_ready` (`READY`), over columns the index
+`core_pull_open_counts` holds. The summary counts them once over the open pull requests of
+the listed repositories (`c`, each repository by its own range of that index: grouped over all of them at once, the
 planner may sort every open pull request in a file first, 100 ms at 50,000, ADR-1191) and once over those the caller
 ignores (`x`, from the caller's few rows by `core_pull_ignore_user`, each pull request by its key) and answers the
 difference: a probe per pull request would cost the summary its 100 ms (ADR-1137 section 7)."""
+READY: LiteralString = "p.counted AND " + review_source.ready(("h.review1_hidden", "h.review2_hidden"))
+"""Whether the summary counts `p` as `merge_ready`, over the tests of `READY_JOIN`. They read the review columns, which
+no index holds, so the summary counts these in a read of their own (`m`) over the classes `READY_CLASSES` alone: beside
+the other counts they made the summary read all 50,000 rows of the table instead of the index (ADR-1191)."""
+READY_JOIN: LiteralString = review_source.join_once(None)
+"""The tests `READY` reads; the summary lists coordinated repositories only."""
+READY_CLASSES = ("merge_ready", "superseded")
+"""The classes of a counted pull request whose stored `merge_ready` can be true (`agent_hub.pulls.derive.derive` writes
+both together: `superseded` and `release` come before `merge_ready`, every class between them excludes it, and a
+release pull request is not counted)."""
 
 SUMMARY: LiteralString = (
     "WITH listed AS MATERIALIZED (SELECT r.id, r.full_name, r.alias, r.github_id, r.private, r.default_branch,"
     " r.listed_at, r.read_at, r.read_error, r.open_issues, r.reader, r.reconcile_seconds, r.reader_reset_at"
     " FROM hub.core_repo r WHERE r.org_id = %(org)s AND r.unlisted_at IS NULL AND r.coordinated),"
-    " x AS (SELECT p.repo_id, " + COUNT_COLUMNS + ", count(*) AS ignored"
+    " x AS (SELECT p.repo_id, "
+    + COUNT_COLUMNS
+    + ", count(*) FILTER (WHERE "
+    + READY
+    + ") AS merge_ready, count(*) AS ignored"
     " FROM hub.core_pull_ignore i JOIN hub.core_pull p ON p.id = i.core_pull_id"
-    " WHERE i.user_id = %(user)s AND i.removed_at IS NULL AND p.state = 'open' GROUP BY p.repo_id)"
+    + READY_JOIN
+    + " WHERE i.user_id = %(user)s AND i.removed_at IS NULL AND p.state = 'open' GROUP BY p.repo_id)"
     " SELECT r.id, r.full_name, r.alias, r.github_id, r.private, r.default_branch, r.listed_at, r.read_at,"
     " r.read_error, r.open_issues, r.reader, r.reconcile_seconds, r.reader_reset_at,"
     " c.open - coalesce(x.open, 0), c.draft - coalesce(x.draft, 0), c.conflict - coalesce(x.conflict, 0),"
-    " c.red - coalesce(x.red, 0), c.merge_ready - coalesce(x.merge_ready, 0), c.superseded - coalesce(x.superseded, 0),"
+    " c.red - coalesce(x.red, 0), m.merge_ready - coalesce(x.merge_ready, 0), c.superseded - coalesce(x.superseded, 0),"
     " c.release - coalesce(x.release, 0), b.branches, coalesce(x.ignored, 0)"
     " FROM listed r LEFT JOIN x ON x.repo_id = r.id CROSS JOIN LATERAL (SELECT "
     + COUNT_COLUMNS
     + " FROM hub.core_pull p"
     " WHERE p.repo_id = r.id AND p.state = 'open') c"
+    " CROSS JOIN LATERAL (SELECT count(*) AS merge_ready FROM hub.core_pull p"
+    + READY_JOIN
+    + " WHERE p.repo_id = r.id AND p.state = 'open' AND p.class IN ('"
+    + "', '".join(READY_CLASSES)
+    + "') AND "
+    + READY
+    + ") m"
     " CROSS JOIN LATERAL (SELECT coalesce(jsonb_agg(jsonb_build_object('name', b.name, 'head_sha', b.head_sha,"
     " 'ci', b.ci, 'ci_counts', b.ci_counts, 'read_at', b.read_at) ORDER BY b.listed_at, b.name), '[]'::jsonb)"
     " AS branches FROM hub.core_branch b WHERE b.repo_id = r.id AND b.unlisted_at IS NULL) b"
@@ -326,7 +351,8 @@ def summary(connection: Any, org: UUID, user: UUID, *, records: bool = False) ->
     """`GET /v1/orgs/{org}/pulls/summary` (module docstring): the counts of `user`, without what `user` ignores;
     `records` is the switch `records_decide` (`review_source.params`)."""
     connection.execute(NO_JIT)
-    rows = connection.execute(SUMMARY, {"org": org, "user": user, **review_source.params(records)}).fetchall()
+    params = {"org": org, "user": user, **review_source.params(records)}
+    rows = connection.execute(SUMMARY, params, prepare=PREPARE).fetchall()
     repos: list[dict[str, Any]] = []
     totals = dict.fromkeys((*COUNTS, "open_issues"), 0)
     for row in rows:
@@ -443,7 +469,7 @@ def pulls(connection: Any, org: UUID, user: UUID, found: Filter, *, records: boo
         + " ORDER BY p.repo_id DESC, p.number DESC"
     )
     connection.execute(NO_JIT)
-    rows = connection.execute(query, params).fetchall()
+    rows = connection.execute(query, params, prepare=PREPARE).fetchall()
     page = rows[:PULLS_MAX]
     items = [
         {**_pull(row, counts), "ignored": found.ignored if found.counted_as is None else row[PULL_WIDTH]}

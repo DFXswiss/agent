@@ -2908,6 +2908,7 @@
   },
   "src/agent_hub/pulls/lists.py": {
    "MAX_ROWS": "answer",
+   "MAX_BYTES": "size",
    "MAX_ENTRY_BYTES": "size",
    "MAX_DURATION": "integer",
    "MAX_CORES": "integer"
