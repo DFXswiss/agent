@@ -7,7 +7,8 @@ All changes are additive.
 - The frames `run.open`, `run.data`, `run.credit`, `run.close`, `run.paired` and `run.closed` of `GET /v1/device/ws` take the phase `calls` beside `workspace` and `result`.
   Its `placement` is a row of `hub.work_placement` (contracts/changes/ML-18-WORK-PLACED.md), not a run's attempt.
   An end is admitted once, when it opens, for the placement's recorded source (role `source`) or target (role `target`) while the placement is `running` and its lease lives; every other end gets `run.closed {reason: not_found}`.
-  Fragments of at most 40 KiB, the credit window of 16, `ENDS_PER_SOCKET`, `PAIR_SECONDS` and `STREAM_SECONDS` are those of the other phases; the hub hands the fragments on in memory and keeps none.
+  Fragments of at most 40 KiB, the credit window of 16, `PAIR_SECONDS` and `STREAM_SECONDS` are those of the other phases; the hub hands the fragments on in memory and keeps none.
+  Since #3341 the phase has places of its own (`CALL_ENDS_PER_SOCKET`, `CALL_ENDS_OF_ROLE`, `CALLS_PER_HUB`) beside `ENDS_PER_SOCKET` of the runs; no frame changes.
 - New device hint `work.call {placement_id}`: sent to the placement's target when its source's end of the phase `calls` was admitted, so the target's runner joins its end within the pairing time.
   A runner that does not know the hint logs it as unknown (`hint_unknown`) and changes nothing.
 - The audit actions `run_stream.connect` and `run_stream.close` take the phase `calls`; their target kind is then `work_placement`.
