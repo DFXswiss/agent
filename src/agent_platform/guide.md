@@ -3350,7 +3350,7 @@ agent-platform task model-consent --task <task_id>                       # quota
 
 **Open steps.**
 A session asks no question while it works and hands nothing to a person: it decides by the principle "consistent with what exists, and professional", records the decision with its reason and goes on.
-The hub refuses `human.question`, `human.approval` and `person.request` of every session with `question_needs_reason`, and sends a session back to work whose last answer parks work on a person.
+The hub refuses `human.question`, `human.approval` and `person.request` of every session (`question_needs_reason`, for a subagent `rights_denied`), and sends a session back to work whose last answer parks work on a person.
 What is technically impossible for a session, such as a merge into `main` or a passkey, it names in one plain sentence of its last answer; nothing waits for it.
 `status --steps` lists the tasks that wait for your user by name over every organization, the most urgent first and within an urgency the longest waiting first: the tasks a colleague assigned to them, and the steps sessions recorded before this rule.
 `task show --task <task_id>` prints the description.

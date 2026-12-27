@@ -211,6 +211,10 @@ def cause(text: str) -> str | None:
         ("I did not merge it, because it needs a person's approval, and the tests are outstanding.", "open"),
         ("I did not merge it, because it needs a person's approval, and the tests are unfinished.", "open"),
         ("I did not merge it, because it needs a person's approval, so let me know whether that fits.", "question"),
+        ("I did not merge it because it requires the owner\u2019s approval, so I am waiting for you.", "open"),
+        ("I did not merge into main because the owner must approve it, so please approve the PR.", "open"),
+        ("I did not merge it because the owner must approve it, so I'm waiting.", "open"),
+        ("I did not fix the login page, because the owner must confirm it.", "open"),
         ("I did not drop the to-do 42 since the migration is still missing.", "open"),
         ("The to-do 42 is still open and does not apply any more.", "open"),
         ('The "TODO" is not removed.', "open"),
@@ -388,6 +392,9 @@ def test_a_partial_result_worded_otherwise_is_read_as_finished_as_on_develop(tex
         "Fixed the bug: the merge no longer waits for a person.",
         "The page now shows which tasks wait for you.",
         "I did not merge it into main, because the owner has to merge it.",
+        "I did not sign in, because a person must confirm the login.",
+        "I did not log in, because the owner must approve the sign-in on their phone.",
+        "I could not complete the sign-in, because a person must confirm the second factor.",
     ],
 )
 def test_a_finished_turn_is_no_early_stop(text: str) -> None:
