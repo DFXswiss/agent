@@ -32,7 +32,7 @@ Status: Proposed (2026-12-26); accepted with the merge of its pull request.
    The report gives each measure for each case as well.
 6. A judge answers one yes/no question per call, about the last answer or a delivered file, may answer unknown, and is never the model under test.
    Its agreement with a labelled sample is to be stored beside the sample.
-   A session set the labels of the sample and no person has checked them, so the agreement says how far two models agree; nothing is stored yet.
+   A session set the labels of the sample, and a session with another model checked them blind (`evals/harness/graders/README.md`); no person did, so the agreement says how far models agree; nothing is stored yet.
 7. How two reports are compared was written down before the first run (`evals/harness/README.md`).
 8. The model's credential stays in a gateway process of the test VM; neither the session nor a command it runs receives it.
 9. The run is ordered by a session and is no light check: it costs model use and time, and its result is an estimate, not a gate a machine decides.

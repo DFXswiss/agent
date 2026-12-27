@@ -3916,9 +3916,8 @@ class WorkVms:
                 current = await records.get(self.deps.db, vm.id)
                 if current is None or current.state != "stopped":
                     return None
-                guarded = self.guarding or guard != (False, self.guard_rounds)  # one runs, or ran during the look
                 same = current.stopped_at == vm.stopped_at and (claim != "age" or self._expired(current))
-                if claim and (guarded or not same or self.resuming[vm.id]):
+                if claim and (self._guarded(guard) or not same or self.resuming[vm.id]):
                     return None
                 if saved_for is not None:
                     users = await records.suspended_users(self.deps.db, vm.task_id, session_id=vm.session_id)
@@ -3928,20 +3927,29 @@ class WorkVms:
                     self.parked_deleting.add(vm.id)
                     return False
                 if claim:
-                    return await self._mark_stopped(vm, reason)
+                    return await self._mark_stopped(vm, reason, claim)
             await records.update(self.deps.db, vm.id, state="deleting", delete_reason=reason)
             return True
 
-    async def _mark_stopped(self, vm: WorkVm, reason: str) -> bool | None:
+    async def _mark_stopped(self, vm: WorkVm, reason: str, claim: Literal["age", "disk"]) -> bool | None:
         """Mark the stopped VM `deleting` while its stop is still the same one (True), under the slot lock. None: it is
-        not, or a call began to wait for the VM during the mark - its start still waits for this lock, so the row goes
-        back to `stopped` before that start looks at it."""
+        not, or a condition of the deletion was lost during the mark, and the row goes back to `stopped`: a call began
+        to wait for the VM (its start still waits for this lock, so it finds the row stopped), a round of the guard
+        began, or the clock moved back before the end of the keep time. The guard renews the keep time only of rows
+        that are `stopped`, so it is renewed here once the row is back when a round began meanwhile."""
+        guard = (self.guarding, self.guard_rounds)
         if not await records.claim_stopped(self.deps.db, vm, reason):
             return None
-        if self.resuming[vm.id]:
-            await records.update(self.deps.db, vm.id, expect=("deleting",), state="stopped", delete_reason=None)
-            return None
-        return True
+        if not (self._guarded(guard) or self.resuming[vm.id] or (claim == "age" and not self._expired(vm))):
+            return True
+        await records.update(self.deps.db, vm.id, expect=("deleting",), state="stopped", delete_reason=None)
+        if self._guarded(guard):
+            await records.update(self.deps.db, vm.id, expect=("stopped",), stopped_at=self.deps.now())
+        return None
+
+    def _guarded(self, before: tuple[bool, int]) -> bool:
+        """Whether a round of the network guard runs, or ran since `before` (`guarding` and `guard_rounds` then)."""
+        return self.guarding or before != (False, self.guard_rounds)
 
     def _expired(self, vm: WorkVm) -> bool:
         """Whether the stopped VM was kept for its whole time (`decisions.idle.workvm_keep_stopped_s`)."""

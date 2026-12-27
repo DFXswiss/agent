@@ -1319,7 +1319,7 @@ The exact base SHA remains in the comment.
 Policy-migration approval is bound to the current head only; a base-only move does not require a new approval.
 
 After exercising missing, valid, failed, edited, deleted and stale reports, configure branch protection to require the enforced context for each target branch.
-`develop` is excepted: by the owner's order of 2026-12-21 ([ADR-1921](platform/adr/1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md), correction) no instruction applies a required status check to a `develop` branch, and a person can always merge into `develop` by hand.
+For `develop` that context is not required: its ruleset requires the light checks of the head and nothing else, and it holds a person's merge by hand as well ([ADR-1921, amendment](platform/adr/1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md#amendment-of-2026-12-27-github-holds-every-merge-on-the-light-checks)).
 The JSON verdict remains false for an invalid report even in advisory mode.
 This gate does not remove other required checks or human merge rules (where agent.dfx.swiss merges by default, ADR-695 with the owner decision of 2026-12-14 - a linked pull request no person set `off` -, the platform's merge under its §3 conditions takes the place of the human merge; release pull requests into a production branch and protected paths stay with a person).
 [The A38 method](a38.md#ready-and-who-merges) names who merges the release pull request into `staging`.

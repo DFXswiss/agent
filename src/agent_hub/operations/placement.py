@@ -152,6 +152,7 @@ import psycopg
 
 from agent_hub.agents.combinations import CLAUDE_CODE
 from agent_hub.capacity import room as capacity_room
+from agent_hub.config import DEFAULT_DEVICE_ONLINE_SECONDS
 from agent_hub.db import kept
 from agent_hub.device import runner_version
 from agent_hub.device.features import (
@@ -162,7 +163,7 @@ from agent_hub.device.features import (
     announced,
     outdated_devices,
 )
-from agent_hub.scheduler import load, occupancy
+from agent_hub.scheduler import diskroom, health, load, occupancy, sessionvms
 from agent_hub.scheduler.core import (
     CAPACITY_EXHAUSTED,
     DEVICE_OUTDATED,
@@ -219,6 +220,24 @@ def booked_many(connection: Connection, device_ids: list[str]) -> dict[str, int]
     for device, cpus, vm_class, budget, children in connection.execute(BOOKED_SQL, (device_ids,)).fetchall():
         found[device] = found.get(device, 0) + new_vms_mib(int(children), int(cpus), vm_class, budget)
     return found
+
+
+def rehearse(connection: Connection, unknown: UUID, now: datetime) -> None:
+    """The reads of `device_for` planned ahead for a task, workgroup and device nobody has
+    (`agent_hub.operations.rehearsal`)."""
+    from agent_hub.agents import orchestrator  # noqa: PLC0415 - as in `agent_hub.scheduler.load.preference`
+
+    devices = [str(unknown)]
+    _bound_row(connection, TaskRow(unknown, unknown, unknown, unknown, "idle", None))
+    load.candidates(connection, unknown, now, DEFAULT_DEVICE_ONLINE_SECONDS, reserved_now=False)
+    health.failures(connection, now, devices)
+    orchestrator.parked_device(connection, unknown, unknown, now)
+    occupancy.counts(connection, devices, locked=False)
+    diskroom.reservations(connection, devices, now)
+    capacity_room.booked_many(connection, devices, now)
+    # what the child is created with right after it (`agent_hub.operations.children.create_child`, ADR-3028)
+    sessionvms.program_of(connection, unknown)
+    sessionvms.join(connection, unknown, unknown, CLAUDE_CODE, now)
 
 
 def room(connection: Connection, item: Candidate, now: datetime) -> bool:
