@@ -1020,9 +1020,11 @@ def test_no_unaccounted_automatic_or_heavy_work(files: dict[str, Any]) -> None:
         assert inputs["extended"]["type"] == "boolean"
         assert inputs["extended"]["default"] is False
         assert inputs["head"]["required"] is True
-        # one group per workflow and ref: a newer commit cancels every job of the run (the canceller chain holds it)
+        # one group per workflow and ref: a newer commit cancels every job of the run (the canceller chain holds it); a
+        # push to develop has one per head, so each head gets its result (ADR-957), and the budget counts per push
         assert files[name]["concurrency"] == {
-            "group": name.removesuffix(".yml") + "-${{ github.ref }}",
+            "group": name.removesuffix(".yml") + "-${{ github.event_name == 'push' && github.ref == "
+            "'refs/heads/develop' && format('{0}-{1}', github.ref, github.sha) || github.ref }}",
             "cancel-in-progress": "${{ github.event_name != 'push' || github.ref != 'refs/heads/develop' }}",
         }
 
