@@ -52,9 +52,10 @@ describe('the full list of the waiting instructions of a task', () => {
     });
     show(t);
     await waitFor(() => expect(items().length).toBeGreaterThan(0));
-    expect(screen.getByTestId('task.queue.page.title')).toHaveTextContent('Waiting instructions of #7 Own task');
-    toEnd('task.queue.page.rows');
-    readOn('task.queue.page.rows');
+    expect(screen.getByTestId('task.queue.page.title')).toHaveTextContent('Waiting instructions of Own task');
+    // the end is watched once the page is settled
+    await waitFor(() => toEnd('task.queue.page.rows'));
+    await waitFor(() => readOn('task.queue.page.rows'));
     const failed = await screen.findByTestId('task.queue.page.more-failed');
     expect(failed).toHaveTextContent('The waiting instructions could not be read');
     fail = false;

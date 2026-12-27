@@ -45,10 +45,11 @@ the merge writer, the coordination writes and the approval check - takes its tok
   operation sends only its merge (`PUT .../pulls/{number}/merge` with `sha` the authorized head) and the two queue
   mutations of ADR-1471.
 - **One quota per installation**: every token of an installation shares one rate limit at GitHub, so the provider keeps
-  one `RateGuard` of its own installation and one of each further one (`guard_of`) (the reader's rule of ADR-1137
-  section 3) for every mint and every request of its clients; a rate-limit answer holds every operation until the time
-  GitHub names, and nothing is retried here - the callers keep their own retry rules (the merge executor never retries
-  an unclear write, ADR-1660 section 4). The merge executor's writer sends its requests with its own client
+  one `RateGuard` of its own installation and one of each other one, further or head read (`guard_of`; the reader's rule
+  of ADR-1137 section 3), for every mint and every request of its clients; a rate-limit answer holds every operation
+  through that installation until the time GitHub names, and nothing is retried here - the callers keep their own retry
+  rules (the merge executor never retries an unclear write, ADR-1660 section 4). The merge executor's writer sends its
+  requests with its own client
   (`writer_token`), so the guard holds and observes only its mints. Every request names its credential, so ADR-2032 S0's
   counter counts it under it (`github_calls.identified`, the one count of the hub's requests), and every answer's rate
   headers and every held request go into the hub's meter (`agent_hub.github_budgets.hub_meter`, ADR-1914 section 2a): a
@@ -455,7 +456,8 @@ class DfxAppProvider:
         """The number of the last check whose definite result was taken, or the next one's when the organization took
         the installation off its list: the result of an earlier check comes too late."""
         self._guards: dict[int, RateGuard] = {}
-        """The rate guard of each further installation (`guard_of`), kept over its verifications."""
+        """The rate guard of each other installation than the provider's own, a further one or the head read one
+        (`guard_of`), made with its first request and kept over its verifications."""
         self._refusals = 0
         """How often the provider's own binding was refused (`_refuse`): a check of another installation that saw it
         change is dropped (`verify_head_read`, `verify_further`)."""
@@ -550,9 +552,18 @@ class DfxAppProvider:
         return hub_meter.identity_of(installation)
 
     def guard_of(self, installation: int | None) -> RateGuard:
-        """The rate guard of a request for `installation`, also of the App's JWT for it: a further installation's own,
-        so its hold never holds the provider's own one, else the provider's (`guard`)."""
-        return self.guard if installation is None else self._guards.get(installation, self.guard)
+        """The rate guard of a request for `installation`, also of the App's JWT for it: the provider's (`guard`) for
+        its own installation, else one of that installation's own, also before any verification of it passed. So neither
+        a reading nor a hold of another installation ever holds or releases the provider's own one."""
+        if installation is None or installation == self._app.installation_id:
+            return self.guard
+        found = self._guards.get(installation)
+        return found if found is not None else self._guards.setdefault(installation, RateGuard())
+
+    def head_guard(self) -> RateGuard:
+        """The rate guard of the head read installation, from memory; one without a reading while none is verified."""
+        head = self._head  # read once: another thread may end it meanwhile
+        return RateGuard() if head is None else self.guard_of(head.installation_id)
 
     def _admitted(self, resource: str = hub_meter.CORE, *, app: bool = False, installation: int | None = None) -> None:
         now = self._clock()
@@ -580,21 +591,32 @@ class DfxAppProvider:
         installation: int | None = None,
         status: int | None = None,
     ) -> None:
+        """Take an answer's rate headers into the hub's meter and, under the resource they name (`resource` when they
+        name none), into the guard of the installation. An answer to a request with the App's JWT (`app`) names the
+        App's own bucket, also `core`: the guard keeps it apart (`RateGuard.windows`), so it never stands for the
+        installation's quota. Neither takes those of a `401`, which may be another bucket's
+        (`hub_meter.Meter.headers`)."""
         identity = self._meter_of(app, installation)
         # GitHub's word (none of a `401`); S0 counted the request
         hub_meter.METER.headers(identity, headers, default=resource, status=status)
+        if status == 401:
+            return
 
         def number(name: str) -> int | None:
             value = headers.get(name)
             return int(value) if value is not None and value.isdigit() and len(value) <= 15 else None
 
         remaining, reset = number("x-ratelimit-remaining"), number("x-ratelimit-reset")
-        guard = self.guard_of(installation)
-        guard.limit = number("x-ratelimit-limit") or guard.limit
-        if remaining is not None and reset is not None:
+        now, named = self._clock(), hub_meter.resource_of(headers.get("x-ratelimit-resource"), resource)
+        self.guard_of(installation).observe(
+            remaining,
             # at most `MAX_WAIT_SECONDS` ahead, as the reader App's client takes it: an absurd reset never reaches
             # a reader's state (`iso`, `datetime.fromtimestamp`)
-            guard.observe(remaining, _bounded(float(reset), self._clock()))
+            None if reset is None else _bounded(float(reset), now),
+            github_calls.APP if app else named,
+            now=now,
+            limit=number("x-ratelimit-limit"),
+        )
 
     def _exchange(
         self,
@@ -1161,8 +1183,6 @@ class DfxAppProvider:
                 for kept in list(self._further.values()):
                     if wanted.get(kept.installation_id) != kept.account.id:
                         self._end_further(kept.installation_id)
-                for installation_id in wanted.keys() - {self._app.installation_id}:
-                    self._guards.setdefault(installation_id, RateGuard())
         if ambiguous:
             raise DfxAppError("further_ambiguous")
         return wanted, refusals

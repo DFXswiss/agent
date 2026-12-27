@@ -181,6 +181,7 @@
   "item.next": "Nächster Schritt",
   "item.since": "Seit {time}",
   "subscriptions.all": "Alle {count} Abos anzeigen, die dich brauchen",
+  "subscriptions.orgs": "Abos deiner Organisationen anzeigen, die einen Admin brauchen",
   "search": "Titel suchen",
   "search.none": "Kein geladener Task passt zur Suche.",
   "sort.hub": "Reihenfolge der Situation",

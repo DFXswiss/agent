@@ -41,6 +41,8 @@ async function world(type: string, result: unknown) {
     started_at: null,
     finished_at: null,
   };
+  // the device of the operation writes its events; the page takes no result of another author
+  const author = operation.device_id;
   const answered = () =>
     act(() =>
       putEvents(t.store, t.wg, [
@@ -48,7 +50,7 @@ async function world(type: string, result: unknown) {
           t,
           t.wg,
           20,
-          { kind: 'operation.params', task: TASK, ref: 'op-1' },
+          { kind: 'operation.params', task: TASK, ref: 'op-1', author },
           {
             operation_id: 'op-1',
             type,
@@ -59,7 +61,7 @@ async function world(type: string, result: unknown) {
           t,
           t.wg,
           21,
-          { kind: 'operation.result', task: TASK, ref: 'op-1' },
+          { kind: 'operation.result', task: TASK, ref: 'op-1', author },
           {
             operation_id: 'op-1',
             status: 'succeeded',
@@ -95,7 +97,7 @@ describe('the full list an operation answered with', () => {
     answered();
     show();
     await waitFor(() => expect(screen.getByTestId('task.result.page.rows')).toHaveAttribute('data-total', '12'));
-    expect(screen.getByTestId('task.result.page.title')).toHaveTextContent('List issues: the whole list, #7 Own task');
+    expect(screen.getByTestId('task.result.page.title')).toHaveTextContent('List issues: the whole list, Own task');
     expect(screen.getByTestId('operation.listing.next')).toHaveTextContent('More on page 2.');
     fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'urgent' } });
     await waitFor(() => expect(screen.getAllByTestId('operation.entry')).toHaveLength(1));

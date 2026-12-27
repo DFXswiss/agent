@@ -41,7 +41,7 @@ import { useWide } from '../../charts/useWide';
 import type { Figure } from '../../../core/consumption/figures';
 import { OVERVIEW_LIMIT, OverviewList } from '../../calm/Overview';
 import { type RowAttributes, type RowProps, WindowedList, type WindowRenderContext } from '../../lists/WindowedList';
-import { TaskCardTable } from './TaskCardTable';
+import { TaskCardList, TaskCardTable } from './TaskCardTable';
 import { knownPersonName, personName } from '../../names/names';
 import { ToggleGroup } from '../../responsive/ToggleGroup';
 import { topicLabel, useTopicsOf } from './tickets';
@@ -736,41 +736,24 @@ export function TaskTable({
       ) : group !== null ? (
         <GroupedRows place={place} group={group} items={items} listId={listId} paging={paging} />
       ) : layout === 'list' ? (
-        // the card table of the DFX Work design over the rows of the shared window (`TaskCardTable`); with the preview
+        // the card table of the DFX Work design over the rows of the shared window (`TaskCardList`); with the preview
         // from 1100 px the chosen task's facts beside it (the first row until one is chosen)
         <div
           className={withPreview ? 'grid min-w-0 grid-cols-[minmax(0,1fr)_minmax(320px,400px)] items-start gap-6' : ''}
           data-testid="tasks.list-layout"
         >
-          <WindowedList
+          <TaskCardList
             listId={listId}
             items={items}
-            getKey={taskKey}
-            Row={TaskItem}
-            same={sameTaskItem}
-            newest="start"
             page={PAGE_SIZE}
             maxRows={LIST_MAX_ROWS}
-            testId="tasks.list"
-            hasMore={hasMore}
-            loading={paging.loading}
-            failed={paging.failed}
-            onLoadMore={paging.loadMore}
-            renderWindow={(shown) => (
-              <TaskCardTable
-                items={shown}
-                windowed
-                showWorkgroup={showWorkgroup}
-                owner={owner}
-                card={card}
-                // at most 480 px high from `md`, the rows scrolling under the head (the prototype's `scroll: true`)
-                capped
-                taskKeys={taskKeys}
-                testId="tasks.card-table"
-                {...(withPreview && { selected: current?.row.task_id ?? null, onSelect: setChosen })}
-                {...(inDialog && { onSelect: setDialogTask })}
-              />
-            )}
+            paging={paging}
+            showWorkgroup={showWorkgroup}
+            owner={owner}
+            card={card}
+            taskKeys={taskKeys}
+            {...(withPreview && { selected: current?.row.task_id ?? null, onSelect: setChosen })}
+            {...(inDialog && { onSelect: setDialogTask })}
           />
           {withPreview && current !== undefined && <TaskPreview item={current} />}
         </div>

@@ -52,10 +52,11 @@ describe('the full list of the links of a task', () => {
     });
     show(t);
     await waitFor(() => expect(items().length).toBeGreaterThan(0));
-    expect(screen.getByTestId('task.links.page.title')).toHaveTextContent('Links of #7 Own task');
+    expect(screen.getByTestId('task.links.page.title')).toHaveTextContent('Links of Own task');
     expect(screen.getByTestId('task.links.page.back')).toHaveAttribute('href', `/o/${t.org}/t/${TASK}`);
-    toEnd('task.links.page.rows');
-    readOn('task.links.page.rows');
+    // the end is watched once the page is settled
+    await waitFor(() => toEnd('task.links.page.rows'));
+    await waitFor(() => readOn('task.links.page.rows'));
     const failed = await screen.findByTestId('task.links.page.more-failed');
     expect(failed).toHaveTextContent('The links could not be read');
     fail = false;
@@ -78,7 +79,8 @@ describe('the full list of the links of a task', () => {
     });
     show(t);
     await waitFor(() => expect(items()).toHaveLength(2));
-    await waitFor(() => expect(screen.getAllByTestId('task.links.other')[0]).toHaveTextContent('#12 Alpha invoices'));
+    const linked = items().find((item) => item.dataset.task === OTHER)!;
+    await waitFor(() => expect(within(linked).getByTestId('task.links.other')).toHaveTextContent('#12 Alpha invoices'));
     fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'invoices' } });
     await waitFor(() => expect(items()).toHaveLength(1));
     await act(async () => fireEvent.click(screen.getByTestId('task.links.remove')));

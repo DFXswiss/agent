@@ -77,10 +77,11 @@ describe('the full list of the sessions of a task with their consumption', () =>
     });
     show(t, 'sessions');
     expect((await screen.findAllByTestId('consumption.session'))[0]).toHaveTextContent('Subagent (level 1) s0000000');
-    expect(screen.getByTestId(`${PAGE}.title`)).toHaveTextContent('Consumption per session of #7 Own task');
+    expect(screen.getByTestId(`${PAGE}.title`)).toHaveTextContent('Consumption per session of Own task');
     expect(screen.getByTestId(`${PAGE}.back`)).toHaveAttribute('href', `/o/${t.org}/t/${TASK}?tab=consumption`);
-    toEnd(`${PAGE}.rows`);
-    readOn(`${PAGE}.rows`);
+    // the end is watched once the page is settled
+    await waitFor(() => toEnd(`${PAGE}.rows`));
+    await waitFor(() => readOn(`${PAGE}.rows`));
     const failed = await screen.findByTestId(`${PAGE}.more-failed`);
     fail = false;
     fireEvent.click(within(failed).getByTestId(`${PAGE}.more-failed.retry`));

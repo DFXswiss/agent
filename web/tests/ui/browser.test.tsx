@@ -34,7 +34,7 @@ import {
 } from '../core/browser/world';
 import { sessionRow, taskRow, type TaskWorld, taskWorld } from '../core/tasks/world';
 import { MAIN, mount, TASK, verified } from './chat-world';
-import { toEnd } from './reach';
+import { readOn, toEnd } from './reach';
 
 const START = Date.parse('2026-11-25T12:00:00.000Z');
 
@@ -486,7 +486,9 @@ describe('record page', () => {
       'href',
       `/o/${t.org}/s/${SESSION}?tab=browser`,
     );
-    toEnd('browser.record.page.rows');
+    // the end is watched once the page is settled
+    await waitFor(() => toEnd('browser.record.page.rows'));
+    await waitFor(() => readOn('browser.record.page.rows'));
     await waitFor(() => expect(hub.requests).toHaveLength(2));
     expect(listeners).toHaveLength(1);
   });

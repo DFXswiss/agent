@@ -32,11 +32,14 @@ export const LIST_PAGES: Readonly<Record<string, string>> = {
   'src/ui/screens/notifications/NotificationsScreen.tsx': 'the notifications of the user, a page of their own',
   'src/ui/screens/starts/StartsScreen.tsx': 'the one tree of the starts of an organization, a page of its own',
   'src/ui/screens/tasks/TableView.tsx': 'the table of the Tasks page, a mode of its one list, nothing below it',
-  'src/ui/screens/tasks/TaskCardTable.tsx': 'the window of the task list as a card table; ten rows without `windowed`',
+  'src/ui/screens/tasks/TaskCardTable.tsx':
+    '`TaskCardList`, the task list as a card table on its list pages; `TaskCardTable` shows ten',
   'src/ui/screens/tasks/TaskTable.tsx': 'the task list on its list pages; every other page has its form `short`',
   'src/ui/screens/support/SupportScreen.tsx': 'the released workgroups and the tasks of one, each a page of its own',
   'src/ui/task-tabs/chat/Timeline.tsx': 'the conversation of a task or a session, older items come by scrolling',
   'src/ui/whiteboard/BoardEntries.tsx': 'the notes of a whiteboard on its own page, nothing below them',
+  'src/ui/screens/subscriptions/SubscriptionsAllScreen.tsx':
+    'the list page "All subscriptions", which gives the shell its own body (nothing stands below the rows)',
 };
 
 /** The components that are "more" controls. */

@@ -11,10 +11,11 @@ import { action, legacyAction, OTHER, read, RecordHub, SESSION, settle, stored, 
 const range = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, index) => from + index);
 const seqs = (record: ActionRecord) => record.state.entries.map((entry) => entry.scopeSeq);
 
-function setup(numbers: number[] = []) {
+/** A record of `numbers`, read in pages of `size`: `RECORD_PAGE` as in the tab, another size as on the list page. */
+function setup(numbers: number[] = [], size?: number) {
   const hub = new RecordHub(numbers.map((seq) => read(seq)));
   const timers = new ManualTimers();
-  const record = new ActionRecord(hub.context(timers), TARGET);
+  const record = new ActionRecord(hub.context(timers), TARGET, size);
   return { hub, timers, record };
 }
 
@@ -107,7 +108,7 @@ describe('reading the record', () => {
   });
 
   it('reads the newest page again after a reconnect and further back only over what was missed', async () => {
-    const { hub, record } = setup(range(1, 30));
+    const { hub, record } = setup(range(1, 30), 20);
     await record.pull();
     expect(seqs(record)).toEqual(range(11, 30));
     // nothing new: one request
@@ -117,14 +118,14 @@ describe('reading the record', () => {
     hub.put(range(31, 75).map((seq) => read(seq)));
     await record.pull();
     expect(hub.requests.slice(2)).toEqual([
-      recordTarget(TARGET, NEWEST),
-      recordTarget(TARGET, 56),
-      recordTarget(TARGET, 36),
+      recordTarget(TARGET, NEWEST, 20),
+      recordTarget(TARGET, 56, 20),
+      recordTarget(TARGET, 36, 20),
     ]);
     expect(seqs(record)).toEqual(range(11, 75));
     expect(record.state.more).toBe(true);
     await record.older();
-    expect(hub.requests.at(-1)).toBe(recordTarget(TARGET, 11));
+    expect(hub.requests.at(-1)).toBe(recordTarget(TARGET, 11, 20));
     expect(seqs(record)).toEqual(range(1, 75));
   });
 
@@ -142,19 +143,19 @@ describe('reading the record', () => {
   });
 
   it('reads once more when asked while reading, and not older while reading', async () => {
-    const { hub, record } = setup(range(1, 50));
+    const { hub, record } = setup(range(1, 50), 20);
     const first = record.pull();
     void record.pull();
     void record.older();
     await first;
     await settle();
-    expect(hub.requests).toEqual([recordTarget(TARGET, NEWEST), recordTarget(TARGET, NEWEST)]);
+    expect(hub.requests).toEqual([recordTarget(TARGET, NEWEST, 20), recordTarget(TARGET, NEWEST, 20)]);
     // a pull asked during an older read follows it
     const older = record.older();
     void record.pull();
     await older;
     await settle();
-    expect(hub.requests.slice(2)).toEqual([recordTarget(TARGET, 31), recordTarget(TARGET, NEWEST)]);
+    expect(hub.requests.slice(2)).toEqual([recordTarget(TARGET, 31, 20), recordTarget(TARGET, NEWEST, 20)]);
   });
 
   it('reads a failed page again after RETRY_MS and reports the code', async () => {
@@ -181,7 +182,7 @@ describe('reading the record', () => {
   });
 
   it('reads a failed older page again after RETRY_MS', async () => {
-    const { hub, timers, record } = setup(range(1, 25));
+    const { hub, timers, record } = setup(range(1, 25), 20);
     await record.pull();
     hub.fail = new HubError('unavailable', 503);
     await record.older();

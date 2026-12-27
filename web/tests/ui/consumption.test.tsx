@@ -451,6 +451,66 @@ describe('the tab Consumption', () => {
     await waitFor(() => expect(screen.queryByTestId('consumption.jobs-cut')).toBeNull());
   });
 
+  it('keeps the newer read of the stored jobs when the first one, overtaken after dropped events, fails late', async () => {
+    const reads: { readonly finish: () => void; readonly fail: () => void }[] = [];
+    const none = { events: [], next_before: null, head: 9 };
+    const t = await consumptionTab(
+      () => consumptionBody(TASK),
+      'en',
+      (target) =>
+        target.includes('workvm.run')
+          ? new Promise((resolve, reject) => {
+              reads.push({ finish: () => resolve(none), fail: () => reject(new HubError('unavailable', 503)) });
+            })
+          : none,
+    );
+    await waitFor(() => expect(screen.getByTestId('consumption.test-runs')).toHaveTextContent('none'));
+    expect(reads).toHaveLength(1);
+    // the event store drops jobs while the first read is still under way; the newest one stays and is readable
+    const dropped = Array.from({ length: MAX_EVENTS }, (_, index): EventEntry => ({
+      org: t.org,
+      scopeId: t.wg,
+      scopeSeq: 10 + index,
+      receivedAt: null,
+      event: { header: { kind: 'workvm.run', task: TASK } },
+      status: 'pending',
+      code: null,
+      header: null,
+      body: null,
+    }));
+    const job = {
+      workvm_id: 'wvm-0a1b2c3d',
+      job_id: 'j-000000000001',
+      kind: 'exec',
+      command: 'npm',
+      state: 'exited',
+      exit_code: 0,
+      started_at: '2026-11-21T11:00:00.000Z',
+      ended_at: '2026-11-21T11:02:00.000Z',
+      duration_ms: 120_000,
+      output_bytes: 0,
+    };
+    const newest = verified(t, 'workvm.run', job, { seq: 10 + MAX_EVENTS });
+    act(() => putEvents(t.store, t.wg, [...dropped, newest]));
+    expect(t.store.getState().events[t.wg]!.entries.has(10)).toBe(false);
+    // nothing was read to its end: no figure and no note of it yet, also not while "Reload" reads anew
+    const nothingYet = () => {
+      expect(screen.queryByTestId('consumption.jobs')).toBeNull();
+      expect(screen.queryByTestId('consumption.jobs-cut')).toBeNull();
+    };
+    nothingYet();
+    fireEvent.click(screen.getByTestId('consumption.reload'));
+    await waitFor(() => expect(reads).toHaveLength(2));
+    nothingYet();
+    await act(async () => reads[1]!.finish());
+    const figure = '1 (exited: 1) · ran 2 min · only up to the release that stopped recording them';
+    await waitFor(() => expect(screen.getByTestId('consumption.jobs')).toHaveTextContent(figure));
+    expect(screen.queryByTestId('consumption.jobs-cut')).toBeNull();
+    // the late failure of the first read changes nothing
+    await act(async () => reads[0]!.fail());
+    expect(screen.getByTestId('consumption.jobs')).toHaveTextContent(figure);
+  });
+
   it('shows a stored job only with the note on where the jobs end, and says when they cannot be read', async () => {
     let fail: () => void = () => undefined;
     const t = await consumptionTab(

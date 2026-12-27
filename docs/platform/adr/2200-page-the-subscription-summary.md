@@ -126,6 +126,7 @@ Every statement of the job reads and writes in batches that stay within 100 ms, 
   - #2469 measures and sets the page size of the course (`coursepages.PAGE`, ADR-2469 point 5); the page of the rows is measured and set the same way in the pull request that pages them.
   - The estimate of #2028: 100 rows cost about 8 ms of row work and about 170 KB, within 8 MiB with the prepared parts; it is an estimate, not the measurement that sets the size.
   - It holds the ten least free that `/subscriptions` shows ([ADR-796](796-calm-pages.md)) on the first page.
+    Amended on 2026-12-26: `/subscriptions` shows no single subscription any more ([ADR-796](796-calm-pages.md) section 13), so it reads no page of the rows; only `/subscriptions/all` does.
   - `WindowedList` renders at most 200 rows of a group at once, so a few pages fill a screen of `/subscriptions/all`.
   - A page of 1,000 rows would cost about 80 ms of row work alone and leave no room for the rest of the request.
 - Request: `order` (`least_free`, `usable_again` or `name`, default `least_free`) and `cursor` (absent: the first page).
@@ -162,7 +163,7 @@ Every statement of the job reads and writes in batches that stay within 100 ms, 
 
 #### 2.7 The web and the agent tool
 
-- The web shows the prepared figures at once and the list page by page: `/subscriptions` reads the first page in the order `least_free`, `/subscriptions/all` follows `next` one page after the other, and a change of "Sort by" or of the search starts from the first page.
+- The web shows the prepared figures at once and the list page by page: `/subscriptions` reads no page of the rows (amended on 2026-12-26, section 2.4), `/subscriptions/all` follows `next` one page after the other, and a change of "Sort by" or of the search starts from the first page.
 - Until the last page is read, the web names the list and the course incomplete and shows no part of them as all of them (for the course as ADR-2469 point 6).
 - The start page ([ADR-1189](1189-start-page-net-free.md)) reads only the prepared figure and the course, no page.
 - The agent tool: `subscriptions summary` follows `next` to the last page and prints every subscription as today (each request within 100 ms); `--sort` names the `order`; `subscriptions history` follows the pages of the course and prints only the last one, and the line of `subscriptions list` reads only the prepared parts.

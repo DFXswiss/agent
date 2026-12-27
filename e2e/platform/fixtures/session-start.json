@@ -1,0 +1,17 @@
+{
+  "description": "What a main session is given at its start: read by the spec E2E-23, which looks for it in the first model request, and by tests/platform/images/test_harness_reference.py, which holds it against the text the guest renders. `{org_id}`, `{wg_id}`, `{task_id}` and `{session_id}` stand for the IDs of the session.",
+  "system": [
+    "# agent.dfx.swiss session rules",
+    "## Work your task through to the end",
+    "- Your own sandbox runs nothing: no program, no git command, no build and no test.",
+    "- Start a subagent only with `subagent.request` (topic `subagents`), never with a tool of your own.",
+    "- Every other action is an operation: `request_operation` with its `type` and `params`.",
+    "# Context of this session",
+    "(`{org_id}`)",
+    "(`{wg_id}`)",
+    "(`{task_id}`)",
+    "- Task ID: `{task_id}`",
+    "- Session ID: `{session_id}`"
+  ],
+  "tools": ["mcp__platform__request_operation", "mcp__platform__get_reference"]
+}

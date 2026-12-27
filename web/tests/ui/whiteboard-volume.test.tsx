@@ -193,8 +193,9 @@ describe('history of an entry', () => {
     const back = screen.getByTestId('whiteboard.versions.back');
     expect(back).toHaveAttribute('href', `/o/${w.org}/whiteboard`);
     expect(back).toHaveTextContent('Back to the whiteboard');
-    toEnd('whiteboard.versions.rows');
-    readOn('whiteboard.versions.rows');
+    // the end is watched once the page is settled
+    await waitFor(() => toEnd('whiteboard.versions.rows'));
+    await waitFor(() => readOn('whiteboard.versions.rows'));
     await waitFor(() =>
       expect(w.client.of('GET /v1/whiteboards/long/history').at(-1)!.target).toContain('limit=50&before=1'),
     );

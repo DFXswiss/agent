@@ -54,9 +54,10 @@ describe('the full list of the sessions of a task', () => {
     });
     show(t);
     await waitFor(() => expect(nodes()[0]).toHaveAttribute('data-handle', '#7.100'));
-    expect(screen.getByTestId('task.sessions.page.title')).toHaveTextContent('Sessions of #7 Own task');
-    toEnd('task.sessions.page.rows');
-    readOn('task.sessions.page.rows');
+    expect(screen.getByTestId('task.sessions.page.title')).toHaveTextContent('Sessions of Own task');
+    // the end is watched once the page is settled
+    await waitFor(() => toEnd('task.sessions.page.rows'));
+    await waitFor(() => readOn('task.sessions.page.rows'));
     const failed = await screen.findByTestId('task.sessions.page.more-failed');
     fail = false;
     fireEvent.click(within(failed).getByTestId('task.sessions.page.more-failed.retry'));
@@ -86,7 +87,7 @@ describe('the full list of the sessions of a task', () => {
     await waitFor(() => expect(nodes()).toHaveLength(1));
     expect(t.client.of(SESSIONS)[0]!.target).toBe(`/v1/tasks/${TASK}/sessions?limit=100&parent=s-0`);
     expect(screen.getByTestId('task.sessions.page.title')).toHaveTextContent(
-      'Sessions one session of #7 Own task started',
+      'Sessions one session of Own task started',
     );
     expect(screen.getByTestId('task.sessions.page.back')).toHaveAttribute('href', `/o/${t.org}/s/s-0?tab=children`);
   });

@@ -17,11 +17,7 @@ import { readOn } from './reach';
 
 async function chat() {
   const t = await taskWorld();
-  act(() => {
-    putTasks(t.store, [taskRow(t, {}) as TaskRow]);
-    // the session of the items: a run of its files links to the list page of the session
-    putSession(t.store, sessionRow(t, { session_id: MAIN, task_id: TASK }) as SessionRow, [], Date.now());
-  });
+  act(() => putTasks(t.store, [taskRow(t, {}) as TaskRow]));
   mount(t, [{ path: '/o/:org/t', element: <ChatTab taskId={TASK} orgId={t.org} /> }], `/o/${t.org}/t`);
   return t;
 }
@@ -58,6 +54,10 @@ describe('file groups', () => {
     expect(screen.getByTestId('chat.files.summary')).toHaveTextContent('53 files changed');
     expect(within(group).getAllByTestId('chat.item.time')).toHaveLength(2);
     expect(screen.queryByTestId('chat.files.list')).toBeNull();
+    // the session of the files, which started before them, is read: their list page lies below it
+    const session = sessionRow(t, { session_id: MAIN, task_id: TASK, created_at: '2026-11-21T11:59:00.000Z' });
+    act(() => putSession(t.store, session as SessionRow, [], Date.now()));
+    expect(screen.getByTestId('chat.files')).toHaveAttribute('data-count', '53');
     const toggle = screen.getByTestId('chat.files.toggle');
     expect(toggle).toHaveAttribute('aria-expanded', 'false');
     expect(toggle).not.toHaveAttribute('aria-controls');
