@@ -19,17 +19,21 @@ Decisions:
 - `GET /v1/workgroups/{wg}/release-overview` takes `limit` (1 to 200) and then answers `totals`; `GET /v1/workgroups/{wg}/deploy-targets` takes `total=true` and then answers `total` (counted up to 10001). Without them both answers stay as they are, because the agent tool reads them strictly.
 - The list page of a release reads the overview once without `limit`; the hub keeps at most 200 pull requests and 300 checks of it.
 - The target of a release is searched through the pages of the hub until the first match, at most 25 pages.
-- Four new addresses: `/github/:owner/:repo/pull/:number/release/:org/:wg`, `/github/:owner/:repo/pull/:number/release-steps/:org/:wg`, `/o/:org/w/:wg/settings/deploy-targets` and `/o/:org/w/:wg/settings/deploy-targets/:target/people`.
+- Four addresses of list pages: `/github/:owner/:repo/pull/:number/release/:org/:wg`, `/github/:owner/:repo/pull/:number/release-steps/:org/:wg`, `/o/:org/w/:wg/settings/deploy-targets` and `/o/:org/w/:wg/settings/deploy-targets/:target/people`.
 - The list pages stay behind the switch `merge_requests` like their cards.
 - Seven entries leave `web/tests/scripts/ten-entries/open-a.json`.
 
-Proposed exemptions, because a person signs or confirms exactly these entries:
+What a person signs or confirms (no exemption in the scan):
 
-- the open checks a person may except (each one is confirmed), and the checks the approval requires;
-- the lines of a request and the approvals given for it.
+- A person signs or confirms only a list they see as a whole, on a page or a step whose single purpose is that list. The release section on the pull request's page is an overview: the first ten entries of each list, a link with the total, and no button that signs or confirms.
+- `/github/:owner/:repo/pull/:number/release-sign/:org/:wg` shows all thirteen lines of the release text with the approval's button above them. Its steps on the same page (`?step=`) show every open check with the one button that releases in spite of them (`checks`), every check GitHub requires (`required`) and every approval of the request (`approvals`).
+- The confirmation of the open checks is no tick in a mixed page any more but the button on their own step. It lives in the memory of the page and ends with a new head, a further open check or one that got worse; the approval sends exactly the confirmed names and states, as before, and the hub judges them as before.
+- With `limit` the hub therefore also cuts `open` and `exception.checks`, and `totals.required` counts the latter. The overview compares the number of open checks with the confirmed ones, so a check it does not name still holds the button.
+- `/settings/approval-keys` lists every approval key of the person; the operator's details show the first ten.
+- `GET /v1/workgroups/{wg}/release-approvals` keeps its answer (at most twenty requests): the page looks up the one request the device proposed and lists none of the others.
+- Five more entries leave `open-a.json`. `deploy.keys.rest` of `DeployApprovalScreen.tsx` stays: it belongs to the approval page of a deployment, which #2749 changes.
+- ADR-1821 section 12 says where the exception is confirmed; what it asks and who may give it do not change.
 
-The approval card and the approval keys are not touched here.
-
-Not run yet: lint, types, format, tests, and the measurement of the four new addresses and of the two changed calls.
+Not run yet: lint, types, format, tests, and the measurement of the six new addresses and of the two changed calls.
 
 </details>
