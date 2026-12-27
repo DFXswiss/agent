@@ -83,8 +83,8 @@ class Tunnels:
         self.clock = clock
         self.pairs: dict[UUID, Pair] = {}
         self.ended: dict[str, float] = {}
-        """The keys `close_keys` named and when: an end whose key ended after its upgrade was admitted and before it
-        reached `run` is let go there."""
+        """The keys `close_keys` named and when: a tunnel whose key ended before its second end reached `run` is not
+        paired there, whichever end comes last."""
         self.closing: set[asyncio.Future[None]] = set()
 
     def close_keys(self, keys: Collection[str]) -> None:
@@ -133,11 +133,16 @@ class Tunnels:
         pair.detail.update(connect or {})
         pair.key = key or pair.key
         try:
-            if key in self.ended:
+            if pair.key in self.ended:  # the key ended before this end came: neither end is paired
+                pair.reason = "key_ended"
+                for held in list(pair.ends.values()):
+                    await self._close(held)
                 return
             if len(pair.ends) == 2:
                 # both ends learn of the pairing before any record is copied (the waiting end first)
                 await pair.ends[OTHER[side]].send_text(pair.texts.get(OTHER[side], PAIRED))
+                if pair.key in self.ended:  # it ended while the waiting end was told: `close_keys` closed both
+                    return
                 await end.send_text(pair.texts.get(side, PAIRED))
                 pair.opened = self.clock()
                 pair.ready.set()

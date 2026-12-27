@@ -213,7 +213,7 @@ Browser VMs of sessions keep their screen on the runner device; with the last st
   viewer double that authenticates and clicks.
   The helper `workvm-vnc` is tested against a fake server program.
 - The tunnel (directions, order, forged and repeated records, idle), the hub relay (pairing, one end per side,
-  records unchanged, limits, audit without content), the routes (only the owner's own identity and the addressed
+  records unchanged, limits, audit without content), the routes (only the owner, the owner's agent for a request it sent itself, and the addressed
   device; a foreign user and an agent that did not send the request are refused), the handler (the owner's agent served, no screen, start failure,
   every end reason), the flow check for humans → VNC → the login continues, and the agent tool (loopback only, viewer
   started connected without the password in its arguments, only the connection that answers the one-time password joined, a device server that

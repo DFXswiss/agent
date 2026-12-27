@@ -269,10 +269,52 @@ def test_a_key_that_ended_while_its_end_was_being_opened_or_waited_holds_nothing
         await asyncio.wait_for(tunnels.run(CLIENT, late, REQUEST, seconds=60, audit=audits, key="agent-1"), 5)
         await asyncio.wait_for(joining, 5)
         assert (waiting.sent, late.sent, device.sent) == ([], [], [])
+        assert [end.closed for end in (waiting, late, device)] == [relay.POLICY_VIOLATION] * 3
         assert audits.rows == []
         assert tunnels.pairs == {}
         clock.now += relay.PAIR_SECONDS
         tunnels.close_keys(["agent-2"])
         assert set(tunnels.ended) == {"agent-2"}
+
+    asyncio.run(main())
+
+
+def test_a_device_that_joins_a_client_whose_key_just_ended_is_not_paired() -> None:
+    """The revoked client end is still registered when the device's end arrives, which names no key of its own."""
+
+    async def main() -> None:
+        tunnels, audits = Tunnels(), Audits()
+        client, device = FakeEnd(), FakeEnd()
+        held = asyncio.ensure_future(tunnels.run(CLIENT, client, REQUEST, seconds=60, audit=audits, key="agent-1"))
+        await _until(lambda: client.accepted)
+        tunnels.close_keys(["agent-1"])
+        assert CLIENT in tunnels.pairs[REQUEST].ends
+        await asyncio.wait_for(tunnels.run(DEVICE, device, REQUEST, seconds=60, audit=audits), 5)
+        await asyncio.wait_for(held, 5)
+        assert (client.sent, device.sent) == ([], [])
+        assert (client.closed, device.closed) == (relay.POLICY_VIOLATION, relay.POLICY_VIOLATION)
+        assert audits.rows == []
+        assert tunnels.pairs == {}
+
+    asyncio.run(main())
+
+
+def test_a_key_that_ends_while_the_waiting_end_is_told_of_the_pairing_pairs_nothing() -> None:
+    async def main() -> None:
+        tunnels, audits = Tunnels(), Audits()
+
+        class Told(FakeEnd):
+            async def send_text(self, data: str) -> None:
+                await super().send_text(data)
+                tunnels.close_keys(["agent-1"])
+
+        client, device = Told(), FakeEnd()
+        held = asyncio.ensure_future(tunnels.run(CLIENT, client, REQUEST, seconds=60, audit=audits, key="agent-1"))
+        await _until(lambda: client.accepted)
+        await asyncio.wait_for(tunnels.run(DEVICE, device, REQUEST, seconds=60, audit=audits), 5)
+        await asyncio.wait_for(held, 5)
+        assert device.sent == []
+        assert audits.rows == []
+        assert tunnels.pairs == {}
 
     asyncio.run(main())
