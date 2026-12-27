@@ -710,9 +710,8 @@ describe('"Create"', () => {
     ]);
   });
 
-  it('sends a sprint only of the chosen topic: another topic clears it (WM-21)', async () => {
-    const { t } = await world();
-    capture(t);
+  /** The topic has a Scrum board with one planned sprint, whose ID it answers; the other topic has no board. */
+  function planned(t: WorkWorld): string {
     const board = '0190f000-0000-7000-8000-00000000b0b1';
     const sprint = '0190f000-0000-7000-8000-00000000f0f1';
     t.client.on(`GET /v1/orgs/${t.org}/topics/${TOPIC}/boards`, () => ({
@@ -760,6 +759,31 @@ describe('"Create"', () => {
           : [];
       return { sprints, next_before: null, total: sprints.length };
     });
+    return sprint;
+  }
+
+  it('writes the chosen sprint and the story points after the capture (WM-21)', async () => {
+    const { t } = await world();
+    capture(t);
+    const sprint = planned(t);
+    mount(t, `/o/${t.org}/topics/${TOPIC}`);
+    await open();
+    await waitFor(() => expect(screen.getByTestId('tickets.capture.type')).toHaveValue('task '));
+    await waitFor(() => expect(screen.getByTestId('tickets.capture.sprint')).toBeEnabled());
+    fireEvent.change(screen.getByTestId('tickets.capture.title'), { target: { value: 'Card payments' } });
+    fireEvent.change(screen.getByTestId('tickets.capture.sprint'), { target: { value: sprint } });
+    fireEvent.change(screen.getByTestId('tickets.capture.points'), { target: { value: '5' } });
+    fireEvent.submit(screen.getByTestId('tickets.capture'));
+    expect(await screen.findByTestId('work.create.done')).toBeInTheDocument();
+    expect(t.client.calls.filter((call) => call.method === 'PUT').map((call) => call.body)).toEqual([
+      { sprint_id: sprint, points: 5 },
+    ]);
+  });
+
+  it('sends a sprint only of the chosen topic: another topic clears it (WM-21)', async () => {
+    const { t } = await world();
+    capture(t);
+    const sprint = planned(t);
     mount(t, `/o/${t.org}/topics/${TOPIC}`);
     await open();
     await waitFor(() => expect(screen.getByTestId('tickets.capture.type')).toHaveValue('task '));
@@ -1357,6 +1381,20 @@ describe('"Create"', () => {
     expect(await screen.findByTestId('tickets.capture.error')).toBeInTheDocument();
     fireEvent.click(screen.getByTestId('tickets.capture.cancel'));
     const retry = screen.getByTestId('tickets.capture.lost.retry');
+    expect(screen.queryByTestId('tickets.capture.lost.blocked')).toBeNull();
+    // a start after the due date, then points that are no number: each said, and the button marked
+    const field = (name: string, value: string) =>
+      fireEvent.change(screen.getByTestId(`tickets.capture.${name}`), { target: { value } });
+    field('start', '2027-02-01');
+    field('due', '2027-01-01');
+    expect(screen.getByTestId('tickets.capture.lost.blocked')).toHaveTextContent('Correct the dates first');
+    expect(retry).toHaveAttribute('aria-disabled', 'true');
+    field('start', '');
+    field('due', '');
+    field('points', 'x');
+    expect(screen.getByTestId('tickets.capture.lost.blocked')).toHaveTextContent('Correct the story points first');
+    expect(retry).toHaveAttribute('aria-disabled', 'true');
+    field('points', '');
     expect(screen.queryByTestId('tickets.capture.lost.blocked')).toBeNull();
     // a sub-task without a parent: said, and the button marked
     fireEvent.change(screen.getByTestId('tickets.capture.type'), { target: { value: 'subtask ' } });

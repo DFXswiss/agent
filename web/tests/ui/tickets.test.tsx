@@ -422,6 +422,16 @@ describe('the ticket filters and their chips', () => {
     }
   });
 
+  it('says in words that the person or the topic an address names is unknown, never as an ID', async () => {
+    const { t } = await world();
+    const gone = '0190f000-0000-7000-8000-0000000000ee';
+    mount(t, `/o/${t.org}/w/${t.wg}/all?assignee=${gone}&topic=${gone}`, [
+      { path: '/o/:org/w/:wg/all', element: <TaskListAllScreen /> },
+    ]);
+    const chips = await screen.findAllByTestId('calm.filter.chip');
+    expect(chips.map((chip) => chip.textContent)).toEqual(['Person: Unknown person', 'Topic: Unknown topic']);
+  });
+
   it('leaves out the chips of the filters another control names', async () => {
     const { t } = await world();
     mount(t, '/x', [{ path: '/x', element: <Harness org={t.org} skip={new Set(['status'])} /> }]);

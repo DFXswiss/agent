@@ -278,6 +278,13 @@ describe('task overview', () => {
     expect(stateCell.querySelector('svg')).not.toBeNull();
     const heads = screen.getAllByTestId('table.header').map((item) => item.dataset.column);
     expect(heads.indexOf('work_state')).toBe(heads.indexOf('title') + 1);
+    // the column orders by the design's order of the states, a task the hub names no state for last
+    const stateHead = screen.getAllByTestId('table.header').find((head) => head.dataset.column === 'work_state')!;
+    fireEvent.click(within(stateHead).getByTestId('table.sort'));
+    const tableOrder = () => screen.getAllByTestId('table.row').map((row) => row.dataset.task);
+    await waitFor(() => expect(tableOrder()).toEqual(['wait', 'work', 'idle', 'closed', 'missing']));
+    fireEvent.click(within(stateHead).getByTestId('table.sort'));
+    await waitFor(() => expect(tableOrder()).toEqual(['closed', 'idle', 'work', 'wait', 'missing']));
     fireEvent.click(screen.getByTestId('tasks.mode.list'));
     await waitFor(() => expect(screen.getByTestId('tasks.list')).toBeInTheDocument());
     const status = screen.getByTestId('tickets.filter.overview');
