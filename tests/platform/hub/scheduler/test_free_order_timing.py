@@ -71,7 +71,7 @@ LOCK_WAIT = os.environ.get("ML22_LOCK_WAIT") == "1"
 FIGURES = """
 UPDATE hub.device SET vm_class = 'M6',
   capacity = coalesce(capacity, '{}'::jsonb) || jsonb_build_object(
-    'vm_memory_budget_mib', 28672, 'vm_memory_used_mib', 8192, 'vm_slots_total', 3, 'vm_slots_free', 2,
+    'vm_memory_budget_mib', 28672, 'vm_memory_used_mib', 8192,
     'pool_ready', 0, 'memory_free_mib', 204800, 'disk_container_free_mib', 2000 * 1024,
     'disk_container_growth_mib', 100 * 1024, 'disk_container_size_mib', 2100 * 1024),
   load_score = 30, load_measured_at = %(now)s,

@@ -12,22 +12,30 @@ Amended on 2026-12-26 (#3054), by the owner's order of that day to build S9b to 
 - No switch per route: the owner's order excludes a new switch, so a route is on wherever its code runs.
   A route answers only while the mirror's own switch `github_mirror` keeps the mirror current, since a mirror that stands still is `not_current`.
 - The access proof without S5: the session of the core organization on the asking device, an operation of exactly that session whose type the route serves, and a listed coordinated core repository, the scope `hub.core_pull` already serves.
-  That the operation's identity may read the repository is what the device's pre-check of the operation asks GitHub.
+  Since #3069 the operation has not finished and its registration named exactly what is asked for now, the repository with the number or the ref (`hub.operation.mirror_target`).
+  That the operation's identity may read a fact is proved by GitHub alone, since an account that sees a repository may lack the right to its pull requests, checks or workflow runs.
+  The proof is GitHub's own answer to the read the route replaces, to the same token in the same repository, at most 600 seconds ago; the device names its age (`right_age`), and without it the route answers `access`.
+  So of each kind of read an account sends at least one to GitHub in ten minutes per repository, and one that was unchanged costs nothing of the quota (`304`).
+  This stands on the device's word, as the hub holds no token; the last bullets of section 1 name the proof that S5 would give.
   S5 stays the prerequisite of every route for another repository.
 - Completeness without S3c's import: the comments are complete when the mirror holds as many as the pull reader counted at GitHub, the reviews when the mirror holds the delivery that opened the pull request.
-- Currency by two witnesses: the pull reader, which compares the repository with GitHub every 60 seconds, and the mirror must name the same state, draft, head and base, and the newest delivery of the pull request must be no older than the last change the reader saw.
+  A review has no second witness, so since #3069 the ledger is one: no delivery of the read's event may be missing, and the ledger must have compared GitHub's list after the pull request's newest delivery arrived.
+- Currency by two witnesses: the pull reader, which compares the repository with GitHub every 60 seconds, and the mirror must name the same state, draft, head, base and (since #3069) title, and the newest delivery of the pull request must be no older than the last change the reader saw.
 - `projecting` is a new reason: a delivery of the repository is stored and not projected yet, and the device asks again after 1 and 2 seconds.
   The answer names the last such delivery (`through`) and the next question repeats it, so a read waits only for what had arrived when it first asked.
-- Texts are served from the stored delivery the mirror's row names (`text_seq`), read by its key and bounded by bytes; no table keeps a copy, so O-7 stays open for the texts no delivery holds.
+- Texts are served from the stored delivery the mirror's row names (`text_seq`, for a review `seq`), read by its key and bounded by bytes; no table keeps a copy, so O-7 stays open for the texts no delivery holds.
 - The pull request carries the fields its consumers read (`number`, `title`, `body`, `state`, `draft`, `html_url`, `changed_files`, `head`, `base`, `mergeable`, `ci`); the lists carry `total`, `version` and `next` in place of `projected_at`.
 - The checks of a commit (`GET /v1/device/github-mirror/{owner}/{name}/checks`) serve `github.get_checks` and its wait, which section 2.7 left to S10; the wait itself stays the device's.
   The runs of a head are asked with `number` or `ref` instead of `head_sha`, so the device needs no read for the head; the route of one run (R-118) is not built, because nothing proves a single run current.
 - What gates the use of S4's answers: the mirror's state and counts of the commit must equal those the pull reader stored; a difference that stays sends the device to GitHub.
-  So a check run of another App that never arrives, and a re-run that sent no event, show as a difference and are never answered.
+  Both follow the same deliveries, so a lost one shows as a difference only once the reader compared with GitHub, up to 60 seconds later.
+  Since #3069 a commit is therefore not answered while a workflow run of it runs again or runs without an unfinished check run held, nor while the ledger lists a lost delivery of checks since its first fact.
+  What stays is a re-run whose first deliveries were lost less than one comparison ago: until the reader or the ledger finds them, up to 60 seconds, neither the hub nor the device knows of it.
 - The commit is the head of an open pull request or the tip of a listed branch; a branch name of a fork is not served.
 - The list of section 2.3 answers only `state` `open` in the order of creation, for which the reader's last complete reconciliation is the proof of completeness; the device asks GitHub for every other list.
   Both witnesses must name the same open pull requests, not only those of the page, since one more or less moves every later page.
 - The jobs stay a read at GitHub (R-121), but only of the runs whose check runs name a failure.
+- Since #3069 a known gap sends the read to GitHub: an edited review, whose submission time GitHub keeps so that nothing orders its texts, a delivery GitHub lists and the hub never stored, a head whose runs have no check run, and a move of the head the reader has not read ([ADR-2032](../adr/2032-webhook-deliveries-replace-github-reads.md), amendment of 2026-12-26).
 
 ## 1. The rule for every route
 

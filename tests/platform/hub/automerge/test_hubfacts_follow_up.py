@@ -93,13 +93,13 @@ class Calls:
         if isinstance(found, Exception):
             raise found
         state.taken.add((UUID(int=found), found))
-        return found
+        return SimpleNamespace(number=found, pull=SimpleNamespace(trigger="changed"), held=None)
 
-    async def build_one(self, _context: Any, _read: Any, _org_of: Any, state: Any, job: int, **_named: Any) -> None:
+    async def build_one(self, _context: Any, _read: Any, _org_of: Any, state: Any, job: Any, **_named: Any) -> None:
         self.running += 1
         for _ in range(5):
             await asyncio.sleep(0)
-        self.built.append(job)
+        self.built.append(job.number)
         state.kept += 1
         self.running -= 1
 
@@ -109,7 +109,7 @@ def calls(monkeypatch: pytest.MonkeyPatch) -> Calls:
     found = Calls([])
     monkeypatch.setattr(hubfacts, "_take", found.take)
     monkeypatch.setattr(hubfacts, "_build_one", found.build_one)
-    monkeypatch.setattr(hubfacts, "_renew", lambda *_: False)  # its jobs are numbers
+    monkeypatch.setattr(hubfacts, "_renew", lambda *_: False)  # its jobs are only numbered
     return found
 
 

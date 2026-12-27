@@ -156,7 +156,7 @@ from agent_runner.crypto import context as crypto_context
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.ids import uuid7
 from agent_runner.github import dispatch_facts as dispatch_pull
-from agent_runner.github import identity, label_ci, merge_release, pull_page, ready_target, review_once
+from agent_runner.github import identity, label_ci, merge_release, pull_page, ready_target, review_once, rights
 from agent_runner.model.orders import ChildModel, Order, parse_model
 from agent_runner.model.orders import parse as parse_order
 from agent_runner.operations import (
@@ -426,6 +426,7 @@ async def build(
     taken: frozenset[str] = frozenset(),
     todo_facts: bool = False,
     page_facts: bool = False,
+    mirror_targets: bool = False,
 ) -> Built:
     """The registration body (`NoKey` while the device holds no workgroup key); `label_facts`: the hub takes
     `label_ci` (`github.label_ci.hub_takes_facts`); `review_facts`: the hub takes `review_once`
@@ -438,7 +439,8 @@ async def build(
     its own merge request for a `github.merge` (`github.merge_release.hub_takes_target`, ADR-1905); `ready_targets`:
     the hub takes `ready_target` (`github.ready_target.hub_takes`); `todo_facts`: the hub takes `task_todo` in a
     `task.complete` (`hub_takes_todos`); `page_facts`: the hub takes `pull_page` and publishes its switch
-    `pull_page_link` on (`github.pull_page.hub_takes`, PR-2279); `taken`: the kinds of record whose facts the hub
+    `pull_page_link` on (`github.pull_page.hub_takes`, PR-2279); `mirror_targets`: the hub takes `mirror_target`
+    (`github.rights.hub_takes`, ADR-2032); `taken`: the kinds of record whose facts the hub
     takes now (`operations.record_fields.taken`), each named by its kind's field (`record_fields.fields`)."""
     noted = attribution or {}
     # the limit of the parameters stays the one of the whole parameters; the event carries their stored form, without
@@ -525,6 +527,7 @@ async def build(
             | todo_fields(op.type, params, complete=todo_facts)
             | pull_note.fields(op.type, params)
             | page_field(op.type, params, enabled=page_facts)
+            | rights.field(op.type, params, enabled=mirror_targets)
         )
     body["params_event"] = sealed
     return Built(body=body, size_exceeded=size_exceeded)
