@@ -343,22 +343,25 @@ HANDLER_ID = "swiss.dfx.agent.link"
 HANDLER_SOURCE = "dfx-agent-link.applescript"
 """The applet's source, kept in its bundle: a reinstall compares it and builds nothing when it is the same."""
 HANDLER_SCRIPT = (
-    '-- DFX Agent Link: opens the window of a session for a link of the button "tmux starten" on agent.dfx.swiss\n'
-    "-- (KONZEPT E-56, ADR-544). It hands the link, as one quoted argument, to `agent-platform window url`,\n"
-    "-- which takes only the exact form dfx-agent://open?task=<id>&session=<id> and refuses anything else.\n"
+    '-- DFX Agent Link: opens what the buttons "tmux starten" (a session in Terminal; KONZEPT E-56, ADR-544) and\n'
+    '-- "Take over the screen" (a browser in Screen Sharing; ADR-106 section 3a) on agent.dfx.swiss link to.\n'
+    "-- It hands the link, as one quoted argument, to `agent-platform window url`, which takes only the exact form\n"
+    "-- of these two links and refuses anything else.\n"
     "on open location theLink\n"
     "\ttry\n"
     '\t\tdo shell script quoted form of {program} & " window url " & quoted form of theLink\n'
     "\ton error\n"
-    '\t\tdisplay alert "DFX Agent Link could not open the session" message "Run `agent-platform window url` with'
-    " the link in Terminal to see why. If macOS asked whether DFX Agent Link may control Terminal, allow it in System"
+    '\t\tdisplay alert "DFX Agent Link could not open the link" message "For a screen, press the button in the browser'
+    " again: its link works once. For a session, run `agent-platform window url` with the link in Terminal to see why."
+    " If macOS asked whether DFX Agent Link may control Terminal, allow it in System"
     ' Settings > Privacy & Security > Automation."\n'
     "\tend try\n"
     "end open location\n"
     "\n"
     "on run\n"
-    '\tdisplay dialog "DFX Agent Link opens the sessions of agent.dfx.swiss in Terminal when you press'
-    ' \\"tmux starten\\" in the browser. There is nothing to do here." buttons {{"OK"}} default button "OK"\n'
+    '\tdisplay dialog "DFX Agent Link opens a session of agent.dfx.swiss in Terminal when you press'
+    ' \\"tmux starten\\" in the browser, and the screen of its browser when you press \\"Take over the screen\\".'
+    ' There is nothing to do here." buttons {{"OK"}} default button "OK"\n'
     "end run\n"
 )
 OSACOMPILE = "/usr/bin/osacompile"
