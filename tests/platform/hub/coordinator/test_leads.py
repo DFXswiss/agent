@@ -342,6 +342,96 @@ def test_a_review_of_a_job_stays_on_its_pull_request_whatever_it_reads(ops: Ops)
     assert (older["order"]["id"], older["wait_reason"]) == (given["id"], "review_running")
 
 
+@pytest.mark.parametrize("case", ["no_push", "pushed_another", "its_test_run", "own_test_run"])
+def test_a_conflict_is_not_ordered_again_beside_the_fix_that_runs(ops: Ops, case: str) -> None:
+    """The hub ties a fix to its pull request only by its push: a fixer without one counted for none, and one that had
+    pushed another pull request of the task for that one, as did their test runs and those of the main session. So the
+    same conflict was ordered a second time after 15 minutes. `CHECKS_WAIT` stays the bound."""
+    now = _now(ops)
+    task, session = _two_pulls(ops, now)
+    [(repo,)] = ops.desk.rows("SELECT repo_id::text FROM hub.core_pull WHERE number = %s", NUMBER)
+    ops.desk.execute("UPDATE hub.core_pull SET labels = ARRAY['waits-for:someone'] WHERE number = %s", NUMBER + 1)
+    ops.desk.execute("UPDATE hub.core_pull SET mergeable = 'conflict' WHERE number = %s", NUMBER)
+    _sweep(ops, now)
+    [job] = _jobs(ops)
+    assert _post(ops, job["id"], session).status_code == 200
+    _turn(ops, session)
+    later = _now(ops) + timedelta(minutes=2)
+    if case == "own_test_run":
+        _wrote(ops, task, session, repo, number=NUMBER + 1, at=later)
+        _test_run(ops, session, later + timedelta(seconds=1))
+    else:
+        began = later if case == "no_push" else now - timedelta(minutes=30)
+        state = "idle" if case == "its_test_run" else "working"
+        fixer = _helper(ops, session, began, state=state, profile="development")
+        if case != "no_push":
+            _wrote(ops, task, fixer, repo, number=NUMBER + 1, at=now - timedelta(minutes=5))
+        if case == "its_test_run":
+            ops.desk.execute(
+                "UPDATE hub.session h SET device_id = m.device_id FROM hub.session m WHERE m.id = %s AND h.id = %s",
+                *(session, fixer),
+            )
+            _test_run(ops, fixer, later)
+
+    def order() -> dict[str, Any]:
+        [older] = _driver(ops, task)["others"].values()
+        found: dict[str, Any] = older["order"]
+        return found
+
+    for minutes in (20, 90, 300):
+        _sweep(ops, now + timedelta(minutes=minutes))
+        assert (order()["kind"], order()["id"]) == ("conflict", job["id"])
+    _sweep(ops, now + machine.CHECKS_WAIT + timedelta(minutes=5))
+    assert (order()["kind"], order()["rested"]) == ("conflict", 1)
+
+
+def test_what_may_be_the_work_on_a_delivered_job() -> None:
+    now = datetime(2026, 12, 27, 12, tzinfo=UTC)
+    main = UUID(int=1)
+
+    def at(minute: int) -> datetime:
+        return now + timedelta(minutes=minute)
+
+    job = store.Touch(main, "o/r#1", at(-60), job=True)
+    pushed = store.Touch(main, "o/r#2", at(-50))
+    after = store.Touch(main, "o/r#2", at(-40), job=True)
+
+    def may(items: list[store.Item], *touches: store.Touch, moved: datetime | None = None) -> bool:
+        working = store.Working(items, store.Touches(list(touches), {}), now)
+        return store.work_on(working, "o/r#1", (main, "idle", None, moved)).may_work
+
+    def subagent(runs: bool, moved: int | None = None, reviews: bool = False) -> store.Item:
+        found = store.Subagent(at(-90), runs, reviews, None if moved is None else at(moved))
+        return store.Item("o/r#2", subagent=found, reviews=reviews)
+
+    def operation(began: int, ended: int | None = None, by: store.Item | None = None) -> store.Item:
+        end = None if ended is None else at(ended)
+        return store.Item("o/r#2", ended=end, subagent=None if by is None else by.subagent, began=at(began))
+
+    running, review = subagent(True), subagent(True, reviews=True)
+    for item, expected in (
+        (running, True),
+        (subagent(False, -15), True),
+        (subagent(False, -16), False),
+        (subagent(False), False),
+        (review, False),
+        (operation(-30), True),
+        (operation(-30, by=subagent(False)), True),
+        (operation(-30, ended=-15), True),
+        (operation(-30, ended=-16), False),
+        (operation(-61), False),  # it began before the job
+        (operation(-30, by=review), False),
+    ):
+        assert may([item], job, pushed) is expected, item
+        assert not may([item], pushed), item  # no delivered job
+    # the last turn of the main session, also after its push to another one, until the task got a newer job
+    assert may([], job, pushed, moved=at(-15))
+    assert not may([], job, pushed, moved=at(-16))
+    assert not may([], job, pushed)
+    assert not may([], job, pushed, after, moved=at(-15))
+    assert may([running], job, pushed, after)
+
+
 def test_a_helper_of_another_pull_request_delays_no_second_start_of_a_review(ops: Ops) -> None:
     """Review 2 of #2867: the quiet time of a review run counts the changes on its own pull request alone. Red on the
     old state: the newest change of the task held the run."""

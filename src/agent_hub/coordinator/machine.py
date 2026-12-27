@@ -94,10 +94,11 @@ that job within the driver's interval, instead of the next job the facts would g
 
 **A job nobody works on** (ADR-3364, while the hub leads): a delivered fix, conflict or ask job (`REST_KINDS`) whose
 head did not change while nobody works on the pull request - the session's turn ended, and no subagent, operation or
-check run of it runs (`_idle`) - is ordered again, first after `REVIEW_IDLE`, then after twice the time, at most
-`FIX_WAIT`, without an end (`_rested`), and at the latest `CHECKS_WAIT` after its delivery, whatever still counts as
-work. So none of them ends in the job `ask` for a missing head, and `asked` is no last step: when what its job came for
-is there by now the head's steps go on (`_cause_over`).
+check run of it runs, nor other work of the task that may be for the job (`_idle`, `Facts.may_work`) - is ordered again,
+first after `REVIEW_IDLE`, then after twice the time, at most `FIX_WAIT`, without an end (`_rested`), and at the latest
+`CHECKS_WAIT` after its delivery, whatever still counts as work, or at the end of the turn the session is in then. So
+none of them ends in the job `ask` for a missing head, and `asked` is no last step: when what its job came for is there
+by now the head's steps go on (`_cause_over`).
 
 Auto-fix (ADR-1088) has `AUTO_FIX_WAIT` for a conflict; then the session gets the conflict job (point 4).
 
@@ -679,6 +680,10 @@ class Facts:
     operated_at: datetime | None = None
     """When the newest operation of the task on this pull request ended (`store.work_on`; only one that ended within
     `DELIVERY_BOUND`), read only while the hub leads."""
+    may_work: bool = False
+    """Work of the task the hub ties to another pull request, or to none, goes on or ended within `DELIVERY_BOUND`, and
+    may be for the delivered job of this one (`store._may_work`), read only while the hub leads. Only `_idle` reads it:
+    no review and no first job waits for it."""
     held: bool = False
     """The pull request waits for a person by its label `waits-for:<login>` (ADR-1517), read only while the hub
     leads."""
@@ -1337,7 +1342,8 @@ def _cause_over(facts: Facts, state: State) -> bool:
 def _rested(facts: Facts, state: State, now: datetime, make_id: MakeId) -> State | None:
     """While the hub leads, the delivered fix, conflict or ask job of the head ordered again (module docstring, "A job
     nobody works on"): nobody works on it (`_idle`), or its delivery is older than `CHECKS_WAIT`, whatever still counts
-    as work. None while somebody works on it, and for a job that is not the step's own (`_rests`)."""
+    as work but an open turn of the session, which never comes here (`_decide`). None while somebody works on
+    it, and for a job that is not the step's own (`_rests`)."""
     order = state.order
     if order is None or not _rests(facts, state):
         return None
@@ -1360,9 +1366,10 @@ def _idle(facts: Facts, state: State, order: Order, now: datetime) -> bool:
     """Nobody works on the delivered job `order`: the session's turn ended, no subagent, operation or check run of the
     pull request runs, and the bound passed since the job's delivery and since the newest end of any of them. The bound
     is `REVIEW_IDLE`, doubled with every time the job was ordered again for that (`Order.rested`), at most
-    `FIX_WAIT`."""
+    `FIX_WAIT`. Work the hub ties to another pull request counts as well while it may be for the job
+    (`Facts.may_work`): a second job beside a running fix is worse than a late one."""
     working = facts.operating or facts.helping or facts.checking or facts.helper_busy_since is not None
-    if working or not facts.turn_ended or not facts.helpers_read:
+    if working or facts.may_work or not facts.turn_ended or not facts.helpers_read:
         return False
     ends = (_began(state), facts.helper_quiet_since, facts.operated_at, facts.checked_at)
     bound: timedelta = min(REVIEW_IDLE * 2 ** min(order.rested, REST_DOUBLINGS), FIX_WAIT)

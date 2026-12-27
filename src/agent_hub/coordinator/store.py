@@ -594,6 +594,8 @@ class Work:
     """When the newest running review subagent among it was created."""
     quiet_since: datetime | None = None
     """The newest state change of its subagents, and of the main session while that works on the pull request."""
+    may_work: bool = False
+    """Other work of the task may be for the pull request's delivered job (`_may_work`)."""
 
 
 @dataclass(frozen=True)
@@ -616,6 +618,7 @@ class Touches:
         """`read` the pull requests each session read or reviewed (`READING_ROLES`)."""
         self._read = read or {}
         self._all = sorted(touches, key=_at)
+        self.jobs = [touch for touch in self._all if touch.job]
         self._own: dict[UUID | None, list[Touch]] = {}
         for touch in self._all:
             self._own.setdefault(touch.session, []).append(touch)
@@ -683,20 +686,23 @@ def _given(stored: dict[str, Any] | None) -> list[Touch]:
 class Item:
     """An operation (`ended` None: not ended) or a subagent (`subagent`; whether it is a review, `reviews`) of the
     task, and the pull request it works on (None: the hub cannot tell); one item for each of several
-    (`Touches.every`)."""
+    (`Touches.every`). `subagent` is also the subagent whose operation it is when `began`, the start of an operation, is
+    set."""
 
     pull: str | None
     ended: datetime | None = None
     subagent: Subagent | None = None
     reviews: bool = False
+    began: datetime | None = None
 
 
 @dataclass(frozen=True)
 class Working:
-    """The work of a task (`working_of`): its items, and what its sessions turned to."""
+    """The work of a task (`working_of`): its items, what its sessions turned to, and when it was read."""
 
     items: list[Item]
     touches: Touches
+    now: datetime
 
 
 def working_of(connection: Connection, task_id: UUID, now: datetime) -> Working:
@@ -732,16 +738,16 @@ def working_of(connection: Connection, task_id: UUID, now: datetime) -> Working:
     for session, at, ended, kind in operations:
         unknown = ended is None and kind in HEAD_WRITES
         pulls: list[str | None] = [None] if unknown else touches.every(session, at)
-        items += [Item(pull, ended=ended) for pull in pulls]
-    return Working(items, touches)
+        items += [Item(pull, ended=ended, subagent=subagents.get(session), began=at) for pull in pulls]
+    return Working(items, touches, now)
 
 
 def work_on(working: Working, pull: str, main: Newest = None) -> Work:
     """The work of the task that can still change the head of `pull` (`key_of`) or reviews it; `main` the task's newest
     main session. Work the hub can tie to no pull request counts for each one, as before."""
     here = [item for item in working.items if item.pull is None or item.pull == pull]
-    ends = [item.ended for item in here if item.subagent is None]
-    helpers = [(item.subagent, item.reviews) for item in here if item.subagent is not None]
+    ends = [item.ended for item in here if item.began is not None]
+    helpers = [(item.subagent, item.reviews) for item in here if item.began is None and item.subagent is not None]
     moved = [helper.moved for helper, _reviews in helpers]
     if main is not None and working.touches.on(main[0], None) in (None, pull):
         moved.append(main[3])
@@ -751,7 +757,34 @@ def work_on(working: Working, pull: str, main: Newest = None) -> Work:
         helping=any(helper.runs for helper, _reviews in helpers),
         busy_since=max((helper.at for helper, reviews in helpers if reviews and helper.runs), default=None),
         quiet_since=max((at for at in moved if at is not None), default=None),
+        may_work=_may_work(working, pull, main),
     )
+
+
+def _may_work(working: Working, pull: str, main: Newest) -> bool:
+    """Whether work of the task that `work_on` ties to another pull request, or to none, may be for the delivered job of
+    `pull` (ADR-3364). Only a push tells what a session writes, so until the job's own push the hub ties its work to an
+    earlier one. It counts while it goes on and `DELIVERY_BOUND` after its end:
+
+    - a subagent without the profile `review`, whenever its turn began: it may get the job while that turn runs;
+    - an operation that began after the job's delivery, but not one of such a review;
+    - the last turn of the main session, while the job is the newest one the task got."""
+    given = max((touch.at for touch in working.touches.jobs if touch.pull == pull), default=None)
+    if given is None:
+        return False
+    recent = working.now - DELIVERY_BOUND
+    if working.touches.jobs[-1].pull == pull and main is not None and main[3] is not None and main[3] >= recent:
+        return True
+    for item in working.items:
+        helper = item.subagent
+        if helper is not None and helper.reviews:
+            continue
+        if item.began is not None:
+            if item.began >= given and (item.ended is None or item.ended >= recent):
+                return True
+        elif helper is not None and (helper.runs or (helper.moved is not None and helper.moved >= recent)):
+            return True
+    return False
 
 
 def timed_out_of(
@@ -1093,7 +1126,7 @@ def light_absent(
 
 
 def _led(connection: Connection, work: Work, pull: Any, red: dict[str, Any] | None, merge: str) -> dict[str, Any]:
-    """What only a hub that leads reads of a pull request (a row of `_PULLS`; `machine.Facts.leads` and the four
+    """What only a hub that leads reads of a pull request (a row of `_PULLS`; `machine.Facts.leads` and the five
     fields after it); `red` the usable facts of a red head, `merge` its merge state (`machine.Facts.mergeable`),
     `work` the task's work on it."""
     from agent_hub.openpulls import store as openpulls  # noqa: PLC0415 - as `newest_main`
@@ -1103,6 +1136,7 @@ def _led(connection: Connection, work: Work, pull: Any, red: dict[str, Any] | No
         "fix_open": merge != "clean" and autofix.repairing(connection, pull[0], str(pull[4]), conflict=conflict),
         "leads": True,
         "operated_at": work.operated_at,
+        "may_work": work.may_work,
         "held": openpulls.person_wait(tuple(pull[6])) is not None,
         "timed_out": timed_out_of(connection, pull[10], str(pull[4]), str(pull[23]), red),
     }

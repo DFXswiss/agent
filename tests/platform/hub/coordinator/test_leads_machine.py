@@ -387,6 +387,9 @@ def test_a_job_that_something_holds_comes_again_after_the_upper_bound(kind: str)
     held = step(stuck, given, machine.CHECKS_WAIT)
     assert (held.order, held.wait_reason) == (given.order, "work_running")
     assert order_of(step(stuck, given, machine.CHECKS_WAIT + MINUTE)).rested == 1
+    # but an open turn of the session holds it until its end
+    turn = replace(FIXES[kind], turn_ended=False)
+    assert step(turn, given, 2 * machine.CHECKS_WAIT).order == given.order
 
 
 def test_a_job_from_before_auto_fix_took_the_conflict_never_comes_again() -> None:
@@ -415,6 +418,7 @@ def test_an_interrupted_job_comes_at_once_also_after_its_repeats() -> None:
     [
         {"operating": True},
         {"helping": True},
+        {"may_work": True},
         {"checking": True},
         {"helper_busy_since": NOW},
         {"turn_ended": False},
