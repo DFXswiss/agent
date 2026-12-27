@@ -237,9 +237,7 @@ def test_a_stopped_vm_that_does_not_start_keeps_its_unsaved_files(
 
 
 @pytest.mark.parametrize("ends", [True, False])
-def test_a_failing_stop_never_deletes_unsaved_files(
-    world: World, monkeypatch: pytest.MonkeyPatch, ends: bool
-) -> None:
+def test_a_failing_stop_never_deletes_unsaved_files(world: World, monkeypatch: pytest.MonkeyPatch, ends: bool) -> None:
     """Lima refuses to stop a VM that may hold unsaved work: it is ended by force and keeps its disk; one that still
     runs goes on."""
 
@@ -790,9 +788,12 @@ def test_a_failed_implicit_start_ends_its_countdown(world: World) -> None:
     assert states(world) == [("starting", None), ("deleted", "failed")]
 
 
-def test_a_failing_stop_whose_deletion_fails_too_writes_no_deleted_event(world: World) -> None:
+def test_a_failing_stop_whose_deletion_fails_too_writes_no_deleted_event(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
     async def body(vms: WorkVms) -> bool:
         created = await vms.request(session(), {"cpus": 4})
+        unsaved_of(vms, monkeypatch, None)
         world.fail.update({"stop", "delete"})
         vm = await records.get(vms.deps.db, created["workvm_id"])
         assert vm is not None

@@ -3995,12 +3995,7 @@ class WorkVms:
                 await blocking(self.deps.lima_for(vm.slot).stop, vm.lima_name)
             except LimaError as error:
                 self.deps.log(f"runner.workvm stop_failed workvm_id={vm.id} {failure(error)}")
-                if kept_for is None or current.scope in OWNED_SCOPES:
-                    if await self._remove(current, reason="failed"):
-                        await self._emit_state(current, "deleted", reason="failed")
-                    return False
-                if not await self._halted(vm):
-                    await records.update(self.deps.db, vm.id, expect=("stopping",), state="running")
+                if not await self._forced(current, kept_for):
                     return False
             stopped = await records.update(self.deps.db, vm.id, state="stopped", stopped_at=self.deps.now())
             assert stopped is not None
@@ -4010,6 +4005,19 @@ class WorkVms:
         self._wake()
         self.deps.log(f"runner.workvm stopped workvm_id={vm.id} reason={reason} unsaved={kept_for or 'none'}")
         return True
+
+    async def _forced(self, vm: WorkVm, kept_for: str | None) -> bool:
+        """Lima failed to stop the VM (`stop`, under the VM's lock): True when it was ended by force and stays with its
+        disk. False when it was deleted, because nothing in it was unsaved or it is one of `OWNED_SCOPES`, or when it
+        still runs: then its row is `running` again."""
+        if kept_for is None or vm.scope in OWNED_SCOPES:
+            if await self._remove(vm, reason="failed"):
+                await self._emit_state(vm, "deleted", reason="failed")
+            return False
+        if await self._halted(vm):
+            return True
+        await records.update(self.deps.db, vm.id, expect=("stopping",), state="running")
+        return False
 
     async def _halted(self, vm: WorkVm) -> bool:
         """End the VM's processes at once (`limactl stop -f`); its disk stays. True when it runs no more: also when
@@ -4141,9 +4149,7 @@ class WorkVms:
             self.nothing_unsaved.discard(vm.id)  # whatever is written from now on is looked for at the next stop
             return await self._resume_queued(vm, session_id, saved=saved)
 
-    async def _resume_queued(
-        self, vm: WorkVm, session_id: str | None = None, *, saved: bool = False
-    ) -> WorkVm | None:
+    async def _resume_queued(self, vm: WorkVm, session_id: str | None = None, *, saved: bool = False) -> WorkVm | None:
         """The resume of `_resume`: its turn in the queue (its waiter names the session the resume is for), then the
         start in its slot. Once `attempt` set the row to `starting` (`mine`), any exception that leaves before
         `_start_stopped` takes the VM's lock - a caller cancelled during `admission.started` or the queue's
@@ -4254,11 +4260,7 @@ class WorkVms:
             await self._stopped_again(vm, stop=False)  # it holds no lock: `_put_back` takes it itself
             raise
         try:
-            try:
-                await self._boundary_back()
-            except BaseException:  # also a cancelled caller: the row never stays `starting`
-                await _to_the_end(self._back_to_stopped(vm, stop=False))
-                raise
+            await self._boundary_or_stopped(vm)
             start = asyncio.ensure_future(blocking(self.deps.lima_for(vm.slot).start, vm.lima_name))
             try:
                 await asyncio.shield(start)  # a cancel leaves `limactl start` running: the put back waits for it
@@ -4299,6 +4301,15 @@ class WorkVms:
         self.resume_failures.pop(vm.id, None)
         await self.delete(vm, reason="failed")
         return None
+
+    async def _boundary_or_stopped(self, vm: WorkVm) -> None:
+        """The last look at the boundary before `limactl start`, under the VM's lock (`_start_stopped`): when it does
+        not hold, the row goes back to `stopped` and the call is refused (`_boundary_back`)."""
+        try:
+            await self._boundary_back()
+        except BaseException:  # also a cancelled caller: the row never stays `starting`
+            await _to_the_end(self._back_to_stopped(vm, stop=False))
+            raise
 
     async def _resume_held(self, vm: WorkVm, evidence: Evidence, *, missing: bool) -> str | None:
         """Why a stopped VM whose start failed is kept (`_start_stopped`; logged `deletion_held step=resume
@@ -5000,10 +5011,7 @@ class WorkVms:
                 self._step("guard_pass", f"workvm_id={vm.id}", self._guard_one(vm, stopped, removed))
                 for vm in await records.live(self.deps.db, "starting", "running", "stopping")
             ),
-            *(
-                self._step("guard_pass", "pool_entry", self._drop(entry))
-                for entry in await records.pool(self.deps.db)
-            ),
+            *(self._step("guard_pass", "pool_entry", self._drop(entry)) for entry in await records.pool(self.deps.db)),
         )
         if stopped or removed:
             self.deps.log(f"runner.workvm boundary_failed stopped={len(stopped)} deleted={len(removed)}")

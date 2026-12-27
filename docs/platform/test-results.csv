@@ -363,19 +363,19 @@ runner/telegram,2026-12-26T22:15:51Z,125.701,2,pass,
 
 runner/terminal and vnc,2026-12-26T13:14:29Z,6.236,2,pass,
 
-runner/vm,2026-12-26T20:07:11Z,69.299,2,pass,
+runner/vm,2026-12-27T00:40:15Z,59.094,2,pass,
 
 runner/vm: golden image,2026-12-26T10:38:01Z,162.296,4,pass,
 
 runner/vm: pool and placement,2026-12-26T20:07:51Z,58.645,2,pass,
 
-runner/workvm,2026-12-26T22:26:48Z,350.711,2,pass,
+runner/workvm,2026-12-27T00:54:48Z,120.382,2,pass,
 
 runner/workvm: browser,2026-12-26T19:45:08Z,86.039,4,pass,
 
-runner/workvm: manager and remote shell,2026-12-26T21:18:44Z,164.676,4,pass,
+runner/workvm: manager and remote shell,2026-12-27T00:42:07Z,78.068,2,pass,
 
-"runner/workvm: slots, sizing and start",2026-12-26T20:10:32Z,87.097,2,pass,
+"runner/workvm: slots, sizing and start",2026-12-27T01:17:15Z,122.787,2,pass,
 
 runner/workvm: test runs and results,2026-12-26T18:38:11Z,111.129,4,pass,
 

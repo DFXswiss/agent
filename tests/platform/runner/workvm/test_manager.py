@@ -1945,9 +1945,7 @@ def test_a_failing_boundary_stops_every_session_vm_at_once_and_keeps_its_disk(wo
     async def body(vms: WorkVms) -> tuple[Any, ...]:
         first = await request(vms)
         other = await request(vms, {}, session(CHILD, task_id=TASK_B))
-        await vms.call(
-            None, session(), "workvm_exec", {"command": "sleep 600", "sync": "none", "wait_seconds": 0}
-        )
+        await vms.call(None, session(), "workvm_exec", {"command": "sleep 600", "sync": "none", "wait_seconds": 0})
         healthy = await vms.guard_pass()
         before = len(world.calls)
         world.boundary = False
