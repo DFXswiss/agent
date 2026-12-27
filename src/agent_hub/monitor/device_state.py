@@ -32,6 +32,7 @@ from collections.abc import Mapping
 from typing import Any
 
 from agent_hub.crypto.encoding import format_time
+from agent_hub.db import kept
 from agent_hub.device.state import Section, StateRequest
 from agent_hub.monitor.store import ACTIVE, LIVE_SESSION
 from agent_hub.monitorops import notices
@@ -39,23 +40,23 @@ from agent_hub.monitorops import notices
 API = 1
 
 
-def provide(request: StateRequest) -> Mapping[str, Any]:
-    """The field `monitor` for the device of `request` (module docstring)."""
+def _reads(request: StateRequest) -> tuple[kept.Read, kept.Read, kept.Read]:
+    """The runs, the wakes and the turns of the field `monitor` (module docstring)."""
     wgs = [wg for _org, wg in request.view.assigned()]
     # KONZEPT E-89: a device below the minimum runner version gets no wake (new work); a run already
     # ordered for it was handed before (`agent_hub.monitor.store` orders no new one there) and stays listed, as do the
     # turns it reports
     below = request.runner_below()
     given = [] if below else wgs
-    runs = request.connection.execute(
+    runs = kept.Read(
         "SELECT r.task_id, r.id, r.session_id, r.check_version, r.timeout_s, r.ordered_at, ok.id, m.last_ok_at"
         " FROM hub.monitor_run r JOIN hub.task t ON t.id = r.task_id JOIN hub.monitor m ON m.task_id = r.task_id"
         " LEFT JOIN LATERAL (SELECT o.id FROM hub.monitor_run o WHERE o.task_id = r.task_id AND o.state = 'ok'"
         " ORDER BY o.ended_at DESC, o.id DESC LIMIT 1) ok ON true WHERE r.device_id = %s AND r.state = 'ordered'"
         f" AND t.wg_id = ANY(%s::uuid[]) AND {ACTIVE} ORDER BY r.ordered_at, r.id",
         (request.device_id, wgs),
-    ).fetchall()
-    wakes = request.connection.execute(
+    )
+    wakes = kept.Read(
         "SELECT w.task_id, w.id, w.run_id, w.kind, w.new_hits, w.changed_hits, w.cleared_hits FROM hub.monitor_wake w"
         " JOIN hub.task t ON t.id = w.task_id WHERE w.delivered_at IS NULL AND w.cancelled_at IS NULL"
         f" AND t.wg_id = ANY(%s::uuid[]) AND {ACTIVE}"
@@ -63,7 +64,13 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
         " AND s.device_id IS NOT NULL AND s.state = ANY(%s) ORDER BY s.created_at DESC, s.id DESC LIMIT 1) = %s"
         " ORDER BY w.ordered_at, w.id",
         (given, list(LIVE_SESSION), request.device_id),
-    ).fetchall()
+    )
+    return runs, wakes, notices.watched_read(request.device_id, wgs, list(LIVE_SESSION))
+
+
+def provide(request: StateRequest) -> Mapping[str, Any]:
+    """The field `monitor` for the device of `request` (module docstring)."""
+    runs, wakes, turns = (kept.rows(request.connection, read) for read in _reads(request))
     return {
         "monitor": {
             "api": API,
@@ -92,9 +99,9 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
                 }
                 for task, wake, run, kind, new, changed, cleared in wakes
             ],
-            "turns": notices.watched(request.connection, request.device_id, wgs, list(LIVE_SESSION)),
+            "turns": notices.watched(turns),
         }
     }
 
 
-SECTION = Section(("monitor",), provide)
+SECTION = Section(("monitor",), provide, _reads)

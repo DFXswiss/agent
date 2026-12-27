@@ -9,7 +9,7 @@ from collections.abc import Mapping
 from typing import Any
 
 from agent_hub.device.state import Section, StateRequest
-from agent_hub.requests.store import active_for_device
+from agent_hub.requests.store import active_for_device, active_read
 
 
 def provide(request: StateRequest) -> Mapping[str, Any]:
@@ -18,4 +18,4 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
     return {"requests": active_for_device(request.connection, request.device_id, request.now, root_key)}
 
 
-SECTION = Section(fields=("requests",), provide=provide)
+SECTION = Section(fields=("requests",), provide=provide, lists=lambda r: (active_read(r.device_id, r.now),))

@@ -533,7 +533,7 @@ POST /v1/device/pr-watch,482.6,2026-12-24T08:58:08.170Z,2027-01-24T00:00:00Z
 
 GET /v1/device/pull,7.2,2026-12-27T05:58:14.039Z,
 
-POST /v1/device/relay-grants,3.8,2026-12-26T09:25:01.136Z,
+POST /v1/device/relay-grants,5.3,2026-12-27T07:27:15.550Z,
 
 GET /v1/device/release-update,10.4,2026-12-26T20:00:08.588Z,
 
@@ -555,13 +555,13 @@ POST /v1/device/run-placements/cancel,2.7,2026-12-26T20:54:41.281Z,
 
 POST /v1/device/run-placements/report,3.7,2026-12-26T20:52:56.079Z,
 
-POST /v1/device/run-relay-grants,16.6,2026-12-27T05:30:15.138Z,
+POST /v1/device/run-relay-grants,13.8,2026-12-27T07:29:08.318Z,
 
 POST /v1/device/sessions/{session}/browser/live,2.1,2026-12-26T11:10:32.219Z,
 
 GET /v1/device/sessions/{session}/orchestrator,3.7,2026-12-26T10:55:07.151Z,
 
-GET /v1/device/state,9.0,2026-12-27T00:23:44.265Z,
+GET /v1/device/state,2.1,2026-12-27T05:58:54.684Z,
 
 GET /v1/device/subscriptions,3.0,2026-12-26T11:03:02.172Z,
 
@@ -645,7 +645,7 @@ PUT /v1/github-identities/{id},6.0,2026-12-26T11:10:33.799Z,
 
 PUT /v1/github-identities/{id}/head-read-installation,3.7,2026-12-26T09:26:59.100Z,
 
-PUT /v1/github-identities/{id}/installation,15.7,2026-12-26T12:09:15.595Z,
+PUT /v1/github-identities/{id}/installation,8.8,2026-12-27T06:26:51.954Z,
 
 PUT /v1/github-identities/{id}/primary,1.9,2026-12-26T09:27:00.135Z,
 
