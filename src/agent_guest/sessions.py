@@ -1391,7 +1391,7 @@ class SessionManager:
             running.unopened = 0
             return pause
         running.unopened = min(running.unopened + 1, PANE_DOUBLINGS)
-        return pause * 2**running.unopened
+        return pause * float(2**running.unopened)
 
     def _terminal_left(self, session_id: str, running: _CodexRunning) -> None:
         """The person left: the program ends with its pipes, and its worker reports that end like every other one

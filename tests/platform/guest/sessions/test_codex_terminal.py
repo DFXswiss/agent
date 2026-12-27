@@ -1120,19 +1120,17 @@ def test_a_client_that_ends_a_moment_before_its_unit_is_no_person_leaving(
 
 
 @pytest.mark.parametrize("ends", [True, False], ids=["it ends with its pipes", "it is stopped"])
-@pytest.mark.parametrize(
-    ("earlier", "reason"), [(0.0, "agent_start_failed"), (sessions.START_WINDOW_SECONDS, "agent_exited")]
-)
+@pytest.mark.parametrize("case", [(0.0, "agent_start_failed"), (sessions.START_WINDOW_SECONDS, "agent_exited")])
 def test_a_client_the_person_left_ends_the_session_as_in_the_first_programs_pane(
     window: Running,
     fake_system: FakeSystem,
     monkeypatch: pytest.MonkeyPatch,
-    earlier: float,
-    reason: str,
+    case: tuple[float, str],
     ends: bool,
 ) -> None:
     """Within the start window a start that failed, later an exit, each with systemd's account of the unit, also when
     the program outlives its pipes."""
+    earlier, reason = case
     unit_end: dict[str, str | bool] = {"main_exit": "exited 0/SUCCESS", "unit_result": "success"}
     fake_system.ends[UNIT] = unit_end
     running = window.manager._codex[SESSION]
