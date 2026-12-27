@@ -334,7 +334,8 @@ State on 2026-12-24 (`develop` 0081b9a; #1894, #2160 and #2167 at `develop` f750
 - Switches, as `src/agent_hub/features.json` holds them at `develop` 7d69364: `vm_launcher`, `central_images`, `guest_hub_link`, `ci_check_anywhere` and `placement_free_figure` on in `dev`, `stg`, `prd` and `local`; `child_anywhere` on in `dev`, `stg` and `prd`, off in `local`; `placed_test_runs` on in `local` only; `work_vm_anywhere` off everywhere.
   - Of the conditions #2588 (`develop` 80a273b) names as not met, those of `central_images` and `child_anywhere` are open points of ML-05 and ML-17.
 - Not started, no pull request: steps 4 and 5 of the second part of ML-05 (step 3 merged since, see above) and ML-07 to ML-13.
-  - The rest of ML-06 after its second part and #3176 has no merged code; whether another pull request of it exists is not verified.
+  - The rest of ML-06 after its second part and #3176 has no merged code, and no open pull request builds it (the open pull requests read on 2026-12-27 at `develop` 90ac40e).
+    - What touches it since #3176 is #3355 (`develop` 7aee267), a repair of the runner tests that expect both forms of a VM's ID in the guest link answers; it builds no part of ML-06.
 - Closed without code of its own: defect a of ML-15, by ADR-2928 (#2928), read on 2026-12-27 at `develop` 17e2d3b (see its package).
   - Still open of ML-15: one to-do of the reviews of #2232 that #2651 named and left open, and the review to-dos of #2232 and #2651 not judged here (see its package).
 - What runs on macOS is unchanged: the launcher is built and signed (ML-04) but installed on no device until ML-08, so every item of the tables above still runs there, the runner daemon included.
@@ -534,6 +535,10 @@ State on 2026-12-24 (`develop` 0081b9a; #1894, #2160 and #2167 at `develop` f750
   - Covered by, sixth part, no VM outlives its source: pull request #3319, inert until a device announces `work.placed` ([contracts/changes/ML-18-ORPHANED-PLACEMENTS.md](../../contracts/changes/ML-18-ORPHANED-PLACEMENTS.md))
     - `placed_source.py` keeps an end without a VM row until the hub took it (runner migration `20261227132219_workvm_placement_end`) and reports every minute the placements it holds
     - the hub ends a running placement two reports in a row do not name (`agent_hub/workplace/store.py` `held`, hub migration `20261227132217_work_placement_missing`)
+  - Covered by, a call without an answer: pull request #3460, without effect until a runner announces `work.placed`
+    - after a restart of the target's runner no call runs twice, and the source ends an open one with the hub's word on the placement (`PlacedShell`, `remote.Sent`)
+    - the tool error says once whether the command ran, did not run or may have run (`manager.CommandLost`), and the VM ends at once
+    - a device that becomes unready between its two looks asks the hub before it refuses (`WorkVms.obtain`)
   - Left, after the fifth part (each read again at `develop` 7d69364):
     - the announcement of `work.placed` with the raise file of the runner version (E-89), because no runner carries out a placed work VM before it announces the feature; the features the runner announces (`agent_runner/sync/ws.py`) do not name it
     - the screencast and the SSH agent relay of a placed VM: carried by `RemoteShell.spawn` and `RemoteServer` of `agent_runner/workvm/remote.py` with #2806 (merged, `develop` 5f8ed9c, [contracts/changes/ML-18-DUPLEX-PROCESSES.md](../../contracts/changes/ML-18-DUPLEX-PROCESSES.md))
@@ -695,6 +700,11 @@ The dependencies of the packages, read on 2026-12-23 in their inventories and on
 - P9: P9a and P9b are merged; `P9.json` keeps the watch (`github_pr_watch`) and `github/pullbatch.py`, and nobody builds that rest.
 - P11b: not built (the CI job queue on the hub, WP-20); no open pull request builds it.
 - ADR-538 P4: built in parts on develop (among them #1371, #1384, #1412, #1418, #1462 and #1846, and the container mode of the logins #1860); no open pull request is titled for its rest.
+  - It is the package that takes the GitHub operations, the checkouts among them, off the runner devices (ADR-538 section 7 step 5); read on 2026-12-27 at `develop` 90ac40e.
+  - The central executor is active on the hub host since the owner's approval of 2026-12-21 (#1962, `develop` 58ac228, [central-executor.md](runbooks/central-executor.md) §2 and §13).
+  - Still no operation type runs there: the executor ends every operation handed to it as not executed (`agent_runner/central/execution.py:24`, `NOT_EXECUTED` at line 87).
+  - The session device's side is not wired: nothing calls it (`agent_runner/central/session.py:43`), and no runner announces `central.handover` (`agent_runner/sync/ws.py`, `CENTRAL_FEATURES`), so every GitHub operation still runs in the session device's runner.
+  - Left, as ADR-538 section 4b point 8 names it: the task owner from a source the executor trusts, the `operation.params` event, the wiring of the hand-over into the pipeline, and the archive channel of sessions for the workspace types.
 - ADR-538 section 4c (the image builds of the CI controller's loop, part of P4): built (#1396, #1397, #1419, #1449, #1461); ML-05 builds on it.
 - ADR-538 P5 (central platform key), P6 (strip) and P7 (sealed content, section 4a): not built; no open pull request builds them.
 - The violations of the hub call inventory that ADR-1776 section 8 repairs before `placed_test_runs` is widened:

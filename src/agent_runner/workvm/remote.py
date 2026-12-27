@@ -99,6 +99,10 @@ one of the shapes of `PROCESSES`, through `RemoteServer.spawn` (`browser_live.sp
 ID from it, so a lost answer or a broken stream never runs a command twice; the IDs of every call it ever ran stay
 known, and a repeated ID whose result was given up is refused `call_expired`, never run again. The source, on a broken
 stream, opens the stream again and repeats the call under the same ID (`RemoteShell`, at most `ATTEMPTS` times).
+The IDs are in the memory of the target's runner only, so after its restart it takes no placement up again
+(`placed_target`) and a repetition finds nobody: no call runs twice. What the source still knows of such a call is in
+`Sent`: it did not run (its last record was never begun), it ran (a record of its result or `call_expired` came), or
+neither is known.
 
 **The target's scratch files** - the input of a call until it ran, its kept output - are sealed with the key of the
 placement's task (`agent_runner.sealfile`, ADR-776 section 2b): the target binds the scratch directory to the task,
@@ -426,9 +430,33 @@ class _Sink(Protocol):
 
 
 @dataclass
+class Sent:
+    """What the source knows of one call over all its attempts, for a caller that has to say what became of a call
+    without an answer (module docstring, "Each call once")."""
+
+    linked: bool = False
+    """The current attempt has a stream that did not break yet."""
+    whole: bool = False
+    """The call's last record was begun once: the target may have all of it, and only then it runs the call."""
+    heard: bool = False
+    """A record of the call's result came: it ran."""
+    refused: str | None = None
+    """The word of the target's `x` record that refused the call: `call_expired` for one that ran, any other also for
+    one whose kept answer it may not read any more (module docstring, "The target's scratch files")."""
+
+    @property
+    def ran(self) -> bool | None:
+        """Whether the target ran the call; None: that is not known."""
+        if self.heard or self.refused == "call_expired":
+            return True
+        return None if self.whole else False
+
+
+@dataclass
 class _Pending:
     out: Path | BinaryIO | None
     limit: int
+    sent: Sent = field(default_factory=Sent)
     kept: bytearray = field(default_factory=bytearray)
     size: int = 0
     truncated: bool = False
@@ -704,11 +732,14 @@ class RemoteShell:
         timeout: float,
         limit: int,
         out: Path | BinaryIO | None = None,
+        sent: Sent | None = None,
     ) -> ShellResult:
+        """`sent`: filled with what is known of the call while it goes on, for a caller that gets no answer."""
         try:
             kind = classify(argv)
         except CallRefused:
             return ShellResult(self.refused, b"", False)
+        known = Sent() if sent is None else sent
         call = secrets.token_hex(16)
         header = {
             "call": call,
@@ -726,15 +757,17 @@ class RemoteShell:
             if attempt > 1 and start is not None and out is not None and not isinstance(out, Path):
                 out.seek(start)  # the repetition answers the whole output again: what the broken one wrote goes
                 out.truncate()
-            pending = self._pending[call] = _Pending(out, limit, last=0 if stdin is None else None)
+            pending = self._pending[call] = _Pending(out, limit, known, last=0 if stdin is None else None)
             pending.done = asyncio.get_running_loop().create_future()
             link: Link | None = None
             try:
                 link = pending.link = await self._connected()
+                known.linked = True
                 await self._put(link, call, 0, record(OPEN, header))
                 await self._input(link, call, stdin)
                 return await self._answer_of(pending, pending.done, timeout + MARGIN)
             except (LinkBroken, TimeoutError):
+                known.linked = False
                 if link is not None:
                     # only the stream this attempt was sent on; an opener that failed opened none, so the current
                     # stream (another call's, reopened meanwhile) is left as it is
@@ -892,6 +925,7 @@ class RemoteShell:
         pending = self._pending.get(call)
         if pending is not None:
             pending.begun = number + 1
+            pending.sent.whole |= number == pending.last
         sending = self._sending = asyncio.ensure_future(link.send(sealed))
         sending.add_done_callback(self._sent)
         try:
@@ -955,6 +989,7 @@ class RemoteShell:
 
     def _answer(self, pending: _Pending, kind: bytes, header: dict[str, Any], body: bytes, number: int) -> None:
         assert pending.done is not None
+        pending.sent.heard |= kind in (OUT, CLOSE)
         if kind == OUT:
             pending.outs += 1
             self._take(pending, body)
@@ -973,6 +1008,7 @@ class RemoteShell:
             # when the kept output could not be read to its end (module docstring)
             pending.done.set_exception(CallFailed(str(header.get("detail") or "")))
         elif kind == REFUSED and number == 0:
+            pending.sent.refused = str(header.get("error"))
             pending.done.set_result(ShellResult(self.refused, b"", False))
         else:
             raise LinkBroken("record_invalid")
