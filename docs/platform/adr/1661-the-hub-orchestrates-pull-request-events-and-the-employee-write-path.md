@@ -453,18 +453,25 @@ Since #3400 every kind is compared by the rules the planner itself follows; the 
   - A review is compared with the reviews of the head and the coordinator's jobs, a fix or a conflict with those jobs and the auto-fix orders issued for the pull request.
   - A review the hub carried over from an earlier head (ADR-2930) is no review of the head: it explains an intent (`review_carried`) and is no case without one.
   - A start, re-run or cancel is compared with the mirrored runs of the light workflows.
-    A start has to dispatch every light workflow within the time of its intent, a re-run has to repeat every run that was red at its first attempt, and a cancel has to end the runs that went when the pull request left the head, each by the ID of the run and each departure on its own; what did only a part is `partly_followed`, never an agreement.
+    A start has to dispatch every light workflow within the time of its intent and all of them within one hour, a re-run has to repeat every run that was red at its first attempt, and a cancel has to end the runs that went when the pull request left the head, each by the ID of the run and each departure on its own.
+    A cancel names no dispatched run, so the end of one is no agreement (`run_starter`); what did only a part is `partly_followed`, never an agreement.
   - Ready and a draft hold are compared with the draft changes the reader kept, a merge request with the merge of exactly its head.
   - A fact stands for one intent at most, and only when it came after the intent, while the pull request was open at the head, and before the step was undone or planned again.
     That holds for every kind.
     Only a job of the coordinator may come first, in the same time at the head and after the state it answers began, and only a Review 2 may follow the merge (ADR-1153).
-  - The planner records a review, a fix, a conflict, a re-run and a merge request once per head, also when the pull request is closed and reopened, returns to the head or goes back to draft.
+  - The planner records a review, a fix, a conflict, a re-run and a merge request once per head (a review once more after an invalid one, a fix once for each run of the review), also when the pull request is closed and reopened, returns to the head or goes back to draft.
     So no record of another time at the head stands for such a later step, and the step without a record of its own is no difference either: it is not judged (`recorded_once`).
     A start and a cancel are recorded anew in every open cycle and for every departure.
-- What happened without an intent is a difference only where the kept rows show that the planner had to record one: the state the step answers, and a status of the planner that lets it plan the step, stood together for at least one pass.
+- What happened without an intent is a difference only where the kept rows show that the planner had to record one.
   The planner records its status (`status`) in the same pass as its intents, so the statuses say what it saw of a head and since when.
-  - No status of the head by then is `planner_silent`; a head it saw as held, in conflict or not assessed is `planner_waited`; a state no kept row shows is `state_not_kept`.
-    A Review 1 is `planner_waited` as well while the planner started the light checks of a pull request no task leads without one (ADR-1921, amendment of 2026-12-27).
+  - The table `parity.PLANNED` says of every kind and every status whether the planner plans the kind then, does so only for the state the kept rows have to show, forbids it, or decides nothing with it; the tests take the same from the planner itself, so a new status fails them.
+  - An order, a start or a cancel without an intent is a difference where a status in which the planner plans it stood for at least one pass; beside any other status it is `planner_waited`, and `state_not_kept` where the kept rows do not show the state the status leaves open.
+    So a conflict that goes on at a new head, of which the reader keeps no change, is judged by the planner's status.
+  - A Ready, a return to draft and a merge are a difference as well where the planner's status refused them, such as a merge of a head it saw as held: another path then did what the planner decided against.
+    For the return to draft, `held` is the very status it answers.
+  - A status `assessment_pending` decides nothing but the cancel, which needs no assessment; no status of the head by then is `planner_silent`.
+  - A Review 1 is `planner_waited` as well while the light checks of a pull request no task leads are missing or red and the planner starts them without one (ADR-1921, amendment of 2026-12-27).
+    Once they run or are green, the planner orders it.
   - Its own route decides which steps it plans at all (section 4), never the name of a branch alone: a pull request on no route (`off_route`), a release step (`release_step`), a fork's head (`fork_head`) and the results of a measuring run (`measured_pull`, ADR-2852) are explained for the steps it does not plan there.
   - It orders Review 2 only after green light checks, so an earlier one is explained where a run and the planner's status both show that they were not green (`light_not_green`), and not judged otherwise.
 - Every case is one of four results:
@@ -473,7 +480,7 @@ Since #3400 every kind is compared by the rules the planner itself follows; the 
   - `explained`, only by an entry of the closed catalogue `parity.EXPLAINED`, which names the rule that intends the difference and which the kept rows must prove;
   - `unexplained`, every other difference;
   - `not_judged`, where the hub keeps no fact that decides, never counted as agreement.
-    While the mirror is not current, that holds for every run, for a Review 2 and a fix of red checks without an intent, and for who set Ready, returned a pull request to draft or merged it.
+    While the mirror is not current, that holds for every run, for a fix of red checks without an intent, and for who set Ready, returned a pull request to draft or merged it.
 - Never judged are `status` (nobody else writes it), `ask` (the coordinator's row keeps no reason) and `ci_approve` (the mirror keeps no approval).
 - A step whose state lasted less than one pass of the planner is not judged either (`between_passes`): the hub often merges within seconds of Ready, and the planner looks once a minute.
   It is no explained difference, so a day with many of them shows few compared cases instead of parity.
@@ -484,9 +491,12 @@ Since #3400 every kind is compared by the rules the planner itself follows; the 
   - Any other error records nothing of the day: it stays due, and a later pass compares it whole, up to seven days back.
     The first day of a repository is recorded before it is compared (`begun`), so it stays due like every other one.
 - Limits: the mirror does not keep who started, re-ran or cancelled a run.
-  A start without an intent is therefore a difference only where a clean Review 1 had stood at the head for a pass, or where an intent of the hub from before it was lost; every other start, one before the hub's own intent included, and every re-run without an intent is not judged (`starter_not_kept`).
+  A start without an intent is therefore a difference only as the first one of an open cycle, where the planner saw the light checks as missing for a pass or GitHub refused the hub's own start before it; every other start, one before the hub's own intent included, and every re-run without an intent is not judged (`starter_not_kept`).
   A re-run the planner failed to plan is one of them, so the evidence of `ci_rerun` rests on its recorded intents alone.
   The mirror keeps the end of a further attempt, never its beginning, so one that ended after the pull request had left the head decides nothing (`came_late`); the same holds for a review.
+  Where the platform runs the light checks itself (DFXswiss/backend), no run of them is kept.
+  A fix of red checks and a Review 2 are judged there by the planner's status alone, and every kind of run stays `no_light_workflows`.
+  While the hub writes its statuses itself, a head keeps the last one while its facts are read again, so a status may then be older than what the planner knows.
   The hub keeps no change of the base, so where the present route and the planner's status do not agree, the step is not judged (`route_not_kept`).
   A planner that stood still shows as `planner_silent` or `planner_waited` and in the few compared cases, not as a difference.
   A session's act under a person's account reads as the person's.

@@ -305,6 +305,7 @@ def read(
         chain_branch=chain is not None and not fork and chain.is_long_lived(ref),
         measured=bool(measuring),
         person_retries=light.manual_retry(repo.full_name),
+        platform_runs=light.platform_runs(repo.full_name),
         actors=actors,
         merged_by=events[0][0] if events else None,
         requests=tuple((str(row[0]), str(row[1])) for row in merged),

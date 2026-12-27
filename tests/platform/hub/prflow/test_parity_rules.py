@@ -6,21 +6,31 @@ only in part (`part`). From that every history is built: an intent with its fact
 one from before the intent, from after the head was left, from another open cycle or for something else; and a fact
 without an intent where the planner covers the step and where it does not. Two things hold for all of them: nothing that
 is not proven is `agree`, and nothing the planner does not cover, or the kept rows do not decide, is `unexplained`.
+
+What each status of the planner says of each kind is taken from the planner itself: `_plan` asks `plan.plan` for every
+assessment it can tell apart, and the table `parity.PLANNED`, the list of statuses and the result of every kind at every
+status, with and without the state it answers, are held against its answers.
 """
 
 from __future__ import annotations
 
-from collections.abc import Callable
+import ast
+import inspect
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
-from typing import Any
+from functools import cache
+from itertools import product
+from typing import Any, get_args
 
 import pytest
 
+from agent_hub.automerge import holds
+from agent_hub.automerge.conditions import NOT_ADMIN
 from agent_hub.prflow import parity, plan, routes, unled
 from agent_hub.prflow.events import View
 from agent_hub.prflow.parity import Change, History, Intent, Review, Run
-from agent_hub.prflow.plan import Assessment, LightState
+from agent_hub.prflow.plan import Assessment, Done, LightState, ReviewState
 
 A, B, C = "a" * 40, "b" * 40, "c" * 40
 AT = datetime.fromisoformat("2026-11-20T10:00:00.000+00:00")
@@ -86,6 +96,10 @@ class Kind:
     """What the kept rows show of the state the planner records the intent for."""
     fact: Callable[[float, str], Rows]
     """What carries the step out at a time and head."""
+    saw: str
+    """A status of the planner in which it plans the step."""
+    absent: Rows
+    """The kept rows of a head without that state, or with the step recorded before."""
     part: Rows | None = None
     departed: bool = False
     """The step is for a head the pull request left (at minute -1)."""
@@ -95,24 +109,47 @@ class Kind:
 
 
 CLEAN: Rows = {"reviews": (Review(1, A, _at(-300)),)}
+GREEN: Rows = {**CLEAN, "runs": _both(-250, -200)}
+
+
+def _before(kind: str, into: bool) -> Rows:
+    """An earlier record of the step, what followed it, and what undid it."""
+    texts = (str(not into).lower(), str(into).lower())
+    turns = (Change("draft", _at(-55), *texts), Change("draft", _at(-50), *reversed(texts)))
+    return {"intents": (Intent(kind, A, _at(-60), detail={"needs_person": "false"}),), "changes": turns}
+
+
 KINDS: dict[str, Kind] = {
-    "review_1": Kind({}, _reviewed(1)),
-    "review_2": Kind({**CLEAN, "runs": _both(-250, -200)}, _reviewed(2)),
-    "fix_review": Kind({"reviews": (Review(1, A, _at(-100), "defects"),)}, _job("fix_review")),
-    "fix_checks": Kind({**CLEAN, "runs": _both(-250, -100, "failure")}, _job("fix_checks"), retries=True),
-    "conflict": Kind({"changes": (Change("mergeable", _at(-100), "clean", "conflict"),)}, _job("conflict")),
-    "ci_dispatch": Kind(CLEAN, _started, _started(2, A, 1)),
-    "ci_recover": Kind(CLEAN, _started, _started(2, A, 1)),
-    "ci_rerun": Kind({**CLEAN, "runs": _both(-50, -5, "failure")}, _reran, _reran(5, A, 1), silent=True),
+    "review_1": Kind({}, _reviewed(1), "review1_missing", {"reviews": (Review(1, A, _at(-300), carried=True),)}),
+    "review_2": Kind(
+        GREEN,
+        _reviewed(2),
+        "review2_missing",
+        {**GREEN, "reviews": (*CLEAN["reviews"], Review(2, A, _at(-150), carried=True))},
+    ),
+    "fix_review": Kind({"reviews": (Review(1, A, _at(-100), "defects"),)}, _job("fix_review"), "review1_defects", {}),
+    "fix_checks": Kind(
+        {**CLEAN, "runs": _both(-250, -100, "failure")}, _job("fix_checks"), "light_failed", GREEN, retries=True
+    ),
+    "conflict": Kind(
+        {"changes": (Change("mergeable", _at(-100), "clean", "conflict"),)}, _job("conflict"), "conflict", {}
+    ),
+    "ci_dispatch": Kind(CLEAN, _started, "light_missing", {}, _started(2, A, 1)),
+    "ci_recover": Kind(CLEAN, _started, "light_missing", {}, _started(2, A, 1)),
+    "ci_rerun": Kind(
+        {**CLEAN, "runs": _both(-50, -5, "failure")}, _reran, "light_failed", GREEN, _reran(5, A, 1), silent=True
+    ),
     "ci_cancel": Kind(
         {"changes": (Change("head", _at(-1), A, B),)},
         _cancelled,
+        "review1_missing",
+        {},
         {"runs": (_run(1, ONE, -90, 1, "cancelled"), _run(2, TWO, -90, 30))},
         departed=True,
     ),
-    "ready": Kind({}, _draft(False)),
-    "draft_hold": Kind({}, _draft(True)),
-    "merge_request": Kind({}, _merged),
+    "ready": Kind({}, _draft(False), "ready_allowed", _before("ready", False)),
+    "draft_hold": Kind({}, _draft(True), "held:label", _before("draft_hold", True)),
+    "merge_request": Kind({}, _merged, "merge_allowed", _before("merge_request", True)),
 }
 ENDS = {
     "the head was left": (Change("head", _at(70), A, B),),
@@ -125,11 +162,13 @@ def _merge(*rows: Rows) -> Rows:
     return {key: tuple(item for row in rows for item in row.get(key, ())) for key in keys}
 
 
-def _history(name: str, *rows: Rows, saw: str | None = "review1_missing", **fields: Any) -> History:
-    """The kept rows of the kind's state and `rows`, of a pull request the planner saw as `saw` for days."""
+def _history(name: str, *rows: Rows, saw: str | None = "", state: Rows | None = None, **fields: Any) -> History:
+    """The kept rows of the kind's state (or `state`) and `rows`, of a pull request the planner saw as `saw` for days;
+    without it in a status in which it plans the kind."""
     kind = KINDS[name]
+    saw = kind.saw if saw == "" else saw
     seen = () if saw is None else tuple(Intent("status", h, _at(-5000), detail={"description": saw}) for h in (A, B))
-    found = _merge({"runs": (), "actors": (), "intents": seen}, kind.state, *rows)
+    found = _merge({"runs": (), "actors": (), "intents": seen}, kind.state if state is None else state, *rows)
     changes = tuple(sorted(found.pop("changes", ()), key=lambda change: change.at))
     moves = [change.new for change in changes if change.kind == "head"]
     given = {"light": (ONE, TWO), "coordinated": True, "merged_by": APP, "person_retries": kind.retries, **fields}
@@ -239,9 +278,12 @@ def test_a_covered_fact_without_an_intent_is_a_difference(name: str) -> None:
 
 UNCOVERED: dict[str, tuple[dict[str, Any], Callable[[str], bool]]] = {
     "the planner recorded nothing": ({"saw": None}, lambda name: True),
-    "the planner had not assessed the head": ({"saw": "assessment_pending"}, lambda name: True),
-    "the head was held": ({"saw": "held:label"}, lambda name: name != "ci_cancel"),
-    "the head was in conflict": ({"saw": "conflict"}, lambda name: name not in ("ci_cancel", "conflict")),
+    "the planner had not assessed the head": ({"saw": "assessment_pending"}, lambda name: name != "ci_cancel"),
+    "the head was held": ({"saw": "held:label"}, lambda name: name not in ("ci_cancel", *parity.RELEASE_KINDS)),
+    "the head was in conflict": (
+        {"saw": "conflict"},
+        lambda name: name not in ("ci_cancel", "conflict", *parity.RELEASE_KINDS),
+    ),
     "a stacked pull request": (
         {"saw": "not_a_route_of_the_chain", "route": "off_route"},
         lambda name: name != "ci_cancel",
@@ -288,12 +330,172 @@ def test_the_results_of_a_measuring_run_are_no_difference(name: str) -> None:
     assert found == [("explained", "measured_pull")]
 
 
-def test_a_state_no_row_shows_is_no_difference() -> None:
-    for name in ("review_2", "fix_review", "fix_checks", "conflict", *parity.STARTS):
-        bare = replace(_history(name, KINDS[name].fact(5, A)), changes=())
-        kept = tuple(review for review in bare.reviews if review.at >= AT)
-        found = _judged(name, replace(bare, reviews=kept))
-        assert [result for result, _ in found] == ["not_judged"], name
+def _views(repo: str, step: str) -> Iterator[tuple[View, Assessment]]:
+    """Every view and assessment of an open pull request the planner tells apart, at the head `A` after `B`."""
+    base = "develop" if step == "ordinary" else "staging"
+    ref = "feature" if step == "ordinary" else "develop"
+    waits = ((None, ""), (holds.WAITS_FOR, ""), (holds.EARLIER_OPEN, ""), (None, NOT_ADMIN))
+    truth = (False, True)
+    states = product(get_args(ReviewState), get_args(ReviewState), get_args(LightState), truth, truth, truth)
+    for (first, second, light, held, conflict, draft), (allowed, after, both), (wait, why) in product(
+        states, product(truth, truth, truth), waits
+    ):
+        view = View(
+            repo, 7, A, base, ref, "open", draft=draft, fork=False, labels=(), at=AT, previous_head=B, conflict=conflict
+        )
+        yield (
+            view,
+            Assessment(
+                *(A, first, second, light),
+                ready_allowed=allowed,
+                merge_allowed=allowed,
+                holds=("label",) if held else (),
+                explanation=why,
+                light_timed_out=True,
+                review2_after=after,
+                waits=wait,
+                summary_both=both,
+            ),
+        )
+
+
+CHAIN = routes.Chain.of(("develop", "staging", "main"))
+FRESH = Done()
+WORLDS: dict[str, tuple[str, str, Done]] = {
+    "nothing recorded": ("a/b", "ordinary", FRESH),
+    "the retries of a person": ("dfxswiss/agent", "ordinary", FRESH),
+    "a start long ago": ("a/b", "ordinary", Done(dispatched_at=AT - timedelta(hours=3))),
+    "the hub leads": ("a/b", "ordinary", Done(leads=True, records=True)),
+    "a release": ("a/b", "release", FRESH),
+}
+
+
+@cache
+def _plan() -> dict[str, dict[str, dict[str, set[bool]]]]:
+    """Per world, kind and status: whether the planner plans the kind for the assessments it names so."""
+    found: dict[str, dict[str, dict[str, set[bool]]]] = {}
+    for world, (repo, step, done) in WORLDS.items():
+        kinds = found.setdefault(world, {kind: {} for kind in KINDS})
+        for view, assessment in _views(repo, step):
+            planned = plan.plan(view, assessment, CHAIN, done, now=AT, budget=100)
+            wanted = {intent.kind for intent in planned.intents}
+            status = "held" if planned.explanation.startswith("held:") else planned.explanation
+            for kind, said in kinds.items():
+                said.setdefault(status, set()).add(kind in wanted)
+    return found
+
+
+def _said(kind: str, status: str) -> str:
+    """What the planner's own answers say of `kind` at `status` (`parity.PLANNED`)."""
+    worlds = [world for world, (_, step, _) in WORLDS.items() if step == "ordinary" or kind in parity.RELEASE_KINDS]
+    if kind == "ci_dispatch":  # the first start of an open cycle
+        worlds = [world for world in worlds if WORLDS[world][2] is FRESH]
+    answers = set().union(*(_plan()[world][kind].get(status, set()) for world in worlds))
+    return {(True,): "plans", (False, True): "by_state"}.get(tuple(sorted(answers)), "forbids")
+
+
+def test_every_status_of_the_planner_is_known() -> None:
+    """A status the planner newly writes fails here: every text `plan._explain` names is one of those found."""
+    found = {status for kinds in _plan().values() for said in kinds.values() for status in said}
+    assert found == set(parity.STATUSES)
+    ended = {"pull_"}  # of a closed or merged pull request, which gets no status
+    texts = [
+        node.value for node in ast.walk(ast.parse(inspect.getsource(plan._explain))) if isinstance(node, ast.Constant)
+    ]
+    named = {text for text in texts if isinstance(text, str) and " " not in text} - {
+        "open",
+        "off_route",
+        "release",
+        "clean",
+        ",",
+    }
+    assert named - ended
+    for text in named - ended - {"passed", "not_required"}:
+        assert any(status.startswith(text.rstrip(":")) for status in found), text
+
+
+def test_the_table_of_the_statuses_is_the_planners() -> None:
+    assert set(parity.PLANNED) == set(KINDS) == set(parity.KINDS) - set(parity.NO_FACT)
+    for kind, said in parity.PLANNED.items():
+        assert {status: said[status] for status in parity.STATUSES} == {s: _said(kind, s) for s in parity.STATUSES}, (
+            kind
+        )
+        assert set(said) == {*parity.STATUSES, *parity.UNDECIDED}
+
+
+def test_a_status_that_decides_nothing_comes_with_no_intent_but_a_cancel() -> None:
+    view, assessment = next(iter(_views("a/b", "ordinary")))
+    back = replace(view, head_ref="main")
+    for seen, given in ((view, None), (view, replace(assessment, head_sha=B)), (replace(view, base="x"), assessment)):
+        planned = plan.plan(seen, given, CHAIN, FRESH, now=AT, budget=100)
+        assert planned.explanation in parity.UNDECIDED
+        assert {intent.kind for intent in planned.intents} == {"ci_cancel", "status"}
+    assert plan.plan(back, assessment, CHAIN, FRESH, now=AT, budget=100).explanation in parity.UNDECIDED
+    for kind, said in parity.PLANNED.items():
+        assert {said[status] for status in parity.UNDECIDED} == {"plans" if kind == "ci_cancel" else "nothing"}
+
+
+@pytest.mark.parametrize("shown", [True, False])
+@pytest.mark.parametrize("status", [*parity.STATUSES, plan.PENDING, "a_status_nobody_knows"])
+@pytest.mark.parametrize("name", KINDS)
+def test_a_step_without_an_intent_is_a_difference_as_the_planner_says(name: str, status: str, shown: bool) -> None:
+    """Every kind at every status, with the state it answers and without it. The planner had to record an order, a start
+    or a cancel in a status in which it always plans it, or plans it for that state; a Ready, a return to draft or a
+    merge it refuses is a difference as well, and one it had recorded before is none while it still wants it. A hold is
+    due again once the one before it was shown."""
+    kind = KINDS[name]
+    before: Rows = {"runs": _both(-60, -55, first=30, dispatched=True)} if name == "ci_recover" else {}
+    saw = "held:label" if status == "held" else status
+    history = _history(name, before, kind.fact(5, A), saw=saw, state=None if shown else kind.absent)
+    known = status in parity.STATUSES
+    said = _said(name, status) if known else "nothing"
+    if name in ("ci_recover", "ci_rerun"):  # nobody keeps who started a head again or re-ran it
+        due = False
+    elif name == "ci_cancel":
+        due = shown and (said == "plans" or status == plan.PENDING)
+    elif name in parity.RELEASE_KINDS:
+        due = said == "forbids" or (known and (shown or name == "draft_hold"))
+    else:
+        due = said == "plans" or (said == "by_state" and shown)
+    result, cause = _judged(name, history)[-1]
+    assert (result == "unexplained") is due, cause
+    assert result == ("unexplained" if due else "not_judged") or cause in ("light_not_green", "person_retry")
+
+
+@pytest.mark.parametrize(("gap", "expected"), [(59, "agree"), (95, "unexplained"), (600, "unexplained")])
+@pytest.mark.parametrize("name", parity.STARTS)
+def test_a_start_is_one_act(name: str, gap: float, expected: str) -> None:
+    """A workflow somebody else starts long after the other one completes no start, however long the intent waits."""
+    runs = {"runs": (_run(50, ONE, 1, 5, dispatched=True), _run(51, TWO, 1 + gap, 700, dispatched=True))}
+    found = _judged(name, _history(name, _intent(name), runs))
+    assert found[0] == (expected, "matched" if expected == "agree" else "partly_followed")
+
+
+def test_a_fix_of_the_other_review_is_no_step_recorded_before() -> None:
+    """The planner records a fix once for each run of the review, and a review once more after an invalid one."""
+    again = {"changes": (Change("closed", _at(-50)), Change("reopened", _at(-40)))}
+    for name, second, saw in (
+        ("fix_review", Review(2, A, _at(-30), "defects"), "review2_defects"),
+        ("review_1", Review(1, A, _at(-60), "invalid"), "review1_invalid"),
+    ):
+        first = {"intents": (Intent(name, A, _at(-90)),), "reviews": (second,)}
+        history = _history(name, first, again, KINDS[name].fact(5, A), saw=saw)
+        assert _judged(name, history)[-1] == ("unexplained", "no_intent"), name
+        same = replace(history, reviews=tuple(review for review in history.reviews if review != second))
+        assert _judged(name, same)[-1] == ("not_judged", "recorded_once"), name
+
+
+def test_a_fix_long_before_the_red_check_is_no_agreement() -> None:
+    """Without a kept red run only the planner's status says since when a light check was red."""
+    red: Rows = {"intents": (Intent("status", A, AT, detail={"description": "light_failed"}),)}
+    for minutes, expected in (
+        (-1, [("agree", "matched")]),
+        (-300, [("not_judged", "planner_waited"), ("not_judged", "state_not_kept")]),
+    ):
+        history = _history(
+            "fix_checks", red, _intent("fix_checks"), _job("fix_checks")(minutes, A), saw="light_pending", state={}
+        )
+        assert _judged("fix_checks", replace(history, platform_runs=True, light=(), runs=None)) == expected
 
 
 def test_a_review_2_before_green_light_checks() -> None:
@@ -305,9 +507,9 @@ def test_a_review_2_before_green_light_checks() -> None:
     for rows, saw, expected in (
         (going, "light_pending", ("explained", "light_not_green")),
         (red, "light_failed", ("explained", "light_not_green")),
-        (going, "review2_missing", ("not_judged", "state_not_kept")),
-        (missing, "light_missing", ("not_judged", "state_not_kept")),
-        (again, "light_pending", ("not_judged", "state_not_kept")),
+        (going, "review2_missing", ("unexplained", "no_intent")),  # the planner saw them green and had to order it
+        (missing, "light_missing", ("not_judged", "planner_waited")),
+        (again, "light_pending", ("not_judged", "planner_waited")),
     ):
         seen = Intent("status", A, _at(-5000), detail={"description": saw})
         history = History(
