@@ -5374,7 +5374,7 @@ A measuring run renews every row of the two lists of a core repository at one co
 No feature switch: the repositories of `measuring/repositories.json` that the organization lists can be measured.
 A start writes only the run; the job `measuring.plan` plans its VMs outside of the request, once the hub holds both lists of the run's commit, the newest head of develop the hub knew at the start (`lists_moved`: they changed before the plan, `lists_not_read`: not held within 15 minutes; both end the run).
 After a lost delivery of a push the hub knows the head before it until the pull reader's next read, and a start measures that one.
-The job `measuring.place` puts the VMs on runner devices, and `measuring.publish` writes the pull request (spec 16 §18.1b).
+The job `measuring.place` puts the VMs on runner devices, `measuring.source` fetches the links of their source, and `measuring.publish` writes the pull request (spec 16 §18.1b).
 
 - Method and path: `GET /v1/orgs/{org}/measuring-runs?before`
   - Auth, right: browser, `org:member` (read resource `org.measuring_runs`)
@@ -6151,9 +6151,11 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     A report that does not fit the placement's state changes nothing; `404 not_found` for a check never placed on the caller (`agent_hub.ciplace.store.report`).
 - Endpoint: `POST /v1/device/measuring-jobs/{id}/start` **(ADR-2852)**
   - Right: device
-  - Request → Response: `{placement, claim}` → `{order}`: the start of a VM of a measuring run placed on the caller (field `measuring` of the device state), sent before the device obtains the VM; `placement` is the number the state lists, `claim` an ID the device makes for this start and repeats when the answer was lost.
-    The order is `{org_id, wg_id, task_id, session_id, kind, cpus, timeout_seconds, head, url, rows, results}`: whom the VM is billed to, its size, GitHub's archive of the commit, the rows still to renew and, for `enter`, the lines to enter; it names no command.
+  - Request → Response: `{placement, claim, sources?}` → `{order, sources?}`: the start of a VM of a measuring run placed on the caller (field `measuring` of the device state), sent before the device obtains the VM; `placement` is the number the state lists, `claim` an ID the device makes for this start and repeats when the answer was lost.
+    The order is `{org_id, wg_id, task_id, session_id, kind, cpus, timeout_seconds, head, rows, results}`: whom the VM is billed to, its size, the commit, the rows still to renew and, for `enter`, the lines to enter; it names no command.
     `order` null: nothing may start, because the job ended or moved on, because the organization's VMs belong to another task by now (the job is placed again), or because another claim shows that the runner restarted and lost its VM.
+    Once the VM is there, the device repeats the request with `sources` true and gets `sources` instead of an order: `{state, links}` with `waiting` (ask again), `ready` with the links `{folder, url}` the VM downloads, or `gone`.
+    `folder` is null for the measured commit, else the directory at the root of the VM for a repository beside it; a job of the hub fetches the links (`agent_hub.measuring.sources`), so the request never waits for GitHub.
 - Endpoint: `POST /v1/device/measuring-jobs/{id}/end` **(ADR-2852)**
   - Right: device
   - Request → Response: `{placement, outcome, reason?, rows?, changes?}` → `{taken}`: `done`, `lost` (the platform's fault, with the `rows` that were finished) or `refused` (no VM ever existed).

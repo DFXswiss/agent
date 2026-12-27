@@ -5306,7 +5306,7 @@ covers that.
 - Module: `src/agent_runner/ci/links.py`
   - Items: MQ-04
 - Module: `src/agent_runner/ci/measuring.py`
-  - Items: none - runs the VM of a measuring run the hub placed here and reports its end (ADR-2852); what, where and whether it comes back are the hub's; `RETRY_S` is transport (`not-decisions.json`)
+  - Items: none - runs the VM of a measuring run the hub placed here and reports its end (ADR-2852); what, where and whether it comes back are the hub's, and so are the links its VM downloads; `RETRY_S` is transport (`not-decisions.json`)
 - Module: `src/agent_runner/ci/measuring_program.py`
   - Items: none - what that VM runs: the commands of the repository's `.agent/measuring.json`, whose patterns say what a result is (format); it leaves out a value another load on the device disturbed, which only the VM can see (physics); `RESERVE_S` is transport
 - Module: `src/agent_runner/ci/migrations.py`

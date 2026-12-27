@@ -26,6 +26,13 @@
         "contents": "read"
       }
     },
+    "measuring.source": {
+      "role": "reader",
+      "permissions": {
+        "metadata": "read",
+        "contents": "read"
+      }
+    },
     "merge": {
       "role": "writer",
       "graphql": true,
