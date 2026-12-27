@@ -396,6 +396,8 @@ PULLS: list[dict[str, Any]] = [
     {"title": TITLE, "body": "EN:\nOne.\n\nDE:\n>> TODO\n", "changed_files": 1},
     {"title": TITLE, "body": "EN:\nOne.\n\nDE:\n[](https://example.com/a(b(c)))\n", "changed_files": 1},
     {"title": TITLE, "body": "EN:\nOne.\n\nDE:\n[](Zwei Wörter.)\n", "changed_files": 1},
+    {"title": TITLE, "body": 'EN:\nOne.\n\nDE:\n[](<a b> "A title")\n', "changed_files": 1},
+    {"title": TITLE, "body": 'EN:\nOne.\n\nDE:\n[](a "say \\"Hi\\"")\n', "changed_files": 1},
     {"title": TITLE, "body": "EN:\nOne.\n\nDE:\n```\n\n```\n", "changed_files": 1},
     {"title": TITLE, "body": "EN:\nOne.\n\nDE:\n~~~text\nEins <br>\n~~~\n", "changed_files": 1},
     {"title": TITLE, "body": "EN:\nOne.\n\nDE:\n\n    ---\n", "changed_files": 1},

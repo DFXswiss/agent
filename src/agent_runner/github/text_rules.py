@@ -833,8 +833,8 @@ def _worded(line: str) -> bool:
     """True when a person reads a word in `line`: more than tags, character references (`&nbsp;`), the backticks of
     inline code, the address of a link or an image, the marks the line starts with (`_MARKERS`) and an answer that is
     no answer (`_PLACEHOLDER`)."""
-    text = _TARGET.sub(r"\1", _TARGET.sub(r"\1", _answer_text(line)))  # twice: an image may be the text of a link
-    text = _REFERENCE.sub(" ", text).replace("`", "").strip()
+    text = _TARGET.sub(r"\1", _TARGET.sub(r"\1", line))  # before the tags: `<a b>` may be an address; twice: an image
+    text = _REFERENCE.sub(" ", _answer_text(text)).replace("`", "").strip()
     return _PLACEHOLDER.match(_MARKERS.sub("", text)) is None
 
 
@@ -1330,15 +1330,17 @@ punctuation (`-`, `...`, `?`), `TODO`, `TBD`, `TBA` or `n/a`. One run of punctua
 a long run in every way before they failed (quadratic time)."""
 _REFERENCE = re.compile(r"&(?:#[xX]?[0-9a-fA-F]{1,7}|[A-Za-z][A-Za-z0-9]{1,31});")
 """An HTML character reference (`&nbsp;`, `&#160;`): alone it is no word (`_worded`)."""
-_PLAIN = r"(?:[^\s()\\]|\\[()\\]?)*+"
+_PLAIN = r"(?:[^ \t()\\]|\\[()\\]?)*+"
 """The characters of an address without a bare parenthesis; possessive, so a long one is read once."""
 _NESTED = 32
 """How deep the parentheses of an address may nest, the bound of GitHub's own Markdown."""
 _ADDRESS = rf"{_PLAIN}(?:\(" * _NESTED + _PLAIN + rf"\){_PLAIN})*+" * _NESTED
-"""An address with balanced parentheses and without a space, as Markdown reads it."""
-_TARGET = re.compile(
-    rf"!?\[([^\[\]]*)\]\(\s*+(?:<[^<>]*>|{_ADDRESS})" + r"""(?:\s++(?:"[^"]*"|'[^']*'|\([^()]*\)))?\s*+\)"""
-)
+"""An address with balanced parentheses and without a space (a no-break space is none), as Markdown reads it."""
+_LINK_TEXT = r"((?:[^\[\]\\]|\\.|\[(?:[^\[\]\\]|\\.)*+\])*+)"
+"""The text of a link or an image, also with a pair of brackets in it; a backslash takes the next character with it."""
+_LINK_TITLE = r"""(?:"(?:[^"\\]|\\.)*+"|'(?:[^'\\]|\\.)*+'|\((?:[^()\\]|\\.)*+\))"""
+"""The title of a link or an image, with escaped quotes in it."""
+_TARGET = re.compile(rf"!?\[{_LINK_TEXT}\]\(\s*+(?:<(?:[^<>\\]|\\.)*+>|{_ADDRESS})(?:\s++{_LINK_TITLE})?\s*+\)")
 """A link or an image with its address and title, which nobody sees; its text is group 1 (`_worded`). Other words in
 the parentheses (`[](Two words.)`) make no link, so a person reads them."""
 _MARKERS = re.compile(r"^(?:(?:>|(?:[-+]|#{1,6}|\d{1,9}[.)]|\[[ xX]\])(?=\s|$))\s*)+")

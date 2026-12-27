@@ -132,11 +132,15 @@ def test_a_block_without_a_word_is_missing(markdown_only: bool) -> None:
     quotes = (">TODO", ">> TODO", ">- TODO")
     links = ("[](https://example.com)", "- [](https://example.com/a_(b))", "![](a.png)", "[![](a.png)](b)", "[TODO](b)")
     deep = ("[](https://example.com/a(b(c)))", '[](b "A title")', "[](<b c>)", r"[](a\(b)", "[TODO]( b )")
-    for empty in (*marks, *quotes, *links, *deep):
+    titled = ('[](<a b> "A title")', r'[](a "say \"Hi\"")', r"[](a(b(c)) 'it\'s')")
+    escaped = (r"[](a (one \) two))", r"[](<a \> b>)", r"[\]](b)")
+    nested = ("[[]](https://example.com)", '[![](a.png "A title")](b "Another title")')
+    bound = ("[](" + "a(" * 32 + ")" * 33, "[](a\u00a0b)")  # as deep as an address may nest; a no-break space
+    for empty in (*marks, *quotes, *links, *deep, *titled, *escaped, *nested, *bound):
         assert judged(f"EN:\nOne.\n\nDE:\n{empty}\n\n" + rest) == [missing], empty
     words = ("- Eins.", "1. Eins", "> Eins", "[Eins](b)", "- [ ] Eins", "<https://example.com>", "3.5 Eins", "#1")
-    unlinked = (">Eins", "[](Leere Felder gehen jetzt.)", "[](a(b)", "(Eins)", "[Eins](b(c(d)))")
-    for german in (*words, *unlinked):
+    unlinked = (">Eins", "[](Leere Felder gehen jetzt.)", "[](a(b)", "(Eins)", "[Eins](b(c(d)))", '[[Eins]](b "c d")')
+    for german in (*words, *unlinked, "[](" + "a(" * 33 + ")" * 34):
         assert judged(f"EN:\nOne.\n\nDE:\n{german}\n\n" + rest) == [], german
     assert judged("**EN:** One.\n\n**DE: **\n\n" + rest) == [missing]
     # a code block counts with the words in it, not with its fences
