@@ -6,14 +6,17 @@
 
 `<mode>` is `start`, `requests`, `writes`, `profile` or `together` (below).
 
-90 days of 40 people on 40 subscriptions of the caller, `sessions` at a time: 10 give 259,200 five-minute rows per
+90 days of 40 people on 40 subscriptions of the caller, beside 200 of another member the caller may use, which every
+fetch checks again; `sessions` at a time: 10 give 259,200 five-minute rows per
 source, 49 give 1,270,080. The hub is served by its own server (`HubServer`) with the served pool; the client is a
 process of its own that signs its requests itself, so it takes neither the hub's interpreter nor its lock. It follows
 the order of an answer without figures as the web and the agent tool do (SUB-HOURS-ORDER), with their pauses; every
 reader asks for a span of its own, so no two share an order.
 Every figure is the hub's own (`agent_hub.http.timing`), the largest of its case, never an average: the slowest request,
 whether it leaves an order, asks for it or fetches its answer, and the slowest statement, that of the orders' thread
-included. The time until a reader has the figures is the client's.
+included. The time until a reader has the figures is the client's. A measurement that is not complete ends with an
+error: a reader or a helper thread that failed, a planned answer that is missing, a number of requests at the hub that
+is not the one the client sent, or a sample the hub could not take.
 
 In this order: the migration on the stored rows beside a writer; both routes without a day row, the least a first pass
 can leave; a first pass that is cut off after `CUT_SECONDS`, as `DAY_START_SECONDS` cuts it at more rows: both routes
@@ -56,8 +59,9 @@ def client(port: int) -> None:
     given = json.load(sys.stdin)
     readers, pauses = given["readers"], given["pauses"]
     private = serialization.load_pem_private_key(given["private"].encode(), None)
-    answers: list[list[tuple[str, int, bytes, float]]] = [[] for _ in readers]
+    answers: list[list[tuple[str, int, bytes, float, int]]] = [[] for _ in readers]
     gate = threading.Barrier(len(readers))
+    failed: list[tuple[int, BaseException]] = []
 
     def text(raw: bytes) -> str:
         return urlsafe_b64encode(raw).rstrip(b"=").decode()
@@ -79,8 +83,9 @@ def client(port: int) -> None:
         connection.connect()
         gate.wait()
         for path in readers[number]:
-            begun, target = time.perf_counter(), path
+            begun, target, asked = time.perf_counter(), path, 0
             for turn in range(200):
+                asked += 1
                 connection.request("GET", target, headers=signed(target))
                 answer = connection.getresponse()
                 body = answer.read()
@@ -91,18 +96,28 @@ def client(port: int) -> None:
                 time.sleep(pauses[min(turn, len(pauses) - 1)])
                 target = f"{path}&order={order['id']}"
             took = (time.perf_counter() - begun) * 1000
-            answers[number].append((path, answer.status if order is None else 0, body, took))
+            answers[number].append((path, answer.status if order is None else 0, body, took, asked))
         connection.close()
 
-    threads = [threading.Thread(target=read, args=(number,)) for number in range(len(readers))]
+    def reader(number: int) -> None:
+        try:
+            read(number)
+        except BaseException as error:
+            failed.append((number, error))
+            gate.abort()  # nobody waits for a reader that does not come
+
+    threads = [threading.Thread(target=reader, args=(number,)) for number in range(len(readers))]
     for thread in threads:
         thread.start()
     for thread in threads:
         thread.join()
+    if failed:  # the first one is the cause: the others only found the gate broken
+        number, error = failed[0]
+        raise RuntimeError(f"reader {number} failed, {len(failed)} in all") from error
     found = [
-        (path, status, sha256(body).hexdigest(), json.loads(body).get("prepared", True), took)
+        (path, status, sha256(body).hexdigest(), json.loads(body).get("prepared", True), took, asked)
         for read_ in answers
-        for path, status, body, took in read_
+        for path, status, body, took, asked in read_
     ]
     json.dump(found, sys.stdout)
 
@@ -117,7 +132,7 @@ import inspect  # noqa: E402
 import os  # noqa: E402
 import subprocess  # noqa: E402
 from collections import Counter  # noqa: E402
-from collections.abc import Iterator  # noqa: E402
+from collections.abc import Callable, Iterator  # noqa: E402
 from contextlib import contextmanager  # noqa: E402
 from dataclasses import dataclass  # noqa: E402
 from datetime import timedelta  # noqa: E402
@@ -155,7 +170,7 @@ from tests.platform.hub.usage import (  # noqa: E402
 
 SPANS = {"24 h": 1, "7 d": 7, "30 d": 30, "90 d": 90}
 MINUTES = ("0", "30", "45")
-OLD = ("hub.token_usage", "hub.subscription_usage", "hub.credential")
+OLD = ("hub.token_usage", "hub.subscription_usage", "hub.credential", "hub.subscription_use")
 NEW = tuple(table for table in test_usage_days_timing.TABLES if table not in OLD)
 MARK = "hub.usage_day_fill"
 MIGRATION = Path(usagedays.__file__).parents[1] / "db" / "migrations" / "20261226115432_usage_day.sql"
@@ -181,6 +196,26 @@ LINES: list[str] = []
 def say(text: str) -> None:
     print(text, flush=True)
     LINES.append(text)
+
+
+class Helper(threading.Thread):
+    """A thread beside the readers; what it raised is raised again by `join`, so no measurement goes on as if it had
+    run. It never keeps the process alive."""
+
+    def __init__(self, target: Callable[..., None], *args: Any) -> None:
+        super().__init__(daemon=True)
+        self.work, self.given, self.error = target, args, None
+
+    def run(self) -> None:
+        try:
+            self.work(*self.given)
+        except BaseException as error:
+            self.error = error
+
+    def join(self, timeout: float | None = None) -> None:
+        super().join(timeout)
+        if self.error is not None:
+            raise RuntimeError("a thread beside the readers failed") from self.error
 
 
 class Fixtures:
@@ -268,11 +303,17 @@ class Bench:
         command = [sys.executable, "-I", str(Path(__file__).resolve()), "client", str(self.live.port)]
         text = json.dumps({**given, "readers": readers})
         done = subprocess.run(command, input=text, stdout=subprocess.PIPE, text=True, check=True)
-        snapshot = figures.snapshot()
+        answers = json.loads(done.stdout)
+        planned = Counter(path for reads in readers for path in reads)
+        missing = planned - Counter(path for path, *_ in answers)
+        if missing or len(answers) != planned.total():
+            sys.exit(f"{len(answers)} answers of {planned.total()} planned; missing: {sorted(missing)[:3]}")
+        asked: Counter[str] = Counter()
         waits: dict[str, list[float]] = {route: [] for route in work}
-        for path, status, digest, whole, took in json.loads(done.stdout):
+        for path, status, digest, whole, took, requests in answers:
             if status != 200:
                 sys.exit(f"{path}: status {status}")
+            asked[next(name for name, known in self.paths.items() if path.startswith(f"{known}?"))] += requests
             route = next(name for name, known in self.paths.items() if path.startswith(f"{known}?"))
             waits[route].append(took)
             if route == SUMMARY:
@@ -283,13 +324,27 @@ class Bench:
             self.whole += 1
             if self.kept.setdefault(path, digest) != digest and self.fixed:
                 self.over.append(f"OTHER FIGURES: {path}")
-        found = {}
+        snapshot, found = self.samples(figures, asked), {}
         for route in work:
             owners = OWNERS[route]
             [requests] = [kept for kept in snapshot.routes if f"{kept.method} {kept.route}" == owners[0]]
             statement = max(kept.largest for kept in snapshot.statements if kept.owner in owners)
             found[route] = Case(requests.largest * 1000, statement * 1000, requests.count, requests.over, waits[route])
         return found
+
+    def samples(self, figures: timing.Timings, asked: Counter[str]) -> timing.Snapshot:
+        """The hub's samples, complete: one of every request the client sent per route, and none that failed. The hub
+        takes the sample of a request after its last byte, so the last ones may come a moment after the client left."""
+        until = time.monotonic() + 5
+        while True:
+            snapshot = figures.snapshot()
+            taken = {f"{kept.method} {kept.route}": kept.count for kept in snapshot.routes}
+            counts = {route: taken.get(OWNERS[route][0], 0) for route in asked}
+            if counts == asked and not snapshot.failures:
+                return snapshot
+            if snapshot.failures or time.monotonic() > until:
+                sys.exit(f"requests sent {dict(asked)}, sampled {counts}, {snapshot.failures} samples failed")
+            time.sleep(0.01)
 
     def read(self, route: str, span: str, readers: int, each: int, pauses: tuple[float, ...] = PAUSES) -> Case:
         """One case: `readers` at once, `each` answers per reader."""
@@ -338,7 +393,7 @@ def migration(bench: Bench) -> None:
                 number += 1
                 time.sleep(0.002)
 
-    thread = threading.Thread(target=write)
+    thread = Helper(write)
     thread.start()
     time.sleep(0.5)
     text = MIGRATION.read_text(encoding="utf-8").replace("{{", "{").replace("}}", "}")
@@ -436,7 +491,7 @@ def cut_off(bench: Bench) -> None:
     found: list[Case] = []
     bench.lacking = 0
     while 20 * len(found) < REPEATS:
-        begun, thread = time.perf_counter(), threading.Thread(target=job)
+        begun, thread = time.perf_counter(), Helper(job)
         thread.start()
         while thread.is_alive():
             found += [bench.read(route, "90 d", 1, 20, SHORT) for route in ROUTES]
@@ -528,7 +583,7 @@ def beside(bench: Bench) -> None:
                 connection.execute(tokens.UPSERT, push(bench, 500_000 + wrote[0] % 5, late))
                 wrote[0] += 1
 
-    threads = [threading.Thread(target=job), threading.Thread(target=write)]
+    threads = [Helper(job), Helper(write)]
     for thread in threads:
         thread.start()
     bench.cases("beside the job", 30, 10)
@@ -586,7 +641,7 @@ def account(bench: Bench, word: str) -> None:
             )
             now_idle, now_whole = machine_ticks()
             # the same again beside a look at what the statements wait for, which costs time of its own
-            thread = threading.Thread(target=sample)
+            thread = Helper(sample)
             thread.start()
             bench.read(route, "90 d", readers, each, SHORT)
             ended.set()
@@ -615,7 +670,7 @@ def profile(bench: Bench) -> None:
         while not ended.wait(jobs.DAY_SECONDS):
             jobs.sum_usage_days(bench.live.app.state.hub)
 
-    thread = threading.Thread(target=job)
+    thread = Helper(job)
     bench.fixed = False
     thread.start()
     account(bench, "beside the job that sums the past")
@@ -656,7 +711,7 @@ def writes(bench: Bench) -> None:
                     connection.execute(tokens.UPSERT, values)
                     took.append((time.perf_counter() - begun) * 1000)
 
-        threads = [threading.Thread(target=write, args=(number,)) for number in range(writers)]
+        threads = [Helper(write, number) for number in range(writers)]
         for thread in threads:
             thread.start()
         for thread in threads:
@@ -789,7 +844,7 @@ def withdrawal(bench: Bench) -> None:
             while not ended.is_set() and jobs.sum_usage_days(hub.app.state.hub):
                 pass
 
-        thread = threading.Thread(target=job)
+        thread = Helper(job)
         thread.start()
         time.sleep(0.5)
         requests(f"no use, beside the job that sums the past, {word}", clients, pause=0.1)
@@ -805,8 +860,11 @@ def withdrawal(bench: Bench) -> None:
 def deletion(bench: Bench) -> None:
     """The deletion of a subscription: the request with and without its day rows, and its statement, rolled back, in all
     and per foreign key."""
-    further = "SELECT id FROM hub.credential WHERE kind = 'claude_subscription' AND NOT is_primary ORDER BY id LIMIT 7"
-    records = bench.meter.rows(further)
+    further = (
+        "SELECT id FROM hub.credential WHERE kind = 'claude_subscription' AND NOT is_primary AND owner_id = %s"
+        " ORDER BY id LIMIT 7"
+    )
+    records = bench.meter.rows(further, bench.meter.scene.writer.id)
     for number, record in enumerate(records[:6]):
         word = "with its day rows"
         if number % 2:
