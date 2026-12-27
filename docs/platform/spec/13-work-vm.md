@@ -1726,7 +1726,9 @@ test run, never in the work VM ([E-90](../KONZEPT.md#e-90), ADR-1594, §12.1a).
   The shutdown hook `placed-runs` leaves the attempts before the hub client closes and waits at most 3 seconds for one that is being settled; the record also holds the end of the output and, before the VM goes, the end of the run, so the next process settles one that was cut off.
   Keeping that end holds the VM for at most 10 seconds and never into the teardown window of its lifetime (`runner.testrun end_not_kept`).
   The next process takes the attempts up, and renews their leases, before it judges the device's own runs; one whose VM is gone ends `vm_lost` at once, with the output kept last (`runner.testrun attempt_ended`).
-  A kept attempt nobody takes up has its VM deleted (`restart`) once its job's time and the time a lost attempt is waited for are over, and with a lifetime from the start of its finalization window on, which leaves both windows for the next look of the daemon task `workvm_untaken`, every minute and beside the other passes.
+  A kept attempt nobody takes up has its VM deleted (`restart`) once its job's time and the time a lost attempt is waited for are over, and with a lifetime once its teardown window begins.
+  The daemon task `workvm_untaken` looks every 5 seconds, beside the other passes, and tries a deletion that failed again.
+  The attempt itself stays for 900 seconds after it was found, with the end that was kept or `vm_lost`, so a target that comes later still reports it.
   A result of the process before that the session's device already took is never settled or offered again, also after one more restart, and a write that ends late never brings a removed record back.
   While the volume of the slot homes is away (§6.1, HOT-25) `TestRuns.reconcile` judges nothing (`runner.testrun reconcile_held cause=volume_not_in_place`): the runs stay `running` and the daemon task asks again every round.
   The tail stays (ADR-087 §5): the daemon task `workvm` first takes the live VMs, then reconciles the runs, and only after that reconciliation ran the work VM reconciliation deletes the VMs it took (a VM obtained meanwhile stays).

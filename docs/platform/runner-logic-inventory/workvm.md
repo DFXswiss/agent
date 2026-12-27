@@ -642,12 +642,12 @@
 - risk: low
 
 ### WV-45  Cadence and order of the housekeeping passes
-- where: `src/agent_runner/workvm/tasks.py` `run_workvm` (65), `run_workvm_guard`, `run_workvm_health` (106), `INTERVAL` (34), `HEALTH_INTERVAL` (103), `run_workvm_disk` (123), `DISK_INTERVAL` (119), `run_workvm_placed` (136), `run_workvm_untaken`, `run_workvm_proof`, `PROOF_INTERVAL`
+- where: `src/agent_runner/workvm/tasks.py` `run_workvm` (65), `run_workvm_guard`, `run_workvm_health` (106), `INTERVAL` (34), `HEALTH_INTERVAL` (103), `run_workvm_disk` (123), `DISK_INTERVAL` (119), `run_workvm_placed` (136), `run_workvm_untaken`, `UNTAKEN_INTERVAL`, `run_workvm_proof`, `PROOF_INTERVAL`
 - names: `agent_runner.workvm.tasks:run_workvm`, `agent_runner.workvm.tasks:run_workvm_guard`, `agent_runner.workvm.tasks:run_workvm_health`, `agent_runner.workvm.tasks:INTERVAL`, `agent_runner.workvm.tasks:HEALTH_INTERVAL`, `agent_runner.workvm.tasks:run_workvm_disk`, `agent_runner.workvm.tasks:DISK_INTERVAL`, `agent_runner.workvm.tasks:run_workvm_placed`,
-  `agent_runner.workvm.tasks:run_workvm_untaken`, `agent_runner.workvm.tasks:PROOF_INTERVAL`
+  `agent_runner.workvm.tasks:run_workvm_untaken`, `agent_runner.workvm.tasks:UNTAKEN_INTERVAL`, `agent_runner.workvm.tasks:PROOF_INTERVAL`
 - kind: schedule
-- decides: that browser idle, idle, pressure, slot, sweep and pool passes run every 60 s in that order, the boundary guard every 60 s beside them (#3224), the pass of the placed work VMs (`workvm_placed`, ML-18) and that of the placed test runs nobody took up (`workvm_untaken`) every 60 s beside them,
-  health every 30 s, the slots' disk answers (`workvm_disk`, #1855) every 15 s, a look every 5 s for a proof an update asks for (`workvm/proof.py`).
+- decides: that browser idle, idle, pressure, slot, sweep and pool passes run every 60 s in that order, the boundary guard every 60 s beside them (#3224), the pass of the placed work VMs (`workvm_placed`, ML-18) every 60 s beside them,
+  the look for placed test runs nobody took up (`workvm_untaken`) every 5 s, health every 30 s, the slots' disk answers (`workvm_disk`, #1855) every 15 s, a look every 5 s for a proof an update asks for (`workvm/proof.py`).
 - inputs: constants.
 - hub knows today: nothing.
 - two devices differ: none that matters.

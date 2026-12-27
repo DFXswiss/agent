@@ -147,7 +147,7 @@ import re
 import secrets
 import time
 from collections.abc import Awaitable, Callable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from pathlib import Path
 from typing import Any, cast
@@ -467,6 +467,10 @@ class PlacedHere:
     task_id: str
     vm: WorkVm
     begun: Mapping[str, Any]
+    found: datetime
+    """When this runner found it (`_placed_go_on`)."""
+    gone: bool = False
+    """Its VM was deleted because nobody took it up in time (`untaken_pass`)."""
 
 
 @dataclass(frozen=True)
@@ -521,8 +525,7 @@ class TestRuns:
     placed_here: dict[str, PlacedHere] = field(default_factory=dict)
     """Per attempt the run of another device that goes on here and that the target did not take up yet."""
     carrying: set[str] = field(default_factory=set)
-    """The attempts of other devices' runs whose job this runner started or took up, or whose VM it deletes because
-    nobody took them up (`untaken_pass`)."""
+    """The attempts of other devices' runs whose job this runner started or took up."""
     placed_known: asyncio.Event = field(default_factory=asyncio.Event)
     """`reconcile` looked at the attempts of the runner before this one (`placed_here`): the target takes them up at
     once, since their leases go on while the device's own runs are still judged."""
@@ -2076,7 +2079,7 @@ class TestRuns:
                 self.store.log(f"runner.testrun attempt_lost placement_id={placement}")
                 self._forget_aside(task_id, placement)
                 continue
-            self.placed_here[placement] = PlacedHere(task_id, vm, begun)
+            self.placed_here[placement] = PlacedHere(task_id, vm, begun, self.store.now())
             state = "survived" if survived else "attempt_ended"
             self.store.log(f"runner.testrun {state} placement_id={placement} workvm_id={vm.id}")
         self.placed_known.set()
@@ -2089,31 +2092,43 @@ class TestRuns:
             task.add_done_callback(lambda _done: self.forgetting.pop(placement, None))
 
     async def untaken_pass(self) -> None:
-        """Delete the VM of an attempt in `placed_here` whose command's time is over: the hub names no attempts to this
-        device any more, so its target never took it up. With a lifetime from the end of the work on (ADR-1849): the
-        window nobody needs for the finalization is there for the time until this look, once a round of the daemon task
-        `workvm_untaken`, which waits for no other pass. Not while a fresh look finds the volume of the slot homes
-        away: the deletion would count as done while the VM's disk stays (`reconcile`)."""
-        if not self.placed_here or not await self.workvms.volume_pass():
-            return
-        for placement, here in list(self.placed_here.items()):
-            now, clock = self.store.now(), self.clock()
-            try:
-                since = datetime.fromisoformat(here.begun["job_started_at"])
-                left = int(here.begun["job_seconds"]) + LOST_SECONDS - (now - since).total_seconds()
-                life = _life_of(here.begun, now, clock)
-                if life is not None:
-                    left = min(left, life.work_until - clock)
-                if left > 0:
+        """Delete the VM of an attempt in `placed_here` whose time is over (`_time_over`): the hub names no attempts to
+        this device any more, so its target never took it up. The daemon task `workvm_untaken`, which waits for no other
+        pass. The attempt itself stays, with the end that was kept or `vm_lost`, as if its VM had not outlived the
+        restart: a target that comes later still reports it. It is forgotten `LOST_SECONDS` after it was found, when its
+        lease is long over. A deletion that fails is tried again in the next round. No VM goes while a fresh look finds
+        the volume of the slot homes away: the deletion would count as done while the VM's disk stays (`reconcile`)."""
+        due = [placement for placement, here in self.placed_here.items() if not here.gone and self._time_over(here)]
+        if due and await self.workvms.volume_pass():
+            for placement in due:
+                here = self.placed_here.get(placement)
+                if here is None:  # the target took it up meanwhile
                     continue
-            except (KeyError, TypeError, ValueError):
-                pass  # a record nobody can read: nobody can take it up either
-            if self.placed_here.pop(placement, None) is None:
-                continue
-            self.carrying.add(placement)  # a look of `reconcile` meanwhile never finds it again
-            self.store.log(f"runner.testrun attempt_untaken placement_id={placement}")
-            await self.workvms.delete(here.vm, reason="restart")
-            self._forget_aside(here.task_id, placement)
+                if here.begun.get("ended") is None:  # from now on nobody follows its job
+                    here = replace(here, begun={**here.begun, "ended": _gone(here.begun.get("saved"))})
+                    self.placed_here[placement] = here
+                deletion = self.workvms.delete(here.vm, reason="restart")
+                if not await self.workvms._step("untaken_pass", f"workvm_id={here.vm.id}", deletion):
+                    continue
+                self.store.log(f"runner.testrun attempt_untaken placement_id={placement}")
+                if self.placed_here.get(placement) is here:
+                    self.placed_here[placement] = replace(here, gone=True)
+        for placement, here in list(self.placed_here.items()):
+            if here.gone and (self.store.now() - here.found).total_seconds() >= LOST_SECONDS:
+                del self.placed_here[placement]
+                self._forget_aside(here.task_id, placement)
+
+    def _time_over(self, here: PlacedHere) -> bool:
+        """Whether the time of the attempt's command is over, with a lifetime also when its teardown window began
+        (ADR-1849). A record nobody can read has none: nobody can take it up either."""
+        now, clock = self.store.now(), self.clock()
+        try:
+            since = datetime.fromisoformat(here.begun["job_started_at"])
+            left = int(here.begun["job_seconds"]) + LOST_SECONDS - (now - since).total_seconds()
+            life = _life_of(here.begun, now, clock)
+        except (KeyError, TypeError, ValueError):
+            return True
+        return left <= 0 or (life is not None and life.teardown_from <= clock)
 
     async def _cancel_placement(self, run_id: str, placement: str) -> None:
         """A placed run that ended in a restart: its VM is the target's; the hub ends the attempt, so nothing runs on

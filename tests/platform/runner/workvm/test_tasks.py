@@ -226,6 +226,7 @@ def test_the_vms_nobody_took_up_are_looked_at_while_another_pass_hangs(
     """Red before: this look was the last step of the other task's round, so one that hung on a disk kept such a VM for
     as long, beyond its lifetime."""
     monkeypatch.setattr(tasks, "INTERVAL", 0.01)
+    monkeypatch.setattr(tasks, "UNTAKEN_INTERVAL", 0.01)
 
     async def run() -> list[str]:
         stopping, never, hanging = asyncio.Event(), asyncio.Event(), asyncio.Event()

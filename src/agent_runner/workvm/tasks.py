@@ -168,17 +168,21 @@ async def run_workvm_placed(context: Any) -> None:
             await asyncio.wait_for(context.stopping.wait(), INTERVAL)
 
 
+UNTAKEN_INTERVAL = 5.0
+"""How often `workvm_untaken` looks: as little as possible of the teardown window (ADR-1849) passes before the look."""
+
+
 async def run_workvm_untaken(context: Any) -> None:
-    """Daemon task `workvm_untaken`: every `INTERVAL` seconds the VMs of other devices' runs nobody took up after a
-    restart go once their time is over (`TestRuns.untaken_pass`). A task of its own: a pass of the other task that takes
-    long, or waits for a disk, never keeps such a VM beyond its lifetime (ADR-1849)."""
+    """Daemon task `workvm_untaken`: every `UNTAKEN_INTERVAL` seconds the VMs of other devices' runs nobody took up
+    after a restart go once their time is over (`TestRuns.untaken_pass`). A task of its own: a pass of the other task
+    that takes long, or waits for a disk, never keeps such a VM beyond its lifetime."""
     workvms = workvms_for(context)
     if workvms is None:
         return
     while not context.stopping.is_set():
         await _round(workvms, "untaken_pass", runs_of(context, workvms).untaken_pass())
         with contextlib.suppress(TimeoutError):
-            await asyncio.wait_for(context.stopping.wait(), INTERVAL)
+            await asyncio.wait_for(context.stopping.wait(), UNTAKEN_INTERVAL)
 
 
 PROOF_INTERVAL = 5.0
