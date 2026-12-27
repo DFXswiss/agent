@@ -3,7 +3,8 @@
 `Reads` wraps the events scene with its devices bound to the scene's org (`org_device_scene`; `device` and
 `other_device` are assigned to `wg`, the default workgroup has no device) and the fleet, whose clients sign as a
 device. It writes tasks, sessions, usage counters, charges, operations and audit rows at chosen times before the
-fixed hub clock and reads the four device routes `GET /v1/device/workgroups/{wg}/usage|audit|operations|metrics`.
+fixed hub clock, without a wait for the disk (`seeding.storing`), and reads the four device routes
+`GET /v1/device/workgroups/{wg}/usage|audit|operations|metrics`.
 """
 
 from __future__ import annotations
@@ -23,6 +24,7 @@ from tests.platform.hub.device.support import Fleet, org_device_scene
 from tests.platform.hub.events.support import Scene
 from tests.platform.hub.orgs.support import Actor, World, new_id
 from tests.platform.hub.scheduler.test_runner_version_timing import HubTime
+from tests.platform.hub.seeding import storing
 
 NOT_CONTRACT = {"contract": False}
 
@@ -58,7 +60,7 @@ class Reads:
         return self.now() - timedelta(**delta)
 
     def execute(self, query: str, *params: object) -> None:
-        with self.hub.pool.connection() as connection, connection.transaction():
+        with storing(self.hub.pool) as connection:
             connection.execute(query, params)
 
     # --- rows ---
@@ -181,7 +183,7 @@ class Reads:
         who = actor or self.scene.writer
         place = self.wg if wg is None else wg
         owner = self.scene.org if org is None else org
-        with self.hub.pool.connection() as connection:
+        with storing(self.hub.pool) as connection:
             stored = append_audit(
                 connection,
                 AuditRow(
