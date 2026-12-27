@@ -8,7 +8,9 @@
 // - Whether that login has to be renewed by a person is the hub's `need`, never a guess of the browser (owner rule
 //   2026-12-10). The hub names it only in the summary of the subscriptions (source `program`), which is read for a
 //   login that holds a token. Until it is there, and when it does not come, there is no verdict (`unchecked`), so a
-//   refused login never shows as logged in.
+//   refused login never shows as logged in. The summary also carries the hub's verdict on the record, which comes
+//   before its need: one the hub does not verify is `unverifiable` (without a code: the hub names none) and is not
+//   named by what it claims, as `programRow` of `subscriptions.ts` shows it.
 // - Neither provider waits for the other: every row is handed on as soon as it is read (`Reading.onPart`), and a failure
 //   stays where it is. A listed record or a summary that cannot be read is its row's (`unchecked`); where nobody can say
 //   which subscriptions of a provider there are - its list, its one record or the keys cannot be read -, the rows of the
@@ -44,17 +46,20 @@ export interface Reading<T> {
 export interface OwnManaged {
   /** The own subscriptions, most room first. */
   readonly items: readonly Subscription[];
-  /** Whether `items` are all of them: false while the first read runs and after a failure. */
+  /** Whether `items` are all of them as the last read found them: false while a read runs, the first one or a further
+   *  one, and after a failure. */
   readonly whole: boolean;
   /** Why the subscriptions of a provider could not be read, null without a failure. */
   readonly failed: string | null;
 }
 
-/** Why a listed subscription of `found` could not be read, null when every one was. A record whose author no log names
- *  yet was read: reading it again does not bring the log. */
-export const unreadCode = (found: OwnManaged): string | null =>
-  found.items.find((item) => item.status === 'unchecked' && item.code !== null && item.code !== 'author_not_writer')
-    ?.code ?? null;
+/** Whether the read of `item` failed. A record whose author no log names yet was read: reading it again does not bring
+ *  the log. */
+const failedRead = (item: Subscription): boolean =>
+  item.status === 'unchecked' && item.code !== null && item.code !== 'author_not_writer';
+
+/** Why a listed subscription of `found` could not be read, null when none failed so far. */
+export const unreadCode = (found: OwnManaged): string | null => found.items.find(failedRead)?.code ?? null;
 
 /** What the summary names of the own login `id`, null when it names none. */
 async function accountOf(context: RequestsContext, id: string, live: () => boolean): Promise<Account | null> {
@@ -128,6 +133,8 @@ async function loadOwnProgram(
   } catch (error) {
     return [{ ...named, status: 'unchecked', code: requestErrorCode(error) }];
   }
+  if (account?.verdict === 'unverifiable')
+    return [{ ...base, name: null, note: null, email: null, status: 'unverifiable', code: null }];
   const blocked = (account?.program?.need?.blocker ?? null) !== null;
   return [{ ...named, reading: readingOf(account), status: blocked ? 'login_needed' : 'logged_in', code: null }];
 }
@@ -141,7 +148,11 @@ export async function loadOwnManaged(
 ): Promise<OwnManaged> {
   const { userId, identity } = context.store.getState().me;
   if (userId === null || identity === null) throw new RequestError('unauthorized');
-  const shownOf = (program: Program): Rows => (shown?.items ?? []).filter((item) => programOf(item) === program);
+  // a row whose read failed before is read again: its failure is over until the next answer
+  const shownOf = (program: Program): Rows =>
+    (shown?.items ?? [])
+      .filter((item) => programOf(item) === program)
+      .map((item) => (failedRead(item) ? { ...item, code: null } : item));
   const rows: Record<Program, Rows> = { claude: shownOf('claude'), openai: shownOf('openai') };
   let failed: string | null = null;
   const found = (whole: boolean): OwnManaged => ({
@@ -149,7 +160,8 @@ export async function loadOwnManaged(
     whole: whole && failed === null,
     failed,
   });
-  const part = () => onPart(found(shown?.whole === true));
+  // never whole before the read has ended: the rows of the read before stay, but nobody knows yet whether they still hold
+  const part = () => onPart(found(false));
   const read = async (program: Program, load: (onRows: (next: Rows) => void) => Promise<Rows>) => {
     const set = (next: Rows) => {
       rows[program] = next;

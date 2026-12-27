@@ -4760,9 +4760,11 @@ logged-in ones with the most room first); "Show all {n}" leads to the full list 
 "most room", and the filters provider, use and state.
 The list and every count cover the own subscriptions of both providers (owner order of 2026-12-27): the Claude records and, while the hub has `multi_agent` on, the ChatGPT login of the person (`core/subscriptions/ownmanage.ts`).
 Whether that login has to be renewed is the hub's answer (`need` of `GET /v1/me/subscriptions/summary`); until it is there, and when it cannot be read, the row says "Not checked yet", never "Logged in".
-Each row appears as soon as it is read, so neither provider waits for the other, and a record that cannot be read is a row "Not checked yet" beside the others, with "Try again" above the list.
+The hub's `verdict` of the same answer comes before the need: a login the hub does not verify is "Not verifiable" and is not named by what its record claims.
+Each row appears as soon as it is read, so neither provider waits for the other, and a record that cannot be read is a row "Not checked yet" beside the others, with "Try again" above the list as soon as that failure is known, also while another read still runs.
 When it cannot be read which subscriptions of a provider there are, the rows of the other provider stay below "Not all subscriptions could be loaded" with "Try again".
 Until every row is read, and after such a failure, the figures read "–" and the full list states no number.
+The same holds while the list is read again after a change: its rows stay, and the numbers come back when that read has ended.
 A subscription is one line: its name and address, its provider, its state in one word
 with a tone (the long explanation, the code of a record that does not verify, the note and the own mailbox are a
 detail that opens below the line on request) and its use in one word (own sessions, shared with sessions, only
@@ -4774,6 +4776,8 @@ The subscription of the person's own sessions, of either provider, is managed on
 "Remove" asks for confirmation as before.
 Every form opens below the line and works
 as before; while one is open the actions are away.
+A subscription with an open form stays among the rows of the landing page until the form is closed, also when others come before it meanwhile; the last row without an open form makes way.
+"Name and note" opens with what the record holds now, and saving writes only the field the person changed there.
 German addresses the person as "du" and says "Session".
 
 - Preference (`auto`, `subscription`, `api_key`, `platform`) and model choice (`PUT /v1/me/settings`).

@@ -149,7 +149,7 @@ describe('the own subscriptions of both providers in one list', () => {
       // read again after the failure: it is over until the next answer, and the rows shown before stay
       const again = parts(whole);
       const next = await loadOwnManaged(t.context, again.reading);
-      expect(again.seen[0]).toEqual({ ...whole, failed: null });
+      expect(again.seen[0]).toEqual({ ...whole, whole: false });
       expect(next.failed).toBe('unavailable');
       expect(next.items.map((item) => programOf(item)).sort()).toEqual(['claude', 'openai']);
       expect(broken).not.toBe(programOf(found.items[0]!));
@@ -200,8 +200,54 @@ describe('the own subscriptions of both providers in one list', () => {
     const { seen, reading } = parts(shown);
     expect(states(await loadOwnManaged(t.context, reading))).toEqual([[PROGRAM, 'logged_in']]);
     expect(seen.flatMap(states).map(([, status]) => status)).not.toContain('unchecked');
-    expect(seen.every((part) => part.whole)).toBe(true);
   });
+
+  it.each([
+    { provider: 'claude', route: LIST },
+    { provider: 'openai', route: SUMMARY },
+  ])('is not whole while $provider is read again, and keeps every row', async ({ route }) => {
+    const { t, hub } = await own(LOGIN);
+    await hub.add(A, body());
+    const shown = await loadOwnManaged(t.context);
+    expect(shown.whole).toBe(true);
+    const late = held(t.client.routes.get(route) as () => unknown);
+    t.client.on(route, late.route);
+    const { seen, reading } = parts(shown);
+    const read = loadOwnManaged(t.context, reading);
+    // the other provider's answer is there
+    await vi.waitFor(() => expect(seen.length).toBeGreaterThan(1));
+    late.release();
+    expect(await read).toEqual(shown);
+    expect(seen.map((part) => part.whole)).not.toContain(true);
+    expect(seen.map(states)).toEqual(seen.map(() => states(shown)));
+  });
+
+  it.each([
+    { provider: 'claude', slow: SUMMARY },
+    { provider: 'openai', slow: LIST },
+  ])(
+    'names the failed read of $provider while another one hangs, until it is read again',
+    async ({ provider, slow }) => {
+      const { t, hub } = await own(LOGIN);
+      await hub.add(A, body());
+      const late = held(t.client.routes.get(slow) as () => unknown);
+      t.client.on(slow, late.route);
+      if (provider === 'claude') hub.failGet.set(A, new HubError('unavailable', 503));
+      else t.client.on(SUMMARY, unavailable);
+      const { seen, reading } = parts();
+      const read = loadOwnManaged(t.context, reading);
+      await vi.waitFor(() => expect(unreadCode(seen.at(-1)!)).toBe('unavailable'));
+      late.release();
+      const found = await read;
+      expect(unreadCode(found)).toBe('unavailable');
+      // the row stays while it is read again, its old failure does not
+      const again = parts(found);
+      const next = await loadOwnManaged(t.context, again.reading);
+      expect(states(again.seen[0]!)).toEqual(states(found));
+      expect(unreadCode(again.seen[0]!)).toBeNull();
+      expect(unreadCode(next)).toBe('unavailable');
+    },
+  );
 
   it('asks for the figures no further once nobody waits for them', async () => {
     const { t } = await own(LOGIN);
@@ -229,6 +275,24 @@ describe('the state of the own ChatGPT login', () => {
     named(need);
     expect(await load()).toMatchObject([{ status, code: null, email: 'own@example.com', reading: null }]);
   });
+
+  it.each([
+    ['nothing', null, false],
+    ['a login', { cause: 'token_refused', blocker: 'manual', since: TS }, true],
+  ])(
+    'is "not verifiable" for either provider when its record does not verify, also while the need names %s',
+    async (_name, need, unreadable) => {
+      const { hub, named, load } = await own({ ...LOGIN, name: 'Mine', note: 'a note' });
+      // the hub's verdict on the login, which opens here; and a further record this client does not verify itself
+      named(need, { verdict: 'unverifiable' });
+      await hub.add(A, body({ name: 'Claimed' }), { owner: B, reading: reading(50, unreadable) });
+      const claims = { status: 'unverifiable', name: null, note: null, email: null };
+      expect(await load()).toMatchObject([
+        { ...claims, id: A, code: 'header_invalid' },
+        { ...claims, id: PROGRAM, code: null, reading: null },
+      ]);
+    },
+  );
 
   it('is "logged in" for a stored login the summary does not name yet', async () => {
     const { t, load } = await own(LOGIN);
