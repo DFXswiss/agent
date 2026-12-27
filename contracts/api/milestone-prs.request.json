@@ -1,0 +1,19 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/milestone-prs.request.json",
+  "title": "GET /v1/orgs/{org}/milestones/{milestone}/prs request",
+  "description": "One page of the pull requests of a milestone in the order of the milestone's own answer (not merged first: closed, missing, open, then merged, each by added_at): limit 1-50 (default 20), cursor the next_cursor of the page before (ADR-1049 section 7). 404 not_found for a milestone the caller cannot read.",
+  "type": "object",
+  "properties": {
+    "limit": {
+      "type": "string",
+      "pattern": "^([1-9]|[1-4][0-9]|50)$"
+    },
+    "cursor": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{1,256}$"
+    }
+  },
+  "required": [],
+  "additionalProperties": false
+}
