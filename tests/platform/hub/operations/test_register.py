@@ -628,9 +628,10 @@ def test_no_pull_request_table(ops: Ops) -> None:
     ADR-1316 P8, `pr_link_outcome_compare` keys its rows by a link's opaque tag, `pr_link_outcome_compare_day` by day
     and kind and `pr_link_outcome_compare_cycle` by the job's name. ADR-1316 D-2 (ADR-014
     amendment of 2026-12-22) names one link table of any repository, `pr_link_pull`, with exactly its repository and
-    number in the clear (`NAMED_PULLS`). Everywhere else ADR-014 still holds, with two declared exceptions: `pr_link_pull` and the GitHub mirror of ADR-2032
-    (`ADR_2032_MIRROR_DEVIATION`), which keeps plaintext pull request data while the owner's decision O-2 of ADR-2032 is
-    open. The records of docs/platform/pull-request-records.md (`pull_record`, `pull_finding`, and `task_todo_item`
+    number in the clear (`NAMED_PULLS`). Everywhere else ADR-014 still holds, with two declared
+    exceptions: `pr_link_pull` and the GitHub mirror of ADR-2032 (`ADR_2032_MIRROR_DEVIATION`), which keeps plaintext
+    pull request data while the owner's decision O-2 of ADR-2032 is open. The records of
+    docs/platform/pull-request-records.md (`pull_record`, `pull_finding`, and `task_todo_item`
     outside the name filter) keep clear facts of a pull request of a listed core repository (`CORE_REPO_REFERRERS`),
     and from the concept's last step also of a pull request outside them, by its row of `pull_record_pull`. Beside
     these there is no other pull request table, and the other link tables hold no plaintext pull request data."""
