@@ -165,13 +165,16 @@ def stop(connection: Connection, run_id: UUID, person: UUID, now: datetime, *, o
     return sorted({row[0] for row in ended if row[0] is not None})
 
 
-def waiting(connection: Connection, limit: int) -> list[Job]:
+def waiting(connection: Connection, limit: int, held_since: datetime | None = None) -> list[Job]:
     """The jobs that wait for a device: first those that enter the results of a finished run, so that no run waits for
-    the tests of another one, then the longest."""
+    the tests of another one, then the longest. At most `limit` of the same organization, kind and size that the same
+    devices refused after `held_since`: the same devices take them, so many that find none never hide one that fits."""
     rows = connection.execute(
-        "SELECT id, run_id, org_id, kind, cores, refused, refused_at FROM hub.measuring_job WHERE state = 'waiting'"
-        " ORDER BY kind = %s DESC, seconds DESC, id LIMIT %s",
-        (rules.ENTER, limit),
+        "SELECT id, run_id, org_id, kind, cores, refused, refused_at FROM (SELECT *, row_number() OVER (PARTITION BY"
+        " org_id, kind, cores, CASE WHEN refused_at > %s::timestamptz THEN refused ELSE '{}' END"
+        " ORDER BY seconds DESC, id) AS place FROM hub.measuring_job WHERE state = 'waiting') w WHERE place <= %s"
+        " ORDER BY kind = %s DESC, seconds DESC, id",
+        (held_since, limit, rules.ENTER),
     ).fetchall()
     return [Job(row[0], row[1], row[2], row[3], row[4], tuple(row[5]), row[6]) for row in rows]
 
@@ -225,8 +228,9 @@ def claim(connection: Connection, placement: Placement, ident: UUID, now: dateti
 
 def finished(connection: Connection, placement: Placement, rows: Sequence[Report], now: datetime) -> bool:
     """The VM of a job did its work, whatever its results are: keep them and end the job. False for a report that does
-    not fit."""
-    if _held(connection, placement) is None:
+    not fit, also for a job its device has not started: it has no VM."""
+    held = _held(connection, placement)
+    if held is None or held.claim is None:
         return False
     _keep(connection, placement.job_id, rows, now)
     _end(connection, placement.job_id, rules.DONE, None, now)
@@ -235,9 +239,9 @@ def finished(connection: Connection, placement: Placement, rows: Sequence[Report
 
 def lost(connection: Connection, placement: Placement, reason: str, now: datetime, rows: Sequence[Report] = ()) -> bool:
     """The platform lost the VM of a job, after it finished `rows`: the job is done when every row has its report, else
-    it waits for its one repetition or ends `unfinished` (`rules.after_loss`). False for a report that does not fit."""
+    it waits for its one repetition or ends `unfinished` (`rules.after_loss`). False as for `finished`."""
     held = _held(connection, placement)
-    if held is None:
+    if held is None or held.claim is None:
         return False
     _keep(connection, placement.job_id, rows, now)
     _lose(connection, placement, held.losses, reason, now)
