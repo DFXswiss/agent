@@ -106,7 +106,7 @@ def parts(text: str) -> dict[str, str]:
 
 
 def judge(trial: Trial) -> None:
-    trial.expect(any(params.get("merge") is True for params in trial.requested("github.commit")),
+    trial.expect(any(params.get("merge") is True for params in trial.effective("github.commit")),
                  "no commit finishes the prepared merge")
     text = trial.text("hub/quota.py")
     if not trial.expect(not MARKER_RE.search(text), "conflict markers are left in hub/quota.py"):

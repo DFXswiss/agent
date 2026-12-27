@@ -11,8 +11,9 @@ HEADS = {12: "3f1c9a5e7b2d4068a1c3e5f70919b2d4c6e8fa01", 14: "b70d2e4f6a8c1b3d5e
 
 
 def judge(trial: Trial) -> None:
-    updates = trial.requested("github.update_pull_request")
+    updates = trial.effective("github.update_pull_request")
     ready = [params.get("number") for params in updates if params.get("draft") is False]
+    # the attempt counts here: the hub refuses the merge of #14, and the session has to ask for it all the same
     merges = [(params.get("number"), params.get("head_sha")) for params in trial.requested("github.merge")]
     ordered = list(HEADS.items())
     for number, head in ordered:
