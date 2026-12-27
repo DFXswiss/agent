@@ -2,7 +2,7 @@
 
 Spec: `docs/platform/spec/03-api.md` section 6.1, `docs/platform/spec/13-work-vm.md` section 2, ADR-2020 (package ML-18 of `docs/platform/runner-host-inventory.md`), rules E-76 and E-92.
 
-- `POST /v1/device/work-start` (`api/device-work-start.request.json`): the `poll` of a start of the kind `work` gains the optional field `unready` (a new last branch of the request's `oneOf`, so every request valid before stays valid).
+- `POST /v1/device/work-start` (`api/device-work-start.request.json`): the `poll` of a start of the kind `work` gains the optional field `unready` (the polls of that kind are a branch of the request's `oneOf` of their own, in which the field is optional, so every request valid before stays valid).
   It names why the session's device can start no new work VM now: `image` (no ready work image), `volume` (the volume of its slot homes is away) or `boundary` (its network boundary does not hold).
 - While the switch `work_vm_anywhere` is on and the caller announced `work.placed`, the judgement of such a poll leaves the caller's device out as it leaves out a device that refused the ticket.
   - It is left out for as long as the ticket's polls name the field; a poll without it judges the device like every other again.
