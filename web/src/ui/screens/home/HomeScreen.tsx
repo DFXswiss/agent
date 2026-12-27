@@ -30,7 +30,7 @@ import { Link, Navigate, useNavigate, useParams, useSearchParams } from 'react-r
 import { FIRST_TILE, shownTile, type Tile, tileList } from '../../../core/attention/tiles';
 import { selectNoTask } from '../../../core/attention/view';
 import { formatNumber } from '../../../core/i18n';
-import { adminOrgIds } from '../../../core/subscriptions/orgs';
+import { adminOrgIds, orgRequests } from '../../../core/subscriptions/orgs';
 import type { WaitingPlaces } from '../../../core/subscriptions/overview-view';
 import { writableWorkgroups } from '../../../core/tasks/send';
 import { Info } from '../../calm/Info';
@@ -273,9 +273,10 @@ export function HomeScreen() {
  * tile's number into this organization and the others where the others have some (`tileScope`), else the hub's number
  * of the situation's tasks here (nothing while the counters are unknown). The other organizations with tasks of it
  * stand behind the overview's one link (`ElsewhereLink`). For "Needs a decision" the link to the user's subscriptions
- * that need their owner with the hub's number of them, and the one to those of the organizations that need the user as their
- * admin (`waiting`, each number the hub's own). While one of the two is not known (its read failed, or an older hub
- * names none) and the tile counts some (`requests`), the plain way there stands without a number.
+ * that need their owner with the hub's number of them, and the one to those of the organizations that need the user as
+ * their admin (`waiting`, each number the hub's own; the latter only for such an admin, `orgRequests`). While one of
+ * the two is not known (its read failed, or an older hub names none) and the tile counts some (`requests`), the plain
+ * way there stands without a number.
  */
 function SituationScope({
   org,
@@ -378,6 +379,7 @@ function SituationPage({ org }: { readonly org: string }) {
   const { app } = useAppEnv();
   const across = useStore((store) => store.attention.across, app.store);
   const admin = useStore((store) => adminOrgIds(store).length > 0, app.store);
+  const orgs = useStore(orgRequests, app.store);
   // loaded for "Needs a decision": the hub's number of the own subscriptions that need their owner
   const subscriptions = useSubscriptions();
   const summary = useSummary(subscriptions.rows, null, null, true, subscriptions.error);
@@ -426,7 +428,8 @@ function SituationPage({ org }: { readonly org: string }) {
             waiting={{
               // the number of an earlier read is not the one of now, neither to count them nor to say that none waits
               own: summary.failed ? null : (summary.summary?.requests ?? null),
-              orgs: across?.org_subscription_requests ?? null,
+              // the hub's number for an admin alone, and only while its newest read is there
+              orgs,
             }}
             requests={requests}
             admin={admin}

@@ -12,7 +12,7 @@ import { describe, expect, it } from 'vitest';
 import { TILES } from '../../src/core/attention/tiles';
 import { createI18n } from '../../src/core/i18n';
 import { HubError } from '../../src/core/net/signedFetch';
-import { putSummary } from '../../src/core/store/slices/attention';
+import { failAcross, putAcross, putSummary } from '../../src/core/store/slices/attention';
 import { putEvents, type EventEntry } from '../../src/core/store/slices/events';
 import { EMPTY_DIRECTORY } from '../../src/core/tasks/directory';
 import { setProfile } from '../../src/core/store/slices/me';
@@ -33,6 +33,7 @@ import { OverviewScreen } from '../../src/ui/screens/tasks/OverviewScreen';
 import { TaskListScreen } from '../../src/ui/screens/tasks/TaskListScreen';
 import { AppEnvProvider } from '../../src/ui/shell/context';
 import { Nav } from '../../src/ui/shell/Nav';
+import { actors } from '../core/log/world';
 import { account, asked, SUMMARY as FIGURES, variant } from '../core/subscriptions/answer';
 import { type TaskWorld, taskWorld } from '../core/tasks/world';
 import { appStandIn } from './app-stand-in';
@@ -266,6 +267,10 @@ describe('the sub-pages of the situation view', () => {
     fireEvent.click(situations);
     await waitFor(() => expect(router.state.location.pathname).toBe(`/o/${t.org}/situation`));
     fireEvent.click(await waitFor(() => tileSwitch('done')));
+    expect(router.state.location.search).toBe('?show=done');
+    // "By situation" is the view of this page already: a press on it leads nowhere
+    fireEvent.click(screen.getByTestId('agents.switch.situation'));
+    expect(router.state.location.pathname).toBe(`/o/${t.org}/situation`);
     expect(router.state.location.search).toBe('?show=done');
     const back = await screen.findByTestId('home.situation.back');
     expect(back).toHaveAttribute('href', `/o/${t.org}`);
@@ -641,6 +646,35 @@ describe('the numbers of a situation on its sub-page', () => {
     mount(t, `/o/${t.org}/situation?show=answer`);
     await screen.findByTestId('home.situation.scope');
     expect(screen.queryByTestId('home.situation.subscriptions.orgs')).toBeNull();
+  });
+
+  it("name an organization's only while its number is known and the user is an admin", async () => {
+    const t = await world(true);
+    t.store.update('config', (config) => ({
+      ...config,
+      config: { ...config.config, features: { [START_NET_FREE]: true, org_subscriptions: true } } as never,
+    }));
+    setProfile(t.store, { orgs: [{ org_id: t.org, role: 'admin', private: true, default_wg: t.wg }] });
+    own(t, 1);
+    const served = t.client.routes.get('GET /v1/me/attention/summary')!;
+    t.client.on('GET /v1/me/attention/summary', async (body, target) => ({
+      ...((await served(body, target)) as object),
+      org_subscription_requests: 1,
+    }));
+    mount(t, `/o/${t.org}/situation?show=decision`);
+    const link = await screen.findByTestId('home.situation.subscriptions.orgs');
+    expect(link).toHaveTextContent(/^Show the subscriptions of your organizations that need an admin$/);
+    // the next read fails: the way stays, without the word of before that one waits
+    act(() => failAcross(t.store));
+    expect(link).toHaveTextContent(/^Subscriptions of your organizations$/);
+    act(() => putAcross(t.store, t.store.getState().attention.across!));
+    expect(link).toHaveTextContent(/that need an admin$/);
+    // the role ends: neither the number read before nor the way
+    await t.world.admitUser(t.ada, (await actors('cara'))[0]!, 'admin');
+    await t.world.batch(t.ada, [{ type: 'role', subject: t.me.id, role: 'member' }]);
+    act(() => setLog(t.store, t.org, t.world.log!));
+    expect(screen.queryByTestId('home.situation.subscriptions.orgs')).toBeNull();
+    expect(screen.getByTestId('home.situation.subscriptions')).toHaveAttribute('data-total', '1');
   });
 
   it('lead to the list without a number while the own ones are not known', async () => {

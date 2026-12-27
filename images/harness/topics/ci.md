@@ -6,8 +6,9 @@
 
 - In a core repository no check of a head runs before its Review 1 holds, so a head without checks is no failure.
   Then the light checks start: format, lint, types, build and unit tests without services.
-  Two exceptions: a release pull request that a bot opened between the repository's own branches has its light checks
-  without a review, and a platform job may tell you to start named light checks earlier.
+  Three exceptions: a release pull request that a bot opened between the repository's own branches has its light
+  checks without a review, a coordinated pull request that no task leads gets them from the hub without one, and a
+  platform job may tell you to start named light checks earlier.
 <!-- switch: records_decide -->
   They start on a draft as well, and the label `ci` starts nothing.
 <!-- switch end -->

@@ -52,6 +52,7 @@ The daemon tasks of the runner's registry (`<area>/tasks.py:TASKS`); `src/agent_
 | `workvm_health` | `workvm/tasks.py` | execution:VM |
 | `workvm_disk` | `workvm/tasks.py` | execution:VM |
 | `workvm_placed` | `workvm/tasks.py` | execution:VM |
+| `workvm_untaken` | `workvm/tasks.py` | execution:VM |
 | `workvm_proof` | `workvm/tasks.py` | execution:VM |
 | `mac` | `mac/tasks.py` | execution:VM |
 | `inbox` | `inbox/tasks.py` | execution:support |

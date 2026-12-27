@@ -1739,6 +1739,7 @@ def test_a_condition_lost_during_the_mark_keeps_the_vm(
         vm = await expired(world, vms)
         claim, update = records.claim_stopped, records.update
         rounds = vms.guard_rounds
+        renewed: list[bool] = []
 
         async def guarded() -> None:
             world.boundary = False
@@ -1754,8 +1755,10 @@ def test_a_condition_lost_during_the_mark_keeps_the_vm(
             return done
 
         async def back(db: Any, workvm_id: str, **fields: Any) -> WorkVm | None:
-            if lost == "the boundary on the way back" and fields.get("expect") == ("deleting",):
-                await guarded()
+            if fields.get("expect") == ("deleting",):
+                renewed.append("stopped_at" in fields)
+                if lost == "the boundary on the way back":
+                    await guarded()
             return await update(db, workvm_id, **fields)
 
         with monkeypatch.context() as patched:
@@ -1764,6 +1767,7 @@ def test_a_condition_lost_during_the_mark_keeps_the_vm(
             kept = await vms.idle_pass()
         assert kept_with_its_disk(world) == "stopped"
         assert rows(world)[0]["delete_reason"] is None
+        assert renewed == [lost == "the boundary"]  # a round known already is in the way back itself
         assert vms.guard_rounds == rounds + (lost != "the age")
         [stopped] = await records.live(vms.deps.db, "stopped")
         assert stopped.stopped_at == (vm.stopped_at if lost == "the age" else world.now)

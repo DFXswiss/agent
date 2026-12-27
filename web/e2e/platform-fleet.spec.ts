@@ -59,7 +59,12 @@ test('a platform admin sees every device and its VMs, nobody else does', async (
     await expect(page.getByTestId('platform-fleet.screen')).not.toContainText(
       /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/,
     );
-    await expect(shown.first().getByTestId('platform-fleet.device.online')).toHaveText(/^(Online|Limited|Offline)$/);
+    // exactly one state per device, the hub's, with its load figure or a dash beside it
+    await expect(shown.first().getByTestId('platform-fleet.device.status.label')).toHaveCount(1);
+    await expect(shown.first().getByTestId('platform-fleet.device.status.label')).toHaveText(
+      /^(Offline|Paused|Restricted|Online)$/,
+    );
+    await expect(shown.first().getByTestId('platform-fleet.device.load-use')).toHaveCount(1);
     // the VMs of a device are on its page: the seven groups of `GROUPS` (the test VMs of #1836 among them), each closed
     // unless it needs attention
     await shown.first().getByTestId('platform-fleet.device.link').click();
