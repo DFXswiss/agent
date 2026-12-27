@@ -5,7 +5,7 @@
 // page.
 import '../../../core/i18n/lazy/costs';
 import { useParams } from 'react-router-dom';
-import { PEOPLE_SORTS, type PeopleSort } from '../../../core/costs/costs';
+import { PEOPLE_SORTS } from '../../../core/costs/costs';
 import { FullListPage } from '../../calm/FullListPage';
 import { useI18n } from '../../i18n';
 import {
@@ -25,8 +25,8 @@ export function CostsPeopleScreen() {
   const { org } = useParams() as { org: string };
   const { t } = useI18n();
   const state = useCostPeriod();
-  const order = useHubSort<PersonItem, PeopleSort>(PEOPLE_SORTS);
-  const read = useCostOverview(org, state.query, 'people', order.sort);
+  const sort = useHubSort(PEOPLE_SORTS);
+  const read = useCostOverview(org, state.query, 'people', sort);
   const answer = read.answer;
   const people = usePeople(org, answer?.people ?? [], state.search);
   return (
