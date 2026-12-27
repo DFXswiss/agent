@@ -369,11 +369,11 @@ runner/vm: golden image,2026-12-26T10:38:01Z,162.296,4,pass,
 
 runner/vm: pool and placement,2026-12-26T20:07:51Z,58.645,2,pass,
 
-runner/workvm,2026-12-26T21:16:11Z,263.689,4,pass,
+runner/workvm,2026-12-27T00:11:00Z,504.653,4,pass,
 
 runner/workvm: browser,2026-12-26T19:45:08Z,86.039,4,pass,
 
-runner/workvm: manager and remote shell,2026-12-26T21:18:44Z,164.676,4,pass,
+runner/workvm: manager and remote shell,2026-12-27T00:15:39Z,234.430,4,pass,
 
 "runner/workvm: slots, sizing and start",2026-12-26T20:10:32Z,87.097,2,pass,
 
