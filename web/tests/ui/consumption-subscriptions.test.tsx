@@ -219,9 +219,7 @@ describe('the subscriptions of every session', () => {
     t.client.on(`GET /v1/tasks/${TASK}/consumption`, () => body(own, undefined));
     t.client.on(`GET /v1/scopes/${t.wg}/events`, () => ({ events: [], next_after: null, head: 0 }));
     mount(t, [{ path: '/', element: <ConsumptionTab orgId={t.org} taskId={TASK} /> }], '/');
-    await waitFor(() =>
-      expect(line(MAIN)).toHaveTextContent(`Subscriptions: ${SUB}: 10 tokens (100%;`),
-    );
+    await waitFor(() => expect(line(MAIN)).toHaveTextContent(`Subscriptions: ${SUB}: 10 tokens (100%;`));
     expect(line(MAIN)).toHaveTextContent('now on no subscription (not started)');
   });
 

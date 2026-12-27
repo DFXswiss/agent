@@ -50,7 +50,6 @@ import {
   type QuotaWindow,
   type SubscriptionRow,
   unloaded,
-  unnamed,
   unverifiable,
 } from './subscriptions';
 
@@ -786,11 +785,11 @@ export interface Entry {
 
 /** The row the summary itself names of `account`: a token file's from its entry (`operatorRow`), the second agent
  *  program's own login from its `program` (`programRow`); null for a record, whose row is the browser's, and for a
- *  login nobody can name (`missing`, `unnamed`), which has no row. */
+ *  login nobody can name (`missing`), which has no row. */
 function summaryRow(account: Account): SubscriptionRow | null {
   const { entry, program } = account;
   if (entry !== null) return operatorRow(entry);
-  return program === null || program.missing === true || unnamed(program.need) ? null : programRow(program);
+  return program === null || program.missing === true ? null : programRow(program);
 }
 
 /** The subscriptions of `variant` joined with the rows of the page by key, in the hub's order: a token file is shown

@@ -148,9 +148,7 @@ function LoginSection({ state }: { readonly state: ListState }) {
     state.reload();
   };
   if (unlisted !== null)
-    return (
-      <UnlistedLogin key={`${unlisted}:${state.round}`} id={unlisted} onDone={done} onClose={state.closeLogin} />
-    );
+    return <UnlistedLogin key={`${unlisted}:${state.round}`} id={unlisted} onDone={done} onClose={state.closeLogin} />;
   if (login === null) return null;
   return (
     <section

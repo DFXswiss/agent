@@ -332,10 +332,8 @@ describe('changes', () => {
     const { t, hub } = await world();
     await hub.add(A, body({ email: null }));
     await hub.add(B, body());
-    const serve = (more: object, need: object | null = null) => {
-      const subscriptions = hub.list().subscriptions.map((row) => (row.id === A ? { ...row, need } : row));
-      t.client.on('GET /v1/me/subscriptions', () => ({ subscriptions, ...more }));
-    };
+    const { subscriptions } = hub.list();
+    const serve = (more: object) => t.client.on('GET /v1/me/subscriptions', () => ({ subscriptions, ...more }));
     const listed = async () => (await loadSubscriptions(t.context)).map((item) => item.id).sort();
     const entry = (email: string | null, more: object = {}) => ownedEntry(t.me.id, t.credKey, A, email, more);
     // the hub says that it holds none, with an entry or without one
@@ -347,11 +345,6 @@ describe('changes', () => {
     for (const more of [{}, { own_addresses: [await entry('stored@example.com', { epoch: 9 })] }]) {
       serve(more);
       expect(await listed()).toEqual([A, B]);
-    }
-    // the hub names the cause itself: left out
-    for (const cause of ['address_unknown', 'login_incomplete']) {
-      serve({}, { cause, blocker: 'manual', since: TS });
-      expect(await listed()).toEqual([B]);
     }
   });
 

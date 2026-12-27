@@ -293,10 +293,6 @@ describe('changing a managed subscription', () => {
         [B, 'team@example.com'],
       ].sort(),
     );
-    for (const cause of ['address_unknown', 'login_incomplete']) {
-      w.needs.set(P1, { cause, blocker: 'manual', since: TS });
-      expect(await ids()).not.toContain(P1);
-    }
   });
 
   it('reads the record again once after a concurrent write', async () => {

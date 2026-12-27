@@ -112,9 +112,7 @@ describe('why a session runs on its subscription', () => {
     const kept = decision(candidate(12, { subscription_id: SUB }), { most_free: false, applied: false });
     const found = await line(kept, () => new Promise(() => undefined));
     // while the list of "My subscriptions" is read the chosen one is named by its ID, never by a name
-    expect(found).toHaveTextContent(
-      `Runs on ${SUB} – 12% free. It keeps the subscription it runs on while that stays`,
-    );
+    expect(found).toHaveTextContent(`Runs on ${SUB} – 12% free. It keeps the subscription it runs on while that stays`);
     expect(found).toHaveAttribute('data-most-free', 'false');
     expect(found).toHaveTextContent("The device of this session does not carry out the hub's choice yet.");
     expect(found).not.toHaveTextContent('Other subscriptions');

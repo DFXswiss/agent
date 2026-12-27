@@ -228,9 +228,7 @@ export function SubscriptionCard({
           // the row stays one line high: the detail opens on a line of its own below the row
           <Disclosure summary={t('subscription-login.details')} inline testId="subcard.details">
             <div className="flex min-w-0 flex-col gap-1 text-sm">
-              {explained && (
-                <p data-testid="subcard.status.long">{t(`subscription-login.status.${item.status}`)}</p>
-              )}
+              {explained && <p data-testid="subcard.status.long">{t(`subscription-login.status.${item.status}`)}</p>}
               {item.status === 'unverifiable' && (
                 // the code and the error catalog's text of it (ADR-082 §9.14): for `author_not_writer` it names the
                 // repair

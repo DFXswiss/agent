@@ -45,7 +45,7 @@ import { RequestError, type RequestsContext, requestErrorCode } from '../request
 import { logsIncomplete } from '../store/slices/orgs';
 import { addressEntries, holdsNone, PROGRAM_KIND, programEmail, readStoredAddress, storedAddress } from './addresses';
 import { openProgramRecord } from './orgs';
-import { failureOf, need as listedNeed, unnamed } from './subscriptions';
+import { failureOf, need as listedNeed } from './subscriptions';
 
 /** Where the user ends a login of the second program at its provider (the platform cannot; `PROGRAM_REVOKE_AT` of the
  *  agent tool). */
@@ -152,12 +152,11 @@ export async function loadOrgManaged(context: RequestsContext, org: string): Pro
   const accounts: { readonly title: string; readonly account: ProgramAccount }[] = [];
   const items: Subscription[] = [];
   // a login whose body names no address shows the one the hub holds sealed for the organization (`storedAddress`);
-  // without one there it is in no list (`holdsNone`, `unnamed`)
+  // without one there it is in no list (`holdsNone`)
   const stored = addressEntries(body.addresses);
   for (const row of rows) {
     // whether a login is needed is the hub's `need`, never a guess of the browser (owner rule 2026-12-10)
     const need = listedNeed(row.meta.need);
-    if (unnamed(need)) continue;
     const reading = readingOf(row.meta.reading);
     const base = { id: row.id, primary: row.primary, reading, failure: failureOf(row.meta.failure), use: null };
     let opened: Record<string, unknown>;

@@ -4960,13 +4960,13 @@ No subscription of either agent program is stored without the e-mail address of 
   An entry of "Who used how much" for a subscription of another owner carries it as well (`address` of `GET /v1/me/subscriptions/usage`), so it is titled also when the reader's list no longer holds the subscription.
   The hub names no row of another owner without a stored address.
 - No row is shown without its address, of an own, an organization's or a shared subscription of either program, on no page that lists subscriptions ("My subscriptions", "Manage subscriptions", "Credentials", the organization's section, usage, sessions, consumption and AI value), and no count of the client holds one.
-  The hub leaves them out of its lists; the client checks it as well (`holdsNone`, `unnamed`): a record that names no address and for which the hub's list holds none, a row of another owner without `address`, and one with the need `address_unknown` or `login_incomplete`.
+  The hub leaves them out of its lists; the client checks it as well (`holdsNone`): a record that names no address and for which the hub's list holds none, and a row of another owner without `address`.
   An own subscription that a session or the usage names and that neither the reader's list nor the own login of the second program holds is left out as well (`useOwnProgram`).
   An answer without the list of addresses says nothing about them, so its rows stay.
 - No text stands in place of the address: a subscription whose address is only not readable yet - the list is still read or its read failed, a key is not here yet, the record does not verify - is titled with its record ID alone.
   A token file has no address and is titled with its label.
-- A record from before whose login works and whose account nobody can name (`address_unknown`) is in no list until its owner logs it in, and no change or move of it is sent.
-  Its owner gets the notification `subscription.attention`: "A subscription is missing from your lists until its e-mail address is known – log it in now".
+- A record from before whose login works and whose account nobody can name is in no list until its owner logs it in, no answer of the hub names a need of it, and no change or move of it is sent.
+  Its owner gets the notification `subscription.attention` with the cause `address_unknown`: "A subscription is missing from your lists until its e-mail address is known – log it in now".
   Its link `/subscriptions/all?login=<record ID>` opens the login although no list names the record (`core/subscriptions/unlisted.ts`, `ui/subscriptions/UnlistedLogin.tsx`): the client reads it by its ID (`GET /v1/subscriptions/{id}`), a further one and an organization's log in right there under their own name, the own subscription and the own login of the second program on the page "Model access".
   An ID with nothing to log in opens nothing.
 

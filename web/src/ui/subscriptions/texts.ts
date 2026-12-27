@@ -42,7 +42,7 @@ export const TICK_MS = 30_000;
  * place of the address: a subscription whose address is not opened here - still read, a key this browser does not hold,
  * a record that does not verify (it is never named by what it claims, ADR-082 section 9.14) - is named by its record
  * ID, the justified deviation from C4/C9 of ADR-1892 section 6c; what is wrong with it says its status. A subscription
- * that has no address at all is on no page (`holdsNone`, `unnamed`). A token file, which is
+ * that has no address at all is on no page (`holdsNone`). A token file, which is
  * no record, is named by its label. The own name, the use or the program of a row is its second line (`detail`).
  */
 export function subscriptionNames(t: ReturnType<typeof useI18n>['t']) {

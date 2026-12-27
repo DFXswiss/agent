@@ -27,7 +27,7 @@
 //   typed one. A new use brings the address sealed for the organizations it is released to; every other change keeps
 //   the stored ones. Without an address, or without the key of such an organization, nothing is sent
 //   (`address_required`, `address_key_missing`). A record from before whose body names none is written with the stored
-//   one; one without any is in no list (`holdsNone`, `unnamed`).
+//   one; one without any is in no list (`holdsNone`).
 // - `removeSubscription`: `DELETE /v1/subscriptions/{id}` (`404` counts as done).
 // - KOR-73 (ADR-100): a further subscription may hold its own `mailbox` (the body of `credentials/mailbox.json`,
 //   sealed like the rest; only its address leaves this module). A device that announced `subscriptions.parallel`
@@ -71,7 +71,7 @@ import type { TasksContext } from '../tasks/pull';
 import { meOrgs } from '../account/session';
 import { addressEntries, holdsNone, readStoredAddress, storedAddress } from '../subscriptions/addresses';
 import { refusalOf } from '../subscriptions/refusals';
-import { type Failure, failureOf, need as listedNeed, unnamed } from '../subscriptions/subscriptions';
+import { type Failure, failureOf, need as listedNeed } from '../subscriptions/subscriptions';
 import { ADDRESS_REQUIRED, orgAddresses } from './address';
 import type { LoginMode } from './login';
 
@@ -303,9 +303,7 @@ export async function listSubscriptions(context: RequestsContext): Promise<Meta[
 }
 
 /** The list with the addresses the hub holds sealed for the own records (`own_addresses`, as answered). */
-async function readList(
-  context: RequestsContext,
-): Promise<{ readonly metas: Meta[]; readonly held: unknown }> {
+async function readList(context: RequestsContext): Promise<{ readonly metas: Meta[]; readonly held: unknown }> {
   const body = await context.client.request('GET', '/v1/me/subscriptions?shared=brief');
   if (!isRecord(body) || !Array.isArray(body.subscriptions) || !body.subscriptions.every(isMeta)) {
     throw new HubError('unavailable', 200);
@@ -371,7 +369,6 @@ async function entryOf(
   // whether a login is needed is the hub's `need` (a blocker asks the owner), never a guess from the reading (owner
   // rule 2026-12-10; the hub names the need of an unreadable reading itself, `store.need_of`)
   const found = listedNeed(meta.need);
-  if (unnamed(found)) return null;
   const answer = await fetchSubscription(context, meta.id);
   if (answer === null) return null;
   const reading = readingOf(meta.reading);

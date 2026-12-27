@@ -88,9 +88,8 @@ export type Status =
 export interface Need {
   /** `token_expiring`, `token_expired`, `token_refused`, `renewal_failed`, `provider_refused` (the provider refused
    *  its use, `401`/`403`: a new login is needed, unless for a further record whose block is not confirmed a reading
-   *  or an answered request shows its current version works); `address_unknown` (ADR-1892 section 6e: a record from
-   *  before whose account's address nobody can name, so its owner logs it in again); `unreadable` when only the reading
-   *  says so (an older hub or device). */
+   *  or an answered request shows its current version works); `unreadable` when only the reading says so (an older
+   *  hub or device). */
   readonly cause: string;
   /** `mailbox_missing`, `human_check`, `login_failed`, `manual`; null while the platform logs it in itself. */
   readonly blocker: string | null;
@@ -98,27 +97,14 @@ export interface Need {
   readonly since: number;
 }
 
-/** The cause of a record from before the rule "no subscription without its address" whose account the provider names no
- *  address for: only a new login by its owner stores one (the notification of its owner leads there, `unlisted.ts`). */
-export const ADDRESS_UNKNOWN = 'address_unknown';
-/** The cause of a record whose login never completed or ended and that names no address: the hub removes it. */
-export const LOGIN_INCOMPLETE = 'login_incomplete';
-
 export const NEED_CAUSES = [
   'token_expiring',
   'token_expired',
   'token_refused',
   'renewal_failed',
   'provider_refused',
-  ADDRESS_UNKNOWN,
-  LOGIN_INCOMPLETE,
   'unreadable',
 ];
-
-/** Whether the hub's need says that nobody can name the subscription's address: it is in no list and no count
- *  (ADR-1892 section 6e), whatever answer still carries it. */
-export const unnamed = (found: { readonly cause: string } | null): boolean =>
-  found?.cause === ADDRESS_UNKNOWN || found?.cause === LOGIN_INCOMPLETE;
 export const NEED_BLOCKERS = ['mailbox_missing', 'human_check', 'login_failed', 'manual'];
 
 /** The status of a subscription that needs something (module comment of `Status`). */
@@ -274,7 +260,7 @@ export interface Listed {
 }
 
 /** The checked items of the list (a malformed answer is `unavailable`, a malformed item and a repeated ID are left
- *  out: nothing is listed twice; so is one nobody can name, `unnamed`). */
+ *  out: nothing is listed twice). */
 export function listedItems(body: unknown): Listed[] {
   if (!isRecord(body) || !Array.isArray(body.subscriptions)) throw new HubError('unavailable', 200);
   const seen = new Set<string>();
@@ -283,8 +269,7 @@ export function listedItems(body: unknown): Listed[] {
     typeof item.id === 'string' &&
     typeof item.primary === 'boolean' &&
     !seen.has(item.id) &&
-    seen.add(item.id) &&
-    !unnamed(need(item.need))
+    seen.add(item.id)
       ? [
           {
             id: item.id,
@@ -735,8 +720,7 @@ export async function openSubscriptions(context: LoadContext, list: Subscription
   // the page names the organization and the owner of a shared one from that organization's verified log and names
   // (ADR-754): its log is read like the logs of the own records' organizations (each once per load), and so is the log
   // of the organization a shared row's address is sealed for, whose member key opens it (`openSharedAddresses`)
-  const sealedFor = (row: SubscriptionRow): string[] =>
-    row.shared?.hub != null ? [row.shared.hub.orgId] : [];
+  const sealedFor = (row: SubscriptionRow): string[] => (row.shared?.hub != null ? [row.shared.hub.orgId] : []);
   const orgs = new Set([
     ...(listed.length > 0 ? own : []),
     ...shared.flatMap((row) => sharedOrg(row) ?? []),

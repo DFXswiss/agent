@@ -141,7 +141,11 @@ export class SubHub {
     const sent = body as unknown as AddressedWrite & { use?: { orgs: string[] } };
     // a new record names its account and every organization of its use; a stored one those the use newly names
     const use = sent.use?.orgs ?? [];
-    checkAddresses(sent, row === undefined, use.filter((org) => row?.uses?.includes(org) !== true));
+    checkAddresses(
+      sent,
+      row === undefined,
+      use.filter((org) => row?.uses?.includes(org) !== true),
+    );
     const address = sent.address ?? row?.address ?? null;
     const version = header.version as number;
     this.rows.set(id, { primary: false, record: body.record, version, reading: null, address, uses: use });

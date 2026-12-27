@@ -299,20 +299,15 @@ describe('the rows and the notices of an organization (ADR-1892)', () => {
     expect(keys()).toEqual([B, A, C]);
   });
 
-  it('does not list a record without an address, whether the hub names the cause or holds none', async () => {
+  it('does not list a record without an address for which the hub holds none', async () => {
     const { t, hub, key, answer } = await orgWorld();
     const before = { id: B, owner: t.org, kind: 'claude_subscription', body: body({ email: null }), key };
     hub.rows.set(B, { ...hub.rows.get(B)!, record: await sealed(t, before) });
-    const listed = answer.subscriptions as { id: string }[];
-    const need = { cause: 'address_unknown', blocker: 'manual', since: TS };
-    for (const subscriptions of [listed, listed.map((item) => (item.id === B ? { ...item, need } : item))]) {
-      t.client.on(list(t), () => ({ ...answer, subscriptions, addresses: [] }));
-      open(t);
-      await screen.findAllByTestId('orgsubs.row');
-      expect(keys()).toEqual([A, C]);
-      expect(document.body).not.toHaveTextContent(B);
-      cleanup();
-    }
+    t.client.on(list(t), () => ({ ...answer, addresses: [] }));
+    open(t);
+    await screen.findAllByTestId('orgsubs.row');
+    expect(keys()).toEqual([A, C]);
+    expect(document.body).not.toHaveTextContent(B);
   });
 
   it('titles a record whose body names no address by the one stored for the organization', async () => {

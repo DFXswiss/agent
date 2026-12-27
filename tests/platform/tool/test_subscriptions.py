@@ -1123,13 +1123,7 @@ def test_a_setup_token_shows_the_address_the_platform_stored(tool: Tool, hub: Hu
     [bare] = tool.run("subscriptions", "list")[1]["subscriptions"]
     login = f"agent-platform subscriptions login --id {record}"
     assert (bare["title"], bare["status"], bare["next"]) == (record, "login_needed", login)
-    assert bare["need"] == {"cause": "address_unknown", "blocker": "manual"}
-    # the hub's own need of such a record reads the same, with its time
-    since = "2026-12-27T14:00:00.000Z"
-    state_of(hub).needs[record] = {"cause": "address_unknown", "blocker": "manual", "since": since}
-    [needed] = tool.run("subscriptions", "list")[1]["subscriptions"]
-    assert (needed["title"], needed["status"], needed["since"]) == (record, "login_needed", since)
-    state_of(hub).needs.clear()
+    assert "need" not in bare  # the hub names none of such a record, and the tool makes none up
     kept = _sealed_for(tool, acme, record, "holder@example.com")["sealed"]
     entry = {"id": record, "kind": "claude_subscription", "version": 1, "sealed": [kept], "due": []}
     state_of(hub).own_addresses = [entry]

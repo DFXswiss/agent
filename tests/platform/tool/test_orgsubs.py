@@ -362,7 +362,6 @@ def _unnamed(rid: str) -> Json:
     """What an entry of a record from before says of it while nobody names its account."""
     return {
         "title": rid,
-        "need": {"cause": "address_unknown", "blocker": "manual"},
         "next": f"agent-platform subscriptions login --id {rid}",
     }
 

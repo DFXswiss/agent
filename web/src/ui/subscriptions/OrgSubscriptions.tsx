@@ -39,9 +39,7 @@ import { OrgName } from './UseEditor';
 import '../../core/i18n/lazy/subscription-login';
 import '../../core/i18n/lazy/subscriptions';
 
-type OrgState =
-  | { readonly kind: 'ready'; readonly found: Loaded }
-  | { readonly kind: 'error'; readonly code: string };
+type OrgState = { readonly kind: 'ready'; readonly found: Loaded } | { readonly kind: 'error'; readonly code: string };
 
 /** What runs on one row now: its login (a new one on every click) or its mailbox form. */
 type Open = { readonly key: string; readonly what: 'login' | 'mailbox'; readonly round: number } | null;

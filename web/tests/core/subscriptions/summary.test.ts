@@ -752,9 +752,7 @@ describe('the answer', () => {
     const older = { unverifiable: 0, unmeasured: 3, unreadable: 0, 'no-figure': 0 };
     expect(parseTotals({ ...good_, left_out: older })).toMatchObject({ leftOut: { failed: 3 } });
     for (const unknown of [undefined, 'x', -1, 0.5])
-      expect(
-        parseTotals({ ...good_, total: unknown, asking: unknown, left_out: { failed: unknown } }),
-      ).toMatchObject({
+      expect(parseTotals({ ...good_, total: unknown, asking: unknown, left_out: { failed: unknown } })).toMatchObject({
         total: null,
         asking: null,
         leftOut: null,

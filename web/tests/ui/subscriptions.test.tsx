@@ -3058,14 +3058,10 @@ describe('the addresses of the own records (ADR-1892 section 6e)', () => {
     expect(title()).toBe(id(1));
   });
 
-  it.each([
-    ['the hub holds none', null],
-    ['the hub names the cause', { cause: 'address_unknown', blocker: 'manual', since: iso(FRESH) }],
-    ['its login never completed', { cause: 'login_incomplete', blocker: null, since: iso(FRESH) }],
-  ])('shows and counts no record without an address: %s', async (_case, need) => {
+  it('shows and counts no record without an address for which the hub holds none', async () => {
     const t = await storedWorld({ ...SUBSCRIPTION, email: null }, null);
     await serveRecord(t, 2, { ...SUBSCRIPTION, name: 'Team' });
-    const subscriptions = [item(1, { reading: measured(), need }), item(2, { reading: measured() })];
+    const subscriptions = [item(1, { reading: measured() }), item(2, { reading: measured() })];
     t.client.on(LIST, () => ({ subscriptions, own_addresses: [] }));
     // the hub's figures still name both
     const both = [id(1), id(2)].map((key) => sub(key, { measured_at: iso(FRESH) }));
