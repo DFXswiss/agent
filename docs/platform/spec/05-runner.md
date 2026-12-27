@@ -2539,6 +2539,7 @@ processed (a child: its inherited stamp), for a work VM the acting user when it 
 To a hub whose device state has `subscriptions.api >= 2`, `usage` items carry
 `subscription_id` (`model.served`): the record of a shared pool entry `sub-<id>`, the cached primary record of the
 session's owner for the own subscription, null for a token file of the operator and for any other access.
+For a session of the second program, and for a pool session in the relay form, which keeps no access key, it is `runner.session.served_record`: the record the last carried out order names or was opened from (`model.served.keep`, runner migration `20261227103522_session_served_record`; ADR-1882 amendment of 2026-12-27).
 A pool
 session whose binding the renewal dropped (it is not live any more) still names the entry its stored access key names
 (`runner.session.model_label` `operator`, `model_key` `operator:<entry>`; ADR-103 §5), so its last requests are kept;

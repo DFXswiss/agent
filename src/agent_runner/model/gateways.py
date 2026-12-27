@@ -118,7 +118,7 @@ from typing import Any
 from agent_runner.credentials import cache, program_records
 from agent_runner.errors import RunnerError
 from agent_runner.guestlink.errors import GuestError, GuestRefused, credential_not_taken
-from agent_runner.model import access, hosted, operator, ordered, orders, pauses, provision, relay, revocation
+from agent_runner.model import access, hosted, operator, ordered, orders, pauses, provision, relay, revocation, served
 from agent_runner.model.access import Stamp, provisions
 from agent_runner.orgs.db import session as store_session
 from agent_runner.prompts.resume import child_model, desired_of
@@ -610,6 +610,8 @@ async def taken(
         program = getattr(wanted, "agent_program", None) or provision.FIRST_PROGRAM
         await access.remember(env, session.id, label, key, program=program)
         _line(env, f"order_access session_id={session.id} seq={order.seq} access={label}")
+    # two records of one access have the same label and key: the record its usage names is kept on its own
+    await served.keep(env, session.id, session.owner_id or "", order, stamp, getattr(wanted, "agent_program", None))
     if stamp.access == session.model_access:
         return session
     async with env.transaction() as conn:

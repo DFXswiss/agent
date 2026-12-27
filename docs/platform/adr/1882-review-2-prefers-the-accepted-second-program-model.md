@@ -852,6 +852,16 @@ While the switch `org_program_subscriptions` is off, neither a login nor a move 
    When its last desired state is older than the owner's first subscription, a central executor fetches the state first.
 4. Only a central executor reads the second program's quota, as decided on 2026-12-22 ([ADR-1027](1027-agent-programs-provider-families-and-access-kinds.md) section 2); the first program is measured by one wherever one is eligible, so this is no difference that keeps a subscription unmeasured.
 
+### Built: the use of a subscription and the family of a session
+
+1. The runner named no record for the requests of a second-program session, and the hub kept only records of the first program, so every view of the use left these subscriptions out.
+   Now the runner keeps the record its last carried out order names or was opened from (`runner.session.served_record`) and names it with each `usage` item, also in the relay form.
+2. The hub keeps the use of a second-program record its owner's sessions run on, a person's or an organization's (`agent_hub.subscriptions.shared.OWN_RECORD`, `agent_hub.subscriptions.outbox`), and counts it as `own_subscription` or `shared`.
+   The use of the time before stays without a record: no stored fact names it.
+3. A session row names the provider family of the session's combination, else of its task's ([ADR-791](791-one-model-and-provider-family-per-session.md) as amended by [ADR-1027](1027-agent-programs-provider-families-and-access-kinds.md)).
+   `hub.session.bound_family` comes from the access kind, whose names are the same for every family, so it said the first program's family for each of them.
+   The column and the device state keep their two values: every decision that needs the family reads the combination.
+
 ### Not built yet
 
 - Records, routes, contracts, tool and web still carry the mark `primary` and store that record apart; removing it for both programs, with the migration of the stored records, is the next change of this order.

@@ -18,6 +18,7 @@ Tests set `quota_options` (`QuotaOptions`) on the context to inject the HTTP cli
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -62,8 +63,11 @@ class Round:
     def program(self) -> program_quota.ProgramQuotaPoller:
         return program_quota.poller(self.context)
 
-    async def run(self) -> None:
+    async def run(self, begun: Callable[[], None] | None = None) -> None:
+        """One round; `begun` is called when it starts, after the round before it ended (`after_login`)."""
         async with self.lock:
+            if begun is not None:
+                begun()
             await tick(self.context, self.subscriptions, self.wall)
 
 

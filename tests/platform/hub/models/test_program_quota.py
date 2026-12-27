@@ -220,6 +220,16 @@ def test_a_used_up_record_hands_its_session_to_the_other(keys: Keys, org_records
     assert _current(keys, session)[1:4] == ("subscription", "shared", further)
 
 
+def test_a_refused_reading_of_a_record_lets_the_hub_decide_its_sessions_again(
+    keys: Keys, org_records: tuple[str, str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    session, first, _further = org_records
+    queued = _spied(monkeypatch)
+    assert _of_record(keys, first, None) == ("ok", None)
+    assert ("reported", [UUID(session)]) in queued
+    assert keys.rows("SELECT credential_id::text FROM hub.subscription_quota WHERE unreadable") == [(first,)]
+
+
 def test_a_record_of_another_owner_or_program_keeps_no_reading(keys: Keys, org_records: tuple[str, str, str]) -> None:
     _record(keys, "subscription")
     [(others,)] = keys.rows(
