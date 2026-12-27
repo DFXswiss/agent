@@ -73,7 +73,7 @@ CLASS_TYPES = {
     "write": "github.comment",
     "run": "test.run",
     "delegate": "subagent.stop",
-    "ask": "human.question",
+    "ask": "person.request",  # a session asks nothing (ADR-2911): the hub refuses `human.question`
     "scan": "security.report",
     "review": "review.verdict",
     "merge": "cloudflare.pages_deploy",  # a session never merges (ADR-1433): the hub refuses `github.merge`
@@ -1534,6 +1534,18 @@ def test_the_hubs_check_is_a_pre_filter_and_the_device_refuses_the_cut(moves: Mo
 # --- the cut of a waiting turn (section 6) ---
 
 
+def _accepted(moves: Moves, session: str, op_type: str) -> None:
+    """The hub accepts an operation of the session; a `person.request` names the task it captures (ADR-351)."""
+    body = moves.ops.request(session, op_type)
+    if op_type == "person.request":
+        task, scene = new_id(), moves.ops.scene
+        meta = scene.wg_event(moves.ops.device, "task.meta", task=task)
+        body["person_request"] = {"task_id": task, "assignee_id": scene.admin.id, "meta_event": meta}
+    response = moves.ops.register(body)
+    assert response.status_code == 200, response.text
+    assert response.json()["state"] == "accepted", op_type
+
+
 def _cut_scene(moves: Moves) -> tuple[str, str, str]:
     """A task whose turn waits for its work VM on `S`: its `workvm.request` is accepted and its start is queued; the
     prompt that started the turn."""
@@ -1844,7 +1856,7 @@ def test_a_cut_is_never_requested_after_an_operation_of_a_class_but_read(moves: 
     """One test per class: the turn goes on and the task gets `move_after_turn`."""
     task, session, _prompt = _cut_scene(moves)
     moves.desk.hub.clock.advance(1)
-    moves.ops.decide(session, CLASS_TYPES[op_class])
+    _accepted(moves, session, CLASS_TYPES[op_class])
     assert moves.run() == 0
     assert moves.mark(session).requested_at is None
     assert moves.desk.rows("SELECT move_after_turn IS NOT NULL FROM hub.task WHERE id = %s", task) == [(True,)]
