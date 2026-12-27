@@ -36,8 +36,9 @@ states the line `Required summary: both `EN:` and `DE:` ...` (`_BOTH_RULE`) requ
 line (`**EN:** text`, `_LABEL`), as well as alone on its line. A missing block - the German one, or the English one with
 its label (`_no_english`) - refuses a new text and Ready, never a merge (`Broken.holds` false). Where the repository
 requires only the summary (no line `Required sections:`), no broken rule of a text holds a merge (`pull_request`). A
-label without its text is a missing block as well (`_missing`, `_no_german`), and a text that is refused for review
-results or misplaced labels names its missing blocks beside that (`_unfilled`), so Ready never passes without them.
+label without words under it is a missing block as well (`_missing`, `_no_german`), and a text that is refused for
+review results, misplaced labels or an unclosed `<details>` names its missing blocks beside that (`_unfilled`), so
+Ready never passes without them.
 
 **Sections of a pull request text** (ADR-702, `sections`): after its summary a pull request text may show the two
 sections `Production impact` and `Depends on` (also headed `Depends on / conflicts with`), in either order, each once
@@ -102,7 +103,6 @@ from __future__ import annotations
 import re
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass, replace
-from itertools import pairwise
 from typing import Any
 
 REVIEW_MARK = "A38-REVIEW:v1"
@@ -749,7 +749,7 @@ def _labeled(lines: list[str], rule: Rule) -> list[Broken]:
         return [_no_english(rule)]
     stray = any(_LABELED.match(line) for line in lines if line not in (EN, DE))
     if stray or lines[0] != EN or lines.count(EN) != 1 or lines.count(DE) > 1:
-        return [_labels(rule), *_unfilled(lines, rule)]
+        return [_labels(rule)]
     split = lines.index(DE) if DE in lines else len(lines)
     english, german = lines[1:split], lines[split + 1 :]
     found: list[Broken] = []
@@ -766,16 +766,42 @@ def _labeled(lines: list[str], rule: Rule) -> list[Broken]:
     return found
 
 
-def _unfilled(lines: list[str], rule: Rule) -> list[Broken]:
-    """The missing and empty blocks of a summary whose labels are misplaced as well, under a rule that requires both
-    (`rule.both`): a label counts as filled when a line that is no label follows it."""
-    if not rule.both:
-        return []
-    filled = {label for label, line in pairwise(lines) if line not in (EN, DE)}
+def _unfilled(shown: str, rule: Rule) -> list[Broken]:
+    """The blocks without words of a pull request text's visible text `shown`, under a rule that requires both
+    (`rule.both`), wherever its labels stand: a block goes from its label to the next label, section or closed
+    `<details>`, and a line of only tags, punctuation, spaces or a placeholder is no text (`_worded`)."""
+    marked: list[str] = []
+    _scan(shown.splitlines(), rule, marked)
+    labels: set[str] = set()
+    filled: set[str] = set()
+    current = ""
+    for line in marked:
+        if line == _HIDDEN:
+            current = ""
+            continue
+        label = _LABEL.match(line)
+        if label is not None:
+            current = f"{label.group(1)}:"
+            labels.add(current)
+        if current and _worded(label.group(2) if label is not None else line):
+            filled.add(current)
     found = [] if EN in filled else [_missing(rule)]
     if DE not in filled:
-        found.append(_no_german(rule) if DE in lines else _no_block(rule))
+        found.append(_no_german(rule) if DE in labels else _no_block(rule))
     return found
+
+
+def _worded(line: str) -> bool:
+    """True when a person reads a word in `line`: more than tags, character references (`&nbsp;`) and an answer that
+    is no answer (`_PLACEHOLDER`)."""
+    return _PLACEHOLDER.match(_REFERENCE.sub(" ", _answer_text(line)).strip()) is None
+
+
+def _above_details(body: str) -> str:
+    """The visible text above the first `<details>` or `</details>` of a text with an unclosed one (`visible`)."""
+    text = _sub_tags(_BREAK, "\n", _uncommented(without_code(body)))
+    first = _TAG.search(text, 0, _upto(text, ">"))
+    return text if first is None else text[: first.start()]
 
 
 def summary(body: str, rule: Rule, *, pull: bool = False, page_line: bool = False) -> list[Broken]:
@@ -783,9 +809,11 @@ def summary(body: str, rule: Rule, *, pull: bool = False, page_line: bool = Fals
     needs the labels of a rule that has them also for one sentence and may show the sections (module docstring); with
     `page_line` (the switch `pull_page_link` is on) the first line of a pull request text that is exactly a page
     address counts for nothing (`unlinked`)."""
-    shown = visible(unlinked(body) if pull and page_line else body, hidden=_HIDDEN)
+    body = unlinked(body) if pull and page_line else body
+    shown = visible(body, hidden=_HIDDEN)
     if shown is None:
-        return [PULL_UNCLOSED if pull else UNCLOSED]
+        blocks = _unfilled(_above_details(body), rule) if pull and rule.both else []
+        return [PULL_UNCLOSED if pull else UNCLOSED, *blocks]
     if pull:
         lines, found = sections(shown.splitlines(), rule)
         lines = _labels_apart(lines) if rule.both else lines
@@ -794,7 +822,10 @@ def summary(body: str, rule: Rule, *, pull: bool = False, page_line: bool = Fals
         lines, found = [line for line in every if line and line != _HIDDEN], []
     if not lines:
         return _once([*found, _missing(rule)])
-    return _once([*found, *_summary(lines, rule, pull=pull)])
+    found = [*found, *_summary(lines, rule, pull=pull)]
+    if pull and rule.both and all(item.holds for item in found):
+        found += _unfilled(shown, rule)  # no block is named missing yet
+    return _once(found)
 
 
 def _labels_apart(lines: list[str]) -> list[str]:
@@ -831,9 +862,13 @@ def sections(lines: list[str], rule: Rule) -> tuple[list[str], list[Broken]]:
     return summary_lines, found
 
 
-def _scan(lines: list[str], rule: Rule) -> tuple[list[str], list[Broken], dict[str, list[str]]]:
+def _scan(
+    lines: list[str], rule: Rule, marked: list[str] | None = None
+) -> tuple[list[str], list[Broken], dict[str, list[str]]]:
     """`sections`, and the visible lines of each section that is shown (the text after the `:` of its heading line
-    first, when there is one)."""
+    first, when there is one). `marked` takes the summary lines with `_HIDDEN` where a section or a closed
+    `<details>` ends a block of the summary (`_unfilled`)."""
+    marked = [] if marked is None else marked
     summary_lines: list[str] = []
     texts: dict[str, list[str]] = {}
     counted: dict[str, int] = {}
@@ -850,6 +885,7 @@ def _scan(lines: list[str], rule: Rule) -> tuple[list[str], list[Broken], dict[s
         block = _block(line, block_above, line_above)
         if line == _HIDDEN:
             current, above, block, last = None, "", "", ""
+            marked.append(_HIDDEN)
             continue
         if not line:
             continue
@@ -864,6 +900,7 @@ def _scan(lines: list[str], rule: Rule) -> tuple[list[str], list[Broken], dict[s
             counted[name] = counted.get(name, 0) + (sentences([rest]) if rest else 0)
             texts.setdefault(name, []).extend([rest] if rest else [])
             current = name
+            marked.append(_HIDDEN)
             if not (_HEADING.match(line) or _HTML_HEADING.match(line)):
                 block = _START
         elif block_above == _START and _UNDERLINE.match(line):
@@ -878,6 +915,7 @@ def _scan(lines: list[str], rule: Rule) -> tuple[list[str], list[Broken], dict[s
             texts[current].append(raw.rstrip())  # with its indent: a required line's answer may be its sub-item
         else:
             summary_lines.append(line)
+            marked.append(line)
     if early and summary_lines:
         found.append(_after_sections(rule))
     found += [_section_too_long(name, count) for name, count in counted.items() if count > SECTION_LIMIT]
@@ -1210,6 +1248,8 @@ _PLACEHOLDER = re.compile(r"^(?:todo|tbd|tba|n/?a)?[\W_]*$", re.IGNORECASE)
 """An answer that is no answer: nothing (also what is left of an HTML comment, the template's placeholder), only
 punctuation (`-`, `...`, `?`), `TODO`, `TBD`, `TBA` or `n/a`. One run of punctuation, never two in a row, which split
 a long run in every way before they failed (quadratic time)."""
+_REFERENCE = re.compile(r"&(?:#[xX]?[0-9a-fA-F]{1,7}|[A-Za-z][A-Za-z0-9]{1,31});")
+"""An HTML character reference (`&nbsp;`, `&#160;`): alone it is no word (`_worded`)."""
 _NONE = re.compile(
     r"^[\W_]*(?:none|nope|nothing|nobody|no|nein|keiner|keine?|nichts|not\s+applicable|not\s+needed)(?![^\W_])",
     re.IGNORECASE,
