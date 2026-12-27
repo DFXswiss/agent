@@ -58,6 +58,15 @@ import { addresses, memberKey, missingAddress, sealedAddress } from './addresses
 import { epochKey, ORG as LOG_ORG } from '../../src/core/log/state';
 import { readOn } from './reach';
 
+/** `fail`: the page's address writes end before one is planned; every other call is the real one. */
+const ownWrites = vi.hoisted(() => ({ fail: false }));
+vi.mock('../../src/core/subscriptions/subscriptions', async (original) => {
+  const real = await original<typeof import('../../src/core/subscriptions/subscriptions')>();
+  const syncOwnAddresses: typeof real.syncOwnAddresses = (...args) =>
+    ownWrites.fail ? Promise.reject(new Error('the writes cannot be planned')) : real.syncOwnAddresses(...args);
+  return { ...real, syncOwnAddresses };
+});
+
 const IMAGE = { width: 960, height: 600, data: '/9j/4AAQSkZJRgABAQ==' };
 
 /** The list (`/subscriptions/all`, ADR-796) and the overview `/subscriptions`, whose figures, charts and ways to the list
@@ -1210,7 +1219,8 @@ describe('the page', () => {
   ])('keeps the chosen filters shown and resettable while there is no subscription: %s', async (search, chips) => {
     const t = await world();
     t.client.on(LIST, () => ({ subscriptions: [] }));
-    summary(t, answer(NOW, variant(NOW, [])));
+    // the hub names none that waits: only then the general sentence stands in the view of the waiting ones too
+    summary(t, asked(NOW, [], variant(NOW, [])));
     const { router } = mount(t, ALL, `/subscriptions/all${search}`);
     expect(await screen.findByTestId('subscriptions.empty')).toBeVisible();
     expect(screen.getAllByTestId('calm.filter.chip').map((chip) => chip.textContent)).toEqual(chips);
@@ -3024,6 +3034,56 @@ describe('the addresses of the own records for the members (ADR-1892 section 6c)
     await act(async () => new Promise((resolve) => setTimeout(resolve, 20)));
     expect(t.client.of(`PUT /v1/subscriptions/${id(1)}/addresses`)).toHaveLength(0);
     expect(t.client.of(LIST)).toHaveLength(reads);
+  });
+
+  it('drops the outcome of a write of an older list that arrives after a newer list', async () => {
+    const t = await addressWorld();
+    memberKey(t.store, t.org);
+    const PUT = `PUT /v1/subscriptions/${id(1)}/addresses`;
+    const first = deferred<unknown>();
+    t.client.on(PUT, () => (t.client.of(PUT).length === 1 ? first.promise : { written: 1 }));
+    mount(t, ALL, '/subscriptions/all');
+    await waitFor(() => expect(t.client.of(PUT)).toHaveLength(1));
+    // a subscription starts to ask: the page reads its list again at once
+    act(() =>
+      receive(t.store, {
+        notification_id: 'n1',
+        kind: 'subscription.attention',
+        org_id: null,
+        wg_id: null,
+        task_id: null,
+        ref: `human_check:${id(1)}:token_expired`,
+        detail: { blocker: 'human_check', subscription: id(1), cause: 'token_expired' },
+        target: { kind: 'subscriptions', subscription: id(1) },
+        unread: 0,
+        created_at: iso(NOW),
+        read_at: null,
+      }),
+    );
+    await waitFor(() => expect(t.client.of(PUT)).toHaveLength(2));
+    await act(async () => {
+      first.reject(new HubError('forbidden', 403));
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    // the newer list stored the address: the refusal of before is no failure of the page any more
+    expect(screen.queryByTestId('subscriptions.addresses')).toBeNull();
+    expect(within(account(id(1))).queryByTestId('subscriptions.account.address')).toBeNull();
+  });
+
+  it('keeps its rows when the writes cannot even be planned', async () => {
+    const t = await addressWorld();
+    memberKey(t.store, t.org);
+    ownWrites.fail = true;
+    try {
+      mount(t, ALL, '/subscriptions/all');
+      await openedRows();
+      await act(async () => new Promise((resolve) => setTimeout(resolve, 20)));
+      expect(within(account(id(1))).getByTestId('subscriptions.account.title')).toHaveTextContent('claude@example.com');
+      expect(screen.queryByTestId('subscriptions.addresses')).toBeNull();
+      expect(t.client.of(`PUT /v1/subscriptions/${id(1)}/addresses`)).toHaveLength(0);
+    } finally {
+      ownWrites.fail = false;
+    }
   });
 
   /** A page with one own record of `body`, really sealed, whose address the hub holds sealed for the organization

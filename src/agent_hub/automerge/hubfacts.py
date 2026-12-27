@@ -18,6 +18,10 @@ the device's rules (`agent_hub.automerge.rules`, each with a parity test against
   the rules of a build read the pull request, its files and the checks of its head several times, and the builds of a
   repository its branch rules and the files of its base (incident of 2026-12-22); only the last read of the pull
   request, which finds a head that moved, always asks (`AppRead.fresh`), and a git blob is never kept there either.
+  The builds share only what no delivery about a commit or a pull request changes (`_COMMON_RE`). The checks, statuses
+  and workflow runs of a commit and the lists of a pull request belong to the build that asked them (`one_build`): two
+  pull requests can have one head, and a workflow run that arrived between their builds was missing in the second one's
+  facts, which then said `light_missing` (ADR-2939, follow-up of #3313).
   The code-bearing answers fixed by their own SHAs - a commit and a comparison of two commits - stay across passes
   without any patch (`SETTLED`): before, every rebuild of facts that merely aged read them again as counted reads of
   the REST budget, since none of them has an ETag (follow-up of #2576, 2026-12-24); now a head that did not move
@@ -138,12 +142,13 @@ import contextvars
 import copy
 import hashlib
 import importlib
+import itertools
 import json
 import logging
 import re
 import threading
 import time
-from collections.abc import Awaitable, Callable, Collection, Iterable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from types import MappingProxyType
@@ -272,8 +277,8 @@ migration series of the base did not read, not because a migration failed: the s
 (`agent_hub.attention.pulls`) tells the two apart by it. No part of auto-merge's facts key or decision (`facts_of`)."""
 MEMO_S = 30
 """How long `AppRead` gives an answer again without asking GitHub, in seconds of the reader's clock (module docstring,
-"Read"): far shorter than any rebuild (`REBUILD_S`) and than the age of facts the decision takes (`MAX_AGE_S`), long
-enough for the builds of one pass."""
+"Read"), an answer about a commit or a pull request only within its build (`one_build`): far shorter than any rebuild
+(`REBUILD_S`) and than the age of facts the decision takes (`MAX_AGE_S`), long enough for the builds of one pass."""
 
 
 def _query(params: Params | None) -> tuple[tuple[str, str], ...]:
@@ -291,6 +296,14 @@ _SETTLED_RE = re.compile(
 """The code-bearing answers fixed by the SHAs in their path (`SETTLED`): one commit, or a comparison of two commits."""
 _TREE_RE = re.compile(r"/repos/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+/git/trees/[0-9a-f]{40}")
 """A git tree by its own SHA: names, modes and SHAs, no content."""
+
+_COMMON_RE = re.compile(
+    r"/repos/[^/]+/[^/]+(?:/(?:rules/branches|contents|git/trees|compare|collaborators)/.+|/contents"
+    r"|/commits/[0-9a-f]{40})?"
+)
+"""The answers the builds of one pass share (`AppRead.memo`): the repository, the rules and files of a branch, the
+permission of a person, and what a SHA in the path fixes. Any other answer, one of a new path among them, belongs to one
+build."""
 
 _ANNOTATIONS_RE = re.compile(r"/repos/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+/check-runs/[0-9]+/annotations")
 """The annotations of a check run, which the rules ask only of one that ended (`coordinator.checks`); an empty list is
@@ -430,6 +443,34 @@ a failing value nobody can change (`checks` `failure`, no merge method), so they
 `agent_hub.pulls.told.AGAIN_S` (`_build_one`) instead of standing until they aged."""
 
 
+BUILD: contextvars.ContextVar[int] = contextvars.ContextVar("hubfacts_build", default=0)
+"""The number of the build that runs in this context (`one_build`), 0 outside one."""
+_BUILDS = itertools.count(1)
+
+
+@contextlib.contextmanager
+def one_build() -> Iterator[None]:
+    """The reads of one build, of its `warm` and of what follows it: an answer about a commit or a pull request
+    (every path but `_COMMON_RE`) is given again only in here. The build begins after the deliveries that made it due,
+    so it never meets an answer from before them (ADR-2939). Whoever builds more than one pull request with one
+    `AppRead` runs each in its own."""
+    token = BUILD.set(next(_BUILDS))
+    try:
+        yield
+    finally:
+        BUILD.reset(token)
+
+
+Key = tuple[str, str, tuple[tuple[str, str], ...], int]
+"""The key of a kept answer (`_key`)."""
+
+
+def _key(kind: str, path: str, query: tuple[tuple[str, str], ...] = ()) -> Key:
+    """The key of a read in `AppRead.memo`: `one` answer or a whole `list`, path, query, and the build it belongs to, 0
+    for an answer the builds share (`_COMMON_RE`)."""
+    return (kind, path, query, 0 if _COMMON_RE.fullmatch(path) is not None else BUILD.get())
+
+
 async def _heard(answer: Awaitable[Any]) -> Any:
     """`answer`, its failure noted in `FAULTS`."""
     try:
@@ -446,9 +487,11 @@ class AppRead:
     of one pass (`build_due`) and gives an answer it already read in the last `MEMO_S` again without a request
     (`memo`): the rules of one build read the same pull request, its files and the checks of its head several times,
     and the builds of one repository read the same repository, branch rules and files of the base (incident of
-    2026-12-22: each build was 30 to 40 sequential reads, about two builds a minute). A `not_found` is kept like an
-    answer; every other failure, a hold of the budget among them, is not, and neither is a git blob (E-67). `fresh`
-    always asks GitHub: the build's last read of the pull request, which finds a head that moved during the build.
+    2026-12-22: each build was 30 to 40 sequential reads, about two builds a minute). What a delivery changes, the
+    checks of a commit and the lists of a pull request, is given again only within one build (`one_build`). A
+    `not_found` is kept like an answer; every other failure, a hold of the budget among them, is not, and neither is a
+    git blob (E-67). `fresh` always asks GitHub: the build's last read of the pull request, which finds a head that
+    moved during the build.
     `clock` is the reader's own (`context.clock`, the time of its pass and of the facts it keeps)."""
 
     def __init__(
@@ -464,8 +507,8 @@ class AppRead:
         """The answers about the repository and its branches the builds share (`standing.STANDING`, which `build_due`
         and `build_told` hand over); None: none, every read as before."""
         self.clock = clock
-        self.memo: dict[tuple[str, str, tuple[tuple[str, str], ...]], tuple[datetime, Any]] = {}
-        """The kept answers by kind (`one` answer or a whole `list`), path and query, with the time they were asked."""
+        self.memo: dict[Key, tuple[datetime, Any]] = {}
+        """The kept answers by their key (`_key`), with the time they were asked."""
         self.asked = 0
         """The requests sent to the App client (a page is one), for the measurement of a pass."""
         self.settled_cache = settled
@@ -477,7 +520,7 @@ class AppRead:
         """The answers given from the ones the builds share (`standing`), for the measurement of a pass."""
         self.held = 0
         """The lists of a draft's checks given from the hub's own rows (`HELD`), for the measurement of a pass."""
-        self.flying: dict[tuple[str, str, tuple[tuple[str, str], ...]], asyncio.Future[Any]] = {}
+        self.flying: dict[Key, asyncio.Future[Any]] = {}
         """The reads in flight by the key of `memo`: a build that asks the same while another's read is on its way
         waits for that answer instead of sending its own (hint of Review 2 of #2576)."""
 
@@ -746,7 +789,7 @@ class AppRead:
             )
 
         return await self._kept(
-            ("one", path, query),
+            _key("one", path, query),
             lambda: self._pushed(path, query, lambda: self._stands("one", path, query, filed)),
         )
 
@@ -755,7 +798,7 @@ class AppRead:
         self.asked += 1
         return await self.app.rest(path, params, keep=keep)
 
-    async def _kept(self, key: tuple[str, str, tuple[tuple[str, str], ...]], ask: Callable[[], Any]) -> Any:
+    async def _kept(self, key: Key, ask: Callable[[], Any]) -> Any:
         """The answer kept under `key` while younger than `MEMO_S`, else the answer of the same read in flight, else
         `ask`'s, kept with the time it was asked (a `not_found` likewise, any other failure never); a copy either
         way."""
@@ -803,24 +846,24 @@ class AppRead:
             answer = await self.app.graphql(methods.SETTINGS_QUERY, {"owner": owner, "name": name})
             return RestAnswer(answer.data.get("repository"))
 
-        kept = self._kept(("settings", path, ()), lambda: self._stands("settings", path, (), ask))
+        kept = self._kept(_key("settings", path), lambda: self._stands("settings", path, (), ask))
         return (await _heard(kept)).data
 
     async def again(self, path: str) -> Any:
         """One answer asked of GitHub now and kept as the newest one (`warm`: GitHub had not computed all of it)."""
         now = self.clock()
         answer = await self._ask(path)
-        self.memo[("one", path, ())] = (now, answer)
+        self.memo[_key("one", path)] = (now, answer)
         return copy.deepcopy(answer.data)
 
     def known(self, path: str) -> Any:
         """The kept answer of `path` whatever its age, None without one: never a request."""
-        kept = self.memo.get(("one", path, ()))
+        kept = self.memo.get(_key("one", path))
         return None if kept is None or isinstance(kept[1], GitHubAppError) else copy.deepcopy(kept[1].data)
 
     def asked_at(self, path: str) -> datetime | None:
         """When the kept answer of `path` was asked, None without one."""
-        kept = self.memo.get(("one", path, ()))
+        kept = self.memo.get(_key("one", path))
         return None if kept is None else kept[0]
 
     def for_good(self, path: str) -> bool:
@@ -859,7 +902,7 @@ class AppRead:
 
         return cast(
             list[Any],
-            await _heard(self._kept(("list", path, query), lambda: self._pull_files(path, max_pages, ask))),
+            await _heard(self._kept(_key("list", path, query), lambda: self._pull_files(path, max_pages, ask))),
         )
 
     async def _pages(self, path: str, key: str | None, params: Params | None, max_pages: int) -> list[Any]:
@@ -2337,7 +2380,8 @@ async def build_due(context: Any, app: GitHubApp, org_of: Mapping[UUID, UUID], *
                     with buildhours.measured(buildhours.READ, job.pull.trigger):
                         job = await _mirror(context, job)
                         if not _renew(context, state, job):
-                            await _build_one(context, read, org_of, state, job, records=review_columns.records())
+                            with one_build():
+                                await _build_one(context, read, org_of, state, job, records=review_columns.records())
                 finally:
                     state.flying -= 1
             except Exception as error:  # kept to end the other builds, raised once every builder ended
@@ -2786,8 +2830,9 @@ async def build_told(context: Any, app: GitHubApp, org_of: Mapping[UUID, UUID], 
             with buildhours.measured(buildhours.READY, job.pull.trigger):
                 job = await _mirror(context, job)
                 if not _renew(context, state, job):
-                    await _warm(read, job)
-                    await _build_one(context, read, org_of, state, job, records=review_columns.records())
+                    with one_build():
+                        await _warm(read, job)
+                        await _build_one(context, read, org_of, state, job, records=review_columns.records())
             TOLD.served(key, state.knew[key])
             if key in state.missing:
                 state.missing.remove(key)
