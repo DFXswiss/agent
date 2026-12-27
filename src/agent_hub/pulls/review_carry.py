@@ -28,7 +28,8 @@ the one definition for every repository: no list, file or switch names one.
      a file near each other because it is their automatic merge (`patch`), or with a CSV file that holds both
      sides, also after a conflict in it (`lists`). Another difference, a conflict resolved in any other file included,
      is `own_change`;
-     a comparison GitHub may have cut (`MAX_FILES` files, a next page) proves nothing (`too_large`);
+     a comparison GitHub may have cut (`MAX_FILES` files, a next page) proves nothing (`too_large`), nor does a file
+     over `MAX_TEXT_BYTES` whose text it needs. Of a file over 1 MB GitHub names the blob only, which is read then;
   3. the pull request never changed its base branch, and that branch was never rewritten under its name (a forced
      push, a deletion), by GitHub's own history of it (`retargeted`), read last: a review given while it went into a
      side branch, or while the base held commits a rewrite dropped since, read its change against that state only, so
@@ -84,6 +85,8 @@ MAX_STEPS = 20
 """The merges between the reviewed head and the new one that are followed at most."""
 MAX_FILES = 300
 """GitHub's comparison lists at most this many files: a list that long may be cut."""
+MAX_TEXT_BYTES = 5 * 1024 * 1024
+"""The largest file whose text is compared: in base64 its blob stays within `github_app.MAX_BODY_BYTES`."""
 FILES_PER_QUERY = 50
 """The files one GraphQL query names at the four commits (`Reads.entries`)."""
 RETRY_SECONDS = 30.0
@@ -355,13 +358,26 @@ class Reads:
             return ""
         if not isinstance(found, dict):  # a directory
             raise Unproven(UNREADABLE)
+        if found.get("encoding") == "none":  # over 1 MB: this answer names the blob only
+            found = await self._blob(found.get("sha"), found.get("size"))
         content = found.get("content")
-        if found.get("encoding") != "base64" or not isinstance(content, str):  # larger than GitHub answers
+        if found.get("encoding") != "base64" or not isinstance(content, str):
             raise Unproven(TOO_LARGE)
         try:
             return base64.b64decode(content).decode()
         except (binascii.Error, UnicodeDecodeError):
             raise Unproven(UNREADABLE) from None
+
+    async def _blob(self, sha: object, size: object) -> dict[str, Any]:
+        """GitHub's answer for the blob of a file over 1 MB, of at most `MAX_TEXT_BYTES`; nothing of it is kept."""
+        if not isinstance(sha, str) or SHA.fullmatch(sha) is None or type(size) is not int:
+            raise Unproven(UNREADABLE)
+        if size > MAX_TEXT_BYTES:
+            raise Unproven(TOO_LARGE)
+        found = (await self.app.rest(f"/repos/{self.item.repo}/git/blobs/{sha}", keep=False)).data
+        if not isinstance(found, dict) or found.get("sha") != sha:
+            raise Unproven(UNREADABLE)
+        return found
 
 
 def _absent(file: own_change.File, at: int) -> bool:

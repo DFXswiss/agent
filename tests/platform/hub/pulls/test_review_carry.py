@@ -26,7 +26,7 @@ from agent_hub.errors import HubError
 from agent_hub.mergepolicy import engine
 from agent_hub.pulls import derive, own_change, review_carry, signals
 from agent_hub.pulls import store as pulls
-from agent_hub.pulls.github_app import GitHubAppError, GraphQLAnswer, RestAnswer
+from agent_hub.pulls.github_app import MAX_BODY_BYTES, GitHubAppError, GraphQLAnswer, RestAnswer
 from agent_hub.pulls.review_carry import Due, Judged, Pace
 from agent_hub.records import lists, store
 from agent_hub.records.store import Finding
@@ -417,8 +417,28 @@ def test_a_comparison_github_may_have_cut_proves_nothing(app: App) -> None:
     whole = app.answers[f"compare/develop...{HEAD}"]
     app.answers[f"compare/develop...{HEAD}"] = RestAnswer(whole, link='<x>; rel="next"')
     assert judge(app) == Judged(reason="too_large")
-    listed(app, "both")
-    app.answers[f"contents/{LIST}@{HEAD}"] = {"sha": "2" * 40, "encoding": "none", "content": ""}
+
+
+def test_a_file_over_1_mb_is_read_by_its_blob(app: App) -> None:
+    """GitHub's contents answer of such a file names its blob and holds no text (`encoding` `none`)."""
+    most = review_carry.MAX_TEXT_BYTES
+    assert 4 * most / 3 * 62 / 61 < MAX_BODY_BYTES  # base64 with a line feed after every 60 characters
+    for head, proof in (("both", "lists"), ("lost", None)):
+        listed(app, head)
+        whole = dict(app.answers[f"contents/{LIST}@{HEAD}"])
+        large = {"sha": whole["sha"], "encoding": "none", "content": "", "size": most}
+        app.answers[f"contents/{LIST}@{HEAD}"] = large
+        app.answers[f"git/blobs/{whole['sha']}"] = whole
+        assert judge(app).proof == proof
+        assert f"git/blobs/{whole['sha']}" in app.asked
+    app.answers[f"git/blobs/{whole['sha']}"] = whole | {"sha": "2" * 40}  # another blob
+    assert judge(app) == Judged(reason="unreadable")
+    for changes, reason in (({"size": most + 1}, "too_large"), ({"size": None}, "unreadable"), ({"sha": "x"}, "unreadable")):
+        app.answers[f"contents/{LIST}@{HEAD}"] = large | changes
+        app.asked.clear()
+        assert judge(app) == Judged(reason=reason)
+        assert not [address for address in app.asked if address.startswith("git/blobs/")]
+    app.answers[f"contents/{LIST}@{HEAD}"] = {"type": "submodule", "sha": "2" * 40}
     assert judge(app) == Judged(reason="too_large")
 
 

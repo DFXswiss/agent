@@ -115,7 +115,9 @@ Amended by [ADR-3245](3245-two-branches-never-conflict-in-a-result-list.md) (202
 23. After a clean Review 1 a session pushes nothing but a conflict resolution, or the repair of a defect Review 2 found.
 24. The rule is defined in `docs/a38.md` (section "Review records") alone, for every repository; another repository only refers to it.
 
-What stays uncovered: a CSV file both sides added under the same path, one that was renamed or got another mode, and one GitHub gives no text of (over 1 MB) get a new review.
+What stays uncovered: a CSV file both sides added under the same path, one that was renamed or got another mode, and one over 5 MiB get a new review.
+A file of any kind between 1 MB and 5 MiB is compared like a smaller one: GitHub's answer for its path holds no text, so the hub reads its blob.
+That was added after 20 of the 268 heads compared on 2026-12-27 had lost their reviews as `too_large`; the ones a clone could still show all changed `docs/platform/spec/03-api.md` (1.2 MB) or an image over 1 MB.
 The same holds for some correct resolutions the hub cannot prove:
 - a list of measurements in which only one side changed a row and set it back, or a list of requests whose script takes a count out: the hub expects the row of that side, or the count;
 - a list of runs in which only one side entered a run that did not fail and has a time in the future: Git keeps that row, but the hub expects the real run of the other side, as the script does;
@@ -164,6 +166,6 @@ The harm accepted with it: where code reads a CSV file as its data or configurat
   One outside the core repositories whose head no session named within the last day, for example a head pushed past the platform, is reviewed again.
 - Outside the core repositories the hub marks Ready and merges by itself only with the switch `pull_records_outside_hub`.
   Without it a person does both, and the page of the pull request and the answers to a device show the carried reviews.
-- A comparison costs at most one read per merge commit, one per merged commit of the base branch, two of the changes, one per 50 files, four per CSV file and per file both sides changed and one of the changes of the base branch; outside the core repositories one of the pull request more.
+- A comparison costs at most one read per merge commit, one per merged commit of the base branch, two of the changes, one per 50 files, four per CSV file and per file both sides changed (eight where it is over 1 MB) and one of the changes of the base branch; outside the core repositories one of the pull request more.
 - The commands for the same comparison by hand are `python3 scripts/review_carry_proof.py --help`; the script loads the hub's own comparison.
   A clone does not hold the history of the base branch, so the script cannot name `retargeted`: look at the page of the pull request for it.
