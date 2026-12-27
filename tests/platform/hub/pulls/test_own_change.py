@@ -126,12 +126,29 @@ def test_a_patch_has_a_place_only_where_its_old_lines_stand_once(base: str, plac
         ("top\na\ntheirs\nd\n}\n}\na\nb\nd\nend", False),  # develop changed the place, the same lines came new below
         ("top\n}\n}\nend\na\nb\nd", False),  # it moved
         ("a\nb\nd\ntop\n}\n}\nend", False),
+        ("top\n\na\nb\nd\n}\nend", True),  # an empty line and a bracket tell nothing
+        ("top\na\ntheirs\nd\n# copy\na\nb\nd\n}\n}\nend", False),  # develop changed the place, a copy came right below
+        ("top\na\nb\nd\n# copy\na\ntheirs\nd\n}\n}\nend", False),  # or right above
     ],
 )
 def test_the_place_of_a_patch_stays_between_the_same_lines(new: str, stays: bool) -> None:
     old = "top\na\nb\nd\n}\n}\nend"
     assert own_change.placed(code(), old, new) is stays
     assert own_change.placed(code(), new, old) is stays
+
+
+def test_a_change_moved_by_hand_into_a_copy_of_its_block_is_another_change() -> None:
+    """The base branch changes the reviewed setting and appends a section with a copy of the old block: Git names a
+    conflict, and a resolution may put the reviewed change into the copy. Its patch is the reviewed one."""
+    block = ["policy:", "  a: 1", "  b: 2", "  mode: loose", "  c: 3", "  d: 4", "  e: 5"]
+    patch = "@@ -1,7 +1,7 @@\n" + "\n".join(
+        f"-{line}\n+  mode: strict" if "mode" in line else f" {line}" for line in block
+    )
+    old = "\n".join(block)
+    theirs = old.replace("loose", "off")
+    for copy in (f"{theirs}\n{old}", f"{theirs}\n\n# B\n{old}", f"{old}\n\n# B\n{theirs}"):
+        assert not own_change.placed(code(patch), old, copy)
+    assert own_change.placed(code(patch), old, f"{old}\n\n# B\nother: 1\n")
 
 
 def test_every_hunk_of_a_patch_needs_its_place() -> None:

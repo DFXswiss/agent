@@ -9,10 +9,11 @@ standard library, so the script runs without an installed hub.
 - **Any file**: the same status, the same earlier name and the same patch - every hunk with its context, without its
   line numbers, whitespace included (`same_patch`) - and either the same content at both heads and at both merge bases
   (`same_contents`) or, where the base branch changed the file as well, a place of every hunk nobody can mistake
-  (`placed`): its lines of the base stand exactly once in the file at the old and at the new merge base, and no other
-  line went from one side of them to the other. A merge that put the same lines beside another occurrence of their
-  context has the same patch, so the patch alone does not say where they stand; and where the base branch changed the
-  reviewed place, an equal one elsewhere may be another one, left over or new.
+  (`placed`): its lines of the base stand exactly once in the file at the old and at the new merge base, none of them
+  came or went elsewhere in the file, and no other line went from one side of them to the other. A merge that put the
+  same lines beside another occurrence of their context has the same patch, so the patch alone does not say where they
+  stand; and where the base branch changed the reviewed place, an equal one elsewhere may be another one, left over or
+  new.
 - **A file without a patch** (binary, a rename, a mode change, too large): the same content by its blob IDs
   (`same_contents`); at the merge bases under its earlier name. GitHub answers a renamed file whose content changed like
   one whose content did not, so a missing patch alone never says that nothing changed.
@@ -89,7 +90,7 @@ def hunks(patch: str) -> tuple[str, ...]:
 
 def placed(file: File, old_base: str, new_base: str) -> bool:
     """Whether each hunk of the file's patch has the same place in the file's texts at the two merge bases: its
-    unchanged and removed lines, together, stand exactly once in both, between the same lines (`_stays`)."""
+    unchanged and removed lines, together, stand exactly once in both, and nothing hints at another place (`_stays`)."""
     parts: list[list[str]] = []
     for line in (file.patch or "").split("\n"):
         if HUNK.match(line):
@@ -101,16 +102,22 @@ def placed(file: File, old_base: str, new_base: str) -> bool:
 
 
 def _stays(old: list[str], new: list[str], part: list[str]) -> bool:
-    """Whether the lines `part` stand once in both texts and no line moved past them: none is there more often before
-    them and less often after them, or the other way round. Where the base branch changed the reviewed place and the
-    same lines stand elsewhere, what lies between the two places did move past them."""
+    """Whether the lines `part` stand once in both texts, at the same place. Where the base branch changed the reviewed
+    place and the same lines stand elsewhere, one of two things shows it, by the lines that hold a letter or a digit:
+
+    - what lies between the two places moved past them: a line is there more often before them and less often after
+      them, or the other way round;
+    - what is left of the reviewed place: a line of `part` stands more often or less often in the text than before."""
     first, second = _places(old, part), _places(new, part)
     if len(first) != 1 or len(second) != 1:
         return False
     before, after = Counter(new[: second[0]]), Counter(new[second[0] + len(part) :])
     before.subtract(old[: first[0]])
     after.subtract(old[first[0] + len(part) :])
-    return all(count * after[line] >= 0 for line, count in before.items())
+    telling = [line for line in before.keys() | after.keys() if any(char.isalnum() for char in line)]
+    return all(
+        before[line] * after[line] >= 0 and (line not in part or before[line] + after[line] == 0) for line in telling
+    )
 
 
 def _places(text: list[str], part: list[str]) -> list[int]:
