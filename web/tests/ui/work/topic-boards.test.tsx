@@ -15,6 +15,7 @@ import de from '../../../src/core/i18n/lazy/topicconfig.de.json';
 import en from '../../../src/core/i18n/lazy/topicconfig.en.json';
 import { epochKey, ORG } from '../../../src/core/log/state';
 import { HubError } from '../../../src/core/net/signedFetch';
+import { dropEvents } from '../../../src/core/store/slices/events';
 import { setActiveOrg } from '../../../src/core/store/slices/session';
 import { BOARD_KIND, WORKFLOW_KIND } from '../../../src/core/work/names';
 import { I18nProvider } from '../../../src/ui/i18n';
@@ -797,6 +798,131 @@ describe('the boards of a topic in its settings', () => {
     expect(dialog.getByTestId('topicconfig.columns.problem')).toHaveTextContent('a name of up to 60 characters');
     expect(dialog.getByTestId('topicconfig.column.name')).toHaveAttribute('aria-invalid', 'true');
     expect(dialog.getByTestId('topicconfig.column.wip')).not.toHaveAttribute('aria-invalid');
+    expect(t.client.of(`PUT /v1/orgs/${t.org}/boards/${BOARD}`)).toHaveLength(0);
+  });
+
+  it('keeps a column at the end it reached when its button is pressed twice before the list is drawn again', async () => {
+    const t = await world();
+    boards(t, [board()]);
+    const { dialog } = await dialogOf(t, 'columns');
+    const order = () => dialog.getAllByTestId('topicconfig.column').map((item) => item.getAttribute('data-column'));
+    const twice = (button: HTMLElement) =>
+      act(() => {
+        button.click();
+        button.click();
+      });
+    twice(dialog.getAllByTestId('topicconfig.column.up')[1]!);
+    expect(order()).toEqual([COL_B, COL_A]);
+    twice(dialog.getAllByTestId('topicconfig.column.down')[0]!);
+    expect(order()).toEqual([COL_A, COL_B]);
+  });
+
+  it('adds no column to a board that holds as many as the hub stores, the archived ones counted', async () => {
+    const t = await world();
+    const archived = Array.from({ length: 49 }, (_, index) =>
+      column(`0190f000-0000-7000-8000-0000000e04${String(index).padStart(2, '0')}`, [], { archived_at: AT }),
+    );
+    boards(t, [board({ columns: [column(COL_A, ['todo']), ...archived] })]);
+    const { dialog, click } = await dialogOf(t, 'columns');
+    click('topicconfig.columns.add');
+    expect(dialog.getAllByTestId('topicconfig.column')).toHaveLength(1);
+  });
+
+  it.each([
+    ['unnamed', 'Name this board first'],
+    ['locked', 'cannot be read in this browser'],
+  ])('stores the columns of a board that is %s and says why it takes no names', async (kind, words) => {
+    const t = await world();
+    const state = boards(t, [board()]);
+    puts(t, state, BOARD);
+    if (kind === 'locked') {
+      const entry = sealed(t.org, 100, BOARD_KIND, BOARD, null, 'locked');
+      (entry.event as { header: Record<string, unknown> }).header.ref = BOARD;
+      putSealed(t.store, t.org, [entry]);
+    }
+    const { dialog, click, type } = await dialogOf(t, 'columns', false);
+    expect(dialog.getByTestId('topicconfig.columns.unnamed')).toHaveTextContent(words);
+    for (const name of dialog.getAllByTestId('topicconfig.column.name')) expect(name).toBeDisabled();
+    type('topicconfig.column.wip', '5');
+    click('topicconfig.columns.save');
+    expect(await screen.findByTestId('topicconfig.boards.notice')).toHaveTextContent('The columns are saved.');
+    expect(t.client.of(`PUT /v1/orgs/${t.org}/boards/${BOARD}`)[0]!.body).toMatchObject({
+      columns: [{ column_id: COL_A, wip_max: 5 }, { column_id: COL_B }],
+    });
+    expect(t.client.of('POST /v1/events')).toHaveLength(0);
+  });
+
+  it('writes over the profile as it opened it when the browser holds none any more at the save', async () => {
+    const t = await world();
+    const state = boards(t, [board()]);
+    puts(t, state, BOARD);
+    const columns = await dialogOf(t, 'columns');
+    act(() => dropEvents(t.store, t.org, (entry) => entry.header?.kind === BOARD_KIND));
+    columns.type('topicconfig.column.name', 'Next');
+    columns.click('topicconfig.columns.save');
+    expect(await screen.findByTestId('topicconfig.boards.notice')).toHaveTextContent('The columns are saved.');
+    expect(await opened(t, 0)).toEqual({ ...PROFILE, columns: { [COL_A]: 'Next' } });
+    cleanup();
+    const other = await world();
+    boards(other, [board()]);
+    const filters = await dialogOf(other, 'filters');
+    act(() => dropEvents(other.store, other.org, (entry) => entry.header?.kind === BOARD_KIND));
+    filters.type('topicconfig.filter.name', 'My tasks');
+    filters.click('topicconfig.filters.save');
+    expect(await screen.findByTestId('topicconfig.boards.notice')).toHaveTextContent('The quick filters are saved.');
+    expect(await opened(other, 0)).toEqual({
+      ...PROFILE,
+      quick_filters: [{ ...PROFILE.quick_filters[0]!, name: 'My tasks' }],
+    });
+  });
+
+  it('closes the settings without a read when nothing was sent, and reads again after a new board without an answer', async () => {
+    const t = await world();
+    boards(t, [board()]);
+    putSealed(t.store, t.org, [sealed(t.org, 100, BOARD_KIND, BOARD, PROFILE)]);
+    mount(t);
+    await choose('topicconfig.board.edit');
+    const reads = () => t.client.of(`GET /v1/orgs/${t.org}/topics/${TOPIC}/boards`).length;
+    const before = reads();
+    fireEvent.click(screen.getByTestId('topicconfig.board.cancel'));
+    expect(screen.queryByTestId('topicconfig.board.dialog')).toBeNull();
+    expect(reads()).toBe(before);
+    // the hub may have stored the new board: its answer was lost on the way
+    const request = t.client.request.bind(t.client);
+    t.client.request = (async (method: string, target: string, options?: { body?: unknown }) => {
+      if (method === 'PUT') throw new HubError('unavailable', 503);
+      return request(method, target, options);
+    }) as typeof t.client.request;
+    fireEvent.click(screen.getByTestId('topicconfig.boards.add'));
+    fireEvent.change(screen.getByTestId('topicconfig.board.name-field'), { target: { value: 'Second' } });
+    fireEvent.click(screen.getByTestId('topicconfig.board.save'));
+    expect(await screen.findByTestId('topicconfig.board.failed')).toHaveAttribute('data-code', 'unavailable');
+    fireEvent.click(screen.getByTestId('topicconfig.board.cancel'));
+    await waitFor(() => expect(reads()).toBe(before + 1));
+  });
+
+  it('sends a changed name once for a form submitted again while it saves, and says that it could not be saved', async () => {
+    const t = await world();
+    boards(t, [board()]);
+    putSealed(t.store, t.org, [sealed(t.org, 100, BOARD_KIND, BOARD, PROFILE)]);
+    let refuse = () => {};
+    t.client.on(
+      'POST /v1/events',
+      () => new Promise((_, reject) => (refuse = () => reject(new HubError('unavailable', 503)))),
+    );
+    mount(t);
+    await choose('topicconfig.board.edit');
+    fireEvent.change(screen.getByTestId('topicconfig.board.name-field'), { target: { value: 'Delivery' } });
+    const form = screen.getByTestId('topicconfig.board.form');
+    fireEvent.submit(form);
+    await waitFor(() => expect(t.client.of('POST /v1/events')).toHaveLength(1));
+    fireEvent.submit(form);
+    await act(async () => refuse());
+    // nothing of the board was stored: never "settings are saved"
+    const failed = await screen.findByTestId('topicconfig.board.failed');
+    expect(failed).toHaveTextContent('The board could not be saved');
+    expect(screen.getByTestId('topicconfig.board.name-field')).toHaveValue('Delivery');
+    expect(t.client.of('POST /v1/events')).toHaveLength(1);
     expect(t.client.of(`PUT /v1/orgs/${t.org}/boards/${BOARD}`)).toHaveLength(0);
   });
 
