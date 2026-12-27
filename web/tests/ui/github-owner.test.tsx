@@ -326,51 +326,86 @@ describe('the overview', () => {
   });
 
   /** Each read of the page waits for its own answer; `{ code }` lets that read fail. */
-  async function reads(count: number) {
+  async function reads(count: number, orgs: (t: TaskWorld) => readonly string[] = (t) => [t.org]) {
     const t = await world();
-    const answers = Array.from({ length: count }, held);
-    let asked = 0;
-    t.client.on(`GET /v1/orgs/${t.org}/github/invented`, async () => {
-      const answer = await answers[asked++]!.answer;
-      if (typeof answer.code === 'string') throw new HubError(answer.code, 503);
-      return answer;
+    const each = orgs(t);
+    profile(t, each);
+    const answers = each.map((org) => {
+      const mine = Array.from({ length: count }, held);
+      let asked = 0;
+      t.client.on(`GET /v1/orgs/${org}/github/invented`, async () => {
+        const answer = await mine[asked++]!.answer;
+        if (typeof answer.code === 'string') throw new HubError(answer.code, 503);
+        return answer;
+      });
+      return mine;
     });
     mount(t, SCREEN, PATH);
     for (let more = 1; more < count; more += 1) frame(t);
-    await waitFor(() => expect(asked).toBe(count));
+    for (const org of each)
+      await waitFor(() => expect(t.client.of(`GET /v1/orgs/${org}/github/invented`)).toHaveLength(count));
     return answers;
   }
 
-  const at = (name: string, now: string) => page({ now, repos: [repo({ repo: `invented/${name}` })] });
+  const named = (name: string) => page({ repos: [repo({ repo: `invented/${name}` })] });
+  const FAILED = { code: 'unavailable' };
+  const UNKNOWN = { code: 'not_found' };
+  const names = () => screen.queryAllByTestId('github-owner.repo').map((card) => within(card).getByRole('heading'));
 
   it('shows the older answer that arrives after the newer read failed, and says that the newer one failed', async () => {
-    const [first, second] = await reads(2);
-    await second!.give({ code: 'unavailable' });
+    const [[first, second]] = (await reads(2)) as [ReturnType<typeof held>[]];
+    await second!.give(FAILED);
     expect(await screen.findByTestId('github-owner.failed')).toBeInTheDocument();
     expect(screen.queryByTestId('github-owner.repo')).toBeNull();
-    await first!.give(at('first', '2026-12-26T10:00:00.000Z'));
+    await first!.give(named('first'));
     expect(await screen.findByRole('heading', { name: 'first' })).toBeInTheDocument();
     expect(screen.getByTestId('github-owner.failed')).toHaveTextContent('it shows the last state');
   });
 
-  it('shows the latest page of all answers while the newest read failed', async () => {
-    const [first, second, third, fourth] = await reads(4);
-    await second!.give(at('second', '2026-12-26T10:02:00.000Z'));
-    expect(await screen.findByRole('heading', { name: 'second' })).toBeInTheDocument();
-    await fourth!.give({ code: 'unavailable' });
-    expect(await screen.findByTestId('github-owner.failed')).toBeInTheDocument();
-    await third!.give(at('third', '2026-12-26T10:03:00.000Z'));
-    expect(await screen.findByRole('heading', { name: 'third' })).toBeInTheDocument();
-    await first!.give(at('first', '2026-12-26T10:01:00.000Z'));
-    expect(screen.getByRole('heading', { name: 'third' })).toBeInTheDocument();
-    expect(screen.getByTestId('github-owner.failed')).toBeInTheDocument();
+  describe.each([[[0, 1, 2]], [[0, 2, 1]], [[1, 0, 2]], [[1, 2, 0]], [[2, 0, 1]], [[2, 1, 0]]])(
+    'three reads whose answers arrive in the order %j',
+    (order) => {
+      it('shows the newer of two answers when the newest read failed', async () => {
+        const [mine] = await reads(3);
+        const answers = [named('first'), named('second'), FAILED];
+        for (const read of order) await mine![read]!.give(answers[read]!);
+        expect(await screen.findByRole('heading', { name: 'second' })).toBeInTheDocument();
+        expect(names()).toHaveLength(1);
+        expect(screen.getByTestId('github-owner.failed')).toHaveTextContent('it shows the last state');
+      });
+
+      it('never brings back an organization a newer answer no longer knows, and leaves the other one alone', async () => {
+        const [mine, other] = await reads(3, (t) => [t.org, 'other']);
+        const answers = [named('first'), UNKNOWN, FAILED];
+        for (const read of order) {
+          await mine![read]!.give(answers[read]!);
+          await other![read]!.give(named('other'));
+        }
+        const failed = await screen.findByTestId('github-owner.failed');
+        expect(await screen.findByRole('heading', { name: 'other' })).toBeInTheDocument();
+        expect(names()).toHaveLength(1);
+        expect(failed).not.toHaveTextContent('it shows the last state');
+      });
+    },
+  );
+
+  it('fills only the organization whose newest read failed, in the order of the organizations', async () => {
+    const [mine, other] = await reads(2, (t) => [t.org, 'other']);
+    await mine![1]!.give(FAILED);
+    await other![1]!.give(named('other-new'));
+    expect(await screen.findByRole('heading', { name: 'other-new' })).toBeInTheDocument();
+    await mine![0]!.give(named('mine-old'));
+    await other![0]!.give(named('other-old'));
+    await screen.findByRole('heading', { name: 'mine-old' });
+    expect(names().map((name) => name.textContent)).toEqual(['mine-old', 'other-new']);
+    expect(screen.getByTestId('github-owner.failed').querySelectorAll('p')).toHaveLength(1);
   });
 
   it('never brings back an owner the newest answer no longer knows', async () => {
-    const [first, second] = await reads(2);
-    await second!.give({ code: 'not_found' });
+    const [mine] = await reads(2);
+    await mine![1]!.give(UNKNOWN);
     expect(await screen.findByTestId('github-owner.none')).toBeInTheDocument();
-    await first!.give(at('first', '2026-12-26T10:00:00.000Z'));
+    await mine![0]!.give(named('first'));
     expect(screen.getByTestId('github-owner.none')).toBeInTheDocument();
     expect(screen.queryByTestId('github-owner.repo')).toBeNull();
   });

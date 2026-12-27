@@ -13,7 +13,7 @@
 // `pulls` of one of them; it computes no figure. An owner without a repository the user may see, and one of an
 // organization the user is no member of, read the same.
 import '../../../core/i18n/lazy/github-owner';
-import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useLocation, useParams } from 'react-router-dom';
 import { meOrgs } from '../../../core/account/session';
 import {
@@ -441,29 +441,52 @@ interface Shown extends OwnerFound {
   readonly kept: readonly string[];
 }
 
-/** The answer of the `newest` read, in the order of `orgs`; an organization whose read failed there has the latest page
- *  of both answers. One that read no longer knows never comes back. */
-function keep(newest: OwnerFound, other: OwnerFound | null, orgs: readonly string[]): Shown {
-  const failed = new Set(newest.failed.map((item) => item.org));
-  const latest = new Map(newest.pages.map((page) => [page.org, page]));
-  for (const page of other?.pages ?? []) {
-    const held = latest.get(page.org);
-    if (failed.has(page.org) && (held === undefined || Date.parse(page.now) > Date.parse(held.now)))
-      latest.set(page.org, page);
-  }
-  const pages = [...latest.values()].sort((a, b) => orgs.indexOf(a.org) - orgs.indexOf(b.org));
-  return { pages, failed: newest.failed, kept: pages.map((page) => page.org).filter((org) => failed.has(org)) };
+/** What the reads of one organization brought: its newest answer, whose `page` is null when the organization does not
+ *  know the owner (any more), and its newest failure, each with the number of its read. */
+interface Reads {
+  readonly answer: { readonly read: number; readonly page: OwnerPage | null } | null;
+  readonly failure: { readonly read: number; readonly code: string } | null;
 }
 
-/** The newest answer for the owner; it stays on the page while a live frame reads again and when that read fails. Each
- *  answer counts that is newer than the one shown, so frames in quick succession never hold every one back; an older
- *  one still fills the place of an organization whose newer read failed. */
+/** `before` with what the read number `read` brought; the order in which reads are answered makes no difference. */
+function add(before: ReadonlyMap<string, Reads>, found: OwnerFound, orgs: readonly string[], read: number) {
+  return new Map(
+    orgs.map((org): [string, Reads] => {
+      const { answer, failure } = before.get(org) ?? { answer: null, failure: null };
+      const failed = found.failed.find((item) => item.org === org);
+      if (failed !== undefined)
+        return [
+          org,
+          { answer, failure: failure !== null && failure.read > read ? failure : { read, code: failed.code } },
+        ];
+      const page = found.pages.find((item) => item.org === org) ?? null;
+      return [org, { answer: answer !== null && answer.read > read ? answer : { read, page }, failure }];
+    }),
+  );
+}
+
+/** The newest answer of each organization, and the failure of those whose newest read failed after it. So an older page
+ *  still fills the place of a failed read, and never the one of an organization that no longer knows the owner. */
+function show(reads: ReadonlyMap<string, Reads>): Shown {
+  const all = [...reads];
+  const failed = all.flatMap(([org, { answer, failure }]) =>
+    failure !== null && failure.read > (answer?.read ?? 0) ? [{ org, code: failure.code }] : [],
+  );
+  const pages = all.flatMap(([, { answer }]) => answer?.page ?? []);
+  return {
+    pages,
+    failed,
+    kept: failed.map((item) => item.org).filter((org) => pages.some((page) => page.org === org)),
+  };
+}
+
+/** What the page shows of the owner (`show`); it stays while a live frame reads again. */
 function useOwner(owner: string, orgs: string | null): { readonly found: Shown | null; readonly retry: () => void } {
   const { app } = useAppEnv();
   const changes = useAnyChange(orgs);
   const [attempt, setAttempt] = useState(0);
   const subject = `${owner} ${orgs ?? ''}`;
-  const [answer, setAnswer] = useState<{ subject: string; asked: number; found: Shown } | null>(null);
+  const [answer, setAnswer] = useState<{ subject: string; reads: ReadonlyMap<string, Reads> } | null>(null);
   const newest = useRef({ subject, asked: 0 });
   useEffect(() => {
     if (orgs === null) return;
@@ -472,15 +495,18 @@ function useOwner(owner: string, orgs: string | null): { readonly found: Shown |
     const each = orgs === '' ? [] : orgs.split(' ');
     void findOwner(app.tasks, each, owner).then((found) => {
       if (newest.current.subject !== subject) return;
-      setAnswer((last) => {
-        const before = last !== null && last.subject === subject ? last : null;
-        if (before !== null && before.asked > asked) return { ...before, found: keep(before.found, found, each) };
-        return { subject, asked, found: keep(found, before?.found ?? null, each) };
-      });
+      setAnswer((last) => ({
+        subject,
+        reads: add(last !== null && last.subject === subject ? last.reads : new Map(), found, each, asked),
+      }));
     });
   }, [app, owner, orgs, subject, changes, attempt]);
   const retry = useCallback(() => setAttempt((value) => value + 1), []);
-  return { found: answer !== null && answer.subject === subject ? answer.found : null, retry };
+  const found = useMemo(
+    () => (answer !== null && answer.subject === subject ? show(answer.reads) : null),
+    [answer, subject],
+  );
+  return { found, retry };
 }
 
 /** Shows the cards an address names (`#repositories-<org>`) once they stand, and again for every such link opened. */
