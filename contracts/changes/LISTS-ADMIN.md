@@ -15,7 +15,7 @@ A request without the new parameters gets the answer of before; only the monitor
 - `api/org-quotas.request.json`: optional `limit`, `part` (`subscriptions`) and `before`; the response: `own.windows_total` and `operator.subscriptions_total`, or the page of the part.
 - `api/org-subscriptions.request.json`: optional `limit`, `part` (`subscriptions`, `program_records`) and `before`; the response: `subscriptions_total` and `program_records_total`, or the page of the part.
 - `api/subscriptions-list.request.json`: optional `limit`, `part` (`subscriptions`, `shared`) and `before`; the response: `subscriptions_total` and `shared_total`, or the page of the part.
-- `api/subscriptions-usage.request.json`: optional `limit`, `part` (`subscriptions`, `people`) and `before`; the response: `subscriptions_total`, `people_count` of a subscription and `subscriptions_count` of a person, or the page of the part.
+- `api/subscriptions-usage.request.json`: optional `limit`, `part` (`subscriptions`, `people`) and `before`; the response: `subscriptions_total`, `people_count` of a subscription, `by_session_count` of a person in it and `subscriptions_count` of a person, or the page of the part.
 - `api/subscriptions-summary.request.json`: optional `limit`, `sort` (`least_free`, `usable_again`) and, with `variant`, `before`; the response: `subscriptions_total` and `next_before` of a variant and `orgs_total` of the urgency holds.
 - `api/subscription-limits.request.json`: optional `limit`; the response: with it `total`.
 - `api/platform-fleet.request.json`: optional `limit`, `part` (`devices`, `vms`), `before` and `device`; the response: `devices_total`, `vms_total` and `vms_total` of a device, or the page of the part.
@@ -34,7 +34,7 @@ A request without the new parameters gets the answer of before; only the monitor
 
 ## Compatibility
 - An older client works with a newer hub: it sends none of the parameters and ignores the new fields.
-- An older hub answers the new route with `404` and refuses or ignores the new parameters; the web client ships with its hub.
+- An older hub answers the new route with `404` and the new parameters with `400 request_invalid`; the web client ships with its hub.
 
 ## Fixtures
 - Request and response of `me-passkeys` and the audit detail `read.me.passkeys`.

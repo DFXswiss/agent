@@ -44,7 +44,7 @@ workspace's in the order of `shared` (newest change first), then the others by o
 (descending), then user ID.
 
 With `limit` (1 to 200) at most that many rows of each list, with `part` (`subscriptions`, `people`) one page of that
-list (`_limited`); every figure stays the one of the whole answer.
+list (`answer`); every figure stays the one of the whole answer.
 
 Per person across every subscription of the answer (`people` and `people_total`, `people_of`; the owner's decision of
 2026-12-11: "ich will wissen welcher mitarbeiter wieviel kontigent verbraucht hat, von welchem abo er es verbraucht hat
@@ -86,8 +86,8 @@ may be placed on is shown (ADR-788 section 2 l; the page windows the list).
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping
-from dataclasses import dataclass
+from collections.abc import Iterable, Mapping, Sequence, Set
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Any
 from uuid import UUID
@@ -120,39 +120,26 @@ WINDOWS: Mapping[str, tuple[str, timedelta]] = {
 }
 COUNTS = ("requests", "input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens")
 TOKENS = COUNTS[1:]
-SEEN = "(%(all)s OR u.user_id = %(caller)s OR u.org_id = ANY(%(orgs)s::uuid[]))"
-"""The rows of a record the caller sees (module docstring): every row of an own record (`all`), else the caller's own
-rows and, of a subscription of the caller's workspace, the rows of the sessions of its workspace organizations
-(`orgs`, ADR-896; empty for another owner's subscription outside the workspace)."""
-PEOPLE = (
-    "SELECT u.user_id, " + ", ".join(f"sum(u.{name})" for name in COUNTS) + ", count(DISTINCT u.session_id)"
-    " FROM hub.subscription_usage u WHERE u.credential_id = %(record)s AND u.slot >= %(since)s"
-    " AND u.slot < %(until)s AND " + SEEN + " GROUP BY u.user_id"
+ROWS = (
+    "SELECT s.place, u.user_id, u.org_id, u.session_id, u.first, u.last, "
+    + ", ".join(f"u.{name}" for name in COUNTS)
+    + " FROM unnest(%(ids)s::uuid[], %(sinces)s::timestamptz[]) WITH ORDINALITY AS s(id, since, place)"
+    " CROSS JOIN LATERAL"
+    " (SELECT r.user_id, r.org_id, r.session_id, min(r.slot) AS first, max(r.slot) AS last, "
+    + ", ".join(f"sum(r.{name})::bigint AS {name}" for name in COUNTS)
+    + " FROM hub.subscription_usage r WHERE r.credential_id = s.id AND r.slot >= s.since AND r.slot < %(until)s"
+    " GROUP BY r.user_id, r.org_id, r.session_id) u"
 )
-"""Per person the figures of the rows the caller sees."""
-ALL_TOKENS = (
-    "SELECT coalesce(sum(" + " + ".join(f"u.{name}" for name in COUNTS[1:]) + "), 0)"
-    " FROM hub.subscription_usage u WHERE u.credential_id = %(record)s AND u.slot >= %(since)s AND u.slot < %(until)s"
+"""The use of the records `ids`, each from its own start `sinces` to `until`: one row per person, organization and
+session with the first and the last slot and the sums. Every figure of the answer comes from these rows, so an answer
+reads the use of all of its subscriptions in one statement and one snapshot."""
+PLACES = "SELECT id, task_id, wg_id, org_id FROM hub.session WHERE id = ANY(%s::uuid[])"
+READABLE = (
+    "SELECT a.wg_id FROM hub.wg_access a JOIN hub.wg w ON w.id = a.wg_id"
+    " JOIN hub.org_member m ON m.org_id = w.org_id AND m.principal_id = a.user_id AND m.removed_seq IS NULL"
+    " WHERE a.user_id = %s AND a.revoked_seq IS NULL AND a.wg_id = ANY(%s::uuid[])"
 )
-"""The tokens of everybody on the record in the span: the base of every `token_share` (ADR-103 section 2)."""
-SESSIONS = (
-    "SELECT count(DISTINCT u.session_id) FROM hub.subscription_usage u"
-    " WHERE u.credential_id = %(record)s AND u.slot >= %(since)s AND u.slot < %(until)s AND " + SEEN
-)
-PAIRS = (
-    "SELECT DISTINCT u.user_id, u.session_id FROM hub.subscription_usage u"
-    " WHERE u.credential_id = %(record)s AND u.slot >= %(since)s AND u.slot < %(until)s AND " + SEEN
-)
-"""The sessions of every person on the rows the caller sees: the distinct sessions of a person across subscriptions."""
-BY_SESSION = (
-    "SELECT u.user_id, u.session_id, s.task_id, s.wg_id, s.org_id, min(u.slot), max(u.slot), "
-    + ", ".join(f"sum(u.{name})" for name in COUNTS)
-    + " FROM hub.subscription_usage u LEFT JOIN hub.session s ON s.id = u.session_id"
-    " WHERE u.credential_id = %(record)s AND u.slot >= %(since)s AND u.slot < %(until)s"
-    " AND (%(session)s::uuid IS NULL OR u.session_id = %(session)s::uuid)"
-    " AND (%(task)s::uuid IS NULL OR s.task_id = %(task)s::uuid)"
-    " AND " + SEEN + " GROUP BY u.user_id, u.session_id, s.task_id, s.wg_id, s.org_id"
-)
+"""The workgroups of `PLACES` the caller reads (`rights.wg_access` for many at once)."""
 USED = (
     "SELECT DISTINCT credential_id FROM hub.subscription_usage"
     " WHERE credential_id = ANY(%s::uuid[]) AND slot >= %s AND slot < %s"
@@ -222,38 +209,6 @@ def narrowed(session: str | None, task: str | None) -> Narrow:
     return Narrow(**found)
 
 
-def _by_session(
-    connection: Connection, seen: dict[str, Any], narrow: Narrow, *, caller: UUID
-) -> dict[str, list[dict[str, Any]]]:
-    """Per person the sessions of the rows the caller sees (`seen`: the parameters of `SEEN` with the record and the
-    span) in the span, the latest use first (then the session ID); `readable` tells whether the caller reads the
-    session's workgroup (`wg_access`: a pure read, no support release is noted)."""
-    params = {**seen, "session": narrow.session, "task": narrow.task}
-    readable: dict[UUID, bool] = {}
-    found: dict[str, list[dict[str, Any]]] = {}
-    for row in connection.execute(BY_SESSION, params).fetchall():
-        user, session, task, wg, org, first, last = row[:7]
-        if wg is not None and wg not in readable:
-            readable[wg] = rights.wg_access(connection, wg, caller) is not None
-        read = wg is not None and readable[wg]
-        found.setdefault(str(user), []).append(
-            {
-                "session_id": str(session),
-                "task_id": None if task is None else str(task),
-                "readable": read,
-                "wg_id": str(wg) if read else None,
-                "org_id": str(org) if read else None,
-                "first_at": format_time(first),
-                "last_at": format_time(last + SLOT),
-                **figures(tuple(row[7:])),
-            }
-        )
-    for rows in found.values():
-        rows.sort(key=lambda item: item["session_id"])
-        rows.sort(key=lambda item: item["last_at"], reverse=True)  # stable: equal times keep the order of the IDs
-    return found
-
-
 def window_span(name: str, reading: Mapping[str, Any] | None, now: datetime) -> Span:
     """The running window `name` of a subscription by its reading (module docstring)."""
     window_id, length = WINDOWS[name]
@@ -276,73 +231,218 @@ def _figures(values: tuple[Any, ...], sessions: int) -> dict[str, int]:
     return {**found, "tokens": sum(found[name] for name in TOKENS), "sessions": sessions}
 
 
-def subscription_usage(
-    connection: Connection,
-    *,
-    record: UUID,
-    owner: UUID,
-    primary: bool,
-    span: Span,
-    caller: UUID,
-    narrow: Narrow = Narrow(),
-    workspace: list[str] | None = None,
-    pairs: dict[str, set[str]] | None = None,
-) -> dict[str, Any]:
-    """One entry of the answer (module docstring): `workspace` the caller's workspace organizations of a subscription of
-    another owner in the caller's workspace (ADR-896), None for one outside it. `pairs` collects per person the
-    sessions of the rows the caller sees, for `people_of`."""
-    own = owner == caller
-    seen = {
-        "record": record,
-        "since": slot_of(span.since),
-        "until": span.until,
-        "all": own,
-        "caller": caller,
-        "orgs": [] if own or workspace is None else workspace,
+@dataclass(frozen=True)
+class Listed:
+    """One subscription of the answer: its place in the order of a page, the record, its span and, of a subscription of
+    another owner in the caller's workspace (ADR-896), the caller's workspace organizations (None for one outside)."""
+
+    place: tuple[int, int, int]
+    record: UUID
+    owner: UUID
+    primary: bool
+    span: Span
+    workspace: list[str] | None = None
+
+
+@dataclass
+class Use:
+    """What one person used of one subscription in one session: the first and the last slot and the sums."""
+
+    first: datetime
+    last: datetime
+    sums: tuple[int, ...]
+
+    def with_(self, other: Use) -> Use:
+        sums = tuple(mine + more for mine, more in zip(self.sums, other.sums, strict=True))
+        return Use(min(self.first, other.first), max(self.last, other.last), sums)
+
+
+@dataclass
+class Uses:
+    """The use of one subscription in its span: the tokens of everybody (the base of every `token_share`, ADR-103
+    section 2) and, of the rows the caller sees (module docstring), each person's sessions."""
+
+    tokens: int = 0
+    people: dict[UUID, dict[UUID, Use]] = field(default_factory=dict)
+
+
+def uses_of(connection: Connection, listed: Sequence[Listed], caller: UUID) -> list[Uses]:
+    """The use of each of `listed` (`ROWS`, one statement). The caller sees every row of an own record, else the own
+    rows and, of a subscription of the caller's workspace, those of the sessions of its workspace organizations."""
+    found = [Uses() for _ in listed]
+    if not listed:
+        return found
+    seen = [None if item.owner == caller else frozenset(item.workspace or ()) for item in listed]
+    params = {
+        "ids": _uuids(item.record for item in listed),
+        "sinces": _times(slot_of(item.span.since) for item in listed),
+        "until": listed[0].span.until,
     }
-    rows = connection.execute(PEOPLE, seen).fetchall()
-    people: list[dict[str, Any]] = [{"user_id": str(row[0]), **_figures(tuple(row[1:6]), int(row[6]))} for row in rows]
-    everybody = connection.execute(ALL_TOKENS, seen).fetchone()
-    assert everybody is not None
-    total_tokens = int(everybody[0])
-    used = None if span.measured is None else float(span.measured["used_percent"])
-    for person in people:
-        share = person["tokens"] / total_tokens if total_tokens > 0 else 0.0
-        person["token_share"] = share
-        person["estimated_percent"] = None if used is None else share * used
+    for place, user, org, session, first, last, *sums in connection.execute(ROWS, params).fetchall():
+        uses, orgs = found[place - 1], seen[place - 1]
+        uses.tokens += sum(sums[1:])
+        if orgs is None or user == caller or str(org) in orgs:
+            sessions = uses.people.setdefault(user, {})
+            use, known = Use(first, last, tuple(sums)), sessions.get(session)
+            sessions[session] = use if known is None else known.with_(use)
+    return found
+
+
+@dataclass(frozen=True)
+class Places:
+    """The task, workgroup and organization of sessions and which of the workgroups the caller reads (a pure read, no
+    support release is noted)."""
+
+    of: Mapping[UUID, tuple[UUID, UUID, UUID]]
+    readable: frozenset[UUID]
+
+
+def places_of(connection: Connection, sessions: set[UUID], caller: UUID) -> Places:
+    if not sessions:
+        return Places({}, frozenset())
+    rows = connection.execute(PLACES, (_uuids(sessions),)).fetchall()
+    readable = connection.execute(READABLE, (caller, _uuids({row[2] for row in rows}))).fetchall()
+    return Places({row[0]: (row[1], row[2], row[3]) for row in rows}, frozenset(row[0] for row in readable))
+
+
+def _by_session(sessions: Mapping[UUID, Use], places: Places) -> list[dict[str, Any]]:
+    """The sessions of one person, the latest use first (then the session ID); `readable` tells whether the caller reads
+    the session's workgroup."""
+    found = []
+    for session, use in sorted(sessions.items(), key=lambda item: item[0]):
+        task, wg, org = places.of.get(session, (None, None, None))
+        read = wg in places.readable
+        found.append(
+            {
+                "session_id": str(session),
+                "task_id": None if task is None else str(task),
+                "readable": read,
+                "wg_id": str(wg) if read else None,
+                "org_id": str(org) if read else None,
+                "first_at": format_time(use.first),
+                "last_at": format_time(use.last + SLOT),
+                **figures(use.sums),
+            }
+        )
+    found.sort(key=lambda item: str(item["last_at"]), reverse=True)  # stable: equal times keep the order of the IDs
+    return found
+
+
+def entry_of(item: Listed, uses: Uses, caller: UUID) -> dict[str, Any]:
+    """One entry of the answer (module docstring) without the sessions of its people (`_with_sessions`)."""
+    own = item.owner == caller
+    used = None if item.span.measured is None else float(item.span.measured["used_percent"])
+    people: list[dict[str, Any]] = []
+    for user, sessions in uses.people.items():
+        sums = tuple(sum(column) for column in zip(*(use.sums for use in sessions.values()), strict=True))
+        person: dict[str, Any] = {"user_id": str(user), **_figures(sums, len(sessions))}
+        share = person["tokens"] / uses.tokens if uses.tokens > 0 else 0.0
+        people.append({**person, "token_share": share, "estimated_percent": None if used is None else share * used})
     people.sort(key=lambda person: (-person["tokens"], person["user_id"]))
     total = None
-    if own or workspace is not None:
-        sums = {name: sum(person[name] for person in people) for name in COUNTS}
-        sessions = connection.execute(SESSIONS, seen).fetchone()
-        assert sessions is not None
-        total = _figures(tuple(sums[name] for name in COUNTS), int(sessions[0]))
-    detail = _by_session(connection, seen, narrow, caller=caller) if people else {}
-    for person in people:
-        rows = detail.get(person["user_id"], [])
-        person["by_session"] = rows[:BY_SESSION_MAX]
-        if len(rows) > BY_SESSION_MAX:
-            person["by_session_truncated"] = True
-    if narrow.on:
-        people = [person for person in people if person["by_session"]]
-    if pairs is not None and people:
-        # only the people this entry keeps: their sessions go with the figures of the same rows
-        kept = {person["user_id"] for person in people}
-        for user, session in connection.execute(PAIRS, seen).fetchall():
-            if str(user) in kept:
-                pairs.setdefault(str(user), set()).add(str(session))
+    if own or item.workspace is not None:
+        distinct = {session for sessions in uses.people.values() for session in sessions}
+        total = _figures(tuple(sum(person[name] for person in people) for name in COUNTS), len(distinct))
     return {
-        "subscription_id": str(record),
-        "owner_id": str(owner),
-        "primary": primary,
+        "subscription_id": str(item.record),
+        "owner_id": str(item.owner),
+        "primary": item.primary,
         "own": own,
-        "workspace": not own and workspace is not None,
-        "since": format_time(span.since),
-        "until": format_time(span.until),
-        "measured": span.measured,
+        "workspace": not own and item.workspace is not None,
+        "since": format_time(item.span.since),
+        "until": format_time(item.span.until),
+        "measured": item.span.measured,
         "total": total,
         "people": people,
     }
+
+
+def _with_sessions(person: dict[str, Any], sessions: Mapping[UUID, Use], places: Places) -> dict[str, Any]:
+    rows = _by_session(sessions, places)
+    cut = {"by_session_truncated": True} if len(rows) > BY_SESSION_MAX else {}
+    return {**person, "by_session": rows[:BY_SESSION_MAX], **cut}
+
+
+def _narrowed(uses: Uses, narrow: Narrow, places: Places) -> dict[str, dict[UUID, Use]]:
+    """Per person the sessions the filter keeps (all without one); a person without such a session is missing."""
+    found = {}
+    for user, sessions in uses.people.items():
+        kept = {
+            session: use
+            for session, use in sessions.items()
+            if narrow.session in (None, session)
+            and (narrow.task is None or (session in places.of and places.of[session][0] == narrow.task))
+        }
+        if kept:
+            found[str(user)] = kept
+    return found
+
+
+def _listed(
+    connection: Connection,
+    caller: UUID,
+    name: str,
+    fixed: Span | None,
+    now: datetime,
+    platform: PlatformState | None,
+) -> list[Listed]:
+    """Every subscription the answer may list, in its order: the caller's own, those of the caller's workspace (ADR-896)
+    that somebody used, the others the caller used."""
+    earliest = fixed.since if fixed is not None else now - WINDOWS[name][1]
+    latest = fixed.until if fixed is not None else now
+    own = owner_records(connection, caller)
+    usable = usable_by(connection, caller, platform)
+    used: set[UUID] = set()
+    if usable:
+        bounds = ([shared.id for shared in usable], slot_of(earliest), latest)
+        used = {row[0] for row in connection.execute(USED, bounds).fetchall()}
+    workspace = [shared for shared in usable if shared.id in used]
+    foreign = [
+        (record, owner, primary)
+        for record, owner, primary in connection.execute(
+            FOREIGN, (caller, caller, slot_of(earliest), latest)
+        ).fetchall()
+        if record not in used
+    ]
+    readings: dict[UUID, dict[str, Any]] = {}
+    if fixed is None:
+        further = [identity.id for identity in own if not identity.primary]
+        further += [shared.id for shared in workspace]
+        readings = readings_of(connection, [*further, *(record for record, _, primary in foreign if not primary)])
+
+    def span_of(record: UUID, owner: UUID, primary: bool) -> Span:
+        if fixed is not None:
+            return fixed
+        reading = reading_of(connection, record, owner, True) if primary else readings.get(record)
+        return window_span(name, reading, now)
+
+    return [
+        *(
+            Listed(
+                (OWN, *ordered.newest(identity.updated_at, identity.id)),
+                identity.id,
+                caller,
+                identity.primary,
+                span_of(identity.id, caller, identity.primary),
+            )
+            for identity in own
+        ),
+        *(
+            Listed(
+                (WORKSPACE, 0, shared.id.int),
+                shared.id,
+                shared.owner,
+                False,
+                span_of(shared.id, shared.owner, False),
+                shared.workspace(),
+            )
+            for shared in workspace
+        ),
+        *(
+            Listed((OTHER, 0, record.int), record, owner, primary, span_of(record, owner, primary))
+            for record, owner, primary in foreign
+        ),
+    ]
 
 
 def answer(
@@ -358,122 +458,114 @@ def answer(
 ) -> dict[str, Any]:
     """`GET /v1/me/subscriptions/usage` (module docstring); `platform` the verified platform state (the operator's pool
     counts for the caller's workspace only with it); `wanted` the request of `limit`, `part` and `before`
-    (`_limited`)."""
-
-    def span_of(record: UUID, owner: UUID, primary: bool) -> Span:
-        return fixed if fixed is not None else window_span(name, reading_of(connection, record, owner, primary), now)
-
-    found = []
-    places: dict[str, tuple[int, int, int]] = {}
-    pairs: dict[str, set[str]] = {}
-    for identity in owner_records(connection, caller):
-        places[str(identity.id)] = (OWN, *ordered.newest(identity.updated_at, identity.id))
-        span = span_of(identity.id, caller, identity.primary)
-        entry = subscription_usage(
-            connection,
-            record=identity.id,
-            owner=caller,
-            primary=identity.primary,
-            span=span,
-            caller=caller,
-            narrow=narrow,
-            pairs=pairs,
-        )
-        if entry["people"] or not narrow.on:
-            found.append(entry)
-    earliest = fixed.since if fixed is not None else now - WINDOWS[name][1]
-    latest = fixed.until if fixed is not None else now
-    # the subscriptions of the caller's workspace (ADR-896) that somebody used: everybody of its workspace organizations
-    usable = usable_by(connection, caller, platform)
-    listed: set[UUID] = set()
-    if usable:
-        bounds = ([shared.id for shared in usable], slot_of(earliest), latest)
-        used = {row[0] for row in connection.execute(USED, bounds).fetchall()}
-        for shared in usable:
-            if shared.id not in used:
-                continue
-            listed.add(shared.id)
-            places[str(shared.id)] = (WORKSPACE, 0, shared.id.int)
-            entry = subscription_usage(
-                connection,
-                record=shared.id,
-                owner=shared.owner,
-                primary=False,
-                span=span_of(shared.id, shared.owner, False),
-                caller=caller,
-                narrow=narrow,
-                workspace=shared.workspace(),
-                pairs=pairs,
-            )
-            if entry["people"]:
-                found.append(entry)
-    for record, owner, primary in connection.execute(FOREIGN, (caller, caller, slot_of(earliest), latest)).fetchall():
-        if record in listed:
+    (module docstring)."""
+    listed = _listed(connection, caller, name, fixed, now, platform)
+    unread: list[Listed] = []
+    if wanted is not None and wanted.part == "subscriptions" and not narrow.on:
+        # an own subscription is listed with and without use: only those of the page are read
+        own = [item for item in listed if item.owner == caller]
+        shown = ordered.page(own, _place, _PLACE, before=wanted.before, limit=wanted.limit).rows
+        unread = [item for item in own if item not in shown]
+        listed = [item for item in listed if item not in unread]
+    read = uses_of(connection, listed, caller)
+    # the sessions of everybody are placed only where the answer holds them all or a task chooses among them
+    everybody = {session for uses in read for sessions in uses.people.values() for session in sessions}
+    places = places_of(connection, everybody if wanted is None or narrow.task is not None else set(), caller)
+    found: list[tuple[Listed, dict[str, Any], dict[str, dict[UUID, Use]]]] = []
+    pairs: dict[str, set[UUID]] = {}
+    for item, uses in zip(listed, read, strict=True):
+        entry, kept = entry_of(item, uses, caller), _narrowed(uses, narrow, places)
+        entry["people"] = [person for person in entry["people"] if person["user_id"] in kept]
+        if not entry["people"] and (narrow.on or item.owner != caller):
             continue
-        span = span_of(record, owner, primary)
-        entry = subscription_usage(
-            connection,
-            record=record,
-            owner=owner,
-            primary=primary,
-            span=span,
-            caller=caller,
-            narrow=narrow,
-            pairs=pairs,
-        )
-        if entry["people"]:
-            found.append(entry)
-    if len(found) > MAX_ANSWER:
-        LOG.warning("subscriptions_usage_over_answer user=%s count=%d bound=%d", caller, len(found), MAX_ANSWER)
-    people, people_total = people_of(found, pairs)
+        for user, sessions in uses.people.items():
+            if str(user) in kept:
+                pairs.setdefault(str(user), set()).update(sessions)
+        found.append((item, entry, kept))
+    if len(found) + len(unread) > MAX_ANSWER:
+        count = len(found) + len(unread)
+        LOG.warning("subscriptions_usage_over_answer user=%s count=%d bound=%d", caller, count, MAX_ANSWER)
     result: dict[str, Any] = {"period": name}
     if fixed is not None:
         result.update(since=format_time(fixed.since), until=format_time(fixed.until))
-    if wanted is not None:
-        return {**result, **_limited(found, people, people_total, places, wanted)}
-    return {**result, "subscriptions": found, "people": people, "people_total": people_total}
+    people, people_total = people_of([entry for _, entry, _ in found], pairs)
+    if wanted is None:
+        for _, entry, kept in found:
+            entry["people"] = [_with_sessions(row, kept[row["user_id"]], places) for row in entry["people"]]
+        entries = [entry for _, entry, _ in found]
+        return {**result, "subscriptions": entries, "people": people, "people_total": people_total}
+    body: dict[str, Any] = {} if wanted.part is None else {"part": wanted.part}
+    if wanted.part in (None, "subscriptions"):
+        rows = {item.record: (entry, kept) for item, entry, kept in found}
+        page = ordered.page(
+            [*(item for item, _, _ in found), *unread], _place, _PLACE, before=wanted.before, limit=wanted.limit
+        )
+        body["subscriptions"] = _shown(connection, caller, [rows[item.record] for item in page.rows], wanted.limit)
+        body |= {"subscriptions_total": page.total} if wanted.part is None else page.extra()
+    if wanted.part in (None, "people"):
+        body |= _people(people, people_total, wanted)
+    return {**result, **body}
 
 
 PARTS = ("subscriptions", "people")
 """The lists of the answer a request with `part` reads page by page."""
 OWN, WORKSPACE, OTHER = range(3)
-"""The groups of `subscriptions` in the order of a page."""
+"""The groups of `subscriptions` in the order of a page: the own ones as in the whole list, then the workspace's, then
+the others, by ID."""
+_PLACE = (int, int, int)
 
 
-def _limited(
-    found: list[dict[str, Any]],
-    people: list[dict[str, Any]],
-    people_total: dict[str, Any],
-    places: Mapping[str, tuple[int, int, int]],
-    wanted: ordered.Wanted,
-) -> dict[str, Any]:
-    """The lists of an answer with `limit`: at most `limit` rows of each, `subscriptions_total` beside
-    `people_total.people`, and of the lists inside a row at most as many with their number (`people_count`,
-    `subscriptions_count`); with `part` one page of that list. Every figure is the one of the whole answer. `places`:
-    the order of the pages, the own subscriptions as in the whole list, then the workspace's, then the others, by ID."""
+def _place(item: Listed) -> tuple[int, int, int]:
+    return item.place
 
-    def place(entry: dict[str, Any]) -> tuple[int, int, int]:
-        name = entry["subscription_id"]
-        return places.get(name) or (OTHER, 0, UUID(name).int)
 
-    def entry_of(entry: dict[str, Any]) -> dict[str, Any]:
-        rows = entry["people"]
-        return {**entry, "people": rows[: wanted.limit], "people_count": len(rows)}
+def _shown(
+    connection: Connection,
+    caller: UUID,
+    rows: Sequence[tuple[dict[str, Any], dict[str, dict[UUID, Use]]]],
+    limit: int,
+) -> list[dict[str, Any]]:
+    """The entries of a page: of each at most `limit` people with their number (`people_count`) and, of these alone,
+    their sessions, at most `limit` as well, with their number (`by_session_count`)."""
+    shown = [(entry, entry["people"][:limit], kept) for entry, kept in rows]
+    latest = {
+        (place, person["user_id"]): dict(
+            sorted(kept[person["user_id"]].items(), key=lambda item: (-item[1].last.timestamp(), item[0]))[:limit]
+        )
+        for place, (_, people, kept) in enumerate(shown)
+        for person in people
+    }
+    places = places_of(connection, {session for sessions in latest.values() for session in sessions}, caller)
+    return [
+        {
+            **entry,
+            "people": [
+                {
+                    **person,
+                    "by_session": _by_session(latest[place, person["user_id"]], places),
+                    "by_session_count": len(kept[person["user_id"]]),
+                }
+                for person in people
+            ],
+            "people_count": len(entry["people"]),
+        }
+        for place, (entry, people, kept) in enumerate(shown)
+    ]
 
-    def person_of(person: dict[str, Any]) -> dict[str, Any]:
-        rows = person["subscriptions"]
-        return {**person, "subscriptions": rows[: wanted.limit], "subscriptions_count": len(rows)}
 
-    answer: dict[str, Any] = {} if wanted.part is None else {"part": wanted.part}
-    if wanted.part in (None, "subscriptions"):
-        entries = ordered.page(found, place, (int, int, int), before=wanted.before, limit=wanted.limit)
-        answer["subscriptions"] = [entry_of(entry) for entry in entries.rows]
-        answer |= {"subscriptions_total": entries.total} if wanted.part is None else entries.extra()
-    if wanted.part in (None, "people"):
-        page = ordered.page(people, _consumed, (int, float, int, str), before=wanted.before, limit=wanted.limit)
-        answer["people"] = [person_of(person) for person in page.rows]
-        answer |= {"people_total": people_total} if wanted.part is None else page.extra()
-    return answer
+def _people(people: list[dict[str, Any]], people_total: dict[str, Any], wanted: ordered.Wanted) -> dict[str, Any]:
+    """`people` with `limit`: at most that many people, each with at most as many `subscriptions` and their number
+    (`subscriptions_count`); with `part` a page of them."""
+    page = ordered.page(people, _consumed, (int, float, int, str), before=wanted.before, limit=wanted.limit)
+    rows = [
+        {
+            **person,
+            "subscriptions": person["subscriptions"][: wanted.limit],
+            "subscriptions_count": len(person["subscriptions"]),
+        }
+        for person in page.rows
+    ]
+    return {"people": rows, **({"people_total": people_total} if wanted.part is None else page.extra())}
 
 
 def _fullest(item: Mapping[str, Any]) -> tuple[bool, float, int, str]:
@@ -490,10 +582,10 @@ def _consumed(person: Mapping[str, Any]) -> tuple[int, float, int, str]:
 
 
 def people_of(
-    entries: list[dict[str, Any]], pairs: Mapping[str, set[str]]
+    entries: list[dict[str, Any]], pairs: Mapping[str, Set[Any]]
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     """`people` and `people_total` of the answer (module docstring) from its entries and the sessions per person
-    (`pairs`, collected by `subscription_usage`)."""
+    (`pairs`)."""
     found: dict[str, dict[str, Any]] = {}
     for entry in entries:
         for person in entry["people"]:
@@ -532,7 +624,7 @@ def people_of(
             }
         )
     people.sort(key=_consumed)
-    sessions: set[str] = set()
+    sessions: set[Any] = set()
     for row in people:
         sessions |= pairs.get(row["user_id"], set())
     total = {
@@ -562,8 +654,8 @@ def _span_values(ids: list[UUID], spans: list[Span], caller: UUID) -> dict[str, 
 
 def _window_uses(connection: Connection, ids: list[UUID], spans: list[Span], caller: UUID) -> list[dict[str, Any]]:
     """The caller's use of other owners' subscriptions, one entry per pair of `ids` and `spans` (`shared_rows`): the
-    figures `subscription_usage` gives the caller's own row in that span (another owner's subscription outside the
-    workspace, section 3 of ADR-103: `PEOPLE` and `ALL_TOKENS`), zero without use - every pair in one read
+    figures `entry_of` gives the caller's own row in that span (another owner's subscription outside the
+    workspace, section 3 of ADR-103: `uses_of`), zero without use - every pair in one read
     (`WINDOW_USES`), so the list of many subscriptions does not read each of them twice per window."""
     rows = connection.execute(WINDOW_USES, _span_values(ids, spans, caller))
     found = {int(row[0]): row[1:] for row in rows.fetchall()}
@@ -586,7 +678,7 @@ def _window_uses(connection: Connection, ids: list[UUID], spans: list[Span], cal
             "token_share": 0.0,
             "estimated_percent": None if span.measured is None else 0.0,
         }
-        # the caller's own row (`PEOPLE` without the workspace's people): a subscription without it is not read
+        # the caller's own row (`entry_of` without the workspace's people): a subscription without it is not read
         if values is not None and int(values[5]) > 0:
             figures_of = _figures(tuple(values[0:5]), int(values[5]))
             total_tokens = int(values[6])

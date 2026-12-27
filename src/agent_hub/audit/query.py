@@ -332,7 +332,8 @@ def task_count(
     org: UUID, member: UUID | None, *, filters: Mapping[str, Any], window: Window
 ) -> tuple[str, list[Any]]:
     """The `SELECT` of a task's `total` and its parameters (module docstring, "Total of a task"), NULL when it names
-    none. Its rows but the moves are counted from the index `audit_task` alone; the moves are read from the table."""
+    none. The newest rows are read from the index `audit_task` alone; of the moves among them, at most
+    `RANKS_SCAN` + 1, the table tells which are hidden (`HIDDEN`)."""
     clauses, params = ["true"], list[Any]()
     if "wg" in filters:
         clauses.append("wg_id = %s")
@@ -340,21 +341,25 @@ def task_count(
     window.apply(clauses, params)
     kept = " AND ".join(clauses)
     seen, reader = ("true", list[Any]()) if member is None else (_READABLE_WG, [org, member])
-    rows = "FROM hub.audit WHERE task_id = %s AND org_id = %s AND action {which} ORDER BY seq DESC LIMIT %s"
-    key = [filters["task"], org]
+    judged = [*params, *reader, *params, *reader]
     return (
-        "SELECT CASE WHEN f.counted > %s THEN %s WHEN f.scanned <= %s AND m.scanned <= %s AND f.other + m.other = 0"
+        "WITH newest AS MATERIALIZED (SELECT seq, wg_id, at, action FROM hub.audit WHERE task_id = %s AND org_id = %s"
+        " ORDER BY seq DESC LIMIT %s), moves AS MATERIALIZED (SELECT seq FROM newest WHERE action = 'task.rank'"
+        " ORDER BY seq DESC LIMIT %s)"
+        " SELECT CASE WHEN f.counted > %s THEN %s WHEN f.scanned <= %s AND m.scanned <= %s AND f.other + m.other = 0"
         " THEN least(f.counted + m.counted, %s) END AS total FROM"
-        f" (SELECT count(*) AS scanned, count(*) FILTER (WHERE {kept} AND {seen}) AS counted,"
-        f" count(*) FILTER (WHERE {kept} AND ({seen}) IS NOT TRUE) AS other"
-        f" FROM (SELECT wg_id, at {rows.format(which="<> 'task.rank'")}) AS h) AS f CROSS JOIN"
-        f" (SELECT count(*) AS scanned, count(*) FILTER (WHERE {kept} AND {HIDDEN} AND {seen}) AS counted,"
-        f" count(*) FILTER (WHERE {kept} AND {HIDDEN} AND ({seen}) IS NOT TRUE) AS other"
-        f" FROM (SELECT wg_id, at, action, detail {rows.format(which="= 'task.rank'")}) AS h) AS m",
+        " (SELECT count(*) AS scanned,"
+        f" count(*) FILTER (WHERE action <> 'task.rank' AND {kept} AND {seen}) AS counted,"
+        f" count(*) FILTER (WHERE action <> 'task.rank' AND {kept} AND ({seen}) IS NOT TRUE) AS other"
+        " FROM newest) AS f CROSS JOIN"
+        " (SELECT count(*) AS scanned,"
+        f" count(*) FILTER (WHERE {HIDDEN} AND {kept} AND {seen}) AS counted,"
+        f" count(*) FILTER (WHERE {HIDDEN} AND {kept} AND ({seen}) IS NOT TRUE) AS other"
+        " FROM (SELECT a.wg_id, a.at, a.action, a.detail FROM moves JOIN hub.audit a ON a.seq = moves.seq) AS h) AS m",
         [
+            *(filters["task"], org, HISTORY_SCAN + 1, RANKS_SCAN + 1),
             *(HISTORY_MAX, HISTORY_MAX + 1, HISTORY_SCAN, RANKS_SCAN, HISTORY_MAX + 1),
-            *(*params, *reader, *params, *reader, *key, HISTORY_SCAN + 1),
-            *(*params, *reader, *params, *reader, *key, RANKS_SCAN + 1),
+            *(*judged, *judged),
         ],
     )
 

@@ -778,7 +778,8 @@ async def get_org_subscriptions(
     # a login of the second program can only be started with `multi_agent` on, so only then one of its records asks
     programs = context.config.features.enabled(MULTI_AGENT)
 
-    def work(connection: Any) -> dict[str, Any]:
+    def work(connection: Any) -> tuple[dict[str, Any], list[str]]:
+        # the answer and every record without a check, also those a `limit` leaves out of it
         # one snapshot for the admin right and every record, the KAS login among `program_records` included: a record
         # stored after the caller's demotion committed is never served on a right read before it (ADR-418 as amended);
         # no statement of it takes a row lock (`rotation_due` reads its readers with `share=False`), so an append to
@@ -794,12 +795,12 @@ async def get_org_subscriptions(
         else:
             lists = orgowned.limited(held, kas, wanted, lambda kept: store.rows_for(connection, found, now, kept))
             if wanted.part is not None:
-                return lists
+                return lists, []
         due = orgowned.rotation_due(connection, found, root)
         platform = platform_state(connection, root)
         asking, unchecked = summary.org_asking(connection, found, platform, now, programs=programs)
         shown = None if wanted is None else wanted.limit
-        return {
+        answer = {
             **lists,
             **(
                 {
@@ -813,10 +814,11 @@ async def get_org_subscriptions(
             "owner_requests": {"count": len(asking), "subscriptions": asking[:shown]},
             "unchecked": {"count": len(unchecked), "subscriptions": unchecked[:shown]},
         }
+        return answer, unchecked
 
-    body = await _in_transaction(context, work)
+    body, waiting = await _in_transaction(context, work)
     answer = await _encoded(body)
-    missing = [UUID(record) for record in body["unchecked"]["subscriptions"]]
+    missing = [UUID(record) for record in waiting]
     answer.background = BackgroundTask(checks.answered, context, found, missing)  # runs after the answer's last byte
     return answer
 

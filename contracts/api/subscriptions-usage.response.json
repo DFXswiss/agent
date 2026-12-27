@@ -213,6 +213,11 @@
           "type": "boolean",
           "const": true,
           "description": "more than 500 sessions: the oldest uses were cut"
+        },
+        "by_session_count": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "with `limit` or `part`: every session of the person in the entry, whatever `by_session` holds"
         }
       },
       "required": [
