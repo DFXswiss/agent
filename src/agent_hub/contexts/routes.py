@@ -87,7 +87,7 @@ CURSOR_RE = re.compile(r"[A-Za-z0-9_-]{1,256}")
 STATE_RE = re.compile("open|obligation")
 """`state` of `GET /v1/workgroups/{wg}/pr-links`: `open` lists only the links the hub keeps as open
 (`store.OPEN_FILTER`; without `task` the counted link of each pull request only, `same.counted_link`), `obligation` only
-the links whose merge obligation is open (`obligations.OPEN_FILTER`, ADR-1153); absent lists every link."""
+the links whose merge obligation is open (`obligations.OPEN_LINKS`, ADR-1153); absent lists every link."""
 Uuid7 = Annotated[str, StringConstraints(pattern=f"^{UUID7_RE.pattern}$")]
 Tag = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$")]
 Sealed = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_-]{378}[AEIMQUYcgkosw048]$")]
@@ -644,6 +644,9 @@ def _pr_links(
     state: str | None = None,
     person: str | None = None,
     older: str | None = None,
+    choice: store.Choice,
+    total: bool = False,
+    people: int | None = None,
 ) -> dict[str, Any]:
     with context.pool.connection() as connection:
         rights.require(connection, user, rights.WG_READ, wg_id=wg)
@@ -663,11 +666,39 @@ def _pr_links(
             by_person=_by_person(context),
             person=person_id,
             open_people_too=context.config.features.enabled(features.PULLS_ONE_PAGE),
+            choice=choice,
+            total=total,
+            people=people,
         )
 
 
 PERSON_STATES = ("open", "obligation")
 """The lists of a workgroup that take the query `person` (`get_pr_links`): `state=open` and `state=obligation`."""
+
+
+def _one_of(name: str, value: str | None, allowed: tuple[str, ...]) -> str | None:
+    """A query parameter that takes one of `allowed`; any other value is `400 request_invalid` at its name."""
+    if value is not None and value not in allowed:
+        raise HubError("request_invalid", detail={"pointers": [f"/{name}"]})
+    return value
+
+
+def _count(text: str | None, default: int, maximum: int) -> int:
+    """A count of a query from 1 to `maximum` (`parse_count`), with its length bounded first: Python does not convert a
+    text of thousands of digits."""
+    if text is not None and len(text) > len(str(maximum)):
+        raise HubError("request_invalid")
+    return parse_count(text, default, 1, maximum)
+
+
+def _people(value: str | None) -> int | None:
+    """The query `people`, from 1 to `store.PEOPLE_MAX`, else `400 request_invalid` at `/people`; None without it."""
+    if value is None:
+        return None
+    try:
+        return _count(value, store.PEOPLE_MAX, store.PEOPLE_MAX)
+    except HubError:
+        raise HubError("request_invalid", detail={"pointers": ["/people"]}) from None
 
 
 def _by_person(context: HubContext) -> bool:
@@ -694,11 +725,17 @@ async def get_pr_links(
     state: str | None = None,
     person: str | None = None,
     age: str | None = None,
+    sort: str | None = None,
+    kept: str | None = None,
+    auto: str | None = None,
+    total: str | None = None,
+    people: str | None = None,
 ) -> dict[str, Any]:
     """The links of a workgroup (03-api.md); `person` (the feature `pulls_one_page`, a parameter of the route only while
     it is on: off, the pipeline refuses it like any unknown one) keeps the links of one responsible person; `age` (the
     feature `pulls_age_filter`, likewise, one of `agent_hub.pulls.age.AGES`) keeps the links whose pull request is
-    older than that (ADR-1516 section 11)."""
+    older than that (ADR-1516 section 11). `sort`, `kept`, `auto` and `people` belong to the workgroup's open list,
+    `total` to every list (contracts/changes/LISTS-LINKED-PULLS.md)."""
     user, wg_id = cast(UUID, principal.principal_id), path_id(wg)
     found_task, found_cursor = _query("task", task, UUID7_RE), _query("cursor", cursor, CURSOR_RE)
     found_state, found_person = _query("state", state, STATE_RE), _query("person", person, UUID7_RE)
@@ -709,7 +746,17 @@ async def get_pr_links(
         # lists the one page reads, each measured, PULLS-ONE-PAGE, PULLS-AGE-FILTER): with any other list they are
         # refused like an unknown query
         raise HubError("request_invalid")
-    count = parse_count(limit, store.LIST_DEFAULT, 1, store.LIST_MAX)
+    choice = store.Choice(
+        sort=_one_of("sort", sort, store.SORTS) or store.NEWEST,
+        kept=_one_of("kept", kept, store.KEPT),
+        auto=_one_of("auto", auto, store.AUTO),
+    )
+    found_people, counted = _people(people), _one_of("total", total, ("true",)) is not None
+    chosen = any(value is not None for value in (sort, kept, auto, people))
+    if chosen and (found_task is not None or found_state != "open"):
+        # the facts these parameters order, filter and count by are read for the open links of a workgroup only
+        raise HubError("request_invalid")
+    count = _count(limit, store.LIST_DEFAULT, store.LIST_MAX)
     work = functools.partial(
         _pr_links,
         context,
@@ -721,6 +768,9 @@ async def get_pr_links(
         state=found_state,
         person=found_person,
         older=age,
+        choice=choice,
+        total=counted,
+        people=found_people,
     )
     return await asyncio.to_thread(work)
 

@@ -1,0 +1,25 @@
+{
+  "columns": [
+    ["obligation_id", "uuid"],
+    ["wg_id", "uuid"],
+    ["epoch", "integer"],
+    ["tag", "text"]
+  ],
+  "primary_key": ["obligation_id", "epoch", "tag"],
+  "indexes": [
+    "(wg_id, epoch, tag)"
+  ],
+  "writer": ["SELECT", "INSERT", "DELETE"],
+  "notes": {
+    "columns": [
+      "the links of the open merge obligations (ADR-1191, migration 20261226171500_merge_obligation_open), kept by the insert",
+      "triggers of merge_obligation and merge_obligation_step"
+    ],
+    "indexes": [
+      "the list of a workgroup's open obligations reads its links by it"
+    ],
+    "writer": [
+      "the triggers run as the writer: they add the links of an open obligation and remove them once it is met"
+    ]
+  }
+}

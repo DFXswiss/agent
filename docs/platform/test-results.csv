@@ -51,7 +51,7 @@ hub/backup: split and memory,2026-12-27T00:14:46Z,460.051,4,pass,
 
 hub/basics,2026-12-27T08:10:11Z,369.134,4,fail,2027-01-10T00:00:00Z
 
-hub/billing and costs,2026-12-27T06:23:48Z,300.510,4,fail,2027-01-09T00:00:00Z
+hub/billing and costs,2026-12-27T07:29:39Z,378.993,4,fail,2027-01-09T00:00:00Z
 
 hub/boards,2026-12-26T19:59:02Z,121.409,2,pass,
 
@@ -101,7 +101,7 @@ hub/crypto and db,2026-12-27T08:46:56Z,123.327,8,pass,
 
 hub/dates and events,2026-12-27T09:01:57Z,248.453,4,pass,
 
-hub/deploy and release,2026-12-27T05:58:31Z,1266.051,4,fail,2027-01-10T00:00:00Z
+hub/deploy and release,2026-12-27T05:58:31Z,1266.051,4,fail,2026-12-30T00:00:00Z
 
 hub/devices,2026-12-27T08:27:18Z,264.353,8,fail,2027-01-10T00:00:00Z
 
@@ -123,7 +123,7 @@ hub/logs,2026-12-27T09:04:40Z,262.725,4,pass,
 
 hub/main agents and me,2026-12-26T20:06:23Z,80.296,2,pass,
 
-hub/measuring runs,2026-12-27T08:47:57Z,38.642,4,pass,
+hub/measuring runs,2026-12-27T09:55:19Z,50.657,4,fail,2027-01-10T00:00:00Z
 
 hub/merging,2026-12-27T09:14:29Z,308.274,4,pass,
 
@@ -131,7 +131,7 @@ hub/merging: merge managers,2026-12-25T02:47:11Z,113.112,4,pass,
 
 hub/messages,2026-12-27T07:56:24Z,97.607,4,pass,
 
-hub/milestones and modes,2026-12-27T07:01:23Z,236.113,2,fail,2027-01-10T00:00:00Z
+hub/milestones and modes,2026-12-27T10:40:15Z,272.431,4,fail,2027-01-10T00:00:00Z
 
 hub/models,2026-12-27T06:11:51Z,327.302,4,fail,2027-01-10T00:00:00Z
 
@@ -173,7 +173,7 @@ hub/operations: register and dispatch,2026-12-27T08:51:23Z,258.105,4,fail,2027-0
 
 hub/orchestration,2026-12-27T07:26:35Z,84.393,4,fail,2027-01-10T00:00:00Z
 
-hub/organizations,2026-12-27T07:12:43Z,205.717,4,pass,
+hub/organizations,2026-12-27T09:06:16Z,381.367,4,fail,
 
 hub/outbox,2026-12-27T07:00:31Z,297.021,2,pass,
 
@@ -215,13 +215,13 @@ hub/stream,2026-12-27T09:47:55Z,217.876,4,pass,
 
 hub/stream: terminal,2026-12-25T03:53:59Z,15.366,4,pass,
 
-hub/subscriptions,2026-12-27T09:06:06Z,404.305,4,fail,2027-01-10T00:00:00Z
+hub/subscriptions,2026-12-27T09:10:08Z,334.954,4,fail,2027-01-10T00:00:00Z
 
 hub/supervision,2026-12-26T16:49:43Z,160.712,2,pass,
 
-hub/tasks,2026-12-27T05:12:31Z,325.819,4,pass,2027-01-10T00:00:00Z
+hub/tasks,2026-12-27T07:37:56Z,264.408,4,fail,
 
-hub/tasks: creation and prompts,2026-12-26T21:29:00Z,184.031,2,pass,
+hub/tasks: creation and prompts,2026-12-27T07:40:35Z,166.743,4,pass,
 
 hub/tasks: query,2026-12-25T04:02:30Z,174.935,4,pass,
 
@@ -235,7 +235,7 @@ hub/watchers and whiteboards,2026-12-26T19:12:51Z,92.997,2,pass,
 
 hub/work items,2026-12-26T22:55:26Z,149.833,2,pass,
 
-hub/workflow starts,2026-12-27T08:31:21Z,97.940,4,pass,
+hub/workflow starts,2026-12-27T09:54:56Z,152.327,4,pass,
 
 hub/workflows,2026-12-27T07:16:29Z,180.622,4,fail,2027-01-10T00:00:00Z
 
@@ -491,7 +491,7 @@ web e2e/pages of visitors,2026-12-27T00:01:27Z,169.278,4,pass,
 
 web e2e/query and tables,2026-12-26T10:34:23Z,105.524,4,pass,
 
-web e2e/release and devices,2026-12-27T09:08:36Z,215.843,4,pass,
+web e2e/release and devices,2026-12-27T09:39:04Z,252.543,4,pass,
 
 web e2e/subscriptions costs and support,2026-12-27T05:05:43Z,142.253,4,pass,
 

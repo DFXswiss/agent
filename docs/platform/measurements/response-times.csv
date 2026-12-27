@@ -805,7 +805,7 @@ GET /v1/monitoring/runner-usage,3.4,2026-12-27T07:55:08.087Z,
 
 GET /v1/monitoring/series,3.4,2026-12-26T11:01:10.394Z,
 
-GET /v1/monitors,36.9,2026-12-27T04:03:48.560Z,
+GET /v1/monitors,13.3,2026-12-27T10:40:01.217Z,
 
 GET /v1/notifications,3.1,2026-12-26T11:01:11.538Z,
 
@@ -857,11 +857,11 @@ GET /v1/orgs/{org}/boards/{board}/view,6.3,2026-12-26T20:04:13.076Z,
 
 GET /v1/orgs/{org}/catch-up,9.6,2026-12-26T22:23:59.700Z,
 
-GET /v1/orgs/{org}/costs,9.6,2026-12-26T09:25:34.203Z,
+GET /v1/orgs/{org}/costs,6.8,2026-12-27T07:42:28.652Z,
 
-GET /v1/orgs/{org}/costs/people/{user},12.6,2026-12-26T10:17:39.073Z,
+GET /v1/orgs/{org}/costs/people/{user},7.8,2026-12-27T07:42:32.733Z,
 
-GET /v1/orgs/{org}/costs/value,7.9,2026-12-26T10:17:39.514Z,
+GET /v1/orgs/{org}/costs/value,7.1,2026-12-27T07:42:36.469Z,
 
 GET /v1/orgs/{org}/costs/value/settings,1.7,2026-12-26T09:25:35.016Z,
 
@@ -1087,7 +1087,7 @@ GET /v1/orgs/{org}/task-handling,1.8,2026-12-26T11:11:07.391Z,
 
 PUT /v1/orgs/{org}/task-handling,2.6,2026-12-26T09:30:18.412Z,
 
-GET /v1/orgs/{org}/tasks,0,0,
+GET /v1/orgs/{org}/tasks,0,0,2027-01-03T00:00:00Z
 
 GET /v1/orgs/{org}/tasks/counts,20.5,2026-12-26T11:10:21.380Z,
 
@@ -1261,7 +1261,7 @@ GET /v1/subscriptions/{id}/limits,2.2,2026-12-26T11:03:00.889Z,
 
 GET /v1/support/releases,9.3,2026-12-27T04:04:19.760Z,
 
-POST /v1/tasks,33.1,2026-12-26T22:17:07.839Z,
+POST /v1/tasks,15.3,2026-12-27T07:43:20.236Z,
 
 POST /v1/tasks/rank,5.8,2026-12-26T09:30:30.663Z,
 
