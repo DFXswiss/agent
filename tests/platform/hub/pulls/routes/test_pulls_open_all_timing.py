@@ -41,7 +41,8 @@ V7 = "overlay(gen_random_uuid()::text placing '7' from 15 for 1)::uuid"
 SEED = f"""
 INSERT INTO hub.core_repo (id, org_id, full_name, listed_at, read_at, reconciled_at, reader, reconcile_seconds,
   coordinated)
-SELECT {V7}, %(org)s, 'example-org/repo-' || r, %(now)s, %(now)s, %(now)s, 'ok', 60, true FROM generate_series(1, {REPOS}) r;
+SELECT {V7}, %(org)s, 'example-org/repo-' || r, %(now)s, %(now)s, %(now)s, 'ok', 60, true
+FROM generate_series(1, {REPOS}) r;
 INSERT INTO hub.core_pull (id, org_id, repo_id, number, title, author, draft, labels, state, base, head, head_sha,
   created_at, updated_at, changed_at, ci, mergeable, mergeable_current, review1_result, review1_head_sha,
   review1_on_head, review2_result, review2_head_sha, review2_on_head, class, counted, merge_ready, release, read_at,
@@ -71,7 +72,7 @@ SELECT {V7}, %(org)s, p.repo_id, p.number,
   %(now)s
 FROM hub.core_pull p WHERE p.org_id = %(org)s AND p.number %% 5 <> 0 AND p.number %% 4 <> 3;
 """
-SUBAGENTS, OPERATIONS = 10, 200
+SUBAGENTS, OPERATIONS, LINKS = 10, 200, 40
 
 
 def _own(value: str, salt: str) -> str:
@@ -87,9 +88,14 @@ INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, created_at, state_at, 
 SELECT {TASK}, %(org)s, %(wg)s, (ARRAY[%(reader)s, %(writer)s, %(admin)s]::uuid[])[1 + p.number %% 3], 'working',
   %(now)s, %(now)s, %(now)s FROM {OWNED};
 INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, session_id, operation_id, role, source, at)
-SELECT {V7}, %(org)s, p.repo_id, p.number, {TASK}, {MAIN_TEXT}::uuid, {V7}, 'created', 'operation', %(now)s FROM {OWNED};
-INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, depth, state, created_at)
-SELECT CASE WHEN s = 0 THEN {MAIN_TEXT}::uuid ELSE {V7} END, {TASK}, %(org)s, %(wg)s, %(writer)s, least(s, 1),
+SELECT {V7}, %(org)s, p.repo_id, p.number, {TASK}, {MAIN_TEXT}::uuid, {V7}, 'created', 'operation', %(now)s
+FROM {OWNED};
+INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, session_id, operation_id, role, source, at)
+SELECT {V7}, %(org)s, p.repo_id, n, {TASK}, {MAIN_TEXT}::uuid, {V7}, CASE WHEN n %% 2 = 0 THEN 'pushed' ELSE 'read' END,
+  'operation', %(now)s - interval '1 day' FROM generate_series(1, {LINKS}) n CROSS JOIN {OWNED};
+INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, parent_session_id, depth, state, created_at)
+SELECT CASE WHEN s = 0 THEN {MAIN_TEXT}::uuid ELSE {V7} END, {TASK}, %(org)s, %(wg)s, %(writer)s,
+  CASE WHEN s > 0 THEN {MAIN_TEXT}::uuid END, least(s, 1),
   CASE WHEN s = 0 AND p.number %% 2 = 0 OR s = 1 THEN 'working' ELSE 'idle' END, %(now)s
 FROM generate_series(0, {SUBAGENTS}) s CROSS JOIN {OWNED};
 INSERT INTO hub.session_transition (session_id, seq, state, at, received_at)
@@ -109,8 +115,8 @@ SELECT {TASK}, 'coordinator', 1, 'on', %(writer)s, 'web', %(now)s, jsonb_build_o
   FROM generate_series(1, 20) n)) FROM {OWNED};
 """
 """The work the field `work` reads (ADR-3368): seven in eight open pull requests have a task of their own that leads
-them, with a kept state of 20 further pull requests, a main session, 10 subagents and 200 operations, so nearly each
-row of a page is another task; every second main session and one subagent of each task run."""
+them, with a kept state of 20 further pull requests, links to 40 ended ones, a main session, 10 subagents with 20 state
+changes each and 200 operations, so nearly each row of a page is another task; every second main session and one subagent of each task run."""
 RESULTS = (
     "CROSS JOIN LATERAL (VALUES (1, p.review1_result), (2, p.review2_result)) v(run, result) WHERE p.org_id = %(org)s"
 )

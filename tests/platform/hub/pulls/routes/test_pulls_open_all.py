@@ -288,7 +288,7 @@ def test_the_next_step_of_every_open_pull_request(desk: Desk, seed: Seed) -> Non
     )
     led, secret = seed.task(desk.scene.wg, writer), seed.task(hidden, writer)
     plain = seed.task(desk.scene.wg, writer, session="idle")
-    main =str(desk.fleet.rows("SELECT id FROM hub.session WHERE task_id = %s", led)[0][0])
+    main = str(desk.fleet.rows("SELECT id FROM hub.session WHERE task_id = %s", led)[0][0])
     tasks = {1: led, 2: led, 3: led, 4: plain, 5: secret, 8: led}
     for number in range(1, 9):
         seed.pull(app, number, changed_at=now, author=f"author-{number}")

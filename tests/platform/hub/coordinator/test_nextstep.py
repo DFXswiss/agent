@@ -16,6 +16,7 @@ import pytest
 from agent_hub.coordinator import machine, nextstep, store
 from agent_hub.coordinator.nextstep import Live, Next, Pull, Request, Session, Task, derive
 from agent_hub.crypto.encoding import format_time
+from agent_hub.openpulls import store as openpulls
 
 NOW = datetime(2026, 12, 27, 12, 0, tzinfo=UTC)
 HEAD, OTHER_HEAD = "a" * 40, "b" * 40
@@ -68,6 +69,10 @@ def test_the_words_are_those_of_the_contract() -> None:
     assert tuple(row["kind"]["enum"]) == nextstep.KINDS
     assert tuple(row["step"]["enum"]) == (*nextstep.STEPS, None)
     assert tuple(row["by"]["anyOf"][0]["properties"]["kind"]["enum"]) == nextstep.ACTORS
+
+
+def test_the_pending_operations_are_those_of_the_open_pull_requests() -> None:
+    assert f"x.state IN {openpulls.PENDING_OPERATIONS!r}" in nextstep._OPERATIONS
 
 
 def test_the_hubs_own_merge_comes_first() -> None:

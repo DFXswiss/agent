@@ -434,15 +434,22 @@ _STATES = (
 _OPERATIONS = (
     "SELECT k.task, o.id, o.session_id, o.type, o.created_at, coalesce(o.started_at, o.created_at)"
     " FROM unnest(%(tasks)s::uuid[]) AS k(task) CROSS JOIN LATERAL (SELECT * FROM hub.operation x"
-    " WHERE x.task_id = k.task AND x.state = ANY(%(pending)s)) o"
+    " WHERE x.task_id = k.task AND x.state IN ('accepted', 'executing')) o"
 )
+"""The pending operations of the tasks (`openpulls.store.PENDING_OPERATIONS`), as literals so that the partial index
+`operation_task_running` serves it: a task keeps thousands of ended ones."""
 _SESSIONS = (
-    "SELECT k.task, s.id, s.depth = 0, s.state, s.created_at, coalesce(s.agent_profile ->> 'name' = 'review', false),"
-    " (SELECT max(t.at) FROM hub.session_transition t WHERE t.session_id = s.id),"
+    "SELECT s.task_id, s.id, s.depth = 0, s.state, s.created_at,"
+    " coalesce(s.agent_profile ->> 'name' = 'review', false),"
+    " (SELECT t.at FROM hub.session_transition t WHERE t.session_id = s.id ORDER BY t.seq DESC LIMIT 1),"
     " (SELECT max(t.received_at) FROM hub.session_transition t WHERE t.session_id = s.id AND t.state = 'working')"
-    " FROM unnest(%(tasks)s::uuid[]) AS k(task) CROSS JOIN LATERAL (SELECT * FROM hub.session x"
-    " WHERE x.task_id = k.task AND (x.state <> ALL(%(quiet)s) OR x.id = ANY(%(named)s))) s"
+    " FROM (SELECT x.* FROM unnest(%(tasks)s::uuid[]) AS k(task) JOIN hub.session x ON x.task_id = k.task"
+    " AND x.state NOT IN ('stopped', 'failed') WHERE x.state <> ALL(%(quiet)s) UNION ALL"
+    " SELECT x.* FROM hub.session x WHERE x.id = ANY(%(named)s) AND x.task_id = ANY(%(tasks)s)"
+    " AND x.state = ANY(%(quiet)s)) s"
 )
+"""The sessions of the tasks that run, through the partial index `session_task_live`, and those a job or a pending
+operation names, by their key; each with its newest state change and its newest `working` one."""
 _WRITTEN = (
     "SELECT k.task, w.session_id, w.full_name, w.number, w.at, w.reads FROM unnest(%(tasks)s::uuid[]) AS k(task)"
     " CROSS JOIN LATERAL (SELECT ct.session_id, r.full_name, ct.number, ct.at, ct.role = ANY(%(reading)s) AS reads"
@@ -525,16 +532,13 @@ def _named_sessions(states: Collection[Json]) -> set[UUID]:
 
 def _tasks(connection: Connection, tasks: Sequence[UUID]) -> dict[UUID, Task]:
     """What the hub keeps of the tasks, each statement once for all of them."""
-    from agent_hub.openpulls import store as openpulls  # noqa: PLC0415 - as `store.newest_main`
-
     if not tasks:
         return {}
     found = {task: Task({}, {}) for task in tasks}
     for task, state, others in connection.execute(_STATES, {"tasks": list(tasks), "dropped": list(_DROPPED)}):
         found[task] = Task(state or {}, others or {})
     operations: dict[UUID, list[Operation]] = {}
-    pending = {"tasks": list(tasks), "pending": list(openpulls.PENDING_OPERATIONS)}
-    for task, *values in connection.execute(_OPERATIONS, pending):
+    for task, *values in connection.execute(_OPERATIONS, {"tasks": list(tasks)}):
         operations.setdefault(task, []).append((values[0], values[1], values[2], values[3], values[4]))
     named = {operation[1] for items in operations.values() for operation in items}
     for item in found.values():
