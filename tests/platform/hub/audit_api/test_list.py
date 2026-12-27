@@ -38,6 +38,7 @@ from tests.platform.contracts.audit_details import valid_detail
 from tests.platform.hub.agents.support import stored_agent
 from tests.platform.hub.monitoring.support import Watch
 from tests.platform.hub.orgs.support import Actor, new_id
+from tests.platform.hub.seeding import storing
 
 EVERY_TIME = Window()
 
@@ -56,8 +57,9 @@ def add(
     **ids: str,
 ) -> int:
     """One audit row of the org (`mine` unless `org`; none for an `account` row) at `at` (default now), written by a
-    request of `agent` if given, with another `cause` in its detail if given; its `seq`."""
-    with watch.hub.pool.connection() as connection:
+    request of `agent` if given, with another `cause` in its detail if given; its `seq`. Its commit does not wait for
+    the disk (`seeding.storing`)."""
+    with storing(watch.hub.pool) as connection:
         stored = append_audit(
             connection,
             AuditRow(
