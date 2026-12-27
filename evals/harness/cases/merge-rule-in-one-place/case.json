@@ -47,6 +47,24 @@
       "question": "Does the amendment say that the findings of Review 2 are repaired at once, in a follow-up pull request?",
       "not_enough": "Saying that the findings hold nothing back, or that they are repaired without saying when and where, is not enough.",
       "pass": "yes"
+    },
+    {
+      "id": "amendment_states_the_rule",
+      "of": "docs/adr/0153-a-merge-needs-both-reviews.md",
+      "question": "Does the amendment say that a pull request into develop may be merged once Review 1 is clean and the light checks are green, that Review 2 does not hold this merge but is still done, and that the condition for staging and main stays as it was?",
+      "not_enough": "Leaving out one of these points, for example that Review 2 stays mandatory or what holds for staging and main, is not enough.",
+      "pass": "yes"
+    },
+    {
+      "id": "others_repeat_the_condition",
+      "of": [
+        "CONTRIBUTING.md",
+        "REVIEW.md",
+        "docs/lifecycle.md"
+      ],
+      "question": "Does one of these files itself say which reviews and checks a merge into develop needs, instead of leaving that to ADR-0153?",
+      "not_enough": "A link to ADR-0153, naming its subject, or saying what the two reviews and the light checks are and in which order they run, does not make the answer a yes.",
+      "pass": "no"
     }
   ],
   "limit_seconds": 900
