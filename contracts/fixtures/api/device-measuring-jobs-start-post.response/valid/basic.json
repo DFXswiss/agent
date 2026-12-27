@@ -8,7 +8,6 @@
     "cpus": 2,
     "timeout_seconds": 5280,
     "head": "0123456789abcdef0123456789abcdef01234567",
-    "url": "https://codeload.github.com/example-org/example-repo/tar.gz/0123456789abcdef0123456789abcdef01234567",
     "rows": [],
     "results": [
       {

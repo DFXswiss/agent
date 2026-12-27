@@ -3619,7 +3619,7 @@ What that record becomes is judged here again by what the new owner holds now, w
 A renewal stored since is `409 version_conflict` (the client seals the renewed version); audit `subscription.transfer_item` |
 | `POST /v1/orgs/{org}/credentials/rotate` **(ADR-1892)** | org:admin | `{epoch,wraps,records}` → `{epoch,records}`: the next epoch of the organization's credential key with a wrap for every reader (assigned devices, active admins, their agents) and every record of the organization sealed again under it.
 All or nothing: a missing, extra or stale record is `409 version_conflict`; audit `credential.rotate` with `owner_kind` `org`.
-`records` holds at most 222, more are `size_exceeded` with `detail.reason` `rotation_in_parts` and come in parts (the next two routes), more than the 422 an organization can hold `400 request_invalid`;
+`records` holds at most 222 with at most 1 MiB of ciphertext together (in characters of base64url), more of either are `size_exceeded` with `detail.reason` `rotation_in_parts` and come in parts (the next two routes), more than the 422 an organization can hold `400 request_invalid`;
 the `kas` record is noticed to no device; an admin's agent paired to a platform session gets `403 forbidden` with `detail.reason` `human_only` while the organization holds its `kas` record (without one its rotation is the one of before) |
 | `POST /v1/orgs/{org}/credentials/rotations/{id}/records` **(ADR-1882)** | org:admin | `{epoch,records}` → `{records}`: one part (1 to 100) of the records of the rotation `id`, which the client names, each sealed under the next epoch with its next version by the caller.
 The hub checks every record and keeps it beside the stored one, which stays as it is; the same part again changes nothing.
@@ -5404,7 +5404,7 @@ A measuring run renews every row of the two lists of a core repository at one co
 No feature switch: the repositories of `measuring/repositories.json` that the organization lists can be measured.
 A start writes only the run; the job `measuring.plan` plans its VMs outside of the request, once the hub holds both lists of the run's commit, the newest head of develop the hub knew at the start (`lists_moved`: they changed before the plan, `lists_not_read`: not held within 15 minutes; both end the run).
 After a lost delivery of a push the hub knows the head before it until the pull reader's next read, and a start measures that one.
-The job `measuring.place` puts the VMs on runner devices, and `measuring.publish` writes the pull request (spec 16 §18.1b).
+The job `measuring.place` puts the VMs on runner devices, `measuring.source` fetches the links of their source, and `measuring.publish` writes the pull request (spec 16 §18.1b).
 
 - Method and path: `GET /v1/orgs/{org}/measuring-runs?before`
   - Auth, right: browser, `org:member` (read resource `org.measuring_runs`)
@@ -6183,9 +6183,11 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     A report that does not fit the placement's state changes nothing; `404 not_found` for a check never placed on the caller (`agent_hub.ciplace.store.report`).
 - Endpoint: `POST /v1/device/measuring-jobs/{id}/start` **(ADR-2852)**
   - Right: device
-  - Request → Response: `{placement, claim}` → `{order}`: the start of a VM of a measuring run placed on the caller (field `measuring` of the device state), sent before the device obtains the VM; `placement` is the number the state lists, `claim` an ID the device makes for this start and repeats when the answer was lost.
-    The order is `{org_id, wg_id, task_id, session_id, kind, cpus, timeout_seconds, head, url, rows, results}`: whom the VM is billed to, its size, GitHub's archive of the commit, the rows still to renew and, for `enter`, the lines to enter; it names no command.
+  - Request → Response: `{placement, claim, sources?}` → `{order, sources?}`: the start of a VM of a measuring run placed on the caller (field `measuring` of the device state), sent before the device obtains the VM; `placement` is the number the state lists, `claim` an ID the device makes for this start and repeats when the answer was lost.
+    The order is `{org_id, wg_id, task_id, session_id, kind, cpus, timeout_seconds, head, rows, results}`: whom the VM is billed to, its size, the commit, the rows still to renew and, for `enter`, the lines to enter; it names no command.
     `order` null: nothing may start, because the job ended or moved on, because the organization's VMs belong to another task by now (the job is placed again), or because another claim shows that the runner restarted and lost its VM.
+    Once the VM is there, the device repeats the request with `sources` true and gets `sources` instead of an order: `{state, links}` with `waiting` (ask again), `ready` with the links `{folder, url}` the VM downloads, or `gone`.
+    `folder` is null for the measured commit, else the directory at the root of the VM for a repository beside it; a job of the hub fetches the links (`agent_hub.measuring.sources`), so the request never waits for GitHub.
 - Endpoint: `POST /v1/device/measuring-jobs/{id}/end` **(ADR-2852)**
   - Right: device
   - Request → Response: `{placement, outcome, reason?, rows?, changes?}` → `{taken}`: `done`, `lost` (the platform's fault, with the `rows` that were finished) or `refused` (no VM ever existed).
@@ -7388,7 +7390,7 @@ With `limits.finding_classes` the runner names those that are exactly true in `h
 The flags of a kind of record (docs/platform/pull-request-records.md, `agent_hub.records.kinds`): the device state names `limits.local_ci_record`, true exactly while `pull_records` and `pull_records_local_ci` are on, and `limits.local_ci_decides`, true exactly while `records_decide` is on as well, read from the hub's switches without a statement.
 It names `limits.release_record` the same way, true exactly while `pull_records` and `pull_records_release` are on (`agent_hub.operations.device_state`).
 It names `limits.hub_self_merge`, the hub's switch of that name, and `limits.review2_after`, the repositories and bases whose Review 2 follows the hub's merge, which names pairs only while that switch is on.
-While a pair is named and the review records decide that pull request, the runner's approval gate holds no merge of a pull request of that repository and base on its Review 2 (`agent_runner.github.review_records.follows`, contract change M-PR2550).
+While a pair is named and the review records decide that pull request, the runner's approval gate holds no merge of a pull request of that repository and base on a Review 2 that is not there yet, but one with a merge blocker holds it (`agent_runner.github.review_records.follows`, contract change M-PR2550).
 While the switch is off, the device state names false and an empty list.
 It names `limits.pull_records_outside_hub`, the hub's switch of that name, which the runner names in `harness.rule_switches` only to a guest with the change `OUTSIDE-HUB-RULES` (contract change OUTSIDE-HUB-RULES).
 The runner names `local_ci_record` only while the first is true, and its approval gate reads `GET /v1/device/core-local-ci` only while the second is true (`agent_runner.operations.record_kinds`); absent (an older hub) both are off and the runner works as before.

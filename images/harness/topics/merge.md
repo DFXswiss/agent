@@ -18,8 +18,8 @@ Where this topic names an open step, a subagent reports the point to its main ag
   Take it out of draft yourself once its reviews hold, unless an instruction says draft only.
   Request `github.merge` only when the task's instructions ask for the merge; else name it as a point for a person.
 - In DFXswiss/agent Review 1 and green checks alone decide Ready and, where reviews are records, the merge.
-  So push every commit before Review 1; run Review 2 of the same head all the same, and repair its findings in one
-  follow-up pull request.
+  A merge blocker any review recorded at the head still holds both.
+  Push all before Review 1; run Review 2 all the same and repair what it finds after the merge in a new pull request.
 - No auto-merge class is needed; one the text declares (`Auto-merge class: …`) is information and must be true.
 <!-- switch end -->
 <!-- switch: !hub_self_merge -->

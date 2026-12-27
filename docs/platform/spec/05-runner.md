@@ -3185,7 +3185,7 @@ registry of what a move closes is `agent_runner.sessions.moving`.
   - A malformed mark, a file without its `when` line, a term of a type without an entry or a missing directory makes no rules, so no session starts with half of them (`sandbox_failed`).
   - The process of a pull request stands in eight topics: `pull-requests`, `tests`, `ci`, `reviews`, `reviews-by-comment`, `merge`, `finish` and `subagents`.
     The core keeps the sentences a session needs before it looks one up; a topic is readable only for a session whose profile allows what it describes.
-    Rules of DFXswiss/agent alone stand in its `CONTRIBUTING.md`, but for the one the topic `merge` states: Review 1 alone decides Ready and the merge into its `develop`.
+    Rules of DFXswiss/agent alone stand in its `CONTRIBUTING.md`, but for the one the topic `merge` states: Review 1 alone decides Ready and the merge into its `develop`, unless a review recorded a merge blocker at the head.
     `tests/platform/images/test_harness_switch_states.py` holds that no topic states the rule of a switch that is off.
     `tests/platform/images/test_harness_roles.py` holds that every role reads the bans it needs on a stacked pull request and on a merge, and that no sentence of the core, a topic or an entry gives a subagent an open step to record.
   - Size: `tests/platform/images/test_harness_reference.py` holds the most lines and bytes the platform puts into a session of each role, in every combination of the switches; the numbers only go down.
