@@ -39,11 +39,11 @@ they throw away rows of one merge request alone, and the count reads at most the
 
 **Total of a task.** `total=true` with `task`, without `target` and `before`, asks for the first page of a task with its
 `total`; no other request counts the rows of a task. The request reads the newest `TARGET_SCAN` rows of the task and
-applies every other filter to that window only, as a target window does (`task_window_statement`): one statement of at
-most that many random reads on a cold cache, whatever the length of the task's history and however rare the rows the
-filters keep. `total` is bounded: `TASK_MAX` + 1 says "more than `TASK_MAX`". It is named only when it is right: not
-when the window is full and holds at most `TASK_MAX` of those asked for. `next_before`
-then goes on below the window.
+applies every other filter to that window only, as a target window does (`task_window_statement`): at most that many
+random reads on a cold cache, named to the system ahead, whatever the length of the task's history and however rare the
+rows the filters keep. `total` is bounded: `TASK_MAX` + 1 says "more than `TASK_MAX`". It is named only when it is
+right: not when the window is full and holds at most `TASK_MAX` of those asked for. `next_before` then goes on below the
+window.
 
 **Account.** `GET /v1/me/audit` (KOR-24) returns the caller's account audit in the same form and paging: the rows the
 user wrote outside any org (`actor_id` = the user and no `org_id`: sign-in, passkeys, recovery, agents) and every row
@@ -306,10 +306,9 @@ def list_audit(
         records, total = _target_records(connection, statement, values, count)
         found, full_window_low = _target_window(records, limit)
     elif counted_task:
-        statement, values = task_window_statement(org, filters["task"], clauses=clauses, params=params, limit=limit)
-        connection.execute(totals.PINNED)
-        found, full_window_low, total = _task_window(connection.execute(statement, values).fetchall())
-        connection.execute(totals.RELEASED)
+        found, full_window_low, total = _task_window(
+            _task_records(connection, org, filters["task"], clauses=clauses, params=params, limit=limit)
+        )
     else:
         found, full_window_low = _plain(connection, clauses, params, limit), None
     rows = [row(record) for record in found[:limit]]
@@ -462,28 +461,77 @@ def _target_window(records: list[tuple[Any, ...]], limit: int) -> tuple[list[tup
 _KEPT_COLUMNS = ", ".join(f"kept.{name.strip()}" for name in COLUMNS.split(","))
 
 
-def task_window_statement(
-    org: UUID, task: UUID, *, clauses: list[str], params: list[Any], limit: int
-) -> tuple[str, list[Any]]:
-    """The one statement of a task's first page with its `total` and its parameters (module docstring, "Total of a
-    task"): the newest `TARGET_SCAN` rows of the task by the index `audit_task`, of these the ones that pass every
-    clause, and the first `limit` + 1 of them, each behind the size of the window, its oldest `seq` and the number of
-    the rows that passed. Without such a row one record with these three alone.
+def task_edge_statement(org: UUID, task: UUID) -> tuple[str, list[Any]]:
+    """The statement that finds the window of a task's first page (module docstring, "Total of a task"), the oldest and
+    the newest `seq` of its newest `TARGET_SCAN` rows, null without a row, and its parameters: entries of the index
+    `audit_task` alone.
 
-    The window names the task as a range of one value and orders by `task_id` and `seq`: only `audit_task` returns that
-    order, and `totals.PINNED` keeps the planner from sorting. With `task_id = ...` the task is a constant and the
-    order `seq` alone, which `audit_pkey` returns as well: for a task whose rows are older than most others the planner
-    walked the whole table backwards."""
+    It names the task as a range of one value and orders by `task_id` and `seq`: only `audit_task` returns that order,
+    and `totals.PINNED` keeps the planner from sorting. With `task_id = ...` the task is a constant and the order `seq`
+    alone, which `audit_pkey` returns as well: for a task whose rows are older than most others the planner walked the
+    whole table backwards."""
     return (
-        f"WITH newest AS MATERIALIZED (SELECT {COLUMNS} FROM hub.audit WHERE task_id >= %s AND task_id <= %s"
-        f" AND org_id = %s ORDER BY task_id, seq DESC LIMIT %s), kept AS MATERIALIZED (SELECT {COLUMNS} FROM newest"
-        f" WHERE {' AND '.join(clauses)})"
+        "SELECT min(seq), max(seq) FROM (SELECT seq FROM hub.audit WHERE task_id >= %s AND task_id <= %s"
+        " AND org_id = %s ORDER BY task_id, seq DESC LIMIT %s) AS newest",
+        [task, task, org, TARGET_SCAN],
+    )
+
+
+TASK_AHEAD = "SET LOCAL enable_indexscan = off; SET LOCAL enable_seqscan = off; SET LOCAL effective_io_concurrency = 64"
+"""Run before `task_window_statement`. The rows of a task lie scattered over the audit, so on a cold cache each is one
+random read: 250 of them one after the other took up to 158 ms right after a restart of the database. A bitmap scan
+names its reads to the system ahead (as `READ_AHEAD`)."""
+TASK_BACK = (
+    "SET LOCAL enable_indexscan TO DEFAULT; SET LOCAL enable_seqscan TO DEFAULT;"
+    " SET LOCAL effective_io_concurrency TO DEFAULT"
+)
+UNSEEN_ROWS = 10_000
+"""The rows of the audit no VACUUM may have seen yet: the `autovacuum_vacuum_insert_threshold` of `hub.audit` (migration
+`20261226113000_audit_counts`)."""
+TASK_TAIL = (
+    "SELECT count(*) FROM hub.audit WHERE task_id = %s AND org_id = %s"
+    " AND seq > %s::bigint"
+)
+"""Run before `task_edge_statement`, its answer unused: it reads the rows of the task among the newest `UNSEEN_ROWS`
+ahead. The index names a row no VACUUM has seen, but whether it counts stands in the table alone, so the edge would read
+these rows one after the other: up to 102 ms right after a restart of the database, at most 59 ms behind this
+statement."""
+
+
+def task_window_statement(
+    org: UUID, task: UUID, edge: tuple[int | None, int | None], *, clauses: list[str], params: list[Any], limit: int
+) -> tuple[str, list[Any]]:
+    """The statement of a task's first page with its `total` and its parameters: the rows of the task from the oldest to
+    the newest `seq` of `edge` (`task_edge_statement`), at most `TARGET_SCAN`, of these the ones that pass every clause,
+    and the first `limit` + 1 of them, each behind the size of the window, its oldest `seq` and the number of the rows
+    that passed. Without such a row one record with these three alone. The audit only grows at its end, so between the
+    two statements the window gets no further row."""
+    return (
+        f"WITH newest AS MATERIALIZED (SELECT {COLUMNS} FROM hub.audit WHERE task_id = %s AND org_id = %s"
+        " AND seq >= %s::bigint AND seq <= %s::bigint),"
+        f" kept AS MATERIALIZED (SELECT {COLUMNS} FROM newest WHERE {' AND '.join(clauses)})"
         f" SELECT w.n, w.low, k.n, {_PAGE_COLUMNS} FROM (SELECT count(*) AS n, min(seq) AS low FROM newest) AS w"
         " CROSS JOIN (SELECT count(*) AS n FROM kept) AS k"
         f" LEFT JOIN (SELECT {_KEPT_COLUMNS} FROM kept ORDER BY kept.seq DESC LIMIT %s) AS page ON true"
         " ORDER BY page.seq DESC",
-        [task, task, org, TARGET_SCAN, *params, limit + 1],
+        [task, org, *edge, *params, limit + 1],
     )
+
+
+def _task_records(
+    connection: Connection, org: UUID, task: UUID, *, clauses: list[str], params: list[Any], limit: int
+) -> list[tuple[Any, ...]]:
+    """The records of `task_window_statement`: its rows are read ahead (`TASK_TAIL`, `TASK_AHEAD`)."""
+    head = connection.execute("SELECT max(seq) FROM hub.audit").fetchall()[0][0]
+    connection.execute(TASK_AHEAD)
+    connection.execute(TASK_TAIL, [task, org, (head or 0) - UNSEEN_ROWS])
+    connection.execute(f"{TASK_BACK}; {totals.PINNED}")
+    found = connection.execute(*task_edge_statement(org, task)).fetchall()
+    connection.execute(f"{totals.RELEASED}; {TASK_AHEAD}")
+    statement, values = task_window_statement(org, task, found[0], clauses=clauses, params=params, limit=limit)
+    records = connection.execute(statement, values).fetchall()
+    connection.execute(TASK_BACK)
+    return records
 
 
 def _task_window(records: list[tuple[Any, ...]]) -> tuple[list[tuple[Any, ...]], int | None, dict[str, int]]:

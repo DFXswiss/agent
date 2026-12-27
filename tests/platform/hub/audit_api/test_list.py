@@ -22,6 +22,9 @@ from agent_hub.audit.query import (
     READ_AHEAD,
     SEQ_MAX,
     TARGET_SCAN,
+    TASK_AHEAD,
+    TASK_TAIL,
+    UNSEEN_ROWS,
     Window,
     account_rows_statement,
     account_statement,
@@ -31,6 +34,7 @@ from agent_hub.audit.query import (
     list_account_audit,
     list_audit,
     parse_window,
+    task_edge_statement,
     task_window_statement,
 )
 from agent_hub.crypto.encoding import b64u_encode, format_time
@@ -917,22 +921,31 @@ def _audit_rows(found: dict[str, Any]) -> int:
 
 
 def test_the_first_page_of_an_old_task_reads_its_window_alone(watch: Watch, owner: psycopg.Connection[Any]) -> None:
-    """At most `TARGET_SCAN` rows of the audit, before the table has statistics and after, with a plan for the task and
-    with one for every task. Red on the old state: it walked the whole table backwards to the rows of the old task."""
+    """At most `TARGET_SCAN` rows of the audit in each step, before the table has statistics and after, with a plan for
+    the task and with one for every task. Red on the old state: it walked the whole table backwards to the rows of the
+    old task."""
     org, task = UUID(watch.mine.id), UUID(new_id())
     owner.execute("ALTER TABLE hub.audit SET (autovacuum_enabled = false)")
     owner.execute(OLD_TASK, {"org": org, "task": task})
-    statement, values = task_window_statement(
-        org, task, clauses=["org_id = %s", HIDDEN, "task_id = %s"], params=[org, task], limit=10
+    edge = (1005000 - TARGET_SCAN + 1, 1005000)
+    asked: dict[str, Any] = {"clauses": ["org_id = %s", HIDDEN, "task_id = %s"], "params": [org, task]}
+    window = task_window_statement(org, task, edge, **asked, limit=10)
+    steps = (
+        (TASK_AHEAD, (TASK_TAIL, [task, org, 1060000 - UNSEEN_ROWS]), 0),
+        (totals.PINNED, task_edge_statement(org, task), TARGET_SCAN),
+        (TASK_AHEAD, window, 2 * TARGET_SCAN),  # the entries of the index and their rows, by a bitmap scan
     )
+    with watch.hub.pool.connection() as connection:
+        assert connection.execute(*task_edge_statement(org, task)).fetchone() == edge
     for analyzed in (False, True):
         if analyzed:
             owner.execute("ANALYZE hub.audit")
         for mode in ("force_custom_plan", "force_generic_plan"):
-            with watch.hub.pool.connection() as connection:
-                connection.execute(totals.PINNED)
-                connection.execute(sql.SQL("SET LOCAL plan_cache_mode = {}").format(sql.Identifier(mode)))
-                explained = f"EXPLAIN (ANALYZE, FORMAT JSON) {statement}"
-                line = connection.execute(explained, values, prepare=True).fetchone()
-            assert line is not None
-            assert _audit_rows(line[0][0]["Plan"]) == TARGET_SCAN, (analyzed, mode, line)
+            for pinned, (statement, values), read in steps:
+                with watch.hub.pool.connection() as connection:
+                    connection.execute(pinned)
+                    connection.execute(sql.SQL("SET LOCAL plan_cache_mode = {}").format(sql.Identifier(mode)))
+                    explained = f"EXPLAIN (ANALYZE, FORMAT JSON) {statement}"
+                    line = connection.execute(explained, values, prepare=True).fetchone()
+                assert line is not None
+                assert _audit_rows(line[0][0]["Plan"]) == read, (analyzed, mode, line)
