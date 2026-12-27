@@ -115,6 +115,7 @@ from uuid import UUID
 import psycopg
 from psycopg.types.json import Jsonb
 
+from agent_hub.db import advisory
 from agent_hub.features import WORK_MANAGEMENT, Switches
 
 Connection = psycopg.Connection[Any]
@@ -719,6 +720,10 @@ def _delete_step(connection: Connection, table: str, key: str, after: tuple[Any,
         )
 
 
+_RESET_UNLOCK = "SELECT pg_catalog.pg_advisory_unlock(%s)"
+"""Gives `RESET_LOCK` back through `agent_hub.db.advisory.unlock`: a failed unlock closes the connection."""
+
+
 def reset(connection: Connection, now: datetime) -> int:
     """`agent-hub reports-reset` (module docstring, "Rebuilt anew"): under `RESET_LOCK` for the whole run, the cursor
     back at `seq` 0 without a time it reached the head and with the marker `reset_at` (`_begin`), then the derived rows
@@ -741,9 +746,8 @@ def reset(connection: Connection, now: datetime) -> int:
                     break
                 after = max(keys)
         _finish(connection)
-    finally:
-        with connection.transaction():
-            connection.execute("SELECT pg_catalog.pg_advisory_unlock(%s)", (RESET_LOCK,))
+    finally:  # a failed unlock closes the connection, so the lock never stays on a pooled one
+        advisory.unlock(connection, _RESET_UNLOCK, (RESET_LOCK,), key=RESET_LOCK, owner="reports.reset")
     return deleted
 
 

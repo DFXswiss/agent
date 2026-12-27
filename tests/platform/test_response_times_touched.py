@@ -398,6 +398,26 @@ def test_the_server_is_stopped_and_its_directory_goes(
     assert ("the server was not stopped" in capsys.readouterr().err) == (failing == "stop")
 
 
+def test_the_newest_answer_of_a_test_is_entered_alone(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A test may first time what it compares the endpoint with; such a slower answer is no call of the endpoint."""
+    file = tmp_path / "times.csv"
+
+    def run_test(test: str, postgres: str, log: Path) -> int:
+        log.write_text(request(OLD, "/a", "900.0") + "\n" + request(NEW, "/a", "7.5") + "\n", "utf-8")
+        return 0
+
+    monkeypatch.setattr(measure, "server", no_server)
+    monkeypatch.setattr(measure, "run_test", run_test)
+    monkeypatch.setattr(measure, "candidates", lambda endpoint: ["first"])
+    monkeypatch.setattr(measure.times, "endpoints", lambda: {"GET /a"})
+    assert measure.main(["GET /a", "--file", str(file)]) == 0
+    assert file.read_text("utf-8") == f"{HEADER}GET /a,7.5,{NEW},\n"
+    assert not file.with_name(measure.times.COUNTS).exists()
+    assert capsys.readouterr().out.endswith(request(NEW, "/a", "7.5") + "\n")
+
+
 def test_what_was_not_measured_is_said_and_writes_nothing(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:

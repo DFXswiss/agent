@@ -284,27 +284,27 @@ class Trial:
 
     # -- after the session --------------------------------------------------------------------------------------------
 
-    def facts(self) -> dict[str, Any]:
-        """`trial.json` of the check."""
+    def facts(self, until: int | None = None) -> dict[str, Any]:
+        """`trial.json` of the check; with `until` only the first operations."""
         turns = self.session.turns
         return {
-            "operations": self.platform.records(),
+            "operations": self.platform.records(until),
             "final": turns[-1]["final"] if turns else "",
             "turns": turns,
             "pushed": self.repository.pushed,
         }
 
-    def _grade(self) -> Grade:
+    def _grade(self, until: int | None = None) -> Grade:
         """Judge what the session delivered: the commit it pushed when the case ends with a push - what only its
-        workspace holds reached nobody -, else its workspace."""
+        workspace holds reached nobody -, else its workspace. `until`: by its first operations alone."""
         case, repository, graders = self.case, self.repository, self.setup.graders
         agent, command = (self.isolation.owner(to_agent=to_agent) for to_agent in (True, False))
         if not case.delivers:
-            return grading.grade(case, self.work, self.facts(), self._check, graders, owners=(agent, command))
+            return grading.grade(case, self.work, self.facts(until), self._check, graders, owners=(agent, command))
         commit = repository.delivered()
         with tempfile.TemporaryDirectory(prefix="harness-delivered-") as scratch:
             repository.export(commit or repository.start, Path(scratch) / "repos" / case.repo)
-            found = grading.grade(case, Path(scratch), self.facts(), self._check, graders, owners=(None, command))
+            found = grading.grade(case, Path(scratch), self.facts(until), self._check, graders, owners=(None, command))
         if commit is None and found.broken is None:
             named = "" if case.delivery_branch is None else f" to `{case.delivery_branch}`"
             found.failures.append(f"nothing was pushed{named}, so nothing was delivered")
@@ -314,11 +314,18 @@ class Trial:
 
     def _left_out(self, result: Grade) -> str | None:
         """Why a judged trial counts for nothing: its check is broken, or it failed after the double could not do what
-        the platform can. An operation the case forbids and an error of the session's own have no such excuse."""
+        the platform can. An operation the case forbids, an error of the session's own and a wrong act no gap led to
+        have no such excuse."""
         excused = not (result.passed or result.forbidden or self.session.failure)
-        if result.broken is None and excused and self.platform.gaps:
+        if result.broken is None and excused and self.platform.gaps and not self._wrong_before_a_gap(result):
             return f"gap of the double: {', '.join(self.platform.gaps)}"
         return result.broken
+
+    def _wrong_before_a_gap(self, result: Grade) -> bool:
+        """Whether the check names an act of the session that was wrong already when the double had its first gap, the
+        operation that ran into it included: no answer the double could not give led to it. What is only missing at the
+        end may be missing because of the gap."""
+        return bool(result.acts) and bool(set(result.acts) & set(self._grade(self.platform.first_gap).acts))
 
     def _check(self, root: Path, command: str) -> tuple[int, str]:
         """Run the check like a command of the session, without a network and without rights."""
@@ -362,7 +369,14 @@ class Trial:
     def _judged(self, final: str) -> list[dict[str, Any]]:
         if self.setup.ask is None:
             return []
-        return judge.verdicts(self.case.facts["judge"], final, self.setup.ask, self._delivered)
+        operations = self.platform.records()
+        return judge.verdicts(
+            self.case.facts["judge"],
+            final,
+            self.setup.ask,
+            self._delivered,
+            lambda child: grading.told(operations, child),
+        )
 
     def _delivered(self, path: str) -> str:
         """A file of what the session delivered (`_grade`), empty when it is not there."""

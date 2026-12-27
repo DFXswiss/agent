@@ -7,7 +7,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
-from agent_hub.credentials.notices import owners_for
+from agent_hub.credentials.notices import owners_for, owners_read
 from agent_hub.device.state import Section, StateRequest
 
 
@@ -16,4 +16,4 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
     return {"credentials_changed": owners_for(request.connection, request.device_id, request.config.platform_root_key)}
 
 
-SECTION = Section(fields=("credentials_changed",), provide=provide)
+SECTION = Section(fields=("credentials_changed",), provide=provide, lists=lambda r: (owners_read(r.device_id),))
