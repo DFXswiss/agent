@@ -308,20 +308,22 @@ function SessionTable({
   const [open, setOpen] = useState<string | null>(null);
   const shown = open === null ? undefined : items.find((item) => item.row.sessionId === open);
   return (
-    <div className="-mx-4 -mb-4 min-w-0 border-t border-gray-200" data-testid="consumption.sessions">
+    <div className="-mx-4 -mb-4 min-w-0 border-t border-gray-200 px-4" data-testid="consumption.sessions">
       <Overview total={total} allTo={allTo} testId="consumption.sessions.overview">
-        <ResponsiveTable
-          label={t('consumption.sessions')}
-          columns={sessionColumns(t, locale, setOpen)}
-          rows={items}
-          getKey={itemKey}
-          rowAttributes={(item) => ({
-            'data-testid': 'consumption.session.row',
-            'data-session': item.row.sessionId,
-            'data-role': item.row.role,
-          })}
-          testId="consumption.sessions.table"
-        />
+        <div className="-mx-4">
+          <ResponsiveTable
+            label={t('consumption.sessions')}
+            columns={sessionColumns(t, locale, setOpen)}
+            rows={items}
+            getKey={itemKey}
+            rowAttributes={(item) => ({
+              'data-testid': 'consumption.session.row',
+              'data-session': item.row.sessionId,
+              'data-role': item.row.role,
+            })}
+            testId="consumption.sessions.table"
+          />
+        </div>
       </Overview>
       {shown !== undefined && (
         <Sheet
