@@ -28,9 +28,9 @@ the base's `review2_model` instead (`agent_hub.operations.register`). The reason
 
 **Devices that cannot take the reviewer now are no reason** (ADR-1882 amendment of 2026-12-26): while the devices that
 announce the program's runtime are closed for new sessions (a runner rollout pauses each for minutes), offline or full,
-the reviewer keeps the preferred model and waits like every other child, until the sweep places it on one of them. The
-base's model would wait for the same devices. It has no bound of its own: a first child ends once it waited
-`agent_hub.sessions.child_retry.OVERDUE`, and an attempt waits as every attempt does.
+the reviewer keeps the preferred model and waits like every other child, until the sweep places it on one of them, also
+where the parent's own device, which never starts it, had room for the base's model. The wait has no bound of its own: a
+first child ends once it waited `agent_hub.sessions.child_retry.OVERDUE`, and an attempt waits as every attempt does.
 
 The next attempt of a reviewer a device refused for lack of capacity is judged again by the same access rule before a
 device is sought (`agent_hub.sessions.child_retry.usable`): with no usable access it falls back with `quota` or

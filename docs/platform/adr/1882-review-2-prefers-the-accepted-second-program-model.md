@@ -136,7 +136,7 @@ family like `claude` (`agent_hub.agents.combinations.LOG_PROVIDERS`).
 
 - A runner rollout closes devices for new sessions for some minutes.
   The hub counts a closed device as offline, and the placement answered "no device now" for the reviewer, so the request fell back with `no_device` in the same second.
-- The reviewer waited all the same, because the base's model needs the same devices: a pause of minutes changed the model of the review and saved no time.
+- In a rollout the reviewer waited all the same, because the base's model runs on the same devices and on the parent's own one, which the rollout closes too: a pause of minutes changed the model of the review and saved no time.
 - In ten hours of 2026-12-26 with several rollouts the hub kept 114 fallbacks `no_device`, although the subscription of the second program was usable the whole day.
 
 ### Decision
@@ -153,12 +153,14 @@ family like `claude` (`agent_hub.agents.combinations.LOG_PROVIDERS`).
    Its failure `capacity_exhausted` says something about the device and nothing about the program or the model (`review2_fallback.START_FAILED_SQL`).
 5. **The wait has no bound of its own.**
    A first child that waits ends after 12 hours (`child_retry.OVERDUE`), before the parent's runner drops the request, and an attempt waits by the rules of every attempt.
-   A shorter bound for reviewers would let a long rollout decide the model again, and the reviewer of the base's model would wait for the same devices.
+   A shorter bound for reviewers would let a long rollout decide the model again.
+   Where only the parent's own device has room, the base's model could start at once and the preferred one waits; that wait is accepted, because room is a state of the moment as well.
 6. With the hub switch `child_anywhere` off no first child waits at all, so there a reviewer without a device now still falls back.
 
 ### Not covered
 
-- The last device that announces the program's runtime stops announcing it while a reviewer already waits: the waiting reviewer keeps its model until it ends as overdue; the next request falls back with `no_device`.
+- The last device that announces the program's runtime stops announcing it while a reviewer already waits: a waiting first child keeps its model until it ends as overdue, and the next request falls back with `no_device`.
+  A waiting attempt has no such end, as every attempt: it waits until a device takes it or its parent ends.
 - A device that stays offline for days but remains active and assigned still counts as one that could start the reviewer, as it does for every other session; retiring it or ending its assignment ends that.
 - An access that is used up while the reviewer waits is judged when it is placed, as for every waiting session.
 
@@ -850,6 +852,7 @@ The parent's runner starts a child it keeps before any device state lists it, fr
   It also does not stay there for a task whose children otherwise stay with their parent - a test workgroup (ADR-112) or a task that holds a dedicated Mac (ADR-325) - or for a parent whose runner takes no remote child.
 - It goes only to another device that announces the program's runtime and `capacity.move`; that device's runner starts it from its device state entry, which names the program and the model.
 - Without another device that runs the program, and for a task or parent of the first point, the `subagent.request` is denied with `model_not_allowed`; with another device that runs it but none that can take it now (no `capacity.move` or no room) it is denied with `workvm_unavailable`, and such a child never waits without a device.
+  Since the amendment of 2026-12-26 it waits for such a device.
   In either case no child exists; it never runs on the wrong program, and the merge waits for a Review 2 of the preferred model (decision 9).
 - The rule is a deviation from rule E-92 (ADR-1774 section 1 points 2 and 3), recorded as gap (d) of V5 in [ADR-1774 section 5](1774-every-vm-is-self-contained-and-placed-independently.md#5-implementation-gaps-built-state-at-develop-0e570ae); the owner decides it.
   It can be lifted once the registration answer names the child's program under a feature the runner announces and the runner starts the child with it.
