@@ -4970,7 +4970,8 @@ No subscription of either agent program is stored without the e-mail address of 
   A token file has no address and is titled with its label.
 - A record from before whose login works and whose account nobody can name is in no list until its owner logs it in, no answer of the hub names a need of it, and no change or move of it is sent.
   Its owner gets the notification `subscription.attention` with the cause `address_unknown`: "A subscription is missing from your lists until its e-mail address is known – log it in now".
-  Its link `/subscriptions/all?login=<record ID>` opens the login although no list names the record (`core/subscriptions/unlisted.ts`, `ui/subscriptions/UnlistedLogin.tsx`): the client reads it by its ID (`GET /v1/subscriptions/{id}`), a further one and an organization's log in right there under their own name, the own subscription and the own login of the second program on the page "Model access".
+  Its link `/subscriptions/all?login=<record ID>` opens the login although no list names the record (`core/subscriptions/unlisted.ts`, `ui/subscriptions/UnlistedLogin.tsx`).
+  The client reads it by its ID (`GET /v1/subscriptions/{id}`): a further one and an organization's log in right there under their own name, the own subscription and the own login of the second program on the page "Model access".
   An ID with nothing to log in opens nothing.
 
 **The subscriptions of an organization ([ADR-1892](../adr/1892-subscriptions-owned-by-an-organization.md), [ADR-1882](../adr/1882-review-2-prefers-the-accepted-second-program-model.md) as amended on 2026-12-25).**
@@ -5026,7 +5027,8 @@ device can run logins side by side (`can` `subscription_parallel`: it announced 
   mailbox (a checkbox), the address to sign in with and the data of a **new account** (full name, date of birth, and three consents – terms, minimum age, product
   e-mails – each unticked and worded as given by the account holder, the person whose address it is).
   Nothing is written before the login: `claude.login` goes out with `extended: true`, the name, the note and the subscription as plaintext `slot`; an automatic one
-  may carry `account`. A subscription with its own mailbox always logs in automatically: the request carries `mailbox`.
+  may carry `account`.
+  A subscription with its own mailbox always logs in automatically: the request carries `mailbox`.
   The device stores the record with it; the use for the organizations follows ("The address of a subscription" above).
 - "Add several subscriptions" (`AddSeveral`, shown only with such a device): at most `MAX_BATCH` (200) rows (label,
   automatic login with address and new account, own mailbox) and one choice of organizations for all; "Log them all in" starts the logins one

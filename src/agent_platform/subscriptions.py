@@ -2279,7 +2279,8 @@ def _login_options(sub: Any) -> None:
     sub.add_argument("--automatic", action="store_true", help="sign in through the user's mailbox (no browser)")
     sub.add_argument(
         "--email",
-        help="the account's e-mail address; with --automatic: the address to sign in with, when it is not the mailbox's",
+        help="the account's e-mail address; with --automatic: the address to sign in with, "
+        "when it is not the mailbox's",
     )
     sub.add_argument("--device", help="the platform device (default: an online one that can do it)")
     sub.add_argument("--wait", type=int, default=DEFAULT_WAIT_S, help="seconds to wait for the device (0-600)")
