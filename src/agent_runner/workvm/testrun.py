@@ -152,7 +152,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, cast
 
-from agent_runner import bulkio, sealfile, vm_size
+from agent_runner import bulkio, failplace, sealfile, vm_size
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.errors import RunnerError
 from agent_runner.operations import contentfree
@@ -533,8 +533,10 @@ class TestRuns:
     on while the other attempts and the device's own runs are still judged."""
     forgetting: dict[str, asyncio.Task[bool]] = field(default_factory=dict)
     """Per attempt nobody can go on with the removal of its record (`_forget_aside`)."""
-    removing: dict[str, asyncio.Task[bool]] = field(default_factory=dict)
+    removing: dict[str, asyncio.Task[None]] = field(default_factory=dict)
     """Per attempt nobody took up in time the deletion of its VM (`untaken_pass`)."""
+    undeleted: dict[str, str] = field(default_factory=dict)
+    """Per attempt whose VM is still there the unexpected failure of its last deletion (`_delete_aside`)."""
     settled: asyncio.Event = field(default_factory=asyncio.Event)
     """`reconcile` judged every run of the runner before this one."""
     resumed: set[str] = field(default_factory=set)
@@ -2108,27 +2110,36 @@ class TestRuns:
         """Delete the VM of an attempt in `placed_here` whose time is over (`_time_over`): the hub names no attempts to
         this device any more, so its target never took it up. The daemon task `workvm_untaken`, which waits for no other
         pass. The attempt itself stays, with the end that was kept or `vm_lost`, as if its VM had not outlived the
-        restart: a target that comes later still reports it. It is forgotten `LOST_SECONDS` after it was found, when its
-        lease is long over. Each deletion is a task of its own (`removing`), so one that takes long holds neither
-        another nor the next look, and one that fails is tried again in the next round. No VM goes while a fresh look
-        finds the volume of the slot homes away: the deletion would count as done while the VM's disk stays
-        (`reconcile`)."""
+        restart: a target that comes later still reports it. It is forgotten once its VM is gone, `LOST_SECONDS`
+        after it was found at the earliest, when its lease is long over. Each deletion is a task of its own
+        (`removing`), so one that takes long holds neither another nor the next look, and one that fails is tried again
+        in the next round; until its VM is gone every round counts as failed for the alarm (`undeleted`). No VM goes
+        while a fresh look finds the volume of the slot homes away: the deletion would count as done while the VM's
+        disk stays (`reconcile`)."""
+        self.undeleted = {key: cause for key, cause in self.undeleted.items() if key in self.placed_here}
+        failplace.again(self.undeleted.values())
         due = {placement: here for placement, here in self.placed_here.items() if not here.gone}
         due = {key: here for key, here in due.items() if key not in self.removing and self._time_over(here)}
         if due and await self.workvms.volume_pass():
             for placement, here in due.items():
-                self._delete_aside(placement, here)
+                self.removing[placement] = asyncio.create_task(self._delete_aside(placement, here))
         for placement, here in list(self.placed_here.items()):
             if here.gone and (self.store.now() - here.found).total_seconds() >= LOST_SECONDS:
                 del self.placed_here[placement]
                 self._forget_aside(here.task_id, placement)
 
-    def _delete_aside(self, placement: str, here: PlacedHere) -> None:
-        """`_delete_untaken` in a task of its own (`removing`)."""
-        deletion = self._delete_untaken(placement, here)
-        step = self.workvms._step("untaken_pass", f"workvm_id={here.vm.id}", deletion)
-        self.removing[placement] = task = asyncio.create_task(step)
-        task.add_done_callback(lambda _done: self.removing.pop(placement, None))
+    async def _delete_aside(self, placement: str, here: PlacedHere) -> None:
+        """`_delete_untaken` in a task of its own (`removing`). The pass that started it is over by the time it fails,
+        so its failure is kept for the rounds after it (`undeleted`)."""
+        try:
+            deletion = self._delete_untaken(placement, here)
+            step = self.workvms._step("untaken_pass", f"workvm_id={here.vm.id}", deletion)
+            if failures := await failplace.noted(step):
+                self.undeleted[placement] = failures[-1]
+            else:
+                self.undeleted.pop(placement, None)
+        finally:
+            del self.removing[placement]
 
     async def _delete_untaken(self, placement: str, here: PlacedHere) -> None:
         """Delete the attempt's VM unless the target took the attempt up meanwhile. It counts as gone only once it is: a

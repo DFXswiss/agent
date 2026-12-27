@@ -28,7 +28,7 @@ from agent_runner.runplace.source import CANCEL, GONE, WORK_START, Source
 from agent_runner.runplace.target import CUT_OFF, Target
 from agent_runner.runplace.wiring import TARGET_ATTRIBUTE
 from agent_runner.sync.http import HubTransportError
-from agent_runner.workvm import lifetime, resultfiles, runkeep, service, testrun
+from agent_runner.workvm import lifetime, resultfiles, runkeep, service, tasks, testrun
 from agent_runner.workvm.jobs import ShellResult
 from agent_runner.workvm.manager import WorkVms
 from agent_runner.workvm.testrun import TestRuns as Runs
@@ -1487,6 +1487,57 @@ def test_a_deletion_that_takes_long_holds_no_other_untaken_vm(scene: dict[str, D
             goes.set()
             await until(lambda: not runs.removing)
             assert runs.placed_here[OP].gone
+
+    asyncio.run(main())
+
+
+@pytest.mark.parametrize("caught", [False, True])
+def test_a_deletion_that_keeps_failing_beside_the_pass_raises_its_alarm_once(
+    scene: dict[str, Device], caught: bool
+) -> None:
+    """The deletion ends after the pass that began it, so its failure counts in the rounds after it, also one that
+    `WorkVms` caught itself; a slow next try ends the alarm no sooner than the VM is gone."""
+    hub = FakeHub(choose=lambda refused: DEVICE_B)
+
+    async def main() -> None:
+        async with stores(scene):
+            runs = carrier(scene, hub).runs
+            workvms, goes = runs.workvms, asyncio.Event()
+
+            def alarms() -> list[str]:
+                lines = [line for line in scene[DEVICE_B].world.logs if "runner.alert pass_" in line]
+                return [line.split(" error=")[0] for line in lines]
+
+            async def rounds(number: int) -> None:
+                for _ in range(number):
+                    await tasks._round(workvms, "untaken_pass", runs.untaken_pass())
+                    await asyncio.sleep(0.01)
+
+            async def fails(_vm: Any, *, reason: str) -> bool:
+                if not caught:
+                    raise OSError(reason)
+                workvms._unexpected(OSError(reason))
+                return False
+
+            async def slow(_vm: Any, *, reason: str) -> bool:
+                await goes.wait()
+                return True
+
+            async def there(_workvm_id: str) -> bool:
+                return False
+
+            workvms.delete, workvms.gone = fails, there
+            untaken(runs, OP)
+            await rounds(5)
+            failing = "runner.alert pass_failing area=workvm pass=untaken_pass"
+            assert alarms() == [failing]
+            workvms.delete = slow
+            await rounds(5)
+            assert (alarms(), list(runs.removing)) == ([failing], [OP])
+            goes.set()
+            await until(lambda: not runs.removing)
+            await rounds(3)
+            assert alarms() == [failing, "runner.alert pass_recovered area=workvm pass=untaken_pass"]
 
     asyncio.run(main())
 
