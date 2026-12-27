@@ -84,6 +84,10 @@ describe('a start', () => {
     expect(startErrorReason(new HubError('mode_needs_instruction', 403))).toBe('mode_needs_instruction');
     expect(startErrorReason(new HubError('not_found', 404))).toBeNull();
     expect(startErrorReason(new Error('x'))).toBeNull();
+    // a conflict without a reason the client could word
+    for (const detail of [undefined, { reason: 7 }, { reason: 'Not a code' }]) {
+      expect(startErrorReason(new HubError('conflict', 409, detail))).toBeNull();
+    }
   });
 });
 
@@ -102,6 +106,30 @@ describe('the list', () => {
     expect(client.calls[0]!.target).toBe(`/v1/workgroups/${WG}/ci-starts?repo=dfxswiss%2Fagent&number=42`);
     client.on(`GET /v1/workgroups/${WG}/ci-starts`, () => ({ starts: [start({ state: 'other' })], cut: false }));
     await expect(listStarts(context(client), WG, 'dfxswiss/agent', 42)).rejects.toThrow('unavailable');
+  });
+
+  it('refuses an answer or a start with one field out of form', async () => {
+    const client = new FakeClient();
+    const one = (changes: Record<string, unknown>) => ({ starts: [start(changes)], cut: false });
+    for (const answer of [
+      null,
+      { starts: 'none', cut: false },
+      { starts: [], cut: 0 },
+      { starts: [null], cut: false },
+      one({ id: 7 }),
+      one({ head_sha: 7 }),
+      one({ head_sha: 'nothex' }),
+      one({ checks: 'e2e' }),
+      one({ checks: [7] }),
+      one({ actor_id: null }),
+      one({ created_at: null }),
+      one({ state: 7 }),
+      one({ reason: 7 }),
+      one({ ended_at: 7 }),
+    ]) {
+      client.on(`GET /v1/workgroups/${WG}/ci-starts`, () => answer);
+      await expect(listStarts(context(client), WG, 'dfxswiss/agent', 42)).rejects.toThrow('unavailable');
+    }
   });
 
   it('reads the states the hub derives of an open start and asks for the page before a start', async () => {

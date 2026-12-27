@@ -555,9 +555,12 @@ A **company record** has an organization as `owner`
 and lives in the `cred` scope of that organization (`scope_id` = the organization): W2 for such a scope names as
 readers **only the devices** that are active members of the organization and assigned to one of its workgroups (key
 model KM-35); an active admin of the organization may wrap (it creates each epoch) without being a reader.
+*Amended by [ADR-1892](../adr/1892-subscriptions-owned-by-an-organization.md):* the active admins of the organization
+and their agents that are not revoked are readers of this scope too (KM-35), so an admin can open these records; an
+admin added later gets every epoch by catch-up (§5.11).
 Every
 version is written by an admin under a fresh epoch (current + 1) with the wraps for every reader device in the same
-request; the admin forgets the key and cannot read the record back, and readers refuse a company record whose author
+request (before ADR-1892 the admin could not read the record back), and readers refuse a company record whose author
 is not an active admin.
 Devices holding an epoch wrap it to devices entitled later (§5.11).
 After a `CK` rotation a
@@ -1434,6 +1437,13 @@ sealed to the guest's boot key (§4.15b, step P3 part 1), carried by the runner,
   runner seals the grant): a boot key, a sealed grant and its document (open only; HPKE
   sealing draws an ephemeral key), a grant sealed under another session's `info` and a changed byte, each with its
   error.
+
+**Grant of a test run** ([ADR-2970](../adr/2970-a-test-run-gets-model-access-through-a-grant-of-its-own.md), `agent_runner.relay.runs`, helper `workvm-job` of the work image).
+The same seal to the key the VM of a placed test run made, with `info = P‖"run-grant\0"‖placement_id`, so neither a grant of a session nor one of another attempt opens as this one's.
+The document is body JSON `{"executor", "grant_id", "issued_at", "placement_id", "relay", "token", "v": 1, "wire"}`; the helper refuses any other key, version or form and another attempt or grant.
+The private key lies in a file of the VM's memory (`/run`, mode 0600, root) from the command `relaykey` until the job starts; the VM is used for this one run.
+The executor keeps `SHA-256(token)` only (`runner.run_grant`).
+Unlike the token of a session, this one is in the environment of the run's command, so the root of the VM reads it.
 
 ### 4.15e Central secret **(new, ADR-538 §1, §2 and §5, step P3, rule E-62)**
 

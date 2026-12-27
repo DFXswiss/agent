@@ -9,6 +9,7 @@ Amended 2026-12-14 by [ADR-1189](1189-start-page-net-free.md): while the feature
 Of the situation view that start page shows the numbers of the situations without their tasks (ADR-1189 §9).
 Amended 2026-12-17 by [ADR-1490](1490-the-hub-supervises-unfinished-pull-request-work.md) §4: rule 6 gets the reason `blocked/pulls_unfinished` (ref: the main session), after `conflict_untold` and before `needs_decision/merge`, for an idle task whose newest supervision row is an escalation under the newest input of a person.
 Amended 2026-12-22 by [ADR-849](849-deploy-approval-by-link-confirmed-with-a-passkey.md) §7: an open deploy request has one attention record per person to ask (`hub.deploy_attention`, `needs_decision/approval`, notified once as `deploy.attention`), shown in the situation view and "Waiting for me" like a task's record and counted in `needs_decision` and `needs_decision_mine` (section 6).
+Amended 2026-12-26 by [ADR-2911](2911-sessions-ask-nothing-open-steps-for-a-person.md): no session asks a question any more (section 3), so `needs_decision/question` and `needs_decision/approval` of a task show only what was asked before; what only a person can do is a task that waits for that person (`needs_decision/assigned`) until it is closed.
 Amended 2026-12-26 by pull request #2861: an idle task with an open pull request of its own is `needs_decision/merge` only while a person's merge is all that is missing; else it is `done/pull_*`, which names what is missing (section 2, rule 6a).
 
 - [KONZEPT](../KONZEPT.md): [§6](../KONZEPT.md#k-6), [§12](../KONZEPT.md#k-12), [Idee 31](../KONZEPT.md#k-idee-31), [Idee 32](../KONZEPT.md#k-idee-32)
@@ -121,7 +122,7 @@ A turn the platform starts itself (`platform_prompt`) is no input of a person.
       - `done/pull_unread`: the hub keeps no row of it (the link is not named yet, or its repository is not listed and no review of it is recorded), or it does not know GitHub's state of it;
       - `done/pull_draft`: it is a draft;
       - `done/pull_conflict`: it has a conflict with its base;
-      - `done/pull_checks_red`: a check of its head or of GitHub's merge commit failed, also the judgement of its migrations;
+      - `done/pull_checks_red`: a check of its head or of GitHub's merge commit failed, also the judgement of its migrations; migrations the hub could not read are no failed ones;
       - `done/pull_hub_merge`: nothing is missing and the hub merges it by itself (the workgroup has a merge account and nothing is set off), also under a person's merge order;
       - `needs_decision/merge`: nothing is missing but a person's merge.
         That holds as well when all that is open keeps only the hub from merging (a protected path, a branch of a fork, a base the hub does not merge into), and when the hub's own merge of this head was refused, stopped or could not be handed over;
@@ -136,9 +137,10 @@ A turn the platform starts itself (`platform_prompt`) is no input of a person.
       A task with more is at best `done/pull_unread` until the job read it, also after each further turn of work; otherwise a refresh keeps what the job found.
       A pull request of a repository the hub does not list is read from its review records (`hub.pull_record_pull`) while the hub keeps those, and from GitHub's state where the hub reads it.
       The task waits for its user only with `needs_decision/merge`; every `done/pull_*` record lies in the overview `no_agent`, asks nobody and sends no `task.attention`.
-      A push to the base makes the hub decide again although the pull request did not change: for at most ten minutes after the newest change of its row, a record keeps `merge` instead of `done/pull_undecided` when the hub decided on this head before and the pull request was linked before the record was written, so a later pull request never takes it.
+      A push to the base makes the hub decide again although the pull request did not change: for at most ten minutes after the newest change of its row, a record keeps `merge` instead of `done/pull_undecided` when the hub found this head ready before and the pull request was linked before the record was written, so neither a later head nor a later pull request ever takes it.
       `pull_hub_merge` stays likewise for a task with one open link.
       Outside the core repositories no reason is kept: until the hub read GitHub's merge state again, the record names `done/pull_undecided`.
+      There the hub's hold and its merge request count only for the base GitHub names now, and an earlier pull request that is open again is `done/pull_held` at once.
       What the row itself says is missing, a label that names a person as well, is named at once.
       A check of GitHub's merge commit that is newer than the facts of the decision and did not pass ends the decision.
       The row and the decision change without an event of the task, so the job `attention.recheck` compares them with the stored records every minute.

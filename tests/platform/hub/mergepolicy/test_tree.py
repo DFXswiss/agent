@@ -410,10 +410,11 @@ def test_a_review_links_to_its_record_only_when_there_is_one() -> None:
 
 def test_a_check_of_both_commits_is_one_entry_with_the_worse_state_and_the_hubs_status_is_none() -> None:
     own = tree.Check("status", "agent/hub", "", "completed", "success", 3, NOW)
+    light = tree.Check("status", "agent/light-checks", "", "pending", None, 4, NOW)
     found = answer(
         source(
             rules=rules_of(tree.FEATURE, checks=("fail", "failure")),
-            checks=(check("tests"), check("tests", "timed_out", ident=8), own),
+            checks=(check("tests"), check("tests", "timed_out", ident=8), own, light),
         )
     )
     entries = path_of(found, "checks")[-1]["children"]

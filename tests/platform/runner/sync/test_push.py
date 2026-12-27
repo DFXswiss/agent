@@ -266,8 +266,115 @@ def test_items_written_during_the_wait_go_with_the_batch(harness: Harness) -> No
     run(body)
 
 
-def test_an_event_read_again_after_the_wait_is_sealed_once(harness: Harness) -> None:
-    """The batch read again after the wait sends the bytes the first read sealed and committed (seal once)."""
+async def writes(env: Env) -> int:
+    """The transactions of the cluster that wrote something so far; each of them waits for the disk at its commit."""
+    async with env.pool.connection() as conn:
+        cur = await conn.execute("SELECT pg_snapshot_xmax(pg_current_snapshot())::text::bigint")
+        row = await cur.fetchone()
+        assert row is not None
+        return int(row[0])
+
+
+def test_a_busy_loop_commits_once_per_push(harness: Harness) -> None:
+    """The runner's commits wait for the device's disk (HOT-25). A push of a busy device writes once: the sealed events
+    of its batch together with the position the hub acknowledged for the one before; the last one is stored alone."""
+
+    async def body() -> None:
+        async with harness.env() as env:
+            scope = Scope()
+            await scope.install(env)
+            await adopt(env)
+            await env.enqueue("event", scope.draft())
+            pusher = env.sync.pusher
+            sleep, more = pusher.sleep, 5
+
+            async def busy(seconds: float) -> None:
+                nonlocal more
+                if seconds == IDLE_POLL_S:
+                    env.context.stopping.set()
+                elif more:
+                    more -= 1
+                    await env.enqueue("event", scope.draft())
+                await sleep(seconds)
+
+            pusher.sleep = busy
+            before = await writes(env)
+            await pusher.run(env.context.stopping)
+            assert [len(p["items"]) for p in posts(env)] == [1] * 6
+            assert await writes(env) - before == 5 + 6 + 1  # the events written, the pushes, the last position
+            async with env.pool.connection() as conn:
+                assert await outbox.pushed_origin_seq(conn) == 6
+                assert await outbox.backlog(conn) == 0
+
+    run(body)
+
+
+def test_a_position_lost_with_the_process_is_answered_replayed_and_stored(harness: Harness) -> None:
+    """The runner ends after the hub's answer and before the next transaction: the store is behind the hub, never
+    ahead of it, so the items go out again, the hub keeps them once and the position is stored then."""
+
+    async def body() -> None:
+        async with harness.env() as env:
+            await adopt(env)
+            await enqueue_many(env, "metrics", [METRICS] * 2)
+            old = env.sync.pusher
+            assert (await old._push()).acked_through == 2  # the loop's push; the process ends here
+            async with env.pool.connection() as conn:
+                assert await outbox.pushed_origin_seq(conn) == 0
+            await enqueue_many(env, "metrics", [METRICS])
+            restarted = Pusher(
+                pool=env.pool,
+                client=old.client,
+                storage_key=old.storage_key,
+                sealer=old.sealer,
+                log=old.log,
+                clock=env.clock,
+                sleep=env.clock.sleep,
+                hedge_min=None,
+            )
+            assert (await restarted.push_once()).acked_through == 3
+            assert [[i["origin_seq"] for i in p["items"]] for p in posts(env)] == [[1, 2], [1, 2, 3]]
+            assert sorted(env.hub.stored) == [1, 2, 3]
+            async with env.pool.connection() as conn:
+                assert await outbox.pushed_origin_seq(conn) == 3
+
+    run(body)
+
+
+def test_a_loop_that_ends_stores_the_last_position(harness: Harness) -> None:
+    async def body() -> None:
+        async with harness.env() as env:
+            await adopt(env)
+            await enqueue_many(env, "metrics", [METRICS])
+            pusher = env.sync.pusher
+            push = pusher._push
+
+            async def last() -> PushOutcome:
+                env.context.stopping.set()  # the daemon stops while the push is on the way
+                return await push()
+
+            pusher._push = last  # type: ignore[method-assign]
+            await pusher.run(env.context.stopping)
+            async with env.pool.connection() as conn:
+                assert await outbox.pushed_origin_seq(conn) == 1
+
+    run(body)
+
+
+def test_nothing_due_within_the_interval_does_not_wait(harness: Harness) -> None:
+    async def body() -> None:
+        async with harness.env() as env:
+            await enqueue_many(env, "metrics", [METRICS])
+            await env.sync.pusher.push_once()
+            assert await env.sync.pusher.push_once() == PushOutcome(waiting="idle")
+            assert env.clock.sleeps == []
+            assert len(posts(env)) == 1
+
+    run(body)
+
+
+def test_an_event_taken_after_the_wait_is_sealed_once(harness: Harness) -> None:
+    """The batch taken after the wait sends the bytes it sealed and committed (seal once)."""
 
     async def body() -> None:
         async with harness.env() as env:
@@ -758,7 +865,8 @@ def test_run_retries_with_backoff_and_retry_after(harness: Harness) -> None:
             await env.sync.pusher.run(env.context.stopping)
             assert sorted(env.hub.stored) == [1]
             # 429 waits Retry-After, the other failures back off 1 s, 2 s, 4 s (jitter factor 1.0 here)
-            assert env.clock.sleeps == [7.0, 1.0, 2.0, 4.0, IDLE_POLL_S]
+            # after the push one interval, in which the acknowledged position waits for a next batch
+            assert env.clock.sleeps == pytest.approx([7.0, 1.0, 2.0, 4.0, MIN_INTERVAL_S, IDLE_POLL_S])
             async with env.pool.connection() as conn:
                 assert await outbox.pushed_origin_seq(conn) == 1
             log = env.log()
@@ -810,7 +918,7 @@ def test_new_items_do_not_cut_retry_after_or_the_backoff_short(harness: Harness)
 
 
 def test_a_batch_that_empties_during_the_wait_sends_nothing(harness: Harness) -> None:
-    """The batch read again after the wait may be empty (its items moved to a scope queue meanwhile): no empty push."""
+    """The batch taken after the wait may be empty (its items moved to a scope queue meanwhile): no empty push."""
 
     async def body() -> None:
         async with harness.env() as env:
@@ -824,13 +932,12 @@ def test_a_batch_that_empties_during_the_wait_sends_nothing(harness: Harness) ->
             async def emptied() -> tuple[int, Any]:
                 calls.append(1)
                 pushed, batch = await prepare()
-                if len(calls) == 2:
-                    batch.wire, batch.waiting = [], "idle"
+                batch.wire, batch.waiting = [], "idle"
                 return pushed, batch
 
             pusher._prepare = emptied  # type: ignore[method-assign]
             assert await pusher.push_once() == PushOutcome(waiting="idle")
-            assert len(calls) == 2
+            assert len(calls) == 1
             assert len(posts(env)) == 1
 
     run(body)
