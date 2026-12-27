@@ -659,6 +659,8 @@ const LINKS: Readonly<Record<string, readonly string[]>> = {
     // the login of a row, on the list itself (`loginPath`)
     'src/ui/screens/subscriptions/SubscriptionsAllScreen.tsx',
     'src/ui/subscriptions/ProviderList.tsx',
+    // `loginPath` as well; the card links only the subscription of the own sessions, whose place is "Model access"
+    'src/ui/subscriptions/SubscriptionCard.tsx',
   ],
   '/subscriptions/usage': [
     'src/ui/screens/subscriptions/SubscriptionsScreen.tsx',
@@ -686,6 +688,8 @@ const LINKS: Readonly<Record<string, readonly string[]>> = {
     'src/ui/task-tabs/chat/ModelAccessCard.tsx',
     'src/ui/screens/subscriptions/SubscriptionsAllScreen.tsx',
     'src/ui/subscriptions/ProviderList.tsx',
+    // the subscription of the own sessions of either provider on "Manage subscriptions"
+    'src/ui/subscriptions/SubscriptionCard.tsx',
     // the way back of the full list of the organizations' KAS logins
     'src/ui/settings/sections/credentials/OrgKas.tsx',
   ],

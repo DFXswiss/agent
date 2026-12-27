@@ -346,6 +346,27 @@ def test_only_the_device_lane_keeps_more_prepared_statements(migrated_db: HubDat
         pool.close()
 
 
+def test_a_lane_lends_what_it_gets_in_its_time_and_gives_all_of_it_back(migrated_db: HubDatabase) -> None:
+    """`HubPool.lane` while another borrower holds a connection: it goes on with the others once its seconds are over,
+    not after the pool's own timeout, and without an error; afterwards the pool lends every connection again."""
+    pool = open_pool(parse_connection_string(migrated_db.writer_url), min_size=2, max_size=2, timeout=30)
+    assert isinstance(pool, HubPool)
+    try:
+        held = pool.getconn()
+        begun = time.monotonic()
+        with pool.lane(0.5) as connections:
+            waited = time.monotonic() - begun
+            assert len(connections) == 1
+            assert connections[0] is not held
+            assert connections[0].execute("SELECT 1").fetchone() == (1,)
+        assert 0.5 <= waited < 10
+        pool.putconn(held)
+        with pool.lane(10) as connections:
+            assert len(connections) == 2
+    finally:
+        pool.close()
+
+
 def test_statements_are_prepared_at_their_first_use_inside_the_block_alone(migrated_db: HubDatabase) -> None:
     """`prepared_at_first_use`: psycopg prepares each statement at its first use inside the block and at its sixth
     outside of it, also after a block that raised."""

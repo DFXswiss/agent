@@ -1398,6 +1398,7 @@ The CI controller takes the start on its next poll, at most once.
 `pr ci-starts` shows one page of the starts, newest first, with their state - `not_the_head`, `not_open` or `expired` when the head was pushed over, the pull request closed or no controller took it within an hour - and, for a start the controller refused, the reason (`unknown_check`).
 `--before` with the page's `next` shows older ones.
 Start heavy checks only on your user's explicit order: an agent acting as a session is refused (`mode_needs_instruction`).
+Start them only once every light check of the head is green (ADR-3478); the hub does not check it.
 
 ```
 agent-platform pr ci-start <owner>/<name>#<n> --head <sha> --check <check>  # start the named checks of exactly that head (no --check: every heavy check); --wg <wg_id>
@@ -2751,7 +2752,8 @@ operator's pool last; one another member shared with an organization names its o
 member name in that organization).
 You cannot change them.
 Every entry names its `provider`: `claude` (Claude) or `openai` (ChatGPT).
-So do the subscriptions of `subscriptions usage` (also those of each person in `people`), of `decision` in `session show` and of `moved` in `subscriptions transfer`; null there means that the hub names none (an older hub, or a record that is gone).
+So do the plans of `subscriptions transfer --dry-run` and `subscriptions mailbox --from-kas`.
+So do the subscriptions of `subscriptions usage` (also those of each person in `people`), of `quotas --org`, of `decision` in `session show` and of `moved` in `subscriptions transfer`; null there means that the hub names none (an older hub, or a record that is gone).
 `providers` counts the entries per provider, at the top for your user's own `subscriptions` and in each group of `shared` for that organization, so "how many ChatGPT subscriptions does the organization hold" is `providers.openai` of its group.
 The counts in `summary` are per category of the page and hold more than one list of the answer; `summary_counts` says what they count.
 An admin sees the same per organization with `subscriptions org --org <org_id>`.
@@ -3390,7 +3392,7 @@ A pause begins and ends right after the hub's answer to the call that made it du
 Raising the urgency lifts the pause at once when the figure reaches the new threshold at that moment, and always with `urgent`: `agent-platform task edit --task <task_id> --urgency urgent`.
 A figure that reaches the threshold only after the raise lifts it after the 15 minutes, and lowering the urgency never lifts it.
 Raise it only on your user's order: the pause protects the quota every task of the organization shares.
-`task show` names the hold as `urgency_hold` (`session_id`, the task's current `urgency` and its `threshold`, the one that decides the release, `variant` `general` or `fable`, `held_since`, the `figure` with `free_percent` and `measured_at` or null without one, `raise`: the command, and `text`).
+`task show` names the hold as `urgency_hold` (`session_id`, the task's current `urgency` and its `threshold`, the one that decides the release, `variant` `general`, `fable` or `openai` (the second agent program), `held_since`, the `figure` with `free_percent` and `measured_at` or null without one, `raise`: the command, and `text`).
 The `figure` is the one the hub keeps, every 60 seconds, and the one the rule judges by: at most about a minute old, and null when the kept one is five minutes old or older.
 `subscriptions summary` names `urgency_holds`: the `thresholds` and per organization that holds a task now in the workgroups your user reads, the most held first, how many of those tasks the rule holds (`held`), the figure of each variant and its `line`.
 Without these fields the rule holds nothing and the tool prints nothing of it.

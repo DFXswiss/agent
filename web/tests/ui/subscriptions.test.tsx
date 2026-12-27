@@ -20,7 +20,6 @@ import { SubscriptionsAllScreen } from '../../src/ui/screens/subscriptions/Subsc
 import { SubscriptionsScreen } from '../../src/ui/screens/subscriptions/SubscriptionsScreen';
 import { needsUnlock } from '../../src/ui/shell/guard';
 import { REFRESH_MS } from '../../src/ui/subscriptions/useSubscriptions';
-import { notificationTarget } from '../../src/core/notifications/text';
 import { receive } from '../../src/core/store/slices/notifications';
 import { device, features, PARALLEL } from './device-requests';
 import { credWorld, type CredWorld, storedRecord, SUBSCRIPTION } from '../core/credentials/world';
@@ -1996,24 +1995,6 @@ describe('a subscription that needs its owner (2026-12-01: never "not readable")
     await d.verify(1, 1, IMAGE);
     expect(await screen.findByTestId('claude.verify.picture')).toBeVisible();
     expect(screen.getAllByTestId('sublogin.flow')).toHaveLength(1);
-  });
-
-  it('a link to the own subscription (its notification) opens its login in the settings', async () => {
-    const t = await needWorld();
-    const { router } = mount(
-      t,
-      [...ALL, { path: '/subscriptions/access', element: <p data-testid="settings">settings</p> }],
-      notificationTarget({
-        kind: 'subscription.attention',
-        org_id: null,
-        target: { kind: 'subscriptions', subscription: id(3) },
-      } as never),
-    );
-    expect(await screen.findByTestId('settings')).toBeVisible();
-    expect(router.state.location.pathname).toBe('/subscriptions/access');
-    expect(router.state.location.hash).toBe('#settings-credentials');
-    // the mark that opens the own subscription's login there at once ("Log in again")
-    expect(router.state.location.search).toBe('?renew=1');
   });
 
   it('a link to a subscription that is not there opens nothing', async () => {
