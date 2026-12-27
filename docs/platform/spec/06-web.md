@@ -1192,7 +1192,8 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
      keyboard).
      Loading, failure with reload and the empty state ("No data", for a range without any use) as the course
      shows them.
-     Every read asks with `partial=true` and so gets an answer in time, also while the hub still sums hours of the range; a hub that refuses the parameter is asked once more without it.
+     The hub makes the figures after the request (SUB-HOURS-ORDER, ADR-2880 point 9): the chart shows its loading state until they are there and asks again with the order of the answer before (`web/src/core/subscriptions/orders.ts`, as the figures of the page), for about a minute at most, then the failure with reload.
+     The rest of the page does not wait for it.
      While the hub still sums them (`prepared` false, SUB-HOURS-PREPARED), a line above the bars says that older hours may be missing (`subscriptions.hours.unprepared`), also in the chart of the whole workspace below.
      Read when shown, when the range changes and every minute; only the user
      reads it.

@@ -100,6 +100,7 @@ Neither the page size nor autovacuum caused it; the first reads of a server that
       Requests of one user for the same figures share an order that has not begun, and never one that has.
       One lock holds the orders that wait and the one being made, so none changes between the two while a request shares or drops it, and the hub's stop finds the one being made.
     - An order belongs to the user who left it; anybody else's request with its ID leaves an order of its own.
+      The token use per hour is ordered the same way ([ADR-2880](2880-the-token-use-per-hour-is-read-from-day-rows.md) point 9), on the same thread and under the same limits; an order also belongs to its route and organization.
     - An answer lies in the memory of the process for 60 seconds, at most 64 of them.
       An order no longer kept, also after a restart of the hub, is an unknown one, and the request with it leaves a new one.
     - No order is refused and none has a time limit.

@@ -133,6 +133,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[4]))
 import pytest  # noqa: E402
 from cryptography.hazmat.primitives import serialization  # noqa: E402
 
+from agent_core import signing  # noqa: E402
 from agent_core.record.connection import parse_connection_string  # noqa: E402
 from agent_hub.auth import jobs as auth_jobs  # noqa: E402
 from agent_hub.cli import SWITCH_INTERVAL_S  # noqa: E402
@@ -262,7 +263,7 @@ class Bench:
         # the hub's clock stands still, so a key's allowance of requests per minute never fills up again
         limits.PER_MINUTE["session"] = 10_000_000
         readers = [reads for of_route in work.values() for reads in of_route]
-        given = {**self.signer, "time": format_time(int(self.clock().timestamp())), "pauses": pauses}
+        given = {**self.signer, "time": signing.format_time(int(self.clock().timestamp())), "pauses": pauses}
         timing.TIMINGS = figures = timing.Timings()
         command = [sys.executable, "-I", str(Path(__file__).resolve()), "client", str(self.live.port)]
         text = json.dumps({**given, "readers": readers})

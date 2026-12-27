@@ -3,6 +3,7 @@
 Status: Accepted (2026-12-26), on the owner's order that the endpoint of the bar chart and each of its statements stay within 100 ms on every single request, for the longest range too.
 It amends [ADR-896](896-workspace-members-see-the-use-of-the-workspace.md) §6 and §8 in how the figures are read; the figures stay the same.
 Amended by #3097 (2026-12-27): the first pass tries again what is held, beside requests a step sums one hour of the past, use reported long after its time is summed as well, and a request that asks for it gets an answer from a bounded read, which says when hours are missing.
+Amended by #3305 (2026-12-27): the figures are ordered and fetched (point 9), and every answer comes from the bounded read (point 5).
 
 - [KONZEPT](../KONZEPT.md): [E-66](../KONZEPT.md#e-66)
 - Deviates from DESIGN.md: no
@@ -49,11 +50,11 @@ Amended by #3097 (2026-12-27): the first pass tries again what is held, beside r
    A step also leaves an hour, or the late rows, when a request holds one of their subscriptions: the job waits for nobody.
 5. **One statement reads everything**: the day rows, the five-minute rows of the hours that are not summed, the late rows, and the five-minute rows of the hour the span's end cuts.
    So the answer equals the sum of the five-minute rows of one moment, in every state of the job.
-   The more hours are not summed, the longer that read takes; it has no bound of its own.
-   A request with `partial=true` gets a bounded read instead (`usagedays.BOUNDED`): the day rows, the cut hour, at most the newest three hours after the summed ones (`RAW_HOURS`), at most 1,000 late rows (`LATE_READ`), and nothing of a past that is not summed.
+   That holds for a span whose hours are summed; the read is bounded in every state (`usagedays.BOUNDED`): the day rows, the cut hour, at most the newest three hours after the summed ones (`RAW_HOURS`), at most 1,000 late rows (`LATE_READ`), and nothing of a past that is not summed.
    When that leaves something of the span out, the answer says so: `prepared` is false (`contracts/changes/SUB-HOURS-PREPARED.md`), as the course of "net free" says it ([ADR-2721](2721-read-the-course-from-prepared-rows-only.md)).
-   The web always asks this way and names the state above the bars; it ends by itself with the passes of the job.
-   Every other client gets the whole answer, because it would show a part as the whole: an older web client that is still open, and `agent-platform`.
+   The web names the state above the bars and `agent-platform` in a `note`; it ends by itself with the passes of the job.
+   Until #3305 only a request with `partial=true` was read this way, and every other one read all that was not summed, however long that took, because a client from before the field would have shown a part as the whole.
+   Since point 9 such a client gets no figure at all, so it cannot do that; `partial` is accepted and ignored.
 6. **Nothing received is deleted** ([E-66](../KONZEPT.md#e-66)): the five-minute rows stay, and a late row is a derived difference that goes once it is in the day rows.
    A subscription's day rows and late rows go with its record, as its five-minute rows do.
 7. No export carries the seven tables: a restored hub has no mark and sums the five-minute rows again at its first start.
@@ -61,6 +62,18 @@ Amended by #3097 (2026-12-27): the first pass tries again what is held, beside r
    40 people over 90 days are 86,400 figures; reading, adding and writing them one by one held the hub's process so long that six requests at once took up to 170 ms while no statement took over 57 ms.
    So the database writes the 24 figures of a person's day as text and hands over all days of a person in one row with their sum; the hub reads only the days as numbers that the span cuts or that a single hour is added to (`usagedays.Line`).
    Both answers are made off the event loop.
+9. **The figures are ordered, and their answer is fetched** (#3305, [SUB-HOURS-ORDER](../../../contracts/changes/SUB-HOURS-ORDER.md)), as [ADR-2721](2721-read-the-course-from-prepared-rows-only.md) point 10 does it for the summary.
+   An answer over 90 days costs the hub's process and the database about 10 ms of processor time for the workspace, so ten made inside their requests at once wait for each other past 100 ms on one core, although no single one is slow.
+   So a request reads no figure: it leaves an order in the same place (`agent_hub.subscriptions.orders`), under the same limits and for the same thread, and answers at once with `order {id, state}` and null figures.
+   The client asks again with that ID until the figures are there.
+   - An order belongs to its user, its route and its organization (`orders.Scope`); named anywhere else it is unknown, and that request leaves an order of its own.
+   - The membership in the organization is checked in every request, when it orders and when it fetches.
+   - The figures are those of the time the work begins; a span without an end ends then.
+   - The statements of the work count under the read's own name (`task org.usage.hours`, `task me.subscriptions.usage.hours`) and hold the same bound of 100 ms.
+   - A reader whose order was dropped or is no longer kept gets a new one and ends with figures.
+   - A web page from before this change reads the null figures as an unreadable answer and shows its error with "reload"; an agent tool from before it reports `response_invalid`.
+     Neither shows an empty chart, and neither waits.
+   - The kept answers lie in the memory of the hub: at most 64, over 90 days of 40 people about 1 MB each.
 
 ## Rejected
 
@@ -74,8 +87,10 @@ Amended by #3097 (2026-12-27): the first pass tries again what is held, beside r
 - **Holding up a start only for the hours a request can name** (92 days back): a request may name any end of its span, so older hours count as well.
 - **Removing the day rows of a deleted subscription after the request**: without the foreign key a request would have to leave out the rows of deleted subscriptions in every line, and so would the job, the late rows and the withdrawal of a registration; the deletion would still be far over 100 ms (Measured).
 - **A shorter span, a timeout, an error, a raised limit or an answer in parts that does not say so**: the owner's order rules them out.
-  This decision first ruled out every answer in parts; #3097 allows the one that names itself (`prepared` false), only to a request that asks for it and only while hours are not summed, because no whole answer over that state stays within 100 ms.
-- **An answer in parts for everybody**, as #3097 first had it: a client from before the field `prepared` ignores it and shows partial totals as complete.
+  This decision first ruled out every answer in parts; #3097 allows the one that names itself (`prepared` false), only while hours are not summed, because no whole answer over that state stays within 100 ms.
+- **An answer in parts to a client from before the field `prepared`**, as #3097 first had it: such a client ignores the field and shows partial totals as complete.
+- **Only the lines the chart draws**, with the others left to a request of their own: the answer fell from 970 to 330 KB, but six and more requests at once still took up to 113.1 ms.
+- **A second thread for the hours**: the interpreter runs one thread at a time, so the answers are there no sooner, and the requests beside them wait longer (ADR-2721, Rejected).
 - **Reading all that is not summed for the web too**, as this decision first had it: it kept the figures whole after a first pass that was cut off, but such a request took up to 6,128.7 ms (Measured), and the bound holds for every single request.
 - **Reading the newest hours of a past that is not summed**, as #3097 first had it: they fill none of the gap, and cost every request in that state several ms.
 
@@ -84,8 +99,7 @@ Amended by #3097 (2026-12-27): the first pass tries again what is held, beside r
 - Each five-minute row costs one more trigger call per write; a write of a summed hour also inserts one row.
 - The day tables hold up to twelve rows per day and line, whatever the number of sessions.
 - The first start of the release takes longer by the first pass (Measured).
-  Only a hub whose past takes more than 30 seconds, or of which something stays held that long, serves requests before it is summed; until then the web's answer over a span that reaches into the older part lacks tokens and says so.
-  The same request without `partial` is whole and far over 100 ms then, as before #3097 (Measured); this stays a violation ([V-PR2880-b](../hub-call-inventory/V-PR2880-b.md)).
+  Only a hub whose past takes more than 30 seconds, or of which something stays held that long, serves requests before it is summed; until then an answer over a span that reaches into the older part lacks tokens and says so.
   Every step is kept, so each later pass and each later start has less to sum, and that state ends by itself.
 - While the job stands still, the hours that end stay in the five-minute rows and leave no late row; only a write of an hour summed before does, one row per write.
 - The migration takes `SHARE ROW EXCLUSIVE` on `token_usage`, `subscription_usage` and `credential`: it waits for their open writers and holds new ones until it commits, never a reader.
