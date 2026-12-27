@@ -4713,7 +4713,8 @@ The catalogue, the ways of choosing and the drivers are specified in [18-working
     the `task` frame and `reconcile {}` to the task's devices
 - Method and path: `DELETE /v1/tasks/{task}/modes/{mode}`
   - Auth, right: browser, `wg:write`
-  - Answer: `{}`; also when off already; reason `person` (`session` for a session's agent); audit `task.mode_off`
+  - Answer: `{}`; also when off already; reason `person` (`session` for a session's agent); audit `task.mode_off`;
+    a session's agent never switches `coordinator` off while the task has an open pull request (`403 mode_stays_on`, ADR-1417)
 - Method and path: `GET /v1/tasks/{task}/monitor` **(ADR-940)**
   - Auth, right: browser, `task:read`
   - Answer: `{monitor}` (`common.json#/$defs/monitor`): state (`off` while the mode is off or the task is closed: closing the task ends the monitor) and reason, interval, bounds, check version, last run, success and hit, the open hits by digest, wakes of the last hour, cost of the UTC day; a task with the mode on and no row yet shows the defaults and writes nothing;
@@ -6029,6 +6030,7 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
 - Endpoint: `PUT /v1/device/tasks/{task}/modes/{mode}` **(KOR-75)**
   - Right: device:wg
   - Request → Response: `{on, operation_id}` → `{mode: task_mode | null}`: the outcome of an `accepted`/`executing` `task.mode` of this task that the calling device registered (else `404`); on needs the operation's `triggered_by` with `wg:write` (`403`), who becomes `chosen_by` (way `sentence`); `409 mode_needs`;
+    off for `coordinator` while the task has an open pull request is `403 mode_stays_on` (ADR-1417);
     audit `task.mode_on`/`task.mode_off` with the device as actor (18-working-modes.md §3)
 - Endpoint: `PUT /v1/device/tasks/{task}/monitor/runs/{run}` **(ADR-940)**
   - Right: device:wg
@@ -6165,6 +6167,11 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
 - Endpoint: `POST /v1/device/work-placements/cancel` **(ML-18)**
   - Right: device, `device` (the placement's source, else `404 not_found`); served whether the feature `work_vm_anywhere` is on or off, like the report
   - Request → Response: body `{placement_id, reason}` (`released`, `stopped`, `session_ended`, `task_closed`, `restart`) → `{state}`: a live placement ends `cancelled` and its ticket closes; an ended one keeps its state.
+  - Request → Response, second form: body `{held}` → `{ended}` (contracts/changes/ML-18-ORPHANED-PLACEMENTS.md): the complete list of the placements the source still holds, also empty, once a minute per device that announced `work.placed`; at most 1,000, a longer list is refused whole.
+    A running placement of the caller that two lists in a row do not name, at least 45 seconds apart, ends `cancelled` with the reason `source_forgot`, and `ended` names it; its target gets the hint `reconcile` and deletes the VM on its usual path.
+    One list without it marks it only (`missing_since`), a list that names it again clears the mark, and no list ends nothing: an offline source and an older runner lose no VM.
+    A placement of another source is never touched, and one that has not started is left to its ticket's time.
+    The list waits for no row: a placement whose ticket another request holds is judged by the next list, so it also keeps its mark until then, and one list changes at most 100 placements.
 - Endpoint: `POST /v1/device/run-placements/report` **(ADR-1776)**
   - Right: device, `device` (the attempt's target, else `404 not_found`); only while the feature `placed_test_runs` is on, else no route (`404`)
   - Request → Response: body `{placement_id, event, reason?, token?, outcome?}` (`event` `accepted`, `refused`, `alive`, `started` with a fresh 32-hex `token`, `ended` with the run's `outcome`) → `{state, go, keep_until?}`: the attempt's state after the report, `go: true` only to the one start of the operation (again to the same token).
@@ -8194,7 +8201,7 @@ original released its slot (`failed`, `expired`), or with other content (e.g. an
   - Formal checks (runner): `mode` a mode name; `on: true` needs `quote` (3–1000 chars), a part of the acting person's verified instruction of the turn (white space and case folded; a turn of typed text has none, ADR-636) – else `mode_not_instructed` (pre-check, KOR-75, ADR-098 §3; 18-working-modes.md §3)
   - Dedupe fields: – (idempotency key only)
   - Window: –
-  - Result: `{mode,on}`; the runner reports the outcome with `PUT /v1/device/tasks/{task}/modes/{mode}` (`404` ⇒ `not_found`, `403` ⇒ `rights_denied`, `409 mode_needs` ⇒ `mode_needs`)
+  - Result: `{mode,on}`; the runner reports the outcome with `PUT /v1/device/tasks/{task}/modes/{mode}` (`404` ⇒ `not_found`, `403` ⇒ `rights_denied`, for `mode_stays_on` with the message `mode_rule=mode_stays_on: ...`, `409 mode_needs` ⇒ `mode_needs`)
 - Type: `human.question`
   - Params: `{question,reason?}`
   - Formal checks (runner): 1–4000 chars; `reason` a reason name; main sessions only (a subagent ⇒ `denied`, `rights_denied`) (KOR-39, ADR-076 §3)
@@ -8691,7 +8698,7 @@ also the operation code with which a cut turn's waiting `workvm.request` ends), 
 Additional operation codes: `tree_mismatch`, `no_changes`; `identity_forbidden` and `identity_unavailable` (KOR-47,
 ADR-078); `conflict_markers`, `conflicts_unresolved`, `merge_outdated`, `merge_pending`, `merge_unsupported`,
 `workspace_dirty` (KOR-48, ADR-084 §4); `mode_not_instructed`, `mode_needs` (KOR-75, ADR-098 §3).
-Additional: `identity_forbidden` (403, a GitHub identity the caller may not choose there; KOR-47); working modes (KOR-75, ADR-098 §3): `mode_needs` (409, `detail.modes`), `mode_needs_instruction` (403, an agent paired in a session); links between tasks (ADR-455 §4): `conflict` (409, the
+Additional: `identity_forbidden` (403, a GitHub identity the caller may not choose there; KOR-47); working modes (KOR-75, ADR-098 §3): `mode_needs` (409, `detail.modes`), `mode_needs_instruction` (403, an agent paired in a session), `mode_stays_on` (403, a session and the coordinator of a task with an open pull request, ADR-1417); links between tasks (ADR-455 §4): `conflict` (409, the
 same pair and kind under another link ID); direct messages (ADR-1050 C4): `conflict` (409, `detail.reason`
 `readers_changed` with `detail.readers`, the readers the hub expects).
 

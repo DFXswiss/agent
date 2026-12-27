@@ -723,11 +723,11 @@ def test_a_file_that_is_not_named_as_an_entry_holds_the_branch_only_until_it_is_
     assert f"- {UNITS}: not renewed, ignored until 2026-12-25T00:00:00Z ({PAGE})" in capfd.readouterr().out
 
 
-@pytest.mark.parametrize("apart", [False, True], ids=["in one commit", "in two commits"])
+@pytest.mark.parametrize("commits", [0, 1, 2], ids=["not committed", "in one commit", "in two commits"])
 def test_a_failure_the_branch_ignored_stays_its_result_after_a_newer_pass_of_develop(
-    repository: Repository, capfd: pytest.CaptureFixture[str], apart: bool
+    repository: Repository, capfd: pytest.CaptureFixture[str], commits: int
 ) -> None:
-    """The pass takes the ignored time back, and the entry is judged by the list it was made in."""
+    """The pass takes the ignored time back, but no list before the entry holds the failure."""
     file = repository.root / RESULTS
     repository.write(f"{RESULTS.removesuffix('.csv')}/README.md", "What these files are.\n")
     base = repository.commit()
@@ -743,10 +743,11 @@ def test_a_failure_the_branch_ignored_stays_its_result_after_a_newer_pass_of_dev
     ran("2026-12-24T09:00:00Z", "pass")
     repository.commit()
     ran("2026-12-24T10:00:00Z", "fail")
-    if apart:
+    if commits == 2:
         repository.commit()
     due.results.ignore(file, UNITS, "2026-12-25T00:00:00Z", NOW, TASK)
-    repository.commit()
+    if commits:
+        repository.commit()
     repository.git("merge", "--quiet", "--message", "take develop", develop)
     assert rows(repository)[UNITS].result == "pass"
     capfd.readouterr()

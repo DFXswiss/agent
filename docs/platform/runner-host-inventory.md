@@ -1,6 +1,7 @@
 # The macOS of a runner device: inventory and moves
 
 Status: working basis, 2026-12-22, read at `develop` 5c5a013; the states of the work packages and of the work elsewhere read again on 2026-12-23 at `develop` 614fd22 and on 2026-12-24 at `develop` 0081b9a, ML-15 and the switches at `develop` 6be630f; the state below, ML-06, ML-15, ML-18 and the switches read again on 2026-12-27 at `develop` 7d69364.
+Defect a of ML-15 read again on 2026-12-27 at `develop` 17e2d3b.
 ML-05 and ML-06 read again on 2026-12-27 at `develop` 8fada99.
 Owner's rule [E-96](KONZEPT.md#e-96) (2026-12-22, [ADR-2020](adr/2020-a-runner-device-runs-only-a-minimal-vm-launcher-on-macos.md)): on the macOS of a runner device runs at most one very small program that starts, stops and deletes Lima VMs for the hub.
 All other agent logic runs on the hub wherever possible and inside a Lima VM where it must be on the device, never on macOS; the worst case of a failure is one blocked VM.
@@ -136,7 +137,7 @@ Pull request #2031 (ML-02, merged, `develop` 3f911fe) removes every launchd limi
 | Boundary check of the runner | `workvm/manager.py` `guard_pass`, `workvm/tasks.py` `run_workvm_guard` | every minute, six `pfctl` reads through `sudo -n` | removed |
 | Work VM health | `workvm/tasks.py` `HEALTH_INTERVAL`, `WorkVms.health_pass` | every 30 s one `limactl shell` per running work VM through `sudo -n -u` | in VM: the guest reports to the hub (ML-06) |
 | Work VM disk | `workvm/tasks.py` `DISK_INTERVAL`, `service.SlotAllocations.refresh` | every 15 s per slot `sudo -n -u <slot account>`, the wrapper and `du` | launcher report by `fstatat` of each VM disk (ADR-2020 section 3, no process) |
-| Placed work VMs | `workvm/tasks.py` `run_workvm_placed`, `placed_source.PlacedSource.settle` | every 60 s one poll of the hub per session's work VM on another device, no process (ML-18) | hub decides; the record of the VM goes with its session |
+| Placed work VMs | `workvm/tasks.py` `run_workvm_placed`, `placed_source.PlacedSource.settle` | every 60 s one hub poll per session's work VM on another device and one list of those it holds, no process (ML-18) | hub decides; the record of the VM goes with its session |
 | Test run poll | `workvm/testrun.py` `POLL_SECONDS` | every 5 s per running test run one `limactl shell` through `sudo -n -u` | in VM: the guest reports to the hub (ML-06) |
 | CI check poll | `ci/area.py` `POLL_S`, `_execute` (`jobs.wait_argv` through `shell_for(vm)`) | every 5 s per running CI check one `limactl shell` through `sudo -n -u` | in VM: the guest reports (ML-06); ML-20 placed the check on any device with room, the poll runs on that device |
 | VM pool, health and idle | `vm/tasks.py` `POOL_INTERVAL_S`, `HEALTH_INTERVAL_S`, `IDLE_INTERVAL_S` | pool pass every 60 s, health every 5 s, idle stop every 60 s, each with `limactl` | hub decides (WP-01, WP-03); launcher carries out |
@@ -285,7 +286,7 @@ How free the devices were at 13:44 UTC, read from the Agent API's device list (`
 
 Defects found with these figures, each with its package:
 
-- (a) An unused work VM keeps its disk promise for its whole idle time (600 seconds, `WORKVM_IDLE_SECONDS`) while other tickets of the device wait for disk (`agent_hub/capacity/disk.py`): ML-15.
+- (a) An unused work VM keeps its disk promise for its whole idle time (600 seconds, `WORKVM_IDLE_SECONDS`) while other tickets of the device wait for disk (`agent_hub/capacity/disk.py`): ML-15, closed by ADR-2928 (its package says how).
 - (b) The hub grants one work start per device at a time, and each grant is held 10 to 15 seconds (`agent_hub/capacity/starts.py`, the `NOT EXISTS` of an open grant of the same device): ML-15.
 - (c) The device logs `held_back=none` (`workvm/manager.py` `_measured`, from its own queue), and the session sees only "Waiting for central VM assignment", though the ticket waited with the reason `disk` (`hub.work_start.reason`): ML-16.
 - (d) The job `capacity.rebalance` waits 150 ms to 2.1 s for its advisory lock (`agent_hub/capacity/rebalance.py` `_locked`, `pg_advisory_xact_lock` of the audit lock), above the 100 ms bound of every statement ([E-87](KONZEPT.md#e-87), ADR-1191), a priority 1 defect: ML-14, a bug fix of its own and never behind a switch.
@@ -332,7 +333,7 @@ State on 2026-12-24 (`develop` 0081b9a; #1894, #2160 and #2167 at `develop` f750
   - Of the conditions #2588 (`develop` 80a273b) names as not met, those of `central_images` and `child_anywhere` are open points of ML-05 and ML-17.
 - Not started, no pull request: steps 3 to 5 of the second part of ML-05 and ML-07 to ML-13.
   - The rest of ML-06 after its second part and #3176 has no merged code; whether another pull request of it exists is not verified.
-  - Defect a of ML-15: see its package.
+- Closed without code of its own: defect a of ML-15, by ADR-2928 (#2928), read on 2026-12-27 at `develop` 17e2d3b (see its package); with defect b nothing of ML-15 is left.
 - What runs on macOS is unchanged: the launcher is built and signed (ML-04) but installed on no device until ML-08, so every item of the tables above still runs there, the runner daemon included.
 "Release first" says whether a release must bring the devices first (E-89, [platform-release.md §1.2](runbooks/platform-release.md#12-a-release-that-raises-the-runner-version)); "Owner" says whether the package waits for a decision of ADR-2020 section 9.
 
@@ -368,9 +369,11 @@ State on 2026-12-24 (`develop` 0081b9a; #1894, #2160 and #2167 at `develop` f750
   - State: the first part, the hub's side, merged (#2231, `develop` 7e9a1ad), behind the switch `central_images` (its environments in `src/agent_hub/features.json`); #2579 (merged, `develop` f0ca32c) shortens the audit-lock span of its place pass (ADR-1191, [F-PR2579](hub-call-inventory/F-PR2579.md))
   - The second part is cut into five steps ([contracts/changes/ML-05.md](../../contracts/changes/ML-05.md), "Second part"); each step and what is open for it:
     - Step 1, the placed image builds in the device's desired state: merged (#3200, `develop` 564d32f); `GET /v1/device/state` carries `vm_images`, inert while no runner announces `vm.image_build` or `central.images` (`agent_runner/sync/ws.py`).
-    - Step 2, the image executor on the archive channel: in work (#3292, open draft); the executor takes the kind `vm_image` for the entries of `vm_images.stores`, reports `stored` and `refused`, and serves `GET /archive/v1/images/<sha256>` to the launcher's signed fetch, dormant until an executor announces `central.images`, which comes with step 4.
+    - Step 2, the image executor on the archive channel: merged (#3292), its review follow-up in #3342; the executor takes the kind `vm_image` for the entries of `vm_images.stores`, reports `stored` and `refused`, and serves `GET /archive/v1/images/<sha256>` to the launcher's signed fetch, dormant until an executor announces `central.images`, which comes with step 4.
     - Step 2, open: the bounds of an upload come from the hub's entry, which no root signs, so an executor stores at most 64 GiB per entry and checks every byte against the reported digest.
-    - Step 3, the builder inside the build VM (the chroot mode of the provisioning, a compressed qcow2): not started; open is the smoke parity of a golden image built inside a VM without KVM, whose boot test today needs a VM that runs the image.
+    - Step 3, the builder inside the build VM (the chroot mode of the provisioning, a compressed qcow2): in work (#3348, open draft); `images/provision/chroot-build.sh` with `agent_runner.vm.golden_chroot` runs the golden's own steps in a chroot of a build VM without KVM and leaves a compressed qcow2 with its SHA-256 and size, called by nothing until step 4.
+    - Step 3, measured in a test VM without KVM (`tr-15e00faa5b92`, 4 cores): 145.4 s, a qcow2 of 1.49 GiB.
+    - Step 3, open: `inspect`, the probes and `build.json` under the image's own kernel; the smoke that needs a booted guest (services, health, selftest, TUI, updates), so the parity with an image built the old way; the identity of the Lima default user in one image for every device; the build time in a build VM of a Mac.
     - Step 4, the device side in the loop of the central builds: not started; open are the root signature of an image order (unsigned today, `contracts/api/platform-image-builds.request.json`) and the delivery of the source commit into the build VM.
     - Step 5, today's runner consumes a published image: not started; open is the start time of a Lima VM from a local qcow2 on a Mac, not measured yet, and the release step.
   - Open: the timing scenes of the twelve request paths that count the occupancy run in the heavy test runs of their directories (`docs/platform/test-results.csv` holds the last result of each run)
@@ -437,12 +440,23 @@ State on 2026-12-24 (`develop` 0081b9a; #1894, #2160 and #2167 at `develop` f750
   - Owner: no
 - Package: ML-15
   - Title: The hub's work start grants: an unused work VM gives its disk promise back to a waiting ticket instead of holding it for its idle time (defect a), and a device gets several grants at once within its free room (defect b)
-  - State: defect b merged (#2232, `develop` 9292064), not behind a switch; the follow-ups of its reviews merged with #2651 (`develop` 7a85da7)
-  - Defect a, state on 2026-12-27 (`develop` 7d69364): `WorkVms.space_pass` (`agent_runner/workvm/manager.py`, [ADR-2928](adr/2928-a-device-takes-work-by-what-its-disk-really-holds.md)), a pass of the work VM area (`workvm/tasks.py`), gives disk back while the measured room of the device holds no further start (`diskfit.START_GIB`)
-    - What it gives back: one unused VM per pass, a ready pool entry, else a ready warm session VM, else the oldest stopped work VM
-    - Verified in the code and by `tests/platform/runner/workvm/test_disk_figures.py`: those three are given back one per pass while the room is short, and a running work VM is never ended (`space_pass` returns 0 when only it is left)
-    - Not given back: a running work VM nobody uses within its idle time (the hub's `decisions.idle.workvm_s`, 600 s as hub migration `20261221211500_device_decision` seeds it; a device's own value not verified); defect a as stated above (its disk promise held for that time while other tickets wait) is therefore not closed by `space_pass` alone
-    - Not verified: whether the hub's admission still holds that promise for the idle time since ADR-2928 (`agent_hub/capacity/disk.py` judges by measured figures less what the hub granted since), and any effect in production
+  - State: defect b merged (#2232, `develop` 9292064), not behind a switch; the follow-ups of its reviews merged with #2651 (`develop` 7a85da7); defect a closed by ADR-2928 (below); nothing of the package is left
+  - Defect a: closed on `develop` without a pull request of its own, read again on 2026-12-27 at `develop` 17e2d3b; no code is left, and ML-15 has no change document
+    - The hub holds no promise of a work VM for its idle time: [ADR-2928](adr/2928-a-device-takes-work-by-what-its-disk-really-holds.md) (#2928) judges a start by the measured free space less the reserve less what the hub granted since that measurement
+    - Code of that judgement: `agent_hub/capacity/disk.py` `judge_measured` and `agent_hub/scheduler/diskroom.py` `volume_rooms`; what the disks could still grow to decides nothing
+    - A grant counts only until the device's next measurement, at most `WINDOW` of 10 minutes (`diskroom.RESERVED_SQL`: `hub.work_start.granted_at` after `disk_measured_s` less `SKEW`)
+    - After that only the disk the VM really wrote counts, as the device measured it
+    - The device gives the disk of unused VMs back while a ticket waits for disk: `WorkVms.space_pass` (`agent_runner/workvm/manager.py`, ADR-2928 point 9)
+    - It deletes one unused VM per round while the measured room holds no further start (`diskfit.START_GIB`), so exactly while the hub places no start there
+    - Its order: a ready pool entry, else a ready warm session VM, else the oldest stopped work VM (`_drop_one_stopped`, one without unsaved work first)
+    - A work VM nobody uses is stopped before that, and `space_pass` then deletes it in a later round of the same loop (`workvm/tasks.py` runs `idle_pass` before `space_pass`)
+    - Who stops it: `idle_pass` after `decisions.idle.workvm_s` without use; `pause` at once for a suspended session without a running job (`workvm/session_state.py`)
+    - A VM of an ended session is deleted at once (`WorkVms.session_ended`)
+    - Verified in the code and by `tests/platform/runner/workvm/test_disk_figures.py` (`test_a_short_disk_gives_unused_vms_back_one_per_pass`): the three kinds go one per pass while the room is short, and a running work VM in use stays
+    - What keeps its disk, by design and not defect a: the running work VM of a working session within `decisions.idle.workvm_s` (600 s as hub migration `20261221211500_device_decision` seeds it), and one with a running job
+    - Why: a session between two tool calls keeps its services, containers and background processes (HOT-32, `WorkVms.give_way`), and running work is never ended (ADR-2928 point 9); ending such a VM earlier would need a decision of the owner against both
+    - Not verified: any effect in production
+    - A runner from before DISK-MEASURED.md (#1855) is still judged by its own figure `workvm_disk_room_mib` (`disk.judge`), which no runner of this repository reports any more
   - Depends on: none
   - Release first: no, the hub only; a fix of the admission, not behind a switch
   - Owner: no
@@ -486,6 +500,9 @@ State on 2026-12-24 (`develop` 0081b9a; #1894, #2160 and #2167 at `develop` f750
     - `agent_runner/workvm/placed_target.py` carries out `work_placements` (the reconcile step of that name) and joins the calls at the hint `work.call`
     - a running placement is not taken up again after a restart of the daemon: what makes a repeated call safe lives in memory only (`remote.RemoteServer`), so it ends with the reason `restart`
     - the hub takes the samples of a placed work VM from its target (`agent_hub/outbox/handlers_metrics.py`)
+  - Covered by, sixth part, no VM outlives its source: pull request #3319, inert until a device announces `work.placed` ([contracts/changes/ML-18-ORPHANED-PLACEMENTS.md](../../contracts/changes/ML-18-ORPHANED-PLACEMENTS.md))
+    - `placed_source.py` keeps an end without a VM row until the hub took it (runner migration `20261227132219_workvm_placement_end`) and reports every minute the placements it holds
+    - the hub ends a running placement two reports in a row do not name (`agent_hub/workplace/store.py` `held`, hub migration `20261227132217_work_placement_missing`)
   - Left, after the fifth part (each read again at `develop` 7d69364):
     - the announcement of `work.placed` with the raise file of the runner version (E-89), because no runner carries out a placed work VM before it announces the feature; the features the runner announces (`agent_runner/sync/ws.py`) do not name it
     - the scratch files of `remote.RemoteServer` sealed with the task's key (`agent_runner.sealfile`), so the target can bind a placement's scratch directory to its task (ADR-776 section 2b); `RemoteServer` still makes them with `tempfile.mkdtemp` below its scratch directory, unsealed (the source's own input files of `placed_source` are sealed)

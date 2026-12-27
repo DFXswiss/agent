@@ -57,8 +57,13 @@ def test_nothing_but_the_storage_names_the_new_tables() -> None:
     - The coordinator's carry-over and scoped Review 1 read the review records (`coordinator/carry.py`,
       `RECORD_CANDIDATES`, `RECORD_DUE`; `coordinator/scope.py`, `RECORD_FINDINGS`) only while `records_decide` is on
       (`tests/platform/hub/coordinator/test_carry.py`, `tests/platform/hub/coordinator/test_scope.py`).
+    - The proof of an unchanged base reads the comparison of the reviewed record (`coordinator/basehold.py`, `HELD`)
+      only while `records_decide` is on (ADR-3099; `tests/platform/hub/coordinator/test_carry.py`).
     - The start of the light checks reads the time of the clean Review 1 record of the head (`prflow/start.py`,
       `_STARTED`) only while `records_decide` is on (`tests/platform/hub/prflow/test_record_start.py`).
+    - The daily comparison of the recorded intents reads whether the record of a stored review was carried over from an
+      earlier head (`prflow/parity_store.py`, `REVIEWS`, ADR-2930) under no switch of the records: a review without a
+      record is read as before, and the comparison only reads (`tests/platform/hub/prflow/test_parity.py`).
     - The tree of the merge conditions reads the review records of the head and the harms of their merge blockers
       (`merging/conditions.py`, `REVIEWS`) only while `records_decide` is on
       (`tests/platform/hub/merging/test_merge_conditions.py`).
@@ -80,6 +85,7 @@ def test_nothing_but_the_storage_names_the_new_tables() -> None:
     )
     assert found == [
         "automerge/review_columns.py",
+        "coordinator/basehold.py",
         "coordinator/carry.py",
         "coordinator/scope.py",
         "coordinator/store.py",
@@ -90,6 +96,7 @@ def test_nothing_but_the_storage_names_the_new_tables() -> None:
         "merging/conditions.py",
         "merging/executor.py",
         "operations/local_ci_records.py",
+        "prflow/parity_store.py",
         "prflow/start.py",
         "pulls/review_carry.py",
         "pulls/store.py",

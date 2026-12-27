@@ -63,7 +63,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
-from collections.abc import Iterable, Iterator, Mapping, Sequence
+from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import ModuleType
@@ -157,7 +157,7 @@ def unrepaired(root: Path, start: str, base: str, held: Mapping[str, Any], now: 
     for commit in (start, base):
         if not longer:
             return {}
-        texts = results.times.entries_at(functools.partial(git, root), root, file, commit, form)
+        texts = results.times.entries_at(functools.partial(git, root), root, file, commit, results.with_entries)
         before = results.with_entries(table_at(root, commit), texts)
         longer = {
             name: until for name, until in longer.items() if until > before.get(name, results.EMPTY).ignored_until
@@ -203,15 +203,15 @@ def renewed(root: Path, start: str, base: str) -> dict[str, Any]:
             if newer and row > own.get(run, results.EMPTY) and not known(root, base, run, row):
                 own[run] = row
     ask = functools.partial(git, root)
-    added = results.times.branch_entries(ask, root, file, results.entries.TESTS, start=start, base=base)
+    added = results.times.branch_entries(ask, root, file, results.with_entries, start=start, base=base)
 
     @functools.cache
-    def list_at(commit: str) -> Mapping[str, Any]:
-        texts = results.times.entries_at(ask, root, file, commit, results.entries.TESTS)
-        found: Mapping[str, Any] = results.with_entries(dict(rows_at(root, commit)), texts)
+    def runs_at(commit: str) -> Collection[Any]:
+        texts = results.times.entries_at(ask, root, file, commit, results.with_entries)
+        found: Collection[Any] = results.times.runs_of(results.entries.TESTS, rows_at(root, commit), texts)
         return found
 
-    for run, values in results.times.runs_in(results.entries.TESTS, added, list_at):
+    for run, values in results.times.runs_in(results.entries.TESTS, added, runs_at):
         row = results.times.bare(results.Run(*values))
         own[run] = max(row, own.get(run, results.EMPTY))
     return own
