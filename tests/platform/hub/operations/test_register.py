@@ -464,6 +464,9 @@ CORE_PULL_TABLES = (
     # orchestration records for a pull request of a listed core repository (`repo_id` references `hub.core_repo`,
     # `org_id` set), metadata only
     "core_pull_intent",
+    # ADR-2915 (migration `20261226132046_core_head_light`): the state of the light checks the hub posted last on a head
+    # of a pull request of a listed core repository (`repo_id` references `hub.core_repo`, `org_id` set)
+    "core_head_light",
 )
 """The only plaintext pull request tables of the hub: those of ADR-1137 (2026-12-14) and its follow-ups."""
 BOUND_BY_PULL = frozenset({"core_pull_ignore"})

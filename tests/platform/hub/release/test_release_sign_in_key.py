@@ -117,8 +117,12 @@ def test_a_passkey_used_long_ago_is_reached_named_and_approves(checkpoints: Chec
     listed = [str(key["credential_id"]) for key in writer.browser.get(route).json()["sign_in_passkeys"]]
     assert (len(listed), listed[-1]) == (26, name)
     ten = writer.browser.get(f"{route}?limit=10").json()
-    assert (len(ten["sign_in_passkeys"]), ten["total"]) == (10, 26)
-    assert name not in [key["credential_id"] for key in ten["sign_in_passkeys"]]
+    assert [key["credential_id"] for key in ten["sign_in_passkeys"]] == listed[:10]
+    paged, after = listed[:10], ten["next_after"]
+    while after is not None:
+        page = writer.browser.get(f"{route}?limit=10&after={after}").json()
+        paged, after = paged + [key["credential_id"] for key in page["sign_in_passkeys"]], page["next_after"]
+    assert paged == listed
     chosen = writer.browser.get(f"{route}?limit=10&first={name}").json()["sign_in_passkeys"]
     assert (len(chosen), chosen[0]["credential_id"]) == (10, name)
     assert approve(checkpoints, writer, device, old, release)[1]["state"] == "ordered"

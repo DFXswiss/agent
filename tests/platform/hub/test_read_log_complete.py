@@ -71,7 +71,8 @@ def test_every_authenticated_get_writes_its_read_row(hub: HubHarness) -> None:
         key = client.key
         assert key is not None
         concrete = _PARAM_RE.sub(lambda _match: new_id(), path)
-        response = client.get(concrete, extensions={"contract": False})
+        # one request and so one row: the client does not follow the order of the summary (`conftest.SignedClient`)
+        response = client.get(concrete, extensions={"contract": False, "one_answer": True})
         assert response.status_code < 500, (path, response.status_code)
         actor = key.principal.principal_id
         expected.append((f"read.{spec.read_resource}", key.principal.actor_kind, None if actor is None else str(actor)))

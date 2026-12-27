@@ -23,6 +23,9 @@ from tests.platform.hub.test_read_log_complete import client_for
 # Response signatures cover the body, nonce and time of each answer; they differ between any two answers.
 PER_ANSWER = ("agent-",)
 MEASURED = "hub;dur=<measured>"
+ONE_ANSWER = {"one_answer": True}
+"""One request, one answer: the client does not follow the order of the summary (`conftest.SignedClient`), whose second
+answer is another one than the first a `HEAD` is compared with."""
 
 
 def hub_time_by_form(headers: dict[str, str]) -> dict[str, str]:
@@ -109,9 +112,9 @@ def test_head_answers_like_get_on_every_route_without_parameters(hub: HubHarness
             continue
         hub.clock.advance(61)  # a fresh minute of the anonymous limit for every pair
         caller = client(hub, spec.auth)
-        got = caller.get(path)
+        got = caller.get(path, extensions=ONE_ANSWER)
         head = caller.request("HEAD", path)
-        again = caller.get(path)
+        again = caller.get(path, extensions=ONE_ANSWER)
         assert head.content == b"", path
         if comparable(got) == comparable(again):
             assert comparable(head) == comparable(got), path

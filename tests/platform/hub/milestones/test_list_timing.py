@@ -36,6 +36,8 @@ ENDED, OLDER, ITEMS, TASKS = 50, 1_500, 50, 100
 DAYS = {"open": "2027-06-01", "at_risk": "2026-11-22", "overdue": "2026-11-01"}
 """A target day per state at the hub clock (2026-11-21T12:00) for a milestone with something live."""
 MILESTONES = "(SELECT id, row_number() OVER (ORDER BY id) - 1 AS n FROM hub.milestone WHERE org_id = %(org)s) AS m"
+V7 = "overlay(gen_random_uuid()::text placing '7' from 15 for 1)::uuid"
+"""SQL: a new UUIDv7 (the contracts take no other ID)."""
 WG_TASKS = (
     "(SELECT id, row_number() OVER (ORDER BY id) - 1 AS n FROM hub.task WHERE wg_id = %(wg)s"
     " ORDER BY id LIMIT %(tasks)s) AS t"
@@ -51,14 +53,14 @@ INSERT INTO hub.pr_link_watch (wg_id, epoch, tag, state, checked_at, polled_at)
 SELECT wg_id, epoch, tag, CASE WHEN outcome IS NULL THEN 'clean' ELSE 'merged' END, %(now)s, %(now)s
   FROM hub.pr_link WHERE wg_id = %(wg)s;
 INSERT INTO hub.milestone_pr (id, milestone_id, wg_id, epoch, tag, task_id, added_at, added_by)
-SELECT gen_random_uuid(), m.id, l.wg_id, l.epoch, l.tag, l.task_id, %(now)s, %(user)s
+SELECT {V7}, m.id, l.wg_id, l.epoch, l.tag, l.task_id, %(now)s, %(user)s
   FROM hub.pr_link l JOIN {MILESTONES} ON m.n = left(l.tag, 42)::numeric::bigint / %(prs)s
   WHERE l.wg_id = %(wg)s;
 INSERT INTO hub.milestone_item (id, milestone_id, org_id, position, created_at, created_by)
-SELECT gen_random_uuid(), m.id, %(org)s, i, %(now)s, %(user)s
+SELECT {V7}, m.id, %(org)s, i, %(now)s, %(user)s
   FROM {MILESTONES} CROSS JOIN generate_series(1, %(items)s) AS i WHERE m.id <> %(filled)s;
 INSERT INTO hub.milestone_task (id, milestone_id, task_id, added_at, added_by)
-SELECT gen_random_uuid(), m.id, t.id, %(now)s, %(user)s FROM {MILESTONES} CROSS JOIN {WG_TASKS}
+SELECT {V7}, m.id, t.id, %(now)s, %(user)s FROM {MILESTONES} CROSS JOIN {WG_TASKS}
 """
 SEEDED = (
     "hub.milestone",
