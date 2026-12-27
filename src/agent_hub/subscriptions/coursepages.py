@@ -1,9 +1,10 @@
 """The course of the summary, read in pages (ADR-2469 as amended by ADR-2721 point 10).
 
-A cold server needs a random read of the key of `hub.subscription_step` per subscription, and one statement for 200
-shared subscriptions took 120 to 189 ms cold (docs/platform/hub-call-inventory/F-PR2469.md). So the prepared rows
-(`stepcourse`) are read `PAGE` subscriptions at a time, each page in statements of its own (`read`), and the figures of
-the pages are summed in the order of the rows (`charts`, `stepcourse.Sums`): the same mean as one answer computes.
+A cold server needs a random read per subscription (the key of the step rows before, their packed row since ADR-3046),
+and one statement for 200 shared subscriptions took 120 to 189 ms cold (docs/platform/hub-call-inventory/F-PR2469.md).
+So the prepared rows (`stepcourse`) are read `PAGE` subscriptions at a time, each page in statements of its own
+(`read`), and the figures of the pages are summed in the order of the rows (`charts`, `stepcourse.Sums`): the same mean
+as one answer computes.
 
 One answer holds the course of every subscription: it is made outside the request (`agent_hub.subscriptions.orders`), so
 the course no longer comes in one request per page. `history_page` of the answer still says so in the form an earlier
