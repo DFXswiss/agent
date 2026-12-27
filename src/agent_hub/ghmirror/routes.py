@@ -44,7 +44,7 @@ from __future__ import annotations
 import asyncio
 import re
 from collections.abc import Callable
-from typing import Annotated, Any, NamedTuple, cast
+from typing import Annotated, Any, Final, NamedTuple, cast
 from uuid import UUID
 
 from fastapi import Path
@@ -173,6 +173,11 @@ def _repo(owner: str, name: str) -> str:
     return f"{owner}/{name}".lower()
 
 
+PROOF_AGE: Final = ("right_age",)
+"""The seconds since the last proof grow with every call and name no other content, so the read log leaves them out of
+the read key; a page, a delivery and an operation stay part of it (ADR-063 section 3, addendum of 2026-12-27)."""
+
+
 class Query(NamedTuple):
     """The query every read takes: the reading session and operation, the last delivery of an answer `projecting`, and
     the seconds since GitHub answered the read to the operation's identity."""
@@ -231,7 +236,13 @@ async def _session_read(
     return await _behind_the_gate(context, principal, work)
 
 
-@router.get(MIRROR + "/pulls/{number}", auth="device", right="device:wg", read_resource="device.github_mirror_pull")
+@router.get(
+    MIRROR + "/pulls/{number}",
+    auth="device",
+    right="device:wg",
+    read_resource="device.github_mirror_pull",
+    read_cursor=PROOF_AGE,
+)
 async def get_mirror_pull(
     context: Context,
     principal: ActiveDevice,
@@ -253,7 +264,7 @@ async def get_mirror_pull(
     auth="device",
     right="device:wg",
     read_resource="device.github_mirror_comments",
-    read_cursor=("after",),
+    read_cursor=PROOF_AGE,
 )
 async def get_mirror_comments(
     context: Context,
@@ -284,7 +295,7 @@ async def get_mirror_comments(
     auth="device",
     right="device:wg",
     read_resource="device.github_mirror_reviews",
-    read_cursor=("after",),
+    read_cursor=PROOF_AGE,
 )
 async def get_mirror_reviews(
     context: Context,
@@ -331,7 +342,13 @@ async def _commit_read(
     return await _behind_the_gate(context, principal, work)
 
 
-@router.get(MIRROR + "/checks", auth="device", right="device:wg", read_resource="device.github_mirror_checks")
+@router.get(
+    MIRROR + "/checks",
+    auth="device",
+    right="device:wg",
+    read_resource="device.github_mirror_checks",
+    read_cursor=PROOF_AGE,
+)
 async def get_mirror_checks(
     context: Context,
     principal: ActiveDevice,
@@ -349,7 +366,13 @@ async def get_mirror_checks(
     return await _commit_read(context, principal, of, (ref, number), runs=False)
 
 
-@router.get(MIRROR + "/actions/runs", auth="device", right="device:wg", read_resource="device.github_mirror_runs")
+@router.get(
+    MIRROR + "/actions/runs",
+    auth="device",
+    right="device:wg",
+    read_resource="device.github_mirror_runs",
+    read_cursor=PROOF_AGE,
+)
 async def get_mirror_runs(
     context: Context,
     principal: ActiveDevice,
@@ -389,7 +412,7 @@ def _page(base: str | None, direction: str | None, page: str | None, per_page: s
     auth="device",
     right="device:wg",
     read_resource="device.github_mirror_pulls",
-    read_cursor=("page",),
+    read_cursor=PROOF_AGE,
 )
 async def get_mirror_pulls(
     context: Context,

@@ -41,6 +41,7 @@ from agent_runner.crypto.ids import uuid7
 from agent_runner.crypto.invite import invite_secrets, parse_code
 from agent_runner.encoding import b64u_decode
 from agent_runner.errors import RunnerError
+from agent_runner.httpshare import AsyncClient
 from agent_runner.identity import (
     Device,
     DeviceKeys,
@@ -113,9 +114,7 @@ def parse_hub_config(data: object) -> HubConfig:
 async def fetch_hub_config(hub_url: str, transport: httpx.AsyncBaseTransport | None) -> HubConfig:
     """`GET /v1/config` without signatures (anonymous); no redirects, no proxy, at most 1 MiB."""
     origin = hub_origin(hub_url)
-    async with httpx.AsyncClient(
-        transport=transport, follow_redirects=False, timeout=TIMEOUT_S, trust_env=False
-    ) as client:
+    async with AsyncClient(transport=transport, follow_redirects=False, timeout=TIMEOUT_S, trust_env=False) as client:
         try:
             async with client.stream(
                 "GET", origin.base_url + CONFIG_TARGET, headers={"Accept-Encoding": "identity"}

@@ -84,7 +84,7 @@ import httpx
 
 from agent_runner import bulkio, hub_binding
 from agent_runner.github import gitobj, objects, quota, ready_shapes, rights, vendor_names
-from agent_runner.httpshare import tls_context
+from agent_runner.httpshare import AsyncClient, tls_context
 
 TOKEN_RE = re.compile(r"^[!-~]{1,4096}$")
 """A GitHub token as stored and sent: printable ASCII without spaces, at most 4096 characters."""
@@ -593,7 +593,7 @@ class GitHubClient:
         self.wall = wall
         self.sleep = sleep
         self.gate = gate
-        self._client = httpx.AsyncClient(
+        self._client = AsyncClient(
             transport=transport,
             follow_redirects=False,
             timeout=timeout,
@@ -997,7 +997,10 @@ class GitHubClient:
             refused = self._refusal(status, answer_headers, data, exhausted)
             if refused.kind == "rate_limited" and _held():  # GitHub's own refusal holds as the scheduler's would
                 self.gate.budget(resource).waited(lane, refused.retry_after or 0.0)
-            raise refused
+            try:
+                raise refused
+            finally:  # its traceback holds this frame: the name would keep both bodies in a cycle (`httpshare`)
+                del refused
 
     async def graphql(self, query: str, variables: Mapping[str, object]) -> dict[str, Any]:
         """One GraphQL request (`graphql_url`, the same headers and refusals as `request`) and its `data`. GitHub
@@ -1117,7 +1120,10 @@ class GitHubClient:
                 refused = self._refusal(response.status_code, response.headers, _safe(raw[:MAX_BODY_BYTES]), exhausted)
                 if refused.kind == "rate_limited":
                     self.gate.budget("core").waited(lane, refused.retry_after or 0.0)
-                raise refused
+                try:
+                    raise refused
+                finally:  # no cycle (`_ask`)
+                    del refused
             finally:
                 await response.aclose()
         except httpx.HTTPError as error:
@@ -1161,7 +1167,10 @@ class GitHubClient:
                     )
                     if refused.kind == "rate_limited":
                         self.gate.budget("core").waited(lane, refused.retry_after or 0.0)
-                    raise refused
+                    try:
+                        raise refused
+                    finally:  # no cycle (`_ask`)
+                        del refused
                 total = 0
                 async for chunk in response.aiter_bytes():
                     total += len(chunk)

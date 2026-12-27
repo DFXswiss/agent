@@ -445,9 +445,9 @@ GET /v1/device/github-mirror/{owner}/{name}/issues/{number}/comments,8.6,2026-12
 
 GET /v1/device/github-mirror/{owner}/{name}/pulls,7.1,2026-12-26T23:24:50.865Z,
 
-GET /v1/device/github-mirror/{owner}/{name}/pulls/{number},7.1,2026-12-26T22:22:53.030Z,
+GET /v1/device/github-mirror/{owner}/{name}/pulls/{number},7.5,2026-12-26T23:24:55.383Z,
 
-GET /v1/device/github-mirror/{owner}/{name}/pulls/{number}/reviews,7.3,2026-12-26T22:23:01.634Z,
+GET /v1/device/github-mirror/{owner}/{name}/pulls/{number}/reviews,8.5,2026-12-26T23:24:59.810Z,
 
 GET /v1/device/guest-links,2.9,2026-12-26T10:15:24.575Z,
 
@@ -819,9 +819,9 @@ GET /v1/orgs/{org}/boards/{board}/backlog,9.1,2026-12-26T10:17:36.363Z,
 
 GET /v1/orgs/{org}/boards/{board}/backlog/tasks,3.7,2026-12-26T09:29:58.179Z,
 
-GET /v1/orgs/{org}/boards/{board}/columns/{column}/cards,7.2,2026-12-26T10:17:36.829Z,
+GET /v1/orgs/{org}/boards/{board}/columns/{column}/cards,15.5,2026-12-26T20:03:49.213Z,
 
-GET /v1/orgs/{org}/boards/{board}/lanes,4.2,2026-12-26T10:17:37.283Z,
+GET /v1/orgs/{org}/boards/{board}/lanes,11.1,2026-12-26T20:03:56.920Z,
 
 GET /v1/orgs/{org}/boards/{board}/reports/velocity,5.0,2026-12-26T10:17:37.929Z,
 
@@ -829,9 +829,9 @@ GET /v1/orgs/{org}/boards/{board}/sprints,2.1,2026-12-26T09:29:58.593Z,
 
 POST /v1/orgs/{org}/boards/{board}/unarchive,3.8,2026-12-26T10:21:23.126Z,
 
-GET /v1/orgs/{org}/boards/{board}/view,5.0,2026-12-26T09:29:57.708Z,
+GET /v1/orgs/{org}/boards/{board}/view,6.3,2026-12-26T20:04:13.076Z,
 
-GET /v1/orgs/{org}/catch-up,4.7,2026-12-26T11:01:39.015Z,
+GET /v1/orgs/{org}/catch-up,9.6,2026-12-26T22:23:59.700Z,
 
 GET /v1/orgs/{org}/costs,9.6,2026-12-26T09:25:34.203Z,
 
@@ -980,6 +980,8 @@ GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}/todos,2.6,2026-12-26T10:19:07.3
 GET /v1/orgs/{org}/quotas,3.6,2026-12-26T11:05:23.115Z,
 
 GET /v1/orgs/{org}/records/{record}/findings,3.0,2026-12-26T10:19:07.319Z,
+
+GET /v1/orgs/{org}/release-reviews,0,0,
 
 GET /v1/orgs/{org}/repairs/{owner}/{name},3.1,2026-12-25T14:54:40.206Z,
 

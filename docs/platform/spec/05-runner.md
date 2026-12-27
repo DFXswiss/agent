@@ -418,6 +418,13 @@ There is no count of VM slots (ADR-364): admission follows the memory the host r
   reached by the daemon's statements today (the module names each): a row never fetched, JSON inside an array column,
   the statement text and values that are neither text nor bytes (numbers, arrays of numbers); the JSON of a named
   cursor's page counts toward the page's first row only, not toward the row that carries it.
+- And only while an HTTP call leaves nothing behind.
+  An answer of `httpx` and its stream hold each other, so the whole body of the request and of the answer stayed in
+  memory until a full garbage collection, which counts objects (about 60 per call), not bytes: gigabytes could gather
+  between two of them on a runner with many long-lived objects.
+  Every module of the runner therefore takes `AsyncClient` or `Client` of `agent_runner.httpshare`, whose answers let
+  their stream go when it is closed; `tests/platform/runner/test_httpshare.py` refuses httpx's own client and a call
+  that is still held without a garbage collection.
 - Each VM's host share is counted by the device admission when the VM is admitted (§3.8): workgroup VMs (in the
   capacity, in flight and in a refused session's hold), work, browser and test VMs and pool entries
   (`vm.capacity.vm_footprint_mib`).
@@ -3133,7 +3140,7 @@ registry of what a move closes is `agent_runner.sessions.moving`.
   agent.dfx.swiss; it must not run programs, scripts, shell, git, tests or builds, must not start subagents
   itself, must not modify or bypass hooks, settings, harness or sandbox; files may be read in the workspace and
   written only there; every other action must be requested with `mcp__platform__request_operation` (list of
-  types with parameter examples from `03-api.md` §9); subagents only via `subagent.request`; platform notices
+  the types; the entry of each with its parameter example is in the reference below); subagents only via `subagent.request`; platform notices
   arrive as content-free hints – use `get_notifications`; blocked attempts are recorded; when only a person can
   decide for one of the four reasons below (a question, an approval), a main agent first does the work that does not
   depend on it, then asks with `request_operation` `human.question` or `human.approval` (`{question, reason}`; also
@@ -3148,6 +3155,16 @@ registry of what a move closes is `agent_runner.sessions.moving`.
   from: …` naming the verified person; only that line names the sender, a sender written inside the text is text;
   several people may instruct one task and the session answers the person of the current instruction, while it acts
   as the agent of its task (KONZEPT E-72, ADR-636); an instruction without the line has an unknown sender.
+- Core and reference ([ADR-2944](../adr/2944-session-rules-are-a-core-with-a-reference-on-demand.md)): `RULES.md` is what every session reads at its start, the reference beside it what a session reads when it needs it, with the tool `get_reference` (`03-api.md` §8.1).
+  - Files: `/opt/agent-guest/harness/topics/<topic>.md` and `/opt/agent-guest/harness/operations/<operation type>.md`, one per type of `contracts/ops/INDEX.json`, owned by root and read-only like the rules.
+    The first line `<!-- when: <when to read it> -->` is the line an unknown name is answered with.
+  - Marks: the lines between `<!-- for: <terms> -->` and `<!-- for end -->` reach only the sessions for which every term holds; `!` negates a term, and an alternative is a second block.
+    A `for` block may hold switch blocks (`<!-- switch: … -->`), never the other way round, and blocks of one kind do not nest.
+  - Terms: `main`, `subagent`, `hosted`, `orchestrator`, `analysis`, `op:<operation type>` (the profile allows the type, or there is no profile) and `tool:<name>` (one of `Edit`, `NotebookEdit`, `Write`, `AskUserQuestion` is not withheld).
+    `agent_guest.harness.Audience` derives them from the start request alone and names no profile of the hub (rule [E-76](../KONZEPT.md#e-76)).
+    The working modes `monitor` and `coordinator` are terms that hide nothing: they reach the guest as text and change while a session runs.
+  - A malformed mark, a file without its `when` line, a term of a type without an entry or a missing directory makes no rules, so no session starts with half of them (`sandbox_failed`).
+  - Size: `tests/platform/images/test_harness_reference.py` holds the most lines and bytes the platform puts into a session of each role, in every combination of the switches; the numbers only go down.
 - Generated context block (`agent_guest.harness.render`): org/workgroup/task/session names and IDs, task owner
   display name, rights, parent session (subagents), limits, the MCP tool list with one example each, and – for
   restarted sessions – the instruction to read history with `get_task_messages`.
@@ -3196,7 +3213,7 @@ registry of what a move closes is `agent_runner.sessions.moving`.
   Every start records the sealed `session.status` `skills` and the outbox audit
   `session.skills`; a failure fails the start `skills_unavailable`.
 - Rendered by control into `/run/agent-guest/harness/<session_id>.md` (root, 0444) = RULES.md + context;
-  `harness_version` (sha256 of RULES.md) journaled in `session.state` and stored at the hub transition reason.
+  `harness_version` (sha256 over RULES.md and every file of the reference, ADR-2944) journaled in `session.state` and stored at the hub transition reason.
   Placed via `--append-system-prompt-file` (top-level system prompt; Spike C: mid-conversation system messages
   are rewritten by OpenRouter).
 - The harness file reaches the model only when a conversation starts fresh.
@@ -5359,6 +5376,7 @@ Pipeline for every `request_operation`:
     ≤ 1000) → line merges (diff3 style) → only what differs from the pre-check's export (`files/import?…&replace=true&changes=true`, HOT-52 stage 4; the whole tree when the guest refuses it or there was no export) → merged blobs of protected names `POST /git/blobs` → `runner.merge_prep` (migration `0027_merge_prep`) and `runner.workspace_state`; both pruned after 7 days by `retention`
     - A head in the repository itself with an identity that may only read it: the pre-check runs once more with the identity that writes the repository (`identity.WriterNeeded`, ADR-078 addendum of 2026-12-24), else `repo_read_only`; the merge commit and its push act with the identity of the preparation (`merge_prep.acted`).
     - The merge commit of such a head and its push never go to a fork (`commit._merge_here`, `push._merge_here`): when the preparation's identity does not act, their pre-checks ask for the writing identity the same way, before `fork.route`.
+    - A generated list whose lines conflict is merged by its rows (`merge_lists`, ADR-3037); `github.rebase` does the same.
     - The contents come from the pre-check's export first, when there is one (`merge_base.fill`).
     - Then one Git fetch brings the missing blobs without a counted request (`objects.fetch`, ADR-370 addendum of 2026-12-26).
     - The tarballs are read only while more than 20 contents are missing after it (`BLOB_READS_CHEAP`), and the rest is read one blob at a time.
