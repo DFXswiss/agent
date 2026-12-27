@@ -99,6 +99,7 @@ It is a `ScopedReaderApp` over E2 when the settings of the DFX Agent App exist, 
   A delivery `pull_request` `opened` or `edited` whose text does not have the line first triggers it: at most one read and one write per judgement and at most `RETRY_MAX` 16 judgements.
   No new exit (the hub call inventory F-PR2319).
 - Amended on 2026-12-24: #2441 adds one caller to E2, the job `prflow.dispatch` (`agent_hub.prflow.dispatch.Dispatcher`), only while the switches `hub_pr_orchestration` and `records_decide` are on.
+- Amended on 2026-12-26: #2915 adds one caller to E2, the job `prflow.ci_status` (`agent_hub.prflow.cistatus.StatusWriter`), every 15 s while the switches `hub_pr_orchestration`, `records_decide`, `github_mirror` and `github_mirror_checks_model` are on.
 - Amended on 2026-12-24: #2549 adds one caller to E2, the job `records.outside_light` (`agent_hub.records.outside_light.Dispatches`, role `coordinator`, operation `actions.dispatch`), only while the switch `pull_records_outside_hub` acts; it sends H-77 for a pull request outside the core list.
   With the role `coordinator` and the existing operation `actions.dispatch` it sends H-77, `POST /repos/{o}/{r}/actions/workflows/{file}/dispatches`, once per light workflow of a marked intent `ci_dispatch` or `ci_recover`, and nothing else (`Dispatcher._call`); it reads nothing at GitHub.
   Each marked intent is sent at most once (`prflow.live` leaves it out), at most `LIMIT` 100 per page and `PAGES` 10 pages per pass every 30 s; no new exit.
@@ -154,8 +155,8 @@ One row per distinct call site: one endpoint in one function.
 | H-03 | src/agent_hub/github_access.py | `__call__` | REST | `GET /installation/repositories?per_page=100&page=` | Timer: passes that call `Scope.refresh_installed` | Once per `INSTALLED_SECONDS` 300 s × pages ≤ 10 | Reader App installation token, core bucket; no guard | In-memory scope of repositories the hub may use | 5 min; a removed repository must stop being read |
 | H-04 | src/agent_hub/dfx_app/provider.py | `verify` | REST | `GET /app` | Timer `dfx_app.verify` and `_fresh` before a token | Once per 300 s job pass | App JWT of DFX Agent App; provider guard | Identity binding (App ID and slug) | ≤ `VERIFY_SECONDS` 600 s |
 | H-05 | src/agent_hub/dfx_app/provider.py | `verify` | REST | `GET /app/installations/{id}` | Same as H-04 | Once per 300 s job pass | App JWT of DFX Agent App; provider guard | Installation, account, permissions, suspension | ≤ 600 s |
-| H-06 | src/agent_hub/dfx_app/provider.py | `_head_checked` | REST | `GET /app/installations/{id}` (head read installation) | Timer `dfx_app.verify`, switch `head_read_installation` | Once per 300 s while the switch is on (note 3) | App JWT of DFX Agent App | Verified head read installation | ≤ 600 s |
-| H-06a | src/agent_hub/dfx_app/provider.py | `verify_further` | REST | `GET /app/installations/{id}` (further installation, ADR-2842), then its H-08 and H-09 | Timer `dfx_app.verify`, once before the first `installed_repositories` | Once per 300 s and further installation | App JWT of DFX Agent App; the installation's own guard | Verified installation and its repositories | ≤ 600 s |
+| H-06 | src/agent_hub/dfx_app/provider.py | `_named` (`_head_checked`) | REST | `GET /app/installations/{id}` (head read installation) | Timer `dfx_app.verify`, switch `head_read_installation` | Once per 300 s while the switch is on (note 3) | App JWT of DFX Agent App | Verified head read installation | ≤ 600 s |
+| H-06a | src/agent_hub/dfx_app/provider.py | `_named` (`verify_further`) | REST | `GET /app/installations/{id}` (further installation, ADR-2842), then its H-08 and H-09 | Timer `dfx_app.verify`; `installed_repositories` (note 4) | Once per 300 s and further installation | App JWT of DFX Agent App; the installation's own guard | Verified installation and its repositories | ≤ 600 s |
 | H-07 | src/agent_hub/dfx_app/provider.py | `_token` | REST | `POST /app/installations/{id}/access_tokens` with one repository | First use of an operation on a repository and renewal | Once per (role, operation, repository) per about 55 min | App JWT of DFX Agent App; provider guard | Least-privilege token in memory | Until 300 s before expiry |
 | H-08 | src/agent_hub/dfx_app/provider.py | `_installed` | REST | `POST /app/installations/{id}/access_tokens` (metadata) | `installed_repositories` from each scope, and H-06 | Once per 300 s per scope object (note 4) | App JWT of DFX Agent App; provider guard | Token for H-09, used once | Minutes |
 | H-09 | src/agent_hub/dfx_app/provider.py | `_installed` | REST | `GET /installation/repositories?per_page=100&page=` | Same as H-08 | Once per 300 s per scope × pages ≤ 10 | DFX Agent App installation token (metadata), core bucket | Scope of the reader and of the merge writer | 5 min |
@@ -249,6 +250,7 @@ One row per distinct call site: one endpoint in one function.
 | H-101 | src/agent_hub/automerge/rules/migrations.py | `_listing` | REST | `GET …/contents/{parent of a series directory}` at the base, then `GET …/git/trees/{sha}` | Facts build of a pull that changes a migration | 2 per declared series per build | Reader, core bucket, 304 free (note 1) | Fact `migrations`: the file names of the base | Minutes |
 | H-102 | src/agent_hub/automerge/rules/migrations.py | `_required` | REST | `GET …/git/blobs/{sha}` | The same build, for the new files of an ID series | Once per blob SHA, ≤ `MAX_NEW` 500, no ETag | Reader, core bucket, always counted (note 1) | The `-- requires:` lines per blob, kept without other content | Immutable |
 | H-103 | src/agent_hub/automerge/rules/migrations.py | `_released` | REST | `GET …/contents/{series directory}/released.txt` at the base | The same build, when the pull renames a migration of the base | 1 per series with a rename | Reader, core bucket, 304 free (note 1) | Whether a repair moves a released file | Minutes |
+| H-104 | src/agent_hub/prflow/cistatus.py | `StatusWriter.post` | REST | `POST /repos/{o}/{r}/statuses/{sha}` | `prflow.ci_status` 15 s, an entry that differs from the last one posted (#2915) | Once per change of the state of a head's light checks, about 4 per head; ≤ `POSTS` 15 per pass | WRITE; DFX Agent App `status.hub` | Status `agent/light-checks` on the head | Not replaceable |
 
 Notes:
 
@@ -258,6 +260,8 @@ Notes:
 2. In reader-App mode each job keeps its own client: the pull reader (shared with the facts build, the carry and the scope), `glance.stages` and `centralbuilds.loop`, so three tokens.
 3. H-06 and the head-read variant of H-08, H-09 and H-13 send nothing while the switch `head_read_installation` of `src/agent_hub/features.json` is off.
 4. In the mode of the shared provider there are two `Scope` objects, the process scope and the merge executor's own (`merging/jobs.py` `wire`), each reading every 300 s.
+   After an answer that may lack a further installation's repositories (ADR-2842), and after a failed one, a scope reads again after `INSTALLED_RETRY_SECONDS` 30 s.
+   Until every named further installation had a definite answer since the start or a refusal, each of these reads asks for them as well (H-06a).
 5. `Reconcile` asks `rateLimit`, `databaseId`, `isPrivate`, `defaultBranchRef`, `issues.totalCount` and `guardFile` (every `GUARD_SECONDS` 600).
    Per listed branch it asks `oid` and `statusCheckRollup{state contexts}`.
    Per pull it asks `number title isDraft state createdAt updatedAt baseRefName headRefName headRefOid mergeable reviewDecision author labels comments.totalCount statusCheckRollup.state`.
@@ -304,6 +308,7 @@ Notes:
 13. `agent_core` is the legacy hub with its own entry point `agent-core` (`pyproject.toml`).
     The code is complete, but nothing in these trees says whether it is still deployed.
 14. The provider's roles `coordinator` and `approval` (`status.hub`, `actions.*`, `pull.lifecycle`, `pull.comment`, `approval.check`) have no caller in `src/agent_hub`.
+    Amended on 2026-12-26: `status.hub` has one, the job `prflow.ci_status` (H-104, #2915).
     Only `reader`, `heads.read` and the writer role are used.
     Amended on 2026-12-23: #2319 gives the role `coordinator` its first caller, the job `pulls.page_link` with the operation `pull.text` (section 1, callers of E2).
     Amended on 2026-12-24: #2531 gives the operation `pull.lifecycle` a caller behind the switch `pull_records_outside_hub`, the writer `prflow.ready_writer` (H-73).
@@ -338,6 +343,7 @@ Notes:
 | `HOLD_SECONDS`, `MAX_WAIT_SECONDS` | `pulls/github_app.py` | 60 s, 24 h | Hold after a rate-limit answer without a time; cap of a named time |
 | `GUARD_SECONDS` | `pulls/reader.py` | 600 s | The `guardFile` part of H-10 |
 | `LISTS_SECONDS` | `pulls/reader.py` | 300 s | H-100 per repository (#2784) |
+| `INTERVAL_SECONDS`, `POSTS`, `RETRY_FIRST`, `RETRY_MAX` | `prflow/cistatus.py` | 15 s, 15, 30 s, 15 min | H-104 (#2915) |
 | `MERGEABLE_DELAYS` | `pulls/reader.py` | 2, 4, 8, 16, 30 s, then 30 s | Re-read of a pull while `mergeable` is `UNKNOWN` |
 | `TAKE` | `pulls/reader.py` | 100 | Queue keys read per pass |
 | `DEFAULT_MIN_INTERVAL`, `DEFAULT_BOUND` | `pulls/queue.py` | 3.0 s, 10,000 | Minimum gap between two reads of one key; queue size |
@@ -477,6 +483,7 @@ Amended on 2026-12-26 (#3054): also the files of its pull are no longer read aga
 | H-100 | ≤ 12 per hour × repositories with a list, 0 while no list changes |
 | H-101, H-103 | Builds of pulls that change a migration × (2 per series, plus 1 per series with a rename), mostly 304 |
 | H-102 | Once per blob SHA of a new migration |
+| H-104 | About 4 per head of an open pull request: waits, started, runs, ended; ≤ 60 per minute |
 
 Notes to the formulas:
 
@@ -549,6 +556,8 @@ All writes are rows of the inventory table; none can be replaced by a delivery.
   - H-76: re-run failed jobs.
   - H-77: workflow dispatch.
   - H-82: approve a fork's run.
+- **The entry of the light checks** (#2915, `prflow.ci_status`):
+  - H-104: the commit status `agent/light-checks`.
 - **Legacy hub:**
   - H-87: create an issue.
   - H-90: add assignees.
@@ -669,6 +678,7 @@ The packages are those of ADR-2032 section 9; `-` means the row stays unchanged.
 | H-101 | `c-event` | `push` to the base branch that names a path of a series directory | Once after such a push; the names are kept | S6 |
 | H-102 | `c-key` | No delivery carries a blob | Once per blob, only its requirements kept | S6 |
 | H-103 | `c-event` | `push` to the base branch that names the path | Once after such a push; the parsed result is kept | S6 |
+| H-104 | `write` | Its own `status` delivery confirms it | The write; it reads no GitHub answer, its runs come from the `workflow_run` deliveries of the mirror (#2915) | - |
 
 Notes to the verdicts:
 

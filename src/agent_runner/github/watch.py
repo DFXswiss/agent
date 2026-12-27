@@ -73,7 +73,7 @@ every watching session in every live state itself, and computes nothing of a con
    then the row is renewed (new head and time, so a new notice ID). A new head on a tip whose conflict row stands is
    the same conflict: only the row's head moves and it is not told again on that tip.
 4. **Delivery** of a row that was not told, by the state of the session:
-   - `idle`, `suspended`: handed over at once (`_hand`, resumed when suspended);
+   - `idle`: handed over at once (`_hand`); `suspended`: resumed, and handed over by the round that finds it `idle`;
    - `working` and the start states after the agent came up (`agent_starting`, `prompt_delivering`): handed to the
      guest at once (`_hand`). The guest holds a prompt of a working session until the turn ends and meanwhile tells the
      agent with every tool answer to end its turn (`agent_guest.waiting`, #498): the turn is never interrupted and the
@@ -248,7 +248,8 @@ from agent_runner.operations.rules import branch_valid
 from agent_runner.orgs.keys import load_scope_key
 from agent_runner.prompts import queue, speaker
 from agent_runner.prompts.deliver import HOLD_S
-from agent_runner.prompts.resume import RESUMED, vm_running
+from agent_runner.prompts.resume import vm_running
+from agent_runner.prompts.wake import wake_aside
 from agent_runner.sessions import records
 from agent_runner.sessions.env import SessionEnv
 from agent_runner.sessions.records import LocalSession
@@ -776,21 +777,23 @@ async def _waits(deliverer: Any, session_id: str) -> bool:
 
 async def _ready(deliverer: Any, session_id: str) -> bool:
     """The session may take a notice now (`_hand`): live on this device in `ACTIVE` or `HELD`, no pause holding it, no
-    prompt of a person waiting for it (`_waits`: that one comes first), and resumed when it was suspended."""
+    prompt of a person waiting for it (`_waits`: that one comes first), and resumed when it was suspended - `_waits`
+    then holds the notice back until the resumed agent is ready and the session `idle` (`prompts.wake.wake_aside`)."""
     env: SessionEnv = deliverer.env
     async with env.transaction() as conn:
         session = await records.get(conn, session_id)
     if session is None or credit.deferred(env, session) or await _waits(deliverer, session_id):
         return False
     # the resume (a VM start) runs without the session's lock: an instruction never waits for it
-    return session.state != "suspended" or await deliverer.resumer.resume(session) == RESUMED
+    return session.state != "suspended" or await wake_aside(deliverer, session)
 
 
 async def _hand(deliverer: Any, session_id: str, prompt_id: str, text: str, actor: str | None) -> bool:
-    """Hand a notice to a live session of this device (step 4): an `idle`/`suspended` one (resumed for it), or one in
-    `HELD`, whose guest holds it until the agent can take it. False when it must wait for a later round: a prompt of a
-    person waits - also one that arrived while the session was resumed (checked again before and inside the lock) -, a
-    pause holds the session, the deliverer's lock is taken, the guest refused."""
+    """Hand a notice to a live session of this device (step 4): an `idle` one (a `suspended` one is resumed for it and
+    takes it once `idle`, in a later round), or one in `HELD`, whose guest holds it until the agent can take it. False
+    when it must wait for a later round: the session was only resumed now, a prompt of a person waits - also one that
+    arrived while the session was resumed (checked again before and inside the lock) -, a pause holds the session, the
+    deliverer's lock is taken, the guest refused."""
     env: SessionEnv = deliverer.env
     if not await _ready(deliverer, session_id) or (lock := deliverer.lock(session_id)).locked():
         return False
@@ -1421,17 +1424,23 @@ async def _rule_of(kept: Memory, client: GitHubClient, repo: str, base_ref: str,
     kept.rules_asked.add(key)
     known = kept.rules.get(key)
     if known is not None and known[0] == tip:
-        return await asyncio.shield(known[1])
+        try:
+            return await asyncio.shield(known[1])
+        finally:  # no cycle with the traceback of its failure (`GitHubClient._ask`)
+            del known
     reading: asyncio.Future[tuple[Any, str]] = asyncio.get_running_loop().create_future()
     kept.rules[key] = (tip, reading)
     try:
         found = await pull_text.rule_with_digest(client, repo, base_ref)
     except BaseException as error:
         kept.rules.pop(key, None)  # the next round reads again (a newer read in flight is then only read once more)
-        failed = error if isinstance(error, GitHubError) else GitHubError("unreachable", cause=type(error).__name__)
-        reading.set_exception(failed)
-        reading.exception()  # every round that waits gets it raised; nobody must retrieve it
-        raise
+        unread = GitHubError("unreachable", cause=type(error).__name__)
+        try:
+            reading.set_exception(error if isinstance(error, GitHubError) else unread)
+            reading.exception()  # every round that waits gets it raised; nobody must retrieve it
+            raise
+        finally:
+            del reading
     reading.set_result(found)
     return found
 

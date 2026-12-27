@@ -26,6 +26,7 @@ from .kit import FakeFlow, Wire
 
 LOGIN = "01930060-0000-7000-8000-000000000301"
 SESSION = "01930060-0000-7000-8000-000000000302"
+BROWSER = "br-0123456789ab"
 
 
 def run(main: Callable[[], Coroutine[Any, Any, None]]) -> None:
@@ -51,13 +52,18 @@ def final(flow: FakeFlow) -> dict[str, Any]:
         {"kind": "desktop", "id": LOGIN},
         {"kind": "login", "id": "nope"},
         {"kind": "login", "id": LOGIN, "x": 1},
+        {"kind": "login", "id": LOGIN, "browser_id": BROWSER},  # only a session has a browser
+        {"kind": "session", "id": SESSION, "browser_id": None},
+        {"kind": "session", "id": SESSION, "browser_id": "br-1"},
+        {"kind": "session", "browser_id": BROWSER},
     ],
 )
 def test_a_malformed_body_is_upstream_error(body: dict[str, Any]) -> None:
     flow = FakeFlow(body)
     run(lambda: vnc_open(flow))  # type: ignore[arg-type]
     assert flow.responses == [({"step": "failed", "code": "upstream_error"}, True)]
-    assert target({"kind": "session", "id": SESSION}) == ("session", SESSION)
+    assert target({"kind": "session", "id": SESSION}) == ("session", SESSION, None)
+    assert target({"kind": "session", "id": SESSION, "browser_id": BROWSER}) == ("session", SESSION, BROWSER)
 
 
 def test_an_agent_never_takes_a_screen_over() -> None:
@@ -140,7 +146,7 @@ def test_the_dedicated_mac_of_a_session_is_a_target(monkeypatch: pytest.MonkeyPa
 
     run(main)
     assert [session for session, _check in asked] == [SESSION, SESSION]
-    assert target({"kind": "mac", "id": SESSION}) == ("mac", SESSION)
+    assert target({"kind": "mac", "id": SESSION}) == ("mac", SESSION, None)
 
 
 async def _offered(
@@ -374,7 +380,7 @@ class Browsers:
         yield None
 
 
-def _session(monkeypatch: pytest.MonkeyPatch, browsers: Browsers | None, **flow_options: Any) -> FakeFlow:
+def _session(monkeypatch: pytest.MonkeyPatch, browsers: Browsers | None, **named: str) -> FakeFlow:
     async def get(conn: Any, session_id: str) -> Any:
         if browsers is None or browsers.owner is None:
             return None
@@ -382,7 +388,7 @@ def _session(monkeypatch: pytest.MonkeyPatch, browsers: Browsers | None, **flow_
 
     monkeypatch.setattr(vnc_requests, "browsers_for", lambda context: browsers)
     monkeypatch.setattr("agent_runner.sessions.records.get", get)
-    flow = FakeFlow({"kind": "session", "id": SESSION}, **flow_options)
+    flow = FakeFlow({"kind": "session", "id": SESSION, **named})
     flow.context.vnc_options = opts()
     run(lambda: vnc_open(flow))  # type: ignore[arg-type]
     return flow
@@ -406,6 +412,19 @@ def test_the_platform_browser_of_a_session_is_offered_to_its_task_owner_only(mon
     assert browsers.held == []
     gone = Browsers("alice", (None, vm), None)
     assert final(_session(monkeypatch, gone)) == {"step": "done", "reason": "ended"}  # the browser session closed
+
+
+def test_a_request_that_names_a_browser_gets_that_browser_only(monkeypatch: pytest.MonkeyPatch) -> None:
+    """ADR-106 section 3a: the person pressed the button at one browser session; another one that took its place before
+    the device answers is never offered, and nothing starts in it."""
+    vm = SimpleNamespace(id="wvm-1")
+    replaced = Browsers("alice", (SimpleNamespace(browser_id="br-ba9876543210"), vm))
+    assert final(_session(monkeypatch, replaced, browser_id=BROWSER))["code"] == "no_screen"
+    assert replaced.shell_calls == []
+    shown = Browsers("alice", (SimpleNamespace(browser_id=BROWSER), vm), None)
+    flow = _session(monkeypatch, shown, browser_id=BROWSER)
+    assert flow.responses[0][0]["step"] == "vnc"
+    assert final(flow) == {"step": "done", "reason": "ended"}
 
 
 def test_the_viewer_double_authenticates_and_clicks() -> None:

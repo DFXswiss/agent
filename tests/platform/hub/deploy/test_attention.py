@@ -423,3 +423,27 @@ def test_the_job_derives_a_lost_record(bench: Bench) -> None:
     assert _sweep(bench) == 0
     assert _records(bench, target) == [(scene.reader.id, request)]
     assert len(_told(bench)) == 1
+
+
+@pytest.mark.parametrize("page", [1, 2, 3, 200])
+def test_the_job_looks_at_every_open_proposal_page_by_page(
+    bench: Bench, monkeypatch: pytest.MonkeyPatch, page: int
+) -> None:
+    """The look follows its cursor over proposals that expire at the same moment, over two of one target with the same
+    expiry and to a later expiry, at every page size, also when the last page is full; an expired proposal and one that
+    expires at this moment are not in it."""
+    monkeypatch.setattr(attention, "OPEN_PAGE", page)
+    now = bench.hub.clock()
+    same = [bench.created()[0] for _ in range(4)]
+    for target in same:
+        _stored(bench, target, 1, kind="proposal", request="a1" * 32, received=now)
+    _stored(bench, same[0], 2, kind="proposal", request="b2" * 32, received=now)
+    with bench.hub.pool.connection() as connection:
+        assert attention.due(connection, now) == sorted(UUID(target) for target in same)
+    bench.hub.clock.advance(60)
+    later = bench.created()[0]
+    _stored(bench, later, 1, kind="proposal", request="c3" * 32, received=now)
+    with bench.hub.pool.connection() as connection:
+        assert attention.due(connection, now) == sorted(UUID(target) for target in (*same, later))
+        assert attention.due(connection, now + timedelta(hours=1)) == [UUID(later)]
+        assert attention.due(connection, now + timedelta(hours=1, seconds=60)) == []

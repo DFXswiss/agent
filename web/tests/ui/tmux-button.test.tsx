@@ -8,13 +8,8 @@ import { createI18n } from '../../src/core/i18n';
 import { putSession, putTasks, type TaskRow } from '../../src/core/store/slices/tasks';
 import { I18nProvider } from '../../src/ui/i18n';
 import { TaskScreen } from '../../src/ui/screens/task/TaskScreen';
-import {
-  HANDLER_WAIT_MS,
-  INSTALL_COMMAND,
-  NO_PANE,
-  tmuxLink,
-  useTmux,
-} from '../../src/ui/task-tabs/sessions/TmuxButton';
+import { NO_PANE, tmuxLink, useTmux } from '../../src/ui/task-tabs/sessions/TmuxButton';
+import { HANDLER_WAIT_MS, INSTALL_COMMAND } from '../../src/ui/window-link';
 import { sessionRow, taskRow, taskWorld } from '../core/tasks/world';
 import { MAIN, mount, TASK } from './chat-world';
 

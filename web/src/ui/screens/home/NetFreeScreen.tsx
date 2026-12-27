@@ -5,8 +5,9 @@
 // - the design's head "Home" with "Capture task" and "New task with agent";
 // - the organization card with the five task states as its tiles (`OrgCard.tsx`), the page's one summary (C14: five
 //   figures);
-// - "Model availability", the compact workspace figure and its trend (`ModelAvailability.tsx`, the prototype's
-//   `PROTO.modelAvailability(true)`; the full chart with its ranges and preview is the one of "My subscriptions");
+// - the reader's open steps across every organization (`OpenStepList`, ADR-2911), shown only while there is one;
+// - "Model availability", the compact workspace figure and, one below the other, the two charts of "My subscriptions"
+//   (`ModelAvailability.tsx`; ADR-1189 §11);
 // - the open deploy requests that wait for the reader (`DeployApprovalList`, ADR-849 section 7);
 // - "Waiting for you" and "My tasks" (`HomeCards.tsx`);
 // - one quiet line with "Situations", the way to the hub's situations of the open tasks at their sub-page
@@ -15,8 +16,8 @@
 //   "Devices: net free" with its charts).
 //
 // The figures of "Model availability" come from the reads "My subscriptions" makes, with the same rights
-// (`useSubscriptionsRead`: `GET /v1/me/subscriptions` and `/v1/me/subscriptions/summary`, the course of 24 hours); a
-// locked session signs in again. An address of the situation view of before (`?show=…`, `?by=person`) opens the
+// (`useAvailabilityRead`: the subscriptions, the hub's summary with the course of the chosen range and, beside them, the
+// token use per hour); a locked session signs in again. An address of the situation view of before (`?show=…`, `?by=person`) opens the
 // sub-page of that list, and `?new=1` "New task" of the workgroup the old composer preselected.
 import '../../../core/i18n/lazy/home';
 import { Link, Navigate, useParams, useSearchParams } from 'react-router-dom';
@@ -34,6 +35,7 @@ import { useDirectory, useOrgView } from '../tasks/hooks';
 import { DeployApprovalList } from './DeployApprovals';
 import { HEAD_BUTTON, HEAD_PRIMARY, HomeCards } from './HomeCards';
 import { ModelAvailability, useAvailabilityRead } from './ModelAvailability';
+import { OpenStepList } from './OpenSteps';
 import { OrgCard } from './OrgCard';
 import '../../../core/i18n/lazy/tickets';
 
@@ -93,6 +95,8 @@ export function HomeNetFreeScreen() {
       {view.state !== null && view.userId !== null && (
         <OrgCard org={org} state={view.state} userId={view.userId} directory={directory} />
       )}
+      {/* what only the reader can do, across every organization (ADR-2911) */}
+      <OpenStepList org={org} />
       <ModelAvailability state={state} />
       {/* the open deploy requests that wait for the reader's approval, like a decision of a task (ADR-849 section 7),
           as on the start page with the switch off */}

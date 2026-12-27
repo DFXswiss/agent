@@ -531,6 +531,21 @@ async def acknowledge(conn: AsyncConnection[Any], acked_through: int) -> None:
     await set_state(conn, PUSHED, str(acked_through))
 
 
+async def due(conn: AsyncConnection[Any]) -> bool:
+    """Whether a push has anything to do: an item after `pushed_origin_seq`, a scope queue it may release, or a state it
+    has to report (`sync_fatal`, a position not known yet)."""
+    cur = await conn.execute(
+        "WITH state AS (SELECT (SELECT value::bigint FROM runner.sync_state WHERE key = %s) AS pushed)"
+        " SELECT pushed IS NULL OR EXISTS (SELECT 1 FROM runner.outbox WHERE origin_seq > pushed)"
+        " OR EXISTS (SELECT 1 FROM runner.outbox_held)"
+        " OR EXISTS (SELECT 1 FROM runner.sync_state WHERE key = %s) FROM state",
+        (PUSHED, FATAL),
+    )
+    row = await cur.fetchone()
+    assert row is not None
+    return bool(row[0])
+
+
 async def rewind(conn: AsyncConnection[Any], expected: int) -> None:
     """`origin_seq_gap`: the hub expects `expected` next, so the next push starts there (under the outbox lock, so a
     concurrent `prune` sees the rewound position)."""

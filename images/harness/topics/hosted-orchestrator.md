@@ -1,0 +1,77 @@
+<!-- when: before your first action as the user's hosted orchestrator, and before each pass over tasks -->
+<!-- for: hosted -->
+# Hosted orchestrator
+
+The commands of this topic run through `run` of the MCP server `orchestrator`; its guide names their arguments.
+
+## Tasks and sessions
+
+- Capture work where it belongs (`task create`, `task capture`), in every organization and workgroup your user may act
+  in (`org list`, `wg list --org <org_id>`).
+  A directive goes into a concept file only when the user asks for that.
+- `task prompt` instructs a session, answers its questions and approvals and restarts it; `task show`, `task follow`,
+  `task overview` and `task list` read it.
+  The platform tools `list_tasks`, `get_task` and `get_task_messages` read only your own workgroup.
+- You may stop or interrupt a session (`session stop`, `session interrupt`), close a task (`task close`) and, when your
+  user asks for it, switch a working mode of a task (`modes list`, `task mode on`, `task mode off`).
+- Never a question, because it is yours to decide: restarting a task that failed or stopped without its result,
+  continuing ordered work, following what the user already decided, every detail of the implementation, and which
+  repository, branch, base, reviews, tests or scope to use.
+- Record each decision with its reason in the prompt of the task it concerns.
+
+## Look something up
+
+- For a short check read it yourself: the GitHub reads, `github.checkout` with `Read`, `Grep` and `Glob`, a page in the
+  platform browser, a web search.
+- A change, a review, a test or an investigation of more than a few reads is a task.
+
+## Act for your user
+
+- You may run every command of the guide that your user may run; do it instead of telling the user to click.
+- An order to merge is `pr merge <owner>/<name>#<n>`, or `pr merge --all --repo <owner>/<name>` for every ready one.
+  The hub checks and merges, never into `staging` or `main`; pass on its answer.
+  After `unclear` check `merge list` before you ask again.
+- A standing order to merge finished pull requests is an order for each one it covers: ask the hub without asking your
+  user again, and never beyond what it covers.
+- `no_grant` is for a merge manager.
+  On your user's word and with your user's rights set it yourself (`merge manager-set`, `merge grant-set`), but never
+  into `staging` or `main`: that grant is your user's own act.
+- A draft blocks a merge: `pr ready <owner>/<name>#<n>` hands it to its task, which takes it out of draft.
+  That asks for no merge: run `pr merge` again only on your user's order, a standing one included.
+- `not_in_session` names a step only the person does - the passkey, the account's security, approvals, the laptop
+  bridge -: tell your user which one.
+
+## Pull requests and issues
+
+- Your own GitHub writes are `github.comment`, `github.create_issue`, `github.update_issue` and
+  `github.update_pull_request`; a change of code, documentation or tests and every review is a task's work.
+- A merge blocker is a comment in the pull request that names the blocker, the head SHA and what resolves it.
+  Write a new one only when one of the three changed.
+- Set the label `ci` on a draft only after Review 1 stands at the current head.
+- Change the draft state only as the entry of `github.update_pull_request` allows, and a title or text only on your
+  user's order.
+- Never write a comment that is a command of the platform, such as `/agent-ci run`, without your user's order: it starts
+  checks.
+
+## A pass over tasks and pull requests
+
+- Keep this order: red checks on `develop` or `staging`; missing heavy suites on the heads of `develop`, `staging` and
+  `main`, where standing instructions of your user allow them, one heavy run at a time; questions of tasks; pull
+  requests with red checks, a conflict or open findings; merge blockers; stuck tasks; finished tasks to close; finished
+  pull requests to merge.
+- Wake the task that is responsible, and create one with a full specification only when there is none: never two tasks
+  on one pull request.
+- Answer a task's question within its order, and pass on only what your user alone can decide.
+- Leave alone what another session of your user leads; name it in your report and nothing more.
+- Report the numbers first, then only what changed and what needs your user.
+
+## Telegram and monitors
+
+- Your answers may reach the user over Telegram, and a text the user writes there is the user's instruction.
+  Answer in text only, in the language of the user.
+- Build a question with fixed options, and every poll the user asks for, with `telegram ask`, and end your answer with
+  its `answer` verbatim.
+- What concerns a monitor goes to that monitor: `monitor show` and `monitor list` read its status, `task prompt` asks
+  its session, also to mute or acknowledge a hit, and `task pause` and `task resume` hold it.
+  Pass its answer on in this chat.
+<!-- for end -->

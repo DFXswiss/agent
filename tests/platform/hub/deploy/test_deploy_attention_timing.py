@@ -15,10 +15,10 @@ later one, the last one with `LAST` records left, and the list of a member witho
 same counters for every org of the caller, the violation V14), the two device writes that derive a target's records
 (`POST .../proposals`, `PUT .../status`), and the two member writes that derive them since #1925 (`PUT .../ask` and
 `POST .../retire` of a target with an open request). The job `deploy.attention` is held to the same bound per
-statement: the three statements of its look for due targets (`attention.due`: `_EXPIRED`, `_OPEN` and one page of
-`_LOST_PAGE`) and the derivation of one target whose ten records stand (`attention.refresh`), each timed `CALLS` times
-in a transaction rolled back. Every one of them stays below 100 ms, and the suite's statement guard holds every
-statement to the same bound.
+statement: the three statements of its look for due targets (`attention.due`: `_EXPIRED`, one page of `_OPEN_PAGE`,
+the first and one in the middle, and one page of `_LOST_PAGE`) and the derivation of one target whose ten records stand
+(`attention.refresh`), each timed `CALLS` times in a transaction rolled back. Every one of them stays below 100 ms, and
+the suite's statement guard holds every statement to the same bound.
 """
 
 from __future__ import annotations
@@ -275,20 +275,28 @@ def test_the_deploy_attention_reads_and_writes_stay_below_100_ms(
         (OPEN * ASKED // 2,),
     ).fetchone()
     assert middle is not None
+    halfway = owner.execute(
+        "SELECT not_after, target_id FROM hub.deploy_entry WHERE kind = 'proposal' AND not_after > %s"
+        " ORDER BY not_after, target_id OFFSET %s LIMIT 1",
+        (hub.clock(), OPEN // 2),
+    ).fetchone()
+    assert halfway is not None
     with hub.pool.connection() as connection:
         started = time.perf_counter()
         found = attention.due(connection, hub.clock())
         print("ms the whole look of one pass (every page, not one statement)", (time.perf_counter() - started) * 1000)
-        # the open targets, the scene's own and the retired ones of the retire call (whose proposals `_OPEN` still
-        # names; their derivation finds no open request), none of them to end
+        # the open targets, the scene's own and the retired ones of the retire call (whose proposals `_OPEN_PAGE`
+        # still names; their derivation finds no open request), none of them to end
         assert len(found) == OPEN + 1 + state["retired"]
         now = {"now": hub.clock()}
         measured["job deploy.attention: the expired records (_EXPIRED)"] = timed_statement(
             connection, lambda c: c.execute(attention._EXPIRED, now).fetchall()
         )
-        measured["job deploy.attention: the open proposals (_OPEN)"] = timed_statement(
-            connection, lambda c: c.execute(attention._OPEN, now).fetchall()
-        )
+        for name, cursor in (("the first", (now["now"], attention._LAST)), ("a middle", halfway)):
+            measured[f"job deploy.attention: {name} page of the open proposals (_OPEN_PAGE)"] = timed_statement(
+                connection,
+                lambda c, cursor=cursor: c.execute(attention._OPEN_PAGE, (*cursor, attention.OPEN_PAGE)).fetchall(),
+            )
         measured["job deploy.attention: one page of the access look (_LOST_PAGE)"] = timed_statement(
             connection, lambda c: c.execute(attention._LOST_PAGE, (*middle, attention.LOST_PAGE)).fetchall()
         )

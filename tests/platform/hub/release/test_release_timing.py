@@ -4,7 +4,8 @@ the hub's own records only: the trusted configuration from memory (`release.trus
 primary keys.
 
 Volume: `REQUESTS` release requests of other workgroups and of other pull requests of the scene's workgroup, each with
-two approvals, `FACTS` kept facts of other organizations, beside the scene's release pull request with its facts.
+two approvals, `FACTS` kept facts of other organizations and `KEYS` sign-in and as many dedicated approval passkeys of
+other people, beside the scene's release pull request with its facts.
 Calls (each `CALLS` times after `WARM`, measured by the auto-fix timing test's timer around the whole ASGI stack):
 `GET` of the pull request with `SHOWN` requests; `POST` of a first approval (the request reset outside the timer
 before each call), of an idempotent repetition, and of the second approval that orders the merge (request and merge
@@ -46,6 +47,7 @@ from tests.platform.hub.release.support import (
     pull_facts,
     release_text,
     scene_release,
+    sign_in_key,
 )
 
 CALLS, WARM = 100, 10
@@ -66,9 +68,26 @@ INSERT INTO hub.core_pull_change (id, org_id, repo_id, number, at, kind, from_va
 SELECT {V7}, %(org)s, %(repo)s, CASE WHEN n %% 10 = 0 THEN %(number)s ELSE 2000 + n %% 500 END,
   %(now)s - interval '1 day' - n * interval '1 second', CASE WHEN n %% 3 = 0 THEN 'closed' ELSE 'head' END,
   repeat('a', 40), repeat('b', 40), 'read' FROM generate_series(1, %(changes)s) n;
-ANALYZE hub.release_request, hub.release_approval, hub.release_fact, hub.core_pull_change
+INSERT INTO hub.passkey (credential_id, user_id, public_key, created_at, last_used_at)
+SELECT decode(md5('p' || n), 'hex'), {V7}, '\\x04'::bytea || decode(repeat('ab', 64), 'hex'), %(now)s, %(now)s
+  FROM generate_series(1, %(keys)s) n;
+INSERT INTO hub.approval_passkey (credential_id, user_id, public_key, sign_count, created_at)
+SELECT decode(md5('a' || n), 'hex'), {V7}, '\\x04'::bytea || decode(repeat('cd', 64), 'hex'), 0, %(now)s
+  FROM generate_series(1, %(keys)s) n;
+ANALYZE hub.release_request, hub.release_approval, hub.release_fact, hub.core_pull_change, hub.passkey,
+  hub.approval_passkey
 """
-SEEDED = ("hub.release_request", "hub.release_approval", "hub.release_fact", "hub.core_pull_change")
+SEEDED = (
+    "hub.release_request",
+    "hub.release_approval",
+    "hub.release_fact",
+    "hub.core_pull_change",
+    "hub.passkey",
+    "hub.approval_passkey",
+)
+KEYS = 100_000
+"""Sign-in passkeys and as many dedicated approval passkeys of other people: every statement that counts, verifies or
+lists an approval probes both tables by their primary keys (`auth.approval_keys`)."""
 CHANGES = 100_000
 """Recorded changes of the reader (`hub.core_pull_change`) of the repository, a tenth of them of the release pull
 request, all before the measured request was created: the history probes of ADR-1821 section 6 read past them."""
@@ -105,7 +124,7 @@ def _volume(
             owner.execute(
                 statement,
                 {"wg": str(scene.wg), "number": NUMBER, "now": hub.clock(), "user": writer.id}
-                | {"requests": REQUESTS, "facts": FACTS, "changes": CHANGES}
+                | {"requests": REQUESTS, "facts": FACTS, "changes": CHANGES, "keys": KEYS}
                 | {"org": checkpoints.outbox.desk.org, "repo": repo_id(checkpoints)},
             )
     quiet(migrated_db, *SEEDED)
@@ -128,7 +147,7 @@ def test_every_route_and_the_executor_check_stay_below_100_ms(
 ) -> None:
     writer, device, timer = _volume(checkpoints, owner, migrated_db, monkeypatch)
     hub = checkpoints.outbox.hub
-    first, second = enroll(checkpoints, writer.id), enroll(checkpoints, writer.id)
+    first, second = enroll(checkpoints, writer.id), sign_in_key(checkpoints, writer.id)  # one key of each table
     release = release_text(hub.clock())
     seq, signed = device.propose(release)
     one, two = first.approve(release), second.approve(release)
@@ -321,10 +340,11 @@ def _rid(release: str) -> str:
 def test_the_one_approval_that_stores_and_orders_stays_below_100_ms(
     checkpoints: Checkpoints, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The live threshold: one call stores the request and its approval and creates the merge request."""
+    """The live threshold: one call with the person's sign-in passkey stores the request and its approval and creates
+    the merge request."""
     assert gate.REQUIRED == 1
     writer, device, timer = _volume(checkpoints, owner, migrated_db, monkeypatch)
-    key = enroll(checkpoints, writer.id)
+    key = sign_in_key(checkpoints, writer.id)
     release = release_text(checkpoints.outbox.hub.clock())
     seq, signed = device.propose(release)
     device.deliver(release, fingerprint_of(key), writer.id)

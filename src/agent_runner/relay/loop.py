@@ -24,6 +24,9 @@ One `Relay` per central executor (`relay.tasks.executor_named`, with `RELAY_URL`
    reading of the windows an answer carried; observations dropped at the bound of `book.Reports` are logged. The
    memories of reported refusals and readings keep only listed sessions and readings younger than `WINDOW_S`.
 
+Between steps 4 and 5 the pass takes the grants of the placed test runs that asked for model access (`runs`, ADR-2970):
+listed, issued, limited and ended on their own, resolved as a session's, and put into the same book beside them.
+
 The loop decides nothing: which access a session runs on is the hub's order, which grant counts is the hub's list.
 """
 
@@ -38,6 +41,7 @@ from agent_runner.crypto.errors import CryptoError
 from agent_runner.model import orders
 from agent_runner.relay import book as books
 from agent_runner.relay import families, grants
+from agent_runner.relay import runs as placed
 
 TARGET = "/v1/device/relay-grants"
 PASS_S = 30.0
@@ -144,6 +148,9 @@ class Relay:
     """The clock of the last `quota` reading sent, by access key; only readings younger than `WINDOW_S`."""
     pending: dict[str, str] = field(default_factory=dict)
     """The grant the hub stored for a session that its list does not name yet (the desired state with it follows)."""
+    runs: placed.Runs | None = None
+    """The grants of the placed test runs (ADR-2970); None: this relay serves sessions only."""
+    run_entries: placed.Entries = field(default_factory=lambda: ({}, {}))
 
     async def run_pass(self, desired: Mapping[str, Any] | None) -> None:
         if not books.present(desired):
@@ -169,10 +176,27 @@ class Relay:
             for session_id, grant_id in targets.items()
         }
         await self._report_refusals(served)
-        self.book.replace({value[2]: (grant_id, value[0]) for grant_id, value in live.items()}, served)
+        run_grants, run_served = await self._run_entries(desired, now)
+        session_grants = {value[2]: (grant_id, value[0]) for grant_id, value in live.items()}
+        self.book.replace({**run_grants, **session_grants}, {**run_served, **served})
         self.refused = {session_id: seq for session_id, seq in self.refused.items() if session_id in listed}
         self.windows = {key: at for key, at in self.windows.items() if self.clock() - at < WINDOW_S}
         await self.flush()
+
+    async def _run_entries(self, desired: Mapping[str, Any] | None, now: datetime) -> placed.Entries:
+        """What the book holds of the placed test runs (`runs`); a failure of theirs never holds the sessions back:
+        the entries of the last pass stay, each still bounded by its own end."""
+        if self.runs is None or desired is None:
+            return {}, {}
+
+        async def served(item: books.Listed, grant_id: str) -> books.Served:
+            return await resolve(item, grant_id, self.resolver)
+
+        try:
+            self.run_entries = await self.runs.run_pass(desired, served, now)
+        except Exception as exc:
+            self.log(f"relay.runs_failed error={type(exc).__name__}")
+        return self.run_entries
 
     def _targets(
         self, listed: Mapping[str, books.Listed], held: Mapping[str, tuple[str, str, bytes]]
@@ -267,7 +291,9 @@ class Relay:
             self.refused[item.session_id] = item.seq
 
     async def flush(self) -> None:
-        """Write what the HTTP threads observed (module docstring, step 6)."""
+        """Write what the HTTP threads observed (module docstring, step 6), and what the runs used."""
+        if self.runs is not None:
+            await self.runs.flush()
         dropped = self.reports.dropped()
         if dropped:
             self.log(f"relay.reports_dropped count={dropped}")

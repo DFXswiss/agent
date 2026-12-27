@@ -2,6 +2,7 @@
 Title: the first eight characters of the session id, then " - ", then the title.
 The rule of this text is CONTRIBUTING.md, section "Pull request text"; the platform refuses a text that breaks it.
 A pull request whose changed files all end with .md replaces both sections with the single line "Production impact: none - docs only".
+When the platform refuses the labels in bold (summary_labels), write EN: and DE: plain, each alone on its line above its text.
 -->
 
 **EN:** <!-- at most four plain English sentences: what changes and why -->

@@ -1,6 +1,5 @@
 {
   "title": "Angebote und Preise",
-  "lead": "Alles, was ein Agent zum selbstständigen Arbeiten braucht – und was es kostet.",
   "environments.title": "Was ein Agent bekommt",
   "environments.ubuntu.title": "Eine Ubuntu-VM auf Anforderung",
   "environments.ubuntu.body": "Root-Rechte und Internet: installieren, bauen, testen, Dienste betreiben.",
@@ -30,7 +29,7 @@
   "mac.task.minimum": "Wegen der macOS-Lizenz wird jede Zuteilung eines Mac mini mit mindestens {hours} Stunden berechnet; eine Zuteilung kostet also mindestens {charge}.",
   "calc.title": "Was kosten Ihre Agenten?",
   "calc.open": "Kosten Ihrer Agenten berechnen",
-  "calc.lead": "Wählen Sie, wie viel Arbeitsspeicher ein Agent braucht und wie viele Agenten selbstständig laufen sollen. Die Plattform berechnet die Pakete und die Kosten.",
+  "calc.lead": "Die Plattform berechnet die Pakete und die Kosten aus dem Arbeitsspeicher je Agent und der Zahl der Agenten.",
   "calc.ram": "Arbeitsspeicher pro Agent",
   "calc.agents": "Anzahl Agenten",
   "calc.agents.invalid": "Geben Sie eine ganze Zahl von {min} bis {max} ein.",

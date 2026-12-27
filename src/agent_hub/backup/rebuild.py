@@ -80,9 +80,14 @@ KEPT_COUNTS = frozenset(
 """The kept counts of the task counters (ADR-108 section 1b, `agent_hub.tasks.kept`)."""
 NOT_PROJECTED = frozenset(
     {
+        "audit_count",
+        "audit_count_cursor",
         "audit_piece_window",
+        "audit_prefix_count",
         "audit_read_wait",
         "gh_delivery_gap",
+        "operation_count",
+        "operation_count_delta",
         "session_figure",
         "session_figure_delta",
         "session_open_count",
@@ -109,6 +114,12 @@ functions write (the triggers of `hub.session` and the fold of the job `monitori
 rebuild runs without changing their sums. The same holds for the figures of the sessions `session_figure` and
 `session_figure_delta` (the triggers of `hub.session`, `hub.usage_counter`, `hub.charge` and `hub.operation` and the
 fold of the job `analysis.session_figures`, migration `20261226123000_session_figures`).
+The same holds for the counts of the audit `audit_count` and `audit_prefix_count` and their cursor
+`audit_count_cursor` (the job `audit.counts`, migration `20261226113000_audit_counts`), derived from the append-only
+`hub.audit` by the owner's function.
+The same holds for the numbers of the operations `operation_count` and `operation_count_delta` (the triggers of
+`hub.operation` and the fold of the job `analysis.operation_counts`, migration
+`20261226160742_operation_counts`).
 And the gaps of GitHub's list of deliveries `gh_delivery_gap`, which only the
 job `deliveryledger.compare` writes (`agent_hub.deliveryledger`, migration `20261222182000_github_delivery_ledger`):
 the writer may insert a gap and set its `closed_at` and `closed_by` once, a column grant that is no right to lock the
