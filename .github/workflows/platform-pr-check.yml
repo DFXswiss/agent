@@ -1036,7 +1036,7 @@ jobs:
             exit 1
           fi
       # The result of a head of develop as the commit status `light checks of develop`, which auto-release-pr.yaml
-      # posted `pending` on it (ADR-957, addendum "Every head of develop gets its light result"): the release pull request
+      # posted `pending` on it (ADR-957, addendum "Every head of develop gets its light result"): the pull request
       # develop -> staging shows it, so a run that is missing, waiting or cancelled never reads as passed. A dispatch by
       # hand counts only for the head it checked. Pinned whole by tests/platform/dispatch_status.py; it runs no code of
       # the head.

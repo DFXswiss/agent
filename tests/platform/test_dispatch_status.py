@@ -67,9 +67,9 @@ def status_steps(job: dict[str, Any]) -> list[dict[str, Any]]:
 
 
 def test_the_light_result_of_a_head_of_develop_has_exactly_its_two_steps() -> None:
-    """ADR-957, addendum: the release automation posts `pending` last, the job `check` the result, also after a failed or
-    cancelled part; no other step posts the context, and it is no check run's name, no required check and no context of
-    a dispatched run, so it never holds a merge through a ruleset."""
+    """ADR-957, addendum: the release automation posts `pending` last, the job `check` the result, also after a failed
+    or cancelled part; no other step posts the context, and it is no check run's name, no required check and no context
+    of a dispatched run, so it never holds a merge through a ruleset."""
     found = [
         (path.name, job_name, step["name"])
         for path in sorted(WORKFLOWS.glob("*.y*ml"))
