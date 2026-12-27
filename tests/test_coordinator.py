@@ -2010,6 +2010,22 @@ def test_a38_report_keeps_failed_cancelled_and_pending_strict(
     assert observation.kind == expected
 
 
+def test_the_hubs_entry_of_the_light_checks_is_no_check() -> None:
+    from agent_cli.coordinator_github import _classify_rollup_and_inventory
+
+    entry = {"context": "agent/light-checks", "state": "PENDING"}
+    checks = [{"name": "tests", "status": "COMPLETED", "conclusion": "SUCCESS"}]
+    latest = {
+        ".github/workflows/ci.yml|pull_request": {
+            "path": ".github/workflows/ci.yml",
+            "status": "completed",
+            "conclusion": "success",
+        }
+    }
+    alone = _classify_rollup_and_inventory(checks, latest)
+    assert _classify_rollup_and_inventory([*checks, entry], latest) == alone
+
+
 def test_failed_workflow_log_redacts_token_crossing_output_cut() -> None:
     from agent_cli.coordinator_github import fetch_failure_logs
 
