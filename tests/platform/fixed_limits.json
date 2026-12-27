@@ -3271,7 +3271,6 @@
   },
   "src/agent_hub/prflow/cistatus.py": {
    "_CODE.sub('_', error.code.lower())[:40]": "size",
-   "_reason(head, now)[:140]": "external",
    "said[:140]": "external"
   },
   "src/agent_hub/prflow/dispatch.py": {
