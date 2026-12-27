@@ -294,6 +294,31 @@ def test_a_newer_login_that_wins_over_a_refused_renewal_is_not_reported(store_ds
 
 
 @EVERY_LOGIN
+def test_a_new_login_that_does_not_open_is_not_judged_by_the_one_before(store_dsn: str, kind: str, owner: str) -> None:
+    """A login without a refresh token ends soon, and a new one is stored under a key this device does not hold. The end
+    of the old one is no need of the new one: the hub would count it for that (`agent_hub.models.access.LOGIN_CAUSES`)
+    and cross from an own login to the organization's subscriptions without a consent."""
+
+    async def body(scene: Scene, provider: Provider) -> None:
+        provider.refused = set()
+        primary = kind == PROGRAM_KIND and owner == ALICE
+        ends = {**login_of(kind, "0"), "expires_at": time_text(NOW + 3600)}
+        del ends["refresh_token"]
+        scene.hub.add(ends, owner=owner, kind=kind, primary=primary, version=2, record_id=scene.id)
+        await scene.tick(NOW)
+        assert await scene.causes() == ["token_expiring"]
+        before = await scene.items()
+        scene.hub.add(
+            login_of(kind, "new"), owner=owner, kind=kind, primary=primary, version=3, epoch=2, record_id=scene.id
+        )
+        for at in range(int(NOW + POLL_S), int(NOW + 7200), 300):
+            await scene.tick(float(at))
+        assert await scene.items() == before
+
+    run(store_dsn, kind, owner, body)
+
+
+@EVERY_LOGIN
 def test_a_need_stays_while_the_renewal_fails_for_a_passing_reason_and_ends_with_the_next_reading(
     store_dsn: str, kind: str, owner: str
 ) -> None:
