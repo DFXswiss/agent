@@ -1,6 +1,6 @@
 import react from '@vitejs/plugin-react';
 import { readFileSync } from 'node:fs';
-const WEB = '/workspace/repos/dfxswiss/agent/web';
+const WEB = process.env.WEB ?? '/workspace/repos/dfxswiss/agent/web';
 const S = '/root/shots';
 export default {
   root: S,
