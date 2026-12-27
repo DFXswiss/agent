@@ -91,7 +91,7 @@ def _listed(connection: Any, device: UUID, switches: Switches, now: datetime) ->
     # continuations of the early-stop check (#2194) the room left after all five, the notes of other tasks about a
     # task's pull requests (ADR-2925) the room left after all six, and the rest are listed with a later fetch once these
     # are delivered
-    found = monitor.listed(connection, device)
+    found = monitor.listed(connection, device, now)
     found += coordinator.listed(
         connection,
         device,
