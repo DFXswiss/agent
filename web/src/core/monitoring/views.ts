@@ -76,6 +76,7 @@ export const VIEW_PATTERNS = {
     '/settings/connections/mailboxes',
     '/settings/connections/mailboxes/workgroups',
     '/settings/connections/vault',
+    '/settings/connections/vault/workgroups',
     '/subscriptions',
     '/subscriptions/all',
     '/subscriptions/limits/:subscription',

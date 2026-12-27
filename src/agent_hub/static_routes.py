@@ -203,6 +203,7 @@ SPA_ROUTES = (
     "/settings/connections/mailboxes",
     "/settings/connections/mailboxes/workgroups",
     "/settings/connections/vault",
+    "/settings/connections/vault/workgroups",
     "/subscriptions",
     "/subscriptions/all",
     "/subscriptions/limits/{subscription}",

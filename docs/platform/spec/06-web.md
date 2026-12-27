@@ -434,6 +434,9 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
 - Route: `/settings/connections/vault`
   - Screen: the full list of one collection of the agent vault (`?collection=`, §8.5, ADR-796)
   - Right: user
+- Route: `/settings/connections/vault/workgroups`
+  - Screen: every workgroup one item of the agent vault may be used in (`?item=`, §8.5)
+  - Right: user
 - Route: `/subscriptions`
   - Screen: the overview of the category "AI subscriptions", "My subscriptions": the hub's figures, the two charts open at the top, the subscriptions that need an action, and the ten with the least left behind one closed line (`?list=1`; owner decision 2026-12-11) (§4.0 "My subscriptions", ADR-091, ADR-796)
   - Screen: right below the header and the state of the load, above the hub's figures, the line of the urgency rule while its switch is on (ADR-1148).
@@ -5184,7 +5187,7 @@ The core is
   (ADR-796; it shares the page with three sections, and ten cards would exceed C2): two figures, the hub's `counts` of
   the list answer - every item of the collection and the revoked ones among them, counted by the hub over the whole
   collection on every page, never by the browser (C14; the VM release of an item stays in its "Details", no figure
-  counts it), and its first three items, then "Show all {n}" ({n} the hub's `counts.items`) to the full list
+  counts it), and its ten newest items, the only ones it reads (`limit`), then "Show all {n}" ({n} the hub's `counts.items`) to the full list
   `/settings/connections/vault?collection=<scope>:<id>` (`FullListPage`: the windowed list `settings.vault`, a search
   over name, purpose and tags, the collection named in words above it; an unknown or missing `collection` is the
   personal one).
@@ -5192,6 +5195,8 @@ The core is
   user's collections falls back to the personal one, which is read anew.
   An item that does not open is "not
   verifiable" with its code.
+  "Details" names the first ten workgroups of the policy; "Show all" leads to
+  `/settings/connections/vault/workgroups?item=<id>`, the list of all of them.
   The volume gate measures the section and the full list with the 24 items of the volume
   user's personal collection (`counts.vault_items`).
 - **Actions** (where the user writes the collection; one primary action, the others in the card's menu, "Revoke" apart

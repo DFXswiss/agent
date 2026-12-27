@@ -93,8 +93,9 @@ export class VaultHub {
       ([, row]) => row.scope === query.get('scope') && row.scopeId === query.get('scope_id'),
     );
     const start = query.has('before') ? Number(query.get('before')) : 0;
-    const page = all.slice(start, start + this.pageSize);
-    const next = start + this.pageSize < all.length ? String(start + this.pageSize) : null;
+    const end = start + Math.min(this.pageSize, Number(query.get('limit') ?? this.pageSize));
+    const page = all.slice(start, end);
+    const next = end < all.length ? String(end) : null;
     return {
       items: page.map(([id, row]) => this.meta(id, row)),
       next_before: this.loopCursor ? '0' : next,

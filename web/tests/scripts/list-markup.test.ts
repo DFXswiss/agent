@@ -156,8 +156,8 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
   'src/ui/settings/sections/vault/VaultPolicy.tsx': {
     count: 2,
     reason:
-      'the workgroups of one policy in words (at most 50, MAX_POLICY_WGS of the hub) and the nine tools (closed list, ' +
-      'TOOLS)',
+      'the first ten workgroups of one policy, with a link to the page of all of them, and the nine tools (closed ' +
+      'list, TOOLS)',
   },
   'src/ui/settings/sections/vault/VaultForm.tsx': { count: 1, reason: 'the seven item kinds (closed list, KINDS)' },
   'src/ui/settings/sections/vault/VaultReveal.tsx': {

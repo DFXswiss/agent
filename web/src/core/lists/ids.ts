@@ -64,6 +64,8 @@ export const LIST_IDS = [
   'settings.mailboxes',
   'settings.mailboxes.workgroups',
   'settings.push',
+  // every workgroup one item of the agent vault may be used in
+  'settings.vault.workgroups',
   'monitoring.tree',
   // the full list of "Who used how much" of the monitoring page, the runner capacity per person (08-monitoring.md
   // section 6.3)

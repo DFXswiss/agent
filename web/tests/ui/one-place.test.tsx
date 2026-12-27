@@ -840,6 +840,11 @@ const SUB_PAGES: Readonly<
     landing: '/settings/connections',
     module: 'src/ui/settings/sections/vault/VaultView.tsx',
   },
+  // every workgroup one item of the vault may be used in, from the item's "Details"
+  '/settings/connections/vault/workgroups': {
+    landing: '/settings/connections/vault',
+    module: 'src/ui/settings/sections/vault/VaultWorkgroupsScreen.tsx',
+  },
   // every row of the lists of an organization's billing, from the cards of its page
   '/o/:org/billing/credits': { landing: '/o/:org/billing', module: 'src/ui/screens/billing/BillingLists.tsx' },
   '/o/:org/billing/days': { landing: '/o/:org/billing', module: 'src/ui/screens/billing/BillingLists.tsx' },

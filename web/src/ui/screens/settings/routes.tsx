@@ -28,6 +28,10 @@ const PreferencesPage = lazyScreen(() => import('../../settings/SettingsScreen')
 const ConnectionsPage = lazyScreen(() => import('../../settings/SettingsScreen'), 'ConnectionsPage');
 const VaultPage = lazyScreen(() => import('../../settings/SettingsScreen'), 'VaultPage');
 const VaultAllPage = lazyScreen(() => import('../../settings/sections/vault/VaultView'), 'VaultAllPage');
+const VaultWorkgroupsScreen = lazyScreen(
+  () => import('../../settings/sections/vault/VaultWorkgroupsScreen'),
+  'VaultWorkgroupsScreen',
+);
 
 /** The vault's page, or the full list of a collection when the address names one (`collection`) or asks for it (`all`). */
 function VaultRoute() {
@@ -45,4 +49,5 @@ export const routes: RouteObject[] = [
   { path: '/settings/connections/mailboxes', element: <MailboxesScreen /> },
   { path: '/settings/connections/mailboxes/workgroups', element: <MailboxWorkgroupsScreen /> },
   { path: '/settings/connections/vault', element: <VaultRoute /> },
+  { path: '/settings/connections/vault/workgroups', element: <VaultWorkgroupsScreen /> },
 ];
