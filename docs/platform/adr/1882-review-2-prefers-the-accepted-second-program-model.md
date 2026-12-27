@@ -512,7 +512,7 @@ It supersedes the sentence "one record per organization, not a list" of the amen
    On every other device the decision judges the primary record alone by the functions it used before, so an organization with one record gets exactly the orders it got.
    A session's decision adds only one read there: the session's facts read whether the device announced the feature (one more column of `access.SESSION`).
    The devices of an organization are asked only once it holds a further record.
-   In an admin's private organization the reviewer and the model picker (`choice._further_record`) ask them as well.
+   In an admin's private organization the reviewer and the model picker (`choice._family_pool`) ask them as well.
    A reviewer's request always reads whether the organization holds a further record (`shared.org_further`).
    The next attempt of a refused reviewer repeats the reads of its request, also for an organization with one record: the records, their limits and readings, and in an admin's private organization those of the organizations it is served for.
 2. **The choice** (`access.candidates`, `access.choose`).

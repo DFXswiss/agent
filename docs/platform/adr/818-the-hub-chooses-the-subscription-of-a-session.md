@@ -146,6 +146,8 @@ executor that serves the session's relay bars it for the sessions that relay ser
 **Amendment of 2026-12-27: one walk for both agent programs.**
 It supersedes every sentence above, and every sentence of another ADR, that gives a session of `openai` an order of its own.
 
+- The release through a central executor's relay and the refusal by such an executor, which the amendment of 2026-12-21 above names, ended with the amendment of 2026-12-23 of [ADR-1882](1882-review-2-prefers-the-accepted-second-program-model.md).
+  The organization's record of the second program is released to a session whose device holds the organization's credential key (`access.released_owners`), and a `runner_refused` limit holds on the refusing device only, for both programs.
 - A session of the first and of the second agent program goes through the same walk (`agent_hub.models.access.walk`, `pooled`, `candidates`, `choose`), with the order and the crossing rules of this section.
 - Its owner's own subscription comes first.
   The organization's subscriptions serve it where `fallback_own_to_dfx`, the task's consent or an own access that is missing, refused or needs a login allows it, and the own one competes with them by the selection figure (section 3).

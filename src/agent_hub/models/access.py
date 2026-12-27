@@ -1056,7 +1056,7 @@ def _shared(connection: Connection, scope: Scope) -> list[Draft]:
             windows, scope.now, limited=exhausted, until=end if exhausted else None, family=scope.family
         )
         # the row of "My subscriptions" is made only for the log of a candidate that ends up excluded (`_figure`)
-        row = partial(_shared_row, release, verdict, reading, limit, scope.now, scope.program)
+        row = partial(_shared_row, release, verdict, reading, limit, scope.now, program=scope.program)
         reason = _first(
             # a record the hub's verdict does not verify is in no figure of "My subscriptions", nor here
             (verdict != summary.VERIFIED or release.owner not in eligible, NOT_ELIGIBLE),
@@ -1079,6 +1079,7 @@ def _shared_row(
     reading: dict[str, Any] | None,
     limit: limits.Limit | None,
     now: datetime,
+    *,
     program: str | None,
 ) -> summary.Row:
     """The row of "My subscriptions" of a released subscription (`Draft.row`); `program`: the provider family of the

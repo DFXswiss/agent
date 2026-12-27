@@ -493,7 +493,8 @@ def test_the_own_step_is_used_up_by_a_reading_as_the_first_programs(keys: Keys) 
         assert facts is not None
         found = access.own_step(connection, facts, "subscription")
         # free, ranked by the same selection figure as the first program's own subscription
-        assert (found.state, found.rank) == (access.FREE, pytest.approx(0.5))
+        assert found.state == access.FREE
+        assert found.rank == pytest.approx(0.5)
         assert found.measured_at is not None
     # a window at 100 %: used up until its reset, as `own_step` reads the first program's own subscription
     assert _reading(keys, _window("five_hour", 100, format_time(reset)), seconds=0) == ("ok", None)

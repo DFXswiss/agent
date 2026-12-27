@@ -1150,8 +1150,8 @@ def test_a_session_of_the_private_organization_runs_on_the_admins_organizations_
     """Every subscription of X serves the admin's private organization (ADR-1907, "The organization's own subscription
     of the second program"): a session of the admin's private organization pinned to the second program's
     subscription is ordered X's record (`shared` with its ID), as a session of X is; the decision stays the private
-    organization's. The private organization's own
-    record of the family comes first, as for every organization. The hold by urgency judges such a session by no
+    organization's. The private organization's own record of the family stands in one ranking with X's: the higher
+    selection figure serves, whoever holds the record. The hold by urgency judges such a session by no
     figure of the first program's subscriptions, so `figure_org` reads no release for it."""
     private, record, session = _program_scene(keys)
     asked: list[object] = []
@@ -1169,9 +1169,11 @@ def test_a_session_of_the_private_organization_runs_on_the_admins_organizations_
     # the same record serves a session of X
     theirs = _pinned_session(keys)
     assert _decide(keys, theirs, T0) == Order("subscription", SHARED, record)
-    # the private organization's own record first; the record of X only while it does not serve
+    # the private organization's own record has more left; the record of X serves once that one is used up
     own = _program_record(keys, private)
     _holds_key(keys, private, keys.device)
+    for found, used in ((own, 10), (record, 50)):
+        programs.SECOND.read(keys, found, programs.windows(used, 0, T0))
     assert _decide(keys, session, T0 + timedelta(seconds=1)) == Order("subscription", SHARED, own)
     _limit(keys, own, "exhausted", session, until=LATER)
     assert _decide(keys, session, T0 + timedelta(seconds=2)) == Order("subscription", SHARED, record)
@@ -1193,10 +1195,8 @@ def test_the_admins_organizations_subscription_of_the_second_program_keeps_its_l
     _holds_key(keys, keys.org, keys.device, held=False)
     theirs = _pinned_session(keys)
     for decided in (session, theirs):
-        found = _decide(keys, decided, T0 + timedelta(seconds=2))
-        assert found is not None
-        assert found.source is None, found  # no access now: tried again later
-        assert found.wait_until is not None
+        # not eligible on this device, and no time to wait for: no access, as for a pinned session of the first program
+        assert _decide(keys, decided, T0 + timedelta(seconds=2)) == programs.SECOND.nothing()
 
 
 def test_nobody_else_gains_the_admins_organizations_subscription_of_the_second_program(keys: Keys, bound: None) -> None:
@@ -1316,11 +1316,11 @@ def test_leaving_the_admins_organizations_record_names_its_release(keys: Keys, b
 
 
 def _program_offered(keys: Keys, org: str) -> bool:
-    """`GET /v1/orgs/{org}/models` of the writer offers the second program's models on the subscription kind."""
+    """`GET /v1/orgs/{org}/models` of the writer offers the second program's models on a subscription."""
     response = keys.bill.scene.writer.browser.get(f"/v1/orgs/{org}/models")
     assert response.status_code == 200, response.text
     return any(
-        entry["kind"] == "subscription" and entry["available"]
+        entry["kind"] in ("subscription", "operator") and entry["available"]
         for model in response.json()["models"]
         if model.get("provider_family") == "openai"
         for entry in model["access"]
@@ -1330,7 +1330,7 @@ def _program_offered(keys: Keys, org: str) -> bool:
 def test_the_model_picker_of_the_private_organization_offers_the_admins_organizations_subscription(
     keys: Keys, bound: None
 ) -> None:
-    """`choice._family_access`: the private organization's picker offers the second program's subscription while an
+    """`choice._family_pool`: the private organization's picker offers the second program's subscription while an
     organization it is served for - by the reading of the views, with their device condition - holds its record; not
     for a member who is no admin, not once no device of the private organization serves X."""
     private, _claude, _session_id = _scene(keys)
@@ -2362,7 +2362,7 @@ def test_a_candidate_of_the_other_family_committed_after_the_guard_never_lets_th
     """The private organization's model picker (`GET /v1/orgs/{org}/models`): its reading counts 180 candidates and
     serves; another connection then commits the 181st, of either family. The picker's pool entries
     (`choice.shared_with`) keep only the private organization's own releases - none here - and it offers no record of
-    X of the second program (`choice._admin_record`). One candidate fewer offers X's record again."""
+    X of the second program (`choice._family_pool`). One candidate fewer offers X's record again."""
     scene = _mixed(keys, direction)
     if scene.records:
         assert _program_offered(keys, scene.private)

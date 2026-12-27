@@ -5,15 +5,21 @@ subscription, the organization's further subscriptions and the operator's token 
 access, source or placement outweighs a higher figure; ties go by placements, then key; a subscription without a
 reading never outranks a measured one; refused, login-required and used-up ones never compete. Authorization, the
 crossing rules, the pinned combination and the catalog stay as they are, and a running session is never moved for a
-higher figure."""
+higher figure.
+
+The model picker (`GET /v1/orgs/{org}/models`, ADR-641 section 4) judges the same subscriptions by the same rules and
+names the same states for both agent programs: the caller's own one, those of the organization and the crossing rules
+between them."""
 
 from __future__ import annotations
 
 from datetime import datetime, timedelta
+from typing import Any
 
 import pytest
 
 from agent_hub.crypto.encoding import format_time
+from agent_hub.crypto.ids import uuid7
 from agent_hub.errors import HubError
 from agent_hub.models import access, limits
 from agent_hub.models.access import FILE, SHARED, Order
@@ -37,7 +43,7 @@ from tests.platform.hub.models.test_access import (
     _settings,
     _task,
 )
-from tests.platform.hub.models.test_choice import _quota, _record
+from tests.platform.hub.models.test_choice import _access, _models, _quota, _record, _summary
 from tests.platform.hub.models.test_occasions import (
     _again,
     _mark,
@@ -46,6 +52,7 @@ from tests.platform.hub.models.test_occasions import (
     bound,  # noqa: F401 - the decisions made again need it bound
 )
 from tests.platform.hub.models.test_quotas import _grant_operator_subscriptions, _subscription
+from tests.platform.hub.orgs.support import new_id
 from tests.platform.hub.usage.support import window
 
 SUBSCRIPTION = "claude_subscription"
@@ -460,3 +467,91 @@ def test_a_main_session_a_review_child_and_a_retry_choose_alike(keys: Keys, prog
     )
     _again(keys, waiting, access.TIMER)
     assert _current(keys, waiting)[1:5] == ("subscription", SHARED, high, None)
+
+
+FREE = (True, None, None)
+NONE = (False, "no_access", None)
+BARRED = (False, "dfx_setting", None)
+
+
+def _shown(keys: Keys, program: programs.Program) -> tuple[Any, Any, tuple[str, str | None, bool]]:
+    """The own subscription, the organization's ones and the result the list names for the program's model."""
+    found = _models(keys)
+    accesses = _access(found, program.model)
+    return accesses["subscription"], accesses["operator"], _summary(found, program.model)
+
+
+def _crosses(keys: Keys) -> None:
+    keys.execute(
+        "INSERT INTO hub.user_settings (user_id, model_access, model_id, locale, updated_at, fallback_own_to_dfx)"
+        " VALUES (%s, 'auto', NULL, 'en', now(), true)",
+        keys.bill.scene.writer.id,
+    )
+
+
+def _limited(keys: Keys, key: str, kind: str, until: timedelta | None = None) -> str | None:
+    """A limit the hub keeps under `key` from a minute ago; its end as the list names it."""
+    now = keys.hub.clock()
+    end = None if until is None else now + until
+    keys.execute(
+        "INSERT INTO hub.access_limit (id, access_key, kind, at, until, org_id, session_id, device_id, created_at)"
+        " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)",
+        uuid7(), key, kind, now - timedelta(minutes=1), end, keys.org, new_id(), keys.device.id, now,
+    )  # fmt: skip
+    return None if end is None else format_time(end)
+
+
+@programs.both
+def test_a_used_up_own_subscription_names_its_release_and_bars_the_pool(keys: Keys, program: programs.Program) -> None:
+    """The own subscription is used up until its window resets; the organization's free one is `dfx_setting` until the
+    caller allows the crossing, and a task on the model waits for the own one."""
+    program.own(keys, 100, 0)
+    program.shared(keys, 20, 20)
+    until = format_time(keys.hub.clock() + timedelta(hours=3))
+    used_up = (False, "quota_used_up", until)
+    assert _shown(keys, program) == (used_up, BARRED, ("quota_used_up", until, True))
+    _crosses(keys)
+    assert _shown(keys, program) == (used_up, FREE, ("available", None, True))
+
+
+@programs.both
+def test_a_used_up_subscription_of_the_organization_names_its_release(keys: Keys, program: programs.Program) -> None:
+    """Without an own one: the only subscription of the organization is used up until its window resets; a second one
+    that is merely deferred releases earlier, and a third, never read, offers the model."""
+    program.shared(keys, 100, 0)
+    until = format_time(keys.hub.clock() + timedelta(hours=3))
+    assert _shown(keys, program) == (NONE, (False, "quota_used_up", until), ("quota_used_up", until, True))
+    earlier = _limited(keys, program.shared(keys, 20, 20), limits.DEFERRED, timedelta(minutes=2))
+    assert _shown(keys, program) == (NONE, (False, "quota_used_up", earlier), ("quota_used_up", earlier, True))
+    program.shared(keys)
+    assert _shown(keys, program) == (NONE, FREE, ("available", None, True))
+
+
+@programs.both
+def test_a_refused_subscription_offers_nothing(keys: Keys, program: programs.Program) -> None:
+    """An own subscription its provider refused is no access and bars nothing: the organization's free one serves
+    without the setting. One of the organization that needs a login, or that is refused, offers nothing."""
+    program.own(keys, 20, 20)
+    _limited(keys, program.key(keys.bill.scene.writer.id), limits.BLOCKED)
+    assert _shown(keys, program) == (NONE, NONE, ("no_access", None, False))
+    record = program.shared(keys, 20, 20)
+    assert _shown(keys, program) == (NONE, FREE, ("available", None, True))
+    now = keys.hub.clock()
+    keys.execute(
+        "INSERT INTO hub.subscription_need (credential_id, owner_id, cause, blocker, since, fetched_at, device_id)"
+        " SELECT id, owner_id, 'token_refused', 'manual', %s, GREATEST(updated_at, %s), %s FROM hub.credential"
+        " WHERE id = %s",
+        now, now, keys.device.id, record,
+    )  # fmt: skip
+    _limited(keys, program.shared(keys, 20, 20), limits.BLOCKED)
+    assert _shown(keys, program) == (NONE, NONE, ("no_access", None, False))
+
+
+def test_a_limit_under_the_organizations_key_of_the_family_counts_for_its_record(keys: Keys) -> None:
+    """Only the second program keeps limits of an organization's record under a second key, the family's of its
+    organization (`access._program_reads`): they count for the record every runner opens and for no further one."""
+    programs.SECOND.shared(keys, 20, 20)
+    until = _limited(keys, limits.own_key(keys.org, programs.SECOND.family), limits.EXHAUSTED, timedelta(hours=1))
+    assert _shown(keys, programs.SECOND) == (NONE, (False, "quota_used_up", until), ("quota_used_up", until, True))
+    programs.SECOND.shared(keys, 20, 20)
+    assert _shown(keys, programs.SECOND) == (NONE, FREE, ("available", None, True))

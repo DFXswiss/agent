@@ -422,7 +422,7 @@ def test_a_refused_own_subscription_keeps_its_session_until_the_record_is_renewe
     assert _current(keys, session)[:6] == (2, "subscription", SHARED, pooled, None, cause)
     assert _switches(keys, session)[-1]["cause"] == "unusable"
     # the record is removed: its block is left as it is (a later record ends it), and no row `renewed` is written
-    keys.execute("UPDATE hub.credential SET is_primary = false WHERE owner_id = %s", writer.id)
+    keys.execute("DELETE FROM hub.credential WHERE owner_id = %s AND kind = %s", writer.id, program.kind)
     _stored(keys, writer.id, program.kind, removed=True)
     assert keys.rows(
         "SELECT count(*) FROM hub.access_limit WHERE access_key = %s AND ended_at IS NULL", program.key(writer.id)

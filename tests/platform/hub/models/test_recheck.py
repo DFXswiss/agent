@@ -6,11 +6,15 @@ without a known end names no release at all - nothing waits until a time that ha
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from datetime import timedelta
+
+import pytest
 
 from agent_hub.crypto.encoding import format_time
 from agent_hub.models import access, limits
 from agent_hub.models.access import FILE, FREE, USED_UP, Order, Step
+from agent_hub.scheduler import settings
 from tests.platform.hub.models import programs
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_access import (
@@ -31,6 +35,14 @@ from tests.platform.hub.models.test_quotas import _grant_operator_subscriptions
 SECOND = timedelta(seconds=1)
 
 
+@pytest.fixture
+def bound(keys: Keys) -> Iterator[None]:
+    """The decision reads the configuration it is bound to: without one a pinned session's program is off."""
+    settings.bind(keys.hub.config)
+    yield
+    settings.unbind()
+
+
 def test_the_time_of_the_next_try_stands_while_the_session_waits_for_it() -> None:
     span = access.RECHECK
     inside = T0 + timedelta(seconds=120)
@@ -48,7 +60,7 @@ def test_the_time_of_the_next_try_stands_while_the_session_waits_for_it() -> Non
 
 
 @programs.both
-def test_two_passes_inside_the_recheck_time_record_nothing(keys: Keys, program: programs.Program) -> None:
+def test_two_passes_inside_the_recheck_time_record_nothing(keys: Keys, bound: None, program: programs.Program) -> None:
     """A session without an access whose owner's own record the device cannot open: its order waits for the next
     try. Every look inside that time gives the same order - no new `seq`, no new row of the log."""
     writer = keys.bill.scene.writer.id

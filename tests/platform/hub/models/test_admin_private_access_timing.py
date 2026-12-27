@@ -910,7 +910,7 @@ def test_the_second_programs_decision_of_the_private_organization_answers_within
     reading - next to a session of one of
     them pinned the same way (before), each call of `access.decide` timed on its own around the hub's function (no
     request carries it here) and held to `BOUND` each; and the model picker of the private organization, which probes
-    their records (`choice._admin_record`), by the hub's own measure of each request (`_hub_each`), held to `BOUND`
+    their records (`choice._family_pool`), by the hub's own measure of each request (`_hub_each`), held to `BOUND`
     each."""
     private, orgs, session, theirs = estate
     _key_holder(keys, orgs)

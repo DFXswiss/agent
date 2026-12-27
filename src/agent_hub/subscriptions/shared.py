@@ -676,7 +676,7 @@ def admin_records(
     """The primary records of `kind` the organizations `admin` hold - the organizations the private organization
     `private` is served for (ADR-1907, "The organization's own subscription of the second program") -, by organization;
     nothing is read without `admin`. The records served of the second program: the decision's walk
-    (`agent_hub.models.access._program_reads`), the model picker (`agent_hub.models.choice._admin_record`) and the
+    (`agent_hub.models.access._program_reads`), the model picker (`agent_hub.models.choice._family_pool`) and the
     Review 2 reviewer (`agent_hub.agents.review_child._access`) read them here. Like `released_in` with `private` the
     read judges the volume bound again in its own statement (`ADMIN_RECORDS`: the aggregate count of `CANDIDATES` over
     `private` and `admin`, both programs, and the records from one snapshot) and fails closed: above
