@@ -244,7 +244,7 @@ def test_session_show_says_why_the_session_runs_on_its_subscription(tool: Tool, 
     )
     unread = shown(_decision(_candidate(subscription_id=own), most_free=False))
     # an own record by its address with its name in brackets, as the page (`fullName`)
-    assert unread["text"] == "Runs on team@example.com (Team) \N{EN DASH} its quota has not been read yet."
+    assert unread["text"] == "Runs on team@example.com (Team) \N{EN DASH} no figure of its quota."
     assert (unread["chosen"]["email"], unread["chosen"]["email_text"]) == ("team@example.com", "team@example.com")
     unnamed = shown(_decision(_candidate(55.0)))
     assert unnamed["text"] == (

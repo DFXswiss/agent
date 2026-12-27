@@ -15,8 +15,8 @@ record has its address when it is first listed:
   take yet, or a record another version of which was stored meanwhile, is written with the next round;
 - **the address** is the one the record names (`email`), for the second program the one its access token names first
   (`subaddress.token_address`). A record of the first program without one - a setup token - is asked for at the
-  provider's profile endpoint with its own token, at most once per version and `ABSENT_S`; when that names none either,
-  the hub is told so (`sealed` null, the reason `absent`).
+  provider's profile endpoint with its own token, at most once per version and `UNAVAILABLE_S`; when that names none
+  either, the hub is told so (`sealed` null, the reason `absent`).
 
 The address, the token and the keys are never logged; a failure of one owner or record never stops the others or the
 readings.
@@ -38,14 +38,13 @@ from agent_runner.orgs.db import session as store_session
 from agent_runner.quota import outcome
 from agent_runner.quota.account import profile_url
 from agent_runner.quota.reader import ClientFactory, default_client, headers
+from agent_runner.quota.subscription import POLL_S, UNAVAILABLE_S
 from agent_runner.reconcile import wire
 from agent_runner.sync.http import HubRefusal, HubTransportError
 from agent_runner.sync.runtime import runtime
 
 ATTRIBUTE = "quota_address_writer"
 TARGET = "/v1/device/subscription-addresses"
-POLL_S = 900.0
-ABSENT_S = 24 * 3600.0
 MAX_WRITE = 50
 """The most addresses one request names (`agent_hub.subscriptions.addresses.MAX_WRITE`)."""
 
@@ -137,7 +136,7 @@ class AddressWriter:
             return True, None
         known, found = await self._profile(token)
         if known and found is None:
-            self.absent[item.id] = (item.version, now + ABSENT_S)
+            self.absent[item.id] = (item.version, now + UNAVAILABLE_S)
         return known, found
 
     async def _profile(self, token: str) -> tuple[bool, str | None]:

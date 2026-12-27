@@ -178,14 +178,20 @@ def test_the_hubs_reason_with_the_id_and_the_repair(reason: str) -> None:
     found = subaddresses.named(subaddresses.Opener(Account()), REC, {"sealed": None, "missing": reason}, ORG)
     assert found["address_missing"] == reason
     assert REC in found["title"]
-    # the tool names its own command beside the page's step; an admin's step names the organization
-    assert "agent-platform subscriptions addresses" in found["title"]
+    # the tool names its own command beside the page's step; an admin's step names the organization. Where neither the
+    # login nor the provider names an address no command stores one: the step is a login that names it
+    if reason == "absent":
+        assert "its owner logs it in again" in found["title"]
+        assert subaddresses.COMMAND not in found["title"]
+    else:
+        assert "the platform stores it with the next measurement" in found["title"]
+        assert subaddresses.COMMAND in found["title"]
     if reason.startswith("admins"):
         assert f"--org {ORG}" in found["title"]
     # finding 4 of the second review of #2312: the pool's repair names the operator who owns the subscription, never
     # any operator
     if reason == "outside":
-        assert "only the platform operator who owns this subscription" in found["title"]
+        assert "the platform operator who owns it" in found["title"]
 
 
 def test_an_address_that_does_not_open_or_has_no_key_is_never_called_not_stored() -> None:
@@ -691,21 +697,25 @@ def test_an_admins_write_names_the_version_of_the_record_in_the_answer_never_the
     assert [body["version"] for method, _path, body in account.calls if method == "PUT"] == [1]
 
 
-def test_a_verified_record_without_an_address_ends_the_stored_one_and_an_unverifiable_one_keeps_it(
+def test_a_verified_record_without_an_address_keeps_the_stored_one_that_opens_and_ends_another(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    # The second review of #2312, finding 3: a verified own record that names no address (a setup token after a new
-    # login) ends its stored address with `sealed` null; a record that does not verify is never taken for one without
-    # an address, so nothing of it is written
+    # ADR-1892 section 6c as amended on 2026-12-27: the measuring device asks the provider for the address of a setup
+    # token, whose record names none, so the stored one that opens stays; one that does not open (another record's
+    # here) ends with `sealed` null. A record that does not verify is never taken for one without an address, so nothing
+    # of it is written (the second review of #2312, finding 3)
+    kept = "0193002d-0000-7000-8000-000000000f01"
     entries = [
-        entry(REC, sealed=[sealed("former@example.com")], due=[], version=3),
+        entry(REC, sealed=[sealed("former@example.com", record=SECOND)], due=[], version=3),
         entry(SECOND, sealed=[sealed("kept@example.com", record=SECOND)], due=[]),
+        entry(kept, sealed=[sealed("provider@example.com", record=kept)], due=[]),
     ]
     account = Account({"/v1/me/subscriptions": {"own_addresses": entries}})
     listed = {
         "subscriptions": [
             {"id": REC, "email": None},
             {"id": SECOND, "email": "kept-claim@example.com", "unverifiable": "decrypt_failed"},
+            {"id": kept, "email": None},
         ]
     }
     monkeypatch.setattr(subscriptions, "overview", overview(listed, {REC: 3}))
@@ -762,7 +772,7 @@ PROGRAM_BODIES: dict[str, dict[str, Any]] = {
     "empty": {},
     "token_not_text": {"token": 5},
     "unknown_field": {"token": jwt({"email": "org-gpt@example.com"}), "address": "org-gpt@example.com"},
-    # a valid login without an address (a refused renewal): it ends the stored one
+    # a valid login without an address (a refused renewal): it keeps the stored one that opens
     "addressless": {"relogin": "renewal_refused"},
 }
 
@@ -773,7 +783,7 @@ def test_an_admin_stores_the_address_of_the_organizations_program_login_only_fro
 ) -> None:
     # the program loop of `_org_emails`: a record of another owner or of another signed kind is never opened, one that
     # does not verify or whose body does not pass its contract is left out and never ends the stored address, the
-    # opened one's body is cleared once its token named the address, and a valid one without an address ends it
+    # opened one's body is cleared once its token named the address, and a valid one without an address keeps it
     path = f"/v1/orgs/{ORG}/subscriptions?records=sealed"
     owner = OTHER_ORG if case == "owner_mismatch" else ORG
     kind = "claude_subscription" if case == "wrong_kind" else "openai_subscription"
@@ -802,9 +812,7 @@ def test_an_admin_stores_the_address_of_the_organizations_program_login_only_fro
     assert opened == ([] if case in ("owner_mismatch", "wrong_kind") else [PROGRAM])
     sent_bodies = [sent for _path, sent in puts(account)]
     if case == "addressless":
-        assert (found["written"], found["skipped"]) == ([{"id": PROGRAM, "orgs": [ORG], "ended": True}], [])
-        ended = [{"org_id": ORG, "epoch": EPOCH, "sealed": None}]
-        assert sent_bodies == [{"version": 1, "sig": SIG, "addresses": ended}]
+        assert (found["written"], found["skipped"], sent_bodies) == ([], [], [])
     elif case != "opened":
         # nothing of it is written: the stored address stays, and the record is named with why (finding 5)
         assert (found["written"], found["skipped"], sent_bodies) == ([], [skip(PROGRAM, "unreadable")], [])

@@ -2526,6 +2526,7 @@ covers that.
   - Kind: schedule, threshold, retry-policy, local-state
   - Where: `src/agent_runner/quota/tasks.py` `run` (57), `tick` (36); `src/agent_runner/quota/subscription.py` `SubscriptionPoller.tick` (160), `SubscriptionPoller.eligible` (110); `src/agent_runner/quota/further.py` `FurtherPoller.due` (306), `FurtherPoller.again` (335); `src/agent_runner/quota/reader.py` `backoff` (57); `src/agent_runner/quota/openrouter.py` `SpendPoller.tick` (53)
   - Where (the second program's login, the schedule of `subscription`): `src/agent_runner/quota/program_quota.py` `ProgramQuotaPoller.tick`, `ProgramQuotaPoller._due`, `ProgramQuotaPoller._again`
+  - Where (the addresses the hub names due, on the same intervals): `src/agent_runner/quota/addresses.py` `AddressWriter._owner`
   - Decides: every 900 s per owner, record or key; 24 h silence after `401`/`403`; at least 300 s after `429`; early retries of a new version; all schedules in memory.
   - Package: WP-24
 - ID: MQ-49
@@ -6350,6 +6351,8 @@ covers that.
   - Items: none - empty file
 - Module: `src/agent_runner/quota/account.py`
   - Items: none - measuring and hashing
+- Module: `src/agent_runner/quota/addresses.py`
+  - Items: MQ-47
 - Module: `src/agent_runner/quota/after_limit.py`
   - Items: MQ-28
 - Module: `src/agent_runner/quota/after_login.py`
@@ -6362,6 +6365,8 @@ covers that.
   - Items: MQ-47
 - Module: `src/agent_runner/quota/operator.py`
   - Items: MQ-48
+- Module: `src/agent_runner/quota/outcome.py`
+  - Items: none - the form of a measurement without a reading
 - Module: `src/agent_runner/quota/parsers.py`
   - Items: none - parsing only
 - Module: `src/agent_runner/quota/program_quota.py`

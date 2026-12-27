@@ -489,7 +489,9 @@ def test_the_address_writers_admit_only_a_record_its_contract_allows(
         monkeypatch.setattr(f"{module}.excluded", lambda _account, _log: frozenset())
     for module in ("agent_runner.crypto.log.wraps", "agent_platform.subscriptions"):
         monkeypatch.setattr(f"{module}.cred_readers", readers)
-    # the member keys are no part of this test: every admitted address goes to the organization as it is
+    # the member keys are no part of this test: every admitted address goes to the organization as it is, and the stored
+    # one does not open, so it names no record that carries no address
+    monkeypatch.setattr(subaddresses.Opener, "open", lambda *_args: False)
     monkeypatch.setattr(subaddresses, "_targets", lambda _opener, _entry, _email: [ORG])
     monkeypatch.setattr(
         subaddresses,
@@ -624,8 +626,9 @@ def test_list_shows_the_subscriptions_of_other_owners_apart(
         False,
     )
     assert first["title"] == (
-        f"Address not stored yet (subscription {org_share}) - the person who owns the subscription runs"
-        " `agent-platform subscriptions addresses` or opens “My subscriptions”, which stores it for the members."
+        f"Address not stored yet (subscription {org_share}) - the platform stores it with the next measurement; an"
+        " organization with devices of its own keeps the platform out, there the subscription's owner runs"
+        " `agent-platform subscriptions addresses` or opens “My subscriptions”."
     )
     assert (middle["title"], "address_missing" in middle) == ("both@example.com", False)
     assert middle["use"] == {"pool": True, "orgs": [beta, acme]}

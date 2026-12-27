@@ -20,6 +20,7 @@ from agent_runner.encoding import b64u_encode
 from agent_runner.orgs.db import session
 from agent_runner.orgs.keys import store_scope_key
 from agent_runner.quota import addresses, outcome
+from agent_runner.quota.subscription import POLL_S, UNAVAILABLE_S
 
 from ..credentials.identity_kit import ORG_A
 from ..credentials.kit import ALICE, Env, kit_env
@@ -136,7 +137,7 @@ def test_a_record_gets_the_address_it_names(store_dsn: str) -> None:
         assert routes.named() == [(record, "team@example.com")]
         await writer.tick(DESIRED, [ALICE], NOW + 1)  # nothing new: not asked again before `POLL_S`
         assert routes.asked == 1
-        await writer.tick(DESIRED, [ALICE], NOW + addresses.POLL_S)
+        await writer.tick(DESIRED, [ALICE], NOW + POLL_S)
         assert (routes.asked, len(routes.puts), seen) == (2, 1, [])
         assert "team@example.com" not in env.log()
 
@@ -206,10 +207,10 @@ def test_a_login_nobody_names_is_ended_as_absent_and_asked_again_after_a_day(
         await writer.tick(DESIRED, [ALICE], NOW)
         assert routes.named() == [(record, None)]
         routes.due.clear()  # an absent address stays due for the device
-        await writer.tick(DESIRED, [ALICE], NOW + addresses.POLL_S)
+        await writer.tick(DESIRED, [ALICE], NOW + POLL_S)
         assert len(seen) == 1
         routes.due.clear()
-        await writer.tick(DESIRED, [ALICE], NOW + addresses.ABSENT_S + 1)
+        await writer.tick(DESIRED, [ALICE], NOW + UNAVAILABLE_S + 1)
         assert len(seen) == 2
 
     run(store_dsn, body, answer)

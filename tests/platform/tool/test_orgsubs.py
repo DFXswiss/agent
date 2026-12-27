@@ -544,7 +544,7 @@ def test_the_organizations_program_login_is_opened_and_titled_in_the_list(accoun
     account.hub.program_rows = [{"kind": PROGRAM, "record": record}]
     listed = orgsubs.org_list(account, SimpleNamespace(org=account.org), None)  # type: ignore[arg-type]
     [found] = listed["program_subscriptions"]
-    expected: Json = {"kind": PROGRAM, "id": rid, "provider": "openai", "version": 1}
+    expected: Json = {"kind": PROGRAM, "id": rid, "provider": "openai", "version": 1, "failure": None}
     if case == "address":
         expected.update(status="logged_in", title="org-gpt@example.com", email="org-gpt@example.com")
     elif case == "no_address":
@@ -664,6 +664,7 @@ def test_sealed_records_out_of_form_name_each_row_as_gone(
                 "version": 1,
                 "state": None,
                 "need": None,
+                "failure": None,
                 "unverifiable": "not_found",
                 **subaddresses.missing("gone", rid),
             }
@@ -692,6 +693,7 @@ def test_the_list_and_the_rotation_take_the_organizations_subscription_of_the_se
             "id": rid,
             "provider": "openai",
             "version": 1,
+            "failure": None,
             "status": "logged_in",
             **subaddresses.missing("program", rid),
         },
@@ -700,6 +702,7 @@ def test_the_list_and_the_rotation_take_the_organizations_subscription_of_the_se
             "id": None,
             "provider": "openai",
             "version": None,
+            "failure": None,
             "unverifiable": "header_invalid",
             **subaddresses.missing("unverifiable", "unknown"),
         },
