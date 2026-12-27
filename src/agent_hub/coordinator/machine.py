@@ -112,7 +112,12 @@ clean Review 1 (`Facts.scopable`) - the hub writes the scope of Review 1 of the 
 `agent_hub.coordinator.scope`): the interdiff since the last reviewed head, the touched files and the earlier review
 comments with findings. A newly observed head waits for it as for a carry-over judgement (`CARRY_WAIT`), and the job
 `review_1` carries a `scoped` scope (`Order.scope`); a `full` scope, none, or the switch off gives today's job. Review 2
-always reviews the whole diff.
+always reviews the whole diff, but for the reduced review below.
+
+**Reduced review of a conflict resolution** (ADR-3099): while the records decide, a review job of either run names the
+last head with a clean record of that run (`Facts.reviewed`, `Order.reviewed`). The session then classes the head with
+`agent a38 review-scope --records --run <run>`, and a head that only merged the base since gets a review of the conflict
+resolutions; every other head gets the job's own prompt.
 
 **The hub's own writes** (owner decision of 2026-12-21, ADR-1316 D-1 as extended, ADR-1417 section 6): while the hub's
 writer can write for the task's organization (`Facts.hub_writes`, `writes.writes_for`), the label `ci` of a draft before
@@ -472,6 +477,10 @@ class Scope:
         )
 
 
+Reviewed = tuple[str, str]
+"""An earlier head and the ID of its clean review record of one run (`Facts.reviewed`)."""
+
+
 @dataclass(frozen=True)
 class Facts:
     """What the hub holds of the task's pull request and its main session (`store.facts`)."""
@@ -535,6 +544,10 @@ class Facts:
     """The switches `pull_records`, `pull_records_closing` and `records_decide` are on
     (docs/platform/pull-request-records.md, decision of 2026-12-23): the hub's `closing` record alone counts, so no
     closing comment is posted, by the hub or the session."""
+    reviewed: tuple[Reviewed | None, Reviewed | None] = (None, None)
+    """The last head with a clean record of Review 1 and of Review 2 while the records decide (`store.reviewed_of`,
+    ADR-3099): a review job of a later head names it, so the session gives the reduced review of a conflict resolution
+    where the head only merged the base since. None without one, or where no reduced review may be given."""
     review2_unread: bool = False
     """The head has no Review 2 of the policy's model, but a valid Review 2 row whose model the reader has not read yet
     (`store.review2_unread`): the machine holds the decision of Review 2 until the reader read it."""
@@ -665,10 +678,14 @@ class Order:
     docstring, "An interrupted job"), at most `REOFFERS`."""
     leads: bool = False
     """The hub leads the pull request (`Facts.leads`): the job's text says what never holds a step (`texts.LEADS`)."""
+    reviewed: Reviewed | None = None
+    """The last head with a clean record of a review job's run, with that record (`Facts.reviewed`); kept only when
+    named, so every other job keeps its form."""
 
     def json(self) -> dict[str, Any]:
         return {
             **_overlap_json(self),
+            **({"reviewed": list(self.reviewed)} if self.reviewed is not None else {}),
             **({"leads": True} if self.leads else {}),
             **({"review2": self.review2} if self.review2 is not None else {}),
             **({"reoffered": self.reoffered} if self.reoffered else {}),
@@ -708,7 +725,9 @@ class Order:
         carried = value.get("carried") or (None, None)  # a job of a state written before ADR-1468 names none
         scope = value.get("scope")  # none in a job written before ADR-1476
         woken = value.get("woken")  # neither in a job written before the delivery wait (2026-12-21)
+        reviewed = value.get("reviewed")  # nor before ADR-3099
         return Order(
+            reviewed=None if reviewed is None else (str(reviewed[0]), str(reviewed[1])),
             overdue=value.get("overdue") is True,
             woken=None if woken is None else UUID(woken),
             runs=runs_of(value.get("runs")),  # a job stored before ADR-1467 has none
@@ -1690,16 +1709,19 @@ def _review_facts(facts: Facts, state: State, run: int, reviews: Mapping[int, Re
     with (`texts.review2_model`, ADR-1882; without it the job named no model, second live test of 2026-12-21). After a
     carried Review 1 no label is named: before a Review 1 comment of the head only a person adds `ci` (ADR-983), and
     its light checks come from the head's own Review 1 after `LIGHT_WAIT` (module docstring). While the record decides
-    (`Facts.records`) every review job asks for the record and none names the label, which starts nothing then."""
+    (`Facts.records`) every review job asks for the record and none names the label, which starts nothing then, and
+    names the last head with a clean record of its run (`Facts.reviewed`, ADR-3099)."""
+    reviewed = facts.reviewed[run - 1] if facts.records else None
     if run == 1:
         scope = state.scoped(facts.records)  # a scope of the other source is none: the whole diff
         scoped = facts.scope_on and scope is not None and scope.outcome == SCOPED
-        return {"run": 1, "scope": scope if scoped else None, "records": facts.records}
+        return {"run": 1, "scope": scope if scoped else None, "records": facts.records, "reviewed": reviewed}
     review1 = cast(Review, reviews[1])  # run 2 is ordered only after a clean Review 1
     wanted = facts.draft and not facts.labelled and review1.carried_from is None and not facts.records
     labels = (*facts.labels, "ci") if wanted else None
     return {
         "records": facts.records,
+        "reviewed": reviewed,
         "run": 2,
         "comments": (review1.comment_id,),
         "labels": labels,

@@ -1592,8 +1592,8 @@ def test_the_job_of_a_scoped_review_1_names_its_scope() -> None:
 
 @pytest.mark.parametrize("records", [False, True], ids=["comments", "records"])
 def test_while_the_record_decides_review_1_offers_no_reduced_review(records: bool) -> None:
-    """With `records_decide` step 0 of an unscoped Review 1 offers no reduced review by agent a38 review-scope, since a
-    record counts only for its own head; off, the job reads as before. The text of a scope of review comments
+    """With `records_decide` step 0 of an unscoped Review 1 without an earlier clean record offers no reduced review by
+    agent a38 review-scope; off, the job reads as before. The text of a scope of review comments
     (`scope._FINDINGS`, `carry` candidates) names their IDs (Review 1 of #2364, F1); a scope of records names records
     (`test_a_scope_of_records_names_the_records_and_no_comment`). The machine names a scope only in a job of its own
     source (`test_a_scope_counts_only_from_the_source_the_switch_names`)."""
@@ -1606,6 +1606,53 @@ def test_while_the_record_decides_review_1_offers_no_reduced_review(records: boo
     assert ("first run agent a38 review-scope" in unscoped) is not records
     classes = texts.text(_order("review_1", run=1, records=records), REPO, 7, classes=True)
     assert ("review-scope with --classes" in classes) is not records
+
+
+@pytest.mark.parametrize("classes", [False, True])
+@pytest.mark.parametrize("run", [1, 2])
+def test_a_review_job_of_either_run_names_the_last_clean_record_of_its_run(run: int, classes: bool) -> None:
+    """ADR-3099: with an earlier clean record of the run the job tells the session to class the head with the one
+    classifier and to give the reduced review of a conflict resolution only for the class `merge`; every other class,
+    and a command that fails, gets the job's own prompt, which stays in the job unchanged."""
+    named = {1: (OTHER, "record-1"), 2: ("d" * 40, "record-2")}
+    found = facts(records=True, reviewed=(named[1], named[2]), review1=clean(1) if run == 2 else None)
+    job = step(found, observed()).order
+    assert job is not None
+    assert (job.kind, job.run, job.reviewed) == (f"review_{run}", run, named[run])
+    assert Order.of(job.json()) == job
+    text = texts.text(job, REPO, 7, classes=classes)
+    head, record = named[run]
+    assert f"The last head with a clean Review {run} record is {head} (record {record})." in text
+    assert f"--reviewed {head} --head {HEAD}" in text
+    assert f"--pr 7 --records --run {run}{' --classes' if classes else ''} --prompt <file>" in text
+    assert "for every other class, or when the command fails, the prompt below." in text
+    assert texts.review_prompt(job, REPO, 7, classes=classes) in text
+    assert texts.RECORD_FIRST_STEP not in text
+
+
+@pytest.mark.parametrize("run", [1, 2])
+def test_without_an_earlier_clean_record_of_the_run_the_job_offers_no_reduced_review(run: int) -> None:
+    """No clean record of the run, or comments that decide: the job names no earlier head, and its stored form is that
+    of a job written before ADR-3099."""
+    other = ((OTHER, "record"), None) if run == 2 else (None, (OTHER, "record"))
+    review1 = clean(1) if run == 2 else None
+    job = step(facts(records=True, reviewed=other, review1=review1), observed()).order
+    assert job is not None
+    assert (job.run, job.reviewed) == (run, None)
+    assert "reviewed" not in job.json()
+    assert "--records --run" not in texts.text(job, REPO, 7)
+    both = ((OTHER, "record"), (OTHER, "record"))
+    comments = step(facts(records=False, reviewed=both, review1=review1), observed()).order
+    assert comments is not None
+    assert comments.reviewed is None
+
+
+def test_a_scoped_review_1_keeps_its_scope_for_a_head_that_is_no_mere_merge() -> None:
+    """The hub's interdiff scope (ADR-1476) stays the job's prompt for every class but `merge` (ADR-3099)."""
+    text = texts.text(_order("review_1", run=1, records=True, scope=scoped(), reviewed=(OTHER, "record")), REPO, 7)
+    assert "--records --run 1" in text
+    assert f"Review the interdiff {OTHER}...{HEAD} in the touched files" in text
+    assert "run no agent a38 review-scope" not in text
 
 
 RECORD = "0193002d-0000-7000-8000-0000000000a1"

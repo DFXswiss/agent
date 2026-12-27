@@ -12,6 +12,10 @@ A head is classified against a reviewed head of the same pull request from the c
 
 The guard decides with ``GitHubReader`` (`a38_review.evaluate_review_gate`); the reviewer's start text is made with
 ``GitReader`` on a local clone (``agent a38 review-scope``). Both run the same ``classify``.
+
+While the review records decide (``--records``), no class keeps an earlier review: a head whose line holds nothing but
+merges of the base gets Review 1 and Review 2 each as a reduced review of the conflict resolutions, and every other
+later head the full review (``reviewed_class``, ADR-3099).
 """
 
 from __future__ import annotations
@@ -391,39 +395,85 @@ rules as ``CLASSES_PROMPT`` of ``agent_hub.coordinator.texts``, for the scope of
 RESULT_COMMENT = "Answer with the result as the A38 Review 1 comment of this head."
 """How the reviewer of a reduced review gives its result while the review comments decide."""
 RECORDS_FULL = (
-    "While the review records decide, a record counts only for exactly its head: this head gets its own Review 1 and"
-    " Review 2 records in place of a reduced review."
+    "While the review records decide, a record counts only for exactly its head and its run: this review reads the"
+    " complete diff, whatever an earlier head's record says."
 )
 RESULT_RECORD = (
-    "Give the result as the Review 1 record of this head with review.verdict; post no review comment, the hub refuses"
-    " one while the review records decide."
+    "Give the result as the Review {run} record of this head with review.verdict: passed only without a merge blocker,"
+    " rejected with every merge blocker you found; post no review comment, the hub refuses one while the review records"
+    " decide."
 )
-"""While the review records decide (``records``, the session rules of ``records_decide``): no reduced review, the full
-review of the head, and its result as the record of ``review.verdict``."""
+"""The result of a review while the review records decide (``records``, the session rules of ``records_decide``): the
+ordinary record of its run at the head."""
 
 
 def reviewed_class(scope: Scope, *, records: bool = False) -> str:
-    """The class the session acts on: the head's own, but ``full`` for a reduced class while the review records decide
-    (``RECORDS_FULL``), so that the session runs both reviews of the head."""
-    return FULL if records and scope.head_class in REDUCED else scope.head_class
+    """The class the session acts on: the head's own. While the review records decide, ``merge`` only where the head's
+    line holds nothing but merges of the base and git shows what each resolved (ADR-3099); every other reduced class is
+    ``full`` then: a commit of its own, also of Markdown, or a resolution that cannot be read counts as changed."""
+    if not records or scope.head_class not in REDUCED:
+        return scope.head_class
+    return MERGE if scope.head_class == MERGE and not scope.texts and scope.resolutions is not None else FULL
 
 
 def start_text(
-    scope: Scope, *, compliance: str, number: int | None, classes: bool = False, records: bool = False
+    scope: Scope, *, compliance: str, number: int | None, classes: bool = False, records: bool = False, run: int = 1
 ) -> str:
     """The reviewer's start text of a reduced review (one pass); for ``full`` and ``same`` the full review's. With
     ``classes`` a reduced review's text ends with the finding classes (``CLASSES_REDUCED``), its scope unchanged. With
-    ``records`` (the hub's switch ``records_decide``) every head gets the full review's text, which then names its own
-    records and asks for the record of ``review.verdict`` (``RECORDS_FULL``, ``RESULT_RECORD``)."""
+    ``records`` (the hub's switch ``records_decide``) the text asks for the record of review run ``run``
+    (``RESULT_RECORD``), and a reduced review reads the conflict resolutions only (``_resolved``)."""
     pull = f"pull request #{number}" if number is not None else "this pull request"
     lines = [compliance, QUALITY_PROMPT]
-    if records or scope.head_class not in REDUCED:
+    if reviewed_class(scope, records=records) not in REDUCED:
         lines.append(f"Review the complete diff of {pull}.")
         if records:
-            lines += [RECORDS_FULL, RESULT_RECORD]
+            lines += [RECORDS_FULL, RESULT_RECORD.format(run=run)]
         return "\n".join(lines) + "\n"
-    text = _reduced(scope, lines, pull) + RESULT_COMMENT + "\n"
-    return text + "\n".join(CLASSES_REDUCED) + "\n" if classes else text
+    if records:
+        text = _resolved(scope, lines, pull, run) + RESULT_RECORD.format(run=run) + "\n"
+        named = "\n".join(CLASSES_REDUCED).replace("never hold the comment", "never hold the review")
+    else:
+        text = _reduced(scope, lines, pull) + RESULT_COMMENT + "\n"
+        named = "\n".join(CLASSES_REDUCED)
+    return text + named + "\n" if classes else text
+
+
+def _resolved(scope: Scope, lines: list[str], pull: str, run: int) -> str:
+    """The start text of a reduced review while the review records decide (ADR-3099): what the merges of the base
+    resolved themselves and the code that touches, the conditions the reviewer checks first, and when it reads the
+    complete diff instead."""
+    lines += [
+        f"This is the reduced Review {run} of head {scope.head} of {pull} (docs/a38.md, Review records; ADR-3099).",
+        f"The last head with a clean Review {run} record is {scope.reviewed}; since then the branch only took in the"
+        " base branch, by the merges below.",
+        "First check that this holds, with github.get_pull_request and github.list_reviews: the base of the pull"
+        " request is no release base (staging, main or master), and each merge below took in that base and nothing"
+        f" else; a verdict passed names {scope.reviewed}; the newest verdict on an earlier head is not rejected; and no"
+        " person's newest review requests changes. Where one of these does not hold or cannot be read, review the"
+        f" complete diff of {pull}.",
+    ]
+    lines += [f"Merge {m['merge']}: branch {m['branch']} with base {m['base']}." for m in scope.merges]
+    lines += [
+        "Read the resolution of each merge, git show --remerge-diff <merge> (the merge against git's automatic merge of"
+        " its parents; the diff below holds them all, and none is there when no merge resolved anything itself), and"
+        " the code each resolution touches: its callers, its tests and the rules the resolved lines stand under.",
+        "Does the resolution keep what the pull request does and what the base does? Every merge blocker you find there"
+        " holds the merge as in any review, whether the pull request, the base or the resolution brought it in.",
+        "What the earlier review read and the merges did not touch, and what the base brought in its own pull requests,"
+        " is not reviewed again; read git diff <branch> <merge> -- <file> of a file below where the resolution depends"
+        " on it.",
+    ]
+    lines += [f"Base change in {b['path']} (merge {b['merge']}): +{b['added']} -{b['removed']}." for b in scope.brought]
+    lines.append(
+        "Where a resolution cannot be judged on its own - it rewrites the change, reaches into code the diff does not"
+        f" show, or is a binary file -, review the complete diff of {pull} and say so in the summary of the verdict."
+    )
+    lines.append(
+        "One complete pass of both lanes; confirm automerge_class only when the pull request's text declares an"
+        " auto-merge class and it still holds for this head."
+    )
+    return "\n".join(lines) + "\n"
 
 
 def _reduced(scope: Scope, lines: list[str], pull: str) -> str:
@@ -500,9 +550,14 @@ def _cmd_scope(args: argparse.Namespace) -> int:
     scope = scope_of(repo, reviewed=args.reviewed, head=args.head, base=args.base_sha)
     if args.prompt:
         text = start_text(
-            scope, compliance=COMPLIANCE_PROMPT, number=args.pr, classes=args.classes, records=args.records
+            scope,
+            compliance=COMPLIANCE_PROMPT,
+            number=args.pr,
+            classes=args.classes,
+            records=args.records,
+            run=args.run,
         )
-        diff = "" if args.records else diff_of(repo, scope)
+        diff = diff_of(repo, scope) if reviewed_class(scope, records=args.records) in REDUCED else ""
         Path(args.prompt).write_text(text + ("\n```diff\n" + diff + "```\n" if diff else ""), encoding="utf-8")
     json.dump(
         {
@@ -527,7 +582,12 @@ def add_scope_parser(sub: Any) -> None:
         help="Classify a head against its last reviewed head and write the reduced review's start text",
     )
     scope_p.add_argument("--repo", required=True, help="Path to a clone that holds both heads and the base")
-    scope_p.add_argument("--reviewed", required=True, help="The last reviewed head (of the newest clear Review 2)")
+    scope_p.add_argument(
+        "--reviewed",
+        required=True,
+        help="The last reviewed head (of the newest clear Review 2; with --records of the run's newest record, when it"
+        " is clean)",
+    )
     scope_p.add_argument("--head", required=True, help="The current head")
     scope_p.add_argument("--base-sha", required=True, dest="base_sha", help="The pull request's base commit")
     scope_p.add_argument("--pr", type=int, help="The pull request number named in the start text")
@@ -540,7 +600,15 @@ def add_scope_parser(sub: Any) -> None:
     scope_p.add_argument(
         "--records",
         action="store_true",
-        help="The review records decide (switch records_decide): a later merge or markdown head gets class full and the"
-        " full review with review.verdict; same stays same",
+        help="The review records decide (switch records_decide): only a head whose line holds nothing but merges of the"
+        " base keeps the class merge, for a review of their conflict resolutions; every other later head gets class"
+        " full; the result is the record of --run",
+    )
+    scope_p.add_argument(
+        "--run",
+        type=int,
+        choices=(1, 2),
+        default=1,
+        help="With --records, the review run (1 or 2) the start text is for",
     )
     scope_p.set_defaults(func=_cmd_scope)

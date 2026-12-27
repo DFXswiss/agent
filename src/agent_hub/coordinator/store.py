@@ -229,7 +229,8 @@ _PULLS = (
     " p.repo_id, coalesce(f.checks_read, false), p.author,"
     # the inputs of auto-merge's own test whether its facts may be decided on (`hubfacts.fresh`)
     " f.head_sha, f.facts, f.failure, f.built_at, f.source_read_at, p.changed_at, r.reader, r.read_error,"
-    " r.read_failure, p.head, p.base, p.changed_files, p.changed_files_head FROM hub.core_pull_task ct"
+    " r.read_failure, p.head, p.base, p.changed_files, p.changed_files_head, p.review_decision"
+    " FROM hub.core_pull_task ct"
     " JOIN hub.core_pull p ON p.repo_id = ct.repo_id AND p.number = ct.number JOIN hub.core_repo r ON r.id = p.repo_id"
     " LEFT JOIN hub.core_pull_facts f ON f.repo_id = p.repo_id AND f.number = p.number"
     " WHERE ct.task_id = %s AND "
@@ -757,6 +758,24 @@ def with_others(stored: dict[str, Any] | None, own: dict[str, Any]) -> dict[str,
     return {**own, OTHERS: kept} if kept else own
 
 
+def reviewed_of(connection: Connection, pull: Any) -> tuple[machine.Reviewed | None, machine.Reviewed | None]:
+    """The last head with a clean record of Review 1 and of Review 2 of a pull request (a row of `_PULLS`) before its
+    current head (`machine.Facts.reviewed`, ADR-3099): each run's newest record on another head
+    (`carry.RECORD_CANDIDATES`). None for both runs of a release pull request, of one a person requests changes on, and
+    while the newest record of either run names a merge blocker or no result: then the review is the full one."""
+    from agent_hub.merging import is_release  # noqa: PLC0415 - as `carry`
+
+    from . import carry  # noqa: PLC0415 - the carry-over reads this module
+
+    if is_release(str(pull[23])) or pull[26] == "CHANGES_REQUESTED":
+        return None, None
+    rows = connection.execute(carry.RECORD_CANDIDATES, (pull[10], pull[2], pull[4])).fetchall()
+    if any(row[3] != machine.NO_DEFECT for row in rows):
+        return None, None
+    found = {int(row[0]): (str(row[2]), str(row[1])) for row in rows}
+    return found.get(1), found.get(2)
+
+
 def _facts_of(
     connection: Connection,
     task_id: UUID,
@@ -868,6 +887,8 @@ def _facts_of(
         base=str(pull[23]),
         hub_writes=own and org is not None and writes.writes_for(org),
         records=records,
+        # read only while a run of the head still lacks its review: no other job names it (ADR-3099)
+        reviewed=reviewed_of(connection, pull) if records and len(reviews) < 2 else (None, None),
         # the closing record alone counts (owner decision of 2026-12-23, `agent_hub.records.hub_records`)
         records_decide=kinds.decides(switches, "closing"),
         review2_unread=unread,

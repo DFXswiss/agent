@@ -101,3 +101,8 @@ Section 3's diff for `merge` is therefore now only what each merge resolved itse
 The start text names each file the base changed in the files of section 3 with its added and removed lines and the command to read it, so the reviewer still reads it where the pull request's code or the resolution depends on it.
 A git without `--remerge-diff` (before 2.36) keeps the earlier, complete diff.
 The class, the guard and what counts as a review do not change.
+
+## Amendment (2026-12-26): the reduced review while the review records decide
+
+By the owner's order of 2026-12-26 a head whose line holds nothing but merges of the base gets Review 1 and Review 2 each as a reduced review of the conflict resolutions, given as a record of that run ([ADR-3099](3099-the-review-of-a-conflict-resolution-reads-only-the-resolution.md)).
+A Markdown commit on that line makes the review the full one there; for review comments this ADR stays as it is.

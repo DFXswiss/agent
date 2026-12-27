@@ -1082,7 +1082,8 @@ rule yet, it holds all the same.
   There the platform starts the light checks (format, lint, types, build, unit tests without services) of a head
   itself once it stored that record, on a draft as well, and the label `ci` starts nothing: never set it to start a
   check.
-  There a later head gets its own Review 1 and Review 2 records in place of a reduced review.
+  There a later head gets its own Review 1 and Review 2 records; the reduced review of a head that only merged the base
+  is given for each run as section "Where records decide" says.
 <!-- switch end -->
 <!-- switch: pull_records -->
 
@@ -1223,6 +1224,16 @@ Records decide only together with the switch `pull_records`, which the activatio
   is the `duplicate` of its first.
 - A record counts only for exactly its head: in case (a) a later head, also one that only merged the base or only
   changed Markdown, gets its own Review 1 and Review 2 records before Ready and the merge.
+- When a later head only merged the pull request's own base branch since the last head with a clean record of a run,
+  that run, Review 1 and Review 2 alike, reads the conflict resolution only (`docs/a38.md` of DFXswiss/agent, "Review
+  records").
+  This holds in every repository whose reviews are records, never for a release pull request, while a person requests
+  changes or while the newest earlier record of either run names a merge blocker.
+  In a clone of the head from `github.bundle` (with the base and that last head), run `agent a38 review-scope --records
+  --run <1 or 2> --repo <clone> --reviewed <that last head> --head <head> --base-sha <base> --pr <n> --prompt <file>`,
+  with `--classes` where the classes of finding hold.
+  When it prints the class `merge`, start the review subagent of that run with the text of that file as its prompt; for
+  every other class, or when the command fails, run the full review.
 - A second record of the same run at the same head is refused (`review_recorded`), so a review is recorded once.
 <!-- switch end -->
 <!-- switch: hub_self_merge records_decide -->

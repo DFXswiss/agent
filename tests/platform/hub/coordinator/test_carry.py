@@ -20,7 +20,7 @@ from agent_hub import github_access
 from agent_hub.automerge.rules import policy
 from agent_hub.coordinator import carry, machine, scope, store
 from agent_hub.crypto.ids import uuid7
-from agent_hub.features import COORDINATOR_REVIEW1_SCOPE, COORDINATOR_REVIEW_CARRY, Switches
+from agent_hub.features import COORDINATOR_REVIEW1_SCOPE, COORDINATOR_REVIEW_CARRY, RECORDS_DECIDE, Switches
 from agent_hub.pulls.github_app import AppCredentials, GitHubApp, GitHubAppError
 from agent_hub.tasks import obligations
 from tests.platform.fixtures.a38_review_comments import generate as reviews
@@ -648,6 +648,68 @@ def test_a_newest_record_without_its_review_row_leaves_its_run_without_a_candida
     with ops.hub.pool.connection() as connection:
         found = carry.candidates(connection, UUID(repo), NUMBER, HEAD, "dev-one", records=True)
     assert {run: candidate.record_id for run, candidate in found.items()} == {2: UUID(clean[2])}
+
+
+RECORDS_ON = Switches("local", frozenset({RECORDS_DECIDE}))
+
+
+def _named(ops: Ops, task: str, now: datetime, switches: Switches = RECORDS_ON) -> Any:
+    with ops.hub.pool.connection() as connection:
+        found = store.facts(connection, UUID(task), switches, now)
+    assert found is not None
+    return found[0].reviewed
+
+
+def test_the_facts_name_the_last_clean_record_of_each_run(ops: Ops) -> None:
+    """ADR-3099 (`store.reviewed_of`): per run the newest record on another head, each run for itself; a run without a
+    record names none, and while the comments decide nothing is named."""
+    task, session, repo, now = _observed(ops)
+    ids = (task, session, repo)
+    assert _named(ops, task, now) == (None, None)  # the review comments of `OLD` are no records
+    first = _record(ops, ids, 1, OLD, blockers=0, at=now - timedelta(minutes=9))
+    assert _named(ops, task, now) == ((OLD, first), None)
+    second = _record(ops, ids, 2, OLD, blockers=0, at=now - timedelta(minutes=8))
+    newer = _record(ops, ids, 1, "e" * 40, blockers=0, at=now - timedelta(minutes=7))
+    assert _named(ops, task, now) == (("e" * 40, newer), (OLD, second))
+    _record(ops, ids, 1, HEAD, blockers=0, at=now)
+    assert _named(ops, task, now) == (("e" * 40, newer), (OLD, second))  # Review 2 of the head still lacks
+    _record(ops, ids, 2, HEAD, blockers=0, at=now)
+    assert _named(ops, task, now) == (None, None)  # both runs of the head are there: no job is left to name it
+    assert _named(ops, task, now, Switches("local")) == (None, None)
+
+
+@pytest.mark.parametrize("run", [1, 2])
+@pytest.mark.parametrize("row", [True, False], ids=["a merge blocker", "no result"])
+def test_an_open_merge_blocker_of_either_run_names_no_reviewed_head(ops: Ops, run: int, row: bool) -> None:
+    """The earlier reviews must be clean and complete: a newest record of either run with a merge blocker, or without a
+    review row, ends the reduced review of both runs; a clean record after it opens it again."""
+    task, session, repo, now = _observed(ops)
+    ids = (task, session, repo)
+    for each in (1, 2):
+        _record(ops, ids, each, OLD, blockers=0, at=now - timedelta(minutes=9))
+    _record(ops, ids, run, "e" * 40, blockers=1, at=now - timedelta(minutes=8), row=row)
+    assert _named(ops, task, now) == (None, None)
+    fixed = _record(ops, ids, run, "f" * 40, blockers=0, at=now - timedelta(minutes=7))
+    assert _named(ops, task, now)[run - 1] == ("f" * 40, fixed)
+
+
+@pytest.mark.parametrize(
+    ("column", "value", "held"),
+    [
+        ("review_decision", "CHANGES_REQUESTED", True),
+        ("review_decision", "APPROVED", False),
+        ("base", "staging", True),
+        ("base", "main", True),
+        ("base", "develop", False),
+    ],
+)
+def test_a_change_request_or_a_release_base_names_no_reviewed_head(
+    ops: Ops, column: str, value: str, held: bool
+) -> None:
+    task, session, repo, now = _observed(ops)
+    record = {run: _record(ops, (task, session, repo), run, OLD, blockers=0, at=now) for run in (1, 2)}
+    ops.desk.execute(f"UPDATE hub.core_pull SET {column} = %s WHERE repo_id = %s", value, repo)
+    assert _named(ops, task, now) == ((None, None) if held else ((OLD, record[1]), (OLD, record[2])))
 
 
 def replace_outcome(found: machine.Carry) -> machine.Carry:

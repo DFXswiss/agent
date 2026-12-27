@@ -1,0 +1,57 @@
+# ADR-3099: The review of a conflict resolution reads only the resolution
+
+Status: Accepted (2026-12-26, order of the owner).
+Amends [ADR-1193](1193-reduced-review-of-merge-only-and-markdown-only-heads.md), [ADR-1468](1468-carry-over-of-reviews-in-the-coordinator-mode.md) and [ADR-1153](1153-a-merge-never-waives-review-2-or-its-fixes.md) for pull requests whose reviews are records.
+
+- [KONZEPT](../KONZEPT.md): [E-76](../KONZEPT.md#e-76), [E-88](../KONZEPT.md#e-88)
+- Deviates from DESIGN.md: no
+- Summary: While the review records decide, a head that since the last head with a clean record of a review run holds nothing but merges of the pull request's own base gets that run as a reduced review of the conflict resolutions, for Review 1 and Review 2 alike.
+  Its record is an ordinary record of the run at the new head.
+  Everything that cannot be read or proved gets the full review.
+
+(Numbered after its pull request, `adr/README.md`.)
+
+## The owner's order of 2026-12-26
+
+In his words: "ja, Review-Regel anpassen, für alle repos mit denen wir arbeiten! wichtig, es darf nicht sein dass wir das pro repo definieren müssen, es muss eine zentrale definition geben".
+The table he agreed to says for a conflict in code or any other content: a new review as before, but only over the resolution of the conflict; the light checks must be green at the new head in every case.
+
+## Context
+
+- A record counts only for exactly its head, so a head that only resolved a conflict with the base got two reviews of the whole diff.
+- `agent_cli.a38_head_class` already told such a head from the commits and wrote a reviewer's text with `git show --remerge-diff` (ADR-1193), but only for review comments: with `--records` it answered `full` for every later head.
+- Nothing on the platform refuses the record of such a review: a record is refused only for a second one of the same run and head, for a head that is not the current one, and for facts out of form.
+
+## Decision
+
+1. **One definition.**
+   The rule stands in `docs/a38.md`, "Review records", for every repository whose reviews are records; every other text links to it.
+   There is no file, setting, list entry or switch for it, neither per repository nor for the platform.
+2. **One classifier.**
+   `agent a38 review-scope --records --run <1 or 2>` decides with `classify` of ADR-1193 and is stricter: the class `merge` stays only without any commit of the branch's own on the line, also none of Markdown, and only when git shows the resolution of every merge.
+3. **The reviewer's text.**
+   It names the run, the last cleanly reviewed head and each merge, holds the resolutions as its diff, and asks for the code they touch.
+   The reviewer first checks the earlier verdicts, the base and a person's change request, reports every merge blocker as in any review, and reads the complete diff when a condition fails or the resolution cannot be judged on its own.
+4. **The hub's jobs.**
+   In the working mode `coordinator` the jobs of both runs name the last head with a clean record of the run (`agent_hub.coordinator.store.reviewed_of`) and the command.
+   The hub names none for a release pull request, while a person requests changes, and while the newest earlier record of either run names a merge blocker or no result; then the job asks for the full review.
+   It reads this from its own database with one statement and asks GitHub nothing.
+5. **What does not change.**
+   Release reviews, the security review before `main`, the merge of `main` by a person, the light checks at the new head, and the reviews of repositories that keep review comments.
+
+## Relation to ADR-2930
+
+The decision of pull request 2930 carries both records over to a head whose own change is proved unchanged, or whose only conflict lies in the two result lists; such a head needs no review.
+This decision is for the head where that proof fails because a conflict was resolved.
+Neither needs the other's code: without the carry-over such a head gets the reduced review, and without this decision the full one.
+
+## Consequences
+
+- A conflict with the base costs two short reviews in place of two full ones.
+- An error the base brings into code the resolution does not touch is found by the light checks and by later reviews, not by this one; the owner accepted that scope with the table above.
+- A pull request that keeps review comments follows ADR-1193 as before.
+
+## Alternatives considered
+
+- **The hub classifies the head itself**: it would need a second classifier or more reads of GitHub for a fact the clone of the review shows anyway; the hub's scope of ADR-1476 is an interdiff and does not hold a resolution.
+- **Allowing Markdown commits on the line**, as ADR-1193 does: they are the branch's own commits, and the owner's order for this case names merges of the base only.
