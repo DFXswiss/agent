@@ -33,6 +33,7 @@ Meanwhile starts that waited for disk ended after 300 seconds, although the clos
 3. **A test run goes on where it was.**
    Its VM is not deleted; the runner finds its job by the ID it noted when the job began, reads the output on and returns the result as if nothing had happened.
    The time limit of the command and the life of the VM keep counting over the restart.
+   A test run requested after the restart waits until the runner has judged the runs of the process before it, so a task never gets a second heavy run next to one that goes on.
 4. **A run that is lost says so and is started again.**
    When the VM or the job is gone, the run's record ends `error` with the reason `restart` and the output up to there.
    The next attempt runs on the workspace that was exported for the first one, never on a later state of the session, and its output begins with a note about the lost run and the end of its output.

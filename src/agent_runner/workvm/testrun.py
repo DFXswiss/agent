@@ -72,6 +72,8 @@ runs detached in its VM, and the VM is no child of the runner, so neither needs 
   from the workspace as it was when the run was requested, not as it is now. Its result begins with a sentence that
   names the lost run and with the end of its output (`_told`). When no attempt is left the operation ends with the lost
   run's own result. A run that had ended before the restart is not run again: its kept result is the answer.
+- A run requested after the restart waits until `reconcile` judged them all (`settled`), so the rule of one heavy run
+  (step 2) counts a run that goes on.
 
 While the volume of the slot homes is away this waits (`reconcile` answers None, HOT-25) and the daemon task asks again
 every round; so does a run whose job list cannot be read while a fresh look does not find the volume in place or a look
@@ -459,9 +461,12 @@ class TestRuns:
     async def _resume(self, ctx: OperationContext, scratch: Path) -> dict[str, Any] | None:
         """What a restart left of the operation (module docstring, "After a restart"): the result of its run that goes
         on or had ended, None when the operation runs as a new one. Without either the attempt fails retryable once, so
-        the pipeline counts it and starts the next one; with no attempt left the lost run's result is the answer."""
+        the pipeline counts it and starts the next one; with no attempt left the lost run's result is the answer.
+
+        Where runs outlive a restart (`keep`) a new operation waits for the judgement (`settled`) as well: until then
+        a heavy run that goes on is not in `active`, and `_check_alone` would let a second one start next to it."""
         operation, task_id = ctx.operation, ctx.session.task_id
-        if ctx.resumed and operation.id not in self.survivors:
+        if operation.id not in self.survivors and (ctx.resumed or self.keep is not None):
             await self.settled.wait()
         survivor = self.survivors.pop(operation.id, None)
         if survivor is not None:

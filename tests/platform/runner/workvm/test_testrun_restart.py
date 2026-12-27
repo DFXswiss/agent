@@ -52,6 +52,7 @@ def operation(world: World, operation_id: str = OP, state: str = "executing") ->
 
 async def stopped(runs: Runs, until: Callable[[], object]) -> None:
     """Execute the run and stop the runner once `until` holds, as a rollout does."""
+    await runs.reconcile()
     task = asyncio.ensure_future(runs.execute(ctx(COMMAND)))
     while not until():
         assert not task.done()
@@ -192,6 +193,7 @@ def test_a_run_that_had_ended_before_the_restart_is_answered_not_repeated(world:
         operation(world)
         world.scripts["pytest"] = (PASSED, "exited", 0)
         _, old = runner(world, vms.deps.db)
+        await old.reconcile()
         before = await old.execute(ctx(COMMAND))  # the runner stops before the operation's end is written
         _, runs = runner(world, vms.deps.db)
         await runs.reconcile()
@@ -229,6 +231,29 @@ def test_an_identical_run_joins_the_one_that_goes_on(world: World) -> None:
 
     first, second = world.run(body)
     assert first == second
+
+
+def test_a_new_heavy_run_waits_for_the_look_at_the_runs_before_and_never_runs_next_to_one_that_goes_on(
+    world: World,
+) -> None:
+    async def body(vms: WorkVms) -> tuple[OperationFailed, dict[str, Any]]:
+        await started(world, vms)
+        _, runs = runner(world, vms.deps.db)
+        other = ctx({**COMMAND, "command": "pytest tests/other.py"}, OP_B)
+        fresh = asyncio.ensure_future(runs.execute(other))  # accepted before the restart, never executed
+        await asyncio.sleep(0.05)
+        assert not fresh.done()
+        assert not runs.active
+        await runs.reconcile()
+        with pytest.raises(OperationFailed) as refused:
+            await fresh
+        ends(world)
+        return refused.value, await runs.execute(again())
+
+    refused, result = world.run(body)
+    assert (refused.code, refused.message) == ("limit_exceeded", testrun.second_heavy(result["run_id"]))
+    assert result["state"] == "passed"
+    assert len(world.started) == 1
 
 
 def test_a_run_that_goes_on_for_an_operation_that_ended_is_removed_with_its_files(world: World) -> None:
