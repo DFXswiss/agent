@@ -222,6 +222,9 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
 - Route: `/o/:org/t/:task/fields`
   - Screen: the full list of the custom fields of the task (§5.2b, ADR-796)
   - Right: task:read
+- Route: `/o/:org/t/:task/labels`
+  - Screen: the full list of the labels of the task (§5.2b, ADR-796)
+  - Right: task:read
 - Route: `/o/:org/t/:task/queue`
   - Screen: the full list of the waiting instructions of the task (§5.2, ADR-796)
   - Right: task:read
@@ -2937,7 +2940,8 @@ The task list links here
 - The card "Agent" holds the task's main agent with "Rename" (§4.0a, without its handle: the number is the head's), the hub's state line of §4.0 (`task.state`), where its main session runs and the agent combination (ADR-1027) with the card of a session that waits for or failed with `combination_unavailable`;
   the model, the handling, the main session as a link with its short ID, its state and the subagents at work, the monitor, the GitHub account (ADR-078), the rights profile (ADR-094) and the working modes (ADR-098, quiet rows, no chips), each a part of the one card with its title and its own actions.
   What the GitHub account means (a company account, a private organization) stands behind the (i) of its title, never in a sentence below it; why an analysis task keeps its profile is a state and stands below it.
-- The card "Labels" shows the task's labels with their count ("No labels yet." without one); "Add label" opens the dialog of the design: the task's labels, each with "Remove", the organization's other labels, each with "Add" (a search narrows them beyond 20), and "Save" and "Cancel";
+- The card "Labels" shows the first ten of the task's labels with their count ("No labels yet." without one); with more, "Show all", without a number since the labels are sealed, leads to the list page `/o/:org/t/:task/labels` (`LabelsScreen.tsx`, the windowed list `task.labels`) with a search over the names;
+  "Add label" opens the dialog of the design: the task's labels, each with "Remove", the organization's other labels, each with "Add" (a search narrows them beyond 20), and "Save" and "Cancel";
   creating, renaming and archiving labels is the organization's own list, "Manage labels" in the foot of that dialog and on the task list, never the form of the dialog.
 - The fields of the task stand on this tab only: the other tabs show their own content, as the design does (the owner's order of 2026-12-18), and every field is one click away, on this tab.
 - The head is the title, below it one quiet line - the task's number, its workgroup, its pull requests (the first three as links to the tab "Pull requests", where the page holds them,

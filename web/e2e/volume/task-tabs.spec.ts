@@ -13,6 +13,8 @@ export const COVERS = [
   'list:task.links',
   'route:/o/:org/t/:task/fields',
   'list:task.custom-fields',
+  'route:/o/:org/t/:task/labels',
+  'list:task.labels',
   'route:/o/:org/t/:task/queue',
   'list:task.queue',
   'route:/o/:org/t/:task/operations',
@@ -102,6 +104,17 @@ test('route:/o/:org/t/:task/fields', async ({ volume }, info) => {
     ready: (page) => page.getByTestId('task.fields.page.rows').getByTestId('task.custom.other').first(),
     primary: (page) => page.getByTestId('task.fields.page.back'),
     also: ['list:task.custom-fields'],
+  });
+});
+
+// the 20 labels of the second task (ADR-455 §3): the list page behind "Show all" of the ten of its details
+test('route:/o/:org/t/:task/labels', async ({ volume }, info) => {
+  await openView(volume, info, {
+    id: 'route:/o/:org/t/:task/labels',
+    path: orgPath(volume.data, `/t/${volume.data.small_task}/labels`),
+    ready: (page) => page.getByTestId('task.labels.page.rows').getByTestId('task.label').first(),
+    primary: (page) => page.getByTestId('task.labels.page.back'),
+    also: ['list:task.labels'],
   });
 });
 

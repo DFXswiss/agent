@@ -23,6 +23,7 @@
   "value.checking": "Checking …",
   "value.unique": "No other task of the topic holds this value.",
   "value.check-failed": "Not every task of the topic could be read, so the value could not be checked.",
+  "labels.page": "Labels of {task}",
   "labels.search": "Search the labels",
   "history.empty": "No change recorded yet.",
   "history.by-agent": "by agent",

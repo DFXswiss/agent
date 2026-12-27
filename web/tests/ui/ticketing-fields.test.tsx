@@ -27,6 +27,7 @@ import type { Label } from '../../src/core/tasks/labels';
 import { I18nProvider } from '../../src/ui/i18n';
 import { TaskCustomFields } from '../../src/ui/screens/task/TaskCustomFields';
 import { CustomFieldsScreen } from '../../src/ui/screens/task/CustomFieldsScreen';
+import { LabelsScreen } from '../../src/ui/screens/task/LabelsScreen';
 import { TaskLabels } from '../../src/ui/screens/task/TaskLabels';
 import { FieldsDialog } from '../../src/ui/screens/tasks/FieldsDialog';
 import {
@@ -999,6 +1000,51 @@ describe('the custom fields and labels of a task', () => {
     fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'value 3' } });
     await waitFor(() => expect(screen.getByTestId('task.custom.other')).toHaveTextContent('Value 3'));
     expect(screen.queryByTestId('task.custom.field')).toBeNull();
+  });
+
+  it('shows ten labels of a task and lists every one on the list page', async () => {
+    const ids = Array.from({ length: 12 }, (_, n) => `0190f000-0000-7000-8004-0000000000${String(n).padStart(2, '0')}`);
+    const { t, row } = await world({}, ids);
+    ids.forEach((id, n) => label(t, 40 + n, id, { name: `Area ${n}` }));
+    const shown = await panel(t, row);
+    expect(screen.getAllByTestId('task.labels.chips.chip').map((node) => node.textContent)).toEqual(
+      Array.from({ length: 10 }, (_, n) => `Area ${n}`),
+    );
+    // the labels are sealed: the link names no number
+    const all = screen.getByTestId('task.labels.overview.show-all');
+    expect(all).toHaveTextContent(/^Show all$/);
+    expect(all).toHaveAttribute('href', `/o/${t.org}/t/${TASK}/labels`);
+    shown.view.unmount();
+    mountPath(t, '/o/:org/t/:task/labels', <LabelsScreen />, `/o/${t.org}/t/${TASK}/labels`);
+    await waitFor(() => expect(screen.getByTestId('task.labels.page.rows')).toHaveAttribute('data-total', '12'));
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'area 11' } });
+    const names = () => screen.getAllByTestId('task.label').map((node) => node.textContent);
+    await waitFor(() => expect(names()).toEqual(['Area 11']));
+  });
+
+  it('says on the list page of the labels why there are none', async () => {
+    const { t, row } = await world({}, []);
+    act(() => putTasks(t.store, [row]));
+    const path = `/o/${t.org}/t/${TASK}/labels`;
+    const first = mountPath(t, '/o/:org/t/:task/labels', <LabelsScreen />, path);
+    await waitFor(() => expect(screen.getByTestId('task.labels.page.empty')).toHaveTextContent('No labels yet.'));
+    first.view.unmount();
+    let fail = true;
+    t.client.on(`GET /v1/scopes/${t.wg}/events`, () => {
+      if (fail) throw new HubError('unavailable', 503);
+      return { events: [], next_before: null };
+    });
+    mountPath(t, '/o/:org/t/:task/labels', <LabelsScreen />, path);
+    const failed = await screen.findByTestId('task.labels.page.failed');
+    fail = false;
+    fireEvent.click(within(failed).getByRole('button'));
+    await waitFor(() => expect(screen.getByTestId('task.labels.page.empty')).toHaveTextContent('No labels yet.'));
+    act(() =>
+      putEvents(t.store, t.wg, [
+        { ...entry(t, t.wg, 60, { kind: 'task.fields', task: TASK }, null), status: 'locked', code: 'key_missing' },
+      ]),
+    );
+    await waitFor(() => expect(screen.getByTestId('task.labels.page.empty')).toHaveTextContent('are locked'));
   });
 
   it('shows "not unique" from the tasks of the topic the browser holds, and says when a check finds none', async () => {

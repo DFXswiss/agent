@@ -260,6 +260,7 @@ REPOSITORIES = 2_000
 ISSUES = 100
 #: Custom fields of a topic: the bound of `topic.fields`.
 FIELDS = 50
+LABELS = 20
 """Repositories of the largest operation result (about 160 KB of JSON: close to the 256 KiB ciphertext bound)."""
 VALUE_MODELS = (
     ("claude-opus-5-5", 15),
@@ -1649,11 +1650,18 @@ class Seeder:
     def custom_fields(self, founder: Actor, org: Org, task: str, topic: str) -> None:
         """The most custom fields a topic has (`topic.fields`, ADR-455 section 2) and a value of each at `task`
         (`task.fields`): the task page shows ten of them, their list page every one. The task itself stays without a
-        topic, so they are its values of another topic."""
+        topic, so they are its values of another topic. With them the most labels a task carries (`label.profile`,
+        section 3), shown the same way."""
         fields = [{"id": str(uuid7()), "name": f"Field {index:02d}", "type": "text"} for index in range(FIELDS)]
         self.store(founder, [org.seal(founder, "topic.fields", {"fields": fields}, scope="org", ref=topic)])
         values = {field["id"]: f"Value of {field['name']}" for field in fields}
-        self.store(founder, [org.seal(founder, "task.fields", {"values": values, "labels": []}, task=task)])
+        labels = [str(uuid7()) for _ in range(LABELS)]
+        profiles = [
+            org.seal(founder, "label.profile", {"name": f"Label {index:02d}"}, scope="org", ref=label)
+            for index, label in enumerate(labels)
+        ]
+        self.store(founder, profiles)
+        self.store(founder, [org.seal(founder, "task.fields", {"values": values, "labels": labels}, task=task)])
 
     def rules_and_todos(
         self, founder: Actor, org: Org, topic: str, tasks: Sequence[str], counts: dict[str, int]

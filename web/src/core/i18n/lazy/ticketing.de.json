@@ -23,6 +23,7 @@
   "value.checking": "Wird geprüft …",
   "value.unique": "Keine andere Aufgabe des Themas hat diesen Wert.",
   "value.check-failed": "Nicht jede Aufgabe des Themas konnte gelesen werden; der Wert konnte nicht geprüft werden.",
+  "labels.page": "Labels von {task}",
   "labels.search": "Labels durchsuchen",
   "history.empty": "Noch keine Änderung erfasst.",
   "history.by-agent": "durch Agent",
