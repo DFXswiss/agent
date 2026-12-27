@@ -67,9 +67,9 @@ A session's gateway holds the credential it was provisioned with at the start (`
   access in place, with its model; and only an order its gateway cannot take in place - which the hub does not
   make for a running subagent - takes its access away at once, because its gateway must not keep the former token.
   **This device moves no session to another entry by itself**: it knows no other entry to take.
-- **Bound entry** (`bound_target`; `model.operator`, KOR-23, ADR-052): a session bound to a token file of the
-  operator's subscriptions is renewed from that file, not from an owner record: its stamp carries the file's name and
-  identity, so a replaced file (a renewed short-lived token) is provisioned again at the next renewal (the task
+- **Bound entry** (`bound_target`; `model.operator`, ADR-090 section 3): a session bound to an entry of the
+  organization's pool is renewed from that entry, not from its owner's own record: its stamp carries the entry's name
+  and identity, so a renewed short-lived token is provisioned again at the next renewal (the task
   `operator_subscriptions` runs it every few seconds for bound sessions). The order of a session names its entry, so
   this is `ordered_target`; `bound_target` is what is left for a bound session **without an order** - a hub that
   sends none (`subscriptions.api` below 6, ADR-818 section 7: sessions that already run keep what they hold) or a
@@ -297,8 +297,8 @@ async def _pool_evidence(env: SessionEnv, session: LocalSession, held: Holding) 
     """The gateway of `session` holds, or may hold, an entry of the organization's pool by the persisted state: the
     entry it holds (`Holding.entry`), or for an unknown holder a binding the store keeps (`operator.stored_binding`) or
     the session's origin on the pool (`operator.used_pool`: an order that moved it off the pool unbound it and cleared
-    its holder before a delivery that never completed). Then a daemon restarted without a pool and without token files
-    makes one for the complete list of the desired state, also an empty one (`operator.ensure`), and the list is
+    its holder before a delivery that never completed). Then a daemon restarted without a pool makes
+    one for the complete list of the desired state, also an empty one (`operator.ensure`), and the list is
     evaluated against that entry - an ended release withdraws it, an unknown holder keeps what it holds -, never skipped
     (Review 2 of #2371); where no pool can be made the gateway keeps what it holds (`_subscription_target`, `_waiting`).
     False for a session that never held such an entry."""
@@ -536,7 +536,7 @@ async def _waiting(env: SessionEnv, session: LocalSession, order: orders.Order) 
 
 
 async def _release_ended(env: SessionEnv, session: LocalSession, name: str) -> bool:
-    """The entry `name` the session's gateway holds is a shared subscription that is no longer released for any
+    """The entry `name` the session's gateway holds is no longer released for any
     organization the session may be served for, by the pool read again now (`operator.refreshed`, which opens the
     records live sessions are bound to and those their gateways hold; `_ended`). The organizations are read before the
     refresh and its result is consumed without an await in between, so the decision is that one refresh's view
@@ -788,8 +788,8 @@ async def bound_target(
 
 
 def _ended(pool: operator.Pool, name: str, orgs: frozenset[str]) -> bool:
-    """The shared subscription `name` is no longer released for any organization the session may be served for
-    (`operator.Pool.ended`, ADR-788 section 4)."""
+    """The entry `name` is no longer released for any organization the session may be served for
+    (`operator.Pool.ended`, ADR-788 section 4); a token file never is (ADR-538)."""
     return all(pool.ended(name, org) for org in orgs)
 
 
@@ -1460,7 +1460,7 @@ async def hand_over(context: Any, record_id: str, version: int, token: str, expi
         operator.handed(pool, name, version)
     if pool is None or service is None or name not in pool.shared or operator.parse_token(token.encode()) is None:
         return
-    if not operator.renewed(pool, name, operator.Entry((0, 0, version, 0), token, None), expires_at):
+    if not operator.renewed(pool, name, operator.Entry((0, 0, version, 0), token), expires_at):
         return
     env = service.env
     for session in await live_sessions(env, set(service.tasks), RENEWED):

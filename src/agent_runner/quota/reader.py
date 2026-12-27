@@ -1,22 +1,10 @@
-"""One read of the Anthropic OAuth usage endpoint with a given subscription token (05-runner.md section 10.6; KOR-50,
-ADR-081 sections 2 and 6).
+"""What every read of a usage endpoint shares (05-runner.md section 10.6; ADR-081 section 2): the HTTP client
+(`default_client`, `client_of`), the headers of the first program's endpoint (`headers`) and the wait it demands before
+the next read after its own `429`: `backoff` = `max(Retry-After, RATE_LIMIT_MIN_S)` (`retry_after`: delta seconds or an
+HTTP date, at most `MAX_RETRY_AFTER_S`). The pollers read themselves (`quota.subscription`, `quota.further`,
+`quota.program_quota`).
 
-`read(context, token, now)` is the read the operator quota poller (`quota.operator`) shares with the owner quota
-polling (`quota.subscription`) - measurement only: a reading marks nothing on this device (ADR-818 section 10), also
-the one brought forward after a `429` of the provider (`quota.after_limit`) -: `GET <ANTHROPIC_USAGE_URL>` with
-`Authorization: Bearer <token>`, `anthropic-beta: oauth-2025-04-20`, `Accept: application/json`, 8 s timeout, no
-redirects. The answer is a `Reading`:
-
-- `200` with a valid document: `readable` with its windows (`parsers.windows_snapshot`, possibly none);
-- `401`/`403`: not readable (a setup token may not be accepted by the endpoint, KOR-40);
-- anything else (another status, a malformed document, a transport error): None - nothing is known.
-
-`ask(context, token, now)` is the same read with the wait the endpoint demands before the next one: after its own
-`429` not before `backoff` = `max(Retry-After, RATE_LIMIT_MIN_S)` (`retry_after`: delta seconds or an HTTP date, at
-most `MAX_RETRY_AFTER_S`), the rule of every poll of the usage endpoints (05-runner.md section 10.6); None after any
-other answer.
-
-The token is used for this request only and never logged, stored or put into an error. Tests set `quota_options`
+A token is used for its request only and never logged, stored or put into an error. Tests set `quota_options`
 (`QuotaOptions`) on the context to inject the HTTP client factory.
 """
 
@@ -24,14 +12,13 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from email.utils import parsedate_to_datetime
 from typing import Any
 
 import httpx
 
 from agent_runner.httpshare import AsyncClient, tls_context
-from agent_runner.quota.parsers import UsageInvalid, windows_snapshot
 
 TIMEOUT_S = 8.0
 OAUTH_BETA = "oauth-2025-04-20"
@@ -74,15 +61,6 @@ class QuotaOptions:
     client: ClientFactory = default_client
 
 
-@dataclass(frozen=True)
-class Reading:
-    """What one read found: the windows of the subscription, or `readable` False when the endpoint refused the token."""
-
-    readable: bool
-    windows: tuple[dict[str, Any], ...] = field(default_factory=tuple)
-    fetched_at: float = 0.0
-
-
 def client_of(context: Any) -> ClientFactory:
     options = getattr(context, "quota_options", None)
     return options.client if isinstance(options, QuotaOptions) else default_client
@@ -90,29 +68,3 @@ def client_of(context: Any) -> ClientFactory:
 
 def headers(token: str) -> dict[str, str]:
     return {"Authorization": f"Bearer {token}", "anthropic-beta": OAUTH_BETA, "Accept": "application/json"}
-
-
-async def read(context: Any, token: str, now: float) -> Reading | None:
-    """The reading of the subscription behind `token` (module docstring)."""
-    return (await ask(context, token, now))[0]
-
-
-async def ask(context: Any, token: str, now: float) -> tuple[Reading | None, float | None]:
-    """The reading of the subscription behind `token` and the wait the endpoint demands before the next read
-    (module docstring)."""
-    try:
-        async with client_of(context)() as client:
-            response = await client.get(context.config.anthropic_usage_url, headers=headers(token))
-    except httpx.HTTPError:
-        return None, None
-    if response.status_code in (401, 403):
-        return Reading(readable=False, fetched_at=now), None
-    if response.status_code == 429:
-        return None, backoff(response, now)
-    if response.status_code != 200:
-        return None, None
-    try:
-        windows = windows_snapshot(response.json())
-    except (UsageInvalid, ValueError):
-        return None, None
-    return Reading(readable=True, windows=tuple(windows), fetched_at=now), None

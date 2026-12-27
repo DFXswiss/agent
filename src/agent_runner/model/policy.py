@@ -1,8 +1,8 @@
-"""Which items and fields of the model fallback the hub accepts, from the last desired state (`GET /v1/device/state`;
+"""Which fields of the model fallback the hub accepts, from the last desired state (`GET /v1/device/state`;
 KOR-50, ADR-081 sections 5 and 6).
 
-`api(desired, version)`: the hub accepts the items and fields of ADR-081 (`model_fallback.api >= version`): the outbox
-item `operator_quota`, `wait_until`/`dfx_choice` of `session_transition` and the session failure reason
+`api(desired, version)`: the hub accepts the fields of ADR-081 (`model_fallback.api >= version`):
+`wait_until`/`dfx_choice` of `session_transition` and the session failure reason
 `model_quota_exhausted` (1), the cause `github_quota` of `session_wait` (3, `operations.pipeline`). An older hub has no
 `model_fallback`; the runner then sends none of them (the hub would refuse them).
 

@@ -11,7 +11,7 @@ record ID, never a token or a name.
   subscription of the family, ADR-1882) -> the record the last order that was carried out names or was opened from
   (`runner.session.served_record`, `keep`), None before the first one;
 - bound to an entry of the operator's pool (`runner.operator_binding`): a shared subscription `sub-<record ID>` -> that
-  record ID; a token file of the operator -> None (a file is no record);
+  record ID; a token file an earlier runner bound it to -> None (a file is no record);
 - not bound, but the last resolution of the session chose the pool (`runner.session.model_label` `operator`): the
   entry its access key names (`model_key` `operator:<entry>`, kept by every resolution and every move to another entry,
   `model.access`, `model.operator.bind`) - `sub-<record ID>` -> that record ID, a token file -> None; the relay form
