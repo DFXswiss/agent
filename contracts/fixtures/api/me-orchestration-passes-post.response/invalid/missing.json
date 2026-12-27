@@ -1,0 +1,11 @@
+{
+  "reason": "no_watched_task",
+  "until": null,
+  "next_at": null,
+  "holder": null,
+  "paused_at": null,
+  "interval_seconds": 1500,
+  "events": 0,
+  "open": null,
+  "last": null
+}

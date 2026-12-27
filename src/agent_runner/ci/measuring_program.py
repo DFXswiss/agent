@@ -7,20 +7,22 @@ The repository says in `.agent/measuring.json` at the measured commit how it is 
 its root:
 
 - `setup`: prepares the VM once, before anything else. When it fails, nothing was measured and the VM counts as lost.
-  `$KIND` names the work, here and in every other command: `test`, `time` or `enter`.
+  `$KIND` names the work, here and in every other command: `test`, `time` or `enter`, and `$HEAD` the measured commit.
 - `lists`: for `test-results` and `response-times` the command `run`, which renews the one row named by `$ENTRY`; the
   pattern a line of its output starts with when it carries the result, `line`; and how that line says that the result is
-  bad: `fail`, a pattern, or `milliseconds`, a pattern whose group is a duration over 100 ms.
-- `enter`, per list: takes those lines from its standard input and writes the list file, `file`.
+  bad: `fail`, a pattern, or `milliseconds`, a pattern whose group is a duration, when that is above `over`.
+- `enter`, per list: takes those lines from its standard input and writes the list file, `file`, whose lines are CSV
+  with the name of the row first. The program reports each line the command changed, as it was and as it is.
 
-A row whose command prints no such line has no result, and nothing is run twice. Between two endpoints the VM times a
-fixed piece of work of its own; when that took far longer than before, something else on the device was at work, and the
-endpoint's value is left out.
+A row whose command prints no such line has no result, and nothing is run twice. What the time limit cut is lost.
+Between two endpoints the VM times a fixed piece of work of its own; when that took far longer than before, something
+else on the device was at work, and the endpoint's value is left out.
 """
 
 from __future__ import annotations
 
 import contextlib
+import csv
 import json
 import os
 import re
@@ -33,7 +35,6 @@ from pathlib import Path
 from typing import Any
 
 DEFINITION = Path(".agent", "measuring.json")
-BOUND_MS = 100.0
 RESERVE_S = 60.0
 """What stays of the time limit for the report."""
 DISTURBED = 2.0
@@ -80,25 +81,29 @@ def own_work(directory: Path) -> float:
     return time.perf_counter() - begun
 
 
-def verdict(part: dict[str, Any], line: str) -> str | None:
-    """`pass` or `fail` as the repository's patterns read the line; None when a duration is missing."""
+def verdict(part: dict[str, Any], line: str) -> dict[str, Any] | None:
+    """The `verdict`, `pass` or `fail`, as the repository's patterns read the line, for a duration with its
+    `milliseconds`; None when a duration is missing."""
     if "milliseconds" in part:
         found = re.search(part["milliseconds"], line)
-        return None if found is None else ("fail" if float(found.group(1)) > BOUND_MS else "pass")
-    return "fail" if re.search(part["fail"], line) else "pass"
+        if found is None:
+            return None
+        taken = float(found.group(1))
+        return {"verdict": "fail" if taken > part["over"] else "pass", "milliseconds": taken}
+    return {"verdict": "fail" if re.search(part["fail"], line) else "pass"}
 
 
-def result(part: dict[str, Any], output: str) -> tuple[str, str] | None:
+def result(part: dict[str, Any], output: str) -> dict[str, Any] | None:
     """The last line of the output that carries a result, with its verdict."""
     lines = [line.strip() for line in output.splitlines() if re.match(part["line"], line)]
     if not lines or len(lines[-1].encode()) > LINE_MAX:
         return None
     found = verdict(part, lines[-1])
-    return None if found is None else (lines[-1], found)
+    return None if found is None else {"line": lines[-1], **found}
 
 
 def measured(order: dict[str, Any], lists: dict[str, Any], root: Path, until: float) -> dict[str, Any]:
-    rows: list[dict[str, str]] = []
+    rows: list[dict[str, Any]] = []
     reason = None
     endpoints = order["kind"] == "time"
     fastest = min(own_work(root) for _ in range(5)) if endpoints else 0.0
@@ -109,8 +114,11 @@ def measured(order: dict[str, Any], lists: dict[str, Any], root: Path, until: fl
         part = lists[wanted["list"]]
         before = own_work(root) if endpoints else 0.0
         code, output = ran(part["run"], root, until, entry=wanted["entry"])
+        if code is None:  # the time limit cut it, so it has no result whatever it printed
+            reason = "time_up"
+            break
         after = own_work(root) if endpoints else 0.0
-        found = None if code is None else result(part, output)
+        found = result(part, output)
         fastest = min(fastest, before, after) if endpoints else fastest
         if endpoints and max(before, after) > fastest * DISTURBED:
             print(f"disturbed: {wanted['entry']}", file=sys.stderr, flush=True)
@@ -118,22 +126,38 @@ def measured(order: dict[str, Any], lists: dict[str, Any], root: Path, until: fl
         elif found is None:
             print(f"no result: {wanted['entry']}: exit {code}", file=sys.stderr, flush=True)
         else:
-            rows.append({"list": wanted["list"], "entry": wanted["entry"], "line": found[0], "verdict": found[1]})
+            rows.append({**wanted, **found})
     return {"outcome": "done" if reason is None else "lost", "reason": reason, "rows": rows}
 
 
+def named(file: Path) -> dict[str, str]:
+    """The lines of a list by the name of their row."""
+    lines = file.read_bytes().decode().split("\n")
+    return {next(csv.reader([line]))[0]: line for line in lines if line.strip()}
+
+
 def entered(order: dict[str, Any], lists: dict[str, Any], root: Path, until: float) -> dict[str, Any]:
-    """Give each list its lines. A command that enters a red result may say so with its exit code, so only the file
-    tells whether it did its work."""
+    """Give each list its lines and name the lines that changed. A command that enters a red result may say so with its
+    exit code, so it failed only when it left the file as it was as well; one that ends in order may leave every row."""
+    changes = []
     for name, part in lists.items():
         lines = [row["line"] for row in order["results"] if row["list"] == name]
         if not lines:
             continue
-        held = (root / part["file"]).read_bytes()
-        ran(part["enter"], root, until, given="\n".join(lines) + "\n")
-        if (root / part["file"]).read_bytes() == held:
+        held = named(root / part["file"])
+        code, _ = ran(part["enter"], root, until, given="\n".join(lines) + "\n")
+        if code is None:
+            return {"outcome": "lost", "reason": "time_up", "rows": []}  # the list may hold a part of its lines
+        now = named(root / part["file"])
+        found = [
+            {"list": name, "entry": entry, "was": held[entry], "becomes": line}
+            for entry, line in now.items()
+            if held.get(entry, line) != line
+        ]
+        changes += found
+        if code != 0 and not found:
             return {"outcome": "lost", "reason": "enter_failed", "rows": []}
-    return {"outcome": "done", "reason": None, "rows": []}
+    return {"outcome": "done", "reason": None, "rows": [], "changes": changes}
 
 
 def work(order: dict[str, Any], root: Path) -> dict[str, Any]:
@@ -141,13 +165,14 @@ def work(order: dict[str, Any], root: Path) -> dict[str, Any]:
     seconds = float(os.environ.get("AGENT_CI_SECONDS") or order["timeout_seconds"])
     until = time.monotonic() + seconds - RESERVE_S
     os.environ["KIND"] = order["kind"]
+    os.environ["HEAD"] = order["head"]
     try:
         definition = json.loads((root / DEFINITION).read_text(encoding="utf-8"))
         code, _ = ran(definition["setup"], root, until)
         if code != 0:
             return {"outcome": "lost", "reason": "setup_failed", "rows": []}
         return (entered if order["kind"] == "enter" else measured)(order, definition["lists"], root, until)
-    except (OSError, ValueError, KeyError, TypeError, re.error) as error:
+    except (OSError, ValueError, KeyError, TypeError, csv.Error, re.error) as error:
         print(f"{DEFINITION}: {type(error).__name__}: {error}", file=sys.stderr, flush=True)
         return {"outcome": "lost", "reason": "definition_invalid", "rows": []}
 

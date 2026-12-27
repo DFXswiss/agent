@@ -223,6 +223,36 @@ def test_a_variable_of_the_session_reaches_the_command_and_never_root(
     assert text.endswith(f"\n{harmless}\n"), text
 
 
+@pytest.mark.parametrize("name", ["LD_PRELOAD", "PATH"])
+def test_the_environment_waits_until_root_is_gone(
+    place: Place, spaces: Namespaces, monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    """The last program of root starts when the work VM is already in its place, so what a session planted there is
+    found; the mark lies there too, because every other directory of the test is covered by then."""
+    mark = place.vm / "mark"
+    library, program = place.vm / "planted.so", place.vm / "setpriv"
+    source = PRELOADED % f"{isolation.WORKSPACE}/mark"
+    subprocess.run(["cc", "-shared", "-fPIC", "-x", "c", "-", "-o", str(library)], input=source, text=True, check=True)
+    shell = f'if [ "$(id -u)" = 0 ]; then echo root >> {isolation.WORKSPACE}/mark; fi; exec /usr/bin/setpriv "$@"'
+    program.write_text(f"#!/bin/sh\n{shell}\n", encoding="utf-8")
+    program.chmod(0o755)
+    value = {"LD_PRELOAD": "/workspace/planted.so", "PATH": f"/workspace:{ENV['PATH']}"}[name]
+
+    def run() -> str:
+        env = {**ENV, name: value}
+        return said(spaces.command("id -u", workspace=place.vm, tmp=place.tmp, cwd=isolation.WORKSPACE, env=env))
+
+    assert run().split() == [str(isolation.COMMAND.uid)]
+    assert not mark.exists(), "root ran what the session planted"
+
+    # the same with the environment set one step too early: the test sees it
+    assert isolation.ENTER.count("exec setpriv ") == 1
+    early = isolation.ENTER.replace("exec setpriv ", f"exec env '{name}={value}' setpriv ")
+    monkeypatch.setattr(isolation, "ENTER", early)
+    assert run().split() == [str(isolation.COMMAND.uid)]
+    assert mark.read_text(encoding="utf-8").startswith("root\n")
+
+
 def _gone(spaces: Namespaces) -> Namespaces:
     """The same isolation with a namespace that does not exist."""
     found = Namespaces.__new__(Namespaces)
