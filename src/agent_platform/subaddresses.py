@@ -18,7 +18,8 @@ Every subscription is named by its e-mail address, never by its owner's member n
 Where no address can be shown the entry says exactly that with the subscription's ID and the step that repairs it
 (`missing`: the reason of the hub - `admins`, `owner`, `admins_login`, `owner_login`, `outside`, `absent` - or of the
 reader - `unopened`, `unloaded`, `none`, `unverifiable`, `program`, `file`, `gone`) and carries `address_missing` with
-the reason. The steps name the tool's own command where the page names a visit of “My subscriptions”.
+the reason. The steps name the tool's own command where the page names a visit of “All subscriptions” or, for an
+organization's subscription, of “Organization subscriptions that need action”.
 
 A login of the second program whose token cannot be decoded is named by the address its record keeps; every answer that
 shows, stores or compares that address carries `address_fallback` with the reason (`token_unreadable`), never a part of

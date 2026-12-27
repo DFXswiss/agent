@@ -28,8 +28,7 @@ that answers them moves.
 
 ## 0. In the web: an organization's subscription, by an admin (the way for everyone)
 
-An active admin of the organization does this on "My subscriptions", in the box "Waiting for your login or check as an admin
-of the organization – <organization>", one row at a time.
+An active admin of the organization does this on "Organization subscriptions that need action" (`/subscriptions/orgs`; the red link "Subscriptions of your organizations need action" of "My subscriptions" leads there), one row at a time; each row names its organization.
 While the device's browser gets through, it needs no mailbox access and no password of the person.
 
 1. **Own mailbox first.**

@@ -457,6 +457,9 @@ describe('the answer', () => {
         unverifiable: 0,
         usable: 1,
         nextRelease: NOW + 3600_000,
+        total: 2,
+        asking: 0,
+        leftOut: { unverifiable: 0, failed: 0, unreadable: 0, 'no-figure': 0 },
         parts: [
           { key: id(1), freePercent: 40, left: null },
           { key: 'operator:team-a', freePercent: 0, left: null },
@@ -616,13 +619,13 @@ describe('the answer', () => {
   it('reads the keys of the subscriptions the hub names as asking the user to act, none from an older hub', () => {
     const body = copy();
     // an older hub sends no `owner_requests`
-    expect(parseSummary(body).asking).toBeNull();
+    expect(parseSummary(body)).toMatchObject({ asking: null, requests: null });
     // the record whose need names a blocker (the token file can be read: it asks nobody)
     body.owner_requests = requests([id(1)]);
     assertHubAnswer(body);
-    expect(parseSummary(body).asking).toEqual([id(1)]);
+    expect(parseSummary(body)).toMatchObject({ asking: [id(1)], requests: 1 });
     body.owner_requests = requests([]);
-    expect(parseSummary(body).asking).toEqual([]);
+    expect(parseSummary(body)).toMatchObject({ asking: [], requests: 0 });
     // a malformed one names none: no object, no list, a count that is not their number, a key that is no text
     for (const value of [
       'x',
@@ -632,7 +635,7 @@ describe('the answer', () => {
       { count: 1, subscriptions: [5] },
     ]) {
       body.owner_requests = value;
-      expect(parseSummary(body).asking).toBeNull();
+      expect(parseSummary(body)).toMatchObject({ asking: null, requests: null });
     }
     // an answer of one variant (SUB-VARIANT) names them as well
     body.owner_requests = requests([id(1)]);
@@ -743,6 +746,20 @@ describe('the answer', () => {
       { ...good_, view_only: 0.5 },
     ];
     expect(malformed.map(parseTotals)).toEqual(malformed.map(() => null));
+    // the counts of SUB-OVERVIEW-COUNTS: absent from an older hub, and one that is no count is not known either
+    expect(parseTotals(good_)).toMatchObject({ total: 1, asking: 0, leftOut: { failed: 0 } });
+    // an older hub's word for a failed measurement
+    const older = { unverifiable: 0, unmeasured: 3, unreadable: 0, 'no-figure': 0 };
+    expect(parseTotals({ ...good_, left_out: older })).toMatchObject({ leftOut: { failed: 3 } });
+    for (const unknown of [undefined, 'x', -1, 0.5])
+      expect(
+        parseTotals({ ...good_, total: unknown, asking: unknown, left_out: { failed: unknown } }),
+      ).toMatchObject({
+        total: null,
+        asking: null,
+        leftOut: null,
+        counted: 1,
+      });
     expect(
       parseTotals({
         ...good_,

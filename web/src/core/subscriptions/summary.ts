@@ -14,9 +14,11 @@
 //   and provider, the orders of "Sort by" that follow a figure (`orders`), the preview of the next 7 days with its
 //   milestones and per line the subscriptions that do not recover without an action (`held`), and the course of the
 //   range (`history`);
-// - once for both variants the keys of the subscriptions that ask the user to act (`owner_requests`, `Summary.asking`):
-//   the figure "Action needed" and the list "Waiting for your login or check" show exactly the ones of them the page
-//   lists (`waiting` of `overview-view.ts`);
+// - once for both variants the keys of the subscriptions that ask the user to act (`owner_requests`, `Summary.asking`)
+//   and their number (`Summary.requests`): the overview's "Action needed" is that number as the hub counts it, and the
+//   list `/subscriptions/all?waiting=1` shows exactly the rows of these keys (`waiting` of `overview-view.ts`);
+// - how many subscriptions a variant and each total holds, how many of them ask and how many a headline leaves out per
+//   reason (SUB-OVERVIEW-COUNTS), null from an older hub: the browser counts none in their place;
 // - the token files of the holder of the platform role `operator` (KOR-50) come with their entry of `GET
 //   /v1/orgs/{org}/quotas` (`operatorSubscription`); a record the hub matched to a file of its name carries the file's
 //   reading in the summary.
@@ -193,6 +195,12 @@ export interface Totals {
   readonly unverifiable: number;
   readonly usable: number;
   readonly nextRelease: number | null;
+  /** How many subscriptions it holds, as the hub counts them (SUB-OVERVIEW-COUNTS); null from an older hub. */
+  readonly total: number | null;
+  /** How many of them ask the user to act, by the hub's rule of `owner_requests`; null from an older hub. */
+  readonly asking: number | null;
+  /** How many of them the headline leaves out, per reason; null from an older hub. */
+  readonly leftOut: Readonly<Record<LeftOut, number>> | null;
   /** Every subscription it holds with its part in the headline, in the hub's order. */
   readonly parts: readonly Part[];
 }
@@ -250,6 +258,8 @@ export interface Orders {
 
 /** Every figure with the switch "Fable" off or on. */
 export interface Variant {
+  /** How many subscriptions it holds, as the hub counts them (SUB-OVERVIEW-COUNTS); null from an older hub. */
+  readonly total: number | null;
   readonly accounts: readonly Account[];
   readonly orders: Orders;
   readonly sections: readonly Section[];
@@ -270,6 +280,8 @@ export interface Summary {
    *  variants and in an answer of one variant); null from an older hub, which names none, or for a malformed
    *  `owner_requests`. */
   readonly asking: readonly string[] | null;
+  /** How many they are, the hub's `count` of `owner_requests`; null whenever `asking` is. */
+  readonly requests: number | null;
   /** Null only when the read asked for the other variant (`VariantName`, SUB-VARIANT). */
   readonly general: Variant | null;
   readonly fable: Variant | null;
@@ -375,7 +387,8 @@ async function ordered(context: RequestsContext, target: string, live: () => boo
  *  with its lead step (`leadRange`) and the chart's preview as long as the range (`ahead`). An earlier hub sends the course in
  *  pages (SUB-COURSE-PAGED): the pages are read one after the other with the cursor of the one before, each answer handed to
  *  `onPage` while more follow (its course that of the pages so far, `courseIncomplete`), and the answer of the last
- *  page returned; `live` false stops after the page in flight (the read was replaced). */
+ *  page returned; `live` false stops after the page in flight (the read was replaced). `addressed` false: no address of
+ *  the second program's own login is read and opened (the overview `/subscriptions`, which names no subscription). */
 export async function loadSummary(
   context: RequestsContext,
   rows: readonly SubscriptionRow[],
@@ -384,6 +397,7 @@ export async function loadSummary(
   only: VariantName | null = null,
   onPage: (partial: Summary) => void = () => undefined,
   live: () => boolean = () => true,
+  addressed = true,
 ): Promise<Summary> {
   const window = range === null ? null : historyWindow(leadRange(range), now);
   const named = operatorOrgs(context).length > 0;
@@ -396,7 +410,7 @@ export async function loadSummary(
     const found = parseSummary(await ordered(context, target, live));
     // the variant asked for must be there (the other one is null only when one was asked for)
     if (only !== null ? found[only] === null : found.general === null || found.fable === null) return unavailable();
-    const shown = await withProgramAddress(found, address);
+    const shown = addressed ? await withProgramAddress(found, address) : found;
     if (!courseIncomplete(shown) || !live()) return shown;
     onPage(shown);
     cursor = shown.coursePage!.next;
@@ -569,6 +583,17 @@ function headline(value: unknown): Headline | null | undefined {
   return measuredAt === null ? undefined : { freePercent: value.free_percent, accounts: value.accounts, measuredAt };
 }
 
+/** The counts of `left_out` per reason: null when it is absent (an older hub) or malformed. */
+function leftOut(value: unknown): Record<LeftOut, number> | null {
+  if (!isRecord(value)) return null;
+  const counts = { ...value, failed: value.failed ?? value[OLDER_FAILED] } as Readonly<Record<string, unknown>>;
+  if (!LEFT_OUT.every((reason) => isCount(counts[reason]))) return null;
+  return Object.fromEntries(LEFT_OUT.map((reason) => [reason, counts[reason]])) as Record<LeftOut, number>;
+}
+
+/** A count an older hub does not send: null then, and when it is malformed. */
+const optionalCount = (value: unknown): number | null => (isCount(value) ? value : null);
+
 /** The totals of a group or a section, null when they are malformed. */
 export function parseTotals(value: unknown): Totals | null {
   if (!isRecord(value) || !Array.isArray(value.subscriptions)) return null;
@@ -585,6 +610,9 @@ export function parseTotals(value: unknown): Totals | null {
     unverifiable: notVerifiable!,
     usable: usable!,
     nextRelease,
+    total: optionalCount(value.total),
+    asking: optionalCount(value.asking),
+    leftOut: leftOut(value.left_out),
     parts: each(value.subscriptions, part),
   };
 }
@@ -690,6 +718,7 @@ function course(value: unknown): ChartData | null {
 function variant(value: unknown, page: CoursePage | null): Variant {
   if (!isRecord(value) || !isRecord(value.orders)) return unavailable();
   return {
+    total: optionalCount(value.total),
     accounts: each(value.subscriptions, parseAccount),
     orders: { leastFree: ranks(value.orders.least_free), usableAgain: ranks(value.orders.usable_again) },
     sections: each(value.sections, section),
@@ -732,9 +761,11 @@ export function parseSummary(body: unknown): Summary {
   const at = isRecord(body) ? time(body.at) : null;
   if (!isRecord(body) || at === null) return unavailable();
   const page = coursePage(body.history_page);
+  const keys = asking(body.owner_requests);
   return {
     at,
-    asking: asking(body.owner_requests),
+    asking: keys,
+    requests: keys === null ? null : (body.owner_requests as { readonly count: number }).count,
     general: body.general === null ? null : variant(body.general, page),
     fable: body.fable === null ? null : variant(body.fable, page),
     urgencyHolds: urgencyHolds(body.urgency_holds),
@@ -777,12 +808,6 @@ export function withFiles(rows: readonly SubscriptionRow[], summary: Summary | n
     return row === null ? [] : [row];
   });
   return [...rows, ...named];
-}
-
-/** The choice of the orders of "Sort by" on `/subscriptions/all` with the hub's orders of its variant. */
-export interface Ordering {
-  readonly order: SortOrder;
-  readonly orders: Orders;
 }
 
 /** The orders of "Sort by" (2026-12-04): `name` alphabetical (the own subscription first, then by name, then by key:

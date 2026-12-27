@@ -13,6 +13,9 @@
     ["revoked_by", "uuid"],
     ["revoked_at", "timestamp with time zone"]
   ],
+  "indexes": [
+    "(wg_id, set_at DESC, id DESC) WHERE (revoked_at IS NOT NULL)"
+  ],
   "plaintext_allowed": [
     "repo"
   ],
@@ -20,6 +23,9 @@
   "notes": {
     "columns": [
       "merge grants, merge requests and the merge freeze (ADR-1660, migration 20261218170000_merge_requests)"
+    ],
+    "indexes": [
+      "the revoked grants of a workgroup in the order of the list (migration 20261227134100_merge_list_ended)"
     ],
     "plaintext_allowed": [
       "the repository of a merge grant and of a merge request (ADR-1660, migrations 20261218170000_merge_requests and",

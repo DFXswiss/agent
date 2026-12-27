@@ -185,8 +185,8 @@ describe('the one name of every subscription', () => {
     );
     expect(titleOf(PERSON_SHARE)).toBe(
       `Address cannot be opened (subscription ${PERSON_SHARE}) – reload the page; if it stays, whoever ` +
-        `stores it (an admin for an organization's subscription, else its owner) opens “My subscriptions”, ` +
-        `which stores it anew.`,
+        `stores it opens a page, which stores it anew: an admin “Organization subscriptions that need action” ` +
+        `for an organization's subscription, else its owner “All subscriptions”.`,
     );
     expect(document.body).not.toHaveTextContent('elsewhere@example.com');
     expect(document.body).not.toHaveTextContent('moved@example.com');

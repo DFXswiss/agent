@@ -471,6 +471,26 @@ def test_a_held_move_ends_at_the_backstop(scene: Moves) -> None:
     assert ticket(scene, session)[0][1:] == ("moving", 1 * 15 * GIB, True)
 
 
+def test_a_move_during_a_rollout_is_not_ended_and_says_so(scene: Moves) -> None:
+    """Every `moving` answer names the rollout like a wait: asked for, held by a poll and held under the lock."""
+    _, session = scene.task(state="working")
+    scene.desk.online(scene.short, MINI_FULL, load=(5, 10))
+    scene.desk.online(scene.room, ROOMY, load=(55, 30))
+    rollout(scene, scene.short)
+    client = scene.fleet.client(scene.short)
+    moving = {"state": "moving", "rollout": True}
+    assert client.post(PATH, json=sized(session, 1, 1)).json() == moving
+    for action in ("poll", "refuse"):
+        scene.desk.hub.clock.advance(BACKSTOP_S + 1)
+        assert client.post(PATH, json=sized(session, 1, 1, action=action)).json() == moving
+    rollout(scene, scene.short, closed=False)
+    scene.desk.hub.clock.advance(BACKSTOP_S - 1)
+    assert client.post(PATH, json=sized(session, 1, 1)).json() == {"state": "moving"}
+    scene.desk.hub.clock.advance(2)
+    answer = client.post(PATH, json=sized(session, 1, 1)).json()
+    assert (answer["state"], answer["reason"]) == ("impossible", "wait")
+
+
 def test_a_subagent_on_a_mini_its_parent_fills_ends_at_the_backstop(scene: Moves) -> None:
     """A subagent's 4-core start (60 GiB) on a new mini (quota 100: 60 GiB at most per VM) while its parent's work VM
     holds 20 GiB: it fits the device one day, so it waits - bounded, never stuck."""

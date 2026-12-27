@@ -1,5 +1,6 @@
 // The category "AI subscriptions" ("KI-Abos", KOR-68, rule E-30, ADR-642): the overview "My subscriptions"
-// `/subscriptions`, the user's own, with its full list in categories `/subscriptions/all` and the page "Refusals and
+// `/subscriptions`, the user's own, with the list of all of them `/subscriptions/all`, those of the
+// organizations that need an admin `/subscriptions/orgs` (ADR-1892) and the page "Refusals and
 // limits" of one own subscription `/subscriptions/limits/:subscription` (SUB-LIMITS), its page "Who used how
 // much" (ADR-103), `/subscriptions/usage`, with its full
 // list `/subscriptions/usage/all` and the page of one subscription `/subscriptions/usage/:subscription` (calm pages,
@@ -12,7 +13,8 @@ import { ORG_KAS_ROUTE, ORG_SUBSCRIPTIONS_ROUTE } from '../../../core/work/featu
 import { lazyScreen } from '../../lazy/screen';
 
 const SubscriptionsScreen = lazyScreen(() => import('./SubscriptionsScreen'), 'SubscriptionsScreen');
-const SubscriptionsAllScreen = lazyScreen(() => import('./SubscriptionsScreen'), 'SubscriptionsAllScreen');
+const SubscriptionsAllScreen = lazyScreen(() => import('./SubscriptionsAllScreen'), 'SubscriptionsAllScreen');
+const OrgSubscriptionsScreen = lazyScreen(() => import('./OrgSubscriptionsScreen'), 'OrgSubscriptionsScreen');
 const SubscriptionUsageScreen = lazyScreen(() => import('./SubscriptionUsageScreen'), 'SubscriptionUsageScreen');
 const SubscriptionUsagePeopleScreen = lazyScreen(
   () => import('./SubscriptionUsageScreen'),
@@ -35,6 +37,8 @@ const OrgKasAllPage = lazyScreen(() => import('../../settings/sections/credentia
 export const routes: RouteObject[] = [
   { path: '/subscriptions', element: <SubscriptionsScreen /> },
   { path: '/subscriptions/all', element: <SubscriptionsAllScreen /> },
+  // behind the switch `org_subscriptions`: off, the address is the not-found page
+  { path: '/subscriptions/orgs', element: <OrgSubscriptionsScreen />, handle: ORG_SUBSCRIPTIONS_ROUTE },
   { path: '/subscriptions/limits/:subscription', element: <SubscriptionLimitsScreen /> },
   { path: '/subscriptions/usage', element: <SubscriptionUsageScreen /> },
   { path: '/subscriptions/usage/people', element: <SubscriptionUsagePeopleScreen /> },

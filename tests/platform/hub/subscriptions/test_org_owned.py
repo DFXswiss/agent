@@ -699,7 +699,10 @@ def _waiting(studio: Studio, admin: Actor) -> tuple[list[str], int, int]:
     count of the subscription health check of the organization (`scope_waiting`)."""
     seen(studio.hub)
     listed = admin.browser.get(f"/v1/orgs/{studio.org}/subscriptions").json()
-    tile = admin.browser.get("/v1/me/attention/summary").json()["subscription_requests"]
+    counted = admin.browser.get("/v1/me/attention/summary").json()
+    tile = counted["subscription_requests"]
+    # the part of the organizations by itself: this admin has no subscription of their own that waits
+    assert counted["org_subscription_requests"] == tile
     with studio.hub.pool.connection() as connection:
         platform = platform_state(connection, root_public())
         health = len(health_subscriptions.scope_waiting(connection, UUID(studio.org), studio.hub.clock(), platform))
