@@ -462,13 +462,16 @@ class FakeHelper:
             self.applied.append((args[0], sealfile.read_bytes(stdin)))
             return ShellResult(0, b'{"files": 1, "bytes": 1, "deleted": 0}', False)
         assert command in ("pack", "packfile")
-        assert isinstance(out, Path)
+        assert out is not None
+        packed = self.pack
         if command == "packfile":
             self.world.packed.append(args[0])
             answer = self.world.packfile
-            sealfile.write_bytes(out, pack_tar({args[1]: b"\x89PNG"}) if answer is None else answer)
-        else:
-            sealfile.write_bytes(out, self.pack)
+            packed = pack_tar({args[1]: b"\x89PNG"}) if answer is None else answer
+        if isinstance(out, Path):
+            sealfile.write_bytes(out, packed)
+        else:  # the target of a placed work VM opens the file itself (`remote.RemoteServer`)
+            out.write(packed)
         return ShellResult(0, b"", False)
 
     async def _copy(self, vm: WorkVm, argv: Sequence[str], limit: int, out: Path | BinaryIO | None) -> ShellResult:

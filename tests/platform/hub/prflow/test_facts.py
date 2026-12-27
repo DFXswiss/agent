@@ -573,13 +573,14 @@ def test_with_records_the_passes_plan_the_light_checks_again_by_themselves(owner
     assert planned(comment_only, 0, records=True) == []
 
 
-def test_a_start_the_hub_never_ran_is_recovered_and_asked_about_after_the_live_window(
+def test_a_start_the_hub_never_ran_is_planned_again_after_the_live_window(
     owner: psycopg.Connection[Any],
 ) -> None:
     """Limit 3 of the order of #2441: a marked start `prflow.dispatch` holds (no provider, another organization, the
     scope unknown) is never claimed; two minutes after it was planned the missing start is an error (`ask`,
-    `light_not_started`, `start.overdue`). Once `store.LIVE_WINDOW` ends it counts as carried out at its record, so the
-    planner recovers it once and then asks a person (`ask`, `ci_lost`): held within bounds, never silent."""
+    `light_not_started`, `start.overdue`). Once `store.LIVE_WINDOW` ends it never left the hub, so the planner records
+    the start again, each window once, as long as the head still wants it; red before 2026-12-27, when it counted as
+    carried out (`ci_recover`, then `ci_lost`) and a repository without a recovery got no start at all."""
     _comment_only, record_only = _record_only(owner)
     _facts_set(owner, [record_only.repo_id], {"checks": "pending", "light_missing": True})
     planned, _start = _planner(owner, (record_only,))
@@ -588,8 +589,10 @@ def test_a_start_the_hub_never_ran_is_recovered_and_asked_about_after_the_live_w
     assert planned(record_only, start.START_SECONDS - 1, records=True) == []
     assert planned(record_only, start.START_SECONDS, records=True) == [("ask", start.NOT_STARTED, "shadow", None)]
     assert planned(record_only, window - 1, records=True) == []  # held: the job may still run it
-    assert planned(record_only, window + 1, records=True) == [("ci_recover", None, "live", "true")]
-    assert planned(record_only, 2 * window + 2, records=True) == [("ask", "ci_lost", "shadow", None)]
+    again = [("ci_dispatch", None, "live", "true")]
+    assert planned(record_only, window + 1, records=True) == again
+    assert planned(record_only, 2 * window, records=True) == []  # the second one is held as well
+    assert planned(record_only, 2 * window + 2, records=True) == again
 
 
 def test_a_head_planned_in_the_shadow_before_the_switch_gets_its_start_after_it(

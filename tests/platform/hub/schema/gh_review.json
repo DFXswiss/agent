@@ -12,14 +12,16 @@
     ["seq", "bigint"],
     ["as_of", "timestamp with time zone"],
     ["written_at", "timestamp with time zone"],
-    ["source", "text"]
+    ["source", "text"],
+    ["edited", "boolean"]
   ],
   "primary_key": ["id", "owner"],
   "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
   "notes": {
     "columns": [
       "an ordinary review of a pull request as the newest stored delivery names it, its text no column (ADR-2032 S3b, #2258,",
-      "migration 20261223234000_github_mirror_reviews)"
+      "migration 20261223234000_github_mirror_reviews), and whether its text was edited, which no order rule sees (#3069,",
+      "migration 20261227150000_github_mirror_lost_facts)"
     ],
     "primary_key": ["one row per GitHub review ID and owner whose hook spoke for it (ADR-2032 S3b)"],
     "writer": [
