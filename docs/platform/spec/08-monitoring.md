@@ -776,14 +776,23 @@ points stay right up to the exit point; a pair is missed only when both points w
 point keeps the measured values; the step doubles), so it still covers the whole runtime and keeps the high-water marks
 of a busy VM.
 
-Beside the timeline the helper reads `/proc/diskstats` once a second (JOB-DISK, helper version 10) and keeps what the
-virtual disks of the VM did during the job: the number of flushes and of writes that ended, the time they took together
-and the slowest second of each with its moment (`disk`).
-A second's value is the mean of what ended in it on one disk, so the slowest single one took at least that long.
-`slow_seconds` counts the seconds whose mean reached 100 ms, the bound of one database statement.
-The figures are of the disk the host serves, not of a volume above it: a slow second beside a red timing test shows
-that the disk stalled below the VM.
+Beside the timeline the helper reads `/proc/diskstats` ten times a second (JOB-DISK, helper version 11), from right before the command starts to its end, and keeps what the virtual disks of the VM did during the job (`disk`):
+
+- `flushes` and `writes`: how many ended, the time they took together, and the slowest reading with its moment.
+  A reading's value is the mean of what ended in it on one disk, rounded down, so the slowest single one took at least that long.
+- `slow_seconds`: the seconds with a reading whose mean reached 100 ms, the bound of one database statement.
+- `stall_ms` and `stall_at_ms`: the longest time in which requests waited at one disk and none ended, and when it began.
+  It is seen between readings, so a stall may be up to two readings (200 ms) longer, and one shorter than that may not show.
+
+The disks of a work VM take no flush requests (ADR-059 addendum 6): `flushes` stays near 0 there, and `writes` and the stall are the figures to read.
+The figures are of the disk the host serves, not of a volume above it.
+The kernel counts a request from the moment the VM queues it, so many writes of the job itself also make the mean longer.
+A stall is the stronger sign: the disk had work and finished nothing.
+Neither proves the cause.
+The record is whole or absent: a missing reading, a disk that came or went and a counter that fell leave none.
 Nothing is written during the job, and nothing runs on the host for it.
+
+The runner asks for the record on its own (`workvm-job disk <id>`), only while the device state carries `report_job_disk`; a job without one keeps its timeline.
 
 The runner reads the timeline once, after the job ended and before its VM goes (`workvm-job memory <id>`,
 `agent_runner/workvm/jobmemory.py`) - or, for a job still running when its VM is torn down (`lost`), at that teardown,

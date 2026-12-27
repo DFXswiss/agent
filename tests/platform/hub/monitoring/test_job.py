@@ -230,6 +230,8 @@ def test_the_disk_record_is_answered_as_stored(watch: Watch) -> None:
         "flushes": {"count": 410, "total_ms": 2460, "slowest_ms": 187, "slowest_at_ms": 12003},
         "writes": {"count": 0, "total_ms": 0, "slowest_ms": None, "slowest_at_ms": None},
         "slow_seconds": 1,
+        "stall_ms": 182,
+        "stall_at_ms": 11805,
     }
     _, session = watch.session(watch.own, watch.mine.default_wg)
     store(watch, watch.own, session, disk=disk)

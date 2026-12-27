@@ -1444,8 +1444,8 @@ A copy can keep a hung VM out of the alarm for at most the hub's `own_ask_max_s`
   CPU time, the VM's MemAvailable and memory PSI every 5 s from start to end into `/var/lib/workvm/jobs/ID/memory.jsonl`
   and answers `workvm-job memory ID` with that timeline (peak and OOM kills of the job's cgroup); the runner sends it
   to the hub after the job ended (outbox item `job_memory`), and the cards of test runs and work VM jobs show it.
-  From version 10 it also counts the flushes and writes of the VM's virtual disks and names their slowest second
-  (JOB-DISK, 08-monitoring.md §4.1); the item and `GET /v1/monitoring/job` carry it as `disk`.
+  From version 11 it also counts the flushes and writes of the VM's virtual disks and names their slowest reading and the longest time without any end (JOB-DISK, 08-monitoring.md §4.1).
+  `workvm-job disk ID` answers that record; the runner asks for it only while the device state carries `report_job_disk`, and the item and `GET /v1/monitoring/job` carry it as `disk`.
 
 - Test runs (KOR-43): the chat item of `test.run` (state, kind, command, summary "Tests: 3 failed, 12 passed", exit code,
   duration, start time, tail; an event written since the owner decision of 2026-12-12 has no tail and, once the run ended, says "Output not stored:

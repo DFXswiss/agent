@@ -9,6 +9,7 @@ import io
 import json
 import subprocess
 import threading
+import time
 from pathlib import Path
 from typing import Any, ClassVar
 
@@ -342,9 +343,11 @@ class Sampler:
     """The job's sampler, recorded: `_run` starts it after the command started and finishes it before the end."""
 
     seen: ClassVar[list[str]] = []
+    disk: ClassVar[Any] = None
 
-    def __init__(self, directory: str) -> None:
+    def __init__(self, directory: str, disk: Any = None) -> None:
         self.directory = directory
+        Sampler.disk = disk
 
     def start(self) -> None:
         Sampler.seen.append("start")
@@ -434,73 +437,205 @@ def test_a_job_killed_by_a_signal_is_killed(run: Any) -> None:
     assert (state["state"], state["exit_code"]) == ("killed", 137)
 
 
-def disk_line(name: str, writes: int, write_ms: int, flushes: int, flush_ms: int) -> str:
-    return f" 253 0 {name} 9 0 72 3 {writes} 0 800 {write_ms} 0 5 8 0 0 0 0 {flushes} {flush_ms}\n"
+def disk_line(
+    name: str, writes: int, write_ms: int, flushes: int, flush_ms: int, *, reads: int = 9, waiting: int = 0
+) -> str:
+    return f" 253 0 {name} {reads} 0 72 3 {writes} 0 800 {write_ms} {waiting} 5 8 6 0 0 0 {flushes} {flush_ms}\n"
 
 
 def disks(helper: Any, *lines_: str) -> None:
     (Path(helper.PROC_ROOT) / "diskstats").write_text("".join(lines_), encoding="ascii")
 
 
+def readings(helper: Any, *steps: tuple[str, ...], seconds: float = 0.1) -> Any:
+    """A disk sampler that read `steps` one after another, `seconds` apart; the first one is its baseline."""
+    clock = Clock()
+    disks(helper, *steps[0])
+    sampler = helper.DiskSampler(clock)
+    for step in steps[1:]:
+        clock.now += seconds
+        disks(helper, *step)
+        sampler.take()
+    return sampler
+
+
 def test_the_disk_counters_are_those_of_the_virtual_disks(helper: Any) -> None:
     assert helper.disk_counters() == {}  # no file
     disks(
         helper,
-        disk_line("vda", 10, 20, 3, 4),
+        disk_line("vda", 10, 20, 3, 4, waiting=2),
         disk_line("vda1", 99, 99, 99, 99),
         disk_line("dm-0", 99, 99, 99, 99),
         disk_line("loop0", 99, 99, 99, 99),
         " 253 16 vdb 1 2 3\n",
         disk_line("vdc", 1, 2, 0, 0).replace(" 9 0 72 ", " x 0 72 "),
     )
-    assert helper.disk_counters() == {"vda": {"flushes": (3, 4), "writes": (10, 20)}}
+    # in flight 2; ended: 9 reads, 10 writes, 6 discards and 3 flushes
+    assert helper.disk_counters() == {"vda": {"flushes": (3, 4), "writes": (10, 20), "queue": (2, 28)}}
 
 
-def test_the_disk_record_names_the_slowest_second(helper: Any) -> None:
-    clock = Clock()
-    disks(helper, disk_line("vda", 100, 1000, 50, 500), disk_line("vdb", 0, 0, 0, 0))
-    sampler = helper.DiskSampler(clock)
-    clock.now += 1
-    disks(helper, disk_line("vda", 110, 1020, 54, 516), disk_line("vdb", 0, 0, 0, 0))
-    sampler.take()
-    clock.now += 1
-    disks(helper, disk_line("vda", 110, 1020, 54, 516), disk_line("vdb", 4, 8, 2, 374))
-    sampler.take()  # the second disk stalls: 187 ms a flush
-    clock.now += 1
-    sampler.take()  # nothing ended
-    assert sampler.kinds == {
+def test_the_disk_record_names_the_slowest_reading(helper: Any) -> None:
+    idle = disk_line("vdb", 0, 0, 0, 0)
+    sampler = readings(
+        helper,
+        (disk_line("vda", 100, 1000, 50, 500), idle),
+        (disk_line("vda", 110, 1020, 54, 516), idle),
+        (disk_line("vda", 110, 1020, 54, 516), disk_line("vdb", 4, 8, 2, 374)),  # 187 ms a flush on the second disk
+        (disk_line("vda", 110, 1020, 54, 516), disk_line("vdb", 4, 8, 2, 374)),  # nothing ended
+        seconds=1.0,
+    )
+    assert sampler.record() == {
         "flushes": {"count": 6, "total_ms": 390, "slowest_ms": 187, "slowest_at_ms": 2000},
         "writes": {"count": 14, "total_ms": 28, "slowest_ms": 2, "slowest_at_ms": 1000},
+        "slow_seconds": 1,
+        "stall_ms": None,
+        "stall_at_ms": None,
     }
-    assert sampler.slow_seconds == 1
 
 
-def test_a_disk_that_comes_or_starts_again_counts_only_what_it_did_since(helper: Any) -> None:
-    clock = Clock()
-    disks(helper, disk_line("vda", 100, 1000, 50, 5000))
-    sampler = helper.DiskSampler(clock)
-    disks(helper, disk_line("vda", 1, 1, 1, 1), disk_line("vdb", 70, 7000, 7, 7000))
-    sampler.take()
-    assert (sampler.kinds["flushes"]["count"], sampler.kinds["writes"]["count"], sampler.slow_seconds) == (0, 0, 0)
-    assert sampler.kinds["flushes"]["slowest_ms"] is None
+def test_the_means_are_compared_before_they_are_rounded(helper: Any) -> None:
+    sampler = readings(
+        helper,
+        (disk_line("vda", 0, 0, 0, 0),),
+        (disk_line("vda", 10, 1001, 0, 0),),  # 100.1 ms
+        (disk_line("vda", 20, 2010, 0, 0),),  # 100.9 ms: rounded down both are 100
+        (disk_line("vda", 21, 2109, 0, 0),),  # 99 ms: not slow
+        seconds=1.0,
+    )
+    found = sampler.record()
+    assert found["writes"] == {"count": 21, "total_ms": 2109, "slowest_ms": 100, "slowest_at_ms": 2000}
+    assert found["slow_seconds"] == 2
 
 
-def test_the_record_of_the_disks_is_in_the_answer_of_an_ended_job(helper: Any) -> None:
-    disks(helper, disk_line("vda", 100, 1000, 50, 500))
+def test_slow_readings_of_one_second_are_one_slow_second(helper: Any) -> None:
+    steps = [(disk_line("vda", count, count * 150, 0, 0),) for count in range(4)]
+    assert readings(helper, *steps).record()["slow_seconds"] == 1
+
+
+def test_a_stall_is_the_longest_time_with_requests_and_no_end(helper: Any) -> None:
+    """A write that waits 0.3 s behind a busy disk: its own time shows only once it ended, the stall while it lasts."""
+
+    def step(writes: int, waiting: int, reads: int = 9) -> tuple[str, ...]:
+        return (disk_line("vda", writes, writes, 0, 0, waiting=waiting, reads=reads),)
+
+    sampler = readings(
+        helper,
+        step(5, 1),
+        step(5, 1),  # 0.1 s without an end
+        step(6, 1),  # a write ended
+        step(6, 2),
+        step(6, 3),
+        step(6, 1),  # 0.3 s
+        step(6, 1, reads=10),  # a read ended: the disk serves again
+        step(6, 0, reads=10),
+        step(6, 0, reads=10),  # an idle disk stalls nothing
+    )
+    found = sampler.record()
+    assert (found["stall_ms"], found["stall_at_ms"]) == (300, 200)
+
+
+def test_a_disk_that_only_discards_does_not_stall(helper: Any) -> None:
+    line = disk_line("vda", 5, 5, 0, 0, waiting=1)
+    trimmed = line.replace(" 5 8 6 0 0 0 ", " 5 8 7 0 0 0 ")
+    assert trimmed != line
+    assert readings(helper, (line,), (trimmed,)).record()["stall_ms"] is None
+
+
+BASE = disk_line("vda", 100, 1000, 50, 5000)
+
+
+@pytest.mark.parametrize(
+    "later",
+    [
+        (),  # the reading failed
+        (BASE, disk_line("vdb", 70, 7000, 7, 7000)),  # a disk came
+        (disk_line("vdb", 100, 1000, 50, 5000),),  # another disk
+        (disk_line("vda", 99, 1000, 50, 5000),),  # a counter fell
+        (disk_line("vda", 101, 999, 50, 5000),),
+        (disk_line("vda", 100, 1000, 49, 5000),),
+    ],
+)
+def test_a_reading_that_does_not_follow_leaves_no_record(helper: Any, later: tuple[str, ...]) -> None:
+    sampler = readings(helper, (BASE,), later, (BASE,))
+    sampler.thread.start()
+    assert sampler.finish() is None
+
+
+def test_time_the_kernel_adds_after_the_count_still_counts(helper: Any) -> None:
+    """The kernel raises the number of a kind before its time; a reading in between takes nothing from the record."""
+    steps = [(disk_line("vda", 1, 0, 0, 0),), (disk_line("vda", 2, 0, 0, 0),), (disk_line("vda", 2, 7, 0, 0),)]
+    sampler = readings(helper, *steps)
+    assert sampler.whole
+    assert sampler.record()["writes"] == {"count": 1, "total_ms": 7, "slowest_ms": 0, "slowest_at_ms": 100}
+
+
+def ended_job(helper: Any, monkeypatch: pytest.MonkeyPatch, *steps: tuple[str, ...]) -> Path:
+    """The directory of a job whose disks showed `steps` while it ran, read by the sampler's own threads."""
+    monkeypatch.setattr(helper, "DISK_INTERVAL", 0.002)
     directory = write_job(helper, "j-0a1b2c3d4e5f", None, {"state": "exited", "started_at": 1, "ended_at": 2})
+    disks(helper, *steps[0])
     sampler = helper.MemorySampler(str(directory))
     sampler.start()
-    disks(helper, disk_line("vda", 101, 1003, 51, 700))
+    for step in steps[1:]:
+        taken = sampler.disk.at
+        replaced = Path(helper.PROC_ROOT) / "diskstats.new"
+        replaced.write_text("".join(step), encoding="ascii")
+        replaced.replace(Path(helper.PROC_ROOT) / "diskstats")  # at once, as the kernel answers
+        deadline = time.monotonic() + 10
+        while sampler.disk.thread.is_alive() and sampler.disk.at < taken + 20 and time.monotonic() < deadline:
+            time.sleep(0.001)
     sampler.finish()
     assert not sampler.disk.thread.is_alive()
-    found = helper.memory_timeline(str(directory))["disk"]
-    assert (found["flushes"]["count"], found["flushes"]["total_ms"], found["flushes"]["slowest_ms"]) == (1, 200, 200)
-    assert (found["writes"]["count"], found["writes"]["total_ms"], found["slow_seconds"]) == (1, 3, 1)
+    return directory
 
 
-def test_a_vm_without_a_virtual_disk_has_no_record(helper: Any) -> None:
-    directory = write_job(helper, "j-0a1b2c3d4e5f", None, {"state": "exited", "started_at": 1, "ended_at": 2})
-    sampler = helper.MemorySampler(str(directory))
-    sampler.start()
-    sampler.finish()
-    assert "disk" not in helper.memory_timeline(str(directory))
+def test_the_disk_thread_reads_while_the_job_runs(
+    helper: Any, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Two slow writes that ended at different moments: only readings during the job tell them apart."""
+    directory = ended_job(
+        helper,
+        monkeypatch,
+        (disk_line("vda", 100, 1000, 0, 0),),
+        (disk_line("vda", 101, 1300, 0, 0),),
+        (disk_line("vda", 111, 1310, 0, 0),),
+    )
+    helper.main(["disk", "j-0a1b2c3d4e5f"])
+    found = json.loads(capsys.readouterr().out)
+    writes = found["writes"]
+    assert (writes["count"], writes["total_ms"], writes["slowest_ms"]) == (11, 310, 300)
+    assert found["slow_seconds"] == 1
+    # the answer every runner knows does not name the record, and its last point lies at or after every moment
+    timeline = helper.memory_timeline(str(directory))
+    assert "disk" not in timeline
+    assert writes["slowest_at_ms"] <= timeline["samples"][-1][0]
+
+
+def test_a_job_without_a_whole_record_answers_not_found(
+    helper: Any, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    ended_job(helper, monkeypatch, (BASE,), ())
+    helper.main(["disk", "j-0a1b2c3d4e5f"])
+    running = write_job(helper, "j-0a1b2c3d4e5e", '{"t": 0}\n{"t": 5', {"state": "running", "started_at": 1})
+    helper.main(["disk", running.name])
+    helper.main(["disk", "j-0a1b2c3d4e5d"])  # unknown
+    assert [json.loads(line) for line in capsys.readouterr().out.splitlines()] == [{"error": "not_found"}] * 3
+
+
+def test_a_vm_without_a_virtual_disk_has_no_record(helper: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    assert helper.disk_record(str(ended_job(helper, monkeypatch, ()))) is None
+
+
+def test_the_first_reading_comes_before_the_command(helper: Any, run: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    """What a short command writes at once counts: the baseline is read before it starts."""
+    disks(helper, disk_line("vda", 100, 1000, 0, 0))
+
+    class Writes(Child):
+        def __init__(self, argv: list[str], **kwargs: Any) -> None:
+            super().__init__(argv, **kwargs)
+            disks(helper, disk_line("vda", 103, 1006, 0, 0))
+
+    monkeypatch.setattr(helper.subprocess, "Popen", Writes)
+    run([0])
+    Sampler.disk.thread.start()
+    assert Sampler.disk.finish()["writes"]["count"] == 3

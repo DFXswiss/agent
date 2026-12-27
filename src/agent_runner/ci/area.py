@@ -1428,6 +1428,7 @@ class Area:
             session_id=found.owner.session_id,
             started_at=min(started, ended),
             ended_at=ended,
+            with_disk=self.workvms.deps.reports_job_disk(),
         )
 
     async def _read_report(self, vm: WorkVm, found: Check) -> None:

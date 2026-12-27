@@ -82,6 +82,8 @@
       "slowest_ms": 41,
       "slowest_at_ms": 12003
     },
-    "slow_seconds": 1
+    "slow_seconds": 1,
+    "stall_ms": 182,
+    "stall_at_ms": 11805
   }
 }

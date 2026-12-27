@@ -1275,6 +1275,7 @@ class TestRuns:
             session_id=run.identity.session_id,
             started_at=min(started or run.started_at, ended),
             ended_at=ended,
+            with_disk=self.workvms.deps.reports_job_disk(),
         )
 
     async def _collect(

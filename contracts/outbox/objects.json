@@ -1292,7 +1292,7 @@
     },
     "job_disk_kind": {
       "type": "object",
-      "description": "what ended on the virtual disks of the VM during the job (JOB-DISK): count and total_ms over the whole job; slowest_ms = the largest mean time within one second on one disk (the slowest single one took at least that long) and slowest_at_ms = when, in ms since the job started; both null when none ended",
+      "description": "what ended on the virtual disks of the VM during the job (JOB-DISK): count and total_ms over the whole job; slowest_ms = the largest mean time between two readings on one disk, rounded down (the slowest single one took at least that long) and slowest_at_ms = when, in ms since the job started; both null exactly when none ended, and count and total_ms are 0 then; slowest_ms is at most total_ms",
       "properties": {
         "count": {
           "$ref": "../common.json#/$defs/count"
@@ -1331,7 +1331,7 @@
     },
     "job_disk": {
       "type": "object",
-      "description": "the disk record of a job (JOB-DISK, 08-monitoring.md section 4.1): the flushes and writes the host served for the VM, read once a second inside it; slow_seconds = the seconds in which their mean time reached 100 ms",
+      "description": "the disk record of a job (JOB-DISK, 08-monitoring.md section 4.1): the flushes and writes the host served for the VM, read ten times a second inside it; slow_seconds = the seconds with a reading whose mean time reached 100 ms, above 0 exactly when a slowest_ms reaches 100; stall_ms = the longest time in which requests waited at one disk and none ended and stall_at_ms = when it began, both null when no two readings in a row saw one; every moment lies within the job (the last sample and one step)",
       "properties": {
         "flushes": {
           "$ref": "#/$defs/job_disk_kind"
@@ -1341,12 +1341,34 @@
         },
         "slow_seconds": {
           "$ref": "../common.json#/$defs/count"
+        },
+        "stall_ms": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/count"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "stall_at_ms": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/count"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [
         "flushes",
         "writes",
-        "slow_seconds"
+        "slow_seconds",
+        "stall_ms",
+        "stall_at_ms"
       ],
       "additionalProperties": false
     },

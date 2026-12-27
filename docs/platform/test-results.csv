@@ -151,7 +151,7 @@ hub/models: subscriptions,2026-12-27T04:27:00Z,324.292,4,pass,
 
 hub/monitor operations,2026-12-27T01:30:00Z,186.587,4,pass,
 
-hub/monitoring,2026-12-26T22:45:33Z,254.587,4,pass,
+hub/monitoring,2026-12-27T05:45:57Z,235.707,2,fail,2027-01-10T00:00:00Z
 
 hub/monitoring: capacity and delivery,2026-12-26T21:58:17Z,325.193,2,fail,2027-01-24T00:00:00Z
 
@@ -175,7 +175,7 @@ hub/orchestration,2026-12-26T17:19:13Z,73.306,2,pass,
 
 hub/organizations,2026-12-27T00:30:42Z,162.845,2,fail,2027-01-10T00:00:00Z
 
-hub/outbox,2026-12-26T22:49:13Z,166.145,4,pass,
+hub/outbox,2026-12-27T05:27:48Z,231.606,2,pass,
 
 hub/placement,2026-12-26T22:12:52Z,149.244,4,fail,2027-01-10T00:00:00Z
 
@@ -201,9 +201,9 @@ hub/scheduler: occupancy,2026-12-26T16:53:44Z,110.222,2,fail,2027-01-10T00:00:00
 
 hub/scheduler: placement and reach,2026-12-26T21:19:39Z,264.037,4,pass,
 
-hub/sessions,2026-12-27T02:27:55Z,96.124,4,pass,
+hub/sessions,2026-12-27T05:20:17Z,76.110,2,pass,
 
-hub/sessions: device state and recovery,2026-12-26T20:36:02Z,167.158,4,pass,
+hub/sessions: device state and recovery,2026-12-27T05:21:10Z,154.665,2,pass,
 
 hub/sessions: routing,2026-12-26T19:35:27Z,201.767,2,pass,
 
@@ -299,7 +299,7 @@ runner/basics,2026-12-27T03:33:35Z,103.074,4,pass,
 
 runner/central,2026-12-26T22:09:33Z,40.715,2,pass,
 
-runner/ci,2026-12-27T02:39:24Z,139.741,4,pass,
+runner/ci,2026-12-27T05:23:30Z,60.948,2,pass,
 
 runner/contexts,2026-12-27T01:34:12Z,103.544,2,pass,
 
@@ -371,15 +371,15 @@ runner/vm: golden image,2026-12-26T10:38:01Z,162.296,4,pass,
 
 runner/vm: pool and placement,2026-12-26T20:07:51Z,58.645,2,pass,
 
-runner/workvm,2026-12-27T04:56:08Z,107.883,2,fail,2027-01-10T00:00:00Z
+runner/workvm,2026-12-27T05:24:56Z,108.044,2,fail,2027-01-10T00:00:00Z
 
 runner/workvm: browser,2026-12-26T21:03:29Z,50.772,4,pass,
 
-runner/workvm: manager and remote shell,2026-12-27T04:55:11Z,74.758,2,pass,
+runner/workvm: manager and remote shell,2026-12-27T05:50:40Z,105.481,2,pass,
 
 "runner/workvm: slots, sizing and start",2026-12-27T04:57:16Z,80.703,2,pass,
 
-runner/workvm: test runs and results,2026-12-27T00:22:06Z,51.075,2,pass,
+runner/workvm: test runs and results,2026-12-27T05:24:18Z,49.754,2,pass,
 
 tool/agents and models,2026-12-24T13:38:41Z,344.025,4,pass,
 

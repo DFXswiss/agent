@@ -917,6 +917,9 @@ class Deps:
     reports_assignment: Callable[[], bool] = field(default_factory=lambda: _no_purpose)
     """The hub takes the assignment of a work VM in its metric samples (`report_vm_assignment` of the desired state,
     contracts/changes/FLEET-ASSIGNMENT.md); default: no."""
+    reports_job_disk: Callable[[], bool] = field(default_factory=lambda: _no_purpose)
+    """The hub takes the disk record of a job with its timeline (`report_job_disk` of the desired state,
+    contracts/changes/JOB-DISK.md); default: no."""
     run_lifetime: Callable[[], lifetime.Policy | None] = field(default_factory=lambda: _no_run_lifetime)
     """The hub's lifetime of a test or CI VM (`lifetime.of` of the desired state, ADR-1849); None: the hub names none
     and nothing changes; `lifetime.PolicyMissing` for a value in another form (`WorkVms.run_lifetime`)."""
@@ -3725,6 +3728,7 @@ class WorkVms:
             session_id=run.identity.session_id,
             started_at=run.started_at,
             ended_at=self.deps.now(),
+            with_disk=self.deps.reports_job_disk(),
         )
 
     async def _settle_runs(self, vm: WorkVm, *, ended: Ended | None, ask: bool = True) -> None:

@@ -149,10 +149,14 @@ def test_job_memory_shape(outbox: Outbox) -> None:
         assert response.json()["results"] == [{"origin_seq": seq, "status": "rejected", "error": "request_invalid"}]
 
 
+FLUSHES: dict[str, Any] = {"count": 0, "total_ms": 0, "slowest_ms": None, "slowest_at_ms": None}
+WRITES: dict[str, Any] = {"count": 410, "total_ms": 2460, "slowest_ms": 187, "slowest_at_ms": 12003}
 DISK: dict[str, Any] = {
-    "flushes": {"count": 410, "total_ms": 2460, "slowest_ms": 187, "slowest_at_ms": 12003},
-    "writes": {"count": 0, "total_ms": 0, "slowest_ms": None, "slowest_at_ms": None},
+    "flushes": FLUSHES,
+    "writes": WRITES,
     "slow_seconds": 1,
+    "stall_ms": 182,
+    "stall_at_ms": 11805,
 }
 
 
@@ -166,8 +170,38 @@ def test_the_disk_record_is_stored_and_an_older_runner_sends_none(outbox: Outbox
     assert outbox.desk.rows("SELECT disk FROM hub.job_memory ORDER BY job_id = %s DESC", JOB) == [(DISK,), (None,)]
 
 
-def test_a_malformed_disk_record_is_refused(outbox: Outbox) -> None:
+def test_a_disk_record_that_contradicts_itself_or_the_job_is_refused(outbox: Outbox) -> None:
+    """The timeline ends at 10,000 ms and its step is 5,000 ms: every moment lies within 15,000 ms."""
     _task, session = outbox.session()
-    for seq, bad in enumerate(({}, {**DISK, "slow_seconds": -1}, {**DISK, "writes": {"count": 1}}), 1):
+    cases: list[dict[str, Any]] = [
+        {},
+        {**DISK, "slow_seconds": -1},
+        {**DISK, "writes": {"count": 1}},
+        {**DISK, "writes": {**WRITES, "slowest_at_ms": None}},
+        {**DISK, "writes": {**WRITES, "count": 0}},
+        {**DISK, "flushes": {**FLUSHES, "count": 1}},
+        {**DISK, "flushes": {**FLUSHES, "total_ms": 1}},
+        {**DISK, "writes": {**WRITES, "total_ms": 186}},
+        {**DISK, "slow_seconds": 0},
+        {**DISK, "writes": {**WRITES, "slowest_ms": 99}},
+        {**DISK, "stall_ms": None},
+        {**DISK, "stall_at_ms": None},
+        {**DISK, "writes": {**WRITES, "slowest_at_ms": 15_001}},
+        {**DISK, "slow_seconds": 17},
+        {**DISK, "stall_ms": 3_196},
+    ]
+    for seq, bad in enumerate(cases, 1):
         response = outbox.push(item(seq, "job_memory", job(session, disk=bad)), extensions=NOT_CONTRACT)
         assert response.json()["results"] == [{"origin_seq": seq, "status": "rejected", "error": "request_invalid"}]
+    assert outbox.desk.rows("SELECT count(*) FROM hub.job_memory") == [(0,)]
+
+
+def test_a_disk_record_up_to_the_end_of_the_job_is_taken(outbox: Outbox) -> None:
+    _task, session = outbox.session()
+    late = {**DISK, "writes": {**WRITES, "slowest_at_ms": 15_000}, "slow_seconds": 16, "stall_ms": 3_195}
+    early = {**DISK, "writes": {**WRITES, "slowest_at_ms": 5_000}, "stall_ms": None, "stall_at_ms": None}
+    items = [
+        item(1, "job_memory", job(session, disk=late)),
+        item(2, "job_memory", job(session, job_id="j-00000000000a", samples=[], disk=early)),
+    ]
+    assert outbox.statuses(*items) == [(1, "ok", None), (2, "ok", None)]
