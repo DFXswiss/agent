@@ -20,18 +20,21 @@ from typing import Any
 import pytest
 
 from agent_runner.admission import CI
+from agent_runner.errors import RunnerError
 from agent_runner.github import snapshot
 from agent_runner.operations.extensions import OperationFailed
 from agent_runner.store.migrate import migrate
 from agent_runner.sync.http import HubRefusal
 from agent_runner.workvm import manager as manager_module
 from agent_runner.workvm import records, service
+from agent_runner.workvm.jobs import WorkVmError
 from agent_runner.workvm.manager import WorkVms
 
 from .kit import CHILD, ORG, SESSION, TASK, World, session
 from .test_lifetime import HUB as LIFETIME
 from .test_lifetime import Host, bound, ctx
-from .test_placed_source import HubSide, answer, rows, wire
+from .test_placed_orphans import Broken
+from .test_placed_source import OTHER, HubSide, answer, live_session, rows, wire
 from .test_remote_calls_stream import PLACEMENT
 from .test_task_vm_release import open_browser
 
@@ -352,6 +355,97 @@ def test_a_placement_the_hub_has_not_ended_is_named_until_it_has(
     assert actions == ["poll", "poll", "close"]
     message = manager_module.STILL_ENDING if recovered else MESSAGES["boundary"]
     assert (failed.code, failed.retryable, failed.message) == ("workvm_unavailable", recovered, message)
+
+
+OWNED = pytest.mark.parametrize("scope", ["run", "browser"])
+"""The scopes whose VM only its start knows (`placed_source.OWNED_SCOPES`)."""
+
+
+@OWNED
+def test_the_pass_keeps_a_vm_placed_again_under_the_id_of_one_given_up(world: World, scope: str) -> None:
+    """The placement of the first ticket ends before its VM starts, and the device recovers. The second ticket is placed
+    as well, under the same ID and before any pass ran: the pass takes its VM for no given up one."""
+    world.boundary = False
+    live_session(world)
+
+    async def body(vms: WorkVms) -> HubSide:
+        hub = HubSide(answer("placed"), "closed", answer("placed", OTHER), standing=answer("running", OTHER))
+
+        async def back() -> None:
+            world.boundary = True
+
+        hub.on_poll = {2: back}
+        asking(world, vms, hub)
+        vm = await vms.obtain(session(), scope=scope, cpus=4, workvm_id="wvm-0000000c")
+        assert (vm.id, vm.state, vm.remote_placement) == ("wvm-0000000c", "running", OTHER)
+        assert vms.deps.placed is not None
+        assert await vms.deps.placed.settle(vms) == []
+        assert await vms.deps.placed.settle(vms) == []
+        return hub
+
+    assert world.run(body).cancelled == [(PLACEMENT, "stopped")]
+    assert rows(world) == [("running", None, OTHER, True)]
+
+
+@OWNED
+def test_a_start_placed_for_an_unready_device_and_cancelled_while_its_volume_opens_ends_once(
+    world: World, monkeypatch: pytest.MonkeyPatch, scope: str
+) -> None:
+    world.boundary = False
+
+    async def body(vms: WorkVms) -> HubSide:
+        hub = HubSide(answer("placed"), answer("running"))
+        asking(world, vms, hub)
+        entered = asyncio.Event()
+
+        async def hang(*_args: Any) -> None:
+            entered.set()
+            await asyncio.Event().wait()
+
+        monkeypatch.setattr(vms, "open_volume", hang)
+        pending = asyncio.create_task(vms.obtain(session(), scope=scope, cpus=4))
+        async with asyncio.timeout(10):
+            await entered.wait()
+        assert named(hub)[:2] == ["boundary", "boundary"]  # the VM came through `_elsewhere`
+        pending.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await pending
+        assert rows(world) == [("deleted", "failed", PLACEMENT, False)]  # by then, not by a later pass
+        assert vms.deps.placed is not None
+        assert await vms.deps.placed.settle(vms) == []
+        return hub
+
+    assert world.run(body).cancelled == [(PLACEMENT, "stopped")]
+
+
+@pytest.mark.parametrize("stored", [True, False], ids=["stored", "store-fails"])
+@OWNED
+def test_a_start_placed_for_an_unready_device_whose_volume_is_refused_ends_once(
+    world: World, monkeypatch: pytest.MonkeyPatch, scope: str, stored: bool
+) -> None:
+    """Also when the store fails at the mark of the deletion: the hand-over ends the VM then, before the start fails."""
+    world.boundary = False
+
+    async def body(vms: WorkVms) -> HubSide:
+        hub = HubSide(answer("placed"), answer("running"))
+        asking(world, vms, hub)
+        update = Broken(monkeypatch, "update")
+
+        async def refuses(*_args: Any) -> None:
+            update.armed = not stored
+            raise WorkVmError("workvm_volume_failed")
+
+        monkeypatch.setattr(vms, "open_volume", refuses)
+        with pytest.raises(OperationFailed if stored else RunnerError):
+            await vms.obtain(session(), scope=scope, cpus=4)
+        assert not update.armed
+        assert named(hub)[:2] == ["boundary", "boundary"]
+        assert rows(world) == [("deleted", "failed", PLACEMENT, False)]
+        assert vms.deps.placed is not None
+        assert await vms.deps.placed.settle(vms) == []
+        return hub
+
+    assert world.run(body).cancelled == [(PLACEMENT, "stopped")]
 
 
 def test_a_subagents_vm_the_hub_has_not_ended_holds_back_no_other_subagent(world: World) -> None:
