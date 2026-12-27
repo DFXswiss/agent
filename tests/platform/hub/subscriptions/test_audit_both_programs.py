@@ -663,7 +663,8 @@ def test_an_open_path_stops_exactly_where_its_pull_request_closes_it(desk: Desk,
 
 def test_the_contract_of_a_credential_check_does_not_allow_the_second_program_yet(desk: Desk) -> None:
     """The strict expected failure of the path of `UNCONTRACTED`: the contract refuses the kind and nothing else of the
-    body, and nothing was sent. Once the contract allows the kind, the path runs through the hub and this test turns red."""
+    body, and nothing was sent. Once the contract allows the kind, the path runs through the hub and this test turns
+    red."""
     stage = Stage.of(desk, SECOND)
     with pytest.raises(ValidationError) as refused:
         _alike(credential_check, stage, UNCONTRACTED[credential_check, SECOND])
