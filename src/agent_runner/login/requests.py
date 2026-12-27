@@ -457,6 +457,9 @@ async def _store(flow: Flow, login: str | FullLogin, email: str | None, target: 
         raise Failed("upstream_unreachable") from None
     finally:
         body.clear()
+    from agent_runner.quota import after_login  # noqa: PLC0415 - the quota task imports this area
+
+    after_login.soon(flow.context, flow.user)
 
 
 async def _plan(flow: Flow, wanted: Mapping[str, object], stored: Stored | None) -> Plan | None:

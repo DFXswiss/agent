@@ -29,6 +29,8 @@ from agent_hub.automerge.rules import pull_text, text
 from agent_runner.github import pull_text as device_pull_text
 from agent_runner.github import text_rules
 from agent_runner.github.client import GitHubError
+from agent_runner.github.quota import ResponseCache
+from tests.platform.runner.github.run10_kit import NoGit
 
 CORPUS = Path(__file__).with_name("text_corpus.json")
 ENTRIES: list[dict[str, Any]] = json.loads(CORPUS.read_text("utf-8"))["entries"]
@@ -264,12 +266,13 @@ def test_the_codes_the_message_and_the_constants_agree() -> None:
     )
 
 
-class Client:
+class Client(NoGit):
     """A GitHub client double for the device's reads: `files` the pages of a file list (None: more pages than the cap,
     GitHub's cut), `compare` the answer of the compare, `contributing` the text of `CONTRIBUTING.md` (None: none)."""
 
     def __init__(self, *, files: list[Any] | None = None, compare: Any = None, contributing: str | None = None) -> None:
         self.files, self.compare, self.contributing = files, compare, contributing
+        self.cache_key, self.cache = "parity", ResponseCache()  # what the device keeps of missing files (`absent`)
 
     async def items(self, path: str, *, max_pages: int) -> list[Any]:
         if self.files is None:
@@ -390,6 +393,20 @@ PULLS: list[dict[str, Any]] = [
     {"title": TITLE, "body": "DE:\n\nEN:\nOne.\n", "changed_files": 1},
     {"title": TITLE, "body": "EN:\nOne.\n\nDE:\n<span></span>&nbsp;\n", "changed_files": 1},
     {"title": TITLE, "body": "EN:\nOne.\n\nDE:\n`---`\n", "changed_files": 1},
+    {"title": TITLE, "body": "EN:\nOne.\n\nDE:\n- [ ] TODO\n", "changed_files": 1},
+    {"title": TITLE, "body": "EN:\nOne.\n\nDE:\n[![](a.png)](https://example.com)\n", "changed_files": 1},
+    {"title": TITLE, "body": "EN:\nOne.\n\nDE:\n- [Eins](https://example.com)\n", "changed_files": 1},
+    {"title": TITLE, "body": "EN:\nOne.\n\nDE:\n>> TODO\n", "changed_files": 1},
+    {"title": TITLE, "body": "EN:\nOne.\n\nDE:\n[](https://example.com/a(b(c)))\n", "changed_files": 1},
+    {"title": TITLE, "body": "EN:\nOne.\n\nDE:\n[](Zwei Wörter.)\n", "changed_files": 1},
+    {"title": TITLE, "body": 'EN:\nOne.\n\nDE:\n[](<a b> "A title")\n', "changed_files": 1},
+    {"title": TITLE, "body": 'EN:\nOne.\n\nDE:\n[](a "say \\"Hi\\"")\n', "changed_files": 1},
+    {"title": TITLE, "body": 'EN:\nOne.\n\nDE:\n[<span title="]"></span>](b)\n', "changed_files": 1},
+    {"title": TITLE, "body": "EN:\nOne.\n\nDE:\n\\[](Wort)\n", "changed_files": 1},
+    {"title": TITLE, "body": "EN:\nOne.\n\nDE:\n](<>)\n", "changed_files": 1},
+    {"title": TITLE, "body": "EN:\nOne.\n\nDE:\n](<https://example.com>)\n", "changed_files": 1},
+    {"title": TITLE, "body": "EN:\nOne.\n\nDE:\n`[](Wort)`\n", "changed_files": 1},
+    {"title": TITLE, "body": "EN:\nOne.\n\nDE:\n```\n[](a(b(c)))\n```\n", "changed_files": 1},
     {"title": TITLE, "body": "EN:\nOne.\n\nDE:\n```\n\n```\n", "changed_files": 1},
     {"title": TITLE, "body": "EN:\nOne.\n\nDE:\n~~~text\nEins <br>\n~~~\n", "changed_files": 1},
     {"title": TITLE, "body": "EN:\nOne.\n\nDE:\n\n    ---\n", "changed_files": 1},

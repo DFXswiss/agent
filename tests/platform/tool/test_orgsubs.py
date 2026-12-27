@@ -544,7 +544,7 @@ def test_the_organizations_program_login_is_opened_and_titled_in_the_list(accoun
     account.hub.program_rows = [{"kind": PROGRAM, "record": record}]
     listed = orgsubs.org_list(account, SimpleNamespace(org=account.org), None)  # type: ignore[arg-type]
     [found] = listed["program_subscriptions"]
-    expected: Json = {"kind": PROGRAM, "id": rid, "version": 1}
+    expected: Json = {"kind": PROGRAM, "id": rid, "provider": "openai", "version": 1}
     if case == "address":
         expected.update(status="logged_in", title="org-gpt@example.com", email="org-gpt@example.com")
     elif case == "no_address":
@@ -656,9 +656,11 @@ def test_sealed_records_out_of_form_name_each_row_as_gone(
     listed = orgsubs.org_list(account, SimpleNamespace(org=account.org), None)  # type: ignore[arg-type]
     assert listed == {
         "org_id": account.org,
+        "providers": {"claude": 1},
         "subscriptions": [
             {
                 "id": rid,
+                "provider": "claude",
                 "version": 1,
                 "state": None,
                 "need": None,
@@ -685,15 +687,28 @@ def test_the_list_and_the_rotation_take_the_organizations_subscription_of_the_se
     assert "kas" not in listed  # no KAS login of the organization: the answer of before
     # finding 7 of the second review of #2312: opened and titled, a malformed record never reported as logged in
     assert listed["program_subscriptions"] == [
-        {"kind": PROGRAM, "id": rid, "version": 1, "status": "logged_in", **subaddresses.missing("program", rid)},
+        {
+            "kind": PROGRAM,
+            "id": rid,
+            "provider": "openai",
+            "version": 1,
+            "status": "logged_in",
+            **subaddresses.missing("program", rid),
+        },
         {
             "kind": PROGRAM,
             "id": None,
+            "provider": "openai",
             "version": None,
             "unverifiable": "header_invalid",
             **subaddresses.missing("unverifiable", "unknown"),
         },
     ]
+    # how many of both lists each provider has; the row's own `provider` is the hub's
+    assert listed["providers"] == {"openai": 2}
+    account.hub.program_rows = [{"kind": PROGRAM, "record": record, "provider": "named-by-the-hub"}]
+    named = orgsubs.org_list(account, SimpleNamespace(org=account.org), None)  # type: ignore[arg-type]
+    assert named["providers"] == {"named-by-the-hub": 1}
     account.hub.program_rows = [{"kind": PROGRAM, "record": {"header": "sealed"}}]
     shown = orgsubs.org_list(account, SimpleNamespace(org=account.org), None)  # type: ignore[arg-type]
     [broken] = shown["program_subscriptions"]

@@ -1,6 +1,6 @@
 # ADR-2944: The rules of a session are a core per role, and the rest is read on demand
 
-Status: Accepted (2026-12-26).
+Status: Accepted (2026-12-26); point 2 amended by [ADR-3248](3248-session-rule-entries-say-what-no-mechanism-says.md) (the bans of the core stand in no entry).
 
 - [KONZEPT](../KONZEPT.md): [E-76](../KONZEPT.md#e-76), [E-87](../KONZEPT.md#e-87)
 - Deviates from DESIGN.md: no
@@ -69,9 +69,9 @@ Status: Accepted (2026-12-26).
    Only the session's copy says more; the runner and the hub receive the plain error as before.
 9. **The version covers everything.**
    `harness_version` is the SHA-256 over the rules and every file of the reference, and an image without one of the directories starts no session.
-10. **The size only goes down.**
-    `tests/platform/images/test_harness_reference.py` renders every role with every built-in rights profile in every combination of the switches and holds the most lines and bytes of each role: rules, context, tool list and brief.
-    Text above it belongs into a topic or an entry, and a number follows a text that shrank by more than 1500 bytes.
+10. **The size has a fixed bound.**
+    `tests/platform/images/test_harness_reference.py` renders every role with every built-in rights profile in every combination of the switches and holds each of them to 200 lines and 24 000 bytes: rules with operation types and index, and context.
+    Text above it belongs into a topic or an entry.
     The personal rules and the organization's skills are not counted: they are not the platform's text.
 
 The sizes of the first step, the most of any combination of the switches, in lines / bytes:

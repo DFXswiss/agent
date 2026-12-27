@@ -434,6 +434,9 @@ def test_a_short_disk_gives_unused_vms_back_one_per_pass(world: World) -> None:
         assert (await records.pool(vms.deps.db), given_low) == ([], [])
         assert await vms.space_pass() == 1
         assert given_low == ["agent_pool"]
+        world.boundary = False  # no session can fetch its files now: the stopped one stays (Review 1 of #3330)
+        assert await vms.space_pass() == 0
+        world.boundary = True
         assert await vms.space_pass() == 1
         assert await records.live(vms.deps.db, "stopped") == []
         assert await vms.space_pass() == 0  # nothing unused is left: the running work VM stays

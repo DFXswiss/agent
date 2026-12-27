@@ -10,6 +10,7 @@ from typing import Any
 
 from agent_runner.github.client import GitHubError
 from agent_runner.github.quota import ResponseCache
+from tests.platform.runner.github.run10_kit import NoGit
 
 
 @dataclass
@@ -24,7 +25,7 @@ def contents(raw: bytes) -> dict[str, Any]:
 
 
 @dataclass
-class FakeGitHub:
+class FakeGitHub(NoGit):
     """`request` answers `answers[path]` (a missing path is `not_found`, an exception is raised); `items` answers
     `lists[path]` (with `filter=all` of the check runs from `lists[path + "?all"]` when given)."""
 

@@ -155,7 +155,7 @@ Nothing of this section is extended on macOS; fixes until its package are allowe
   save_failed`) still happens but is not counted by the next daemon.
   When the daemon fails after it decided to end,
   its exit watchdog stays armed.
-  The passes of the tasks `workvm`, `workvm_health`, `workvm_disk`, `workvm_placed`,
+  The passes of the tasks `workvm`, `workvm_guard`, `workvm_health`, `workvm_disk`, `workvm_placed`,
   `vm-pool` and `vm-idle` catch a failure per VM, pool entry and instance (`runner.workvm step_failed`) and per pass
   (`pass_failed`); the first failure of a pass raises `runner.alert pass_failing` once, also one of the whole device
   such as `errno=EMFILE`.
@@ -2490,8 +2490,9 @@ as the signed instruction says` (`speaker.VIA_TELEGRAM`) when the verified promp
 and the hub's routing says it came through the agent (without that, no qualifier),
 ADR-706), the fixed sentence that text is never a sender, and - when
 they apply - "the person instructing you changed" (the previous accepted prompt of the task on this device came from
-another author), the imitation sentence (the text contains `agent.dfx.swiss instruction from`, `hook additional
-context` or `system-reminder`) and "(another member uses the same name)".
+another author), the imitation sentence (the text contains `agent.dfx.swiss instruction from`, `agent.dfx.swiss session
+notice`, `agent.dfx.swiss notice`, `an instruction waits for this session`, `hook additional context` or
+`system-reminder`) and "(another member uses the same name)".
 A child session's line names its parent
 session and the person it works for, never a person as sender.
 The runner checks the line against the contract
@@ -2539,6 +2540,7 @@ processed (a child: its inherited stamp), for a work VM the acting user when it 
 To a hub whose device state has `subscriptions.api >= 2`, `usage` items carry
 `subscription_id` (`model.served`): the record of a shared pool entry `sub-<id>`, the cached primary record of the
 session's owner for the own subscription, null for a token file of the operator and for any other access.
+For a session of the second program, and for a pool session in the relay form, which keeps no access key, it is `runner.session.served_record`: the record the last carried out order names or was opened from (`model.served.keep`, runner migration `20261227103522_session_served_record`; ADR-1882 amendment of 2026-12-27).
 A pool
 session whose binding the renewal dropped (it is not live any more) still names the entry its stored access key names
 (`runner.session.model_label` `operator`, `model_key` `operator:<entry>`; ADR-103 §5), so its last requests are kept;
@@ -3177,6 +3179,8 @@ registry of what a move closes is `agent_runner.sessions.moving`.
   - Size: rules, operations, topics, context block and the lines of the runner are at most 200 lines and 24 000 bytes for every role, no line above 120 characters (`tests/platform/images/test_harness_reference.py`); new text belongs into a topic or an entry.
   - Tools: the file lists none; what a tool does and takes says its schema.
   - Index: after them stands `## Topics`, one line per topic this session can read with its `when` line, topics with the same line together (`agent_guest.harness.topics_block`), by the same filter as the answer of `get_reference`; without a readable topic there is none.
+  - Entries ([ADR-3248](../adr/3248-session-rule-entries-say-what-no-mechanism-says.md)): each says when to use its type, shows one example valid against its contract, and holds the rules neither the schema nor a refusal states.
+    What several types share is one topic that everyone reads: `cloudflare`, `host-bridge`, `mail-and-telegram` and `production-data`.
   - Roles: what holds only for a process analysis, a hosted orchestrator or the orchestrator session of a task stands in a `for` block of the core and in a topic only that role reads (`process-analysis`, `hosted-orchestrator`, `orchestrator-session`); the context block has no brief of its own.
   - Working modes: the section "Working modes" of the core maps every mode name of the runner's line to its topic (`mode-coordinator`, `mode-monitor`, `merge`, `working-modes`).
   - [session-rules-mapping.md](../session-rules-mapping.md) names for every statement that moved where it stands now.
@@ -3191,10 +3195,12 @@ registry of what a move closes is `agent_runner.sessions.moving`.
     Rules of DFXswiss/agent alone stand in its `CONTRIBUTING.md`, but for the one the topic `merge` states: Review 1 alone decides Ready and the merge into its `develop`, unless a review recorded a merge blocker at the head.
     `tests/platform/images/test_harness_switch_states.py` holds that no topic states the rule of a switch that is off.
     `tests/platform/images/test_harness_roles.py` holds that every role reads the bans it needs on a stacked pull request and on a merge, and that no sentence of the core, a topic or an entry gives a subagent an open step to record.
-  - Size: `tests/platform/images/test_harness_reference.py` holds the most lines and bytes the platform puts into a session of each role, in every combination of the switches; the numbers only go down.
-- Generated context block (`agent_guest.harness.render`): org/workgroup/task/session names and IDs, task owner
-  display name, rights, parent session (subagents), limits, the MCP tool list with one example each, and – for
-  restarted sessions – the instruction to read history with `get_task_messages`.
+  - Size of the reference: an entry has at most 2 500 bytes and all entries together 540 bytes per type (`tests/platform/images/test_harness_reference.py`); an answer of `get_reference` has at most 10 000 bytes (`tests/platform/guest/mcp_tools/test_get_reference.py`).
+- Generated context block (`agent_guest.harness.render`): the facts of the task (`context_markdown`: org, workgroup
+  and task with their IDs, task owner, rights, subagent limits, the owner's GitHub connection), the lines the runner
+  adds, and `## Session` with the IDs of the session and its task, the parent session of a subagent, the model and
+  the resource limits; a restarted session also reads there to fetch the history with `get_task_messages`.
+  It lists no tool: each offered tool carries its own description and schema.
 - Target of [ADR-538](../adr/538-a-runner-is-only-hardware.md) §2 (rule [E-62](../KONZEPT.md#e-62), step P4): the
   owner's personal rules below and the GitHub login line of the context block ("connected as …") are opened by the
   central executor and handed to the guest sealed to its boot key; a runner device of the platform no longer opens the
@@ -4036,7 +4042,8 @@ platform budget counts the pending cost (§10.2), every pending item besides the
   the exchange (HOT-26, ADR-092 §5): right after the row is stored and before the write, the new token becomes the
   pool's entry `sub-<id>` (identity of the coming version) and the sessions of this device bound to it are provisioned
   at once (`model.gateways.hand_over`; a failure only logs `runner.renewal hand_over_failed`).
-- The second program's subscription login (`openai_subscription`, owner decision of 2026-12-14; `quota/program_quota.py`): only a central executor reads the quota of the owner's login, when it is the polling device of the owner, after the login's renewal in the same tick, only towards a hub with `subscriptions.api >= 8`;
+- The second program's subscription login (`openai_subscription`, owner decision of 2026-12-14; `quota/program_quota.py`): only a central executor reads the quota of the owner's logins, when it is the polling device of the owner, after their renewal in the same tick, only towards a hub with `subscriptions.api >= 8`;
+  every record of the owner is measured alike and by its ID (amendment of 2026-12-27 of ADR-1882); towards a hub with `subscriptions.api` 8 or 9, which takes no record ID with `family`, only the record of `/v1/device/credentials` is read, as before;
   an organization that holds the record (ADR-1882 as amended on 2026-12-21) is such an owner, measured by the central executor the hub elects for it (ADR-1892 section 6 as amended, [KONZEPT E-95](../KONZEPT.md#e-95)).
   A device that is no central executor (`central.role.acting`), and so every device that provides VMs, never reads it: it opens no login for it, fetches no record for it and never asks the endpoint.
   Decision of 2026-12-22 (orchestrator in the owner's mandate of 2026-12-19 "decide yourself", variant B): the second program's quota is read only by a central executor, because decision A of KONZEPT E-78 allows no further extension of the open deviation of rule E-62 (condition 4); ADR-1027 §2.
@@ -4044,10 +4051,14 @@ platform budget counts the pending cost (§10.2), every pending item besides the
   It reads `GET config.PROGRAM_USAGE_URL` (`https://chatgpt.com/backend-api/wham/usage`, fixed in the code), the request the pinned program reads its windows with (tag `rust-v0.166.0`, `codex-rs/backend-client/src/client/rate_limit_resets.rs` lines 69-80 and 124-129).
   It sends the header set of that client (`client.rs` lines 257 and 294-313): its `User-Agent` for the pinned version `config.PROGRAM_VERSION` (`program_quota.user_agent`), `Authorization: Bearer <access token>` and `ChatGPT-Account-Id: <account>`, and no `Accept` of its own.
   The system part of that `User-Agent` is the host's as the client's `os_info` names it (`program_quota.os_part`): on Linux the distribution by `ID` and `VERSION_ID` of `/etc/os-release` (`Ubuntu 24.4.0`, `Debian 12.0.0`), `Linux Unknown` for another distribution or without the file (the fallback of `os_info` 3.14.0, the version the client pins), on macOS `Mac OS <version>`.
-  The windows come from `rate_limit.primary_window` and `.secondary_window`, named by their length (5 hours `five_hour`, a week `seven_day`, `parsers.program_windows`); the rules of the schedule are the first program's (900 s, `429`, 24 h after a refusal of the login unless a new login).
-  A refusal is a `401` or a `403` whose body is the endpoint's JSON error; a `403` with any other body (a challenge page of an edge in front of the endpoint) is a failed read, read again after 900 s and never reported `unavailable`.
-  The items are `quota {owner_id, family: "openai", windows | unavailable, fetched_at}` without `subscription_id`, `account_ref`, `limited` and `need`; the hub keeps them with the record and decides from them under the family's own key `own:openai:<owner>` (03-api.md §6.1); while its feature `multi_agent` is off it drops them like an item it ignores.
+  The windows come from `rate_limit.primary_window` and `.secondary_window`, named by their length (5 hours `five_hour`, a week `seven_day`, `parsers.program_windows`);
+  the rules of the schedule are the first program's, per record (900 s, `429`, 24 h after a refusal of the login unless a new login, a version not read yet at once, its first reading tried again after 30, 60, 120 and 240 s when it failed for a passing reason).
+  A refusal is a `401` or a `403` whose body is the endpoint's JSON error; a `403` with any other body (a challenge page of an edge in front of the endpoint) is a failed read, read again as any failed read and never reported `unavailable`.
+  The items are `quota {owner_id, family: "openai", subscription_id, windows | unavailable, fetched_at}` without `account_ref`, `limited` and `need` (without `subscription_id` towards a hub below `subscriptions.api` 10);
+  the hub keeps them with the record and decides from them under the record's own access keys (03-api.md §6.1); while its feature `multi_agent` is off it drops them like an item it ignores.
   The hub refuses such an item from a device that is no central executor taking the measurement with `403 forbidden` and keeps nothing of it (03-api.md §6.1).
+- A login is measured at once (`quota/after_login.py`; amendment of 2026-12-27 of ADR-1882): when the owner's records were read again on the hub's change notice, and when this device stored a login itself, one round of the task `quota` runs without waiting for the next tick, for both programs.
+  A central executor whose last desired state does not name it for the owner yet - the first subscription of an owner - fetches the state first; a device the hub does not name reads nothing.
 - Platform key: `GET <openrouter>/api/v1/key` every 900 s → `spend_snapshot` → device metrics
   (`agent_runner_device_model_spend_*`), operators only.
 - Tokens are never logged, never written to disk outside the encrypted credential record (and its sealed pending
@@ -5078,6 +5089,12 @@ stored for nobody with the cause of its kind (`monitor` for the notices of monit
 Each outcome goes once to `POST /v1/device/notices/{id}` as `{kind, outcome, session_id, covers}`: `delivered`, or
 `held` while the session cannot take it now; the hub lists a held notice again, and an outcome the hub could not be told
 is reported with the next fetch.
+The `delivered` of a job of the coordinator, of an answer to a turn end and of a note is reported so also once the hub no
+longer lists it, as its session works.
+A notice the hub lists although its session accepted the prompt before (`runner.platform_prompt.accepted_at`) is not
+handed again and reported `delivered`: the guest refuses an accepted prompt, so the notice would stay `held` forever.
+That report covers only the item that names the prompt, since another one may have arrived after it; the hub lists the
+others again.
 Since P4 the notices of monitors to the owner's hosted orchestrator come only this way: the section `monitor` of the
 device state no longer lists them, and the reconcile step `monitor` no longer hands them.
 
@@ -5799,8 +5816,8 @@ A new need of sessions is checked against this rule before a VM tool is offered 
   hub's `{outcome: "ok", result}` is the result, its `{outcome: "failed", code, message, retryable}` the failure; at
   `{outcome: "pending"}` (the runner announces `loki.pending`, ADR-1191) the query runs at the hub and the executor asks
   again with the same body every 0.25 s, also after an ask the hub did not answer; all of it ends after 40 s, also
-  inside an ask under way, as `timeout` when the hub answered at least one of the further asks and as
-  `hub_unreachable` when it answered none of them, both retryable; an
+  inside an ask under way, as `hub_unreachable` when at least one further ask failed and none was answered, else as
+  `timeout`, both retryable; an
   answer outside the contract is `upstream_error`; a hub that cannot be reached or answers `429`/`5xx` is
   `hub_unreachable`, retryable; any other refusal of the hub (`404` for an operation it does not know of this
   device's session, `400`, `403`) is `upstream_error` naming the hub's code, not retried.

@@ -4,7 +4,7 @@ KOR-47; every cached subscription record of the owner, KOR-69; an organization's
 program). The last ones are read only while the session service exists and has a desired state, which names the hub's
 level; before that the hub keeps the notice, and the reconcile step `credentials` reads them. The hint carries no
 content and is never trusted: an owner ID that is not a canonical UUID is logged and dropped, and every record read is
-verified (`cache.fetch`)."""
+verified (`cache.fetch`). A new login among them is measured at once (`quota.after_login`)."""
 
 from __future__ import annotations
 
@@ -23,9 +23,11 @@ async def on_credentials(context: Any, hint: Mapping[str, object]) -> None:
         context.log.flush()
         return
     from agent_runner.model.gateways import running_service  # noqa: PLC0415 - the session service imports this area
+    from agent_runner.quota import after_login  # noqa: PLC0415 - the quota task imports this area
 
     service = running_service(context)
     await program_records.reread(context, owner, None if service is None else service.env.desired)
+    after_login.soon(context, owner)
 
 
 HANDLERS: dict[str, Callable[..., Any]] = {"credentials": on_credentials}

@@ -27,8 +27,8 @@ Where this topic names an open step, a subagent reports the point to its main ag
 
 - The hub merges by itself only a pull request that an admin's merge order covers, or one that a task of an admin of the
   organization created and whose head is in an auto-merge class.
-  Else a person merges it, or you ask for the merge on instruction; when it waits `not_eligible`, ask without one too,
-  unless an instruction says draft only, no merge or Ready only (an orchestrator session asks on instruction alone).
+  Else a person merges it, or you ask for the merge on instruction.
+  The state `not_eligible` asks for no merge: without such an instruction name the merge as a point for a person.
   The classes: tests only, or one line in the text, inside `<details>`, that both reviews confirm:
   `Auto-merge class: bugfix`, or `Auto-merge class: feature_off` with one line `Feature flag: <name>` per switch.
 - Take a finished draft out of draft yourself, unless an instruction says draft only.
@@ -36,8 +36,8 @@ Where this topic names an open step, a subagent reports the point to its main ag
 
 ## What stays with a person
 
-- A release into `staging` or `main`, a pull request from a fork, a change of any file in `.github/`, and a change of
-  the merge rules themselves (`.agent/ci.json`, the guard, the auto-merge code).
+- A release into `main` (one into `staging` a local agent or the hosted orchestrator merges, never you), a pull request
+  from a fork, a change of a file in `.github/` or of the merge rules (`.agent/ci.json`, the guard, auto-merge code).
 - Holding a finished pull request open: a draft alone does not hold it.
   When an instruction says draft only or no merge and the hub would merge it by itself, hold it at once.
   The main session records an open step (`person.request`) with the reason `missing_access`, that a person sets
