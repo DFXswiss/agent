@@ -19,6 +19,7 @@ whose statements the report route's timing tests measure (`test_merge_orders_tim
 
 from __future__ import annotations
 
+import itertools
 import time
 from datetime import datetime, timedelta
 from typing import Any
@@ -110,17 +111,25 @@ def reviewed_once(
 ) -> None:
     """Review 2 follows the merge: 12,500 pull requests with a clean Review 1 are read as well (`_REVIEWED_ONCE`), by a
     rule of every repository for everyone's pull requests or for those of admins, twice: while Review 2 has defects in
-    all but one per repository, and while none has a Review 2, so all qualify. Where none is an admin's, the statement
-    then asks of as many as it may (`hubdecide.ASKED_LIMIT`; without that bound it took up to 105 ms)."""
+    all but one per repository, and while none has a Review 2, a red check or another base than the rule's, so all
+    qualify. Where none is an admin's, the statement then asks of as many as it may (`hubdecide.ASKED_LIMIT`; without
+    that bound it took up to 105 ms)."""
     org = str(scene_.org)
-    for state in ("few without defects in Review 2", "none with a Review 2"):
+    for state, qualifying in (("few without defects in Review 2", 50), ("none with a Review 2", 12_500)):
         if state == "none with a Review 2":
             owner.execute(
-                "UPDATE hub.core_pull SET review2_on_head = false, review2_result = NULL"
-                " WHERE org_id = %s AND number %% 4 = 0",
+                "UPDATE hub.core_pull SET review2_on_head = false, review2_result = NULL, ci = 'success',"
+                " base = 'develop' WHERE org_id = %s AND number %% 4 = 0",
                 (org,),
             )
             quiet(database, "hub.core_pull")
+        found = owner.execute(
+            "SELECT count(*) FROM hub.core_pull WHERE org_id = %s AND state = 'open' AND review1_on_head"
+            " AND review1_result = 'no_defect' AND ci <> 'failure' AND base = 'develop'"
+            " AND (review2_on_head AND review2_result = 'defects') IS NOT TRUE",
+            (org,),
+        ).fetchone()
+        assert found == (qualifying,)
         of_each_rule(owner, hub, now, scene_, state=state, measured=measured)
 
 
@@ -133,8 +142,8 @@ def of_each_rule(
     state: str,
     measured: dict[str, list[float]],
 ) -> None:
-    """`_REVIEWED_ONCE` under each rule and role, and its plan: the facts are read by their key alone, never all of them
-    from the newest build on, which cost 34 ms in the median and up to 67 ms where few qualify (#3304)."""
+    """`_REVIEWED_ONCE` under each rule and role, and its plan: the facts are read by their key alone, never all fresh
+    ones from the newest build on, which cost 34 ms in the median where few qualify (#3304)."""
     org = str(scene_.org)
     for pulls_of, person in (("all", "admin"), ("all", "member"), ("admins", "admin"), ("admins", "member")):
         role(owner, scene_, person)
@@ -155,8 +164,13 @@ def of_each_rule(
         ).fetchall()
         plan = "\n".join(row[0] for row in rows)
         assert "core_pull_review1_clean" in plan
-        [read] = [line for (line,) in rows if " on core_pull_facts" in line]
+        [(read, key)] = [
+            (line, following) for (line,), (following,) in itertools.pairwise(rows) if " on core_pull_facts" in line
+        ]
         assert "Index Scan using core_pull_facts_pkey" in read, plan
+        assert "Index Cond" in key, plan
+        assert "repo_id = " in key, plan
+        assert "number = " in key, plan
 
 
 @pytest.mark.timing

@@ -77,9 +77,10 @@ SCAN_LIMIT = 40
 `_FINISHED_DRAFTS` and `_REVIEWED_ONCE` as well, so up to three times this many rows), the newest build first, and the
 most links it reads of them (`_LINKS_OF`)."""
 ASKED_LIMIT = 1_000
-"""The most pull requests of which one statement asks whose they are (`_REVIEWED_ONCE`), the newest build first, so it
-stays within 100 ms whatever is open: with 12,500 pull requests of members it took up to 105 ms without this bound and
-13 ms with it. An older one comes up again as soon as its facts are renewed."""
+"""The most pull requests of which one statement asks whose they are (`_REVIEWED_ONCE`), the newest build first: with
+12,500 open pull requests of members with a clean Review 1, far more than are ever open, it took up to 105 ms without
+this bound and stays well within 100 ms with it (`test_hubdecide_timing.py`). The bound limits the question, not the
+read before it, which grows with those pull requests. An older one comes up again as soon as its facts are renewed."""
 ROWS_PER_PULL = 10
 """The newest task links of a pull request `_LINKS_OF` reads (`core_pull_task_pull`): they name the links of the
 sessions that work on it now, and the executor keeps one live request per pull request whichever link orders it, so a
@@ -151,8 +152,8 @@ decision holds it, so it takes no place of another one. Whose they are is asked 
 `admins` a merge order does not stand in for it), of the `ASKED_LIMIT` newest at most.
 Read only while the switch `hub_self_merge` is on, through the partial index
 `core_pull_review1_clean`. The facts are read by their key, one row per pull request of that index (`OFFSET 0` keeps the
-planner from joining the other way round): as a plain join it walked every kept fact from the newest build on, to stop
-at `ASKED_LIMIT` hits, and read all of them whenever fewer pull requests qualify (#3304)."""
+planner from joining the other way round): as a plain join it walked the fresh facts from the newest build on, to stop
+at `ASKED_LIMIT` hits, and read all fresh ones whenever fewer pull requests qualify (#3304)."""
 _LINKS_OF = (
     "SELECT i.wg_id, i.epoch, i.tag, max(d.built) AS built"
     " FROM unnest(%(repos)s::uuid[], %(numbers)s::int[], %(builts)s::timestamptz[]) d(repo, number, built)"
