@@ -3126,7 +3126,7 @@ wipe never changes the identity (legacy rule).
     events that cannot be sealed yet wait in `outbox_held` (ADR-047)
 - Table: `sync_state`
   - Columns: `key` PK, `value`
-  - Notes: `pushed_origin_seq`, `hub_ws_last_connect`, `outbox_numbering` (counted up by every renumbering that moved or took away a numbered item of the outbox, `sync.outbox.position`)
+  - Notes: `pushed_origin_seq`, `hub_ws_last_connect`, `outbox_numbering` (counted up by every renumbering that moved or took away a numbered item of the outbox, `sync.outbox.position`), `workvm_proof_request` and `workvm_proof_result` (`13-work-vm.md` §6)
 - Table: `inbox_cursor`
   - Columns: `scope_id` PK, `scope_seq`
 - Table: `inbox_start`

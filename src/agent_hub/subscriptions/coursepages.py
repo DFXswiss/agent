@@ -119,8 +119,9 @@ def _asked(span: Any, open_end: bool, variants: tuple[bool, ...], names: dict[st
     return (span.since, None if open_end else span.until, span.step, variants, tuple(sorted(names.items())))
 
 
-def end_of(cursor: tuple[str, int] | None) -> datetime | None:
-    """The end of the span of a cursor's pass that was asked for without `until` (None: no such pass is kept). A page
+def end_of(cursor: tuple[str, int] | None, since: datetime | None, step: str | None) -> datetime | None:
+    """The end of the span of a cursor's pass that was asked for from `since` in steps of `step` without `until` (None:
+    no such pass is kept, so a page that asks for another span ends now, as the first page of its own pass). A page
     without `until` is checked against it (`summary.checked`), not against the clock, which moved on since the first
     page: a span as long as the hub allows would be too long by that time. When the page starts the pass again
     (`select`), the new pass keeps this end as well."""
@@ -129,7 +130,7 @@ def end_of(cursor: tuple[str, int] | None) -> datetime | None:
     clock = monotonic()
     with _LOCK:
         run = _PASSES.get(cursor[0])
-        if run is None or run.asked[1] is not None or clock - run.used > KEPT_SECONDS:
+        if run is None or clock - run.used > KEPT_SECONDS or (*run.asked[:2], str(run.asked[2])) != (since, None, step):
             return None
         end: datetime = run.span.until
         return end
