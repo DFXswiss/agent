@@ -17,6 +17,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 from dataclasses import replace
+from datetime import timedelta
 
 from agent_hub.coordinator import light
 from agent_hub.coordinator import store as coordinator
@@ -25,11 +26,13 @@ from . import measured
 from .events import View
 from .plan import Assessment, Intent
 
-SETTLE = "5 minutes"
-"""How long after its opening a pull request without a task counts as unled, as `cistatus.SETTLE`."""
+SETTLE = timedelta(minutes=5)
+"""How long after its opening a pull request without a task counts as unled; its entry on GitHub waits as long
+(`cistatus`)."""
 IS_ONE = (
-    f"p.created_at <= now() - interval '{SETTLE}' AND NOT EXISTS (SELECT 1 FROM hub.core_pull_task ct"
-    " JOIN hub.task t ON t.id = ct.task_id WHERE ct.repo_id = p.repo_id AND ct.number = p.number"
+    f"p.created_at <= now() - interval '{SETTLE.total_seconds():.0f} seconds'"
+    " AND NOT EXISTS (SELECT 1 FROM hub.core_pull_task ct JOIN hub.task t ON t.id = ct.task_id"
+    " WHERE ct.repo_id = p.repo_id AND ct.number = p.number"
     f" AND t.state <> 'closed' AND {coordinator._TASK_LINK})"
 )
 """Over the rows `p` of `hub.core_pull` and `r` of `hub.core_repo`, by the index `core_pull_task_pull`."""

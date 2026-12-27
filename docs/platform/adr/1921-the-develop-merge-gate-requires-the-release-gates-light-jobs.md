@@ -125,6 +125,7 @@ Until then GitHub holds nobody, and only the merges of the hub ask for the light
    ~~The branch rule of `develop` (`runbooks/ci-rules/develop.json`) requires `check` and `static` from GitHub Actions (app 15368), with `strict_required_status_checks_policy` false and no bypass actor, so no account, also not an owner's, merges a head without both green.
    A person applies it as a ruleset of its own after this change is merged.~~
    No ruleset or branch rule of `develop` requires a status check, and none is applied; a person merges a pull request into `develop` by hand without GitHub blocking the merge on a check.
+   Changed by the amendment of 2026-12-27: `develop.json` exists again, requires the commit statuses of both light runs and holds a person's merge as well, once an administrator applied it.
    The rule files of `staging` and `main` (`docs/platform/runbooks/ci-rules/staging.json`, `main.json`) stay as they are until the owner decides.
    `platform-static.yml` names the same `merge_group` trigger as `platform-pr-check.yml`, and its first step accepts only `refs/heads/gh-readonly-queue/develop/...`; the trigger stays dormant, since GitHub sends `merge_group` only where a ruleset of the base requires a merge queue.
    ~~The queue's ruleset (`runbooks/ci-rules/develop-merge-queue.json`: `merge_queue` with the values of ADR-1471 section 5 and the required checks `check` and `static`) cannot be switched on today; a person applies it once the hub enqueues (ADR-1471 section 5).~~
@@ -150,6 +151,7 @@ Until then GitHub holds nobody, and only the merges of the hub ask for the light
 - ~~Once the queue is on, each queued pull request costs one more run of `check` and `static` on its merge result.~~
   Withdrawn on 2026-12-21: the queue of `develop` is not applied; the budget of `tests/platform/test_ci_budget.py` keeps its allocation for a `merge_group` run, which no event starts.
 - A pull request a person merges by hand into `develop` is not held by GitHub on a check; the person checks the light checks of its head as CONTRIBUTING.md says (correction of 2026-12-21).
+  Changed by the amendment of 2026-12-27: GitHub holds it once an administrator applied the ruleset of `develop`.
 - The platform check `static` of `.agent/ci.json` keeps its paths (`STATIC_PATHS` of `scripts/agent_ci_check.py`); it is no check of the develop merge gate.
 
 ## Alternatives considered
@@ -157,6 +159,7 @@ Until then GitHub holds nobody, and only the merges of the hub ask for the light
 - **Require the heavy suites before `develop`**: they would exceed the default CI budget of CONTRIBUTING.md and break the manual start of [ADR-863](863-heavy-suites-only-by-manual-start.md); the owner decided against it.
 - **Require `static` only in the branch rule**: the hub's merges would still pass a head without `static`, and the rule and the hub would judge differently.
   Since the correction of 2026-12-21 no branch rule of `develop` requires any check; only the hub's own merges require them.
+  Changed by the amendment of 2026-12-27: the hub's merges and the ruleset of `develop` require both.
 - **Keep the path prefixes and require `static` only for its paths**: a required check that a path filter skips can never pass, so every other pull request would wait forever.
 - **A strict rule (head up to date with `develop`)**: every move of `develop` would void the checks and the reviews of every open head and need a merge of `develop`, a new Review 1 and new light runs; the merge queue checks the merge result instead, once per merge.
   Since the correction of 2026-12-21 the merge queue of `develop` is not applied, so nothing checks the merge result before a merge; the push run of `develop` shows it afterwards.
