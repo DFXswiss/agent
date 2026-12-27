@@ -997,6 +997,7 @@ Visible summary: at most four sentences of English, then at most four sentences 
 Required summary: both `EN:` and `DE:`, in every pull request, also a Markdown-only one and a draft.
 The form is `**EN:** <what the change does, in plain sentences>`, a blank line and `**DE:** <the same in German>`, above the sections.
 `EN:` comes first; each label starts its line, once, in bold or plain, with its text behind it or on the next line.
+A runner or hub from before this rule reads only a plain label alone on its line, a form every version accepts.
 The `DE:` block says the same as the `EN:` block in natural German with correct umlauts, not word for word.
 A new or changed text without the `DE:` block is refused (`summary_missing`), and a pull request without it does not leave draft (`ready_rule=summary_missing`).
 A missing block alone, also of a text without any label, holds no merge and is no review finding: the task that owns the pull request adds it on the spot, and the platform tells that task once.

@@ -207,6 +207,9 @@ def test_a_missing_german_block_is_its_own_fact_and_leaves_the_wording(label: st
 
     assert facts(GOOD) == (True, False)
     assert facts("EN:\nOnly a summary.") == (False, False)
+    assert facts("") == (False, False)
+    assert facts(GOOD[GOOD.index("## Production impact") :]) == (True, False)
+    assert facts(GOOD.replace("\n\n## Production impact", "\n\nDE:\n\n## Production impact", 1)) == (True, False)
     both = GOOD.replace(
         "\n\n## Production impact", f"\n\n{label}Der Hub lehnt solche Texte ab.\n\n## Production impact", 1
     )

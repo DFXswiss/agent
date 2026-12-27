@@ -313,7 +313,7 @@ TEAM = Rule(en=1, de=0, labels=False, source="the team rule (one English sentenc
 @dataclass(frozen=True)
 class Broken:
     """One broken rule: its code (`CODES`) and the sentence that names the rule and the fix; `holds`: it holds the merge
-    of an existing pull request as well (false for a missing summary block, `_no_block` and `_no_english`, and for every
+    of an existing pull request as well (false for a missing or empty summary block of `Rule.both`, and for every
     rule of a repository that requires only the summary, `pull_request`)."""
 
     code: str
@@ -642,6 +642,7 @@ def _missing(rule: Rule) -> Broken:
         "summary_missing",
         f"Nothing outside <details> summarises the text, but {rule.source} asks for a summary; start {start} a"
         " one-sentence English summary.",
+        holds=not rule.both,
     )
 
 
@@ -650,6 +651,7 @@ def _no_german(rule: Rule) -> Broken:
     return Broken(
         "summary_missing",
         f"The DE: label has no text under it ({rule.source}); write the German summary under it{leave}.",
+        holds=not rule.both,
     )
 
 
@@ -1385,11 +1387,11 @@ def pull_request(
     if release:
         return []
     shaped = pull_shape(title) + pull_shape(body)
-    if shaped:
-        return _once(shaped)
     found = title_of(title, rule)
-    if not body.strip():
-        found = _once([*found, MISSING])
+    if shaped:
+        found = _once(shaped)
+    elif not body.strip():
+        found = _once([*found, MISSING, *([_no_block(rule)] if rule.both else [])])
     else:
         found = _once(
             [
