@@ -48,9 +48,8 @@ to the first part of the push (rule 2); the route calls it again for the next pa
    is rejected after its reseal.
 2c. **A part without an event gives the audit lock back soon.** The first item that takes the global audit lock (a
    transition of an operation or a session) keeps it to the commit of the part, and every audited write of the hub
-   waits for it. Once the part has held it for `HOLD_SECONDS`, it ends before its next item and commits, as where an
-   item meets an event (rule 2): the next part takes the rest, after `PARTS` parts or once the push took
-   `CUT_PUSH_SECONDS` the runner's next push. A part always takes at least one new item.
+   waits for it. Once the part has held it for `HOLD_SECONDS`, it ends before its next item and commits, and the
+   push ends with it: the runner's next push takes the rest. A part always takes at least one new item.
 3. **Handlers in order.** Every other new item up to the stop runs its handler chain (`agent_hub.outbox.chains`) in
    its own savepoint, with the checked body of its kind (`agent_hub.outbox.bodies`); the bodies of all new items are
    checked before the push takes its first lock (`parse_all`, ADR-1191), and a chain of handlers that run no statement
@@ -201,16 +200,14 @@ class Outcome:
     writes the answer waits for."""
     following: int | None = None
     """Where the next part of the push begins (the index of its first item); None when the push ends here: every item is
-    answered, an event asks for a reseal or a work VM is held by another push."""
+    answered, an event asks for a reseal, a work VM is held by another push or the part ended for its hold of the audit
+    lock (rule 2c)."""
     reads: set[tuple[Any, ...]] = field(default_factory=set)
     """The read keys whose first row the push appended so far (`PushContext.reads`), for its next part."""
-    cut: bool = False
-    """The newest part ended for its hold of the audit lock (rule 2c)."""
 
     def join(self, part: Outcome) -> None:
         """Add the next part of the push, whose transaction committed."""
         self.acked_through, self.following, self.reads = part.acked_through, part.following, part.reads
-        self.cut = part.cut
         self.results.extend(part.results)
         self.effects.extend(part.effects)
         self.after.extend(part.after)
@@ -830,11 +827,9 @@ class Handled:
 
 HOLD_SECONDS = 0.010
 """How long a part may have held the global audit lock when it takes one more item (rule 2c): every audited write of the
-hub waits for the holder, so a push of many transitions gives the lock back between them (ADR-1191)."""
-CUT_PUSH_SECONDS = 0.03
-"""How long a push may have taken when it begins another part behind one that ended for its hold (`Outcome.cut`). Such
-parts wait for the audit lock between them, and four of them took up to 143.1 ms on a test VM (tr-78c13708f896), over
-the 100 ms of a request; the runner pushes the rest at once."""
+hub waits for the holder, so a push of many transitions gives the lock back between them (ADR-1191). The push ends there
+instead of taking the lock again: two such parts took 107 to 202 ms at the longest on a test VM (tr-342317387569), over
+the 100 ms of a request."""
 
 
 def _run_items(
@@ -856,7 +851,7 @@ def _run_items(
     handled = Handled(outcome)
     for at, entry in enumerate(planned):
         if bounded and handled.receipts and audit_lock_held(push.connection) > HOLD_SECONDS:
-            handled.cut, outcome.cut = at, True
+            handled.cut = at
             break
         seq = entry.origin_seq
         if entry.resend:
@@ -988,11 +983,11 @@ def process(
         _keep(outcome, item)
     outcome.reads = push.reads
     more = phase.reseal is None and len(planned) == size < len(rest)
-    # rule 2c: after a part that ended early the next one begins at the first item it did not take
-    size, more = (size, more) if handled.cut is None else (handled.cut, True)
+    # rule 2c: a part that ended early ends the push, and the runner's next one begins at the first item it did not take
+    size, more = (size, more) if handled.cut is None else (handled.cut, False)
     if more:
         outcome.following = begun + size
-    if before is not None or outcome.following is not None:
+    if before is not None or outcome.following is not None or handled.cut is not None:
         # another push of the device may have moved the position past this part: what lies behind it is not compared yet
         outcome.acked_through = min(outcome.acked_through, _reached(items[: begun + size]))
     return outcome

@@ -18,7 +18,7 @@ import pytest
 from agent_hub.audit.chain import wait_audit_lock
 from agent_hub.db.pool import transaction
 from agent_hub.http import timing
-from agent_hub.outbox import process, routes
+from agent_hub.outbox import process
 from tests.platform.hub.device.support import Fleet
 from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.outbox.support import Outbox, item
@@ -44,41 +44,20 @@ def _transitions(ops: Ops, count: int) -> tuple[list[str], list[Any]]:
     ]
 
 
-def test_a_part_ends_once_it_held_the_audit_lock_for_its_bound(ops: Ops, monkeypatch: pytest.MonkeyPatch) -> None:
-    """With a bound of nothing each part takes one transition, so a push ends after `PARTS` of them; the pushes behind
-    it take the rest, each item exactly once."""
+def test_a_push_ends_once_it_held_the_audit_lock_for_its_bound(ops: Ops, monkeypatch: pytest.MonkeyPatch) -> None:
+    """With a bound of nothing each push takes one transition, answers it and leaves the rest to the runner's next one,
+    which finds the receipts of the items sent again; each item is applied exactly once."""
     monkeypatch.setattr(process, "HOLD_SECONDS", 0.0, raising=False)
-    monkeypatch.setattr(routes, "CUT_PUSH_SECONDS", 60.0, raising=False)
-    operations, items = _transitions(ops, process.PARTS + 2)
-    body = ops.outbox.ok(*items)
+    operations, items = _transitions(ops, 3)
     first = items[0]["origin_seq"]
-    taken = [{"origin_seq": first + index, "status": "ok"} for index in range(process.PARTS)]
-    assert body == {"acked_through": first + process.PARTS - 1, "results": taken}
-    assert ops.outbox.position() == body["acked_through"]
-    states = [ops.state(operation) for operation in operations]
-    assert states == ["executing"] * process.PARTS + ["accepted"] * 2
-    # the runner pushes the rest from there; a push of all of them again finds the receipts of the first ones
-    again = ops.outbox.statuses(*items)
-    assert again[: process.PARTS] == [(entry["origin_seq"], "replayed", None) for entry in taken]
-    assert [status for _seq, status, _error in again[process.PARTS :]] == ["ok", "ok"]
+    assert ops.outbox.ok(*items) == {"acked_through": first, "results": [{"origin_seq": first, "status": "ok"}]}
+    assert ops.outbox.position() == first
+    assert [ops.state(operation) for operation in operations] == ["executing", "accepted", "accepted"]
+    assert ops.outbox.statuses(*items) == [(first, "replayed", None), (first + 1, "ok", None)]
+    assert ops.outbox.statuses(items[2]) == [(first + 2, "ok", None)]
     for operation in operations:
         assert ops.state(operation) == "executing"
         assert [row[0] for row in ops.audit(operation)].count("operation.executing") == 1
-
-
-def test_a_push_over_its_time_ends_behind_a_part_that_ended_for_its_hold(
-    ops: Ops, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """The time of a push stays bounded too: after `CUT_PUSH_SECONDS` it answers what it stored and begins no other
-    part, and the runner's next push takes the rest."""
-    monkeypatch.setattr(process, "HOLD_SECONDS", 0.0, raising=False)
-    monkeypatch.setattr(routes, "CUT_PUSH_SECONDS", 0.0, raising=False)
-    operations, items = _transitions(ops, 2)
-    first = items[0]["origin_seq"]
-    assert ops.outbox.ok(*items) == {"acked_through": first, "results": [{"origin_seq": first, "status": "ok"}]}
-    assert [ops.state(operation) for operation in operations] == ["executing", "accepted"]
-    assert ops.outbox.statuses(items[1]) == [(first + 1, "ok", None)]
-    assert ops.state(operations[1]) == "executing"
 
 
 def test_items_without_the_audit_lock_share_one_part(ops: Ops, monkeypatch: pytest.MonkeyPatch) -> None:

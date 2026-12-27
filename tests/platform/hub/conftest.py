@@ -67,6 +67,7 @@ from agent_hub.errors import HubError
 from agent_hub.features import Switches
 from agent_hub.http.writelog import UNAUDITED
 from agent_hub.models import access
+from agent_hub.outbox import process as outbox_process
 from agent_hub.platform import fleet_store
 from agent_hub.registry import KEY_RESOLVERS, merge_mappings
 from agent_hub.scheduler import load as scheduler_load
@@ -247,6 +248,16 @@ def pytest_runtest_protocol(item: pytest.Item) -> Generator[None, None, None]:
     if limit > 0 and item.get_closest_marker("timing") is not None:
         item.stash[_IO_DEADLINE] = time.monotonic() + limit - IO_TEARDOWN_SECONDS
     yield
+
+
+@pytest.fixture(autouse=True)
+def pushes_taken_whole(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The hub suites read the answer to every item of a push at once: its hold of the audit lock does not end it early
+    here (`agent_hub.outbox.process.HOLD_SECONDS`, a time of the machine, so a slow one would cut a push at another
+    item each time). The tests that measure (`timing`, `volume`) keep the hub's own bound, and those of the bound set
+    theirs (`tests/platform/hub/outbox/test_audit_lock_hold.py`)."""
+    if not any(request.node.get_closest_marker(name) for name in ("timing", "volume")):
+        monkeypatch.setattr(outbox_process, "HOLD_SECONDS", 60.0, raising=False)
 
 
 @pytest.fixture(autouse=True)
