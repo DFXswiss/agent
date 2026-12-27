@@ -942,6 +942,8 @@ describe('prompts, sessions and the frame of the tab', () => {
     act(() => {
       putQueue(t.store, TASK, {
         prompts: [],
+        next: null,
+        total: 0,
         withdrawals: [
           { eventId: prompt.header!.id as string, state: 'withdrawn', requestedAt: '2026-11-21T12:00:06.000Z' },
         ],

@@ -11,6 +11,8 @@ export const COVERS = [
   'tab:details',
   'route:/o/:org/t/:task/links',
   'list:task.links',
+  'route:/o/:org/t/:task/queue',
+  'list:task.queue',
   'tab:history',
   'list:task.history',
   'tab:sessions',
@@ -62,6 +64,17 @@ test('route:/o/:org/t/:task/links', async ({ volume }, info) => {
     ready: (page) => page.getByTestId('task.links.page.rows').getByTestId('task.links.item').first(),
     primary: (page) => page.getByTestId('task.links.page.back'),
     also: ['list:task.links'],
+  });
+});
+
+// every waiting instruction of the task (ADR-083 §3): the list page behind "Show all" of the ten above the conversation
+test('route:/o/:org/t/:task/queue', async ({ volume }, info) => {
+  await openView(volume, info, {
+    id: 'route:/o/:org/t/:task/queue',
+    path: orgPath(volume.data, `/t/${volume.data.big_task}/queue`),
+    ready: (page) => page.getByTestId('task.queue.page.rows').getByTestId('chat.queue.item').first(),
+    primary: (page) => page.getByTestId('task.queue.page.back'),
+    also: ['list:task.queue'],
   });
 });
 

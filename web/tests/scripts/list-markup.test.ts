@@ -740,6 +740,10 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     count: 1,
     reason: 'the text and mention pieces of one prompt (a mention names at most 20 people)',
   },
+  'src/ui/task-tabs/chat/PromptQueue.tsx': {
+    count: 1,
+    reason: 'the first ten waiting instructions of a task (calm pages C3); every one is on the list page task.queue',
+  },
   'src/ui/task-tabs/chat/Mentions.tsx': {
     count: 1,
     reason: 'the people the mention picker shows: at most eight, a search narrows them',

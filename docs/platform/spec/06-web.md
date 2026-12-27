@@ -219,6 +219,9 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
 - Route: `/o/:org/t/:task/links`
   - Screen: the full list of the links of the task (§5.2b, ADR-796)
   - Right: task:read
+- Route: `/o/:org/t/:task/queue`
+  - Screen: the full list of the waiting instructions of the task (§5.2, ADR-796)
+  - Right: task:read
 - Route: `/o/:org/s/:session`
   - Layout (DFX Work design, §12.3a): the whole content column; the head with the task's title, below it the session's name ("Main session", "Subagent 1.2 · started by subagent 1") and on its right the session's state ring and the row menu of the head with "Make this session an orchestrator";
     then the cards "Sessions", "Overview" (the facts as tiles: state, where it runs - the device, quiet below it its VM and whether the hub reaches the device -, the model's name with its ID quiet below it, tokens, cost, and the work VM time of the session with the task's quiet below it - the session's runtime while the task had no work VM), "Subscriptions" beside "Work VM",
@@ -3220,7 +3223,7 @@ The other task of a link row that the browser has not loaded is looked up once (
 - Read-only users see no composer and no control buttons; a notice "You have read access" is shown.
 - **Queue (KOR-46, ADR-083 §3)**, above the composer for every reader: `GET /v1/tasks/{task}/queue`, reloaded when
   the task's prompts, sessions or the task change.
-  "N instructions waiting" (none: nothing shown), the waiting prompts
+  "N instructions waiting" with the hub's number (none: nothing shown), the first ten waiting prompts (`limit=10`)
   in event order with the sender's name ("you", "<name> (through their agent)") and their state: waiting, "waiting
   for the device" (the session's device is offline) or "being withdrawn".
   A prompt the hub marks `undelivered` (still
@@ -3231,6 +3234,7 @@ The other task of a link row that the browser has not loaded is looked up once (
   Writers see **Withdraw** on their own
   waiting prompts (`POST /v1/tasks/{task}/prompts/{event}/withdraw`; `peer_outdated` reads "the device has to be
   updated first").
+  "Show all {n}" leads to the list page of the queue `/o/:org/t/:task/queue` (`QueueScreen.tsx`, §12.3c C3 and C4), which reads every waiting prompt in pages of 100 (`after`, the hub's `next_after`) with the same rows and "Withdraw", in the windowed list `task.queue`.
   The prompt bubble shows the outcome of a withdrawal: "Withdrawn", "Being withdrawn" or "Could
   not be withdrawn: it had already reached the AI".
 - **Triggered by**: operation cards and the operation drawer, and session rows of the Sessions tab, name the person

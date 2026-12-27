@@ -32,7 +32,6 @@ export const COVERS = [
   'route:/o/:org/t/:task',
   'tab:chat',
   'list:task.chat',
-  'list:task.queue',
   'list:chat.files',
   'chat:browser.state',
   'chat:countdown',
@@ -85,7 +84,6 @@ test('route:/o/:org/t/:task', async ({ volume }, info) => {
   const view = chatView(orgPath(volume.data, `/t/${volume.data.big_task}`), 'route:/o/:org/t/:task', [
     'tab:chat',
     'list:task.chat',
-    'list:task.queue',
   ]);
   const since = await volume.open(view.path);
   const page = volume.page;
