@@ -244,15 +244,12 @@ def test_the_device_state_names_the_hubs_order_from_stored_vms_sessions_and_samp
     sample(desk, "vm", "vm-0000000e", guest_mem_available_bytes=5000 * MIB, load1=0.3,
            **(light | {"mem_psi_some_avg60": 0.5}))  # fmt: skip
     sample(desk, "vm", "vm-0000000f", guest_mem_available_bytes=1934 * MIB, load1=0.8, **light)
-    for free in (1, 0):  # a free VM slot changes nothing
-        desk.execute("UPDATE hub.device SET capacity = capacity || jsonb_build_object('vm_slots_free', %s::int)"
-                     " WHERE id = %s", free, desk.scene.device.id)  # fmt: skip
-        assert state(fleet, desk.scene.device)["session_vm_order"] == {
-            desk.wg: {
-                "order": ["vm-0000000b", "vm-0000000a", "vm-0000000c", "vm-0000000e", "vm-0000000f"],
-                "withheld": [],
-            }
+    assert state(fleet, desk.scene.device)["session_vm_order"] == {
+        desk.wg: {
+            "order": ["vm-0000000b", "vm-0000000a", "vm-0000000c", "vm-0000000e", "vm-0000000f"],
+            "withheld": [],
         }
+    }
 
 
 def test_the_statement_sums_each_task_and_counts_heavy_sessions_from_stored_samples(world: World, fleet: Fleet) -> None:
@@ -270,7 +267,6 @@ def test_the_statement_sums_each_task_and_counts_heavy_sessions_from_stored_samp
     occupy(desk, second, second_main, "vm-0000000a", 3, mib=900, state_="suspended")  # neither open nor heavy
     sample(desk, "vm", "vm-0000000a", guest_mem_available_bytes=5000 * MIB, mem_reserve_bytes=793 * MIB, load1=0.4,
            mem_psi_some_avg60=0.0, mem_psi_full_avg60=0.0)  # fmt: skip
-    desk.execute("UPDATE hub.device SET capacity = '{\"vm_slots_free\": 1}'::jsonb WHERE id = %s", desk.scene.device.id)
     with desk.hub.pool.connection() as connection:
         (found,) = density.facts(connection, desk.scene.device.id, desk.hub.clock())
     assert (found.open, found.largest_mib, found.heavy, found.available_mib) == (10, 2000, 8, 5000)
@@ -285,7 +281,6 @@ def test_a_stale_sample_counts_as_none(world: World, fleet: Fleet) -> None:
     add_vm(desk, "vm-0000000a")
     occupy(desk, task, main, "vm-0000000a", 13, mib=10)
     sample(desk, "vm", "vm-0000000a", age_s=density.FRESH_SECONDS + 5, guest_mem_available_bytes=5000 * MIB)
-    desk.execute("UPDATE hub.device SET capacity = '{\"vm_slots_free\": 1}'::jsonb WHERE id = %s", desk.scene.device.id)
     with desk.hub.pool.connection() as connection:
         (found,) = density.facts(connection, desk.scene.device.id, desk.hub.clock())
     assert density.crowded(found) == "unmeasured"  # at or above the target without a fresh sample

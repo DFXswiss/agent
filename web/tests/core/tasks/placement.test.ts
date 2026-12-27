@@ -18,10 +18,7 @@ import { sessionRow, taskRow, taskWorld } from './world';
 const CAPACITY = {
   vm_memory_budget_mib: 8192,
   vm_memory_used_mib: 0,
-  vm_slots_total: 8,
-  vm_slots_free: 6,
   pool_ready: 1,
-  sessions_per_vm: 16,
 };
 
 async function refusal(promise: Promise<unknown>): Promise<string> {
@@ -43,7 +40,6 @@ describe('the devices of a workgroup', () => {
           kind: 'platform',
           online: true,
           capacity: CAPACITY,
-          session_limit: 16,
           assigned_via: 'org',
           vms: [
             { vm_id: 'vm-bbbbbbbb', state: 'running', sessions: 2 },
@@ -53,7 +49,7 @@ describe('the devices of a workgroup', () => {
             null,
           ],
         },
-        { device_id: 'd2', session_limit: 0 },
+        { device_id: 'd2' },
         { device_id: 3 },
         null,
       ],
@@ -72,8 +68,6 @@ describe('the devices of a workgroup', () => {
         kind: 'platform',
         online: true,
         capacity: CAPACITY,
-        // the hub's session limit per VM (`session_limit`), never read from the capacity by the client
-        session_limit: 16,
         assigned_via: 'org',
         vms: [
           { vm_id: 'vm-aaaaaaaa', state: 'stopped', sessions: 0 },
@@ -86,7 +80,6 @@ describe('the devices of a workgroup', () => {
         kind: 'org',
         online: false,
         capacity: null,
-        session_limit: null,
         assigned_via: 'workgroup',
         vms: [],
       },

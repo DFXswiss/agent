@@ -73,6 +73,7 @@ from psycopg import Transaction, pq, sql
 from psycopg.abc import Params, PQGen
 from starlette.types import Scope
 
+from agent_hub.audit.chain import detached
 from agent_hub.http import open_calls
 
 LOGGER = "agent_hub.timing"
@@ -729,10 +730,12 @@ def owned[**P, R](kind: str, name: str, function: Callable[P, R]) -> Callable[P,
 def owned_context(kind: str, name: str) -> contextvars.Context:
     """A copy of the current context whose owner is `<kind> <name>`: the `context` of `asyncio.create_task` for a task
     of the process that would otherwise count under whatever context created it (the lifespan, or a request that has
-    answered long ago). When the owner cannot be set, the failure is counted and the task still runs."""
+    answered long ago). Such a task is no part of the request's write, so the copy drops the check of that write
+    (`agent_hub.audit.chain.detached`). When the owner cannot be set, the failure is counted and the task still
+    runs."""
     if kind not in OWNER_KINDS:
         raise ValueError(f"an owner kind is one of {OWNER_KINDS}")
-    context = contextvars.copy_context()
+    context = detached(contextvars.copy_context())
     try:
         context.run(CURRENT.set, Owner("", name, kind))
     except Exception:

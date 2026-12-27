@@ -539,7 +539,8 @@ class Runs:
             found[0][grant.token_digest] = (grant.grant_id, KEY + placement)
             # without the order's number: what an answer says of the access is reported by the session's own requests
             access = Access(str(run.session.kind), origin_of(run.session.access))
-            found[1][KEY + placement] = replace(served, seq=None, run=meter, run_access=access)
+            # nor with the record: a run's program calls the relay itself, without a gateway that would keep it back
+            found[1][KEY + placement] = replace(served, seq=None, record_id=None, run=meter, run_access=access)
         live = {placement for placement, grant in held.items() if not grant.ended}
         self.meters = {key: meter for key, meter in self.meters.items() if key in live or not meter.idle}
         self.known = runs
