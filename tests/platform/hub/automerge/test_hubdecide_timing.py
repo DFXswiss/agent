@@ -182,13 +182,13 @@ def under_old_statistics(
     database: HubDatabase,
     measured: dict[str, list[float]],
 ) -> None:
-    """`_REVIEWED_ONCE` while the statistics say that no fact is fresh and all are, with 2,500 pull requests: the index on
-    `built_at` looks cheapest then and cost up to 512.5 ms (#3323). Only a table this small shows it."""
+    """`_REVIEWED_ONCE` while the statistics say that no fact is fresh and all are, with 2,500 pull requests: the index
+    on `built_at` looks cheapest then and cost up to 512.5 ms (#3323). Only a table this small shows it."""
     org = str(scene_.org)
     role(owner, scene_, "member")
     owner.execute(
-        "UPDATE hub.core_pull SET review1_on_head = number <= 50, review1_result = 'no_defect', review2_on_head = false,"
-        " review2_result = NULL, ci = 'success', base = 'develop' WHERE org_id = %s",
+        "UPDATE hub.core_pull SET review1_on_head = number <= 50, review1_result = 'no_defect',"
+        " review2_on_head = false, review2_result = NULL, ci = 'success', base = 'develop' WHERE org_id = %s",
         (org,),
     )
     with database.admin() as admin:
