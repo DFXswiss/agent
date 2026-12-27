@@ -89,18 +89,28 @@ export interface Options {
   /** The signed-in person: an admin of the organization, a member (default), or one the store does not name yet. */
   readonly role?: 'admin' | 'member' | 'anonymous';
   readonly locale?: 'en' | 'de';
+  /** The organization's verified name (`org.profile`); not known without it. */
+  readonly orgName?: string;
 }
 
 /** Opens `path` with the fake hub `answer`; returns the router and the recorded requests. */
 export function open(path: string, answer: Answer, options: Options = {}) {
   const store = createStore();
+  const named = (options.orgName === undefined ? [] : [{ name: options.orgName }]).map((body) => ({
+    header: { kind: 'org.profile', ref: '', author: ADA, wg: '' },
+    body,
+  }));
+  const people = [
+    [ADA, 'Ada Lovelace'],
+    [BOB, 'Bob Builder'],
+  ].map(([id, name]) => ({
+    header: { kind: 'member.profile', ref: id!, author: id!, wg: '' },
+    body: { display_name: name },
+  }));
   putEvents(
     store,
     ORG,
-    [
-      [ADA, 'Ada Lovelace'],
-      [BOB, 'Bob Builder'],
-    ].map(([id, name], index) => ({
+    [...people, ...named].map(({ header, body }, index) => ({
       org: ORG,
       scopeId: ORG,
       scopeSeq: index + 1,
@@ -108,8 +118,8 @@ export function open(path: string, answer: Answer, options: Options = {}) {
       event: {},
       status: 'verified' as const,
       code: null,
-      header: { kind: 'member.profile', ref: id!, author: id!, wg: '', id: `e${index}` },
-      body: { display_name: name },
+      header: { ...header, id: `e${index}` },
+      body,
     })),
   );
   const role = options.role ?? 'member';

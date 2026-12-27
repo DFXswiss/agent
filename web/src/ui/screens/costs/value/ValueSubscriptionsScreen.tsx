@@ -1,8 +1,8 @@
 // The counted subscriptions of the AI value overview with their tiers (ADR-1164 sections 3 and 4, 06-web.md section
 // 9.3a, route `/o/:org/costs/value/subscriptions`), a full list (C4): every subscription the organization counts in the
 // period, as the hub answers it to an organization admin (`subscriptions`, most cost first) - named by its owner from
-// the organization's member list, as the operator's pool or as a record without an owner in the organization, the ID
-// on request only (no part of it is shown; its tier and creation tell two of one owner apart) - its stored tier, when its record was created, its active days and cost, and why
+// the organization's member list, by the organization when it holds the record itself, as the operator's pool or as a
+// record without an owner in the organization, the ID on request only (no part of it is shown; its tier and creation tell two of one owner apart) - its stored tier, when its record was created, its active days and cost, and why
 // it is counted. The tier of each comes from the stored settings (`GET /v1/orgs/{org}/costs/value/settings`); the
 // admin chooses it, the choice is saved at once (`PUT /v1/orgs/{org}/costs/value/settings`) and the page reads the
 // stored settings and the answer again, so every figure stays the hub's. The hub sends the subscriptions to an admin

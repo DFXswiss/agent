@@ -140,6 +140,42 @@ def test_value_prints_the_hub_answer_with_labels_names_and_headline(
     assert shown["factor_reason"] is None
 
 
+def test_the_organization_is_named_as_the_owner_of_its_own_records(
+    tool: Tool, on: HubFake, account: User, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A record of either program the organization itself holds (`owner_id` is its ID) has the organization's name, in
+    the overview, the stored settings and after a write; none while the names cannot be read."""
+    _bob_tool, bob, org, _wg = reader(tool, on, tmp_path)
+    kinds = {
+        "subscriptions": answer_of(org, "both-programs"),
+        "assignments": stored_of(org, "both-programs"),
+        "written": settings_of(org, "both-programs"),
+    }
+    for key, answer in kinds.items():
+        for row in answer["subscriptions" if key == "subscriptions" else "assignments"]:
+            row["owner_id"] = org
+    value_route(on, org, (200, kinds["subscriptions"]))
+    stored_route(on, org, (200, kinds["assignments"]))
+    settings_route(on, org, (200, kinds["written"]))
+
+    def owners() -> list[list[str | None]]:
+        shown = tool.run("costs", "value", "--org", org)[1]["subscriptions"]
+        stored = tool.run("costs", "value-settings", "--org", org)[1]["assignments"]
+        written = tool.run("costs", "value-settings", "--org", org, "--price", "pro=20")[1]["assignments"]
+        return [[row["owner_name"] for row in rows] for rows in (shown, stored, written)]
+
+    assert owners() == [["Acme", "Acme"]] * 3
+    # beside it a member's record keeps the member's name
+    kinds["subscriptions"]["subscriptions"][0]["owner_id"] = bob.id
+    assert owners()[0] == ["Bob", "Acme"]
+
+    def refused(self: Account, org: str) -> Any:
+        raise PlatformError("hub_refused")
+
+    monkeypatch.setattr(Account, "names", refused)
+    assert owners() == [[None, None]] * 3
+
+
 def test_value_passes_every_option(tool: Tool, on: HubFake, account: User) -> None:
     org = private_org(on, account)
     route = value_route(on, org, (200, answer_of(org)))

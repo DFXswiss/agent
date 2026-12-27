@@ -39,7 +39,7 @@ from decimal import Decimal
 from typing import Any
 from urllib.parse import urlencode
 
-from agent_platform.account import Account, unverified
+from agent_platform.account import Account, Names, unverified
 from agent_platform.billing import number
 from agent_platform.commands import Context, Tree
 from agent_platform.errors import PlatformError
@@ -157,21 +157,29 @@ def _headline(totals: dict[str, Any]) -> dict[str, str]:
 
 
 class _People:
-    """The member names of one organization, read once and only when a person is named; an organization whose names
-    cannot be read names nobody."""
+    """The names of one organization, its members' and its own, read once and only when one is asked for; an
+    organization whose names cannot be read names nobody."""
 
     def __init__(self, account: Account, org: str) -> None:
         self.account = account
         self.org = org
-        self.found: dict[str, str] | None = None
+        self.found: Names | None = None
 
-    def name(self, user: object) -> str | None:
+    def _names(self) -> Names:
         if self.found is None:
             try:
-                self.found = dict(self.account.names(self.org).members)
+                self.found = self.account.names(self.org)
             except (PlatformError, KeyError, TypeError):
-                self.found = {}
-        return self.found.get(user) if isinstance(user, str) else None
+                self.found = Names()
+        return self.found
+
+    def name(self, user: object) -> str | None:
+        names = self._names()
+        return names.members.get(user) if isinstance(user, str) else None
+
+    def owner(self, owner: object) -> str | None:
+        """The name of a record's owner: the organization's own when it holds the record itself, else the member's."""
+        return self._names().org if owner == self.org else self.name(owner)
 
 
 def overview(account: Account, org: str, query: dict[str, str], all_people: bool, all_tasks: bool) -> dict[str, Any]:

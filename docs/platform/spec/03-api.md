@@ -4563,7 +4563,8 @@ Its three routes exist only while the hub has the feature `ai_value` on; off, th
   `no_subscriptions` (no subscription counted in the span), `no_priced_subscription` (none of them has a tier with a price in force in its active time), `subscription_cost_zero` (the priced ones cost 0: a price of 0, or an active time too short for one micro-USD), `no_tokens` (the span has no tokens).
   `api.per_million_micro_usd` and `subscription.per_million_micro_usd` are null only when the span has no tokens.
   It goes on with `series` (tokens and both values per bucket), `tasks`, `people` and `models` with both values, the caps (`limits`, `*_more`, `models_count`, `*_truncated`) and `assumptions` (codes the clients translate).
-  Each entry of `subscriptions` also names `owner_id` (the record's owner while an active member of the organization, else null) and `pool` (the operator's pool reaches the organization through the record under the rule below).
+  Each entry of `subscriptions` also names `owner_id`: the organization's ID when the organization itself holds the record, the record's owner while an active member of the organization, else null, for either kind of record.
+  It names `pool` too (the operator's pool reaches the organization through the record under the rule below).
   Each entry also names `offered_tiers`, the plans of the record's provider, the only tiers an assignment of it takes.
   The subscriptions are the `claude_subscription` and `openai_subscription` records alike.
   A subscription counts when the organization owns it, when the one rule of the shared subscriptions (ADR-788 section 1) releases it for the organization, or when it served one of the organization's sessions in the span (ADR-1164 section 3).

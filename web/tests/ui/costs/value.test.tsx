@@ -888,6 +888,27 @@ describe('the counted subscriptions and their tiers', () => {
     });
   });
 
+  it.each([
+    { locale: 'en', orgName: 'Acme', shown: 'Acme' },
+    { locale: 'en', orgName: undefined, shown: 'Organization' },
+    { locale: 'de', orgName: undefined, shown: 'Organisation' },
+  ] as const)('names the organization as the owner of its own records of both programs: $shown', async (row) => {
+    const subscriptions = (fixtureOf('both-programs.json').subscriptions as Record<string, unknown>[]).map((item) => ({
+      ...item,
+      owner_id: ORG,
+    }));
+    open(
+      PAGE,
+      hub(() => answerOf({ subscriptions })),
+      { role: 'admin', locale: row.locale, ...(row.orgName !== undefined && { orgName: row.orgName }) },
+    );
+    await waitFor(() => expect(screen.getAllByTestId('value.subscription.row')).toHaveLength(2));
+    expect(screen.getAllByTestId('value.subscription.name.text').map((item) => item.textContent)).toEqual([
+      row.shown,
+      row.shown,
+    ]);
+  });
+
   it('names the cut of the hub and a period without subscriptions', async () => {
     open(
       PAGE,

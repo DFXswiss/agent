@@ -111,6 +111,7 @@ Until then this overview counted `claude_subscription` records only.
   `offered_tiers` of each entry of `subscriptions` lists the plans of its record's provider, so a client offers only what the hub takes.
 - **What the organization owns.**
   A record of an organization counts by its ownership, for either kind, with `counted_by` `use`: the use mirror the rule of the shared subscriptions reads exists for `claude_subscription` records only.
+  Its `owner_id` is the organization's own ID, and both clients name the organization as the owner.
 - **What still counts for one kind only.**
   The rule of the shared subscriptions (`released_in`) names `claude_subscription` records only, so a further `openai_subscription` record of a person and one in the operator's pool count only for the spans in which they served a session of the organization, until that rule covers both kinds.
   The overview then counts them without a change of its own.
@@ -170,7 +171,8 @@ Tokens are attributed to the hour they were requested, not to the task's creatio
   A subscription with a tier but no price of it in force at any time of its active time is left out of the cost and named (`tiers_without_price`); a price cleared inside the span is no such case, since the price before it values the time it was in force, although the tier's price at the end of the span is null.
 - **The subscriptions themselves** (`subscriptions`, most cost first, at most 1 000) go only to an organization admin, the one who assigns the tiers; every other member gets the tier sums only, and the field is absent, not empty.
   Each names `subscription_id`, `tier`, `created_at` of the record, `active_days`, `cost_micro_usd`, `counted_by` (`use` when the rule of section 3 releases it, `served`, or `both`), `owner_id` and `pool`.
-  `owner_id` is the record's owner while the owner is an active member of the organization, else null whenever its owner is no active member of the organization, and in the settings answers also for a record that no longer exists.
+  `owner_id` is the organization's ID when the organization itself holds the record (section 3a), and the record's owner while the owner is an active member of the organization.
+  It is null whenever the owner is neither, and in the settings answers also for a record that no longer exists.
   Such an owner is for example an operator whose pool reaches the organization, or the owner of a record that served its sessions and who never was a member or left (also an operator whose pool no longer reaches it).
   `pool` is whether the operator's pool reaches the organization through it under the rule of section 3.
   A record counted because its use mirror names the organization always has its `owner_id`: the rule of section 3 counts it only while its owner is an active member.
@@ -186,8 +188,8 @@ Tokens are attributed to the hour they were requested, not to the task's creatio
 **Who sees what.**
 Every active member sees every figure of the organization, as ADR-1010 section 5; a task of a workgroup the caller does not read is listed with `readable: false`.
 The hub sends user and subscription IDs, never names; both clients name people from the member list.
-The web client names a subscription by its owner from the member list (`owner_id`), as "Operator pool" (`pool`) or as "No active member of the organization", and shows no part of its ID: the copy control gives the ID on request only.
-The agent tool prints each subscription with its `label` (`shared-` and the last eight characters of its ID, as ADR-703) and its owner's member name (`owner_name`, null without an owner).
+The web client names a subscription by its owner, a member of the member list or the organization itself (`owner_id`), as "Operator pool" (`pool`) or as "No active member of the organization", and shows no part of its ID: the copy control gives the ID on request only.
+The agent tool prints each subscription with its `label` (`shared-` and the last eight characters of its ID, as ADR-703) and its owner's name (`owner_name`: the member's or the organization's, null without an owner).
 The monthly prices per tier are shown to every member: they are the assumptions the subscription value rests on.
 
 ### 6. The feature switch

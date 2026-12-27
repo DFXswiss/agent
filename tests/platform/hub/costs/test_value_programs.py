@@ -75,6 +75,12 @@ def test_the_same_price_and_active_time_cost_the_same(ai: Value, served: bool) -
         {"assignments": [{"subscription_id": records[kind], "tier": plans[2]} for kind, plans in value.PLANS.items()]}
     )
     assert written["written"] == {"prices": 0, "assignments": 2}
+    # the organization itself holds the record, or a member does: the same in the settings and in the overview
+    owner = ai.scene.writer.id if served else ai.org
+    for settings in (written, ai.stored().json()):
+        assert {row["subscription_id"]: row["owner_id"] for row in settings["assignments"]} == dict.fromkeys(
+            records.values(), owner
+        )
     body = ai.read(**_span(ai, 24))
     each = month_cost(PRICE, 12 * H)
     assert body["subscription"]["cost_micro_usd"] == 2 * each > 0
@@ -91,7 +97,6 @@ def test_the_same_price_and_active_time_cost_the_same(ai: Value, served: bool) -
         row = rows[records[kind]]
         assert (row.pop("tier"), row.pop("offered_tiers")) == (plans[2], list(plans))
     assert rows[records[FIRST]] == rows[records[SECOND]]
-    owner = ai.scene.writer.id if served else None
     assert rows[records[FIRST]] == {
         "created_at": format_time(top - 12 * H),
         "active_days": 0.5,
@@ -114,10 +119,11 @@ def test_a_subscription_takes_the_plans_of_its_provider_only(ai: Value, kind: st
         assert _assign(ai, (beside, None), (record, tier)) == _refused("/assignments/1/tier")
         assert _assign(ai, (record, tier), (beside, value.PLANS[kind][0])) == _refused("/assignments/0/tier")
     assert ai.stored().json()["assignments"] == []
-    for tier in (*value.PLANS[kind], None):
-        status, body = _assign(ai, (record, tier))
+    taken: tuple[str | None, ...] = (*value.PLANS[kind], None)
+    for choice in taken:
+        status, body = _assign(ai, (record, choice))
         assert (status, body["written"]["assignments"]) == (200, 1)
-        assert [(row["subscription_id"], row["tier"]) for row in body["assignments"]] == [(record, tier)]
+        assert [(row["subscription_id"], row["tier"]) for row in body["assignments"]] == [(record, choice)]
 
 
 @pytest.mark.parametrize("kind", value.PLANS)

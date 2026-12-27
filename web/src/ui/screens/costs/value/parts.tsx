@@ -38,6 +38,7 @@ import { useStore } from '../../../hooks/useStore';
 import { useI18n } from '../../../i18n';
 import type { RowProps } from '../../../lists/WindowedList';
 import { useAppEnv } from '../../../shell/context';
+import { useOrgLabel } from '../../../subscriptions/orgNames';
 import { useUnits } from '../../monitoring/units';
 import { COMPUTED_PALETTE } from '../palette';
 import { LINK, TaskName, useMoney, usePersonName } from '../parts';
@@ -324,14 +325,16 @@ export const modelAttributes = (item: ViewItem<ValueModel>) => ({ 'data-model': 
 export const tierName = (t: (key: string) => string, tier: Tier | null): string =>
   t(tier === null ? 'value.tier.none' : `value.tier.${tier}`);
 
-/** A subscription for an admin: its owner by the organization's member list, the operator's pool, or the plain
- *  wording of a record whose owner is no active member of the organization (`owner_id` null). No part of its ID
- *  is shown (C9, ADR-796): the row's tier and the creation of its record tell two of one owner apart, and
- *  `NameWithId` hands out the ID on request. */
+/** A subscription for an admin: the organization when it holds the record itself (`owner_id` is `org`), its owner by
+ *  the organization's member list, the operator's pool, or the plain wording of a record whose owner is no active
+ *  member of the organization (`owner_id` null). No part of its ID is shown (C9, ADR-796): the row's tier and the creation of its
+ *  record tell two of one owner apart, and `NameWithId` hands out the ID on request. */
 export function useSubscriptionLabel(org: string): (row: ValueSubscription) => string {
   const { t } = useI18n();
   const person = usePersonName(org);
+  const organization = useOrgLabel(org, false);
   return (row) => {
+    if (row.ownerId === org) return organization;
     if (row.pool) return t('value.subscription.pool');
     if (row.ownerId === null) return t('value.subscription.no-member');
     return person(row.ownerId);

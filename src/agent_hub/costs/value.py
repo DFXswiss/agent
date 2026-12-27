@@ -239,13 +239,13 @@ _SEGMENTS = (
 one starts."""
 _OVERLAP = "extract(epoch FROM (least(s.seg_to, x.a_to) - greatest(s.seg_from, x.a_from))) * 1000000"
 _SHOWN_OWNER = f"CASE WHEN {OWNER_IN_ORG.format(owner='c.owner_id', org='%(org_text)s')} THEN c.owner_id END"
-"""SQL over the record `c`: its owner while the owner is an active member of the organization (the membership
-condition of the shared list, `agent_hub.subscriptions.shared.OWNER_IN_ORG`) - the admin reads the member's name in
-the organization anyway, as the list of shared subscriptions shows an organization share's owner (ADR-754) -, else
-null (a record the operator's pool reaches the organization through while its owner is no member of it, or a record
-that served its sessions in the span and whose owner is no active member of it, for example a former member). A
-record counted because its use mirror names the organization always shows its owner: the rule counts it only while
-the owner is an active member."""
+"""SQL over the record `c`, of either kind: the organization's ID when the organization itself holds the record, its
+owner while the owner is an active member of the organization (both the membership condition of the shared list,
+`agent_hub.subscriptions.shared.OWNER_IN_ORG`) - the admin reads the member's name in the organization anyway, as the
+list of shared subscriptions shows an organization share's owner (ADR-754) -, else null (a record the operator's pool
+reaches the organization through while its owner is no member of it, or a record that served its sessions in the span
+and whose owner is no active member of it, for example a former member). A record counted because its use mirror names
+the organization always shows its owner: the rule counts it only while the owner is an active member."""
 _POOL = "c.id = ANY(%(pooled)s::uuid[])"
 """SQL over the record `c`: whether the operator's pool reaches the organization through it under the one rule
 (`Release.pooled`, `_released`), as `use.pool` of the shared list says it; a pool flag of a use mirror the rule does not

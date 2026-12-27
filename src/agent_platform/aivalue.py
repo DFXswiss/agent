@@ -28,8 +28,9 @@
 Every figure, share and order is the hub's; the tool computes nothing. It adds only what a reader needs beside it:
 `labels` (the names of the two values), `headline` (both values as USD text, display only - the amounts stay micro-USD
 integers), the member name of each person (`name` of a person, `responsible` of a task, `set_by_name` of a setting,
-`owner_name` of a subscription's `owner_id`; from the organization's verified member list, null when the list does not
-name them or cannot be read, or the hub names no owner) and the `label` of a subscription (`shared-` and the last eight
+`owner_name` of a subscription's `owner_id`, which is the organization's own name when the organization itself holds
+the subscription; from the organization's verified names, null when they do not name them or cannot be read, or the hub
+names no owner) and the `label` of a subscription (`shared-` and the last eight
 characters of its ID, ADR-703). The assumption codes (`assumptions`) are printed as the hub sends them.
 
 The function is behind the hub's feature switch `ai_value` (ADR-1164 section 6), independent of `cost_monitoring`:
@@ -211,8 +212,8 @@ def _label(subscription: object) -> str | None:
 
 
 def _subscription(row: dict[str, Any], names: costs._People) -> dict[str, Any]:
-    """A subscription row with its `label` and the member name of its owner (`owner_name`)."""
-    return {**row, "label": _label(row.get("subscription_id")), "owner_name": names.name(row.get("owner_id"))}
+    """A subscription row with its `label` and the name of its owner (`owner_name`: a member or the organization)."""
+    return {**row, "label": _label(row.get("subscription_id")), "owner_name": names.owner(row.get("owner_id"))}
 
 
 def settings(account: Account, org: str, prices: list[str], tiers: list[str]) -> dict[str, Any]:

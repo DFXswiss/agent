@@ -42,7 +42,7 @@
       "active_days": 0.5,
       "cost_micro_usd": 0,
       "counted_by": "use",
-      "owner_id": null,
+      "owner_id": "01930000-0000-7000-8000-000000000001",
       "pool": false,
       "offered_tiers": [
         "openai_plus",
