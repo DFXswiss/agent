@@ -1,4 +1,4 @@
-"""Claude subscriptions logged in centrally (KOR-69, ADR-090; 03-api.md section 4.8, 11-agent-access.md section 8.4;
+"""Subscriptions logged in centrally (KOR-69, ADR-090; 03-api.md section 4.8, 11-agent-access.md section 8.4;
 rules E-30, E-31, E-04).
 
 Every subscription is a `claude_subscription` record of the user. The primary record serves the user's own sessions
@@ -9,7 +9,10 @@ measure only). The token is created on the device and never printed here.
 - `subscriptions list`: `GET /v1/me/subscriptions` (metadata and the newest reading), then every record (`GET
   /v1/subscriptions/{id}`), checked like every own record (owner, ID and kind of the header, author the user, the
   user's agent or a device the verified logs entitle to the user's `CK`, signature, the user's `CK` of the record's
-  epoch, a body of `contracts/credentials/claude_subscription.json`). Per subscription: `name` (the primary one is
+  epoch, a body of `contracts/credentials/claude_subscription.json`). `providers`: how many of the listed
+  `subscriptions` each provider has (`provider_counts`), and the same per group of `shared`; `summary_counts` says what
+  the counts of `summary` are instead. Per subscription: `provider` (`claude`, the first agent program's, or `openai`,
+  the second one's, as the hub names it), `name` (the primary one is
   `own sessions`), `note`, the `email` it signed in with, `status` (`logged_in`, `not_logged_in`: no token;
   `relogin`: the measuring device could not renew it, KOR-71; never "not readable" (SUB-NEED): with the hub's `need`
   `login_needed`, `check_needed` (a check for humans) or `renewing` (the platform logs it in itself), with `need`
@@ -24,8 +27,9 @@ measure only). The token is created on the device and never printed here.
   reading or its failure, ADR-1892 section 6d) and, for a
   further subscription that is not logged in or needs a login or a check, `next` with the command that logs it in.
   `summary`: the line of every category of the page "My subscriptions" as the hub computes it (number of
-  subscriptions, "usable now: x of y", "net x% free", the next release; `agent_platform.subsummary`) - every figure of
-  "how much is left" is in `subscriptions summary`, never computed from the readings here. From a hub that names the
+  subscriptions, per provider when there are several, "usable now: x of y", "net x% free", the next release;
+  `agent_platform.subsummary`) - every figure of "how much is left" is in
+  `subscriptions summary`, never computed from the readings here. From a hub that names the
   subscriptions asking their owner (`owner_requests`) `summary` ends with the line of the figure "Action needed" of
   `subscriptions summary`.
   An own subscription whose account is already a subscription of one of the user's organizations (the hub's
@@ -33,8 +37,9 @@ measure only). The token is created on the device and never printed here.
   selection skips it meanwhile. Apart from them, under `shared` (ADR-703): every subscription of another owner the
   user's sessions may use (the operator's pool, an organization's share; the hub's `shared`, none from an older hub),
   grouped by the organization it is usable through (ADR-754, `shared_org`: the first organization its use names; the
-  groups `{org_id, org, subscriptions}` ordered by organization ID with the organization's verified name, then the
-  operator's pool with `org_id` and `org` null), each subscription once and most room first - `title` and `email` (its
+  groups `{org_id, org, providers, subscriptions}` ordered by organization ID with the organization's verified name,
+  then the operator's pool with `org_id` and `org` null), each subscription once and most room first - `provider` as
+  above (null from an older hub), `title` and `email` (its
   address, opened with the organization's member key), `owner_id` and `owner` (an organization share: its owner's ID
   and the member name the organization's verified names give, `Account.names`; null while the organization names the
   owner nowhere or its names cannot be read, which leaves the rest of the list as it is;
@@ -104,9 +109,11 @@ measure only). The token is created on the device and never printed here.
   use; any other subscription of another owner lists only the caller's row; a further one is named by its
   `label` as `shared` of `list` names those, without `owner_id` (ADR-703), another person's primary one by `owner_id`.
   `dfx_access` names the command with the consumption per person through DFX access (`billing`, ADR-083). Per person
-  `by_session` (ADR-103 section 5): every session with its task, first and last use, requests and tokens, and the
-  task's `title` where the user reads its workgroup (`readable`; opened like `task list`), else null; `--session` and
-  `--task` keep only the use of that session or of that task's sessions (the figures stay those of the whole span).
+  `by_session` (ADR-103 sections 5 and 8), only with `--subscription` (that subscription alone), `--session` or
+  `--task`, else null with the reason in `by_session` of the answer: every session with its task, first and last use,
+  requests and tokens, and the task's `title` where the user reads its workgroup (`readable`; opened like `task
+  list`), else null; `--session` and `--task` keep only the use of that session or of that task's sessions (the
+  figures stay those of the whole span).
   `people` (the owner's decision of 2026-12-11): every person across the subscriptions, the most consumed first, as
   the hub sends it - `quota_percent` (in percent of one subscription's quota, `unit` says how), `quota_share`,
   `token_share`, the sums, `sessions` and the `subscriptions` the person used -, with `name` and `you` as above;
@@ -155,6 +162,7 @@ import base64
 import json
 import re
 import time
+from collections import Counter
 from collections.abc import Callable
 from datetime import UTC, date, datetime
 from pathlib import Path
@@ -399,6 +407,17 @@ def contract_body(body: object) -> bool:
 
 # --- the hub's list and records ---
 
+FIRST_PROVIDER = "claude"
+"""The provider family of the first program's records (`provider` of the hub's lists)."""
+UNKNOWN_PROVIDER = "unknown"
+SUMMARY_COUNTS = (
+    "a line of `summary` counts a category of the page, not a list of this answer: `DFX Workspace` counts every"
+    " subscription your sessions may use - those under `shared`, the own ones released for sessions, your own login of"
+    " the second agent program and, for an operator, the token files, the last two of which are in neither list -,"
+    " `View only` the own ones that are only measured; `providers` counts exactly the entries listed beside it"
+)
+"""What the counts of `summary` are, so that nobody compares them with the length of a list."""
+
 
 def _meta(item: object) -> dict[str, Any]:
     texts = ("id", "owner_id", "created_at", "updated_at")
@@ -409,6 +428,7 @@ def _meta(item: object) -> dict[str, Any]:
         or not isinstance(item.get("version"), int)
         or not isinstance(item.get("epoch"), int)
         or not (item.get("reading") is None or isinstance(item.get("reading"), dict))
+        or not isinstance(item.get("provider", FIRST_PROVIDER), str)
     ):
         raise unverified("response_invalid")
     return item
@@ -429,6 +449,7 @@ def _shared_meta(item: object) -> dict[str, Any]:
         or not all(isinstance(org, str) for org in orgs)
         or not (owner is None or (isinstance(owner, str) and bool(orgs)))
         or not (item.get("reading") is None or isinstance(item.get("reading"), dict))
+        or not isinstance(item.get("provider", FIRST_PROVIDER), str)
         or not isinstance(item.get("mine"), dict)
         or not isinstance(item.get("tasks"), list)
         or not isinstance(item.get("tasks_truncated", False), bool)
@@ -632,7 +653,9 @@ def _entry(
     answer = fetch(account, meta["id"])
     if answer is None:
         return None
-    entry: dict[str, Any] = {"id": meta["id"], "primary": meta["primary"], **_reading(meta)}
+    # an older hub names no provider: its own list holds records of the first program only, as this one's does
+    provider = meta.get("provider", FIRST_PROVIDER)
+    entry: dict[str, Any] = {"id": meta["id"], "provider": provider, "primary": meta["primary"], **_reading(meta)}
     try:
         header, body = open_own(account, meta["id"], answer, keys)
     except Unverifiable as error:
@@ -695,6 +718,8 @@ def _shared_entry(item: dict[str, Any], opener: subaddresses.Opener | None) -> d
     )
     return {
         "id": item["id"],
+        # null from an older hub, which lists both programs' records here without saying which
+        "provider": item.get("provider"),
         **title,
         "owner_id": owner,
         "use": item["via"],
@@ -705,6 +730,13 @@ def _shared_entry(item: dict[str, Any], opener: subaddresses.Opener | None) -> d
         # the hub's bound of sessions left some out (ADR-086 section 2); false from an older hub
         "tasks_truncated": item.get("tasks_truncated", False),
     }
+
+
+def provider_counts(entries: list[dict[str, Any]]) -> dict[str, int]:
+    """How many of `entries` each provider has, by its ID (`provider`, `claude` or `openai`) in alphabetical order; an
+    entry an older hub names none for counts under `unknown`. The counts add up to the entries."""
+    found = Counter(str(entry.get("provider") or UNKNOWN_PROVIDER) for entry in entries)
+    return dict(sorted(found.items()))
 
 
 def _most_room(item: dict[str, Any]) -> tuple[bool, float, str]:
@@ -755,12 +787,14 @@ def _shared_groups(
         {
             "org_id": org,
             "org": None if (found := names[org]) is None else found.org,
+            "providers": provider_counts(grouped[org]),
             "subscriptions": sorted(grouped[org], key=_most_room),
         }
         for org in sorted(org for org in grouped if org is not None)
     ]
     if None in grouped:
-        groups.append({"org_id": None, "org": None, "subscriptions": sorted(grouped[None], key=_most_room)})
+        pool = sorted(grouped[None], key=_most_room)
+        groups.append({"org_id": None, "org": None, "providers": provider_counts(pool), "subscriptions": pool})
     return groups
 
 
@@ -787,6 +821,7 @@ def overview(
         subaddresses.fill(opener, entry, stored)
         entry.update(subaddresses.own_title(entry))
     return {
+        "providers": provider_counts(entries),
         "subscriptions": sorted(entries, key=_most_room),
         "shared": _shared_groups(account, shared, named, addresses),
     }
@@ -1630,7 +1665,8 @@ def _list(account: Account, _args: Any, _context: Context) -> dict[str, Any]:
         for item in group["subscriptions"]
         if isinstance(item.get("title"), str)
     }
-    return {**found, "summary": subsummary.summary_lines(account, found["subscriptions"], titles)}
+    lines = subsummary.summary_lines(account, found["subscriptions"], titles)
+    return {**found, "summary": lines, "summary_counts": SUMMARY_COUNTS}
 
 
 # --- who used how much (ADR-103) ---
@@ -2086,6 +2122,34 @@ def _titles(account: Account, entries: list[dict[str, Any]]) -> dict[str, str | 
     return found
 
 
+SESSIONS_NOTE = (
+    "not listed for every subscription at once: name one with --subscription <subscription_id>, or use --session or"
+    " --task"
+)
+"""Why `by_session` of a person is null (ADR-103 section 8)."""
+
+
+def _usage_answer(account: Account, query: dict[str, str]) -> dict[str, Any]:
+    """The hub's answer. A hub before SUB-USAGE-SESSIONS refuses the unknown query parameter `subscription` without a
+    pointer (03-api.md section 1); it is asked once more without it, and the entry is taken from its full answer. Its
+    `people` count every subscription, so they are left out: the entry names its own."""
+    path = "/v1/me/subscriptions/usage?"
+    try:
+        return account.call("GET", path + urlencode(query))
+    except PlatformError as error:
+        refused = error.fields.get("hub_error") == "request_invalid" and not error.detail
+        if "subscription" not in query or not refused:
+            raise
+    wanted = query["subscription"]
+    answer = account.call("GET", path + urlencode({k: v for k, v in query.items() if k != "subscription"}))
+    rows = [
+        row
+        for row in rows_of(answer, "subscriptions")
+        if not isinstance(row, dict) or row.get("subscription_id") == wanted
+    ]
+    return {**answer, "subscriptions": rows, "people": [], "people_total": None}
+
+
 def usage_overview(
     account: Account,
     period: str,
@@ -2094,10 +2158,11 @@ def usage_overview(
     *,
     session: str | None = None,
     task: str | None = None,
+    subscription: str | None = None,
 ) -> dict[str, Any]:
     """`subscriptions usage` (module docstring): the hub's figures, each own subscription named as in `list` (one
-    that does not verify with its `status`, `code` and `next` from `list`), and per person the sessions with the
-    title of every task the user reads."""
+    that does not verify with its `status`, `code` and `next` from `list`), and with `subscription`, `session` or
+    `task` per person the sessions with the title of every task the user reads."""
     if period not in USAGE_PERIODS or (period != "range" and (since or until)) or (period == "range" and not since):
         raise PlatformError("invalid_argument", reason="period")
     query = {"period": period}
@@ -2106,10 +2171,10 @@ def usage_overview(
             if not TIME_RE.fullmatch(value):
                 raise PlatformError("invalid_argument", reason=name)
             query[name] = value
-    for name, value in (("session", session), ("task", task)):
+    for name, value in (("session", session), ("task", task), ("subscription", subscription)):
         if value is not None:
             query[name] = uuid_argument(value)
-    answer = account.call("GET", f"/v1/me/subscriptions/usage?{urlencode(query)}")
+    answer = _usage_answer(account, query)
     entries = [_usage_entry(item) for item in rows_of(answer, "subscriptions")]
     names = OwnNames(account)
     people_names = PeopleNames(account)
@@ -2123,7 +2188,10 @@ def usage_overview(
                 "name": people_names.get(person["user_id"]),
                 "you": person["user_id"] == account.user_id,
                 # a task the user reads with the link of its page (`agent_platform.weblinks`), else null
-                "by_session": [
+                # null: the hub lists no sessions for this request (`SESSIONS_NOTE`)
+                "by_session": None
+                if "by_session" not in person
+                else [
                     {
                         **row,
                         "title": titles.get(row["task_id"]) if row["readable"] else None,
@@ -2131,7 +2199,7 @@ def usage_overview(
                         if row["readable"]
                         else None,
                     }
-                    for row in person.get("by_session", [])
+                    for row in person["by_session"]
                 ],
             }
             for person in entry["people"]
@@ -2147,7 +2215,7 @@ def usage_overview(
     # per person across subscriptions, the most consumed first (the owner's decision of 2026-12-11), as the hub sends it
     overall = [
         {**person, "name": people_names.get(person["user_id"]), "you": person["user_id"] == account.user_id}
-        for person in answer.get("people", [])
+        for person in answer.get("people") or []
         if isinstance(person, dict) and isinstance(person.get("user_id"), str)
     ]
     result: dict[str, Any] = {
@@ -2159,6 +2227,8 @@ def usage_overview(
         "unit": UNIT_NOTE,
         "dfx_access": "agent-platform billing --org <org_id>",
     }
+    if any("by_session" not in person for entry in entries for person in entry["people"]):
+        result["by_session"] = SESSIONS_NOTE
     for name in ("since", "until"):
         if isinstance(answer.get(name), str):
             result[name] = answer[name]
@@ -2166,7 +2236,15 @@ def usage_overview(
 
 
 def _usage(account: Account, args: Any, _context: Context) -> dict[str, Any]:
-    return usage_overview(account, args.period, args.since, args.until, session=args.session, task=args.task)
+    return usage_overview(
+        account,
+        args.period,
+        args.since,
+        args.until,
+        session=args.session,
+        task=args.task,
+        subscription=args.subscription,
+    )
 
 
 def _login_options(sub: Any) -> None:
@@ -2196,15 +2274,16 @@ def _register_usage(tree: Tree, group: Any) -> None:
         "usage",
         _usage,
         "who used how much of which subscription: tokens, sessions and the estimated share of the quota per person,"
-        " and per person each session",
+        " and with --subscription, --session or --task per person each session",
         example="agent-platform subscriptions usage --period week",
         words="verbrauch kollegen wer wieviel tokens guthaben anteil geschätzt fenster woche zeitraum person sitzung"
         " usage colleagues who how much tokens share estimated window week period person session",
-        then="agent-platform session show --session <session_id>",
+        then="agent-platform subscriptions usage --period week --subscription <subscription_id>",
     )
     sub.add_argument("--period", default="five_hour", help="five_hour (default), week or range")
     sub.add_argument("--since", help="with --period range: start (2026-11-01T00:00:00.000Z)")
     sub.add_argument("--until", help="with --period range: end (default now)")
+    sub.add_argument("--subscription", help="only this subscription, with every session of each person")
     sub.add_argument(
         "--session", help="only the use of this session (people: only the subscriptions each person is kept on)"
     )
@@ -2247,14 +2326,16 @@ def _register_mailbox(tree: Tree, group: Any) -> None:
 
 
 def register(tree: Tree) -> None:
-    group = tree.group("subscriptions", "Claude subscriptions logged in on a platform device")
+    group = tree.group("subscriptions", "Claude and ChatGPT subscriptions logged in on a platform device")
     tree.command(
         group,
         "list",
         _list,
-        "every Claude subscription with status, use and the remaining quota (never a token)",
+        "every subscription, Claude and ChatGPT, with its provider, status, use and the remaining quota, and how many"
+        " per provider, own and per organization (never a token)",
         example="agent-platform subscriptions list",
-        words="abos abonnements kontingent übersicht rest woche messen subscriptions quota overview remaining",
+        words="abos abonnements kontingent übersicht rest woche messen anbieter anzahl wie viele claude chatgpt gpt"
+        " openai subscriptions quota overview remaining provider count how many",
     )
     _register_usage(tree, group)
     sub = tree.command(

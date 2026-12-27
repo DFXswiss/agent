@@ -723,7 +723,16 @@ describe("My subscriptions: the second agent program's own subscription", () => 
     const address = await sealedAddress(t.store, t.org, PROGRAM, TEAM_GPT);
     t.client.on(LIST, () => ({
       subscriptions: [item(1, { reading: read() })],
-      shared: [{ id: PROGRAM, owner_id: t.org, via: { pool: false, orgs: [t.org] }, reading: null, address }],
+      shared: [
+        {
+          id: PROGRAM,
+          provider: 'openai',
+          owner_id: t.org,
+          via: { pool: false, orgs: [t.org] },
+          reading: null,
+          address,
+        },
+      ],
     }));
     await serve(t, 1, 'Seat');
     const first = sub(id(1), { measured_at: iso(FRESH), state: 'usable', figure: figure(63, true, NOW + 2 * H) });
@@ -745,6 +754,29 @@ describe("My subscriptions: the second agent program's own subscription", () => 
     expect(shared).not.toHaveTextContent('Your ChatGPT subscription');
     expect(within(shared).getByTestId('subscriptions.row.free')).toHaveTextContent('net 48% free');
     expect(screen.queryByText('Your ChatGPT subscription')).toBeNull();
+  });
+
+  it('names the provider of every entry of the full list, own and shared, and counts them per provider', async () => {
+    const t = await orgWorld();
+    mount(t, PAGES, '/subscriptions/all');
+    await opened();
+    const provider = (key: string) =>
+      screen
+        .queryAllByTestId('subscriptions.account')
+        .find((found) => found.dataset.key === key)
+        ?.querySelector('[data-testid="subscriptions.account.provider"]');
+    // the category, then each provider's group in it
+    await waitFor(() => {
+      const section = screen
+        .getAllByTestId('subscriptions.section')
+        .find((found) => found.dataset.category === 'workspace')!;
+      for (const button of section.querySelectorAll<HTMLButtonElement>('[aria-expanded="false"]'))
+        fireEvent.click(button);
+      expect(provider(id(1))).toBeTruthy();
+      expect(provider(PROGRAM)).toBeTruthy();
+    });
+    expect(provider(id(1))).toHaveTextContent(/^· Claude$/);
+    expect(provider(PROGRAM)).toHaveTextContent(/^· ChatGPT$/);
   });
 
   it("names the organization's login in German as a shared one, never as the person's own", async () => {

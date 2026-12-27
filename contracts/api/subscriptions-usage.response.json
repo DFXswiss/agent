@@ -173,7 +173,7 @@
         },
         "by_session": {
           "type": "array",
-          "description": "the sessions that used the subscription in the span, the latest use first (ADR-103 section 5)",
+          "description": "the sessions that used the subscription in the span, the latest use first (ADR-103 section 5); only for a request with `subscription`, `session` or `task` (ADR-103 section 8), always from an older hub",
           "items": { "$ref": "#/$defs/session_use" },
           "minItems": 0,
           "maxItems": 500
@@ -255,6 +255,10 @@
         "subscription_id": { "$ref": "../common.json#/$defs/uuid" },
         "owner_id": { "$ref": "../common.json#/$defs/uuid" },
         "primary": { "type": "boolean" },
+        "provider": {
+          "$ref": "objects.json#/$defs/provider_family",
+          "description": "ADR-1882 (amendment of 2026-12-27): the provider family of the record's agent program: `claude` for a claude_subscription, `openai` for an openai_subscription; absent from an older hub"
+        },
         "own": { "type": "boolean" },
         "workspace": {
           "type": "boolean",

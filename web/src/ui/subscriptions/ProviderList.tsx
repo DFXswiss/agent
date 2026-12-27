@@ -377,6 +377,11 @@ function Account({
             {more}
           </span>
         )}
+        {/* the provider of every entry, also where the line above names it for all of them (SUB-PROVIDER) */}
+        <span className="text-gray-600" data-testid="subscriptions.account.provider" data-provider={row.provider}>
+          {' '}
+          · {providerName(row.provider)}
+        </span>
       </span>
     </button>
   );

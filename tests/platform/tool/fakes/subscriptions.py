@@ -64,6 +64,8 @@ class Subscriptions:
     usage: Json | None = None
     """The answer of `GET /v1/me/subscriptions/usage` (ADR-103), sent as it is; None answers no subscription."""
     usage_queries: list[dict[str, str]] = field(default_factory=list)
+    usage_knows_subscription: bool = True
+    """False: a hub before SUB-USAGE-SESSIONS, which refuses the query parameter `subscription`."""
     duplicates: set[str] = field(default_factory=set)
     """Record IDs the list marks `duplicate` (HOT-39)."""
     needs: dict[str, Json] = field(default_factory=dict)
@@ -264,6 +266,8 @@ def install(hub: HubFake) -> None:  # noqa: PLR0915
 
     def usage(request: Request, body: Any) -> tuple[int, Any]:
         found.usage_queries.append(dict(request.query))
+        if "subscription" in request.query and not found.usage_knows_subscription:
+            return 400, {"error": "request_invalid"}
         return 200, found.usage if found.usage is not None else {"period": "five_hour", "subscriptions": []}
 
     def summary(request: Request, body: Any) -> tuple[int, Any]:

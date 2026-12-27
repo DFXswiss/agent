@@ -266,6 +266,8 @@ export function failureOf(value: unknown): Failure | null {
 /** An item of `GET /v1/me/subscriptions`. */
 export interface Listed {
   readonly id: string;
+  /** The provider family as the hub names it (SUB-PROVIDER); an older hub names none and lists the first one's. */
+  readonly provider: string;
   readonly primary: boolean;
   readonly reading: Reading | null;
   readonly updatedAt: number | null;
@@ -289,6 +291,7 @@ export function listedItems(body: unknown): Listed[] {
       ? [
           {
             id: item.id,
+            provider: typeof item.provider === 'string' ? item.provider : 'claude',
             primary: item.primary,
             reading: reading(item.reading),
             updatedAt: time(item.updated_at),
@@ -504,7 +507,7 @@ function recordRow(item: Listed, opened: Opened | null, code: string | null): Su
   if (opened === null) {
     return {
       key: item.id,
-      provider: 'claude',
+      provider: item.provider,
       source: 'record',
       primary: item.primary,
       name: null,
@@ -526,7 +529,7 @@ function recordRow(item: Listed, opened: Opened | null, code: string | null): Su
   const status: Status = found !== null ? needStatus(found) : !opened.token ? 'not_logged_in' : 'logged_in';
   return {
     key: item.id,
-    provider: 'claude',
+    provider: item.provider,
     source: 'record',
     primary: item.primary,
     name: opened.name,
@@ -551,7 +554,7 @@ function recordRow(item: Listed, opened: Opened | null, code: string | null): Su
 function unloadedRow(item: Listed, code: string): SubscriptionRow {
   return {
     key: item.id,
-    provider: 'claude',
+    provider: item.provider,
     source: 'record',
     primary: item.primary,
     name: null,
@@ -756,7 +759,7 @@ export async function listSubscriptions(context: RequestsContext): Promise<Subsc
 function listedRow(item: Listed): SubscriptionRow {
   return {
     key: item.id,
-    provider: 'claude',
+    provider: item.provider,
     source: 'record',
     primary: item.primary,
     name: null,

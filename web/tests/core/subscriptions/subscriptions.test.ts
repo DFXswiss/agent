@@ -152,13 +152,15 @@ describe('parsing', () => {
         item(1, { id: 1 }),
         item(2, { primary: 'yes' }),
         item(3, { primary: true, reading: measured([]), state: { usable: true, binding: null, release: null } }),
-        item(4, { updated_at: 'never', failure: { cause: 'unreachable', at: AT } }),
+        item(4, { updated_at: 'never', provider: 'openai', failure: { cause: 'unreachable', at: AT } }),
       ],
     });
     // the hub's `state` of an item is no figure of the page: the summary counts it (`summary.ts`)
     expect(found).toEqual([
       {
         id: id(3),
+        // an older hub names no provider: its own list holds the first program's records only
+        provider: 'claude',
         primary: true,
         reading: { fetchedAt: ms(AT), deviceId: DEVICE, unreadable: false, windows: [] },
         updatedAt: ms(AT),
@@ -167,6 +169,7 @@ describe('parsing', () => {
       },
       {
         id: id(4),
+        provider: 'openai',
         primary: false,
         reading: null,
         updatedAt: null,

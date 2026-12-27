@@ -74,6 +74,8 @@ def test_further_subscriptions_are_never_primary_and_the_legacy_record_stays(des
         (legacy["header"]["id"], True, None),
     ]
     assert (listed[0]["owner_id"], listed[0]["version"], listed[0]["epoch"]) == (writer.id, 1, 1)
+    # every entry names its provider, the primary one too (ADR-1882 as amended on 2026-12-27)
+    assert [item["provider"] for item in listed] == ["claude"] * 3
     # the endpoints from before still address the primary record only
     assert writer.browser.get(f"/v1/me/credentials/{KIND}").json() == {"record": legacy}
     assert [item["kind"] for item in writer.browser.get("/v1/me/credentials").json()["credentials"]] == [KIND]
@@ -230,7 +232,7 @@ def test_an_eligible_device_lists_and_reads_and_clears_its_notice(desk: Desk) ->
     assert got.json() == {"owner_id": writer.id, "primary": False, "record": record}
     assert _changed(client) == [writer.id]  # one record read leaves the notice
     listed = client.get("/v1/device/subscriptions", params={"owner_id": writer.id}).json()["subscriptions"]
-    assert [item["id"] for item in listed] == [record["header"]["id"]]
+    assert [(item["id"], item["provider"]) for item in listed] == [(record["header"]["id"], "claude")]
     assert _changed(client) == []
     stranger = desk.client(desk.stranger_device())
     assert stranger.get(f"/v1/device/subscriptions/{record['header']['id']}").status_code == 404

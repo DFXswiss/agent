@@ -520,12 +520,14 @@ def _sentence(
     held: list[dict[str, Any]] | None = None,
     lines: list[dict[str, Any]] | None = None,
 ) -> str:
-    """The line of a category: the figures as the page shows them, and per reason of `held` the subscriptions behind it
+    """The line of a category: the figures as the page shows them, how many subscriptions each provider has when there
+    are several (the hub's `groups`), and per reason of `held` the subscriptions behind it
     by name (`_held_text`, the tool's own: the page's sentence gives the count per reason). With `lines` (the lines of
     a category that has one per provider, `_preview_line`) the milestones and `held` of each line follow, each named by
     its provider, in place of `milestones` and `held`."""
     count = len(section["subscriptions"])
-    parts = [f"{count} subscription{'s' if count != 1 else ''}"]
+    named = [f"{len(group['subscriptions'])} {provider_name(group['provider'])}" for group in section["groups"]]
+    parts = [f"{count} subscription{'s' if count != 1 else ''}" + (f" ({' + '.join(named)})" if len(named) > 1 else "")]
     if section["counted"] > 0:
         parts.append(f"usable now: {section['usable']} of {section['counted']}")
     headline = section["headline"]
@@ -669,12 +671,13 @@ def _points(x: list[str], values: list[float | None]) -> list[dict[str, Any]]:
     return [{"at": at, "free_percent": value} for at, value in zip(x, values, strict=True)]
 
 
+def provider_name(provider: str) -> str:
+    """The name of a provider by its ID (`PROVIDER_NAMES`)."""
+    return PROVIDER_NAMES.get(provider, provider)
+
+
 def _line(line: dict[str, Any]) -> dict[str, Any]:
-    return {
-        "category": line["category"],
-        "provider": line["provider"],
-        "name": PROVIDER_NAMES.get(line["provider"], line["provider"]),
-    }
+    return {"category": line["category"], "provider": line["provider"], "name": provider_name(line["provider"])}
 
 
 def history(account: Account, range_id: str, fable: bool, ahead: bool) -> dict[str, Any]:
@@ -725,7 +728,7 @@ def _history(account: Account, args: Any, _context: Context) -> dict[str, Any]:
 
 
 def register(tree: Tree) -> None:
-    group = tree.group("subscriptions", "Claude subscriptions logged in on a platform device")
+    group = tree.group("subscriptions", "Claude and ChatGPT subscriptions logged in on a platform device")
     sub = tree.command(
         group,
         "summary",
