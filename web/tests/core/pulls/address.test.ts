@@ -55,7 +55,7 @@ describe('parsePullAddress', () => {
 });
 
 const V2 = [
-  'Platform instruction "fix merge conflicts" (v2, priority 1) for pull request Example-Org/Repo#17:',
+  'Platform instruction "fix merge conflicts" (v3, priority 1) for pull request Example-Org/Repo#17:',
   '0. Priority 1: finish the step you are in, then do this before any other work; the work you were doing waits until step 9.',
   '1. Call github.merge_base with {"repo": "Example-Org/Repo", "number": 17}.',
   '2. If the result says up_to_date, say so and go on with step 9.',
@@ -63,7 +63,7 @@ const V2 = [
   '4. Resolve every listed conflict in the workspace directory of the repository, keeping the intent of both sides; remove every conflict marker; record a decision for every conflict without markers.',
   "5. Run the targeted tests of the files the merge changed, as far as the repository's rules allow them before a review, and fix what the merge broke before you commit.",
   "6. Call github.commit with merge: true on the pull request's branch, then github.push of that commit to the same branch.",
-  "7. The merge commit is a new head: repeat the reviews the repository's rules require for it (a new Review 1 comment for the new head before any CI of it), as for every new head.",
+  "7. The merge commit is a new head. When nothing conflicted, or only CSV files did, and nothing else was changed by hand, order no new review and post none: agent.dfx.swiss compares the two heads itself and keeps the reviews, and only the checks of the new head have to be green. Repeat the reviews the repository's rules require for a new head only when anything else changed, or when agent.dfx.swiss asks for one.",
   '8. Never merge, close or force-push the pull request; decide a resolution you are unsure of consistent with both sides and the repository, record it in the pull request and go on; only what would change the core the person decided is an open step of that person (person.request, reason order_conflict).',
   '9. Then go back to the work you were doing before this instruction.',
 ].join('\n');
@@ -77,7 +77,7 @@ const REASON = {
 
 describe('fixConflictsInstruction', () => {
   it('is exactly the text v2 of ADR-1088 section 9, without the reason line for a person', () => {
-    expect(INSTRUCTION_VERSION).toBe(2);
+    expect(INSTRUCTION_VERSION).toBe(3);
     expect(fixConflictsInstruction({ repo: 'Example-Org/Repo', number: 17 })).toBe(V2);
     expect(fixConflictsInstruction({ repo: 'a/b', number: 1 }).endsWith('\n')).toBe(false);
   });

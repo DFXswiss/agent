@@ -1,4 +1,4 @@
-"""The platform instruction "fix merge conflicts", version 2, as the hub sends it with its order (ADR-1088 sections 5
+"""The platform instruction "fix merge conflicts", version 3, as the hub sends it with its order (ADR-1088 sections 5
 and 9).
 
 The hub's own copy: the hub imports nothing of the runner or the tool (`test_import_boundaries`), so the text lives
@@ -14,11 +14,11 @@ below this docstring is byte-equal to the runner's module, and the web's lines a
 
 from __future__ import annotations
 
-INSTRUCTION_VERSION = 2
+INSTRUCTION_VERSION = 3
 SHA_SHOWN = 12
 INSTRUCTION = "\n".join(
     (
-        'Platform instruction "fix merge conflicts" (v2, priority 1) for pull request {repo}#{number}:',
+        'Platform instruction "fix merge conflicts" (v3, priority 1) for pull request {repo}#{number}:',
         "0. Priority 1: finish the step you are in, then do this before any other work; the work you were doing waits"
         " until step 9.",
         '1. Call github.merge_base with {"repo": "{repo}", "number": {number}}.',
@@ -31,15 +31,17 @@ INSTRUCTION = "\n".join(
         " review, and fix what the merge broke before you commit.",
         "6. Call github.commit with merge: true on the pull request's branch, then github.push of that commit to the"
         " same branch.",
-        "7. The merge commit is a new head: repeat the reviews the repository's rules require for it (a new Review 1"
-        " comment for the new head before any CI of it), as for every new head.",
+        "7. The merge commit is a new head. When nothing conflicted, or only CSV files did, and nothing else was changed"
+        " by hand, order no new review and post none: agent.dfx.swiss compares the two heads itself and keeps the reviews,"
+        " and only the checks of the new head have to be green. Repeat the reviews the repository's rules require for a"
+        " new head only when anything else changed, or when agent.dfx.swiss asks for one.",
         "8. Never merge, close or force-push the pull request; decide a resolution you are unsure of consistent with"
         " both sides and the repository, record it in the pull request and go on; only what would change the"
         " core the person decided is an open step of that person (person.request, reason order_conflict).",
         "9. Then go back to the work you were doing before this instruction.",
     )
 )
-"""The instruction v2 without its reason line; `{repo}` and `{number}` are replaced (`instruction`)."""
+"""The instruction v3 without its reason line; `{repo}` and `{number}` are replaced (`instruction`)."""
 REASON = (
     "Sent by agent.dfx.swiss because the pull request no longer merges into {base_ref} at {base_sha} on head"
     " {head_sha} (order {order_id})."
@@ -48,12 +50,12 @@ REASON = (
 
 
 def instruction(repo: str, number: int) -> str:
-    """The instruction v2 for `<owner>/<name>#<number>`, as a person sends it (no reason line)."""
+    """The instruction v3 for `<owner>/<name>#<number>`, as a person sends it (no reason line)."""
     return INSTRUCTION.replace("{repo}", repo).replace("{number}", str(number))
 
 
 def ordered(repo: str, number: int, *, base_ref: str, base_sha: str, head_sha: str, order_id: str) -> str:
-    """The instruction v2 with the reason line of the hub's order `order_id` (module docstring)."""
+    """The instruction v3 with the reason line of the hub's order `order_id` (module docstring)."""
     reason = (
         REASON.replace("{base_ref}", base_ref)
         .replace("{base_sha}", base_sha[:SHA_SHOWN])

@@ -264,7 +264,8 @@ main session records an open step (`person.request`) with the reason `missing_ac
 <!-- for: op:github.get_checks -->
 - The checks of a pull request on GitHub: topic `ci`.
 <!-- for end -->
-- The reviews of a pull request: topic `reviews`.
+- Reviews of a pull request: topic `reviews`; no new one after a conflict only in CSV files.
+  After a clean Review 1 push nothing but a conflict resolution.
 <!-- for: !hosted !analysis -->
 - Ready and the merge: topic `merge`.
 <!-- for end -->

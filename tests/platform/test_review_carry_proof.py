@@ -134,6 +134,21 @@ def test_a_markdown_conflict_that_keeps_both_sides_voids_it(clone: Clone) -> Non
     assert (code, found["reason"], found["files"]) == (1, "own_change", [SPEC])
 
 
+def test_a_conflict_in_any_csv_file_keeps_the_review_when_a_side_gives_each_row(clone: Clone) -> None:
+    """A file no list of the platform names: both sides changed the same row, so Git leaves a conflict."""
+    name, head = "docs/values.csv", "name,value\n"
+    clone.git("switch", "-q", "--detach", "pull~1")
+    fork = clone.commit({name: head + "a,1\nb,1\n"})
+    clone.reviewed = clone.commit({name: head + "a,2\nb,1\n", "code.py": OWN})
+    clone.git("switch", "-q", "--detach", fork)
+    clone.git("switch", "-qC", "develop")
+    clone.commit({name: head + "a,3\nb,4\n"})
+    for row, valid in (("a,2", True), ("a,3", True), ("a,5", False)):
+        found = clone.judge(clone.merge({name: f"{head}{row}\nb,4\n"}))[1]
+        assert (row, found["valid"]) == (row, valid)
+    assert clone.judge(clone.merge({name: head + "a,2\nb,4\n", "code.py": OWN + "by hand\n"}))[1]["files"] == ["code.py"]
+
+
 def test_a_change_with_two_places_voids_it(clone: Clone) -> None:
     """Develop added a copy of the lines around the change: the same patch fits at both places."""
     copy = "".join(CODE.splitlines(keepends=True)[1:9])

@@ -917,7 +917,7 @@ class Seeder:
                         "head_sha": f"{index:040x}",
                         "base_ref": "develop",
                         "base_sha": f"{index + 1:040x}",
-                        "instruction_version": 2,
+                        "instruction_version": 3,
                         "priority": 1,
                         "session_id": session,
                     },
