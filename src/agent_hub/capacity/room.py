@@ -414,8 +414,9 @@ def booked_many(
 
 def unstarted_mib(connection: Connection, device_id: str, now: datetime) -> int:
     """The starts the hub hands to a device that are in no capacity sample of it yet (ADR-631 section 1): every child
-    placed there (section 7, `agent_hub.operations.placement.booked_mib`); `booked_mib` adds them under the audit lock
-    like every booking. No test run or CI check is handed to a device any more (ADR-631, addendum of 2026-12-12)."""
+    placed there (section 7, `agent_hub.operations.placement.booked_mib`); `booked_mib` adds them under the placement
+    lock (`agent_hub.scheduler.occupancy`) like every booking. No test run or CI check is handed to a
+    device any more (ADR-631, addendum of 2026-12-12)."""
     # the children placed there are counted by `placement.booked_mib`, and `placement` imports this module:
     # imported here, not at the top
     from agent_hub.operations import placement  # noqa: PLC0415

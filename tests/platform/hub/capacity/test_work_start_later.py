@@ -49,7 +49,7 @@ from tests.platform.hub.capacity.test_run_model_access import ASK, session_with
 from tests.platform.hub.capacity.test_run_placement import operation, run
 from tests.platform.hub.capacity.test_run_placement import placed as run_placed
 from tests.platform.hub.capacity.test_work_start import PATH, waits
-from tests.platform.hub.capacity.test_work_start_disk import rollout, sized
+from tests.platform.hub.capacity.test_work_start_disk import M6_WITH_POOL, MINI_FULL, rollout, sized
 from tests.platform.hub.capacity.test_work_start_placed import announced
 from tests.platform.hub.capacity.test_work_start_room_elsewhere import started_run
 from tests.platform.hub.conftest import HubDatabase
@@ -707,6 +707,108 @@ def test_a_wait_during_a_rollout_is_not_ended_although_every_poll_meets_the_held
         answer = found.post().json()
         assert (answer["state"], answer["reason"]) == (starts.IMPOSSIBLE, starts.WAIT)
     later.wait()
+
+
+# --- every result reaches the runner although each poll meets the held lock -------------------------------------------
+
+
+def told(scene: Moves, found: Start, *, cpus: int = 1, polls: int = 5) -> list[dict[str, Any]]:
+    """The answers to `polls` polls of a start, each at the time the one before named: every one meets the held
+    placement lock, and the worker judges in between."""
+    answers: list[dict[str, Any]] = []
+    for _ in range(polls):
+        with held(scene):
+            answers.append(found.post(cpus=cpus).json())
+        later.wait()
+        scene.desk.hub.clock.advance(answers[-1].get(later.POLL_AFTER, later.POLL_MS) / 1000)
+    return answers
+
+
+@pytest.mark.parametrize(
+    ("kind", "short", "room", "cpus", "state"),
+    [
+        ("work", ROOMY, None, 1, "grant"),
+        ("ci", ROOMY, None, 1, "grant"),
+        ("work", M6_WITH_POOL, MINI_FULL, 8, "grant_yield"),
+        ("work", MINI_FULL, ROOMY, 1, "moving"),
+        ("run", ROOMY, ROOMY, 1, "placed"),
+        ("placed", ROOMY, ROOMY, 1, "placed"),
+        ("work", NEVER, NEVER, 1, starts.IMPOSSIBLE),
+        ("run", NEVER, NEVER, 1, starts.IMPOSSIBLE),
+        ("placed", NEVER, NEVER, 1, starts.IMPOSSIBLE),
+    ],
+)
+def test_what_the_worker_judged_is_told_although_every_poll_meets_the_held_lock(  # noqa: PLR0917 - one case a row
+    scene: Moves, kind: str, short: dict[str, Any], room: dict[str, Any] | None, cpus: int, state: str
+) -> None:
+    """The poll after the judgement tells it, and every later one again: a final answer closed its ticket."""
+    found = start(scene, "work" if kind == "ci" else kind)
+    found.kind = kind
+    scene.desk.online(scene.short, short, load=(5, 10))
+    if room is not None:
+        scene.desk.online(scene.room, room, load=(55, 30) if state == "moving" else (5, 10))
+    first, *others = told(scene, found, cpus=cpus)
+    assert later.POLL_AFTER in first
+    last = "closed" if state == starts.IMPOSSIBLE else state
+    assert [answer["state"] for answer in others] == [state, last, last, last]
+
+
+@pytest.mark.parametrize("attempt", ["placed", "accepted", "running", "ended"])
+def test_a_second_ticket_of_a_run_is_told_the_attempt_although_every_poll_meets_the_held_lock(
+    scene: Moves, attempt: str
+) -> None:
+    """The judgement of a duplicate ticket writes no attempt of its own and leaves the ticket open, so the worker's
+    result was lost and the runner asked until its deadline. Each poll reads the attempt itself (`starts._carried`)."""
+    first, second = rivals(scene)
+    placed = first.post().json()
+    began = ", started_at = created_at" if attempt in ("running", "ended") else ""
+    ended = ", ended_at = created_at" if attempt == "ended" else ""
+    scene.desk.execute(f"UPDATE hub.run_placement SET state = %s, accepted_at = created_at{began}{ended}", attempt)
+    opened, *others = told(scene, second)
+    assert opened == left("run")
+    for answer in others:
+        assert (answer["state"], answer["duplicate"], answer["placement_state"]) == ("placed", True, attempt)
+        assert (answer["placement_id"], answer["device_id"]) == (placed["placement_id"], placed["device_id"])
+    assert scene.desk.rows("SELECT count(*) FROM hub.run_placement") == [(1,)]
+
+
+def test_a_second_ticket_of_a_run_is_placed_once_the_attempt_it_was_told_is_over(scene: Moves) -> None:
+    """Never a kept answer: an attempt whose lease ran out before its start is told no more, the worker settles it under
+    the row of its own ticket and places the run anew."""
+    first, second = rivals(scene)
+    old = first.post().json()["placement_id"]
+    assert [answer.get("duplicate") for answer in told(scene, second, polls=2)] == [None, True]
+    scene.desk.hub.clock.advance(int(runplace.ATTEMPT_LEASE.total_seconds()) + 1)
+    for device in (scene.short, scene.room):
+        scene.desk.online(device, ROOMY)
+    answers = told(scene, second, polls=3)
+    assert "duplicate" not in answers[0]
+    assert scene.desk.rows("SELECT state FROM hub.run_placement WHERE id = %s", old) == [("lost",)]
+    assert (answers[-1]["state"], answers[-1]["duplicate"]) == ("placed", False)
+    assert answers[-1]["placement_id"] != old
+
+
+def test_a_second_ticket_whose_carrier_is_held_waits_and_is_told_by_its_next_poll(scene: Moves) -> None:
+    """The row of the ticket that carries the operation is only tried."""
+    first, second = rivals(scene)
+    first.post()
+    told(scene, second, polls=1)
+    scene.desk.hub.clock.advance(int(runplace.ATTEMPT_LEASE.total_seconds()) + 1)
+    with held(scene) as writer:
+        ticket = f"{first.ticket:016x}"
+        writer.execute("SELECT 1 FROM hub.work_start WHERE ticket = %s FOR UPDATE", (ticket,))
+        answer = second.post().json()
+        assert (answer["state"], answer.get("duplicate")) == ("unplaced", None)
+        assert scene.desk.rows("SELECT state FROM hub.run_placement") == [("placed",)]
+    later.wait()
+
+
+def test_a_second_ticket_of_an_ended_session_is_never_told_the_attempt(scene: Moves) -> None:
+    first, second = rivals(scene)
+    first.post()
+    told(scene, second, polls=1)
+    scene.desk.execute("UPDATE hub.session SET state = 'stopped' WHERE id = %s", second.session)
+    assert [answer["state"] for answer in told(scene, second, polls=2)] == ["closed", "closed"]
 
 
 # --- a close beside a judgement --------------------------------------------------------------------------------------

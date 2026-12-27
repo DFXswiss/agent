@@ -120,8 +120,8 @@ def candidates(connection: Connection, device_id: str, now: datetime) -> list[tu
 
 def _locked(connection: Connection, device: room.Device, pair: tuple[UUID, UUID], now: datetime) -> str | None:
     """Under the audit lock: the state of the main session when the task and the session are free (`SKIP LOCKED`),
-    the task is open, the session still runs on the device without a mark, the task is not bound to its device, and -
-    between turns - it did not move within the cooldown, unless it waits for its move after a turn (`move_after_turn`:
+    the task is open, the session still runs on the device without a mark, and - between turns - it did
+    not move within the cooldown, unless it waits for its move after a turn (`move_after_turn`:
     the end of that turn asks without the cooldown, and so does the round that finds it between turns - but not a flag
     the queue rule of ADR-953 set, `marks.QUEUE_FLAG_SQL`: its own after-turn path moves it); None otherwise. The audit
     lock is taken without waiting: `AuditHeld` while another transaction holds it (module docstring, "No wait for the
@@ -137,7 +137,7 @@ def _locked(connection: Connection, device: room.Device, pair: tuple[UUID, UUID]
     if task is None or session is None or task[4] == "closed" or str(session[1]) != device.device_id or session[2]:
         return None
     cools = (session[4] is None or bool(session[5])) and cooling(session[3], now)
-    if (session[0] in WAITING and cools) or marks.bound_to_device(connection, task_id, session_id) is not None:
+    if session[0] in WAITING and cools:
         return None
     return str(session[0])
 
@@ -220,12 +220,14 @@ def consider(
     if state is not None and requested_lately(connection, device.device_id, now) >= REBALANCE_PER_ROUND:
         return False
     prompt = None
+    if state == "working" and marks.bound_to_device(connection, task_id, session_id) is not None:
+        return False
     if state == "working":
         prompt = _cut(connection, device, pair, now, queued=queued)
         due = prompt is not None
     else:
         rests = not queued and state in WAITING and _rests(connection, session_id, now)
-        due = state in WAITING and not rests and marks.busy(connection, task_id) is None
+        due = state in WAITING and not rests and _movable(connection, task_id, session_id)
     target = room.pick(connection, chosen, now) if due else None
     if target is None:
         return False
@@ -333,8 +335,11 @@ def prepare(connection: Connection, config: Any, task_id: UUID, now: datetime) -
 
 
 def _movable(connection: Connection, task_id: UUID, session_id: UUID) -> bool:
-    """Neither bound to its device nor busy (`marks.bound_to_device`, `marks.busy`)."""
-    return marks.bound_to_device(connection, task_id, session_id) is None and marks.busy(connection, task_id) is None
+    """Neither busy nor bound to its device (`marks.busy`, `marks.bound_to_device`), read in this order: the judgement
+    of a work start asks without the audit lock, so an operation may end between the two statements. A `mac.request`
+    in progress is busy and a succeeded one binds, so the later read finds what ended after the first one; the other
+    way round both would miss it."""
+    return marks.busy(connection, task_id) is None and marks.bound_to_device(connection, task_id, session_id) is None
 
 
 def on_prompt(connection: Connection, early: Early | None, task: TaskRow, session: Any, *, effects: Effects) -> bool:

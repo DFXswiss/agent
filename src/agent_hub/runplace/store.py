@@ -280,6 +280,14 @@ def check_bound(
         raise HubError("id_conflict")
 
 
+CARRIED_SQL = (
+    "EXISTS (SELECT 1 FROM hub.run_placement o WHERE o.operation_id = w.operation_id AND o.work_start <> w.seq"
+    " AND (o.state IN ('placed', 'accepted', 'running') OR o.started_at IS NOT NULL))"
+)
+"""Whether another ticket carries the operation of the run ticket `w` (`of_operation`): two probes of the unique
+indexes of the operation's attempts, as a column of the statement that reads the ticket."""
+
+
 def of_operation(connection: Connection, operation_id: UUID, work_start: int) -> dict[str, Any] | None:
     """The answer for a ticket whose operation another ticket already carries (module docstring, "one authorization per
     operation"): that ticket's live attempt, or its attempt that started, with `duplicate`; None when the operation has

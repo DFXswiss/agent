@@ -74,8 +74,8 @@ LOCKED` with the state and placements read; a build a report holds or changed me
    ranking of the plan on what holds now (the plan's devices still online candidates of the workgroup, `load.current`,
    and the occupancy, the disk reservations, the classes, the bookings and the announced feature, read again after the
    lock), the claim and the write of its one build to its commit, so a call that appends an audit row waits for no read
-   of the candidates. Its admission is atomic: a build is placed only on a device that has room for the build's size in its
-   own class, however many builds it holds - judged as a placed test run's target is (ADR-1776),
+   of the candidates. Its admission is atomic: a build is placed only on a device that has room for the build's size in
+   its own class, however many builds it holds - judged as a placed test run's target is (ADR-1776),
    never by the workgroup's session VM: the class offers the size, the disk of its clone fits the measured figures less
    every promise of disk not yet measured (the hub's reservations, the live image builds not started yet or started
    since the measurement among them, those placed before it in the same pass included, judged against the same disk

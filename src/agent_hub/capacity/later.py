@@ -68,6 +68,13 @@ as every judgement of a ticket stands; an older one is made anew, since the devi
 restarted has none and judges again. A run that used up its attempts needs no judgement: they never come back, so
 `left` ends its ticket itself, after it settled an attempt whose lease ran out, as the poll without the lock does.
 
+Every result of a judgement reaches the runner although each of its polls meets the held lock. A result the hub wrote
+is read from its rows by the next poll that needs no judgement (`starts._answered`): a grant (`grant_yield` too), a
+placement, a move, a closed ticket, and the attempt under which another ticket carries the operation of a run
+(`duplicate`, `starts._carried`). A wait and its end by time are told by `left` itself. Only what no row holds is kept
+here: `impossible` and `held_back` (`Found`). A refusal of the request writes nothing: the checks of `left` and of the
+poll without the lock are those of the judgement, so they refuse the next poll with the same error.
+
 The worker keeps the reason of a wait for the next answer as well (`held_back`, ML-16): a poll that meets the held lock
 again names the reason of the ticket's last judgement.
 
