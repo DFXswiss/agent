@@ -181,9 +181,10 @@ def decide(
 
 
 def usable(
-    connection: Connection, program: str, *, owner: UUID, org: UUID, model: str, now: datetime, admin_on: bool
+    connection: Connection, program: str, *, owner: UUID, org: UUID, model: str | None, now: datetime, admin_on: bool
 ) -> tuple[Combination | None, str | None]:
-    """The access of a reviewer of `program` now, as its request decides it (`_access`): the combination with the device
+    """The access of a reviewer of `program` now, as its request decides it (`_access`; `model` None: a subagent whose
+    program the hub chose, which a refusal of one model does not touch): the combination with the device
     feature it needs (`Combination.needs`), or None with the reason of the fallback (`quota`, `credential`). The next
     attempt of a refused reviewer asks it again (`agent_hub.sessions.child_retry`), because the records may have been
     used up since its request. `(None, None)` for a program without a family here, without a statement."""
@@ -210,7 +211,7 @@ def _access(
     *,
     owner: UUID,
     org: UUID | None,
-    model: str,
+    model: str | None,
     now: datetime | None,
     admin_on: bool = False,
 ) -> tuple[Combination | None, str | None]:
@@ -304,8 +305,10 @@ def _access(
     return None, review2_fallback.QUOTA if usable else review2_fallback.CREDENTIAL
 
 
-def pin(connection: Connection, session: UUID, combination: Combination, model: str, now: datetime) -> None:
-    """Write the child's own combination (`hub.session_combination`), once, in the transaction that creates it."""
+def pin(connection: Connection, session: UUID, combination: Combination, model: str | None, now: datetime) -> None:
+    """Write the child's own combination (`hub.session_combination`), once, in the transaction that creates it. `model`:
+    the reviewer's preferred Review 2 model; None for a subagent that names no model and whose program the hub chose
+    (`agent_hub.agents.choice.for_child`), which runs its program's default - the two kinds of rows differ only here."""
     connection.execute(
         "INSERT INTO hub.session_combination (session_id, agent_program, provider_family, access_kind, model_id,"
         " created_at) VALUES (%s, %s, %s, %s, %s, %s)",

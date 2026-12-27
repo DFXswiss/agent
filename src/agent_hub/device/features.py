@@ -337,6 +337,12 @@ LOKI_PENDING = "loki.pending"
 body (ADR-1191 section 4, contracts/changes/LOKI-PENDING.md): the hub then runs the query after the request
 (`agent_hub.loki.pending`). An older runner ends the operation at that answer, so its request waits for the log
 store."""
+CHILD_PROGRAM = "child.program"
+"""The runner reads `child_program` of the registration answer of `subagent.request` (ADR-1027,
+contracts/changes/ADR-1027-child-program.md) and starts the child on that agent program. The hub answers the field only
+to such a device, whose parser takes it, and leaves a child of another program than the first one on its parent's device
+only when that device announced it (`agent_hub.operations.placement.parent_starts`): an older runner would start the
+first program on the other one's access."""
 MAX_FEATURES = 60
 """Room for every token a runner announces (its history: 44 with `central.revocation`, ADR-538 step P4,
 `code.runner_outdated` (`agent_hub.compat.KNOWS_CODE`), `subagent.retry`, the owner's order of 2026-12-15,
@@ -405,7 +411,11 @@ hint. A hub of 52 and one of 48 cut one more token each (`tests/platform/hub/dev
 
 Since `ci.measuring` (ADR-2852) a device with a CI area announces one more, so the largest valid announcement is 58
 tokens and 60 still leaves room for two. A hub of 56, 52 or 48 cuts one more token each, `vnc`, `terminal` and
-`subscriptions`, only of a fully configured central executor, which hosts no such VM."""
+`subscriptions`, only of a fully configured central executor, which hosts no such VM.
+
+Since `child.program` (ADR-1027) `agent_runner.sync.ws.FEATURES` holds 42, so the largest valid announcement is 59
+tokens and 60 still leaves room for one. A hub of 56, 52 or 48 cuts one more token each, `vm.cpus`, `telegram` and
+`subagent.retry`, only of a fully configured central executor, which runs no subagent."""
 _TOKEN_RE = re.compile(r"[a-z0-9][a-z0-9._-]{0,31}")
 
 

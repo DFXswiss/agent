@@ -186,6 +186,8 @@ class Choice:
 
     program: str
     free: bool
+    further: bool = False
+    """Only further logins of the second program are free for it: a session needs a device that opens those."""
 
 
 def programs_for(model: str | None, allowed: frozenset[str] | None) -> frozenset[str]:
@@ -219,14 +221,15 @@ def decide(connection: Connection, asked: Asked, among: frozenset[str]) -> Combi
 def for_child(connection: Connection, asked: Asked, pinned: Combination) -> Combination | None:
     """The own combination of a subagent of a task pinned to `pinned` whose program the hub chose (module docstring):
     None when it runs the task's program - that one won, nothing of the other one is free now, or the task runs on DFX
-    access, which only the first program has."""
+    access, which only the first program has. Its `needs` names the device feature its access asks for besides the
+    program's runtime (`Choice.further`)."""
     if not pinned.by_hub or pinned.kind == combinations.PLATFORM:
         return None
     asked = replace(asked, kind=pinned.kind)
     kind, choice = _chosen(connection, asked, _facts(connection, asked), pinned.kind)
     if choice.program == pinned.program or not choice.free:
         return None
-    return _of(choice.program, kind)
+    return replace(_of(choice.program, kind), needs=PROGRAM_RECORDS if choice.further else None)
 
 
 def _of(program: str, kind: str) -> Combination:
@@ -365,10 +368,11 @@ def _subscription(
     if access.OPERATOR not in barred:
         theirs = _organization(connection, asked, logins, seen, fable=fable)
     best, other = _best(mine), _best(theirs)
-    if best is not None and (other is None or not access.outranks(other[1].rank, best[1].rank)):
-        return Choice(best[0], True)
-    if other is not None:
-        return Choice(other[0], True)
+    further = {item.key for item in logins if item.further}
+    won = best if best is not None and (other is None or not access.outranks(other[1].rank, best[1].rank)) else other
+    if won is not None:
+        free = {item.key for program, item in (*mine, *theirs) if program == won[0] and item.reason is None}
+        return Choice(won[0], True, further=free <= further)
     # nothing is free: the one released first, an unknown release after every known one, on a tie the first program
     never = datetime.max.replace(tzinfo=asked.now.tzinfo)
     waiting = [

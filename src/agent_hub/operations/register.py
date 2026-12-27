@@ -212,7 +212,10 @@ registration runs in one transaction:
    The answer of an accepted `subagent.request` names the size of a new VM of the child as `child_vm_cpus` - the
    `session_vm_cpus` of its workgroup, which every entry of the device state names as `vm_cpus` (ADR-1085) - only to a
    device whose runner announced `vm.cpus` (the parser of an older runner refuses unknown fields of this answer): the
-   child starts before the next device state lists it, and the runner never guesses a size for it.
+   child starts before the next device state lists it, and the runner never guesses a size for it. In the same way it
+   names the agent program of a child of another program than the first one that this device starts as `child_program`
+   (ADR-1027) - only to a device whose runner announced `child.program`; no other device keeps such a child
+   (`agent_hub.operations.placement.parent_starts`).
 
 5a. While the switch `placed_test_runs` is on, a `test.run`'s VM is placed by the hub itself (ADR-1776: the work start
    of kind `run`, the session's own device by the same path; off, the runner runs it as before); the hub takes no
@@ -253,7 +256,7 @@ import psycopg
 from pydantic import Field, StringConstraints
 
 from agent_hub import compat
-from agent_hub.agents import combinations, pinning, review2_fallback, review_child
+from agent_hub.agents import choice, combinations, pinning, programs, review2_fallback, review_child
 from agent_hub.attention import store as attention
 from agent_hub.audit.agents import agent_kind
 from agent_hub.audit.chain import AUDIT_LOCK, WAIT_AUDIT_LOCK
@@ -267,6 +270,7 @@ from agent_hub.db import kept as kept_reads
 from agent_hub.device import decisions
 from agent_hub.device import row as device_row
 from agent_hub.device.features import (
+    CHILD_PROGRAM,
     MAC_REFUSAL,
     MODEL_ACCESS_ORDER,
     ORCHESTRATOR_LOOKUPS,
@@ -280,7 +284,7 @@ from agent_hub.device.features import (
 )
 from agent_hub.errors import HubError
 from agent_hub.events.store import append_events, check_events, recheck_events, send_events
-from agent_hub.features import FINDING_CLASSES, OFF, RECORDS_DECIDE, TASK_TODOS, Switches
+from agent_hub.features import ADMIN_PRIVATE_ACCESSES, FINDING_CLASSES, OFF, RECORDS_DECIDE, TASK_TODOS, Switches
 from agent_hub.github import identities
 from agent_hub.handling import settings as handling_settings
 from agent_hub.macbooking import registration as mac_registration
@@ -637,6 +641,7 @@ def _answer(
     lookups: bool = False,
     tools: bool = False,
     with_cpus: bool = False,
+    with_program: bool = False,
     knows_outdated: bool = False,
     request: RegistrationRequest | None = None,
 ) -> dict[str, Any]:
@@ -648,7 +653,9 @@ def _answer(
     order, null without a decision) and `child_model` (the model that order was decided for and whether it is required,
     `access.model_of`) only with `with_access`: for a device whose runner obeys the orders; `child_vm_cpus` (the size of
     a new VM of the child, its workgroup's `session_vm_cpus`, ADR-1085) only with `with_cpus`: for a device whose
-    runner announced `vm.cpus`; the error code in the form the device reads (`compat.device_code`: `runner_outdated`
+    runner announced `vm.cpus`; `child_program` (the agent program of a child of another program than the first one
+    that this device starts, `_child_program`, ADR-1027), with whose model `child_model` then agrees, only with
+    `with_program`: for a device whose runner announced `child.program`; the error code in the form the device reads (`compat.device_code`: `runner_outdated`
     only with `knows_outdated`, for a device whose runner announced `code.runner_outdated`, else the code that device
     read for the refusal of `request` before)."""
     body: dict[str, Any] = {"state": state}
@@ -679,7 +686,36 @@ def _answer(
             body["child_model"] = access.model_of(connection, child)
         if with_cpus:
             body["child_vm_cpus"] = _child_vm_cpus(connection, child)
+        if with_program and "child_elsewhere" not in body:
+            body.update(_child_program(connection, child, with_model=with_access))
     return body
+
+
+CHILD_PROGRAM_SQL = (
+    "SELECT COALESCE(sc.agent_program, c.agent_program), COALESCE(sc.provider_family, c.provider_family),"
+    " CASE WHEN sc.session_id IS NULL THEN t.model_id ELSE sc.model_id END"
+    " FROM hub.session s JOIN hub.task t ON t.id = s.task_id"
+    " LEFT JOIN hub.task_combination c ON c.task_id = s.task_id"
+    " LEFT JOIN hub.session_combination sc ON sc.session_id = s.id WHERE s.id = %s"
+)
+"""The program, family and model of a child as its entry of the device state reads them (`agent_hub.sessions.
+device_state.SESSIONS_SQL`): its own combination, else its task's; four probes of primary keys."""
+
+
+def _child_program(connection: Connection, child: UUID, *, with_model: bool) -> dict[str, Any]:
+    """`child_program` of a child this device starts (ADR-1027, contracts/changes/ADR-1027-child-program.md): what the
+    child's entry of the next device state names as `agent_program` and `program`; with `with_model` the `child_model`
+    of that program, which the family's list decides and no default model of the first program
+    (`programs.session_model`). Empty for a child of the first program, which the runner starts without a name."""
+    program, family, model = _one(connection, CHILD_PROGRAM_SQL, (child,))
+    if program not in programs.PROGRAM_TOOLS:
+        return {}
+    decision = programs.state_entry(program, family, model)
+    found: dict[str, Any] = {"child_program": {"agent_program": program, "program": decision}}
+    if with_model:
+        named = decision["model_id"]
+        found["child_model"] = {"model_id": named, "required": named is not None}
+    return found
 
 
 def _child_vm_cpus(connection: Connection, child: UUID) -> int:
@@ -839,6 +875,7 @@ def _replay(
         lookups=ORCHESTRATOR_LOOKUPS in announced_now,
         tools=PROFILE_TOOLS in announced_now,
         with_cpus=VM_CPUS in announced_now,
+        with_program=CHILD_PROGRAM in announced_now,
         knows_outdated=knows,
         request=request,
     )
@@ -1734,17 +1771,20 @@ def _child_placement(
     take it) is refused `CHILD_CAPACITY_REFUSAL` (`CHILD_VERSION_REFUSAL` on a parent below the minimum runner
     version), a routable one is accepted and waits without a device; every other decision unchanged, without a
     device. A reviewer of the preferred Review 2 model takes the device `_review_fallback` found for it, one that runs
-    its program, or waits for one as any child; it fell back before the checks where no device could ever start it."""
+    its program, or waits for one as any child; it fell back before the checks where no device could ever start it. A
+    subagent that names no model takes the program the hub chooses for it first (`_place_chosen`)."""
     state, error_code = decision
     if state != "accepted" or request.type != SUBAGENT_REQUEST:
         return state, error_code, None
     reviewer = _review_child(connection, request, task)
     # a reviewer with its own combination was placed by `_review_fallback` (else it fell back there)
-    device = (
-        _placed()[request.operation_id]
-        if reviewer is not None
-        else _place(connection, task, parent, request, now=now, reviewer=None)
-    )
+    device: UUID | placement.Waits | None
+    if reviewer is not None:
+        device = _placed()[request.operation_id]
+    else:
+        device = _place_chosen(connection, task, parent, request, now=now)
+        if device is None:
+            device = _place(connection, task, parent, request, now=now, reviewer=None)
     if device is None or (isinstance(device, placement.Waits) and not device.routable):
         # KONZEPT E-89: a parent device below the minimum runner version gets no child; asked again once it is updated
         old = placement.below_minimum(connection, parent.device_id)
@@ -1780,6 +1820,49 @@ def _place(
         runtime=None if reviewer is None else reviewer.runtime_feature,
         needs=None if reviewer is None else reviewer.needs,
     )
+
+
+def _place_chosen(
+    connection: Connection, task: TaskRow, parent: Parent, request: RegistrationRequest, *, now: datetime
+) -> UUID | None:
+    """The device of a subagent whose program the hub chooses anew (ADR-1027 section 5,
+    `agent_hub.agents.choice.for_child`): one that nobody named a model for - neither its request, the orchestrator's
+    executor model, its owner's setting for subagents nor its task -, of a task whose program the hub chose as well. It
+    runs the other program only while that one has the better free subscription and a device takes the child on it now;
+    its combination is then this registration's decision (`_REVIEWED`), which the child is created with. None: it runs
+    its task's program and is placed as any child."""
+    known = settings.access()
+    if known is None:
+        return None
+    held = pinning.effective(pinning.of_task(connection, task.id), known.features).combination
+    if held is None or not held.by_hub or _model_named(connection, task, parent, request):
+        return None
+    asked = choice.Asked(
+        user=task.owner_id,
+        org=task.org_id,
+        wg=task.wg_id,
+        root_key=known.root_key,
+        now=now,
+        admin_on=known.features.enabled(ADMIN_PRIVATE_ACCESSES),
+    )
+    chosen = choice.for_child(connection, asked, held)
+    if chosen is None:
+        return None
+    device = children.child_device(
+        connection, task, parent, now, runtime=chosen.runtime_feature, needs=chosen.needs, own=True
+    )
+    if not isinstance(device, UUID):
+        return None  # no room on a device of that program now: never a wait for it while the task's own could run it
+    cast(dict[str, Reviewed], _REVIEWED.get())[request.operation_id] = chosen
+    return device
+
+
+def _model_named(connection: Connection, task: TaskRow, parent: Parent, request: RegistrationRequest) -> bool:
+    """Somebody named the model of the subagent (`_place_chosen`)."""
+    requested = _requested(connection, task, parent, request)["requested_model"]
+    if requested is not None or children.setting_model(connection, task.owner_id, None, task.id) is not None:
+        return True
+    return _one(connection, "SELECT model_id FROM hub.task WHERE id = %s", (task.id,))[0] is not None
 
 
 @dataclass(frozen=True)
@@ -2062,6 +2145,7 @@ def _answer_decision(
         lookups=ORCHESTRATOR_LOOKUPS in announced_now,
         tools=PROFILE_TOOLS in announced_now,
         with_cpus=VM_CPUS in announced_now,
+        with_program=CHILD_PROGRAM in announced_now,
         knows_outdated=knows,
         request=request,
     )
@@ -2419,7 +2503,8 @@ def _register(
             ),
             **_requested(connection, task, parent, request),
             device=device_of_child,
-            # ADR-1882: a review child of the accepted second program gets its own combination before its access
+            # ADR-1882: a review child of the accepted second program gets its own combination before its access, as
+            # does a subagent the hub chose the other program for (`_place_chosen`)
             combination=_review_child(connection, request, task),
         )
         # only for the decision written: a hand-over the hub could not route was accepted when the child's device was

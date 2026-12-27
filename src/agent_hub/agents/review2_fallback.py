@@ -113,11 +113,11 @@ class Fallback:
 START_FAILED_SQL = (
     "SELECT EXISTS (SELECT 1 FROM hub.session s JOIN hub.session_combination sc ON sc.session_id = s.id"
     " WHERE s.task_id = %s AND s.created_at >= %s AND s.state = 'failed' AND s.first_working_at IS NULL"
-    " AND s.state_reason IS DISTINCT FROM 'capacity_exhausted' AND sc.agent_program = %s)"
+    " AND s.state_reason IS DISTINCT FROM 'capacity_exhausted' AND sc.agent_program = %s AND sc.model_id IS NOT NULL)"
 )
 """A reviewer of the program for the task failed before it worked, created within `start_window`: the task's sessions
 of the window by the index `session_task` (task, creation), each probing `hub.session_combination` by its primary key
-(only a review child of the second program has a row there, `agent_hub.agents.review_child.pin`). One a device had no
+(a review child of the second program is the only row there with a model, `agent_hub.agents.review_child.pin`). One a device had no
 room for (`capacity_exhausted`, `agent_hub.sessions.child_retry.REASON`) is left out: full devices never decide the
 model of a review (module docstring)."""
 
@@ -130,7 +130,7 @@ def start_failed(connection: Connection, task: UUID, program: str, now: datetime
 
 
 def quota_used_up(
-    connection: Connection, *, owner_ref: UUID, keys: Sequence[str], family: str, model: str, now: datetime
+    connection: Connection, *, owner_ref: UUID, keys: Sequence[str], family: str, model: str | None, now: datetime
 ) -> bool:
     """Whether the subscription of `family` that `owner_ref` holds (the organization or the task owner) is used up for
     `model` by the access decision's rule (`agent_hub.models.access._subscription_step`): a limit the hub keeps of it
@@ -146,7 +146,7 @@ def quota_used_up(
     return reading is not None and quotas.subscription_state(reading["windows"], now) is not None
 
 
-def _limited(held: Iterable[Any], model: str) -> bool:
+def _limited(held: Iterable[Any], model: str | None) -> bool:
     """One of the limits `held` of a subscription makes it unusable for `model` (`quota_used_up`)."""
     from agent_hub.models import limits  # noqa: PLC0415 - the models package imports the agents package
 
@@ -163,7 +163,7 @@ def judged(
     primary: UUID | None,
     primary_key: str,
     *,
-    model: str,
+    model: str | None,
     now: datetime,
 ) -> tuple[set[UUID], bool]:
     """The usable ones among the records `records` of one organization that holds further ones (ADR-1882), and whether

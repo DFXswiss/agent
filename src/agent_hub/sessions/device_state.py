@@ -439,7 +439,9 @@ def _entry(request: StateRequest, row: tuple[Any, ...], mains: _Mains) -> dict[s
 SESSIONS_SQL = (
     "SELECT s.id, s.task_id, s.org_id, s.wg_id, s.state, s.parent_session_id, s.depth, s.owner_id,"
     " COALESCE(u.model_access, 'auto'),"
-    f" COALESCE(s.requested_model, {SETTING_MODEL}, t.model_id, {PARENT_MODEL}, u.model_id),"
+    f" COALESCE(s.requested_model, {SETTING_MODEL},"
+    # neither the task's model nor the parent's for a subagent with a program of its own (`access.OWN_PROGRAM`)
+    f" CASE WHEN NOT ({access.OWN_PROGRAM}) THEN COALESCE(t.model_id, {PARENT_MODEL}) END, u.model_id),"
     " (SELECT v.id FROM hub.vm v WHERE v.id = t.placement_vm_id AND v.device_id = s.device_id"
     " AND v.wg_id = s.wg_id AND v.state <> 'deleted' AND s.depth = 0), s.github_identity, t.github_identity,"
     " t.state = 'closed', COALESCE(u.fallback_own_to_dfx, false), COALESCE(u.fallback_operator_to_platform, true),"
@@ -450,7 +452,7 @@ SESSIONS_SQL = (
     " COALESCE(sc.agent_program, (SELECT c.agent_program FROM hub.task_combination c WHERE c.task_id = s.task_id)),"
     " COALESCE(sc.provider_family,"
     " (SELECT c.provider_family FROM hub.task_combination c WHERE c.task_id = s.task_id)),"
-    " COALESCE(sc.model_id, t.model_id),"
+    f" CASE WHEN {access.OWN_PROGRAM} THEN sc.model_id ELSE t.model_id END,"
     " (SELECT w.session_vm_cpus FROM hub.wg w WHERE w.id = s.wg_id),"
     f" (SELECT {vm_size.class_sql('dv')} FROM hub.device dv WHERE dv.id = s.device_id)"
     " FROM hub.session s JOIN hub.task t ON t.id = s.task_id"
@@ -460,6 +462,7 @@ SESSIONS_SQL = (
     " LEFT JOIN hub.session f ON f.id = s.failover_of"
     " LEFT JOIN hub.session ps ON ps.id = s.parent_session_id AND ps.device_id IS DISTINCT FROM s.device_id"
     f" AND (t.model_id IS NULL OR t.model_by_role) AND s.requested_model IS NULL AND {SETTING_MODEL} IS NULL"
+    f" AND NOT ({access.OWN_PROGRAM})"
     " LEFT JOIN hub.session pf ON pf.id = ps.failover_of"
     " WHERE s.id = ANY(%s::uuid[]) AND s.device_id = %s AND s.state NOT IN ('stopped', 'failed')"
     " ORDER BY s.created_at, s.id"
