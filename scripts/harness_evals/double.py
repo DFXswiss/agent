@@ -20,13 +20,27 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from agent_guest import reference
 from agent_guest.mcp import Tool, ToolCall, ToolError, load_tools
+from agent_guest.mcp_tools import get_reference
 from agent_guest.schema import SchemaSet, pointers
 from agent_runner.crypto.ids import uuid7
 from agent_runner.github import fork
 from agent_runner.operations import checks
 from agent_runner.operations.rules import branch_name
-from harness_evals.candidate import LIMITS, LOGIN, ORG, OWNER, OWNER_NAME, PARENT, TASK, WORKGROUP, Harness
+from harness_evals.candidate import (
+    LIMITS,
+    LOGIN,
+    ORG,
+    OWNER,
+    OWNER_NAME,
+    PARENT,
+    RULES,
+    TASK,
+    WORKGROUP,
+    Harness,
+    switches,
+)
 from harness_evals.cases import SET, Case
 from harness_evals.jobs import Job, Machines
 from harness_evals.repository import HANDLERS, WRITES, Existing, Refused, Repository, now
@@ -240,6 +254,13 @@ class Platform:
 
     def tool_get_notifications(self, call: ToolCall) -> dict[str, Any]:
         return {"notifications": []}
+
+    def tool_get_reference(self, call: ToolCall) -> dict[str, Any]:
+        """The reference of this tree, read as the session of the trial reads it."""
+        rules = reference.installed(str(RULES))
+        return get_reference.answer(
+            call.arguments, lambda: reference.Reader(rules, call.schemas, self.harness.audience, switches())
+        )
 
     def tool_list_operations(self, call: ToolCall) -> dict[str, Any]:
         found = [

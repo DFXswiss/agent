@@ -163,10 +163,17 @@ def object_argument(arguments: dict[str, Any], name: str) -> dict[str, Any] | No
     return value
 
 
+NO_PARAMS = "The arguments need params (an object) or params_json (that object as JSON text)."
+
+
 def request_operation(call: ToolCall) -> Any:
-    params = object_argument(call.arguments, "params")
-    if params is None:
-        raise ToolRefused(message="The arguments need params (an object) or params_json (that object as JSON text).")
+    kind = call.arguments["type"]
+    try:
+        params = object_argument(call.arguments, "params")
+        if params is None:
+            raise ToolRefused(message=NO_PARAMS)
+    except ToolRefused as refused:
+        raise ToolRefused(message=reference.params_invalid(kind, reader_of(call), refused.message)) from None
     now = clock.now()
     operation_id = uuid7(now)
     body: dict[str, Any] = {
@@ -190,6 +197,10 @@ def request_operation(call: ToolCall) -> Any:
         result: dict[str, Any] = {"operation_id": operation_id, "status": "pending"}
     else:
         result = _forward.outcome(call, answer, operation_id=operation_id)
+        if result["status"] == "rejected" and result.get("error", {}).get("code") == "params_invalid":
+            said = result["error"].get("message", reference.PARAMS_INVALID)
+            told = reference.params_invalid(kind, reader_of(call), said)
+            result = {**result, "error": {**result["error"], "message": told}}
     draft_event(call, body, result)
     return result
 

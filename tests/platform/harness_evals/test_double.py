@@ -318,6 +318,18 @@ def test_the_reads_answer_by_contract(bench: Bench, make_case: Make) -> None:
             call(platform, tool, **{given: "019a0000-0000-7000-8000-00000000ffff"})
 
 
+def test_the_reference_is_read_as_the_session_of_the_trial_reads_it(bench: Bench, make_case: Make) -> None:
+    platform = bench.platform(make_case(role="review"))
+    pushed = call(platform, "get_reference", operation="github.push")
+    assert (pushed["found"], pushed["allowed"]) == (True, False), "a review pushes nothing"
+    assert call(platform, "get_reference", operation="github.get_pull_request")["allowed"] is True
+    assert call(platform, "get_reference", operation="task.todo_list")["found"] is True, "its switch is on"
+    assert call(platform, "get_reference", topic="none")["found"] is False
+    with pytest.raises(ToolError, match="params_invalid"):
+        call(platform, "get_reference")
+    assert platform.gaps == []
+
+
 def test_a_command_runs_in_the_work_vm_and_brings_its_files_back(bench: Bench, make_case: Make) -> None:
     platform = bench.platform(make_case())
     request(platform, "github.checkout", repo=REPO)

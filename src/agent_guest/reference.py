@@ -145,12 +145,17 @@ class Node:
         return next((schema[keyword] for _, schema in self.layers if keyword in schema), default)
 
     def at(self, keyword: str, *place: str | int) -> Node:
-        """The schema below a keyword: ``at("items")``, ``at("properties", name)``, ``at("oneOf", 0)``."""
-        base, schema = next(layer for layer in self.layers if keyword in layer[1])
-        below = schema[keyword]
-        for step in place:
-            below = below[step]
-        return Node.of(self.schemas, base, below)
+        """The schema below a keyword: ``at("items")``, ``at("properties", name)``, ``at("oneOf", 0)``. A property holds
+        for every layer that names it: ``test.run`` narrows one beside its ``$ref`` and leaves the others empty."""
+        found = [layer for layer in self.layers if keyword in layer[1]]
+        named = [layer for layer in found if keyword == "properties" and place[0] in layer[1][keyword]]
+        layers: list[tuple[str, Mapping[str, Any]]] = []
+        for base, schema in named or found[:1]:
+            below = schema[keyword]
+            for step in place:
+                below = below[step]
+            layers += Node.of(self.schemas, base, below).layers
+        return Node(self.schemas, tuple(layers))
 
 
 def _parameter(name: str, node: Node, required: bool) -> dict[str, Any]:
@@ -206,15 +211,20 @@ def unknown_type(kind: str, reader: Reader | None) -> str:
     )
 
 
-def params_invalid(kind: str, reader: Reader | None) -> str:
-    """The message of a request whose parameters break the contract: the example of its type and what to do next. The
-    entry is named only when the session can read it."""
+def params_invalid(kind: str, reader: Reader | None, said: str = PARAMS_INVALID) -> str:
+    """The message of a request whose parameters are refused: what was ``said`` about them, the example of its type and
+    what to do next, as far as the contract's length allows. The entry is named only when the session can read it."""
     if reader is None or kind not in reader.operations():
-        return f"{PARAMS_INVALID} Correct the parameters and request it again."
+        return _fitting(said, " Correct the parameters and request it again.")
     shown = example(reader.rules.operations[kind])
     step = f"Correct the parameters and request it again; {_read_entry(kind)} explains each of them."
     if shown is not None:
-        message = f"{PARAMS_INVALID} Example: {json.dumps(shown)}. {step}"
+        message = f"{said} Example: {json.dumps(shown)}. {step}"
         if len(message) <= MAX_MESSAGE:
             return message
-    return f"{PARAMS_INVALID} {step}"
+    return _fitting(said, f" {step}")
+
+
+def _fitting(said: str, more: str) -> str:
+    """What was said is never cut for the help."""
+    return said + more if len(said) + len(more) <= MAX_MESSAGE else said

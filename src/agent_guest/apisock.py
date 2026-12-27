@@ -290,7 +290,8 @@ class ApiClient:
         while True:
             try:
                 # the time a wait for the control process used is taken from the call's own limit
-                connection, reused = self._acquire(max(limit - (self.clock() - started), RECONNECT_STEP), fresh=fresh)
+                left = max(limit - (self.clock() - started), min(limit, RECONNECT_STEP))
+                connection, reused = self._acquire(left, fresh=fresh)
             except OSError:
                 # no connection, nothing sent: the control process is away (starting again) - wait for it
                 if self._wait_for_control(deadline):

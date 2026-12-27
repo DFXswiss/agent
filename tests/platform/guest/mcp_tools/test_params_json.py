@@ -129,7 +129,10 @@ def test_a_text_that_is_no_object_and_two_or_no_forms_are_refused(
     runner = fake_runner(pending)
     result = mcp.tool("request_operation", {"type": "task.set_title", **arguments})
     assert result["isError"] is True
-    assert tool_json(result) == {"error": "params_invalid", "message": message}
+    value = tool_json(result)
+    assert value["error"] == "params_invalid"
+    assert value["message"].startswith(message)
+    assert "Correct the parameters and request it again" in value["message"]
     time.sleep(0.1)
     assert forwarded(context) == []
     assert runner.seen == []
@@ -162,10 +165,9 @@ def test_the_text_gets_the_checks_of_the_object_form(
     name = "params_json" if tool == "request_operation" else "where_json"
     arguments = {"type": "task.set_title", name: text} if tool == "request_operation" else {**QUERY, name: text}
     result = mcp.tool(tool, arguments)
-    assert tool_json(result) == {
-        "error": "params_invalid",
-        "message": f"{name} is not the text of one JSON object (/{name}).",
-    }
+    value = tool_json(result)
+    assert value["error"] == "params_invalid"
+    assert value["message"].startswith(f"{name} is not the text of one JSON object (/{name}).")
     time.sleep(0.1)
     assert forwarded(context) == []
     assert runner.seen == []
