@@ -365,7 +365,10 @@ async def get_subscriptions_usage(
             connection, caller, name, fixed, now, narrow=narrow, platform=platform, wanted=wanted, about=about
         )
 
-    return await _in_transaction(context, work)
+    if wanted is None:
+        return await _in_transaction(context, work)
+    # a page reads its figures and its sessions by several statements: all of them from one snapshot
+    return await asyncio.to_thread(snapshot.read, context.pool, work)
 
 
 @router.get(

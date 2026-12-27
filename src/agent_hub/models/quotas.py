@@ -57,7 +57,7 @@ from uuid import UUID
 import psycopg
 
 from agent_hub.crypto.encoding import format_time, parse_time
-from agent_hub.events import ordered
+from agent_hub.events import ordered, paging
 from agent_hub.log.platform import PlatformState
 from agent_hub.models import limits
 from agent_hub.subscriptions.shared import ADMIN_PRIVATE_LIMIT, admin_reading
@@ -323,15 +323,36 @@ def _operator_page(
     connection: Connection, org: UUID | None, now: datetime, wanted: ordered.Wanted
 ) -> ordered.Page[dict[str, Any]]:
     """One page of `operator.subscriptions` of the granted organization `org` (None: none is granted) in the order of
-    `operator_files`; the limits the hub keeps are read for the page's files alone."""
-    files = [] if org is None else _reported(connection, org)
+    `operator_files`. The database counts the files of every device; the snapshots are decoded for the devices of the
+    page alone, and so are the limits the hub keeps (ADR-1191). `connection` holds one snapshot."""
+    after = None if wanted.before is None else ordered.parsed(wanted.before, (str, str))
+    counted = [] if org is None else connection.execute(_REPORTED_COUNTS, (org,)).fetchall()
+    asked: list[str] = []
+    held = 0
+    for device, files in counted:
+        if held > wanted.limit:
+            break
+        if files and (after is None or device >= after[0]):
+            asked.append(device)
+            held += files if after is None or device > after[0] else 0
+    found = _sorted_files(connection.execute(_REPORTED_OF, (asked,)).fetchall()) if asked else []
+    behind = [(device, entry) for device, entry in found if after is None or (device, entry["name"]) > after]
+    kept, more = paging.cut(behind, wanted.limit)
+    following = ordered.cursor((kept[-1][0], kept[-1][1]["name"])) if more else None
+    entries = limited_files(connection, [entry for _device, entry in kept], now)
+    total = sum(files for _device, files in counted)
+    return ordered.Page([operator_entry(entry, now) for entry in entries], following, total)
 
-    def place(item: tuple[str, dict[str, Any]]) -> tuple[str, str]:
-        return item[0], item[1]["name"]
 
-    page = ordered.page(files, place, (str, str), before=wanted.before, limit=wanted.limit)
-    entries = limited_files(connection, [entry for _device, entry in page.rows], now)
-    return ordered.Page([operator_entry(entry, now) for entry in entries], page.next_before, page.total)
+_REPORTED_COUNTS = (
+    "SELECT q.device_id::text, jsonb_array_length(q.snapshot) FROM hub.operator_quota q"
+    f" WHERE q.device_id IN ({OPERATOR_DEVICES}) ORDER BY q.device_id"
+)
+"""How many token files each device of an organization reported (`_reported`)."""
+_REPORTED_OF = (
+    "SELECT q.device_id, q.snapshot FROM hub.operator_quota q WHERE q.device_id = ANY(%s::uuid[]) ORDER BY q.device_id"
+)
+"""The newest snapshots of some devices."""
 
 
 def _reported(connection: Connection, org: UUID) -> list[tuple[str, dict[str, Any]]]:
@@ -341,6 +362,11 @@ def _reported(connection: Connection, org: UUID) -> list[tuple[str, dict[str, An
         f" WHERE q.device_id IN ({OPERATOR_DEVICES}) ORDER BY q.device_id",
         (org,),
     ).fetchall()
+    return _sorted_files(rows)
+
+
+def _sorted_files(rows: list[tuple[UUID, list[dict[str, Any]]]]) -> list[tuple[str, dict[str, Any]]]:
+    """The token files of snapshots that come by device, each with its device, by device and name."""
     return [
         (str(device), entry) for device, snapshot in rows for entry in sorted(snapshot, key=lambda entry: entry["name"])
     ]

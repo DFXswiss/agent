@@ -40,7 +40,8 @@ A request without the new parameters gets the answer of before; only the monitor
 - A name the clients seal is unknown to the hub, so no list is ordered or searched by it; only the names of the support people are the hub's own.
 - With `limit` the owner requests come with the longest waiting first and the parts of a total with the least free first, as on their pages; without it both keep the order of before.
 - `least_free` and `usable_again` read the limits of now: a subscription can change its place between two pages.
-- The lists inside a row of the usage end at `limit`, and their numbers say how many there are; the people of a subscription and the sessions of a person on it have pages of their own (`subscription`, `user`).
+- A page of the usage holds at most 20 `subscriptions`, whatever `limit` says: `next_before` leads to the next ones.
+- The lists inside a row of the usage end at `limit` and at 10, and their numbers say how many there are; the people of a subscription and the sessions of a person on it have pages of their own (`subscription`, `user`).
 
 - `need`, `state`, `sort`, `provider` and `via` go with `limit` or `part` only, and a total counts the rows they leave.
 - `sort=name` and `q` of the platform's devices know the host name and the hardware name, never a label: labels are sealed.

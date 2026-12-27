@@ -14,6 +14,7 @@ from typing import Any
 
 import pytest
 
+from agent_hub.events import ordered
 from agent_hub.requests import purposes
 from tests.platform.hub.credentials.support import Desk
 from tests.platform.hub.github.test_choices import named, produce
@@ -249,12 +250,28 @@ def test_refused_queries(desk: Desk, query: dict[str, str], expected: tuple[int,
         assert response.json()["detail"]["pointers"] == [pointer]
 
 
+@pytest.mark.parametrize("purpose", purposes.CAPABILITIES)
+def test_a_purpose_is_decided_by_the_features_it_reads(purpose: str) -> None:
+    """`purposes.READS`: a page orders its devices by these features alone, as by all of a device's (`can`)."""
+    every = sorted({feature for asked in purposes.READS.values() for feature in asked})
+    for number in range(2 ** len(every)):
+        features = [feature for place, feature in enumerate(every) if number >> place & 1]
+        asked = [feature for feature in features if feature in purposes.READS[purpose]]
+        assert (purpose in purposes.can(asked)) == (purpose in purposes.can(features)), features
+
+
 def test_the_devices_are_read_by_pages(desk: Desk) -> None:
     """Every device once, in the order of the whole list, whose preferred one each page names."""
     scene = desk.scene
     _presence(desk)
     reader = scene.writer.browser
-    for query in ({}, {"purpose": "subscription_login", "wg": scene.wg}):
+    task, _session = scene.start_session()
+    for query in (
+        {},
+        {"purpose": "subscription_login", "wg": scene.wg},
+        {"purpose": "github_sign_in", "org": scene.org},
+        {"purpose": "request", "wg": scene.wg, "task": task},
+    ):
         whole = reader.get("/v1/me/devices", params=query).json()
         assert (len(whole["devices"]), "total" in whole) == (2, False)
         for limit in (1, 2):
@@ -263,3 +280,5 @@ def test_the_devices_are_read_by_pages(desk: Desk) -> None:
         assert page.get("preferred") == whole.get("preferred")
     assert walk(scene.stranger.browser, "/v1/me/devices", "devices", limit=1) == ([], {0})
     assert refused(reader, "/v1/me/devices", before="x") == ["/before"]
+    for place in ((10**30, -1, -1), (0, 1, -1)):  # no time, no ID
+        assert refused(reader, "/v1/me/devices", before=ordered.cursor(place)) == ["/before"]

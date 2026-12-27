@@ -498,7 +498,7 @@ def test_the_filter_keeps_the_sessions_with_the_figures_of_the_same_subscription
 
 def test_people_of_without_use_and_without_consumption() -> None:
     """Nobody: no person, zero sums, no consumption; a measured window at 0 %: a share of 0, never a division by 0."""
-    people, total = usage.people_of([], {})
+    people, total = usage.people_of([], {}, 0)
     assert people == []
     assert total == {
         "people": 0,
@@ -513,7 +513,7 @@ def test_people_of_without_use_and_without_consumption() -> None:
         "estimated_percent": 0.0,
     }
     entry = {"subscription_id": "01930050-0000-7000-8000-000000000050", "people": [person]}
-    [found], total = usage.people_of([entry], {user: {"s"}})
+    [found], total = usage.people_of([entry], {user: 1}, 1)
     assert (found["quota_percent"], found["quota_share"], found["token_share"], found["sessions"]) == (0.0, 0.0, 0.0, 1)
     assert (total["quota_percent"], total["sessions"]) == (0.0, 1)
 
@@ -543,7 +543,7 @@ def test_people_of_orders_the_unmeasured_last() -> None:
         },
         {"subscription_id": s1, "people": [person(b, 10, 5.0), person(a, 5, 1.0)]},
     ]
-    people, total = usage.people_of(entries, {})
+    people, total = usage.people_of(entries, {}, 0)
     # c, d and e used only the unmeasured subscription: after everybody measured, by tokens, then by user ID
     assert [p["user_id"] for p in people] == [b, a, c, d, e]
     assert [p["quota_percent"] for p in people] == [5.0, 1.0, None, None, None]
@@ -561,7 +561,7 @@ def test_an_entry_of_nobody(meter: Meter) -> None:
     item = usage.Listed((usage.OWN, 0, 0), record, owner, False, span)
     with meter.hub.pool.connection() as connection:
         [uses] = usage.uses_of(connection, [item], owner)
-    entry = usage.entry_of(item, uses, owner)
+    entry = usage.entry_of(item, usage.counted_uses(uses), owner)
     assert (entry["people"], entry["total"]) == ([], dict.fromkeys((*FIGURES, "tokens", "sessions"), 0))
 
 
@@ -571,7 +571,7 @@ def _without_counts(entry: dict[str, Any]) -> dict[str, Any]:
     return {**{key: value for key, value in entry.items() if key != "people_count"}, "people": people}
 
 
-def test_the_use_is_read_by_pages(meter: Meter) -> None:
+def test_the_use_is_read_by_pages(meter: Meter, monkeypatch: pytest.MonkeyPatch) -> None:
     """The pages of the subscriptions and of the people hold what the whole answer holds; what a page cuts of an entry
     it counts, and every figure stays the one of everything."""
     writer, reader = meter.scene.writer, meter.scene.reader
@@ -605,6 +605,18 @@ def test_the_use_is_read_by_pages(meter: Meter) -> None:
         )
         [person_row] = cut["people"]
         assert (person_row["user_id"], len(person_row["subscriptions"])) == (people[0]["user_id"], 1)
+    # whatever `limit` says, a page ends at `ROWS_MAX` subscriptions and a list inside a row at `NESTED_MAX`
+    monkeypatch.setattr(usage, "ROWS_MAX", 1)
+    monkeypatch.setattr(usage, "NESTED_MAX", 1)
+    for narrow in ({}, {"task": task}):
+        wide = browser.get(path, params={"period": "week", **narrow, "limit": "200"}).json()
+        assert (len(wide["subscriptions"]), len(wide["people"])) == (1, 2)
+        assert {len(person["subscriptions"]) for person in wide["people"]} == {1}
+        assert {person["subscriptions_count"] for person in wide["people"]} == {1, 2}
+        rows, totals = walk(browser, path, "subscriptions", limit=200, part="subscriptions", period="week", **narrow)
+        assert (len(rows), totals) == (wide["subscriptions_total"], {wide["subscriptions_total"]})
+        assert max(row["people_count"] for row in rows) == 2
+        assert all(len(row["people"]) == min(1, row["people_count"]) for row in rows)
     assert refused(browser, path, period="week", part="hours") == ["/part"]
     assert refused(browser, path, period="week", before="x") == ["/before"]
     assert refused(browser, path, period="week", part="people", before="x") == ["/before"]

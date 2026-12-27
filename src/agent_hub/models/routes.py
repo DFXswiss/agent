@@ -24,11 +24,13 @@ Unknown, malformed and foreign IDs answer `404 not_found` alike (a write on a kn
 from __future__ import annotations
 
 import asyncio
+from functools import partial
 from typing import Any, cast
 from uuid import UUID
 
 from agent_hub.attention import store as attention
 from agent_hub.auth.fields import Empty, ModelId, Strict
+from agent_hub.db import snapshot
 from agent_hub.db.pool import transaction
 from agent_hub.events import ordered
 from agent_hub.features import ADMIN_PRIVATE_ACCESSES, MULTI_AGENT
@@ -75,11 +77,20 @@ def quotas(context: HubContext, user: UUID, org: UUID, wanted: ordered.Wanted | 
     with context.pool.connection() as connection:
         rights.require(connection, user, rights.ORG_MEMBER, org_id=org)
         platform = platform_state(connection, context.config.platform_root_key)
-        window = context.config.device_online_seconds
-        admin = context.config.features.enabled(ADMIN_PRIVATE_ACCESSES)
-        return org_quotas(
-            connection, org, user, now=context.clock(), window=window, platform=platform, admin=admin, wanted=wanted
+        answer = partial(
+            org_quotas,
+            org=org,
+            user=user,
+            now=context.clock(),
+            window=context.config.device_online_seconds,
+            platform=platform,
+            admin=context.config.features.enabled(ADMIN_PRIVATE_ACCESSES),
+            wanted=wanted,
         )
+        if wanted is None:
+            return answer(connection)
+    # a page and its total come from one snapshot, which the check of the right is no part of: it may write
+    return snapshot.read(context.pool, answer)
 
 
 @router.post("/v1/tasks/{task}/model-consent", auth="browser", right="task:write")

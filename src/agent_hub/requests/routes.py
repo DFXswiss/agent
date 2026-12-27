@@ -16,7 +16,7 @@ purposes it can serve (`can`); with the query `purpose` (and `org`, `wg`, `task`
 purpose and names the `preferred` device (`agent_hub.requests.purposes`, E-58: no client chooses a device itself); for
 a subscription purpose (`purposes.ORG_KEY_PURPOSES`, `program_login` of the second program's login included) with
 `org` of an active admin of it the rows of that organization are the devices that hold its credential key
-(`eligibility.org_key_holders`, ADR-1892; for `program_login` the same devices, ADR-1882 amendment of 2026-12-23),
+(`eligibility.HOLDERS`, ADR-1892; for `program_login` the same devices, ADR-1882 amendment of 2026-12-23),
 the devices `POST /v1/device-requests` admits there.
 With `before` or `limit` one page of the rows in the same order with `next_before` and `total` (exact, all rows of the
 list), and `preferred` whatever the page holds. A
@@ -34,8 +34,6 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Callable
-from datetime import timedelta
-from functools import partial
 from typing import Annotated, Any, Literal
 from uuid import UUID
 
@@ -44,9 +42,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from agent_hub.agents.identity import actor
 from agent_hub.agents.notify import account_change
 from agent_hub.central import store as central
-from agent_hub.credentials.eligibility import EligibleDevice, eligible_devices, org_key_holders
-from agent_hub.crypto.encoding import format_time
-from agent_hub.device import runner_version
+from agent_hub.db import snapshot
 from agent_hub.device.keys import ActiveDevice, device_id
 from agent_hub.errors import HubError
 from agent_hub.events import ordered
@@ -57,7 +53,7 @@ from agent_hub.notifications.rules import Notification, publish_rows_async
 from agent_hub.orgs import rights
 from agent_hub.orgs.routes import parse_id, user_id
 from agent_hub.release import review
-from agent_hub.requests import purposes, store
+from agent_hub.requests import device_list, purposes, store
 from agent_hub.stream.publish import Audience, hint, publish
 from agent_hub.vnc.routes import require_computer
 
@@ -121,78 +117,6 @@ def _path_id(text: str) -> UUID:
     return found
 
 
-def my_devices(
-    connection: Any,
-    user: UUID,
-    now: Any,
-    online_seconds: int,
-    *,
-    org_holders: UUID | None = None,
-) -> list[dict[str, Any]]:
-    """The body items of `GET /v1/me/devices`; with `org_holders` the rows of that organization are the devices that
-    hold its credential key (`org_key_holders`, ADR-1892) in place of the devices of the user's own `CK`."""
-    items = eligible_devices(connection, user)
-    if org_holders is not None:
-        holders = org_key_holders(connection, org_holders)
-        items = [item for item in items if item.org_id != org_holders] + holders
-    return device_rows(connection, items, now, online_seconds)
-
-
-def _enrolled(item: EligibleDevice) -> tuple[int, int, int]:
-    """The place of a device in the list without a purpose, the order of `eligible_devices`."""
-    return *ordered.newest(item.enrolled_at, item.device_id), -item.org_id.int
-
-
-def my_devices_page(
-    connection: Any, user: UUID, now: Any, online_seconds: int, wanted: ordered.Wanted
-) -> dict[str, Any]:
-    """One page of `GET /v1/me/devices` without a purpose: the presence and the features of its rows alone are read."""
-    items = eligible_devices(connection, user)
-    page = ordered.page(items, _enrolled, (int, int, int), before=wanted.before, limit=wanted.limit)
-    return {"devices": device_rows(connection, page.rows, now, online_seconds), **page.extra()}
-
-
-def device_rows(connection: Any, items: list[EligibleDevice], now: Any, online_seconds: int) -> list[dict[str, Any]]:
-    """The devices `items` as the answer names them, in their order."""
-    ids = sorted({str(item.device_id) for item in items})
-    # a row whose connection ended keeps the last contact time but is offline (agent_hub.stream.presence)
-    presence = {
-        row[0]: (row[1], bool(row[2]))
-        for row in connection.execute(
-            "SELECT device_id, last_heartbeat_at, disconnected_at IS NULL FROM hub.device_presence"
-            " WHERE device_id = ANY(%s::uuid[])",
-            (ids,),
-        ).fetchall()
-    }
-    announced = dict(
-        connection.execute("SELECT id, features FROM hub.device WHERE id = ANY(%s::uuid[])", (ids,)).fetchall()
-    )
-    # KONZEPT E-89: a device whose runner is below the minimum runner version serves no purpose (no new request)
-    current = {
-        row[0]
-        for row in connection.execute(
-            f"SELECT d.id FROM hub.device d WHERE d.id = ANY(%s::uuid[]) AND {runner_version.meets_sql('d')}",
-            (ids,),
-        ).fetchall()
-    }
-    online_after = now - timedelta(seconds=online_seconds)
-    return [
-        {
-            "device_id": str(item.device_id),
-            "kind": item.kind,
-            "org_id": str(item.org_id),
-            "wg_ids": [str(wg) for wg in item.wg_ids],
-            "online": item.device_id in presence
-            and presence[item.device_id][1]
-            and presence[item.device_id][0] > online_after,
-            "last_seen_at": format_time(presence[item.device_id][0]) if item.device_id in presence else None,
-            "features": sorted(announced.get(item.device_id, [])),
-            "can": purposes.can(announced.get(item.device_id, [])) if item.device_id in current else [],
-        }
-        for item in items
-    ]
-
-
 def _query_id(value: str | None, name: str) -> str | None:
     """An optional UUID of the query (`request_invalid` naming it when malformed)."""
     if value is None:
@@ -216,7 +140,6 @@ async def get_my_devices(
     limit: str | None = None,
 ) -> dict[str, Any]:
     user, now, window = user_id(principal), context.clock(), context.config.device_online_seconds
-    root = context.config.platform_root_key
     if purpose is not None and purpose not in purposes.PURPOSES:
         raise HubError("request_invalid", detail={"pointers": ["/purpose"]})
     org_id, wg_id, task_id = _query_id(org, "org"), _query_id(wg, "wg"), _query_id(task, "task")
@@ -225,30 +148,30 @@ async def get_my_devices(
     wanted = None
     if before is not None or limit is not None:
         wanted = ordered.Wanted(None, ordered.size(limit), before)
-    org_purpose = purpose in purposes.ORG_KEY_PURPOSES and context.config.features.enabled(ORG_SUBSCRIPTIONS)
 
-    def work(connection: Any) -> dict[str, Any]:
-        if purpose is None and wanted is not None:
-            return my_devices_page(connection, user, now, window, wanted)
-        # ADR-1892: an active admin's login of the organization's subscription goes to a device of its key
-        admin = org_purpose and org_id is not None and rights.can(connection, user, rights.ORG_ADMIN, org_id=org_id)
-        holders = UUID(org_id) if admin and org_id else None
-        # the login of the organization's subscription of the second program goes to the devices of its key, as that of
-        # its first-program subscriptions (ADR-1882 amendment of 2026-12-23)
-        items = my_devices(connection, user, now, window, org_holders=holders)
+    def chosen(connection: Any) -> tuple[device_list.Scope, device_list.Choice | None]:
         if purpose is None:
-            return {"devices": items}
+            return device_list.Scope(user), None
+        org_purpose = purpose in purposes.ORG_KEY_PURPOSES and context.config.features.enabled(ORG_SUBSCRIPTIONS)
+        # ADR-1892: an active admin's login of the organization's subscription goes to a device of its key; the login of
+        # the organization's subscription of the second program goes to the devices of its key, as that of its
+        # first-program subscriptions (ADR-1882 amendment of 2026-12-23)
+        holders = org_purpose and org_id is not None and rights.can(connection, user, rights.ORG_ADMIN, org_id=org_id)
         first = None if task_id is None else purposes.task_device(connection, user, UUID(task_id))
-        takers = frozenset(str(found) for found in central.serving(connection, root, central.REQUESTS))
-        chosen, preferred = purposes.choose(items, purpose, org=org_id, wg=wg_id, first=first, central=takers)
-        if wanted is None:
-            return {"devices": chosen, "preferred": preferred}
-        front = preferred if chosen and chosen[0]["device_id"] == preferred else None
-        place = partial(purposes.position, purpose=purpose, front=front, first=first)
-        page = ordered.page(chosen, place, purposes.POSITION, before=wanted.before, limit=wanted.limit)
-        return {"devices": page.rows, "preferred": preferred, **page.extra()}
+        root = context.config.platform_root_key
+        central_ids = frozenset(str(found) for found in central.serving(connection, root, central.REQUESTS))
+        scope = device_list.Scope(user, None if org_id is None else UUID(org_id), holders=holders)
+        return scope, device_list.Choice(purpose, wg_id, first, central_ids)
 
-    return await _in_transaction(context, work)
+    def work() -> dict[str, Any]:
+        # the check of a right may write (a support person's first access), so it is no part of the rows' snapshot
+        with context.pool.connection() as connection, connection.transaction():
+            scope, choice = chosen(connection)
+        return snapshot.read(
+            context.pool, lambda connection: device_list.answer(connection, scope, now, window, wanted, choice)
+        )
+
+    return await asyncio.to_thread(work)
 
 
 @router.post("/v1/device-requests", auth="browser", right="user")
