@@ -43,7 +43,7 @@ CAUSES = {
 }
 DUTIES = "\n".join(
     (
-        'Do one pass as the section "Hosted orchestrator" of the rules says, with the tool `run` of the server'
+        "Do one pass as the topic `hosted-orchestrator` of the rules says, with the tool `run` of the server"
         " `orchestrator`:",
         '1. Read who leads what (`["mission", "lead", "list"]`) and the watched tasks'
         ' (`["mission", "watch", "list"]`).',

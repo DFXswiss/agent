@@ -239,14 +239,14 @@ NEXT: dict[str, str] = {
         "could hold the request; `request_ambiguous`: more than one target holds the same request text; sign on "
         "the approval page of the "
         "right target; `release_request`: a "
-        "release of DFXswiss/agent is approved with an approval passkey on the pull request's page, see "
+        "release of DFXswiss/agent is approved with a passkey on the pull request's page, see "
         "`agent-platform release request`; `target_retired`: the "
         "target was retired meanwhile and takes no signature; `key_signed`: this "
         "key "
         "signed it already, a second signature needs another key; `proposal_signature_invalid`, "
         "`request_invalid`, `target_mismatch`, `entry_invalid`: the proposal does "
         "not pass the checks of the approval page, do not sign it and tell the target's operators; "
-        "`key_type_unsupported`: sign with an Ed25519 key (or with an approval passkey in the web client); "
+        "`key_type_unsupported`: sign with an Ed25519 key (or with a passkey in the web client); "
         "`not_confirmed`: you did not confirm; `no_terminal`: the confirmation is read only from a terminal, so the "
         "person who holds the key runs the command there (a session or script never signs); `signature_invalid`: "
         "the signature `ssh-keygen` made does not verify with the key of `--key`."
@@ -502,6 +502,10 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "`--tz` names no time zone the query language takes: give `UTC` or the name of a region's zone as the zone "
         "database lists it today, such as `--tz Europe/Zurich` or `--tz Asia/Kolkata` - not an old name "
         "(`Asia/Calcutta`), an abbreviation (`CET`) or `localtime`."
+    ),
+    ("hub_refused", "summary_waiting"): (
+        "The hub has not made the figures of the subscriptions within a minute; none are printed. Run the command "
+        "again shortly."
     ),
     ("hub_refused", "course_changing"): (
         "The subscriptions of the course changed between its pages several times in a row (a subscription was added, "

@@ -12950,7 +12950,7 @@
       "description": "the closed catalogs of a rule and the three rules the order names, ready to save (agent_hub.automation.catalog)"
     },
     "release_approval_request": {
-      "description": "One release text of DFXswiss/agent on the release pull request staging -> main and its approvals (ADR-1821 sections 3 to 6): request_id is the lower-case hex SHA-256 of the text, pull its pull request, approvals the verified approvals oldest first (each the key's fingerprint, the person and the time), count those that still count (the key still allowlisted by the device and its approval passkey still active), never more than the stored approvals, and 0 for a void request, whose approvals never count again whatever the allowlist says later; state open until the approval that completes the count (one, ADR-1821 section 4) ordered the merge (ordered, with merge_request the ADR-1660 request it created), or void once its facts moved or it expired (never counted again).",
+      "description": "One release text of DFXswiss/agent on the release pull request staging -> main and its approvals (ADR-1821 sections 3 to 6): request_id is the lower-case hex SHA-256 of the text, pull its pull request, approvals the verified approvals oldest first (each the key's fingerprint, the person and the time), count those that still count (the key still allowlisted by the device and its passkey still active), never more than the stored approvals, and 0 for a void request, whose approvals never count again whatever the allowlist says later; state open until the approval that completes the count (one, ADR-1821 section 4) ordered the merge (ordered, with merge_request the ADR-1660 request it created), or void once its facts moved or it expired (never counted again).",
       "type": "object",
       "properties": {
         "request_id": {
@@ -13001,7 +13001,7 @@
           ]
         },
         "reason": {
-          "description": "why the request does not go on as it stands, absent or null while nothing holds it: a void request's reason (not_open, stale_head, stale_base, stale_tree, expired); else the reason of its refused merge request (release_unapproved, release_untrusted, release_expired, release_stale, ...); else why a stored approval no longer counts (key_not_allowlisted: its key is no longer allowlisted by the device; key_retired: its approval passkey was retired)",
+          "description": "why the request does not go on as it stands, absent or null while nothing holds it: a void request's reason (not_open, stale_head, stale_base, stale_tree, expired); else the reason of its refused merge request (release_unapproved, release_untrusted, release_expired, release_stale, ...); else why a stored approval no longer counts (key_not_allowlisted: its key is no longer allowlisted by the device; key_retired: its sign-in passkey was removed or its dedicated approval passkey retired)",
           "anyOf": [
             {
               "type": "string",
