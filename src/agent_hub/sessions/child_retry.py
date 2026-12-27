@@ -335,11 +335,10 @@ def fitting(
     child (`agent_hub.operations.placement.with_room`) and - for a child that took the subagent setting (`setting`) -
     announced `model.access_order` (`agent_hub.operations.placement.outdated_for_setting`). Each condition is read for
     all candidates at once (`following`, `placement.with_room`), so its statements do not grow with the number of
-    candidates (ADR-1191); `here` adds at most one probe of the parent's device row, only for a first child of its
-    task's program while that device is among the candidates left, so its statements do not grow with them either."""
+    candidates (ADR-1191); `here` adds one probe of the parent's device row for a first child of its task's program,
+    whether that device is among the candidates or not, so the statements do not depend on them either."""
     taking = following(connection, candidates, SUBAGENT_RETRY if attempt else CAPACITY_MOVE)
-    first = not attempt and not own_program and any(item.device_id == parent_device for item in taking)
-    allowed = here(connection, parent_device, first)
+    allowed = here(connection, parent_device, not attempt and not own_program)
     others = [item for item in taking if item.device_id != parent_device or allowed]
     if setting:
         others = following(connection, others, MODEL_ACCESS_ORDER)
@@ -348,8 +347,7 @@ def fitting(
 
 def here(connection: Connection, parent_device: str, first: bool) -> bool:
     """Whether a child placed after its registration may go to its parent's device (`fitting`, ML-17 part (a)): only a
-    first child of its task's program that waits since its registration (`first`; `fitting` sets it only while the
-    parent's device is among the candidates left, else no statement runs), never an attempt after a refusal
+    first child of its task's program that waits since its registration (`first`), never an attempt after a refusal
     (its request was completed by the refused child's start, so the parent's runner holds none to start it from) and
     never a review child of its own program (ADR-1882), and only when the parent's device announced
     `subagent.placed_here` (`SUBAGENT_HERE`, one probe of its row or the row `agent_hub.device.row` keeps)."""
