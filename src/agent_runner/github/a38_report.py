@@ -115,7 +115,7 @@ async def check(ctx: OperationContext, client: GitHubClient, repo: str, number: 
     try:
         reasons = await asyncio.to_thread(reasons_sync, api, repo, number, body, poster)
     except a38.Transient as transient:
-        raise transient.error from None
+        raise transient.taken() from None
     if reasons:
         ctx.context.log.write(
             f"runner.github a38_report operation_id={ctx.operation.id} posted=false reasons={len(reasons)}\n"
