@@ -292,7 +292,7 @@ Size limits from `04-crypto.md` E8.
   - Columns: title only in `task.meta` events, the main agent's name only in `task.agent_name` events
   - Columns: `open_todos` integer NOT NULL default 0, CHECK `task_open_todos` 0 to 200 (migration `20261223134000_pull_records`, [pull request records](../pull-request-records.md)): the open rows of `task_todo_item` of the task, changed only by `agent_hub.records.store` in the transaction of the to-do, so no read counts
   - Column `opener_id` uuid NULL (ADR-1010 section 3, hub migration `20261226141110_task_opener`): the author of the task's first `task.meta` by a user or an agent in its workgroup, written with the task and never changed; no foreign key, as `owner_id`.
-    NULL for a task captured by `person.request` or `task.capture`, for one without such an event and for an older one until the job `costs.openers` has entered it (`agent_hub.costs.openers`, 200 tasks per transaction); the reads of the costs then look the event up.
+    NULL for a task captured by `person.request` or `task.capture`, for one without such an event and for an older one until the job `costs.openers` has entered it (`agent_hub.costs.openers`, 200 tasks per step); the reads of the costs then look the event up.
     Exported with the task.
 - Table: `org_task_handling`
   - Columns: `org_id` PK (no FK), `orchestrator_model`, `executor_model`, `session_model` (model IDs, 1-128 characters), `default_handling` CHECK in (`todo`,`session`,`orchestrator`), `set_by`, `set_at`; writer grants SELECT, INSERT, UPDATE; history trigger `org_task_handling_history` (hub migration `20261212092241_task_handling`, ADR-1012 §4)
@@ -1966,6 +1966,7 @@ The backup exports none of them: a restored hub projects its audit again.
     `declared_class` NULL (`bugfix`, `feature_off`, `tests`, `class_declaration`), `declared_switches` text[], `text_seq` NULL, `text_digest` bytea (32), `fact_digest`, `seq` NULL, `as_of`, `written_at`, `source`; index (`head_sha`)
   - Notes: a pull request of the mirror (ADR-2032 S3a), from `pull_request` deliveries under the order rule of `as_of` (its `updated_at`); its title and text are no columns: `text_seq` names the delivery that holds them and `text_digest` their SHA-256, and the declared auto-merge class is derived from the text at projection (`agent_hub.automerge.declared`);
     class `projection`, not exported
+  - The names of the GitHub quota over time take the login of an account from its newest pull request (`agent_hub.github_budgets.quota.LOGINS`), by the index `gh_pull_author` (`20261227093000_github_quota_names`).
 - Table: `gh_pull_event`
   - Columns: `id` uuid PK, `pull_id`, `repository_id`, `number`, `action`, `at`, `actor_id` NULL, `actor_login` NULL, `detail` NULL, `seq` NULL, `written_at`, `source`, `owner` NULL (an event of before ADR-2032 S3b, which no reader reads); UNIQUE index (`pull_id`, `owner`, `action`, `at`, `actor_id`, `detail`) NULLS NOT DISTINCT
   - Notes: one action of a pull request a delivery named (ADR-2032 S3a), the sender as its actor; the same event over a second hook is one row, and so is an identical action of the same actor in the same second (a limit until the import of S3c reads the timeline);
