@@ -481,7 +481,8 @@ def test_a_further_record_is_opened_as_the_kind_the_caller_asks_for(account: Acc
 
 def test_a_further_login_whose_renewal_is_due_is_not_moved(account: Account) -> None:
     _with_key(account)
-    rid = account.own("seat@example.com", PROGRAM, **_login(expires_in=60))
+    login = {name: value for name, value in _login(expires_in=60).items() if name != "kind"}
+    rid = account.own("seat@example.com", PROGRAM, **login)
     with pytest.raises(PlatformError) as refused:
         orgsubs.transfer(account, _one_args(account, rid), None)  # type: ignore[arg-type]
     assert (refused.value.fields["reason"], account.hub.jobs) == ("renewal_due", {})
@@ -939,7 +940,7 @@ def test_refused_arguments_and_a_missing_key(account: Account) -> None:
 def _expiry(seconds: float) -> str:
     from datetime import UTC, datetime, timedelta  # noqa: PLC0415
 
-    return (datetime.now(UTC) + timedelta(seconds=seconds)).isoformat().replace("+00:00", "Z")
+    return (datetime.now(UTC) + timedelta(seconds=seconds)).isoformat(timespec="milliseconds").replace("+00:00", "Z")
 
 
 def _login(refresh: str = "r1", *, expires_in: float = 6 * 3600) -> Json:
