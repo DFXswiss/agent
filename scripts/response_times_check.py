@@ -18,10 +18,10 @@ A row whose `ignored_until` lies ahead, by at most 30 days, holds nothing back, 
 its result and its end. A time further ahead or one that cannot be read does not pass.
 
 A duration over `BUDGET_MS` (rule E-87) does not decide this check, but every report names each one with its count. A
-row holds the slowest request of its last fed log. Every endpoint with a request over the bound in the last log fed for
-it (`request-counts.csv` beside the file, when it is there) is named with its counts as well, also when a later single
-measurement was within the bound. A row without a route decides nothing either and is named as well;
-`tests/platform/test_response_times.py` refuses it.
+row holds the slowest request of its last fed log. Every endpoint with a request over the bound in the last log of
+more than one request fed for it (`request-counts.csv` beside the file, when it is there) is named with its counts as
+well, also when a later single measurement was within the bound. A row without a route decides nothing either and is
+named as well; `tests/platform/test_response_times.py` refuses it.
 
 Output: the first line is a message of at most 140 characters, for a commit status; then a summary in Markdown. `--json`
 writes the verdict for programs, with every route of each reason: those are the measurements that are due. Exit code: 0
@@ -101,7 +101,7 @@ class Verdict(NamedTuple):
     ignored: dict[str, tuple[str, datetime]]
     """The ignored routes, each with its result and the time it counts again."""
     logs: Mapping[str, Any] = MappingProxyType({})
-    """The counts of the routes whose last fed log had a request over `BUDGET_MS`."""
+    """The counts of the routes whose last fed log of more than one request had one over `BUDGET_MS`."""
 
     @property
     def passed(self) -> bool:
@@ -201,7 +201,7 @@ def summary(verdict: Verdict) -> str:
     lines += ["", f"## {len(verdict.over)} over {BUDGET_MS:.0f} ms", "", "They do not decide this check.", ""]
     lines += [f"- `{name}`: {ms} ms" for name, ms in verdict.over.items()]
     if verdict.logs:
-        words = f"with requests over {BUDGET_MS:.0f} ms in their last fed log"
+        words = f"with requests over {BUDGET_MS:.0f} ms in their last fed log of more than one request"
         lines += ["", f"## {len(verdict.logs)} {words}", "", "They do not decide this check.", ""]
         lines += [
             f"- `{name}`: {count.over} of {count.requests} requests, the newest of {times.written(count.measured_at)}"

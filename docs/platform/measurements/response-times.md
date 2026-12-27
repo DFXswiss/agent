@@ -7,7 +7,8 @@ This page says what a row means where the row alone does not tell it; a note hol
 ## A fed log of the hub
 
 - `scripts/response_times.py` judges an endpoint by the slowest request of the fed log, because the bound of 100 ms holds for every single request.
-- `request-counts.csv` beside the list keeps how many requests the endpoint had in its last fed log and how many were over 100 ms; the first feed creates it.
+- `request-counts.csv` beside the list keeps how many requests the endpoint had in its last fed log of more than one request and how many were over 100 ms; the first feed creates it.
+  A log with a single request of the endpoint, from a test VM or from production, writes no count: its row says everything, a slow one is named when it is fed, and the older count stays with its own time.
 - A feed says something only about the requests in its window, so the window covers 24 hours, a whole day with its peak.
   The hub's container log holds only a few minutes, so the operator follows it for that time: `timeout 24h docker logs --timestamps --follow <hub container> 2>&1 | python3 scripts/response_times.py`.
   The command only reads the log, and the script writes once, at the end.

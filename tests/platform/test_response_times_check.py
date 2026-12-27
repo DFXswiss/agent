@@ -145,8 +145,8 @@ def test_the_requests_over_the_bound_of_a_fed_log_are_named_and_do_not_decide(
     assert out(root)["logs_over_budget"] == {A: {"requests": 2223, "over": 859, "measured_at": LIMIT}}
     named = f"- `{A}`: 859 of 2223 requests, the newest of {LIMIT}\n"
     assert (
-        f"## 1 with requests over 100 ms in their last fed log\n\nThey do not decide this check.\n\n{named}"
-        in capsys.readouterr().out
+        "## 1 with requests over 100 ms in their last fed log of more than one request\n\n"
+        f"They do not decide this check.\n\n{named}" in capsys.readouterr().out
     )
     counts.write_text(head + "broken\n", encoding="utf-8")
     assert judged(root, *ROWS) == 2

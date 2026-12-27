@@ -171,8 +171,8 @@ CONTROL_SCRIPTS = {
     "scripts/heavy_tests.py": "d74b82d9a50aa4b4917fe19ea4145044f6aa40dede17d17a6d3ef361e79f4b77",
     "scripts/last_test_results.py": "a1e01b92bb199d46a87092d01e8f5f74a4ddcaccd8d9bece8612899b93358511",
     "scripts/measure_response_time.py": "e2b0fea77b1b418610f8cc5fdcec6255e2046bbc77409070cd516ff050ba0a66",
-    "scripts/response_times.py": "094603783ff1065f53713fd30b3cf98b7766626b6dd76c55e6cb7ef1b968e5f0",
-    "scripts/response_times_check.py": "786d282f76581e8a64903b5e2440dffb59fba06e742af51d67487174b9f52433",
+    "scripts/response_times.py": "6fafd6894e9a0a4d5ce155917ddbcf74bd60d6ae89882d6697df54c4ccb073a0",
+    "scripts/response_times_check.py": "46a7f3ce88e9e9f63d36f8e608c0761b79c9285441602b0e4b68dd9f542a7d3d",
     "scripts/response_times_recorder.py": "29c0dc827adfc8fdb1283a9217da2361bede03b558ce17805e19436963decbb2",
     "tests/platform/hub_call_inventory.py": "a2c7f131311035e4c2af899f091b4d363050bab5eb095dad7fb5cdc5d29e317f",
 }

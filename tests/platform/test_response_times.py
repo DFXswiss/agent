@@ -158,6 +158,49 @@ def test_the_shorter_of_two_logs_with_one_end_never_hides_the_slow_request_of_th
         assert path.with_name(times.COUNTS).read_text(encoding="utf-8") == counted
 
 
+@pytest.mark.parametrize(
+    ("one", "two", "ms", "count"),
+    [
+        (("3.0", "5.0"), ("300.0", "5.0"), "300.0", "2,1"),
+        (("3.0", "5.0"), ("300.0",), "300.0", ""),
+        (("120.0", "130.0", "5.0"), ("300.0", "5.0"), "300.0", "2,1"),
+        (("300.0", "5.0"), ("300.0", "200.0", "5.0"), "300.0", "3,2"),
+        (("7.0", "5.0"), ("7.0", "6.0", "5.0"), "7.0", "3,0"),
+    ],
+)
+def test_of_two_logs_with_one_end_the_count_never_contradicts_the_row(
+    tmp_path: Path, one: tuple[str, ...], two: tuple[str, ...], ms: str, count: str
+) -> None:
+    """In both orders of the feeds and of the sides of a merge."""
+    end = "2026-12-24T10:00:09.000Z"
+    path, counts = tmp_path / "response-times.csv", tmp_path / times.COUNTS
+    row = f"GET /v1/me,{ms},{end},\n"
+    counted = COUNTS + (f"GET /v1/me,{count},{end}\n" if count else "")
+
+    def held() -> str:
+        return counts.read_text(encoding="utf-8") if counts.exists() else COUNTS
+
+    for logs in ((one, two), (two, one)):
+        rows, numbers = [], []
+        for log in logs:
+            feed = [
+                line(f"2026-12-24T10:00:0{10 - len(log) + at}Z", "GET", "/v1/me", took) for at, took in enumerate(log)
+            ]
+            path.unlink(missing_ok=True)
+            counts.unlink(missing_ok=True)
+            rows.append(run(tmp_path, None, *feed)[1].removeprefix(HEADER))
+            numbers.append(held().removeprefix(COUNTS))
+            if len(rows) == 1:
+                first = feed
+        run(tmp_path, None, *first)  # onto the second log
+        assert (path.read_text(encoding="utf-8"), held()) == (HEADER + row, counted)
+        for file, head, (ours, base) in ((path, HEADER, rows), (counts, COUNTS, numbers)):
+            file.write_text(f"{head}<<<<<<< ours\n{ours}=======\n{base}>>>>>>> base\n", encoding="utf-8")
+        assert option(path, "--resolve") == 0
+        assert row in path.read_text(encoding="utf-8")
+        assert held() == counted
+
+
 def test_a_log_with_slow_requests_is_named_also_when_a_newer_row_stays(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:

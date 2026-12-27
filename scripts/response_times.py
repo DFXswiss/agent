@@ -28,12 +28,13 @@ ignored; a `hub.request` line without a timestamp in front or with a field that 
 standard error. Standard library only.
 
 Every endpoint with a request over `BOUND_MS` in the fed log is named on standard error with its count, also when a
-newer row stays. `request-counts.csv` beside the file keeps, for each endpoint, how many requests its last fed log had,
-how many of them were over `BOUND_MS` and the time of the newest one (columns
+newer row stays. `request-counts.csv` beside the file keeps, for each endpoint, how many requests its last fed log of
+more than one had, how many of them were over `BOUND_MS` and the time of the newest one (columns
 `endpoint,requests,over_100_ms,measured_at`, with the blank lines of the file). A single request, such as the one line
-of a test VM, writes no count: its row says everything, and the count of the last log stays. The counts have a file of
-their own because the readers of the response times (the hub, the release gate, the merge of the lists) refuse a file
-with other columns.
+of a test VM, writes no count: its row says everything, and the count of the last log stays. Of two counted logs that
+end at the same time, the row and the count come from the same one, and a count of that time without a request over the
+bound goes when a single request puts the row over it. The counts have a file of their own because the readers of
+the response times (the hub, the release gate, the merge of the lists) refuse a file with other columns.
 
     python3 scripts/response_times.py --routes
 
@@ -97,7 +98,7 @@ FILE = ROOT / "docs" / "platform" / "measurements" / "response-times.csv"
 PRODUCTION = "production-values.csv"
 """The file beside it with production's values over the bound, in the same form without the last column."""
 COUNTS = "request-counts.csv"
-"""The file beside it with the requests of each endpoint's last fed log; it is there once a log was fed."""
+"""The file beside it with the requests of each endpoint's last fed log of more than one; there once a log was fed."""
 COUNT_HEADER = ("endpoint", "requests", "over_100_ms", "measured_at")
 ROUTES = Path("docs", "platform", "hub-call-inventory", "routes")
 """The route files of the hub call inventory, below the root of a checkout: one per route and method of the hub."""
@@ -240,11 +241,19 @@ def replaces(row: Row, held: Row | None) -> bool:
     return row.measured_at == held.measured_at and float(row.duration_ms) > float(held.duration_ms)
 
 
-def later(count: Count, held: Count | None) -> bool:
-    """Whether `count` replaces `held`: when it is newer, or of the same time and of more requests."""
+def later(count: Count, row: Row | None, held: Count | None, before: Row | None) -> bool:
+    """Whether `count` replaces `held`; `row` and `before` are the rows beside them. It does when it is newer. Of the
+    same time, the log with the slower request counts, as it decides the row (`replaces`), then the one with more
+    requests over the bound, then the one with more requests."""
     if held is None or newer(count, held):
         return True
-    return count.measured_at == held.measured_at and count.requests > held.requests
+    if count.measured_at != held.measured_at:
+        return False
+    if row is not None and before is not None and row.measured_at == before.measured_at == count.measured_at:
+        slowest, other = float(row.duration_ms), float(before.duration_ms)
+        if slowest != other:
+            return slowest > other
+    return (count.over, count.requests) > (held.over, held.requests)
 
 
 def inventory() -> ModuleType:
@@ -470,9 +479,23 @@ def resolved(text: str, routes: Iterable[str]) -> list[Row]:
     return sorted(rows, key=order)
 
 
-def counted(held: Mapping[str, Count], found: Mapping[str, Count]) -> dict[str, Count]:
-    """The counts after those of `found` that replace theirs (`later`)."""
-    return {**held, **{name: count for name, count in found.items() if later(count, held.get(name))}}
+def counted(
+    held: Mapping[str, Count], before: Mapping[str, Row], found: Mapping[str, Count], rows: Mapping[str, Row]
+) -> dict[str, Count]:
+    """The counts `held` beside the rows `before`, after those of `found` beside `rows` that replace theirs
+    (`later`)."""
+    won = dict(held)
+    for name, count in found.items():
+        if later(count, rows.get(name), held.get(name), before.get(name)):
+            won[name] = count
+    return won
+
+
+def beside(counts: Mapping[str, Count], rows: Iterable[Row]) -> dict[str, Count]:
+    """The `counts` without those that name no request over the bound although the row of the same time is over it: a
+    single request, which writes no count, decided that row."""
+    slow = {(row.endpoint, row.measured_at) for row in rows if row.measured_at is not None and not within(row)}
+    return {name: count for name, count in counts.items() if count.over or (name, count.measured_at) not in slow}
 
 
 def order(row: Row | Count) -> tuple[str, str]:
@@ -600,8 +623,9 @@ def update(
                 print(f"production value kept: {name}: {held[name].duration_ms} ms, test VM {tested} ms")
         else:
             logs = {name: count for name, count in counts.items() if name in wanted and count.requests > 1}
-            store_counts(path, before, counted(before, logs))
         rows = merged(held, {name: row for name, row in found.items() if name in wanted})
+        if not keep:
+            store_counts(path, before, beside(counted(before, held, logs, found), rows))
         store(path, rows)
     added = sum(1 for row in rows if row.endpoint not in held)
     replaced = sum(1 for row in rows if row.endpoint in held and row != held[row.endpoint])
@@ -634,10 +658,12 @@ def resolve(path: Path, routes: Iterable[str]) -> None:
     wanted = set(routes)
     counts = path.with_name(COUNTS)
     with alone(path):
-        rows = resolved(path.read_text(encoding="utf-8"), wanted)
+        text = path.read_text(encoding="utf-8")
+        rows = resolved(text, wanted)
         if counts.exists():
+            ours, _, theirs = (read(side) for side in sides(text))
             mine, _, base = sides(counts.read_text(encoding="utf-8"))
-            both = counted(read_counts(mine), read_counts(base))
+            both = beside(counted(read_counts(mine), ours, read_counts(base), theirs), rows)
             put(counts, counts_text(count for name, count in both.items() if name in wanted))
         store(path, rows)
 
