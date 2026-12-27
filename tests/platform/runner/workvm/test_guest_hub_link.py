@@ -19,6 +19,7 @@ import pytest
 from agent_runner.relay.grants import TOKEN_RE
 from agent_runner.store.migrate import migrate
 from agent_runner.sync.http import HubRefusal, HubTransportError
+from agent_runner.vm import guest_hub
 from agent_runner.workvm import jobs, service
 from agent_runner.workvm.manager import GuestGrant, GuestState, WorkVms
 from agent_runner.workvm.records import WorkVm
@@ -116,8 +117,13 @@ def test_the_devices_forms_of_the_guest_link_answers_are_the_contracts() -> None
     common = json.loads((REPO_ROOT / "contracts" / "common.json").read_text(encoding="utf-8"))["$defs"]
     assert grant["properties"]["code"] == {"$ref": "../common.json#/$defs/b64u_32"}
     assert common["b64u_32"]["pattern"] == f"^{TOKEN_RE.pattern}$"  # the relay grants' form, reused
-    assert entry["properties"]["vm_id"] == {"$ref": "../common.json#/$defs/workvm_id"}
+    # a session VM's ID comes only on `?kind=session`, which `agent_runner.vm.guest_hub` reads with its own form; the
+    # work VM pass names no kind, so its answer holds work VMs alone and `service.GUEST_VM_ID` stays that one form
+    assert entry["properties"]["vm_id"] == {
+        "oneOf": [{"$ref": "../common.json#/$defs/workvm_id"}, {"$ref": "../common.json#/$defs/vm_id"}]
+    }
     assert common["workvm_id"]["pattern"] == f"^{service.GUEST_VM_ID.pattern}$"
+    assert common["vm_id"]["pattern"] == f"^{guest_hub.VM_ID.pattern}$"
 
 
 def test_a_link_is_asked_for_with_the_vm_and_answered_as_the_stdin_of_the_ask() -> None:

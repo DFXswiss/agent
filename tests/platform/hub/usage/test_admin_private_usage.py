@@ -20,7 +20,7 @@ from agent_hub.subscriptions import shared
 from tests.platform.hub.conftest import HubDatabase, hub_environ
 from tests.platform.hub.orgs.support import Actor, new_id
 from tests.platform.hub.usage.support import Meter
-from tests.platform.hub.usage.test_subscription_usage import _push, _record, _use
+from tests.platform.hub.usage.test_subscription_usage import _push, _record, _second, _use
 
 WITHOUT = Switches("local", frozenset(FEATURES) - {ADMIN_PRIVATE_ACCESSES})
 MEMBER = "INSERT INTO hub.org_member (org_id, principal_id, kind, role, joined_seq) VALUES (%s, %s, %s, %s, 0)"
@@ -154,7 +154,7 @@ def test_the_use_is_kept_on_the_record_with_the_private_organization(meter: Mete
     assert access == "shared"
     # the record's owner (a member of the organization) sees the person's use: IDs and figures, no workgroup or
     # organization of the private one, which the owner does not read
-    owned = reader.browser.get("/v1/me/subscriptions/usage?period=week").json()
+    owned = reader.browser.get(f"/v1/me/subscriptions/usage?period=week&subscription={record}").json()
     [entry] = [item for item in owned["subscriptions"] if item["subscription_id"] == record]
     [person] = entry["people"]
     assert (person["user_id"], person["requests"]) == (admin.id, 1)
@@ -187,6 +187,16 @@ def test_the_use_is_kept_on_the_record_with_the_private_organization(meter: Mete
     _role(meter, org, admin.id, "member")
     assert _push(meter, session, record) == ("ok", None)
     assert [row[5] for row in _kept(meter)] == [2]
+
+
+def test_the_use_of_the_organizations_second_program_subscription_is_kept_as_well(meter: Meter) -> None:
+    admin, org = meter.scene.admin, meter.desk.org
+    private = _private(meter, admin)
+    record = _second(meter, org, organization=True)
+    _task, session = _session_in(meter, private, admin)
+    assert _push(meter, session, record) == ("ok", None)
+    assert _kept(meter) == [(record, org, admin.id, private, session, 1)]
+    assert meter.rows("SELECT access FROM hub.token_usage WHERE session_id = %s", session) == [("shared",)]
 
 
 @pytest.mark.parametrize("switches", [WITHOUT], ids=["admin-private-off"])

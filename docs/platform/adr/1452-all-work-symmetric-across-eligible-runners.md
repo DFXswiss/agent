@@ -3,13 +3,14 @@
 Status: Accepted (2026-12-16; the owner's change of the automatic placement objective, through the task owner's agent).
 Amends [ADR-819](819-one-load-score-per-device.md) sections 4, 7 and 11 and its open decision 3, [ADR-1284](1284-the-least-strained-device-first.md) decision 2 and 3 (the order after the strain), [ADR-631](631-a-task-moves-off-a-device-short-of-room.md) section 7 (the child's device) and [ADR-538](538-a-runner-is-only-hardware.md) section 4c point 4 (the device of a central build).
 Changes the rule [E-71](../KONZEPT.md#e-71) as recorded there on 2026-12-16.
+Amended by [ADR-3028](3028-a-new-session-joins-a-running-session-vm-of-its-program.md) (2026-12-26): a new session joins a running session VM of its workgroup and program first; the order below decides among the devices that offer the same.
 Since rule [E-92](../KONZEPT.md#e-92) (2026-12-19, [ADR-1774](1774-every-vm-is-self-contained-and-placed-independently.md)) the "required affinity" of a session's work VMs, browser VMs, test runs and CI VMs below and the binding of a child to its parent are implementation gaps (ADR-1774 section 5), not decisions; the text below records the built state.
 The owner's sharpening of [E-78](../KONZEPT.md#e-78) point 6 of 2026-12-22 (ADR-2020 D-2020-14) makes every such binding an open deviation, never a rule, also the preference of a child for its parent's device; packages ML-17 to ML-20 of [runner-host-inventory.md](../runner-host-inventory.md) end them.
 
 - [KONZEPT](../KONZEPT.md): [E-71](../KONZEPT.md#e-71), [E-78](../KONZEPT.md#e-78), [E-76](../KONZEPT.md#e-76), [E-89](../KONZEPT.md#e-89)
 - Deviates from DESIGN.md: no
 - Summary: Every automatic placement of the hub takes the eligible device with the fewest active and reserved work units once it takes the work, counted across every organization and weighted by the cores when every device reports them; the load score of ADR-819 orders only equal occupancies, and equal devices take turns instead of the smallest device ID winning.
-  Placements count one after another under the global audit lock, so a burst between two heartbeats spreads.
+  Placements count one after another under the placement lock, so a burst between two heartbeats spreads.
   A balancing step of the job `capacity.rebalance` moves idle main sessions through the release protocol of ADR-631 where that makes the distribution clearly more even, never a running turn, a live work VM or bound work.
 
 (Numbered after its pull request, `adr/README.md`.)
@@ -48,7 +49,8 @@ Every path of the hub that gives a device work, and what this decision does with
     That judgment is stricter than `placement.order`, which judges without the strain point and without the expected work VMs (`capacity.room.eligible`).
     `choose` leaves out a strained device while an unstrained one passed the points before it (point 7), counts in a device's room the work VMs a new session lets expect (ML-22: their disk and their RAM, `Candidate.fit` with `expect_work`), and prefers the devices that open a subscription the session may run on (point 2a).
     So an unstrained device that took a child's first placement may be full for the sweep; the sweep then takes another device it judges with room, or the child waits (`test_child_independent_placement.py`, the scene of the expected work VMs).
-    Both still leave the parent's device out (its runner starts no child it did not request, an open part of V5).
+    Both judge the parent's device like any other once its runner announced `subagent.beside` ([ADR-2928](2928-a-device-takes-work-by-what-its-disk-really-holds.md)); an older one is left out, because it starts no child it did not request in that moment.
+    The attempt leaves the device its start failed on out while another one has room.
 - Path: a move of ADR-631 off a short device and the queue moves of ADR-953 and ADR-1284 (`capacity.room.plan`, `pick`)
   - Now: the targets in the occupancy order; the moves themselves and their rules are unchanged.
 - Path: a central image build (`centralbuilds.store.device_for`)
@@ -97,7 +99,8 @@ A hash of the work's key was considered and left: keyed on a random task ID it g
 
 `load.refreshed` reads the units after the placement lock (`agent_hub.scheduler.occupancy.LOCK`), right before each decision.
 A second placement waits for the first one's commit and counts it.
-It is a lock of its own since #2805 (until then it was the global audit lock): every booking that appends audit rows takes the audit lock first and the placement lock after it, and the judgement of a work start, which appends none, takes the placement lock alone.
+It is a lock of its own since #2805 (until then it was the global audit lock): every booking that appends audit rows takes the audit lock first and the placement lock after it.
+The judgement of a work start (#2805) and the placement of a waiting session ([ADR-2964](2964-a-placement-never-waits-for-the-audit-lock.md)), which append none, take the placement lock alone.
 Every booking takes this one lock, so no two of them take the same room, and the one order leaves no circle (`agent_hub.scheduler.occupancy`, "Lock order").
 The one lock order of the hub puts the audit lock after the organization's rows and before the scope heads and the rows of tasks (`agent_hub.workitems.store.LOCK_ORDER`, amended by #3075; it stood last before), so a booking of such a writer decides only after the events of its transaction.
 The creation of a task therefore appends its events first and places its main session after them (`agent_hub.tasks.service.create_task`, recorded by `tests/platform/hub/workitems/test_lock_order.py`), as a follow-up prompt already did.

@@ -2018,12 +2018,12 @@
   "label_forbidden": {
     "en": {
       "title": "The label ci is set only after Review 1",
-      "body": "The platform adds the label ci to a pull request only once a defect-free Review 1 comment names its current head, and never to an issue. Removing ci, or keeping a ci that is already there, is allowed.",
+      "body": "The platform adds the label ci to a pull request only once a defect-free Review 1 counts for its current head, also one kept from an earlier head, and never to an issue. Removing ci, or keeping a ci that is already there, is allowed.",
       "action": "Leave ci out of the labels; a person sets it on GitHub when needed."
     },
     "de": {
       "title": "Das Label ci erst nach Review 1",
-      "body": "Die Plattform setzt das Label ci auf einen Pull Request erst, wenn ein mängelfreier Review-1-Kommentar seinen aktuellen Head nennt, und nie auf ein Issue. ci zu entfernen oder ein schon gesetztes ci zu behalten ist erlaubt.",
+      "body": "Die Plattform setzt das Label ci auf einen Pull Request erst, wenn ein mängelfreier Review 1 für seinen aktuellen Head gilt, auch ein von einem früheren Head übernommener, und nie auf ein Issue. ci zu entfernen oder ein schon gesetztes ci zu behalten ist erlaubt.",
       "action": "Lass ci aus den Labels weg; eine Person setzt es bei Bedarf auf GitHub."
     }
   },
@@ -2073,6 +2073,18 @@
       "title": "Nur eine Anweisung kann das einschalten",
       "body": "Ein Agent, der in einer Session arbeitet, schaltet eine Arbeitsweise nur ein, wenn die Anweisung einer Person das verlangt.",
       "action": "Verlange die Arbeitsweise in deiner Anweisung an die Aufgabe."
+    }
+  },
+  "mode_stays_on": {
+    "en": {
+      "title": "The working mode stays on",
+      "body": "A session cannot switch the coordinator off while its task has an open pull request.",
+      "action": "Let the session work on, or switch the working mode off yourself on the task page."
+    },
+    "de": {
+      "title": "Die Arbeitsweise bleibt an",
+      "body": "Eine Session kann den Koordinator nicht ausschalten, solange ihre Aufgabe einen offenen Pull Request hat.",
+      "action": "Lass die Session weiterarbeiten oder schalte die Arbeitsweise selbst auf der Aufgabenseite aus."
     }
   },
   "mode_not_instructed": {
@@ -2125,14 +2137,14 @@
   },
   "merge_release_base": {
     "en": {
-      "title": "Releases are merged by a person",
-      "body": "The platform merges no pull request into staging or main and no release pull request from develop, staging or main, whatever its checks say.",
-      "action": "A person merges the release at GitHub."
+      "title": "A session merges no release",
+      "body": "A session merges no pull request into staging or main and no release pull request from develop, staging or main, whatever its checks say.",
+      "action": "A locally connected agent or the hosted orchestrator merges a release into staging with a release grant; only a person merges into main."
     },
     "de": {
-      "title": "Releases merget eine Person",
-      "body": "Die Plattform merget keinen Pull Request nach staging oder main und keinen Release-Pull-Request aus develop, staging oder main, egal was seine Prüfungen sagen.",
-      "action": "Eine Person merget das Release bei GitHub."
+      "title": "Eine Session merget kein Release",
+      "body": "Eine Session merget keinen Pull Request nach staging oder main und keinen Release-Pull-Request aus develop, staging oder main, egal was seine Prüfungen sagen.",
+      "action": "Ein lokal verbundener Agent oder der gehostete Orchestrator merget ein Release mit einer Release-Freigabe nach staging; nach main merget nur eine Person."
     }
   },
   "runner_not_updated": {

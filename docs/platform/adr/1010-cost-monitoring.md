@@ -153,7 +153,11 @@ its own name in the member list.
 The author of a task's first `task.meta` never changes: no `task.meta` is ever changed or removed (the table refuses both, and no retention takes one), a new one comes after it in the order of `scope_seq`, and a task never leaves its workgroup.
 Looking it up in `hub.event` for every task without an assignee took 15 to 17 ms for the 18,400 tasks of one request, so the hub keeps it in `hub.task.opener_id` (hub migration `20261226141110_task_opener`).
 It is written in the statement that creates the task, by the same SQL as the lookup (`agent_hub.costs.attribution.first_meta`).
-The migration fills nothing: the job `costs.openers` goes over all tasks once a day, 200 per transaction, and enters the opener where it is missing (4.5 ms per step in the median and 21 ms at most, with a pause of 50 ms after each step that entered one).
+The migration fills nothing: the job `costs.openers` goes over all tasks once a day, 200 per step, and enters the opener where it is missing, with a pause of 50 ms after each step that found one to enter.
+A step reads the missing openers without a lock.
+Only when there is one does it write, in a short transaction of its own that takes the global audit lock before the task rows, the lock order of every writer of `hub.task` (`agent_hub.sessions.taskstate`).
+It only tries that lock and never waits for it; what it could not enter, a later pass enters.
+At 36,800 tasks without an opener a write held the audit lock 5.7 ms in the median and 8.0 ms at most, and a read took at most 2.4 ms.
 Until then the read looks the event up as before, so every answer is right at any time and the same to the byte.
 A captured task and a task without such an event keep no opener.
 

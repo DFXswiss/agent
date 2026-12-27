@@ -44,7 +44,11 @@ Per event, in order (the first failing check gives the code, 03-api.md section 1
 
 What these checks read is read for every event of the call at once, not per event (ADR-1191): the stored events with
 the call's IDs (E9, one read, `_known`), the platform state (once per call, `_Logs`), and the sessions of its session
-events and the current epochs of its scopes (E7 and E6, one read each, `_Facts`), each by its primary key.
+events and the current epochs of its scopes (E7 and E6, one read each, `_Facts`), each by its primary key. These reads
+and the lock of the org rows go out in one pipeline (`_ask`), in this order: the stored events, the org rows (sorted),
+the sessions, the epochs with the head of the platform log. The server runs one after the other, each with a snapshot of
+its own (READ COMMITTED), so what follows the org rows is read once they are held, as when each was sent after the
+answer before it; the call waits once for all of them instead of once for each.
 
 Then storage: the org rows of the call are held `FOR SHARE` in sorted order, and the row of every new event - its
 extracted columns of 02-data-model.md section 2.3, its decoded bytes and its audit row - is built (`_prepare`) before
@@ -58,8 +62,8 @@ not a unique violation, and the seqs taken for it are given back at once, `GIVE_
 `ci.check` is checked again, also against the earlier new `ci.check` events of the same call,
 which are not stored yet (`_check_locked`); the new events of each scope
 take the next `scope_seq`s in their order (gapless per scope: a rollback undoes the increment), and their rows are
-inserted with a `pg_notify` each on `agent_hub.events.notify.CHANNEL` (delivered by PostgreSQL only at commit, in the
-order of the events) in one statement (`_write`). Then the audit row `event.append`
+inserted in one statement (`_write`); each event is notified on `agent_hub.events.notify.CHANNEL` when the transaction
+is committed, by the live bus of the process or, without one, by that statement. Then the audit row `event.append`
 (metadata only; not for the kinds of `agent_hub.audit.eventbatch.BATCHED_KINDS`, which the audit job summarises; the
 rows of every event of the call appended at once after the last event, `append_audits`: one lock, one head read and
 one insert, in the order of the events, ADR-1191). Last, the registered post-processors run in the same transaction
@@ -85,6 +89,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Callable, Mapping, Sequence
+from contextlib import nullcontext
 from dataclasses import dataclass, field, replace
 from datetime import datetime
 from typing import Any, cast
@@ -237,11 +242,12 @@ SESSIONS = (
 """The sessions of the session events of a call, in one read by the primary key (`_Facts`): E7 for all of them."""
 EPOCHS = (
     "SELECT s.scope, s.scope_id, (SELECT e.created_at FROM hub.scope_epoch e WHERE e.scope = s.scope"
-    " AND e.scope_id = s.scope_id ORDER BY e.epoch DESC LIMIT 1)"
-    " FROM unnest(%s::text[], %s::uuid[]) AS s (scope, scope_id)"
+    " AND e.scope_id = s.scope_id ORDER BY e.epoch DESC LIMIT 1), h.seq, h.entry_hash"
+    f" FROM unnest(%s::text[], %s::uuid[]) AS s (scope, scope_id) LEFT JOIN ({logs.PLATFORM_HEAD}) h ON true"
 )
 """The receipt time of the current epoch of every scope of a call (E6 grace period; null for an unknown scope), in one
-read by the primary key (`_Facts`)."""
+read by the primary key (`_Facts`), each row with the stored head of the platform log (null while that is empty), which
+the call needs as well (`_Logs`)."""
 
 
 def _as_uuid(value: object) -> UUID | None:
@@ -259,23 +265,34 @@ class _Facts:
     (`session_device`), so its answer stays the same."""
 
     def __init__(self, connection: Connection, headers: Sequence[Mapping[str, object]]) -> None:
+        """Send the two reads (in the pipeline of `_ask`); `read` takes their answers."""
         self._connection = connection
         sessions = sorted(
             {key for h in headers if h["kind"] in SESSION_KINDS and (key := _as_uuid(h["session"])) is not None}
         )
-        self._sessions: dict[UUID, tuple[UUID, UUID, Any, bool, Any]] = {}
-        if sessions:
-            for session, task, wg, device, moved, ended in connection.execute(SESSIONS, (sessions,)):
-                self._sessions[UUID(str(session))] = (UUID(str(task)), UUID(str(wg)), device, moved, ended)
         # `scope_id` is a UUID in every checked header (E1, `event_format.check_header`)
         scopes = sorted(
             {(cast(str, h["scope"]), UUID(cast(str, h["scope_id"]))) for h in headers},
             key=lambda pair: (pair[0], str(pair[1])),
         )
+        self._asked = (
+            connection.execute(SESSIONS, (sessions,)) if sessions else (),
+            connection.execute(EPOCHS, ([scope for scope, _id in scopes], [key for _scope, key in scopes]))
+            if scopes
+            else (),
+        )
+        self._sessions: dict[UUID, tuple[UUID, UUID, Any, bool, Any]] = {}
         self._epochs: dict[tuple[str, UUID], datetime | None] = {}
-        if scopes:
-            rows = connection.execute(EPOCHS, ([scope for scope, _id in scopes], [key for _scope, key in scopes]))
-            self._epochs = {(str(scope), UUID(str(key))): created for scope, key, created in rows}
+        self.head: tuple[int, str] | None = None
+        """The stored head of the platform log, None while it is empty (and in a call without a scope)."""
+
+    def read(self) -> None:
+        sessions, epochs = self._asked
+        for session, task, wg, device, moved, ended in sessions:
+            self._sessions[UUID(str(session))] = (UUID(str(task)), UUID(str(wg)), device, moved, ended)
+        for scope, key, created, seq, entry_hash in epochs:
+            self._epochs[(str(scope), UUID(str(key)))] = created
+            self.head = None if seq is None else (int(seq), str(entry_hash))
 
     def session_device(self, header: Mapping[str, object]) -> str | None:
         session, task, wg = (_as_uuid(header[name]) for name in ("session", "task", "scope_id"))
@@ -331,7 +348,11 @@ def ci_run_binding(connection: Connection, header: Mapping[str, object]) -> None
 class _Logs:
     """The verified logs of the orgs one call touches (given by the caller or loaded `FOR SHARE`)."""
 
-    def __init__(self, connection: Connection, given: Mapping[str, VerifiedLog] | None, root_key: bytes) -> None:
+    def __init__(
+        self, connection: Connection, given: Mapping[str, VerifiedLog] | None, root_key: bytes, orgs: set[str]
+    ) -> None:
+        """Send the lock of the rows of `orgs` - every org the call may ask for -, sorted (in the pipeline of `_ask`);
+        `read` takes their answers. With given logs no row is locked."""
         self._connection = connection
         self._restricted = given is not None
         self._logs = dict(given or {})
@@ -339,9 +360,18 @@ class _Logs:
         self._excluded: dict[str, frozenset[str]] = {}
         self._platform_state: PlatformState | None = None
         self._platform_read = False
+        locked = () if self._restricted else sorted(orgs)
+        self._asked = {org: logs.org_row_shared(connection, UUID(org)) for org in locked}
+        self._rows: dict[str, logs.OrgRow | None] = {}
+        self._head: tuple[int, str] | None = None
 
-    def lock(self, orgs: set[str]) -> None:
-        """Load (and hold `FOR SHARE`) the logs of `orgs` in sorted order; with given logs, other orgs are refused."""
+    def read(self, head: tuple[int, str] | None) -> None:
+        """Take the answers; `head` is the stored head of the platform log, read after the rows were locked."""
+        self._rows = {org: asked() for org, asked in self._asked.items()}
+        self._head = head
+
+    def load(self, orgs: set[str]) -> None:
+        """Load the logs of `orgs` in sorted order; with given logs, other orgs are refused."""
         for org in sorted(orgs):
             self.log(org)
 
@@ -349,7 +379,7 @@ class _Logs:
         if org not in self._logs and self._restricted:
             raise HubError("header_invalid")
         if org not in self._logs:
-            row = logs.org_row(self._connection, UUID(org), share=True)
+            row = self._rows[org]
             if row is None:
                 raise HubError("not_found")
             self._logs[org] = logs.verified_log(self._connection, row, self._platform())
@@ -367,7 +397,7 @@ class _Logs:
         """The verified platform state, read once per call (one look at the platform log's head, not one per event,
         ADR-1191); the call checks every event against the same state."""
         if not self._platform_read:
-            self._platform_state = logs.platform_state(self._connection, self._root_key)
+            self._platform_state = logs.platform_state_at(self._connection, self._root_key, self._head)
             self._platform_read = True
         return self._platform_state
 
@@ -581,9 +611,10 @@ INSERT_EVENTS = (
     " SELECT pg_notify(%b::text, payload) FROM unnest(%b::text[]) WITH ORDINALITY AS n (payload, position)"
     " ORDER BY position"
 )
-"""The new events of a call and their notifications (`agent_hub.events.notify`, delivered at the commit, in the order
-of the events) in one statement (`_write`, ADR-1191). The arrays go in psycopg's binary format (`%b`), as those of the
-audit chain (`agent_hub.audit.chain`)."""
+"""The new events of a call in one statement (`_write`, ADR-1191), with their notifications in the order of the events
+when no live bus carries them (`agent_hub.events.notify.carried`); with one the array of payloads is empty, and
+`pg_notify`, whose lock would hold up every other commit that notifies, does not run. The arrays go in psycopg's
+binary format (`%b`), as those of the audit chain (`agent_hub.audit.chain`)."""
 _EVENT_COLUMNS = (
     "id, scope, org_id, wg_id, task_id, session_id, author_id, author_kind, kind, ref, epoch, ts, lh, header_text, ct,"
     " sig, size, origin_device_id, origin_seq, received_at"
@@ -601,13 +632,15 @@ HEADS_AND_EVENTS = (
     + ", text_before, text_after, position) JOIN heads ON heads.head = e.scope_id),"
     f" stored AS (INSERT INTO hub.event (scope_id, scope_seq, {_EVENT_COLUMNS})"
     f" SELECT scope_id, scope_seq, {_EVENT_COLUMNS} FROM numbered ORDER BY scope_id, scope_seq)"
-    " SELECT position, scope_seq, pg_notify(%b::text, text_before || scope_seq::text || text_after)"
+    " SELECT position, scope_seq, CASE WHEN text_before <> ''"
+    " THEN pg_notify(%b::text, text_before || scope_seq::text || text_after) END"
     " FROM numbered ORDER BY position"
 )
 """`TAKE_HEADS` and `INSERT_EVENTS` in one statement (`send_events`): the heads are created if missing, locked in sorted
 order and raised, each event takes the seq of its head less the events of its scope behind it, and its notification
-holds that seq. The answer gives the seq of each event by its position from 1. An event's insert needs the seq its head
-returned, so no event is written before its head is held."""
+holds that seq; with empty texts it notifies nothing, the live bus does (`INSERT_EVENTS`). The answer gives the seq of
+each event by its position from 1. An event's insert needs the seq its head returned, so no event is written before
+its head is held."""
 
 
 def _counts(rows: Sequence[_Checked]) -> dict[UUID, int]:
@@ -656,7 +689,11 @@ def _write(
         following[head] += 1
         stored.append(_event(row, following[head]))
     columns = _columns(rows, stored, [event.scope_seq for event in stored], now=now)
-    connection.execute(INSERT_EVENTS, (*columns, event_notify.CHANNEL, [event_notify.payload(e) for e in stored]))
+    carried = event_notify.carried(connection)
+    texts = [] if carried else [event_notify.payload(event) for event in stored]
+    connection.execute(INSERT_EVENTS, (*columns, event_notify.CHANNEL, texts))
+    if carried:
+        event_notify.hold(connection, stored)
     for row in rows:
         if row.audit is None:
             deferred()
@@ -806,8 +843,14 @@ class _Known:
     """The stored events with the IDs of a call (E9), read at once before the first check (ADR-1191); the `id` of a
     checked header is a UUID (E1, `event_format.check_header`)."""
 
-    def __init__(self, found: dict[UUID, tuple[dict[str, Any], str, int]]) -> None:
-        self._found = found
+    def __init__(self, connection: Connection, ids: Sequence[UUID]) -> None:
+        """Send the read (in the pipeline of `_ask`); `read` takes its answer."""
+        self._asked = connection.execute(STORED_EVENTS, (ids,)) if ids else ()
+        self._found: dict[UUID, tuple[dict[str, Any], str, int]] = {}
+
+    def read(self) -> None:
+        for event_id, header_text, ct, sig, scope_id, scope_seq in self._asked:
+            self._found[UUID(str(event_id))] = (_event_of(header_text, ct, sig), str(scope_id), int(scope_seq))
 
     def find(self, event_id: str) -> tuple[dict[str, Any], str, int] | None:
         return self._found.get(UUID(event_id))
@@ -816,18 +859,42 @@ class _Known:
 def _known(connection: Connection, headers: Sequence[dict[str, Any] | Exception]) -> _Known:
     """One read of the stored events with the IDs of the call's headers (`_Known`); none for a kind switched off."""
     off = switched_off()
-    ids = sorted(
-        {
-            UUID(cast(str, header["id"]))
-            for header in headers
-            if not isinstance(header, Exception) and header["kind"] not in off
-        }
+    return _Known(
+        connection,
+        sorted(
+            {
+                UUID(cast(str, header["id"]))
+                for header in headers
+                if not isinstance(header, Exception) and header["kind"] not in off
+            }
+        ),
     )
-    found: dict[UUID, tuple[dict[str, Any], str, int]] = {}
-    if ids:
-        for event_id, header_text, ct, sig, scope_id, scope_seq in connection.execute(STORED_EVENTS, (ids,)):
-            found[UUID(str(event_id))] = (_event_of(header_text, ct, sig), str(scope_id), int(scope_seq))
-    return _Known(found)
+
+
+def _ask(
+    connection: Connection,
+    headers: Sequence[dict[str, Any] | Exception],
+    author: str,
+    given: Mapping[str, VerifiedLog] | None,
+    root_key: bytes,
+) -> tuple[_Known, _Logs, _Facts]:
+    """What the checks of a call read, in one pipeline (module docstring). A call with an event that ends it before any
+    org is looked at (a malformed header, another author) reads the stored events alone and locks no org. The answers
+    decide nothing here: a replay, an unknown org and every other refusal are found in the order of the events."""
+    own: list[dict[str, Any]] = []
+    for header in headers:
+        if isinstance(header, Exception) or header["author"] != author:
+            own = []  # the call is refused at this event, whatever stands before it
+            break
+        own.append(header)
+    with connection.pipeline() if own else nullcontext():
+        known = _known(connection, headers)
+        registry = _Logs(connection, given, root_key, {_org_of(header) for header in own})
+        facts = _Facts(connection, own)
+    known.read()
+    facts.read()
+    registry.read(facts.head)
+    return known, registry, facts
 
 
 def append_events(
@@ -968,7 +1035,8 @@ def send_events(connection: Connection, ready: Ready, *, now: datetime) -> Calla
         behind.append(left[head])  # the events of the scope that follow this one: its seq is the head's less these
         events.append(_event(row, 0))
     columns = _columns(rows, events, behind, now=now)
-    texts = [event_notify.payload_around(event) for event in events]
+    carried = event_notify.carried(connection)
+    texts = [("", "") if carried else event_notify.payload_around(event) for event in events]
     sent = connection.execute(
         HEADS_AND_EVENTS,
         (
@@ -989,6 +1057,8 @@ def send_events(connection: Connection, ready: Ready, *, now: datetime) -> Calla
             row.item.index: replace(event, scope_seq=seqs[position])
             for position, (row, event) in enumerate(zip(rows, events, strict=True), start=1)
         }
+        if carried:
+            event_notify.hold(connection, stored.values())
         return _finished(connection, ready, stored)
 
     return read
@@ -1014,12 +1084,11 @@ def _ready(
     origins: list[int | None] = list(origin_seqs) if origin_seqs is not None else [None] * len(events)
     if len(origins) != len(events):
         raise ValueError("origin_seqs must have one origin_seq per event")
-    registry = _Logs(connection, logs, root_key)
     results: list[StoredEvent | tuple[bool, int]] = []
     pending: list[tuple[int, object, dict[str, Any], bool]] = []
     seen: dict[str, tuple[dict[str, Any], int]] = {}
     headers = _headers(events)
-    known = _known(connection, headers)
+    known, registry, facts = _ask(connection, headers, author, logs, root_key)
     for index, (event, flag, header_or_error) in enumerate(zip(events, flags, headers, strict=True)):
         if isinstance(header_or_error, Exception):
             raise header_or_error
@@ -1045,8 +1114,7 @@ def _ready(
         seen[event_id] = (cast(dict[str, Any], event), index)
         pending.append((index, event, header, flag))
         results.append((False, index))
-    registry.lock({_org_of(header) for _index, _event, header, _flag in pending})
-    facts = _Facts(connection, [header for _index, _event, header, _flag in pending])
+    registry.load({_org_of(header) for _index, _event, header, _flag in pending})
     checked = {
         index: _check(
             connection,
