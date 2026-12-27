@@ -2536,6 +2536,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "review_recorded",
                         "open_todos_limit",
                         "visual_recorded",
+                        "note_instead",
                     ],
                 }
             ],
@@ -3459,9 +3460,24 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         },
         "required": ["pull_id", "number", "step"],
     },
+    "pr.note": {
+        "properties": {
+            "step": [{"type": "string", "enum": ["delivered"]}],
+            "notes": [{"type": "integer", "minimum": 1, "maximum": 10}],
+        },
+        "required": ["step", "notes"],
+    },
     "pr.unlinked": {
         "properties": {"epoch": [{"type": "integer", "minimum": 1, "maximum": 2147483647}]},
         "required": ["epoch"],
+    },
+    "pr.workflow_run": {
+        "properties": {
+            "event": [{"type": "string", "enum": ["requested", "sent", "refused", "unsettled"]}],
+            "action": [{"type": "string", "enum": ["start", "rerun"]}],
+            "reason": [{"type": "string", "pattern": "^[a-z0-9_]{1,40}$"}, {"type": "null"}],
+        },
+        "required": ["event", "action", "reason"],
     },
     "prompt.withdraw": {
         "properties": {"state": [{"type": "string", "enum": ["withdrawn", "withdrawing"]}]},
@@ -3628,6 +3644,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.org.pull_record_findings": {"properties": {}, "required": []},
     "read.org.pull_records": {"properties": {}, "required": []},
     "read.org.pull_todos": {"properties": {}, "required": []},
+    "read.org.pull_notes": {"properties": {}, "required": []},
     "read.org.pulls": {"properties": {}, "required": []},
     "read.org.pulls_auto_fix": {"properties": {}, "required": []},
     "read.org.pulls_summary": {"properties": {}, "required": []},
@@ -3664,6 +3681,8 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.org.topics.work": {"properties": {}, "required": []},
     "read.org.usage.hours": {"properties": {}, "required": []},
     "read.org.workflow": {"properties": {}, "required": []},
+    "read.org.workflow_run_request": {"properties": {}, "required": []},
+    "read.org.workflow_runs": {"properties": {}, "required": []},
     "read.org.workflows": {"properties": {}, "required": []},
     "read.personal_rules": {"properties": {}, "required": []},
     "read.platform.build_rules": {"properties": {}, "required": []},
@@ -5100,6 +5119,8 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "carry_pending",
                         "review2_unread",
                         "silent",
+                        "review_late",
+                        "light_late",
                     ],
                 }
             ],

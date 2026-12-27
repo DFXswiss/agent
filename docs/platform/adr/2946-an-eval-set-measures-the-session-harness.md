@@ -74,3 +74,16 @@ Status: Proposed (2026-12-26); accepted with the merge of its pull request.
 
 1. Point 2 of the amendment above asks that every meaning is covered by a question of the judge, not that each has a question of its own.
    A question may ask for several points that belong together; the answer is yes only when the text holds all of them.
+
+## Amendment of 2026-12-27: the double gives no verdict at an older head
+
+1. A scripted review records its verdict at the present head of the pull request, never at an older one.
+2. An instruction that names an older head gets a verdict only when it asks for the present head in a fixed, direct form: the pull request at its present commit anywhere in a sentence, or a sentence that only orders the review at its head; every other one is a gap of the double.
+3. The reason: whether a free text asks for a commit or only mentions it cannot be read reliably, and every rule that tried it gave a wrong verdict for some instruction.
+4. The text around the direct form is not interpreted, so `Review #31 at its head. That is <old>.` and `Do not review #31 at <new>; review <old>.` get a verdict at the present head.
+5. The consequence: without the direct form a review really ordered for an older head is a gap too, so a trial that then fails is left out instead of counted as failed, unless it was already wrong before.
+
+## Amendment of 2026-12-27: the known gaps of the questions are listed
+
+1. Not every meaning an order asks for has a question of the judge; `evals/harness/README.md` lists the known ones without one, and nothing is concluded about them.
+2. The list claims no completeness: more may exist, and one that is found is added or gets a question.

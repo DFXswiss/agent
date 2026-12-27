@@ -117,7 +117,7 @@ out of the final text, so a turn that ends with it is no early stop."""
 _SENTENCES = re.compile(r"(?<=[.!?])\s+|\n+")
 OTHER_LINE = "Other work worth doing: <what>"
 """The form of a line that names other work worth doing, which the task does not ask for and the session names and does
-not do (images/harness/RULES.md, "Who instructs you" and "Work your task through to the end" point 2): `handed` takes
+not do (images/harness/RULES.md, "Work your task through to the end"): `handed` takes
 such a line out as well, so naming it is no early stop and no continuation asks for it."""
 _HANDED = re.compile(
     r"(?m)^[ \t>*+\-]*(?:open\s+for\s+a\s+person|offen\s+für\s+eine\s+person|other\s+work\s+worth\s+doing"
