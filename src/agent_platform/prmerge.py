@@ -74,7 +74,7 @@ from dataclasses import dataclass
 from typing import Any
 from urllib.parse import urlencode
 
-from agent_platform import mergerequests, pulls, pullstate, sessions, tasks
+from agent_platform import mergerequests, missionclaim, pulls, pullstate, sessions, tasks
 from agent_platform.account import Account, unverified
 from agent_platform.commands import Context, Tree
 from agent_platform.errors import PlatformError
@@ -112,6 +112,7 @@ LOCAL_TEXTS = {
     "frozen": "The organization's merges are frozen (merge freeze).",
     "not_found": "The hub links the pull request to no task of this workgroup.",
     "not_draft": "The pull request is no draft: nothing to take out of draft.",
+    "led_by_other": "Another orchestrator of your user leads the pull request or its task (mission lead list).",
 }
 """One sentence per blocker the tool reports before a request exists: a fact of the hub's row, or the hub's refusal of
 the request (ADR-1660 section 2). A refused request brings its own lines (`blockers`)."""
@@ -575,7 +576,7 @@ checked against the head it names before anything is sent; it never orders a mer
 def pr_ready(account: Account, ref: str) -> dict[str, Any]:
     """`pr ready <pull>`: hand the step out of draft to the session of the pull request's task (module docstring, "A
     draft"): `handed` with the task and the prompt the hub took, or `blocked` with the one reason no instruction was
-    sent (`not_kept`, `not_open`, `release_pull`, `not_draft`, `no_task`)."""
+    sent (`not_kept`, `not_open`, `release_pull`, `not_draft`, `no_task`, `led_by_other`)."""
     repo, number = pulls.parse_ref(ref)
     shown = f"{repo}#{number}"
     hub = Hub(account)
@@ -592,6 +593,8 @@ def pr_ready(account: Account, ref: str) -> dict[str, Any]:
         task = _task_of(checked)
         if code is None and task is None:
             code = "no_task"
+    if code is None and missionclaim.lead_of_pull(account, repo, number) is not None:
+        code = "led_by_other"  # the order is sealed, so the hub sees its task but not its pull request
     if code is not None or row is None:
         result = _blocked(shown, [_blocker(code or "not_kept")])
         return {**result, "lines": lines_of(result)}

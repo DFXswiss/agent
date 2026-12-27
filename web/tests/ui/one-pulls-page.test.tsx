@@ -580,7 +580,8 @@ describe('the rest of the one page', () => {
       setQueue(t.store, t.org, { running: null, waiting: 0, last: { name: 'catch-up', ok: true, code: null, at: 1 } });
     });
     const reads = linkReads(t).length;
-    mount(t, ROUTES, `/o/${t.org}/pulls`);
+    // with everyone chosen, so the numbers per person stand on the page and wait for the key as well
+    mount(t, ROUTES, `/o/${t.org}/pulls?person=all`);
     expect(await screen.findByTestId('unlocking')).toBeInTheDocument();
     expect(screen.queryByTestId('pulls.all')).toBeNull();
     expect(linkReads(t).length).toBe(reads);

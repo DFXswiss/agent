@@ -15,6 +15,7 @@ from typing import Any
 
 import pytest
 
+from agent_hub import collector
 from agent_hub.credentials.records import MAX_SUBSCRIPTIONS
 from agent_hub.crypto.encoding import parse_time
 from agent_hub.errors import HubError
@@ -711,7 +712,7 @@ def test_the_stretches_of_a_sample_give_its_figure_at_every_time(seed: int) -> N
 
 
 def test_the_collector_of_cycles_waits_while_a_summary_is_computed(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The summary pauses the collector of cycles while it builds its samples (`_CollectorPause`): paused during the
+    """The summary pauses the collector of cycles while it builds its samples (`collector.PAUSE`): paused during the
     computation, on again after it; an inner pause keeps it paused until the outer one ends; a pause the process had
     before stays; an error ends the pause as well."""
     seen: list[bool] = []
@@ -728,7 +729,7 @@ def test_the_collector_of_cycles_waits_while_a_summary_is_computed(monkeypatch: 
     assert gc.isenabled()
     summary.compute(summary.Inputs(rows), query, now)
     assert (seen, gc.isenabled()) == ([False], True)
-    pause = summary._CollectorPause()
+    pause = collector.CollectorPause()
     with pause:
         with pause:
             assert not gc.isenabled()

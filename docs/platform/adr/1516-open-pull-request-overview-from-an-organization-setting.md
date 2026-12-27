@@ -178,6 +178,7 @@ Amended 2026-12-26: the page starts with the reader's own pull requests older th
 
 - An address that names no person means "Mine", and one that names no age means "> 24h"; each filter takes its default for itself, and an empty or unknown value names nothing.
 - An address that leads to the numbers per person (`#people`) and names no person means "All" instead of "Mine", because those numbers stand on the page only while no person is chosen; its age keeps the default.
+- The same holds for an address that names "No task" (`otask=none`) and no person, because that filter of section 10 stands on the page only while no person is chosen.
 - A filter the address names always wins over its default.
 - "All" is the value `all` of either key (`?person=all`, `?age=all`), so it stays with a reload, back and forward and a shared link; it is a value of the address only, and the reads of the hub send no `person` and no `age` for it.
 - The controls show the default as chosen, and opening the page writes nothing into the address.
