@@ -44,7 +44,7 @@ from ..credentials.identity_kit import session_of
 from ..credentials.kit import ALICE, RELEASED_WG, Env, github_body, kit_env, make_record
 from ..sync.fakehub import CONTRACTS
 from .conftest import OTHER_TOKEN, REPO, TOKEN, GitHub
-from .run10_kit import no_pushes
+from .run10_kit import no_pushes, rest, rest_only
 
 SCHEMAS = SchemaSet(CONTRACTS)
 AT = "2026-12-06T00:00:00.000Z"
@@ -66,7 +66,7 @@ def context_for(env: Env, params: dict[str, Any], **kw: Any) -> OperationContext
         params=params,
         data=kw.get("data", {}),
         attempt=kw.get("attempt", 1),
-        env=None,
+        env=SimpleNamespace(log=lambda _line: None),
     )
 
 
@@ -154,7 +154,7 @@ def test_list_repositories_leaves_out_entries_outside_the_contract(store_dsn: st
 
     async def main() -> None:
         async with kit_env(store_dsn, github_url="https://api.mock") as env:
-            env.context.github_options = GitHubOptions(transport=httpx.MockTransport(handle))
+            env.context.github_options = GitHubOptions(transport=rest_only(handle))
             env.hub.records[(ALICE, "github")] = make_record(github_body())
             await env.add_ck()
             ctx = context_for(env, {})
@@ -237,7 +237,7 @@ def test_get_pull_request_cuts_to_the_contract_and_the_event_budget(
 
     async def main() -> None:
         async with kit_env(store_dsn, github_url="https://api.mock") as env:
-            env.context.github_options = GitHubOptions(transport=httpx.MockTransport(handle))
+            env.context.github_options = GitHubOptions(transport=rest_only(handle))
             env.hub.records[(ALICE, "github")] = make_record(github_body())
             await env.add_ck()
             result = await EXECUTORS["github.get_pull_request"](context_for(env, full))
@@ -290,7 +290,7 @@ def test_get_pull_request_fits_a_large_pull_request_into_one_event(store_dsn: st
 
     async def main() -> None:
         async with kit_env(store_dsn, github_url="https://api.mock") as env:
-            env.context.github_options = GitHubOptions(transport=httpx.MockTransport(handle))
+            env.context.github_options = GitHubOptions(transport=rest_only(handle))
             env.hub.records[(ALICE, "github")] = make_record(github_body())
             await env.add_ck()
             result = await execute(env, "github.get_pull_request", {"repo": "o/r", "number": 9, "brief": False})
@@ -372,7 +372,7 @@ def test_create_branch_maps_a_409_to_branch_exists(store_dsn: str) -> None:
 
     async def main() -> None:
         async with kit_env(store_dsn, github_url="https://api.mock") as env:
-            env.context.github_options = GitHubOptions(transport=httpx.MockTransport(handle))
+            env.context.github_options = GitHubOptions(transport=rest_only(handle))
             env.hub.records[(ALICE, "github")] = make_record(github_body())
             await env.add_ck()
             failed = await fails(env, "github.create_branch", {"repo": "o/r", "branch": "b", "from": "main"})
@@ -453,7 +453,7 @@ def test_create_pull_request_answers_a_pull_request_opened_meanwhile(store_dsn: 
 
     async def main() -> None:
         async with kit_env(store_dsn, github_url="https://api.mock") as env:
-            env.context.github_options = GitHubOptions(transport=httpx.MockTransport(handle))
+            env.context.github_options = GitHubOptions(transport=rest_only(handle))
             env.hub.records[(ALICE, "github")] = make_record(github_body())
             await env.add_ck()
             params = {"repo": "o/r", "head": "h", "base": "main", "title": "T", "draft": True}
@@ -483,7 +483,7 @@ def test_create_pull_request_with_a_race_that_left_nothing_open(store_dsn: str) 
 
     async def main() -> None:
         async with kit_env(store_dsn, github_url="https://api.mock") as env:
-            env.context.github_options = GitHubOptions(transport=httpx.MockTransport(handle))
+            env.context.github_options = GitHubOptions(transport=rest_only(handle))
             env.hub.records[(ALICE, "github")] = make_record(github_body())
             await env.add_ck()
             params = {"repo": "o/r", "head": "h", "base": "main", "title": "T", "draft": True}
@@ -526,7 +526,7 @@ def test_a_pull_request_the_session_opened_before_its_answer_was_lost_is_no_adop
 
     async def main() -> None:
         async with kit_env(store_dsn, github_url="https://api.mock") as env:
-            env.context.github_options = GitHubOptions(transport=httpx.MockTransport(handle))
+            env.context.github_options = GitHubOptions(transport=rest_only(handle))
             env.hub.records[(ALICE, "github")] = make_record(github_body())
             await env.add_ck()
             params = PR_PARAMS
@@ -599,7 +599,7 @@ def test_a_pull_request_found_after_a_422_is_judged_by_the_operation_s_own_span(
 
     async def main() -> None:
         async with kit_env(store_dsn, github_url="https://api.mock") as env:
-            env.context.github_options = GitHubOptions(transport=httpx.MockTransport(handle))
+            env.context.github_options = GitHubOptions(transport=rest_only(handle))
             env.hub.records[(ALICE, "github")] = make_record(github_body())
             await env.add_ck()
             run = EXECUTORS["github.create_pull_request"]
@@ -737,10 +737,9 @@ def test_prechecks_check_connection_and_repository_access(store_dsn: str, github
                 else {}
             )
             assert (found.dedupe, found.data) == ({}, {**facts, **await own(env)})
-        # the listing of `.github` names no `CONTRIBUTING.md`, so that path is not asked (`pull_text._named`)
-        rule = [f"GET /repos/{REPO}/contents/{path}" for path in (".github", *text_gate.CONTRIBUTING[1:])]
+        # the rule of the text comes over the Git protocol (`absent.contents`), which costs no counted request
         # the repository's answer is fresh for `quota.FRESH_REPO_S` (ADR-798): asked once, then given again
-        assert github.paths() == ["GET /user", f"GET /repos/{REPO}", *rule]
+        assert rest(github.paths()) == ["GET /user", f"GET /repos/{REPO}"]
         assert await refused(env, "github.comment", {"repo": "octo-org/hidden"}) == "repo_not_accessible"
         assert await refused(env, "github.comment", {"repo": REPO}, owner=None) == "identity_forbidden"
         assert await refused(env, "github.list_repositories", {}, owner=None) == "identity_forbidden"
