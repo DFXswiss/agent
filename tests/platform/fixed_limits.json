@@ -211,9 +211,6 @@
    "MAX_LOSSES": "retry",
    "MAX_ROWS": "size"
   },
-  "src/agent_hub/measuring/place.py": {
-   "MAX_WAITING": "page"
-  },
   "src/agent_hub/centralbuilds/store.py": {
    "PUBLISHED_LIMIT": "page",
    "limit": "external"
@@ -974,7 +971,12 @@
    "MAX_RETRIES": "retry",
    "RAISED_MAX": "page"
   },
+  "src/agent_hub/sessions/of_task.py": {
+   "LIST_MAX": "page",
+   "TOTAL_MAX": "page"
+  },
   "src/agent_hub/sessions/starts.py": {
+   "COUNT_MAX": "page",
    "SESSIONS_MAX": "page",
    "TASKS_MAX": "page"
   },
@@ -1100,7 +1102,10 @@
    "TOTAL_MAX": "page"
   },
   "src/agent_hub/workgroups/read.py": {
-   "DEVICES_MAX": "page"
+   "CURSOR_MAX": "size",
+   "DEVICES_MAX": "page",
+   "DEVICES_TOTAL_MAX": "page",
+   "SEARCH_MAX": "size"
   },
   "src/agent_hub/wraps/catchup.py": {
    "ORG_CRED_MAX": "answer"
@@ -3110,6 +3115,16 @@
    "RETIRE_LIMIT": "page",
    "SUPERSEDE_LIMIT": "page",
    "max_bytes": "size"
+  },
+  "src/agent_hub/orchestration/gate.py": {
+   "NUMBER_MAX": "integer"
+  },
+  "src/agent_hub/orchestration/routes.py": {
+   "CLAIM_SECONDS_MAX": "time",
+   "LEAD_MAX": "time"
+  },
+  "src/agent_hub/orchestration/store.py": {
+   "LIST_LIMIT": "page"
   }
  },
  "slices": {
@@ -4194,7 +4209,8 @@
    "/$defs/workflow_transition/properties/conditions/maxItems": "open",
    "/$defs/pr_link_aliases/maxItems": "answer",
    "/$defs/pull_record/properties/visual/anyOf/0/properties/defects/maximum": "answer",
-   "/$defs/pull_record/properties/visual/anyOf/0/properties/files/maximum": "answer"
+   "/$defs/pull_record/properties/visual/anyOf/0/properties/files/maximum": "answer",
+   "/$defs/orchestration_lead/properties/target/oneOf/1/properties/number/maximum": "integer"
   },
   "contracts/api/operation-get.response.json": {
    "/properties/transitions/maxItems": "answer"
@@ -4220,7 +4236,8 @@
   "contracts/api/org-devices.response.json": {
    "/properties/devices/items/properties/assigned_wgs/maxItems": "answer",
    "/properties/devices/items/properties/vms/maxItems": "answer",
-   "/properties/devices/maxItems": "answer"
+   "/properties/devices/maxItems": "answer",
+   "/properties/total/maximum": "integer"
   },
   "contracts/api/org-get.response.json": {
    "/properties/members/maxItems": "answer",
@@ -4345,8 +4362,10 @@
   },
   "contracts/api/session-starts.response.json": {
    "/properties/creators/anyOf/0/maxItems": "page",
+   "/properties/more/maximum": "page",
    "/properties/sessions/maxItems": "page",
-   "/properties/tasks/maxItems": "page"
+   "/properties/tasks/maxItems": "page",
+   "/properties/total/maximum": "page"
   },
   "contracts/api/subscription-put.request.json": {
    "/properties/use/properties/orgs/maxItems": "open"
@@ -4486,7 +4505,8 @@
    "/properties/tasks/maxItems": "answer"
   },
   "contracts/api/workgroup-device-candidates.response.json": {
-   "/properties/candidates/maxItems": "answer"
+   "/properties/candidates/maxItems": "answer",
+   "/properties/total/maximum": "integer"
   },
   "contracts/api/workgroup-get.response.json": {
    "/properties/devices/maxItems": "answer",
@@ -5802,6 +5822,10 @@
   "contracts/audit/mac_booking.book.json": {
    "/properties/hours/maximum": "setting"
   },
+  "contracts/api/task-sessions.response.json": {
+   "/properties/sessions/maxItems": "page",
+   "/properties/total/maximum": "page"
+  },
   "contracts/api/task-worklogs.response.json": {
    "/properties/total/maximum": "integer",
    "/properties/worklogs/maxItems": "page"
@@ -6326,6 +6350,21 @@
    "/properties/through/maximum": "integer",
    "/properties/total/maximum": "integer",
    "/properties/version/maximum": "integer"
+  },
+  "contracts/api/me-orchestration-claim-post.request.json": {
+   "/oneOf/0/properties/seconds/maximum": "time",
+   "/oneOf/1/properties/seconds/maximum": "time",
+   "/oneOf/2/properties/seconds/maximum": "time",
+   "/oneOf/3/properties/seconds/maximum": "time"
+  },
+  "contracts/api/me-orchestration-leads-post.request.json": {
+   "/oneOf/0/properties/target/oneOf/1/properties/number/maximum": "integer",
+   "/oneOf/1/properties/target/oneOf/1/properties/number/maximum": "integer",
+   "/oneOf/2/properties/target/oneOf/1/properties/number/maximum": "integer"
+  },
+  "contracts/api/me-orchestration.response.json": {
+   "/properties/leads/maxItems": "page",
+   "/properties/watched/maxItems": "page"
   }
  }
 }
