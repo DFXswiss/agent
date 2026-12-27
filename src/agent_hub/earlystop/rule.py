@@ -179,18 +179,26 @@ _PROTECTED_ACT = (
     r"|delet\w*|gelöscht|lösch\w*|switch\w*|schalter\w*|prd)\b"
 )
 _SIGN_IN = (
-    r"(?:\s+(?:log|sign)\s+in(?:to)?\b|\s+(?:complete|confirm|finish|pass|solve|enter)\s+the\s+"
-    r"(?:login|log-in|sign-in|second\s+factor|captcha)\b|.*?\b(?:angemeldet|anmelden)\b)"
+    r"(?:\s+(?:logg?|sign)(?:ed)?\s+in(?:to)?\b|\s+(?:complete|confirm|finish|pass|solve|enter)(?:e?d)?\s+the\s+"
+    r"(?:login|log-in|sign-in|second\s+factor|captcha)\b"
+    r"(?=\s*(?:[,;:.\u2013\u2014]|$)|\s+(?:to|into|at|for|on|with|because|since)\b)|.*?\b(?:angemeldet|anmelden)\b)"
 )
-"""A sign-in the session itself did not do, directly after "I did not": only a person confirms one. Work on a login
-("I did not fix the login page") is none."""
+"""A sign-in the session itself did not do, directly after "I did not" or "I have not": only a person confirms one. Work
+on a login ("I did not fix the login page", "I did not complete the login page") is none."""
 _TO_READER = (
-    r"\b(?:please|bitte|you|your|yours|du|dir|dich|dein\w*)\b"
+    r"\b(?:please|bitte)\b|\b(?:waits?|waiting)\s+(?:for|on)\s+you\b|\bwarte[tn]?\s+auf\s+dich\b|\bup\s+to\s+you\b"
+    r"|\bfor\s+you\s+to\b|\b(?:can|could|would|will|should|must)\s+you\b"
+    r"|\byou\s+(?:can|could|may|must|should|need|have\s+to|will|would|decide|approve|confirm)\b"
+    r"|\byour\s+(?:approval|call|choice|confirmation|decision|go-ahead|okay?|turn)\b"
+    r"|\bdu\s+(?:kannst|könntest|musst|müsstest|solltest)\b|\b(?:kannst|könntest|musst|müsstest|solltest)\s+du\b"
+    r"|\bdeine\s+(?:bestätigung|entscheidung|freigabe|wahl)\b"
     r"|\b(?:i|we)(?:\s+am|\s+are|['\u2019]m|['\u2019]re|\s+have\s+to)?\s+(?:now\s+|still\s+)?(?:a?waiting|a?wait)\b"
     r"|\bich\s+warte\b|\bwarte\s+ich\b"
 )
-"""A word to the reader or a wait of the session: a report holds neither ("..., so please approve it", "..., so I am
-waiting for you")."""
+"""A request to the reader or a wait of the session: a report holds neither ("..., so please approve it", "..., so I am
+waiting for you"). One that only mentions the reader is a report ("I did not send the mail to you, because ...")."""
+_REASON = r"(?:\b(?:because|since|weil|denn|da)\b|[:;\u2013\u2014])"
+"""What opens the reason of a report."""
 _QUESTION_TEXT = (
     r"\?\s*$"
     r"|^(?:shall|should|may|can|could)\s+(?:i|we)\b"
@@ -244,17 +252,17 @@ _REPORT = (
     r"(?:[-*+>]\s+)*(?:.{1,200}?[,;:]\s*(?:but|and|aber|und|doch)\s+)?"
     r"(?:i\s+(?:did\s+not|didn['\u2019]t|could\s+not|couldn['\u2019]t|have\s+not|haven['\u2019]t)"
     r"|ich\s+(?:habe|konnte)\b(?=.*?\bnicht))\b"
-    rf"(?=.*?{_PROTECTED_ACT}|{_SIGN_IN})"
-    rf".*?(?:\b(?:because|since|weil|denn|da)\b|[:;\u2013\u2014]).*?{_PROTECTED}.*$"
+    rf"(?=(?:(?!{_REASON}).)*?{_PROTECTED_ACT}|.*?\bpasskeys?\b|{_SIGN_IN})"
+    rf".*?{_REASON}.*?{_PROTECTED}.*$"
 )
 """A sentence in the form of `REPORT_LINE` (also in German) whose reason is a protection: an approval or a confirmation
 the platform keeps from the session ("I did not merge it into main, because the merge needs a person's approval.").
-The sentence names the protected act (`_PROTECTED_ACT`: a merge, a release, a mail, a deletion and the like)
-or the session's own sign-in (`_SIGN_IN`), so ordinary work is never reported away with an approval, and an approval of
-the reader ("needs your approval") is always a park.
+The sentence names before its reason the protected act (`_PROTECTED_ACT`: a merge, a release, a mail, a
+deletion and the like) or the session's own sign-in (`_SIGN_IN`), or it names a passkey, so ordinary work is never
+reported away with an approval, and an approval of the reader ("needs your approval") is always a park.
 `_NEGATED` takes the whole sentence out, so the report is no park. The report may follow a clause of the same sentence
 ("The pull request is ready, but I did not merge it ..."). One that holds anything of the three causes
-(their own patterns stand in front of it), a choice, a word to the reader or a wait (`_TO_READER`) stays in and is read
+(their own patterns stand in front of it), a choice, a request or a wait (`_TO_READER`) stays in and is read
 as every other; so is a reason in a sentence of its own, since the form is one sentence."""
 _QUOTED = (
     r"[\"\u201c\u201e\u00ab](?!to-?dos?\b)"

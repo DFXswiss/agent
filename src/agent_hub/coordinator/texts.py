@@ -422,8 +422,9 @@ PATHS_SHOWN = 30
 """The files of both sides a conflict job names at most; the count names all (ADR-1469)."""
 PREPARED_CALL = (
     "2. Call github.merge_base with {call}. workspace_dirty: commit and push the named files when they belong to the"
-    " change, then call it once more; call it with discard: true, which drops them for good, only when every named"
-    " file is your own change and this task no longer needs it."
+    " change, then call it once more; discard: true replaces the whole directory for good, also changes the"
+    " refusal does not name - use it only after you compared the whole directory with the branch and pushed to a branch"
+    " of its own whatever you did not write or the task still needs."
     " merge_unsupported: the head is in a fork this task does not write - use github.rebase of the task's own fork"
     " branch once, and when that is refused too, say so with both refusals; never call github.merge_base again for this"
     " head."

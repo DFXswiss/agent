@@ -216,7 +216,7 @@ def test_workspace_protection(store_dsn: str, start_github: Any, tmp_path: Path)
         assert "extra.txt" in message
         assert "discard: true" in message
         # ADR-084 as amended by #3282: a session drops only its own work it no longer needs, and asks nobody for it
-        assert "own change" in message
+        assert "also changes not named here" in message
         assert "person" not in message
         assert (root / "README.md").read_text() == "mine\n"  # nothing replaced
         op = await r.run(sid, "github.merge_base", {"repo": REPO, "number": 1, "discard": True})

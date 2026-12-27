@@ -160,8 +160,9 @@ TREE_TOO_LARGE = "A tree of the merge is too large to list."
 LISTING_QUERY = gitdata.LISTING_QUERY
 """The query of GitHub's recursive listing of a commit's tree (`commit_listing`)."""
 WHAT_TO_DO = (
-    " Commit and push them first, then call github.merge_base again. Call it with discard: true, which drops them for"
-    " good, only when every one of them is your own change and this task no longer needs it."
+    " Commit and push them first, then call github.merge_base again. discard: true replaces the whole directory for"
+    " good, also changes not named here: use it only after you compared the whole directory with the branch and pushed"
+    " to a branch of its own whatever you did not write or the task still needs."
 )
 UNPUSHED = "The workspace holds a commit that is not pushed yet: push it first."
 Files = dict[str, tuple[str, str]]

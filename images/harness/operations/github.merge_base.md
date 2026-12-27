@@ -3,8 +3,9 @@
   there: topic `reduced-review`): merges the base into the pull request's branch, also on the account's fork, in
   `repos/<owner>/<name>` of your workspace with conflict markers, and lists every conflict with its kind.
   It refuses uncommitted changes in that directory (`workspace_dirty`): commit and push your own changes first.
-  `discard: true` drops them for good, so use it only when every named file is your own change and the task no longer
-  needs it.
+  `discard: true` replaces the whole directory for good, also changes the refusal does not name.
+  So compare the whole directory with the branch first and push to a branch of its own whatever you did not write or
+  the task still needs; discard only when nothing of that is left there alone.
   Resolve every conflict, then request `github.commit` with `"merge": true` (never with `paths`) and push that commit
   to the same branch.
   A conflict without markers and every merged file you changed on purpose need a decision in that commit, for example

@@ -1540,8 +1540,8 @@ def test_the_conflict_job_with_the_hub_s_list() -> None:
     assert "Both sides changed 2 file(s) since the merge base (the hub's read): src/a.py, docs/b?c.md." in listed
     assert f"2. Call github.merge_base with {call}." in listed
     assert texts.PREPARED_CALL.format(call=call) in listed
-    # ADR-084 as amended by #3282: a session drops only its own work it no longer needs, and asks nobody for it
-    assert "discard: true, which drops them for good, only when every named file is your own change" in listed
+    # ADR-084 as amended by #3282: a session saves everything before it drops the directory, and asks nobody for it
+    assert "discard: true replaces the whole directory for good, also changes the refusal does not name" in listed
     assert "person" not in texts.PREPARED_CALL
     assert texts.PREPARED_RESOLVE in listed
     assert texts.PREPARED_COMMIT in listed
