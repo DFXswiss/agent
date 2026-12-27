@@ -6624,8 +6624,11 @@ of any other session is answered `refused` and logged (`relay_refused`).
   - Running here, also for keys, handover and the Telegram routes: `working`, `idle`, or a main session whose agent resumed its conversation and waits in its terminal without a prompt (`prompt_delivering` after a wake without input - `terminal_wake`, `telegram_wake`, `platform_wake` -, which the runner reports `idle`; ADR-320 §4); a true start waiting for its first prompt is not running
   - Change `ORCHESTRATOR-RESTORE-GATE` (ADR-320 §4, 2026-12-26): the import is also taken by a main session that resumed with a new conversation and waits without a prompt.
     After every import the guest types no prompt until the relaunched agent asked `/mcp-orchestrator` for `tools/list`, at most the time the guest gives the tools (`tools_unavailable` is then reported as `guest.error`).
+    This wait has an end from the import on, and only the worker of the reload moves it while a turn runs, so a worker that fails keeps no prompt.
+    A worker that cannot start answers the import `unavailable` and takes the claim back, so the hub orders the restore again; a reload that fails is tried again.
     The worker of the second program holds a prompt the same way before its turn; the session stays `idle` meanwhile, so the reload, an interrupt and a stop act as in every idle session.
     The reload runs the second program again on its thread; a thread that has had no turn has no rollout, which the program refuses to resume, so the reload then starts a new thread, whose ID replaces the old one.
+    It does so only when the search for the rollout says for certain that there is none; after any read error the thread is resumed as before.
     Every prompt handed over before or during the reload goes to the new run in its order, the first with the reload's sentence.
 - Endpoint: `POST /v1/sessions/{id}/orchestrator/telegram`
   - Request → Response: `{text, prompt_id}` → `{event_id, scope_seq, session_id}`; runs `agent-platform telegram-prompt --session` (§17.4a) with `{session_id, task_id, text, prompt_id}` on stdin (the task as the guest recorded it); only for the claimed orchestrator of a running session (another session `not_found`; not claimed, not running or its task unknown `state_conflict`);

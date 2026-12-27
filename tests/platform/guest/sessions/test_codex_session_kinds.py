@@ -7,6 +7,7 @@ nothing real runs (``test_codex_lifecycle.py`` holds the rest of the program's l
 
 from __future__ import annotations
 
+import errno
 import json
 import os
 import queue
@@ -976,3 +977,71 @@ def test_whether_a_thread_can_be_resumed_is_read_from_the_disk(moved: Moved, mon
     assert moved.manager._codex_has_rollout(moved.session())
     assert moved.manager._codex_has_rollout(replace(moved.session(), id=PARENT))  # no directory
     moved.manager.stop(SESSION)
+
+
+@pytest.mark.parametrize("failing", ["2026", "12", "26", "file"])
+def test_a_read_error_below_the_rollouts_never_replaces_a_conversation(
+    moved: Moved, monkeypatch: pytest.MonkeyPatch, failing: str
+) -> None:
+    """A dated directory that cannot be opened and a rollout that cannot be looked at leave open whether the thread
+    had a turn: the reload resumes it. Red before: both counted as no rollout, and a new thread replaced it."""
+    had_a_turn(moved.launcher.home, THREAD)
+    name = rollout_file(moved.launcher.home, THREAD).name if failing == "file" else failing
+    real_open, real_stat = files.open_dir, os.stat
+    failed: list[str] = []
+
+    def broken() -> OSError:
+        failed.append(name)
+        return OSError(errno.EIO, "input/output error")
+
+    def open_dir(parent: int, part: str) -> int:
+        if part == name:
+            raise broken()
+        return real_open(parent, part)
+
+    def inspect(path: Any, *args: Any, **options: Any) -> os.stat_result:
+        if path == name:
+            raise broken()
+        return real_stat(path, *args, **options)
+
+    with monkeypatch.context() as patched:
+        patched.setattr(files, "open_dir", open_dir)
+        patched.setattr(os, "stat", inspect)
+        assert moved.manager.reload(SESSION, (orchestrator.MCP_CONFIG,), SENTENCE) is True
+    assert failed == [name]
+    wait_for(lambda: len(moved.launcher.processes) == 2 and bool(moved.launcher.requests()[2:]))
+    request = moved.launcher.requests()[2]
+    assert (request["method"], request["params"]["threadId"]) == ("thread/resume", THREAD)
+    moved.manager.stop(SESSION)
+
+
+def test_the_strict_search_for_a_rollout_raises_what_it_cannot_tell(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """What vanished is absent; a file or a link where a dated directory belongs is no answer. Without ``strict`` both
+    are no rollout, as before."""
+    home = tmp_path / unit.CODEX_STATE_DIR
+    had_a_turn(home, RENEWED)
+    top = home / contexts.CODEX_TOP
+    base = os.open(tmp_path, files.DIR_FLAGS)
+    uid = os.getuid()
+    try:
+        assert contexts.rollout(base, THREAD, uid, strict=True) is None
+        assert contexts.rollout(base, RENEWED, uid, strict=True) is not None
+        for blocked in (top / "2025", top / "2026/11"):
+            blocked.write_text("")
+            assert contexts.rollout(base, THREAD, uid) is None
+            with pytest.raises(files.FilesError):
+                contexts.rollout(base, THREAD, uid, strict=True)
+            blocked.unlink()
+        # listed, but gone when it is opened or looked at
+        real = os.listdir
+
+        def listed(directory: Any) -> list[str]:
+            found = real(directory)
+            return [*found, rollout_file(home, THREAD).name] if found[0].endswith(".jsonl") else [*found, "2025", "11"]
+
+        monkeypatch.setattr(os, "listdir", listed)
+        assert contexts.rollout(base, THREAD, uid, strict=True) is None
+    finally:
+        os.close(base)

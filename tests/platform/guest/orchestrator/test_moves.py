@@ -583,6 +583,205 @@ def test_an_import_whose_record_is_not_saved_keeps_no_prompt_waiting(
     assert orch.awaits_tools(SESSION_ID)
 
 
+def imported(orch: Orchestrator) -> list[Callable[[], None]]:
+    """The state imported with a worker that did not run yet: what ``spawn`` was given."""
+    pending: list[Callable[[], None]] = []
+    orch.spawn = pending.append
+    orch.import_state(SESSION_ID, STATE)
+    return pending
+
+
+@pytest.mark.parametrize("state", ["idle", "working"])
+def test_a_reload_worker_that_never_runs_keeps_no_prompt_beyond_the_limit(
+    orch: Orchestrator, context: ControlContext, ticks: Ticks, *, session: Session, state: str
+) -> None:
+    """The wait has its end from the import on, before any worker looked at the session."""
+    set_state(context, state)
+    imported(orch)
+    ticks.now += context.config.tools_seconds - 1
+    assert orch.awaits_tools(SESSION_ID)
+    ticks.now += 1
+    assert not orch.awaits_tools(SESSION_ID)
+    assert errors(context) == [{"code": "tools_unavailable"}]
+
+
+def no_thread(_target: Callable[[], None]) -> None:
+    raise RuntimeError("can't start new thread")
+
+
+def test_a_reload_that_cannot_start_fails_the_import_and_the_next_import_works(
+    orch: Orchestrator, context: ControlContext, tool: FakeTool, *, reloads: Reloads, session: Session
+) -> None:
+    """The claim is taken back, so the runner measures it as missing and the hub orders the restore again."""
+    set_state(context, "idle")
+    working, orch.spawn = orch.spawn, no_thread
+    with pytest.raises(OrchestratorError) as error:
+        orch.import_state(SESSION_ID, STATE)
+    assert code(error) == "unavailable"
+    assert orch.record() is None
+    assert not tool.serving
+    assert not orch.awaits_tools(SESSION_ID)
+    assert orch._reloads == {}
+    with pytest.raises(OrchestratorError) as error:
+        orch.export(SESSION_ID)
+    assert code(error) == "state_conflict"
+    orch.spawn = working
+    orch.import_state(SESSION_ID, STATE)
+    assert reloads.calls == [SESSION_ID]
+    assert tool.serving
+    assert orch.awaits_tools(SESSION_ID)
+
+
+def test_a_claim_that_cannot_be_taken_back_is_reloaded_by_the_same_import_again(
+    orch: Orchestrator,
+    context: ControlContext,
+    tool: FakeTool,
+    *,
+    reloads: Reloads,
+    session: Session,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """No worker and a journal that takes the claim but not its removal: no prompt waits, the tool serves on, and the
+    same import again only starts the reload."""
+    set_state(context, "idle")
+    working, orch.spawn = orch.spawn, no_thread
+    real = orch._save
+
+    def kept(record: Record | None) -> None:
+        if record is None:
+            raise JournalError("closed")
+        real(record)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(orch, "_save", kept)
+        with pytest.raises(JournalError):
+            orch.import_state(SESSION_ID, STATE)
+    assert orch.record() == Record(SESSION_ID, "claimed", {"pairing_id": PAIRING_ID})
+    assert tool.serving
+    assert not orch.awaits_tools(SESSION_ID)
+    orch.spawn = working
+    tool.files = {"state.json": "bmV3"}  # what the tool wrote since: not replaced by the runner's older copy
+    orch.import_state(SESSION_ID, STATE)
+    assert tool.files == {"state.json": "bmV3"}
+    assert reloads.calls == [SESSION_ID]
+    assert orch.awaits_tools(SESSION_ID)
+    orch.import_state(SESSION_ID, STATE)  # reloaded: unchanged from now on
+    assert reloads.calls == [SESSION_ID]
+
+
+def test_a_worker_whose_journal_read_fails_reloads_once_it_can_be_read_again(
+    orch: Orchestrator,
+    context: ControlContext,
+    ticks: Ticks,
+    *,
+    reloads: Reloads,
+    session: Session,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """The case of Review 2: the first read of the worker raises. A failing look moves no wait, so a prompt goes out
+    after the limit at the latest, and the reload still comes."""
+    set_state(context, "idle")
+    [worker] = imported(orch)
+    real, limit = orch.record, context.config.tools_seconds
+    held: list[bool] = []
+
+    def unreadable() -> Record | None:
+        raise JournalError("unavailable")
+
+    def look() -> None:
+        held.append(orch.awaits_tools(SESSION_ID))
+        if len(held) == limit + 1:
+            monkeypatch.setattr(orch, "record", real)
+
+    ticks.on_sleep = look
+    monkeypatch.setattr(orch, "record", unreadable)
+    worker()
+    assert held == [True] * (limit - 1) + [False] * 2
+    assert errors(context) == [{"code": "tools_unavailable"}]
+    assert reloads.calls == [SESSION_ID]
+    assert capsys.readouterr().err.count("the orchestrator's reload failed JournalError") == 1
+    assert orch._reloads == {}
+
+
+def test_a_reload_that_keeps_raising_moves_no_wait_and_is_tried_again(
+    orch: Orchestrator, context: ControlContext, ticks: Ticks, *, session: Session
+) -> None:
+    set_state(context, "idle")
+    calls: list[float] = []
+    ends: list[float] = []
+
+    def raising(_session_id: str) -> bool:
+        calls.append(ticks.now)
+        if len(calls) <= context.config.tools_seconds + 1:
+            raise OSError("no unit")
+        return True
+
+    def look() -> None:
+        if not ends and not orch.awaits_tools(SESSION_ID):
+            ends.append(ticks.now)
+
+    orch.reload = raising
+    ticks.on_sleep = look
+    orch.import_state(SESSION_ID, STATE)
+    assert ends == [context.config.tools_seconds]
+    assert len(calls) == context.config.tools_seconds + 2
+    assert orch._reloading == set()
+    assert errors(context) == [{"code": "tools_unavailable"}]
+
+
+def test_a_long_turn_keeps_the_wait_while_its_worker_lives_and_no_longer(
+    orch: Orchestrator, context: ControlContext, ticks: Ticks, *, reloads: Reloads, session: Session
+) -> None:
+    """A turn far longer than the limit: at its end a prompt still waits for the reload. The worker that dies during
+    the turn leaves a wait that ends, and the same import again starts another one."""
+    set_state(context, "working")
+    turn = 4 * context.config.tools_seconds
+
+    def step() -> None:
+        assert orch.awaits_tools(SESSION_ID)
+        if ticks.now >= turn:
+            set_state(context, "idle")
+
+    ticks.on_sleep = step
+    orch.import_state(SESSION_ID, STATE)
+    assert reloads.calls == [SESSION_ID]
+    assert orch.awaits_tools(SESSION_ID)
+    # the worker dies during the turn
+    orch.end_pairing(SESSION_ID, PAIRING_ID)
+    set_state(context, "working")
+    [worker] = imported(orch)
+
+    def dies() -> None:
+        raise SystemExit
+
+    ticks.on_sleep = dies
+    with pytest.raises(SystemExit):
+        worker()
+    set_state(context, "idle")
+    assert orch.awaits_tools(SESSION_ID)
+    ticks.now += context.config.tools_seconds + orchestrator.RELOAD_POLL_SECONDS
+    assert not orch.awaits_tools(SESSION_ID)
+    [again] = imported(orch)
+    assert orch.awaits_tools(SESSION_ID)
+    assert imported(orch) == []  # a worker is on its way
+    again()
+    assert reloads.calls == [SESSION_ID] * 2
+
+
+def test_an_import_after_a_reload_that_never_found_a_moment_starts_it_again(
+    orch: Orchestrator, context: ControlContext, reloads: Reloads, *, session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with monkeypatch.context() as patch:
+        patch.setattr(orchestrator, "RELOAD_MAX_SECONDS", 3 * orchestrator.RELOAD_POLL_SECONDS)
+        set_state(context, "working")
+        orch.import_state(SESSION_ID, STATE)
+    assert reloads.calls == []
+    set_state(context, "idle")
+    orch.import_state(SESSION_ID, STATE)
+    assert reloads.calls == [SESSION_ID]
+
+
 # -- the state directory of the account -------------------------------------------------------------------------------
 
 

@@ -1729,9 +1729,9 @@ class SessionManager:
         return True
 
     def _codex_has_rollout(self, session: Session) -> bool:
-        """Whether the thread of ``session`` can be resumed: its rollout is on disk (``contexts.rollout``). A session or
-        state directory that cannot be opened counts as one with it, so a conversation is never dropped for a read
-        error."""
+        """Whether the thread of ``session`` can be resumed: its rollout is on disk (``contexts.rollout``, ``strict``).
+        Any error of the search - the session's, the state or a dated directory, the file itself - counts as one with
+        it, so a conversation is never dropped for a read error."""
         try:
             base = os.open(self.paths.session_dir(session.id), files.DIR_FLAGS)
             try:
