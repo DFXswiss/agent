@@ -47,7 +47,7 @@ idle until a person wrote again, although the instruction was not done.
   (`waiting`: the pause counts it as interrupted, `model.fallback`, and marks the row handed over with its sentence,
   `handed_over`, so the turn is not continued twice); a credit pause records an idle session as not interrupted and
   leaves it suspended, so this row continues it once the credit allows it. A guest that cannot be reached leaves the
-  row due for the next run.
+  row due for the next run, also while the session it resumed is still `resuming`.
 - `align(conn, session_id, until)` (`model.fallback`, every run, for a subagent, which is never paused): while the
   session's access order waits its continuation waits until the end `until` the hub names, and it follows an end
   that moves; once the order waits no more it is due at its own backoff time again.
@@ -70,7 +70,7 @@ from agent_runner.errors import RunnerError
 from agent_runner.guestlink.errors import GuestError
 from agent_runner.model import limits, policy
 from agent_runner.prompts import queue, speaker
-from agent_runner.prompts.resume import RESUMED, vm_running
+from agent_runner.prompts.resume import PLATFORM_WAKE, RESUMED, vm_running
 from agent_runner.sessions import records
 from agent_runner.sessions.env import SessionEnv
 from agent_runner.sessions.records import LocalSession
@@ -346,13 +346,19 @@ async def _ready(deliverer: Any, session_id: str) -> tuple[int, datetime] | None
         if found is None or found[2] is not None:
             # handed over meanwhile (this run listed it before another continuation took the turn on, `handed_over`)
             return None
-        if session is None or session.state not in WAITING or await _person_waits(conn, session_id):
+        person = await _person_waits(conn, session_id)
+        if session is not None and session.depth == 0 and session.state == "resuming" and not person:
+            return None  # resumed, its agent not ready yet: the row stays due until the session is `idle` or ended
+        if session is None or session.state not in WAITING or person:
             await _drop(env, conn, session_id)
             return None
     if credit.deferred(env, session):
         return None  # a credit or model pause holds the session: the row stays due (module docstring)
-    # a subagent is resumed by its own area only (`subagents.turns`)
-    if session.state == "suspended" and (session.depth > 0 or await deliverer.resumer.resume(session) != RESUMED):
+    # a subagent is resumed by its own area only (`subagents.turns`); the continuation is a prompt of the platform, so a
+    # main session is `idle` once its agent is ready, also when the hand-over that follows fails
+    if session.state == "suspended" and (
+        session.depth > 0 or await deliverer.resumer.wake(session, reason=PLATFORM_WAKE) != RESUMED
+    ):
         return None
     return found[0], found[1]
 
