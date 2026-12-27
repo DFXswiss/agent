@@ -876,7 +876,7 @@ def test_suspend_and_resume_with_a_new_token(
     assert second.token_sha256 != first.token_sha256
     assert second.uid == first.uid
     assert (second.state, second.claude_session_id) == ("sandbox_ready", RESUME)
-    assert "## Restarted session" in Path(session_paths.harness_file(SESSION)).read_text()
+    assert harness.RESTARTED_LINE in Path(session_paths.harness_file(SESSION)).read_text()
     assert len(fake_system.users) == 1
     assert manager.start(SESSION)
     argv = launch(session_paths)["argv"]

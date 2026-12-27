@@ -68,6 +68,9 @@ from tests.platform.hub.conftest import FixedClock, HubDatabase, HubHarness, sta
 SECRET = "sk-live-7f3a9c2e5b1d4a8f"
 """A value that looks like a secret: it must never reach a line or a figure."""
 PATH_ID = "0192f3a0-0000-7000-8000-0000000000aa"
+QUERY_NAME = "querynameofthistest"
+"""The name of a query parameter; no table, column or route of the hub holds it, so a line that does took it from the
+request."""
 TEMPLATE = "/v1/test/timing/item/{item}"
 
 router = HubRouter()
@@ -2106,7 +2109,7 @@ def test_no_value_path_id_or_secret_reaches_a_line_or_a_figure(
     slow_statements: statement_budget.SlowStatements,
 ) -> None:
     timed.anon.get(f"/v1/test/timing/item/{PATH_ID}", headers={"Authorization": f"Bearer {SECRET}"})
-    timed.anon.post(f"/v1/nothing/{PATH_ID}?token={SECRET}", content=SECRET.encode())
+    timed.anon.post(f"/v1/nothing/{PATH_ID}?{QUERY_NAME}={SECRET}", content=SECRET.encode())
     with timing.attributed("test.privacy"), hub_pool.connection() as connection:
         connection.execute(f"SELECT pg_sleep(0.11), '{SECRET}'")
     written = lines.text + "\n".join(timing.prom_lines(figures.snapshot()))
@@ -2114,7 +2117,7 @@ def test_no_value_path_id_or_secret_reaches_a_line_or_a_figure(
     assert "hub.statement" in written
     assert SECRET not in written
     assert PATH_ID not in written
-    assert "token" not in written
+    assert QUERY_NAME not in written
     assert "testclient" not in written  # no client address
     _take(slow_statements, "job test.privacy", "SELECT pg_sleep(?), ?")
 

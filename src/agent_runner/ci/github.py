@@ -599,9 +599,9 @@ async def read_definition(client: GitHubClient, repo: str, ref: str) -> bytes | 
 
 
 async def read_file(client: GitHubClient, repo: str, path: str, ref: str | None) -> bytes | None:
-    """The bytes of the file `path` at `ref` (`GET /repos/{repo}/contents/{path}?ref=<ref>`, base64), at the tip of
-    the repository's default branch for None (GitHub's default of `ref`); None when it is missing (`404`, asked again
-    without a counted request, `github.absent`); a failure is the client's `GitHubError`."""
+    """The bytes of the file `path` at `ref` (`github.absent`: over the Git protocol, else
+    `GET /repos/{repo}/contents/{path}?ref=<ref>`), at the tip of the repository's default branch for None; None when it
+    is missing; a failure is the client's `GitHubError`."""
     answer = await absent.contents(client, repo, path, ref)
     if answer is None:
         return None

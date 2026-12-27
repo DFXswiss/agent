@@ -116,7 +116,7 @@ def test_start_runs_steps_one_to_five_with_transitions_and_contract_requests(rig
             "runtime_max_sec": 28800,
         }
         assert request["model"]["env"]["ANTHROPIC_MODEL"] == "deepseek/deepseek-v4.1-flash-1017"
-        expected = guest_harness.context_markdown(
+        expected = harness.context_markdown(  # the kit's VM has no golden record: the lines of an older guest
             org=(ORG, "Acme Inc"),
             workgroup=(WG, "Default", True),
             task=(TASK, "Fix 'it'"),
@@ -600,10 +600,10 @@ def test_context_markdown_equals_the_guest_format() -> None:
         "rights": "read",
         "limits": (5, 50, 0, 0),
     }
-    assert harness.context_markdown(**arguments) == guest_harness.context_markdown(**arguments)
+    assert harness.context_markdown(**arguments, short=True) == guest_harness.context_markdown(**arguments)
     for login in (None, "octo-user"):
         same = {**arguments, "github": login}
-        assert harness.context_markdown(**same) == guest_harness.context_markdown(**same)
+        assert harness.context_markdown(**same, short=True) == guest_harness.context_markdown(**same)
     for limits in (
         (0, 0, 7, 60),
         (5, 50, 0, None),
@@ -612,7 +612,7 @@ def test_context_markdown_equals_the_guest_format() -> None:
         (5, 0, 0, 0, None, 100),
         (5, 0, 0, 0, None, None),
     ):
-        assert harness.subagent_limits(limits) == guest_harness.subagent_limits(limits)
+        assert harness.short_limits(limits) == guest_harness.subagent_limits(limits)
     assert harness.inline("a\n\tb `c`") == guest_harness.inline("a\n\tb `c`")
 
 
