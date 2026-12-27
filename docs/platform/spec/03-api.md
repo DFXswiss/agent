@@ -84,6 +84,7 @@ places and their reasons are listed there.
 - Topic: Read log
   - Rule: Every authenticated `GET` appends an `audit` row `read.<resource>` before its answer leaves the hub (a read that cannot be recorded is `503 unavailable`); repeats of the same read key (actor, target, scope IDs, result, query) within 300 s are counted in one `audit.repeat` row at the end of the window;
     the position parameters a feed route declares (`read_cursor`: `cursor`, `kinds`, `limit`, `ref` and `heads` of `GET /v1/device/pull`, `after` of `GET /v1/device/github-events`, `after` of `GET /v1/scopes/{scope_id}/events`) are no part of the query in the key, so the polls of one feed by one reader repeat one key (ADR-063 §3, addendum of 2026-12-14, and ADR-3022);
+    so is the `order` of `GET /v1/me/subscriptions/summary`, `GET /v1/me/subscriptions/usage/hours` and `GET /v1/orgs/{org}/usage/hours`: a fetch repeats the read that left the order (ADR-063 §3, addendum of 2026-12-27);
     `before`, which pages back through history, stays part of the key;
     `GET /v1/stream` writes `read.stream` and `read.stream.terminal` per watched session (ADR-063 §3).
     The session reads of the GitHub mirror (ADR-2032) leave only `right_age` out, the age of the device's proof; their `after` and `page` stay in the key (ADR-063 §3, addendum of 2026-12-27).
@@ -732,11 +733,12 @@ The platform never writes an allowed-signers list: the line of a retired approva
   - Right: org:member / org:admin
   - Request → Response: → `{rules:[{repo, base, merge_after, pulls, set_by, set_at}], total, repos}` / `{repo, base, merge_after, pulls}` → the answer of `GET`: when the hub merges a finished pull request, per repository and base (`hub.core_merge_rule`).
     `merge_after` is `review1` (after a clean Review 1, Review 2 follows the merge) or `both` (after both reviews, as without a rule); `pulls` is `all` or, with `review1` only, `admins` (the creating task belongs to an admin of the organization).
+    For the base `main` `merge_after` is `release_gate` (a release waits until the status `release gate` passed on its head; amendment of 2026-12-27) or `both` (without that condition).
     `repos` names the listed, coordinated core repositories a rule may name; at most 100 rules are stored and answered.
     With `limit` (1 to 100, else `400 request_invalid`) `GET` answers only the first rules by repository and base; `total` counts them all.
-    `400 params_invalid` at `/repo` for any other repository, at `/base` for `staging` and `main`, at `/pulls` for `admins` with `both`, and at the root beyond 100 rules.
+    `400 params_invalid` at `/repo` for any other repository, at `/base` for `staging`, for `main` with `review1` and for any other base with `release_gate`, at `/pulls` for `admins` without `review1`, and at the root beyond 100 rules.
     Only an admin of the organization changes a rule, never a session (`403 mode_needs_instruction`) but the admin's hosted orchestrator (ADR-1528); the same values again change nothing.
-    A change counts with the hub's next decision and sends the frame `pulls`; audit `org.merge_rule {repository, base, before_merge_after, before_pulls, merge_after, pulls}`, which waits for no audit lock like that of `PUT /v1/orgs/{org}/pull-overview`; read audit `read.org.merge_rules`
+    A change counts with the hub's next decision, one of `release_gate` with the next build of the pull request's facts, and sends the frame `pulls`; audit `org.merge_rule {repository, base, before_merge_after, before_pulls, merge_after, pulls}`, which waits for no audit lock like that of `PUT /v1/orgs/{org}/pull-overview`; read audit `read.org.merge_rules`
 - Endpoint: `GET /v1/workgroups/{wg}/merge-grants` / `POST …/merge-grants` / `POST …/merge-grants/{grant}/revoke` **(ADR-1660, only while the switch `merge_requests` is on)**
   - Right: wg:read / org:member and a live merge manager / org:member and a live merge manager
   - Request → Response: `?before=&limit=&state=&person=` (each optional) → `{grants:[merge_grant], cut, can_manage, next_before?, total?}` / `{person_id, repo, base, release?, until?}` → `merge_grant` / → `merge_grant`.
@@ -1152,13 +1154,13 @@ The platform never writes an allowed-signers list: the line of a retired approva
     it had a figure and no eligible candidate ranked before it (false for a session that keeps its subscription while another became freer, and for a session that waits on a used-up one),
     `in_flight` false for every decision since the amendment of 2026-12-16 of ADR-818 (before it: whether the penalty of the starts in flight put a freer candidate behind the chosen one)
     and `candidates` every other one the decision looked at, the eligible ones first in the order of the choice (the figure descending; at an equal figure the fewest placements, then the key;
-    then those without a figure by the fewest placements), each `{source: own|shared|file, subscription_id? | label?, eligible, reason, free_percent, measured_at, placements, rank, until}` - `own` the owner's own subscription, listed without a name while the walk compared it or excluded it as refused (`blocked`) or needing a login (`token`).
+    then those without a figure by the fewest placements), each `{source: own|shared|file, provider, subscription_id? | label?, eligible, reason, free_percent, measured_at, placements, rank, until}` - `own` the owner's own subscription, listed without a name while the walk compared it or excluded it as refused (`blocked`) or needing a login (`token`).
     `free_percent` and `rank` of an eligible candidate are its selection figure, the share left of its 5-hour window times the share left of its week, unrounded (ADR-818 §3); of an excluded one the figure "net free" of `GET /v1/me/subscriptions/summary`; `placements` the sessions placed on it since that reading, which only break a tie; no client computes a figure.
     A subscription carries its name only where the pages show it to the reader - `subscription_id` for the reader's own record and for one the list of `GET /v1/me/subscriptions` shows the reader (ADR-703, ADR-788),
     `label` of a token file for an active member of the session's organization while the platform log grants it the operator's subscriptions (as `GET /v1/orgs/{org}/quotas`) - and is listed without one otherwise; never an owner or a sealed name;
     `agent_hub.models.explain`): every subscription record that served the session from `hub.subscription_usage`, the latest use first (times exact to five minutes, `token_share` of the session's tokens), `current` the one of the latest use while `access` (the session's `model_access`) is `subscription` and the session has not ended, else null,
     `unattributed_tokens` the session's tokens no subscription row holds; record IDs and figures only, never a name or a token
-    `provider` is the provider family of the record, as in every list of subscriptions (SUB-PROVIDER).
+    `provider` is the provider family of the record, as in every list of subscriptions (SUB-PROVIDER); a subscription of `decision` names it also without its name, null when the record no longer exists.
     Each entry of `served` also carries `address` (ADR-1892 §6c, `subscription_address`): the record's e-mail address sealed for the members of the session's organization, which only they open, or `missing` with the reason, exactly one of the two; never a plain address.
 - Endpoint: `GET /v1/tasks/{task}/logs/{object}` / `GET /v1/tasks/{task}/logs/{object}/chunks/{index}` **(new, KOR-43)**
   - Right: task:read
@@ -3637,11 +3639,16 @@ any other subscription of another owner only when the caller used it in the span
 `token_share` is over the tokens of everybody on the subscription.
 `estimated_percent` = `token_share` × `measured.used_percent` (an estimate; null without `measured`).
 `people` and `people_total` (ADR-103 §7, the owner's decision of 2026-12-11; contract change USAGE-PER-PERSON): every person listed in any entry once, the most consumed first – the sums of the counts, `sessions` (distinct), `quota_percent` (the sum of the person's `estimated_percent` over the subscriptions with a measured window:
-consumption in percent of one subscription's quota, 100 = one full window; null without one, always for `range`), `quota_share` (of everybody's `quota_percent`), `token_share` (of everybody's tokens) and `subscriptions` (`subscription_id`, `tokens`, `token_share`, `estimated_percent` per subscription the person used, the largest estimated share first);
+consumption in percent of one subscription's quota, 100 = one full window; null without one, always for `range`), `quota_share` (of everybody's `quota_percent`), `token_share` (of everybody's tokens) and `subscriptions` (`subscription_id`, `provider`, `tokens`, `token_share`, `estimated_percent` per subscription the person used, the largest estimated share first);
 `people_total` their count, sums, distinct sessions and summed `quota_percent`.
 Under `session`/`task` the people are built from the entries the filter keeps: a person left out of one entry and kept in another counts only the entries the person is kept in, and `quota_share`, `token_share` and `people_total` are over the people kept.
 Malformed query: `400 request_invalid` with the pointer |
-| `GET /v1/me/subscriptions/usage/hours` | user | `?since[&until][&minute][&partial=true]` → `{since,until,minute,hours:[{start,tokens}],lines:[{category,provider,tokens:[…]}][,prepared]}`: the token use per hour, from which the bar chart "Token use per hour" of "My subscriptions" is drawn (SUB-HOURS, ADR-896).
+| `GET /v1/me/subscriptions/usage/hours` | user | `?since[&until][&minute][&order]` → `{since,until,minute,hours:[{start,tokens}]\|null,lines:[{category,provider,tokens:[…]}]\|null,prepared?,order?}`: the token use per hour, from which the bar chart "Token use per hour" of "My subscriptions" is drawn (SUB-HOURS, ADR-896).
+The figures are ordered and their answer is fetched (SUB-HOURS-ORDER, ADR-2880 point 9), by the rules of `GET /v1/me/subscriptions/summary` and with one limit for the orders of all these reads: a request without a kept `order` leaves one and answers at once with `order:{id,state:waiting\|working}`, `hours` and `lines` null,
+and the client asks again with `order=<id>` and its other parameters unchanged until the answer holds the figures and no `order`.
+An order counts for its user, this route and its `since`, `until` and `minute` alone, named otherwise it is unknown; the figures are those of the time the work of the order begins, and a span without `until` ends then.
+The span is checked when the order is left, not again when it is fetched, so one of exactly 92 days stays valid while its answer is made.
+Before the hub hands out a made answer it checks that the caller may still see every subscription in it (own record, membership, release, pool); when one is lost, the request leaves a new order and gets no figures of the old one.
 Per hour the sum of the four token counts of the rows of `hub.subscription_usage` of the subscriptions the page lists – every row of a subscription the caller owns, every row of a subscription of the caller's workspace by the sessions of its workspace organizations and the caller's rows on it – and of the caller's own rows on any other subscription of another owner,
 so the hours of an answer add up to the overview's `total.tokens` of its own and workspace subscriptions plus the caller's `tokens` on the others for the answer's span (`period=range` from the answer's `since`, the start of the first hour, to its `until`).
 `lines` splits them by the lines of the course "net free": `workspace` (an own record that serves the owner's own sessions, whose use names the pool or an organization or that does not verify by the hub's own verdict, and every workspace subscription) and `view` (every other own record),
@@ -3651,22 +3658,24 @@ A token file of a platform device has no rows there, adds nothing and makes no l
 The span as `range` of the usage overview (`since` required, `until` default now, at most 92 days); `minute` (`0` to `55` in steps of 5, default `0`) the minute after the full UTC hour at which the viewer's hours begin (`30` at UTC+05:30).
 `since` of the answer is the start of the hour that holds the requested `since`; every hour from it that begins before `until` is listed, oldest first, also an hour without use (`tokens` 0); a five-minute slot lies in exactly one hour, the last hour counts only the slots before `until`.
 The figures are read from the stored day rows and equal the sums of the five-minute rows (ADR-2880).
-That holds in every state of the hub for a request without `partial`; while the hub still sums hours of the span, such a request reads their five-minute rows and takes longer.
-With `partial=true`, as the web client asks, the hub reads a bounded number of rows in every state and answers with `prepared`: false while it still sums hours of the span, so that tokens of older hours may be missing in every figure (SUB-HOURS-PREPARED); that ends by itself.
+Every statement of the hub reads a bounded number of rows in every state, and every answer with figures names `prepared`: false while the hub still sums past hours of the span, so that tokens of older hours may be missing in every figure (SUB-HOURS-PREPARED); that ends by itself.
 Use of the past that is not summed makes it false only when it counts in this answer; use the caller does not see never does (ADR-896 section 2).
-Any other value of `partial` is refused, and without it the answer has no `prepared`; an older hub refuses the parameter, and the web client then reads once more without it.
+Late use and the hours of a late job never make it false: the answer holds them, however many wait.
+`partial=true`, by which older clients asked for this, changes nothing; any other value is `400 request_invalid` with the pointer `/partial`.
 Numbers only: no person, session or subscription.
 Malformed query: `400 request_invalid` with the pointer.
 While the feature `workspace_usage` is on the web client reads `GET /v1/orgs/{org}/usage/hours` of the active organization instead, which counts every session of the workspace on any access, token files included (ADR-896 §8) |
-| `GET /v1/orgs/{org}/usage/hours` | org:member | `?since[&until][&minute][&partial=true]` → `{since,until,minute,total,hours:[{start,tokens}],people:[{user_id,total,tokens:[…]}],categories:[{category,total,tokens:[…]}],people_rest:{count,total,tokens:[…]}\|null,categories_rest:{count,total,tokens:[…]}\|null[,prepared]}`:
+| `GET /v1/orgs/{org}/usage/hours` | org:member | `?since[&until][&minute][&order]` → `{since,until,minute,total,hours:[{start,tokens}],people:[{user_id,total,tokens:[…]}],categories:[{category,total,tokens:[…]}],people_rest:{count,total,tokens:[…]}\|null,categories_rest:{count,total,tokens:[…]}\|null,prepared?,order?}`:
 the token use per hour of a whole workspace (WS-HOURS, ADR-896 §8), only while the feature `workspace_usage` is on (off: `404 not_found` like an unknown path).
 Per hour the sum of the four token counts of every row of `hub.token_usage` of the organization's sessions – every `usage` item on any access, attributed to the person whose prompt caused it, else the session's owner (the rule of `subscription_usage`) –; a person's use in another organization never counts.
 `people`: one line per person who used tokens in the span, the largest `total` first (then by ID); `categories`: one line per access kind that holds tokens, in the order `pool` (the operator's subscriptions and token files), `shared` (a member's subscription released to the organization), `own_subscription`, `own_key` (a member's API key), `platform` (the platform's model access),
 `unknown` (an older runner that names no access); every line one value per hour of `hours` and its `total`; the lines of each split add up to `hours[].tokens`, the hours to `total`.
 A bar has at most four parts (the four series colours of the web theme): `people_rest` / `categories_rest` is the hub's sum of every line after the first three of a split with more than four lines (`count` ≥ 2 lines, their `total` and tokens per hour), null while the split has at most four; the first three lines and it add up to the hours as well.
 Per organization: the subscription part equals the use by this organization's sessions that `GET /v1/me/subscriptions/usage` shows (that answer has no organization filter, so for a person active in several organizations it shows more); the use on any other access comes on top.
-The span, `minute`, the hours, the stored day rows, `partial` and `prepared` as `GET /v1/me/subscriptions/usage/hours`.
-Every active member reads it; anybody else, an unknown or a malformed organization `404 not_found`.
+The span, `minute`, the hours, the stored day rows, `prepared` and `order` as `GET /v1/me/subscriptions/usage/hours`; with `order` every figure is null (`total`, `hours`, `people`, `categories` and both rests), and an order counts for this organization alone.
+`partial` as there.
+These figures count every session of the organization, whatever subscription it ran on, so the membership alone decides who may see them.
+Every active member reads it; anybody else, an unknown or a malformed organization `404 not_found`, checked in every request, also in one that only fetches the answer of an order.
 Read log `read.org.usage.hours`.
 Malformed query: `400 request_invalid` with the pointer |
 | `GET /v1/subscriptions/{id}` | user | → `{owner_id,primary,record}` for an own subscription record, or one of an organization the caller is an active admin of while the switch `org_subscriptions` is on (ADR-1892); otherwise `404`.
@@ -6795,7 +6804,7 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
   - Request → Response: exactly one of `number` (a pull request's head) and `ref` (a full SHA or a branch name) → `{kept:true,head_sha,as_of?,check_runs:[{name,status,conclusion}],statuses:[{context,state}]}` or `{kept:false,reason,through?}`.
     The newest check run of each name in a check suite and each context's newest status of the commit (`agent_hub.ghmirror.sessionchecks`).
     `kept` under the rules above, and only while the mirror's state and counts of the commit equal the pull reader's; needs the switches `github_mirror` and `github_mirror_checks_model`.
-    `incomplete` for a commit that is neither the head of an open pull request nor the tip of a listed branch, for a branch of a fork, and for a head without any check unless the reader found none and the mirror holds the delivery that opened the pull request.
+    `incomplete` for a commit that is neither the head of an open pull request nor the tip of a listed branch, for a branch of a fork, and for a head without any check unless the reader found none and the mirror holds the delivery that opened the pull request and nothing of the commit: no check run, no status and no workflow run.
     For a full SHA only a re-run or a started workflow of the session's task counts as `written`.
     `incomplete` too while a workflow run of the commit runs again, or runs without an unfinished check run held, and while GitHub lists a delivery of checks since the commit's first fact which the hub never stored: the old green result may stand (#3069).
     For a number or a branch name `projecting` while a stored `push` or `pull_request` of the repository waits for the reader, which may name the head before (#3069).
@@ -7130,7 +7139,7 @@ A device that leaves 256 refusals of its ends unread and opens a further one tha
 An end that leaves with `run.close` gets no `run.closed` and may open the phase again at once; the other end gets `run.closed {reason: source_left | target_left}`.
 The phase `calls` (ML-18, `agent_hub.workplace.stream`) carries the calls of a work VM the hub placed on another device with the same frames.
 Its `placement` is a work placement, an end is admitted only for the placement's recorded source or target while it runs and its lease lives, and a source's end sends the target the hint `work.call`.
-The records inside (`agent_runner.workvm.remote`) are sealed between the two devices, and the hub sees fragments only: `call.open`, `call.data`, `call.out` and `call.close`, and for the browser's screencast and the relay of a job's SSH agent also `call.started`, `call.grant` and `call.end`.
+The records inside (`agent_runner.workvm.remote`) are sealed between the two devices, and the hub sees fragments only: `call.open`, `call.data`, `call.out` and `call.close`, and for the browser's screencast, the relay of a job's SSH agent and the connection to the browser's screen also `call.started`, `call.grant` and `call.end`.
 A `call.end` in place of the rest of a call's input gives that call up, and the target drops what came of it.
 A transfer of the phases `workspace` and `result` ends after an hour (`run.closed {reason: expired}`).
 One of the phase `calls` lasts as long as its placement runs, so that the relay of a job's SSH agent is not cut: every hour the hub repeats the check of the target's end, without a hint, and ends the transfer `expired` when the placement no longer runs, its lease ran out or the switch below is off.

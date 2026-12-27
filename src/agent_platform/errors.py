@@ -511,6 +511,10 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "The hub has not made the figures of the subscriptions within a minute; none are printed. Run the command "
         "again shortly."
     ),
+    ("hub_refused", "hours_waiting"): (
+        "The hub has not made the token use per hour within a minute; no figure is printed. Run the command again "
+        "shortly."
+    ),
     ("hub_refused", "usage_waiting"): (
         "The hub has not made the figures of the span within a minute; none are printed. Run the command again "
         "shortly, or name a shorter span."

@@ -105,6 +105,8 @@ export interface SubscriptionUsage {
 /** One subscription a person used, with the person's figures of it (the detail of a person). */
 export interface PersonSubscription {
   readonly subscriptionId: string;
+  /** The provider family as in `SubscriptionUsage.provider`; null when the hub names none (an older one). */
+  readonly provider: string | null;
   readonly tokens: number;
   /** 0..1: the person's share of the tokens on that subscription. */
   readonly tokenShare: number;
@@ -255,7 +257,13 @@ function personSubscription(value: unknown): PersonSubscription | null {
   const tokenShare = share(value.token_share, 1);
   const estimated = value.estimated_percent === null ? null : share(value.estimated_percent, 1000);
   if (tokens === null || tokenShare === null || (value.estimated_percent !== null && estimated === null)) return null;
-  return { subscriptionId: value.subscription_id, tokens, tokenShare, estimatedPercent: estimated };
+  return {
+    subscriptionId: value.subscription_id,
+    provider: typeof value.provider === 'string' ? value.provider : null,
+    tokens,
+    tokenShare,
+    estimatedPercent: estimated,
+  };
 }
 
 function personOverall(value: unknown): PersonOverall | null {

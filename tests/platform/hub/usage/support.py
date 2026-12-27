@@ -11,11 +11,13 @@ from __future__ import annotations
 
 import secrets
 from datetime import datetime, timedelta
+from types import SimpleNamespace
 from typing import Any
 
 import httpx
 
 from agent_hub.crypto.encoding import format_time
+from agent_hub.subscriptions import jobs
 from tests.platform.hub.events.support import Json
 from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.orgs.support import Actor, new_id
@@ -138,6 +140,13 @@ class Meter:
             self.desk.org,
         )
         return [(str(row[0]), int(row[1])) for row in rows if day is None or row[0] == day]
+
+    def sum_hours(self) -> None:
+        """The passes of the job that sums the use per hour (ADR-2880) until nothing is left, which the running hub
+        makes every second: a bounded read leaves out use a test wrote for hours that ended before them."""
+        context = SimpleNamespace(pool=self.hub.pool, clock=self.hub.clock)
+        while jobs.sum_usage_days(context, sleep=lambda _seconds: None):
+            pass
 
     def until(self, moment: datetime) -> None:
         """Advance the hub clock to `moment`."""
