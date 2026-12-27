@@ -4,6 +4,7 @@
 //
 // - `adminOrgIds`: the user's organizations whose verified log names the user an active admin (`orgkeys.adminLog`);
 //   none while the switch is off. Nobody else sees anything of an organization's subscriptions.
+// - `orgRequests`: the hub's number of them that wait, for such an admin only.
 // - `loadOrgSubscriptions`: ONE request, `GET /v1/orgs/{org}/subscriptions?records=sealed` - the rows with reading and
 //   need as the own list has them (`listedItems`), `owner_requests` (the keys of the ones that ask an admin to act, by
 //   the rule of the tile "Needs a decision", so the page lists exactly what the tile counts), `rotation_due`, every
@@ -61,6 +62,16 @@ export function adminOrgIds(state: StoreState): string[] {
     .filter((org) => adminLog(state, org) !== null)
     .sort();
 }
+
+/** The hub's number of the organizations' subscriptions that wait for the user as an admin, as last read
+ *  (`org_subscription_requests` of `GET /v1/me/attention/summary`). Null while it is not read, from an older hub, and
+ *  for a user who is no active admin (any more): a number read before the role ended is not theirs. */
+export const lastOrgRequests = (state: StoreState): number | null =>
+  adminOrgIds(state).length === 0 ? null : (state.attention.across?.org_subscription_requests ?? null);
+
+/** The same number while it is known: null also after a failed read of it. */
+export const orgRequests = (state: StoreState): number | null =>
+  state.attention.acrossFailed ? null : lastOrgRequests(state);
 
 /** One subscription of an organization as an admin sees it. */
 export interface OrgSubscriptionRow {
@@ -240,10 +251,9 @@ const opening = (header: Fields, record: unknown, email: unknown): OpenedAddress
 
 /** The organization's records sealed as stored (`records` of `GET /v1/orgs/{org}/subscriptions?records=sealed`) and
  *  its record of the second program (`program_records`), by ID. */
-function sealedOf(body: unknown): SealedRecords {
+function sealedOf(body: Record<string, unknown>): SealedRecords {
   const records = new Map<string, unknown>();
   const program = new Map<string, unknown>();
-  if (!isRecord(body)) return { records, program };
   for (const [list, into] of [
     [body.records, records],
     [body.program_records, program],

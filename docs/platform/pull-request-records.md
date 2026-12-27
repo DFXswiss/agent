@@ -131,8 +131,8 @@ A record has two halves.
 - Only a record a session gives has a sealed half, because the session authors the event.
   The hub cannot author a sealed event: the author of an event is a user, a device or an agent (`hub.event.author_kind`, migration `0026_agent_own_identity.sql`), and the hub never holds the workgroup key (`agent_hub.mergepolicy.constraints`).
   A record the hub gives (`closing`, `notice`) therefore has only its clear half; its facts are codes, and the page words them from the catalog.
-- A `notice` a session gives, the reason why a pull request waits for a named person or why it was closed, has both halves.
-  The label `waits-for:<login>` stays on GitHub as the hold it is.
+- A `notice` a session gives, the reason why it closed a pull request, has both halves.
+  Who a pull request waits for stands in the hub alone (`hub.pull_person_wait`), never as a label on GitHub (ADR-1517, amendment of 2026-12-27).
 - The sealed half never holds file contents, a patch or a diff ([E-67](KONZEPT.md#e-67)).
   A finding names file and line and says in words what is wrong.
   A prompt is kept without the diff it carried, as the start text of a reduced review does ([`docs/a38.md`](../a38.md), "Reduced review of a later head"), and the record names the commits it was built from.
@@ -263,16 +263,17 @@ Who writes which record, each in the transaction that writes what it records, in
   It is kept once per pull request and head (`pull_record_closing_once`); a second closing job of the same head writes nothing.
   Only a task in the working mode `coordinator` has a closing job, so only such a task gets a closing record.
 - `notice`, the hub: every order of the guard of open pull requests (`agent_hub.openpulls.store`), with the code `told` for a notice to the session, `started` for a new main session, `gave_up` for a started session that ended without a new head, and `review2_model` beside it when the order asks for a new Review 2.
-  The guard's count of a person-wait is a notice with the code `waits_for_person` and the login of the label, when it has a login's form.
+  The guard's count of a person-wait is a notice with the code `waits_for_person` and the login of the wait, when it has a login's form.
   The guard's own once-rules (`core_pull_order_once`) are the records' duplicate rule: one record per order or count.
   A pull request without a responsible task gets no record, because a record belongs to a workgroup.
-- `notice`, a session: `github.update_issue` with `state` closed, or `github.update_pull_request` with a label `waits-for:<login>`, with the new optional parameter `notice` (`{text}`, sealed).
-  Its runner names the clear facts beside the sealed parameters (`notice_record`: repository, number, whether it closes, the login), only toward a hub of `limits.api` 13; the hub checks them (check H3h, `agent_hub.operations.notice_records`) and stores the record with the head it keeps, the codes `closed` and/or `waits_for` and the login.
+- `notice`, a session: `github.update_issue` with `state` closed, with the new optional parameter `notice` (`{text}`, sealed).
+  Its runner names the clear facts beside the sealed parameters (`notice_record`: repository, number, whether it closes), only toward a hub of `limits.api` 13; the hub checks them (check H3h, `agent_hub.operations.notice_records`) and stores the record with the head it keeps and the code `closed`.
+  The code `waits_for` with a login stands only on records from before 2026-12-27: no session records a wait for a person any more (#3317).
   `not_core` and `not_kept` store nothing and refuse nothing: the update is done, and its result names the reason, so a session says it in a comment instead after `not_core`, and with `pull.note` once the hub has read the pull request after `not_kept`.
-  The notice names exactly what the update carries out: `github.update_issue` on a pull request changes only its state, so its notice goes with `state` closed alone, and `github.update_pull_request` never closes, so its notice goes with the label; the runner refuses anything else with `params_invalid` before it registers.
+  The notice names exactly what the update carries out: `github.update_issue` on a pull request changes only its state, so its notice goes with `state` closed alone, and `github.update_pull_request` never closes, so no notice goes with it; the runner refuses anything else with `params_invalid` before it registers.
   `notice_facts` (facts that name what the update does not carry out) and `not_worker` (the session's task has no link of the pull request) refuse the update with `params_invalid`.
   A second update under a new operation is a second notice, as a second comment was.
-- The label `waits-for:<login>` stays the person-wait's mark on GitHub and rule 1 of the guard still reads it.
+- Rule 1 of the guard reads the wait from the hub's own row (`hub.pull_person_wait`); GitHub carries no mark of it.
 
 The facts are codes of one closed list (`agent_hub.records.lists.RECORD_CODES`, the CHECK `pull_record_code_list`), at most three per record, and a GitHub login only beside a person-wait.
 The page words each code from its catalog (`records.code.<code>`) in the facts of the record's row, members only, as every record.
@@ -336,6 +337,7 @@ For both:
 
 A review record stays valid at a head that only takes the base branch in and leaves the pull request's own change as it was reviewed ([ADR-2930](adr/2930-a-review-stays-valid-when-the-head-only-takes-develop-in.md)); that decision says what counts as the same change.
 It also stays valid when the merge conflicted in nothing but CSV files and each of their rows is what the script of the list makes of the two sides or, without a script, the row of one of them.
+A CSV file whose rows prove nothing gets a new review, for example after a change of its first row; ADR-2930 names these cases under "What stays uncovered".
 
 - `agent_hub.pulls.review_carry` compares the heads in the hub's reader, never in a request: every two seconds it takes at most five open pull requests whose newest review record without a merge blocker names another head than theirs, of the listed, coordinated core repositories and as many of the others.
   It runs while `records_decide` is on, for every repository whose reviews are records, only for a pull request that always went into the repository's working branch and never for a release pull request.
@@ -396,6 +398,7 @@ This part is built and active without a switch.
   A comment without a record counts for nothing; rows of comments parsed before stay as history and authorize nothing.
   Each run counts the record of the current head, so a pull request that returns to an earlier head counts that head's records again; the counts of the review columns count every record of the pull request.
 - The light checks of a head start when the hub stored the Review 1 record of that head without a merge blocker: the hub's flow plans the dispatch as it plans every other step ([hub orchestration](adr/1661-the-hub-orchestrates-pull-request-events-and-the-employee-write-path.md)).
+  Those of a pull request no task leads start without a review ([ADR-1921, amendment of 2026-12-27](adr/1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md#amendment-of-2026-12-27-red-light-checks-show-before-staging)).
   It plans it with the planner's own conditions, on the assessment of the head before the record: nothing while the assessment holds the pull request or its light checks are not required.
   It records the dispatch as its intent in the same transaction; the job that carries out the flow's intents sends it, and no request waits for GitHub.
   The start waits for no fresh facts of the head (DFXswiss/agent#2569, `agent_hub.prflow.start`): without them it is planned and sent on the kept facts of the pull request, whatever their age, and only on what they can still answer.
@@ -405,10 +408,11 @@ This part is built and active without a switch.
   Every pass plans the heads with a clean Review 1 and no planned start first, so a record stored while the hub restarts gets its start from the next process.
   A head with a clean Review 1 record to which a start belongs and that got none within two minutes is an error: the hub logs it and records the question `light_not_started`, which `GET /v1/orgs/{org}/pr-intents` shows.
   The two minutes run from the moment the start became possible: the record, the planned start, a reopening, or the end of a hold or a conflict, whichever came last.
-  A planned start still follows for an hour (`store.LIVE_WINDOW`) as soon as the hub can send it; one that never left the hub is then planned again ([ADR-1661](adr/1661-the-hub-orchestrates-pull-request-events-and-the-employee-write-path.md), "A lost start of the light checks").
-  The recovery and the question `ci_lost` follow only a start that was sent and brought no run.
+  A planned start still follows for an hour (`store.LIVE_WINDOW`) but its last minute (`live.MARGIN`) as soon as the hub can send it.
+  One that never left the hub for a reason that passes by itself is then planned again, while a lasting refusal such as `not_found` or `cross_tenant` uses the start up ([ADR-1661](adr/1661-the-hub-orchestrates-pull-request-events-and-the-employee-write-path.md), "A lost start of the light checks").
+  The recovery and the question `ci_lost` follow only a start that was sent, or used up by a lasting refusal, and brought no run.
   The workflow that listens for the comment ends with the comments, in the one activation.
-  The rule itself does not change: no check with a runner before Review 1 of the current head.
+  The rule itself does not change: no check with a runner before Review 1 of the current head, except where the rule names an exception, such as a pull request no task leads.
 - The stored decision of the pull request is recomputed by the next cycle of the job that recomputes it today, which assesses every open pull request of a coordinated repository in every cycle; nothing is queued, because the job needs no queue, and the transaction of the record assesses nothing.
   Every assessment by the kept facts of a head, the stored decision, the merge executor's assessor, the hub's flow and auto-merge's decision of a task link, takes Review 1 and Review 2 from the review columns, never from the comments the facts were built from.
   The review columns count only a review of exactly the head, so the guard's carry of an earlier review to a head that only changed Markdown does not apply to a head the record decides: it waits for its own reviews.
@@ -969,13 +973,13 @@ No device reads or writes GitHub for it: the hub reads in the background and wri
   A row is busy while a Ready or a start of its light checks waits, while a build of its head waits for the merge without a hold (#2598), or while its head, its review records or the facts the hub read changed within the last half hour.
   A change after the last read (a new head, a review record, a Ready or a start of the light checks marked on it) makes the row due a minute after that read, however long its quiet time is.
   While the checks of the head are pending and the row is not busy, the next read is five minutes away, so green checks are seen within five minutes.
-  A refusal of Ready that a newer read may change (`facts_unavailable`, `not_open`, `draft_hold`, `waits_for`, `earlier_open`, the checks, the mergeability or the guard) makes the row due for the reader's next pass, never sooner than a minute after its last read.
+  A refusal of Ready that a newer read may change (`facts_unavailable`, `not_open`, `draft_hold`, `earlier_open`, the checks, the mergeability or the guard) makes the row due for the reader's next pass, never sooner than a minute after its last read.
   The hub reads at most 360 pull requests outside the core repositories in any hour (`outside_read.HOUR_MAX`), whatever their number, the oldest read first.
   That budget is kept in the memory of each hub process, so it bounds the one reader of one process and starts empty after a restart.
   The read takes the reader's own client role and shares the reader's one rate guard of the installation, so a hold of either holds both and the reader's state names it (#2549).
   The read keeps on the row the state, the node ID, the head GitHub names, the draft state, the state of the checks of that head, whether GitHub can merge it, whether the trusted `.github/pr-guard.json` lets the A38 guard set Ready, and a person's draft hold (migration `20261224101011_pull_record_pull_hub`).
-  It also keeps whether a label `waits-for:<login>` stands on the pull request and the numbers of the earlier pull requests the line `Merge order` of its text names, each only while there is one ([ADR-695](adr/695-auto-merge-per-task-and-pull-request.md), addendum of 2026-12-25).
-  Both hold Ready and the merge as in the core repositories; an earlier pull request holds while the hub keeps a row of it that is open.
+  It also keeps the numbers of the earlier pull requests the line `Merge order` of its text names, only while there is one ([ADR-695](adr/695-auto-merge-per-task-and-pull-request.md), addendum of 2026-12-25).
+  A wait for a person the hub keeps and such an earlier pull request hold Ready and the merge as in the core repositories; an earlier pull request holds while the hub keeps a row of it that is open.
   The read keeps no title, text, comment or file content, and it reads nothing sealed.
 - Ready: check H3e decides `draft` false of such a pull request from its row, the Review 1 and Review 2 record of the row's head and the hub's read of that head, not older than three minutes (`agent_hub.records.outside_ready`), instead of `not_coordinated`.
   The check answers `not_coordinated` as before unless the row's organization is the one the hub's installation acts for and that installation reaches the repository, which the hub knows from memory without a statement (#2549); the writer drops such a Ready as `stale`.
@@ -1010,10 +1014,11 @@ No device reads or writes GitHub for it: the hub reads in the background and wri
   It builds at most 30 rows in any hour (`outside_merge.HOUR_MAX`), a row never built first, then the oldest build, and keeps the build, or why there is none, on the row.
   It builds a row again once the row changed, or once the build is older than ten minutes while the build is not held for good (#2598).
   A head whose merge request waits, runs or merged is not built again for its age; once that request ended without the merge it is, until its build passes and is held for good as `held:asked`, since the hub asks once per head and a person merges it then (#3178).
-  Held for good are such a head, a release base, a merge only a person gives and a pair of branches off the profile's path (`held:release_base`, `held:person`, `held:stage`), since none of them changes while the head and the read stay (#2687), and so is a label `waits-for:<login>` (`held:waits_for`), whose end changes the read.
+  Held for good are such a head, a release base, a merge only a person gives and a pair of branches off the profile's path (`held:release_base`, `held:person`, `held:stage`), since none of them changes while the head and the read stay (#2687), and so is a wait for a person (`held:waits_for`), until a person ends it on agent.dfx.swiss.
   A row held for an earlier pull request (`held:earlier_open`) is built again for its age only once that pull request is no longer open.
   The hub asks for the merge only of a pull request a task of an admin of the organization created ([ADR-695](adr/695-auto-merge-per-task-and-pull-request.md), addendum of 2026-12-26); every other one is kept `held:not_admin` for a person and is built again for its age only once its person is an admin.
   The creating task comes from the rows its session wrote (`hub.pr_link_pull`, `hub.pr_involvement`), so a pull request without such a row is no admin's.
+  A name a member gave a link by hand (`agent-platform pr name`) alone does not prove it either: at least one of these rows must be named by a device.
   A row the installation no longer reaches, or one the organization lists, is kept `out_of_scope` without a call to GitHub and spends none of the hour's builds.
   The assessment: `assess.assess` judges the kept build as for a core pull request, with Review 1 and Review 2 from the review records of the row's head and the merge blockers of those records.
   The records stand in for the A38 guard only in a repository without it: where the hub's read finds no trusted `.github/pr-guard.json` on the default branch, a head without a guard status counts the gate's approval (`guard_source` `approval`), and a repository with the file, or whose file does not read, waits for its guard's status (#2598).
@@ -1029,7 +1034,7 @@ No device reads or writes GitHub for it: the hub reads in the background and wri
   Otherwise the row keeps why (`held:<reason>`) until its next build.
   The transaction that keeps a build writes that reason already, so the status of a resting task never loses it between two builds (#3178); while a request of the head lives nothing is held, and the executor judges the build itself.
   A fork, a base outside `auto_merge.bases` and a protected path keep only the hub from merging, so each is named only while nothing else is open.
-  A release base is likewise named only once no condition is open that a person's merge waits for as well: a label for a person, an earlier pull request, a draft hold, the checks, the migrations, the mergeability, requested changes and the text (`contract.OPEN_TO_A_PERSON`, #3178).
+  A release base is likewise named only once no condition is open that a person's merge waits for as well: a wait for a person the hub keeps, an earlier pull request, a draft hold, the checks, the migrations, the mergeability, requested changes and the text (`contract.OPEN_TO_A_PERSON`, #3178).
   The read keeps the base of the pull request (`baseRefName`) for it (#2598): a pull request retargeted after its build is held `base_moved`, `release_base` for a release base, and `base_unread` while the read names no base.
   While a build of its head waits without a hold, the read counts the row busy, so a retarget is seen within a minute.
   The executor claims, revalidates, assesses and writes such a request as any other: its pull request's facts are the row (`requests.OUTSIDE_PULL`), none once the organization lists the repository, coordinated or for the overview, as every module outside the core decides it (`outside.listed`), and its assessor judges it on the row's build after the workgroup's kept criteria.
@@ -1238,6 +1243,7 @@ A place that reads only what people write by hand stays, and its entry says so.
   Built: the hub dispatches the light workflows of every such repository itself while the record decides, from the trusted `lifecycle.light_workflows` it keeps with the facts of the pull request (`prflow.dispatch`, pull request #2441).
   Not in a repository whose light checks the platform runs itself (`light.PLATFORM`, DFXswiss/backend): the controller starts its checks of `.agent/ci.json` on the clean Review 1 record, and no runner takes that repository's GitHub workflows.
   There the hub plans no start, recovery, `ci_lost` or re-run of a GitHub workflow, and its dispatch holds a start recorded before as `held:platform_ci` (DFXswiss/agent#2494).
+  When the controller has not taken such a head two minutes after its clean Review 1, the hub orders the start of its light checks itself and repeats it until they are there (job `cistart.owed`, [ADR-3419](adr/3419-the-hub-starts-the-light-checks-a-controller-owes.md)).
   Built: the controller names the pull request in its question `review` (`number`), and the runner's answer (`src/agent_runner/ci/area.py`) is the hub's count of a clean Review 1 record of that head of that pull request with `records` true.
   The answer names what the record is in `record` (`clean`, `missing`, `not_clean`, `unread`) and the code of a failed read in `unread` (`review_records.unread_code`), which the controller logs as `ci.review_unread` while it holds.
   One function answers whether the head is reviewed now, for the gate and for every queued check alike (`_review1`, `src/agent_runner/ci/controller.py:2956`).
@@ -1373,11 +1379,12 @@ Each kind is built behind its own switch, and every kind starts in the one activ
 - `src/agent_cli/a38_visual.py:452`, `src/agent_cli/a38_visual.py:519` and `src/agent_hub/automerge/rules/visual_copy.py:393`: the visual review of screenshot baselines is written as a comment and read by the guard and by auto-merge.
   Replaced by: the `visual_review` record.
   Precondition: the start of the kind `visual_review`.
-- `src/agent_hub/notices/pull.py:82` and `src/agent_hub/notices/pull.py:89`, with `src/agent_hub/openpulls/store.py:263`: a notice asks the session to close a pull request with a comment that says why, or to comment what it waits for beside the label `waits-for:<login>`.
-  The guard of open pull requests leaves such a pull request alone; the label is a hold and stays.
-  Replaced by: a `notice` the session gives, with the reason in its sealed half (the parameter `notice` of `github.update_issue` and `github.update_pull_request`).
-  Precondition: the start of the kind `notice`, the switch `pull_records_notice`, with `records_decide` (section "Closing and notice records"); there the notice names `CLOSE_RECORDED` and `WAIT_RECORDED` instead.
-- The release gate reads the release review record and the Cloudflare security review record from comments of listed recorders, and posts the status `release gate`, which `docs/platform/runbooks/ci-rules/main.json` requires for `main`.
+- `CLOSE` and `CLOSE_RECORDED` of `src/agent_hub/notices/pull.py`, with the guard `src/agent_hub/openpulls/store.py`: a notice asks the session to close a pull request with a comment that says why; since 2026-12-27 it no longer asks for a wait.
+  The guard of open pull requests leaves a pull request alone that waits for a person by the hub's row.
+  Replaced by: a `notice` the session gives, with the reason in its sealed half (the parameter `notice` of `github.update_issue`, which records only a close).
+  Precondition: the start of the kind `notice`, the switch `pull_records_notice`, with `records_decide` (section "Closing and notice records"); there the notice names `CLOSE_RECORDED` instead.
+- The release gate reads the release review record and the Cloudflare security review record from comments of listed recorders, and posts the status `release gate`, which the hub's merge into `main` waits for and no ruleset requires.
+  An administrator of the organization may approve the release past a failed or missing gate ([ADR-1821](adr/1821-one-step-production-release-of-dfxswiss-agent.md) section 12).
   At `.github/workflows/platform-release-gate.yml:237` and `.github/workflows/platform-release-gate.yml:239`.
   A record counts only when a listed recorder wrote it as a person, never through an App.
   Replaced by: nothing; the gate keeps reading the records people write by hand (section "What stays on GitHub"), and the `release` record keeps the result of the reviews a person started on the platform.

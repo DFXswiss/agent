@@ -181,6 +181,18 @@ describe('the full to-do list of a task', () => {
     expect(rows()[0]).toHaveAttribute('data-todo', id(3));
   });
 
+  it('keeps to-dos of one state in the order of their positions when the open ones come first', async () => {
+    const t = await world();
+    const dropped = { state: 'dropped', dropped_by: t.me.id };
+    t.client.on(TODOS, () => todosAnswer([todo(1, dropped), todo(2), todo(3, dropped), todo(4)], 2));
+    mountPage(t);
+    await waitFor(() => expect(rows()).toHaveLength(4));
+    fireEvent.change(screen.getByTestId('task.todos.page.sort'), { target: { value: 'open' } });
+    await waitFor(() =>
+      expect(rows().map((row) => row.getAttribute('data-todo'))).toEqual([id(2), id(4), id(1), id(3)]),
+    );
+  });
+
   it('says a failed first read instead of the list, and reads again on request', async () => {
     const t = await world();
     let fail = true;

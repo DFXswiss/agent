@@ -142,6 +142,30 @@ def test_every_switch_changes_what_a_session_reads(topics: dict[str, str], switc
         assert "## Into `develop` of a core repository" in off["merge"]
 
 
+SETTING = ("whether the hub waits for review 2", "a setting of the organization", "agent-platform repo merge-rule list")
+"""What the entry of `github.merge` says of the setting when the hub merges (ADR-1153, amendment of 2026-12-26)."""
+POINTER = "lets review 2 follow the merge (entry of `github.merge`)"
+"""The sentence of the topic `merge` that sends a session to that entry."""
+
+
+@pytest.mark.parametrize("state", STATES)
+def test_the_setting_when_the_hub_merges_is_stated_only_while_the_hub_merges_by_itself(
+    rules: harness.Rules, state: str
+) -> None:
+    """The setting acts only while `hub_self_merge` is on: a session that reads the entry of `github.merge` reads of it
+    then and only then, and the topic `merge` points to the entry in the same states."""
+    texts = {"entry": rules.operations["github.merge"].text, "topic": rules.topics["merge"].text}
+    on = "hub_self_merge" in STATES[state]
+    seen = {"entry": 0, "topic": 0}
+    for session, found in read(texts, STATES[state]).items():
+        entry, topic = found["entry"].lower(), found["topic"].lower()
+        assert [words in entry for words in SETTING] == [on and bool(entry)] * len(SETTING), session
+        assert (POINTER in topic) is (on and bool(topic)), session
+        seen["entry"] += bool(entry)
+        seen["topic"] += bool(topic)
+    assert all(seen.values()), seen
+
+
 @pytest.mark.parametrize("state", STATES)
 def test_a_block_that_goes_takes_its_blank_line_along(topics: dict[str, str], state: str) -> None:
     for audience in audiences().values():

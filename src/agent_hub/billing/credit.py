@@ -13,6 +13,10 @@ transaction. A hand-set value is therefore never lost, never doubled and always 
   and nothing is blocked; accounts are created only while billing is active, with the start credit as configured at
   that moment (`AGENT_HUB_BILLING_START_CREDIT_USD`, history `start`).
 - **Exhausted**: billing active and balance <= 0.
+- **Filled up again** (`refilled_at` of the account): when the balance last rose from exhausted to more, which ends the
+  wait of every session paused for it (`agent_hub.scheduler.delivery`). A booking writes it with its balance (`_store`);
+  for a hand-set balance a trigger does at the change, since `settle` finds it later (migrations
+  `20261227164500_credit_account_refilled` and `20261227193500_credit_account_refilled_at`).
 - Every history entry keeps its CHF equivalent at the rate of its day (`agent_hub.billing.fx`).
 - **Origin and referral** (rule E-85, ADR-1104): the settle also keeps the org's purchased and other credit and the
   split of every charge it took, and records what they earn for its referrer (`agent_hub.billing.referral.settled`);
@@ -94,6 +98,16 @@ def exhausted_orgs(
     return {org: value <= 0 for org, value in balances(connection, wanted).items()}
 
 
+def exhausted_sql(org: str, at: str, start: int) -> str:
+    """SQL over the expressions `org` and `at`: `exhausted` of that organization at that time, for a statement that
+    asks it beside its other rows; `start` is `start_micro`."""
+    return (
+        f"(EXISTS (SELECT 1 FROM hub.price_list l WHERE l.valid_from <= {at}) AND COALESCE("
+        "(SELECT a.balance_micro_usd - COALESCE((SELECT sum(p.amount_micro_usd) FROM hub.charge_pending p"
+        f" WHERE p.org_id = a.org_id), 0) FROM hub.credit_account a WHERE a.org_id = {org}), {start}) <= 0)"
+    )
+
+
 def exhausted(connection: Connection, org_id: UUID | str, now: datetime) -> bool:
     return exhausted_orgs(connection, [org_id], now)[str(org_id)]
 
@@ -159,6 +173,19 @@ def ensure(connection: Connection, org_id: UUID | str, now: datetime) -> bool:
     return True
 
 
+def _store(
+    connection: Connection, org_id: UUID | str, before: int, after: int, now: datetime, *, priced: bool | None = None
+) -> None:
+    """Book the balance `after` on the locked account whose balance, every charge taken, was `before`, with the time
+    when that filled used up credit up again (module docstring); `priced` as for `exhausted_orgs`."""
+    refilled = before <= 0 < after and (active(connection, now) if priced is None else priced)
+    connection.execute(
+        "UPDATE hub.credit_account SET balance_micro_usd = %s, booked_micro_usd = %s, updated_at = %s,"
+        " refilled_at = COALESCE(%s, refilled_at) WHERE org_id = %s",
+        (after, after, now, now if refilled else None, org_id),
+    )
+
+
 def pend(connection: Connection, charge_id: UUID | str, org_id: UUID | str, amount: int) -> None:
     """A booked charge waiting for the settle (never locks the account)."""
     connection.execute(
@@ -201,11 +228,7 @@ def settle(connection: Connection, org_id: UUID | str, now: datetime) -> Account
     if found is not None and found.amount <= 0:
         found = None  # the sum adds nothing yet: the rows wait for the next day
     after = settled if found is None else settled + found.amount
-    connection.execute(
-        "UPDATE hub.credit_account SET balance_micro_usd = %s, booked_micro_usd = %s, updated_at = %s"
-        " WHERE org_id = %s",
-        (after, after, now, org_id),
-    )
+    _store(connection, org_id, settled, after, now, priced=billing_active)
     if found is not None:
         n = _entry(
             connection,
@@ -244,11 +267,7 @@ def grant(
     amount, text = _amount(usd), _reason(reason)
     settled = settle(connection, org_id, now)
     after = settled.balance_micro_usd + amount
-    connection.execute(
-        "UPDATE hub.credit_account SET balance_micro_usd = %s, booked_micro_usd = %s, updated_at = %s"
-        " WHERE org_id = %s",
-        (after, after, now, org_id),
-    )
+    _store(connection, org_id, settled.balance_micro_usd, after, now)
     _entry(connection, org_id, now, kind=kind, amount=amount, balance_after=after, reason=text, actor="operator")
     return Account(settled.org_id, after, after)
 
@@ -266,11 +285,7 @@ def set_balance(connection: Connection, org_id: UUID | str, usd: Decimal, reason
     """The operator sets the org's balance to `usd`."""
     target, text = _amount(usd), _reason(reason)
     settled = settle(connection, org_id, now)
-    connection.execute(
-        "UPDATE hub.credit_account SET balance_micro_usd = %s, booked_micro_usd = %s, updated_at = %s"
-        " WHERE org_id = %s",
-        (target, target, now, org_id),
-    )
+    _store(connection, org_id, settled.balance_micro_usd, target, now)
     _entry(
         connection,
         org_id,

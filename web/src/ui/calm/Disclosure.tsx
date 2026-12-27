@@ -17,7 +17,8 @@
 // - `heading`: the toggle stands in a heading of that level, so the section keeps its heading in the outline;
 //   `aside` stands beside the toggle (links, badges) and `lead` below it (its summary and warnings; a function of the
 //   open state where the opened content shows the summary in a place of its own): both are visible
-//   whether the section is open or closed.
+//   whether the section is open or closed. An `aside` that is a function of the open state shows a control of the
+//   opened content on the heading's line (the range switch of the charts of the platform overview).
 import '../../core/i18n/lazy/calm';
 import { type ReactNode, useEffect, useId, useMemo, useState } from 'react';
 import { choiceAfterUnlock, choiceOf, type Pin, shownOpen } from '../../core/calm/collapse';
@@ -48,8 +49,9 @@ export interface DisclosureProps {
   readonly name?: string;
   /** The toggle stands in a heading of this level. */
   readonly heading?: 2 | 3;
-  /** Beside the toggle, visible open or closed (not with `inline`). */
-  readonly aside?: ReactNode;
+  /** Beside the toggle, visible open or closed (not with `inline`); a function of the open state for a control of the
+   *  opened content on the heading's line. */
+  readonly aside?: ReactNode | ((open: boolean) => ReactNode);
   /** Below the toggle, visible open or closed: the section's summary and warnings (not with `inline`). */
   readonly lead?: ReactNode | ((open: boolean) => ReactNode);
 }
@@ -279,7 +281,7 @@ function View({
             </Heading>
           )}
           {lock !== null && <LockButton lock={lock} testId={testId} />}
-          {aside}
+          {typeof aside === 'function' ? aside(open) : aside}
         </div>
       )}
       {typeof lead === 'function' ? lead(open) : lead}

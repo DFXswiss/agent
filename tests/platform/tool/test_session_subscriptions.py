@@ -1,4 +1,4 @@
-"""Which Claude subscription served each session, with every detail (ADR-103 section 5; the owner's bug of 2026-12-04),
+"""Which subscription served each session, with every detail (ADR-103 section 5; the owner's bug of 2026-12-04),
 against the hub double: `session show` and `task usage` name the subscriptions that served each session (an own record
 as `subscriptions list` names it, another person's by its owner, one that does not verify with its code), the one in
 use now or `none` with the access, and the tokens no subscription holds; `subscriptions usage` lists per person every
@@ -30,9 +30,9 @@ SPAN = {"first_at": "2026-12-04T10:00:00.000Z", "last_at": "2026-12-04T10:05:00.
 FIGURES = {"requests": 2, "input_tokens": 10, "output_tokens": 5, "cache_read_tokens": 80, "cache_write_tokens": 5}
 
 
-def _served(record: str, owner: str, share: float, *, primary: bool = False) -> Json:
-    return {"subscription_id": record, "owner_id": owner, "primary": primary, **SPAN, **FIGURES, "tokens": 100,
-            "token_share": share}  # fmt: skip
+def _served(record: str, owner: str, share: float, *, primary: bool = False, provider: str = "claude") -> Json:
+    named = {"subscription_id": record, "owner_id": owner, "primary": primary, "provider": provider}
+    return {**named, **SPAN, **FIGURES, "tokens": 100, "token_share": share}
 
 
 def _block(access: str | None, current: Json | None, *served: Json, unattributed: int = 0) -> Json:
@@ -40,7 +40,7 @@ def _block(access: str | None, current: Json | None, *served: Json, unattributed
 
 
 def _now(entry: Json) -> Json:
-    return {key: entry[key] for key in ("subscription_id", "owner_id", "primary")}
+    return {key: entry[key] for key in ("subscription_id", "owner_id", "primary", "provider")}
 
 
 def test_session_show_names_the_subscriptions_that_served_it(tool: Tool, hub: HubFake, account: User) -> None:
@@ -49,7 +49,7 @@ def test_session_show_names_the_subscriptions_that_served_it(tool: Tool, hub: Hu
     colleague = uuid7()
     task = new_task(tool, default_wg(hub, account))
     session = add_session(hub, task)
-    theirs = {**_served(uuid7(), colleague, 0.25), "address": {"sealed": None, "missing": "owner"}}
+    theirs = {**_served(uuid7(), colleague, 0.25, provider="openai"), "address": {"sealed": None, "missing": "owner"}}
     mine = _served(own, account.id, 0.5)
     odd = _served(stranger, account.id, 0.25)
     sessions_of(hub).served[session] = _block("subscription", _now(theirs), theirs, mine, odd, unattributed=40)
@@ -66,6 +66,8 @@ def test_session_show_names_the_subscriptions_that_served_it(tool: Tool, hub: Hu
     assert found["now"] == {**now, "own": False, "name": None, "label": label, **title}
     assert "address" not in found["served"][0]
     first, second, third = found["served"]
+    # each names its provider as the hub does, also another owner's
+    assert [item["provider"] for item in (found["now"], first, second, third)] == ["openai"] * 2 + ["claude"] * 2
     assert (first["own"], first["name"], first["tokens"], first["first_at"]) == (False, None, 100, SPAN["first_at"])
     assert (second["own"], second["name"], second["token_share"]) == (True, "Team", 0.5)
     assert (third["name"], third["status"], third["code"]) == (None, "unverifiable", "author_not_writer")
@@ -74,6 +76,12 @@ def test_session_show_names_the_subscriptions_that_served_it(tool: Tool, hub: Hu
     sessions_of(hub).served[session] = _block("api_key", None, mine)
     moved = tool.run("session", "show", "--session", session)[1]["subscriptions"]
     assert (moved["now"], moved["access"], moved["served"][0]["name"]) == ("none", "api_key", "Team")
+    # a hub that names no provider yet: null, never a guess
+    nameless = {key: value for key, value in mine.items() if key != "provider"}
+    current = {key: value for key, value in _now(mine).items() if key != "provider"}
+    sessions_of(hub).served[session] = _block("subscription", current, nameless)
+    unnamed = tool.run("session", "show", "--session", session)[1]["subscriptions"]
+    assert (unnamed["now"]["provider"], unnamed["served"][0]["provider"]) == (None, None)
     # an older hub sends none
     sessions_of(hub).served[session] = None
     assert tool.run("session", "show", "--session", session)[1]["subscriptions"] is None
@@ -85,6 +93,8 @@ def test_session_show_names_the_subscriptions_that_served_it(tool: Tool, hub: Hu
         _block("subscription", {"owner_id": account.id}),
         _block("subscription", {"subscription_id": own}),
         _block("subscription", {"subscription_id": own, "owner_id": account.id}),
+        _block("subscription", {**_now(mine), "provider": 7}),
+        _block("subscription", None, {**mine, "provider": None}),
         _block(7, None),  # type: ignore[arg-type]
         _block("subscription", None, unattributed=-1),
         _block("subscription", None, "x"),  # type: ignore[arg-type]
@@ -305,6 +315,27 @@ def test_session_show_says_why_the_session_runs_on_its_subscription(tool: Tool, 
         assert tool.run("session", "show", "--session", session)[1]["reason"] == "response_invalid", broken
 
 
+def test_session_show_names_the_provider_of_every_subscription_of_a_decision(
+    tool: Tool, hub: HubFake, account: User
+) -> None:
+    """ADR-1882 as amended on 2026-12-27: each names its provider as the hub does, also one without a name; null where
+    the hub names none (an older one, a record that is gone), never a guess."""
+    session = add_session(hub, new_task(tool, default_wg(hub, account)))
+    decision = _decision(
+        _candidate(72.0, subscription_id=uuid7(), provider="openai"),
+        _candidate(40.0, source="file", label="max-01", provider="claude"),
+        _candidate(provider="openai"),
+        _candidate(12.0, subscription_id=uuid7(), provider=None),
+        _candidate(source="file", label="max-02"),
+    )
+    sessions_of(hub).served[session] = {**_block("subscription", None), "decision": decision}
+    code, found = tool.run("session", "show", "--session", session)
+    assert code == 0, found
+    shown = found["subscriptions"]["decision"]
+    assert shown["chosen"]["provider"] == "openai"
+    assert [item["provider"] for item in shown["candidates"]] == ["claude", "openai", None, None]
+
+
 def test_session_show_lists_the_owners_own_subscription_as_a_candidate_without_a_name(
     tool: Tool, hub: HubFake, account: User
 ) -> None:
@@ -382,6 +413,7 @@ def test_session_show_says_why_a_session_waits_and_when_starts_in_flight_decided
 
 MALFORMED_CANDIDATE: tuple[tuple[str, object], ...] = (
     ("source", "pool"),
+    ("provider", 7),
     ("subscription_id", 7),
     ("label", 7),
     ("reason", 7),
@@ -650,6 +682,7 @@ def test_session_show_names_a_further_subscription_of_another_owner_by_its_label
     assert found["now"] == {
         "subscription_id": pooled,
         "primary": False,
+        "provider": "claude",
         "own": False,
         "name": None,
         "label": label,

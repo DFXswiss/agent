@@ -193,7 +193,8 @@ So, overriding ADR-863 and ADR-902 for the newest staging head and the sentences
   It never cancels itself.
 - No run of the gate is in a shared concurrency group, so GitHub cancels none; the gate's script keeps the order: a
   run waits for older judging runs, and a run that finds a newer judging run ends green as superseded.
-- The ruleset of `main` requires the status `release gate` from the source GitHub Actions; an admin sets that source.
+- ~~The ruleset of `main` requires the status `release gate` from the source GitHub Actions; an admin sets that source.~~
+  Changed by the [amendment of 2026-12-27 of ADR-1921](1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md#amendment-of-2026-12-27-red-light-checks-show-before-staging): nobody applies such a ruleset without a bypass for the owner, so only the hub's merges wait for that status.
   A workflow a branch adds with `statuses: write` posts from the same source, so the status stays forgeable as the
   gate's header says; "Require workflows to pass" for this file no longer holds the merge by the run's conclusion.
 - A record still needs a comment of a GitHub user of type User with write access whom an admin lists in
@@ -243,7 +244,9 @@ jobs show.
 
 So, changing only how section 7 shows the items:
 
-- The gate creates one commit status on the head, `release gate`, the one `main`'s ruleset requires.
+- The gate creates one commit status on the head, `release gate`.
+  No ruleset of `main` requires it ([amendment of 2026-12-27 of ADR-1921](1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md#amendment-of-2026-12-27-red-light-checks-show-before-staging)); the hub's merges wait for it.
+  The one exception is that of [ADR-1821](1821-one-step-production-release-of-dfxswiss-agent.md) section 12, which an administrator of the organization approves for `staging` -> `main` of `DFXswiss/agent`.
   Its description says how many items passed and which are open (`N of M passed; waiting for: ...`) or the first that
   failed.
 - Its link opens the judging run, whose job summary lists every item - each light check, each heavy suite with its
@@ -300,7 +303,7 @@ So, superseding only the automatic starts of sections 8 and 9:
 - The schedule stays four times an hour: a scheduled run is an event of its own, independent of any push, and the
   fallback for a delayed or dropped event.
 - The separate release approvals stay: the release review and the Cloudflare security review records, the record rule,
-  the recorders and the required status `release gate` of `main`'s ruleset.
+  the recorders and the status `release gate`, which the hub's merges wait for (exception: section 10) and no ruleset of `main` requires.
 - Which gate file runs: the release pull request's `pull_request` run uses the file of its merge ref
   (`refs/pull/<n>/merge`, for a release pull request the tree of `staging`), so it starts no suite from the merge of
   this amendment into `staging` on; the `workflow_run`, comment and schedule runs use the default branch's file,
