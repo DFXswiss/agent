@@ -275,6 +275,7 @@
     "subscriptions.preview.held": "state",
     "subscriptions.urgency.thresholds": "state",
     "subscriptions.waiting.none": "empty",
+    "subscriptions.waiting.unknown": "state",
     "subusage.detail.gone": "state",
     "subusage.empty": "empty",
     "subusage.foreign.note": "state",

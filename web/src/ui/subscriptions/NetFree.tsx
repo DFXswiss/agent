@@ -56,6 +56,8 @@ export function useSubscriptionsRead(rangeId: string | null, fable: boolean) {
     now,
     page,
     read,
+    /** The newest reads of the list and of its figures did not fail: `page` is what the hub says now. */
+    current: error === null && !read.failed,
     // the list and its figures: loading until both are there, a failure of either with "Reload"
     load: {
       rows: page === null ? null : rows,
