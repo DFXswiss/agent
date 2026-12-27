@@ -1469,9 +1469,11 @@ async def light_passes(client: GitHubClient, repo: str, number: int, head: str) 
 
 async def text_keeps(client: GitHubClient, repo: str, number: int, pull: Mapping[str, Any]) -> bool:
     """Whether the pull request's title and text keep the binding rule of its repository (`pull_text`, as
-    `merge.text_refusal` judges them); a rule or file list that does not read does not."""
+    `merge.text_refusal` judges them: a missing German block alone holds no merge, ADR-702, amendment of 2026-12-26); a
+    rule or file list that does not read does not."""
     try:
-        return not pull_text.judged(pull, await pull_text.facts_of(client, repo, number, pull))
+        broken = pull_text.judged(pull, await pull_text.facts_of(client, repo, number, pull))
+        return not any(item.holds for item in broken)
     except GitHubError:
         return False
 

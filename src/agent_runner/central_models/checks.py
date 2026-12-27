@@ -24,6 +24,7 @@ import httpx
 
 from agent_runner.central_models import records
 from agent_runner.crypto import central_credential as fmt
+from agent_runner.httpshare import AsyncClient
 
 HTTP_TIMEOUT = 30.0
 
@@ -75,7 +76,7 @@ async def check(
     owner: str,
     kind: str,
     *,
-    client: Callable[..., Any] = httpx.AsyncClient,
+    client: Callable[..., Any] = AsyncClient,
     now: Callable[[], datetime] = lambda: datetime.now(UTC),
 ) -> bool:
     """Whether the owner's record of `kind` works (module docstring); `Failed` without a verdict,
