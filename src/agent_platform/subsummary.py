@@ -19,9 +19,9 @@ tool's.
   `subscriptions` - each `id` (the hub's key), `provider` and `name` as in `accounts`, and `next`, the command that
   logs it in again, exactly when its entry of `subscriptions list` has that command as `next` (`login_command`); none
   for one the platform renews, the primary record, a token file or a shared one; `preview_lines`: every line of the
-  category's preview, one per provider, each with its own `free_again` and `not_recovering` - with several lines the category's
-  two lists hold every line's items, each with its `provider`, and its line names each provider, `_per_line`), with
-  every subscription (`accounts`): its `provider` (SUB-PROVIDER), its net free figure, usable or not and when
+  category's preview, one per provider, each with its own `free_again` and `not_recovering` - with several lines the
+  category's two lists hold every line's items, each with its `provider`, and its line names each provider,
+  `_per_line`), with every subscription (`accounts`): its `provider` (SUB-PROVIDER), its net free figure, usable or not and when
   (usable again, or the reset of its tightest window), its counted windows. `--fable`: only what is left for Fable (the
   switch of the page). `--sort` (the control "Sorted by" of the page, 2026-12-04; sorting only, nothing is left out):
   `name` (the default, as on the page: the own subscription first, then by the name in lower case - a token file by its
