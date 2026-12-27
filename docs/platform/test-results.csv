@@ -173,7 +173,7 @@ hub/operations: register and dispatch,2026-12-27T00:38:49Z,596.943,4,fail,2027-0
 
 hub/orchestration,2026-12-26T17:19:13Z,73.306,2,pass,
 
-hub/organizations,2026-12-27T05:28:38Z,243.095,4,pass,
+hub/organizations,2026-12-27T06:21:54Z,188.290,2,pass,
 
 hub/outbox,2026-12-26T20:41:16Z,163.663,2,pass,
 
