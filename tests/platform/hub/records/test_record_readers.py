@@ -39,9 +39,9 @@ def test_nothing_but_the_storage_names_the_new_tables() -> None:
     - The hub's own merge outside the core builds and asks for the merge of that row by `records/outside_merge.py`,
       only while `pull_records_outside_hub` and `merge_executor` are on
       (`tests/platform/hub/contexts/test_merge_outside_hub.py`).
-    - The status of a resting task reads the review records of a pull request outside the core (`attention/pulls.py`)
-      only while `pull_records` and `pull_records_all_repositories` are on (`records/outside.py`, `kept`;
-      `tests/platform/hub/attention/test_pulls.py`).
+    - The status of a resting task reads the review records of a pull request outside the core through
+      `records/outside.py` (`BLOCKERS_1`, `BLOCKERS_2`), only while `pull_records` and `pull_records_all_repositories`
+      are on (`kept`; `tests/platform/hub/attention/test_pulls.py`), and names neither table nor column itself.
     - The hub's closing and notice records (`records/hub_records.py`) write only while `pull_records` and the switch of
       their kind are on (`tests/platform/hub/records/test_hub_records.py`).
     - The review records of a head are read through `pulls/store.py` (`HEAD_REVIEWS`, `RECORD_COUNTS`) by the device
@@ -76,7 +76,6 @@ def test_nothing_but_the_storage_names_the_new_tables() -> None:
         if NAMES.search(path.read_text(encoding="utf-8")) and path.parent.name != "migrations"
     )
     assert found == [
-        "attention/pulls.py",
         "automerge/review_columns.py",
         "coordinator/carry.py",
         "coordinator/scope.py",
