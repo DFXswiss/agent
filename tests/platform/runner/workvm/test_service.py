@@ -1944,10 +1944,17 @@ def test_the_host_tells_what_the_vm_of_a_slot_account_holds() -> None:
         text = listed[argv[-1]]
         return subprocess.CompletedProcess(list(argv), 0 if text else 1, text, "")
 
+    readers: list[int] = []
+
     async def look(slots: Sequence[int], named: Sequence[str] = names, text: str = table) -> dict[int, int]:
-        return await service.footprints_of(named, Tools(run=run), lambda: text)(slots)
+        def read() -> str:
+            readers.append(threading.get_ident())
+            return text
+
+        return await service.footprints_of(named, Tools(run=run), read)(slots)
 
     assert asyncio.run(look([0, 1, 2, 3, 4, 5, 6])) == {0: 8192, 1: 512}
+    assert readers != [threading.get_ident()]  # the wrapper is a file: read beside the event loop
     assert calls[:-1] == [["/usr/bin/pgrep", "-l", "-u", uid] for uid in listed]
     assert calls[-1] == list(top_argv([52, 70, 4243]))
     assert asyncio.run(look([3])) == {}

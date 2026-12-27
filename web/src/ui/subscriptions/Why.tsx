@@ -6,17 +6,17 @@
 // subscription in the mean of a total (`parts`: its figure, or why it is left out) – so the sheet shows the same
 // numbers the line shows.
 import type { ReactNode } from 'react';
-import { isFable, type SubscriptionRow, unverifiable } from '../../core/subscriptions/subscriptions';
+import { formatNumber } from '../../core/i18n';
+import { isFable, type SubscriptionRow } from '../../core/subscriptions/subscriptions';
 import {
   type Account,
   type Entry,
   type Factor,
   type Figure,
+  type Headline,
   LEFT_OUT,
-  type LeftOut,
   type Totals,
 } from '../../core/subscriptions/summary';
-import { NameWithId } from '../calm/NameWithId';
 import { Explain as ExplainSheet } from '../responsive/Explain';
 import { useTexts } from './texts';
 
@@ -52,18 +52,6 @@ function Item({ children, testId }: { readonly children: ReactNode; readonly tes
     <li className="tabular-nums" data-testid={testId}>
       {children}
     </li>
-  );
-}
-
-/** A line of the sheet that names a subscription (`title`): of another owner's one the ID is handed out by the copy
- *  control beside the line, never shown (ADR-796, C9). */
-function Named({ row, children }: { readonly row: SubscriptionRow; readonly children: string }) {
-  const { title } = useTexts();
-  if (row.source !== 'shared' || unverifiable(row)) return children;
-  return (
-    <NameWithId name={title(row)} id={row.key} testId="subscriptions.why.shared">
-      {children}
-    </NameWithId>
   );
 }
 
@@ -134,7 +122,7 @@ export function WhyAccount({
   return (
     <Explain
       figure={shown}
-      // of another owner's subscription the sentence alone: the copy control of its ID is on its line (ADR-796, C9)
+      // of another owner's subscription the sentence alone: its ID is copied in its row menu (ADR-796, C9)
       title={t('subscriptions.why.title', { figure: shown, name: title(row) })}
       testId="subscriptions.account.why"
     >
@@ -244,42 +232,40 @@ export function WhyWindow({
 
 /**
  * The (i) of "net x% free" of a total – a category of the page or a provider: the mean of the figures of the
- * subscriptions it counts, each weighted equally, with every figure, the sum and the count, and the subscriptions left
- * out and why (`parts` of the hub's totals). `view`: the total of the subscriptions only to look at.
+ * subscriptions it counts, each weighted equally, with every figure (`parts` of the hub's totals), the sum and the
+ * count, and how many subscriptions are left out and why: the hub's counts (`leftOut`), none named while an older hub
+ * sends none. It names no subscription: the totals stand on the overview, which
+ * lists none; each one's own row on `/subscriptions/all` says its figure or why it has none. `view`: the total of the
+ * subscriptions only to look at.
  */
 export function WhyTotal({
   name,
   totals,
-  entries,
-  free,
+  found,
+  headline,
   view,
   fable,
   testId,
 }: {
   readonly name: string;
   readonly totals: Totals;
-  /** The subscriptions of the page by key (`entries` of the summary). */
-  readonly entries: ReadonlyMap<string, Entry>;
-  /** The total as the line shows it. */
-  readonly free: number;
+  /** The subscriptions of the page with the hub's figures by key. */
+  readonly found: ReadonlyMap<string, Account>;
+  /** The total as the line shows it, with the number of subscriptions it counts. */
+  readonly headline: Headline;
   readonly view: boolean;
   /** The switch "Fable": which windows every figure combines. */
   readonly fable: boolean;
   readonly testId: string;
 }) {
-  const { t, title, netText, percent, statusText } = useTexts();
-  // every part of a subscription the page lists (a key the browser has not listed yet has nothing to name it by)
-  const parts = totals.parts.flatMap((part) => {
-    const entry = entries.get(part.key);
-    return entry === undefined ? [] : [{ ...part, entry }];
-  });
-  const counted = parts.flatMap((part) => (part.left === null ? [{ ...part, free: part.freePercent! }] : []));
-  const left = (reason: LeftOut) => parts.filter((part) => part.left === reason);
-  const shown = netText(free);
+  const { t, locale, netText, percent } = useTexts();
+  const counted = totals.parts.filter((part) => part.left === null);
+  const left = LEFT_OUT.map((reason) => ({ reason, n: totals.leftOut?.[reason] ?? 0 })).filter(({ n }) => n > 0);
+  const shown = netText(headline.freePercent);
   // which windows the figures combine: a reading's figure is a product, a token file's its one fullest window – each
   // rule named only for the figures it made (a total stands only when it counts a figure)
-  const files = counted.some((part) => part.entry.account.byFile);
-  const readings = counted.some((part) => !part.entry.account.byFile);
+  const files = counted.some((part) => found.get(part.key)?.byFile === true);
+  const readings = counted.some((part) => found.get(part.key)?.byFile === false);
   return (
     <Explain figure={shown} title={t('subscriptions.why.title', { figure: shown, name })} testId={testId}>
       {readings && (
@@ -293,39 +279,22 @@ export function WhyTotal({
         </p>
       )}
       <p>{t('subscriptions.why.mean')}</p>
-      <ul className="list-disc pl-6">
-        {counted.map((part) => (
-          <Item key={part.key} testId="subscriptions.why.item">
-            <Named row={part.entry.row}>
-              {t('subscriptions.why.item', { name: title(part.entry.row), p: percent(part.free) })}
-            </Named>
-          </Item>
-        ))}
-      </ul>
       <p className="font-semibold tabular-nums [overflow-wrap:anywhere]" data-testid="subscriptions.why.sum">
         {t('subscriptions.why.sum', {
-          terms: counted.map((part) => percent(part.free)).join(' + '),
-          n: counted.length,
-          p: percent(free),
+          terms: counted.map((part) => percent(part.freePercent!)).join(' + '),
+          n: formatNumber(headline.accounts, locale),
+          p: percent(headline.freePercent),
         })}
       </p>
-      {parts.some((part) => part.left !== null) && (
+      {left.length > 0 && (
         <>
           <p>{t('subscriptions.why.left')}</p>
           <ul className="list-disc pl-6">
-            {LEFT_OUT.flatMap((reason) =>
-              left(reason).map((part) => (
-                <Item key={part.key} testId="subscriptions.why.left">
-                  {/* never "not readable" (2026-12-01): one without a measurement says what it needs */}
-                  <Named row={part.entry.row}>
-                    {t(`subscriptions.why.left.${reason}`, {
-                      name: title(part.entry.row),
-                      status: statusText(part.entry.row),
-                    })}
-                  </Named>
-                </Item>
-              )),
-            )}
+            {left.map(({ reason, n }) => (
+              <Item key={reason} testId="subscriptions.why.left">
+                {t(`subscriptions.why.left.${reason}`, { n: formatNumber(n, locale) })}
+              </Item>
+            ))}
           </ul>
         </>
       )}

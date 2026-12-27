@@ -244,7 +244,7 @@ const summaryOf = (
   const general = only === 'fable' ? null : of(false);
   const fable = only === 'general' ? null : of(true);
   const found = asked(NOW, asking, general ?? fable!, fable ?? general!);
-  return { ...found, general, fable };
+  return { ...found, general: general && found.general, fable: fable && found.fable };
 };
 
 /** The state of the measured subscription in the list (`further_state`): usable, bound by its 5 hours, no release. */
@@ -257,6 +257,7 @@ const across = (t: CredWorld, requests: number) =>
     total: COUNTERS,
     orgs: [{ org_id: t.org, summary: COUNTERS }],
     subscription_requests: requests,
+    org_subscription_requests: 0,
   }));
 
 /** A list item of a record of the user as `rows_for` gives it (`subscription_meta` and the rest). */

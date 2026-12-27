@@ -234,6 +234,7 @@ export const AUDIT_ACTIONS: readonly string[] = [
   'pr.named',
   'pr.note',
   'pr.outcome',
+  'pr.parity',
   'pr.release_approval',
   'pr.release_exception',
   'pr.release_review_run',

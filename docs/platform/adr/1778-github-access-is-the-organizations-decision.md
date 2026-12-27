@@ -171,6 +171,7 @@ Part of that decision: an admin can name any installation of the App on any acco
 - **Revocation and failure**: a withdrawn authorization, a removed record, another App on the record, any mismatch at GitHub, a refusal of the provider's own binding and a verification older than 600 seconds end it and drop its tokens; a client made before is refused as well.
   A refusal of the provider's own binding while the head read installation is checked at GitHub drops the result of that check.
   Every such refusal leaves the provider's own installation and its users untouched.
+  Its requests have a rate guard of their own from the first check on (`DfxAppProvider.guard_of`), so its budget never holds or releases the hub's readers (review of #3241).
 - **Not changed**: the pull reader, the coordinator, the glance and the merge writer read and write only through the installation of section 1; the reader App of ADR-1137 has no head read installation; no write, merge or coordination permission is added, no grant is changed, and DEV and STG stay contained by ADR-1759 section 0.
 - **Tests**:
   - `tests/platform/hub/dfx_app/test_head_read.py`: two accounts of the same App on synthetic doubles - the confirmed read, the primary unchanged, every refusal, revocation, staleness, the switch, the choice of the client at use;
