@@ -6,10 +6,12 @@ ended meanwhile holds open."""
 from __future__ import annotations
 
 import uuid
+from collections.abc import Collection
 
 import psycopg
 import pytest
 
+from agent_hub.http.context import HubContext
 from agent_hub.stream import service as service_module
 from agent_hub.stream.bus import GAP
 from agent_hub.stream.publish import Audience, Published
@@ -98,6 +100,7 @@ def test_a_gap_ends_the_streams_and_screens_of_ended_keys(
         assert stream.frame().event == "hello"  # type: ignore[union-attr]
     screens = [relay.Pair(uuid.uuid4(), key=key.key_id) for key in (ending, revoked, staying)]
     monkeypatch.setattr(relay.TUNNELS, "pairs", {pair.request_id: pair for pair in screens})
+    monkeypatch.setattr(relay.TUNNELS, "gap_at", None)
     with hub.pool.connection() as connection:
         connection.execute(
             "UPDATE hub.browser_session SET ended_at = %s WHERE key_id = %s", (hub.clock(), ending.key_id)
@@ -107,21 +110,32 @@ def test_a_gap_ends_the_streams_and_screens_of_ended_keys(
             (hub.clock(), agent.agent_id),
         )
     failures = [RuntimeError("no connection")]
-    look_up = live.service._ended_keys
+    look_up = service_module.ended_keys
 
-    def failing_once(keys: set[str | None]) -> set[str]:
+    def failing_once(context: HubContext, keys: Collection[str]) -> set[str]:
         if failures:
             raise failures.pop()
-        return look_up(keys)
+        return look_up(context, keys)
 
     monkeypatch.setattr(service_module, "KEYS_RETRY_SECONDS", 0.05)
-    monkeypatch.setattr(live.service, "_ended_keys", failing_once)
+    monkeypatch.setattr(service_module, "ended_keys", failing_once)
     live.service.bus.send_events([GAP])
     assert [stream.ended() for stream in streams[:2]] == [True, True]
     assert streams[2].frame().data == {"reason": "buffer_overflow"}  # type: ignore[union-attr]
     assert not streams[2].ended(0.3)
     assert [pair.reason for pair in screens] == ["key_ended", "key_ended", None]
     assert "could not be checked" in caplog.text
+    # a stream opened soon after the gap may have passed the gate before it: it asks for one more check
+    checks: list[Collection[str]] = []
+
+    def noted(_context: HubContext, keys: Collection[str]) -> set[str]:
+        checks.append(keys)
+        return set()
+
+    monkeypatch.setattr(service_module, "ended_keys", noted)
+    assert live.stream(staying, org=scene.org).frame().event == "hello"  # type: ignore[union-attr]
+    assert wait_for(lambda: checks)
+    assert staying.key_id in checks[0]
 
 
 def test_a_lost_bus_connection_resyncs_every_receiver(scene: Scene, hub: HubHarness, live: LiveHub) -> None:

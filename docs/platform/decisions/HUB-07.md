@@ -66,6 +66,9 @@ ADR-013, ADR-016 and ADR-027 were silent or ambiguous.
    A frame that ends the streams of a revoked key (`close_keys`) is sent again like an event notification.
    After a gap of either kind such a frame may be lost, so every process looks up the keys of its open streams and
    screens and ends those whose key was revoked or whose session ended (since #3439).
+   One such check runs at a time, however many gaps there are.
+   A screen whose ends meet within four minutes after a gap is paired only once a new lookup confirms its key, because
+   its client end may have been on its way at the gap; a stream opened in that time has the keys checked once more.
    At an orderly shutdown the streams and sockets close first and the bus stops last, after the jobs, so it also sends
    the notifications of the events they stored last; what a job that outlives the stop stores is notified on a
    connection of its own.
@@ -89,6 +92,7 @@ ADR-013, ADR-016 and ADR-027 were silent or ambiguous.
 8. **Lost bus connection.**
    The listener reconnects (0.2 s doubling to 5 s) and then resyncs every local stream with
    `resync {buffer_overflow}` and sends every local device `reconcile`; notifications sent meanwhile are lost.
+   The keys of the open streams and screens are checked then as well (decision 5).
 
 ## Browser stream
 

@@ -38,7 +38,7 @@ import contextvars
 import logging
 import math
 import threading
-from collections.abc import AsyncIterator, Callable, Sequence
+from collections.abc import AsyncIterator, Callable, Collection, Sequence
 from datetime import datetime, timedelta
 from typing import Any, NamedTuple, TypeVar, cast
 from uuid import UUID
@@ -115,6 +115,23 @@ class Place(NamedTuple):
     last: int
 
 
+def ended_keys(context: HubContext, keys: Collection[str]) -> set[str]:
+    """Those of the keys the signature gate would refuse now (`agent_hub.auth.gate`), each looked up by its resolver
+    (in a worker thread)."""
+    ended: set[str] = set()
+    for key in keys:
+        resolver = resolver_for(context.resolvers, key)
+        try:
+            found = None if resolver is None else resolver(context, key)
+        except HubError as error:
+            if error.code not in ("key_revoked", "session_expired"):
+                raise
+            found = None
+        if found is None or found.refusal is not None:
+            ended.add(key)
+    return ended
+
+
 class StreamService:
     """The live channels of one hub process (module docstring)."""
 
@@ -153,6 +170,9 @@ class StreamService:
         """Where this process's next sweep of the leases and frames starts (`agent_hub.stream.browser.sweep`)."""
         self._tasks: set[asyncio.Task[None]] = set()
         self._renewer: asyncio.Task[None] | None = None
+        self._keys_asked = False
+        """Whether a gap waits for its lookup of the open keys, and whether a check runs (`_ask_key_check`)."""
+        self._keys_checking = False
         self._calls_lock = threading.Lock()
         self._calls: list[tuple[contextvars.Context, Callable[..., object], tuple[Any, ...]]] = []
         """The calls handed over to the event loop and not run yet (`_call`)."""
@@ -394,7 +414,16 @@ class StreamService:
                 stream.resync("buffer_overflow")
         for socket in list(self.devices.values()):
             socket.offer("reconcile", {})
-        self._spawn(self._check_keys(), KEYS_OWNER)
+        TUNNELS.gap()
+        self._ask_key_check()
+
+    def _ask_key_check(self) -> None:
+        """Have the keys of what is open here looked up: by the running check once more, or by a new one. So however
+        many gaps there are, one check runs at a time, and the last lookup starts after the last gap."""
+        self._keys_asked = True
+        if not self._keys_checking:
+            self._keys_checking = True
+            self._spawn(self._check_keys(), KEYS_OWNER)
 
     @staticmethod
     def _end_keys(keys: set[str], streams: Sequence[BrowserStream]) -> None:
@@ -406,35 +435,24 @@ class StreamService:
 
     async def _check_keys(self) -> None:
         """After a gap: end the streams and screens here whose key was revoked or whose session ended, since the
-        `close_keys` frame of it may be lost. A lookup that fails is repeated until it succeeds or the hub stops."""
-        while not self.closing:
-            streams = [stream for found in self.by_user.values() for stream in found]
-            keys = {stream.key_id for stream in streams} | {pair.key for pair in TUNNELS.pairs.values()}
-            try:
-                ended = await asyncio.to_thread(self._ended_keys, keys - {None})
-            except Exception:
-                LOG.error("live service: the keys of the open streams could not be checked", exc_info=True)
-                await asyncio.sleep(KEYS_RETRY_SECONDS)
-                continue
-            self._end_keys(ended, streams)
-            return
-
-    def _ended_keys(self, keys: set[str | None]) -> set[str]:
-        """The keys the signature gate would refuse now (`agent_hub.auth.gate`), each looked up by its resolver."""
-        ended: set[str] = set()
-        for key in keys:
-            if key is None:
-                continue
-            resolver = resolver_for(self.context.resolvers, key)
-            try:
-                found = None if resolver is None else resolver(self.context, key)
-            except HubError as error:
-                if error.code not in ("key_revoked", "session_expired"):
-                    raise
-                found = None
-            if found is None or found.refusal is not None:
-                ended.add(key)
-        return ended
+        `close_keys` frame of it may be lost. A lookup that fails is repeated until it succeeds or the hub stops. A
+        screen that is not paired yet is checked at its pairing as well (`agent_hub.vnc.relay`), and a stream opened
+        soon after a gap asks for a check of its own (`open_browser`)."""
+        try:
+            while self._keys_asked and not self.closing:
+                self._keys_asked = False
+                streams = [stream for found in self.by_user.values() for stream in found]
+                keys = {stream.key_id for stream in streams} | {pair.key for pair in TUNNELS.pairs.values()}
+                try:
+                    ended = await asyncio.to_thread(ended_keys, self.context, {key for key in keys if key is not None})
+                except Exception:
+                    LOG.error("live service: the keys of the open streams could not be checked", exc_info=True)
+                    self._keys_asked = True
+                    await asyncio.sleep(KEYS_RETRY_SECONDS)
+                    continue
+                self._end_keys(ended, streams)
+        finally:
+            self._keys_checking = False
 
     # --- browser streams ---
 
@@ -547,6 +565,8 @@ class StreamService:
             raise HubError("rate_limited", headers={"Retry-After": str(max(1, math.ceil(self.heartbeat_seconds)))})
         stream = BrowserStream(user_id, query, scopes, buffer=self.buffer, key_id=key_id, browsers=query.browsers)
         self._add(stream)
+        if TUNNELS.missed():  # its key may have ended between the signature gate and a gap this stream was not open at
+            self._ask_key_check()
         try:
             if query.browsers:
                 await self._sync(query.browsers)
