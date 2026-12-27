@@ -354,12 +354,48 @@ def test_a_row_that_came_back_takes_a_later_run_from_the_list_file(made: List) -
         assert rows["a"] == (good if list_file is base else bad[kind])
         assert rows == made.held() | {"a": rows["a"]}
     # what the line of the row that went says of the time is no run of the branch
-    brought = [name for name, _values in times.runs_in(form, texts, dict)]
+    added = {name: times.Added(content, ()) for name, content in texts.items()}
+    brought = [name for name, _values in times.runs_in(form, added, dict)]
     assert brought == ["a"]
-    # also without an entry after the one that took the row away
+    # but not without an entry that brought the row back
     first = dict([min(texts.items())])
-    assert "a" not in entries.merged(form, base, first).rows
-    assert entries.merged(form, base | {"a": bad[kind]}, first).rows["a"] == bad[kind]
+    for list_file in (base, base | {"a": bad[kind]}):
+        assert "a" not in entries.merged(form, list_file, first).rows
+
+
+@ORDERS
+def test_a_row_one_branch_removes_stays_gone_when_another_one_renews_it(made: List, order: tuple[str, str]) -> None:
+    form, base = made.form, made.held()
+
+    def enter(rows: dict[str, tuple[str, ...]], minutes: float) -> None:
+        entries.write(form, made.file, base, rows, at(minutes))
+
+    made.branch("one", lambda: enter({name: row for name, row in base.items() if name != "a"}, 5))
+    made.branch("two", lambda: made.renew("a", 10), lambda: made.ignore("a", UNTIL, 11))
+    after = made.merged(*order)
+    assert sorted(after) == sorted(set(made.rows) - {"a"})
+    # a run of the measuring run, which writes into the CSV file, brings it back as little
+    run = ran(20) if form is TESTS else ("7.0", ran(20)[0].replace("Z", ".000Z"), "")
+    assert "a" not in entries.merged(form, base | {"a": run}, entries.held(made.file)).rows
+    # whoever adds it anew does, with a run, an ignored time alone or nothing
+    for minutes, row in ((30, form.never), (40, (*form.never[:-1], UNTIL)), (50, run)):
+        enter(after | {"a": row}, minutes)
+        assert made.held() == after | {"a": row}
+        enter(after, minutes + 1)
+        assert made.held() == after
+
+
+@ORDERS
+def test_a_row_that_came_back_takes_the_runs_of_other_branches(made: List, order: tuple[str, str]) -> None:
+    form, base = made.form, made.held()
+    git(made.root, "checkout", "-q", "develop")
+    entries.write(form, made.file, base, {name: row for name, row in base.items() if name != "a"}, at(5))
+    entries.write(form, made.file, base, made.held() | {"a": form.never}, at(6))
+    made.commit()
+    made.branch("one", lambda: made.renew("a", 10))
+    made.branch("two", lambda: made.renew("a", 20), lambda: made.renew("a", 30))
+    made.merged(*order)
+    assert made.time("a") == at(30)
 
 
 def test_a_row_of_a_wrong_clock_in_the_list_file_goes_for_good(tmp_path: Path) -> None:

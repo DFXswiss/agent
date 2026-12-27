@@ -8,10 +8,11 @@ import importlib.util
 import logging
 import subprocess
 import sys
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import ModuleType
+from typing import NamedTuple
 
 import pytest
 
@@ -267,11 +268,18 @@ def test_a_measurement_of_the_branch_counts_after_the_base_was_taken_in(
     assert take_in(later) == 1  # the row of the base alone is no measurement of the branch
 
 
-def test_a_measurement_in_a_folder_of_entries_counts(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    """A list with a folder beside it (ADR-3245): the branch measured what it added, also when the base measured the
-    same endpoint later and was taken in."""
+class Listed(NamedTuple):
+    """A repository on its branch `base`, whose list has a folder of entries beside it (ADR-3245)."""
+
+    root: Path
+    file: Path
+    enter: Callable[[str, str], None]
+    """Enter a duration of `GET /one` measured at a time."""
+    commit: Callable[[], None]
+
+
+@pytest.fixture
+def listed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Listed:
     times = touched.times
     root = files(tmp_path)
     (root / times.ROUTES).mkdir(parents=True)
@@ -293,6 +301,12 @@ def test_a_measurement_in_a_folder_of_entries_counts(
 
     git(root, "init", "-q", "-b", "base")
     commit()
+    return Listed(root, file, enter, commit)
+
+
+def test_a_measurement_in_a_folder_of_entries_counts(listed: Listed, capsys: pytest.CaptureFixture[str]) -> None:
+    """The branch measured what it added, also when the base measured the same endpoint later and was taken in."""
+    times, (root, file, enter, commit) = touched.times, listed
     git(root, "checkout", "-q", "-b", "own")
     (root / ROUTES).write_text(TREE[ROUTES].replace("read(1)", "read(2)"), "utf-8")
     commit()
@@ -317,6 +331,23 @@ def test_a_measurement_in_a_folder_of_entries_counts(
         assert touched.main(["--base", "base"], root) == code
         out = capsys.readouterr().out
         assert ("- GET /one: measured again, 150.0 ms, over 100 ms\n" in out) == (code == 0)
+
+
+def test_a_slow_value_ignored_before_its_commit_stays_the_one_of_the_branch(listed: Listed) -> None:
+    """Whatever was fast before and after it: the entry is judged by the list it was made in."""
+    times, (root, file, enter, commit) = touched.times, listed
+    enter(NEW, "2.0")
+    commit()
+    git(root, "checkout", "-q", "-b", "ignored", "base~1")
+    (root / ROUTES).write_text(TREE[ROUTES].replace("read(1)", "read(2)"), "utf-8")
+    enter("2026-12-24T09:00:00.000Z", "3.0")
+    commit()
+    enter("2026-12-24T10:00:00.000Z", "150.0")
+    times.ignore(file, "GET /one", "2027-01-10T00:00:00Z", datetime.fromisoformat("2026-12-24T10:02:00Z"))
+    commit()
+    git(root, "merge", "-q", "-m", "take the base in", "base")
+    assert times.held_in(file)["GET /one"].duration_ms == "2.0"
+    assert touched.entered(root, "base", ["GET /one"])["GET /one"].duration_ms == "150.0"
 
 
 def test_an_ignored_row_is_named_and_holds_nothing_back(
