@@ -23,6 +23,7 @@ import uuid
 import warnings
 from collections import Counter
 from collections.abc import Callable, Generator, Iterator, Mapping
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from functools import cache
@@ -298,9 +299,11 @@ def slow_statements(request: pytest.FixtureRequest) -> statement_budget.SlowStat
     return item.stash[statement_budget.COLLECTOR]
 
 
-@pytest.fixture
-def hub_db() -> Iterator[HubDatabase]:
-    """An empty database owned by a fresh owner role, and a fresh writer role; all dropped at the end."""
+@contextmanager
+def own_database(*, empty: bool) -> Iterator[HubDatabase]:
+    """A database name with a fresh owner role and a fresh writer role; all dropped at the end. With `empty` the
+    database is there and empty, else its user makes it (`copy_template`): a database made only to be dropped again
+    cost every test a checkpoint of the whole server, which stalled the commits of the other workers (F-PR2306)."""
     params = admin_params()
     suffix = secrets.token_hex(6)
     host = str(params["host"])
@@ -320,15 +323,23 @@ def hub_db() -> Iterator[HubDatabase]:
                 pytest.fail("the hub tests need PostgreSQL 16 or later", pytrace=False)
             create_role(admin, database.owner_role, database.owner_password)
             create_role(admin, database.writer_role, database.writer_password)
-            admin.execute(
-                sql.SQL("CREATE DATABASE {} OWNER {}").format(
-                    sql.Identifier(database.name), sql.Identifier(database.owner_role)
+            if empty:
+                admin.execute(
+                    sql.SQL("CREATE DATABASE {} OWNER {}").format(
+                        sql.Identifier(database.name), sql.Identifier(database.owner_role)
+                    )
                 )
-            )
         yield database
     finally:
         with psycopg.connect(**params, autocommit=True) as admin:
             drop_database(admin, database.name, (database.writer_role, database.owner_role))
+
+
+@pytest.fixture
+def hub_db() -> Iterator[HubDatabase]:
+    """An empty database owned by a fresh owner role, and a fresh writer role; all dropped at the end."""
+    with own_database(empty=True) as database:
+        yield database
 
 
 @dataclass(frozen=True)
@@ -454,13 +465,13 @@ def _drop_template(database: HubDatabase) -> None:
 
 
 def copy_template(database: HubDatabase, template: MigratedTemplate) -> None:
-    """Replace the empty database of `hub_db` with a copy of the template, owned by the test's owner role with the
-    test's writer role, exactly as `run_migrate` leaves a fresh database (`hub/db/test_migrated_copy.py`): the objects
-    go to the owner (REASSIGN OWNED), the writer's privileges to the test's writer, and the database's own privileges
-    (a copy starts with the defaults) are those of `0001_hub`."""
+    """Make the database a copy of the template, in place of the one of its name if there is one, owned by the test's
+    owner role with the test's writer role, exactly as `run_migrate` leaves a fresh database
+    (`hub/db/test_migrated_copy.py`): the objects go to the owner (REASSIGN OWNED), the writer's privileges to the
+    test's writer, and the database's own privileges (a copy starts with the defaults) are those of `0001_hub`."""
     name = sql.Identifier(database.name)
     with psycopg.connect(**database.admin_params, autocommit=True) as admin:
-        admin.execute(sql.SQL("DROP DATABASE {}").format(name))
+        admin.execute(sql.SQL("DROP DATABASE IF EXISTS {}").format(name))
         admin.execute(
             sql.SQL("CREATE DATABASE {} TEMPLATE {} OWNER {}").format(
                 name, sql.Identifier(template.name), sql.Identifier(database.owner_role)
@@ -488,11 +499,12 @@ def copy_template(database: HubDatabase, template: MigratedTemplate) -> None:
 
 
 @pytest.fixture
-def migrated_db(hub_db: HubDatabase) -> HubDatabase:
-    """`hub_db` with every migration applied: a copy of the process's migrated template (applying the migrations
-    for each test cost about 0.3 s of every hub test)."""
-    copy_template(hub_db, migrated_template(hub_db.admin_params))
-    return hub_db
+def migrated_db() -> Iterator[HubDatabase]:
+    """A database as `hub_db` with every migration applied: a copy of the process's migrated template (applying the
+    migrations for each test cost about 0.3 s of every hub test)."""
+    with own_database(empty=False) as database:
+        copy_template(database, migrated_template(database.admin_params))
+        yield database
 
 
 @pytest.fixture

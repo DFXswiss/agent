@@ -6,6 +6,7 @@ It amends [ADR-079](079-no-approval-as-precondition.md) section 4 (the attempts 
 Of ADR-608 it changes how many tasks one report starts: at most one of the tasks a start is allowed for (five until #2638, two until #3005), the others with the device's next reports; a task a start is refused for takes no place (decision 7).
 Of ADR-079 section 4 it changes the rule that every attempt is created in the transaction that stores the credential: that transaction creates at most two (five until #3004), the scheduler's worker creates the others right after the answer, and the job `scheduler.reschedule` creates within 15 s every one the worker did not, from the write's durable mark (decision 8).
 Since its amendment of 2026-12-25 (#2763) `POST /v1/tasks` and a follow-up prompt that creates a main session place theirs after the answer as well (decision 9).
+Amended by [ADR-2964](2964-a-placement-never-waits-for-the-audit-lock.md): the scheduler's worker is two threads, one for the placements and one for the attempts after a model credential, and a placement on it takes no audit lock.
 
 - [KONZEPT](../KONZEPT.md): [E-87](../KONZEPT.md#e-87), [E-05](../KONZEPT.md#e-05)
 - Deviates from DESIGN.md: no

@@ -727,6 +727,14 @@ const LINKS: Readonly<Record<string, readonly string[]>> = {
     'src/ui/screens/open-pulls/OpenPullsScreen.tsx',
     'src/ui/screens/pull-overview/PullOverviewScreen.tsx',
   ],
+  // the measuring runs (ADR-2852): from the head of the repository overview, and the way back of their full list; the
+  // page itself builds the address of that list from its own, and `parts.tsx` holds the address
+  '/o/:org/repos/measuring': [
+    'src/ui/screens/repos/AllMeasuringScreen.tsx',
+    'src/ui/screens/repos/MeasuringScreen.tsx',
+    'src/ui/screens/repos/ReposScreen.tsx',
+    'src/ui/screens/repos/parts.tsx',
+  ],
   // the full to-do list of a task: "Show all" of the compact list, on the task page and on the page of a pull request
   '/o/:org/t/:task/todos': ['src/ui/records/TodoList.tsx'],
   // the pull requests of a workgroup, a secondary page of that entry: from its landing page, and from the deep link of
@@ -1160,6 +1168,7 @@ const LINK_HELPERS: Readonly<Record<string, string>> = {
   notificationTarget: 'src/core/notifications/text.ts',
   conversationPath: 'src/ui/screens/messages/paths.ts',
   approvalPath: 'src/core/deploy/openRequest.ts',
+  measuringPath: 'src/ui/screens/repos/parts.tsx',
 };
 
 /** The modules that hold the navigation itself (its entries, the settings pages and the redirects of ADR-642 section

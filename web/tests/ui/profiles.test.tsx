@@ -70,6 +70,40 @@ describe('workgroup profiles and merge rules', () => {
     expect(t.client.of(`DELETE /v1/workgroups/${t.wg}/agent-profiles/triage`)).toHaveLength(1);
   });
 
+  it('searches more than ten operation types, names the chosen ones and saves them', async () => {
+    const names = Array.from({ length: 12 }, (_, index) => `area.type_${String(index).padStart(2, '0')}`);
+    for (const [locale, search, chosen, more] of [
+      ['en', 'Search operation types', 'Chosen (2): area.type_01, area.type_11', 'Showing 10 of 12'],
+      ['de', 'Operationstypen suchen', 'Gewählt (2): area.type_01, area.type_11', '10 von 12 angezeigt'],
+    ] as const) {
+      cleanup();
+      const t = await taskWorld();
+      serve(t);
+      const classes = Object.fromEntries(names.map((name) => [name, 'read']));
+      t.client.on(`GET /v1/workgroups/${t.wg}/agent-profiles`, () => ({ ...PROFILES, classes }));
+      t.client.on(`PUT /v1/workgroups/${t.wg}/agent-profiles/scan`, () => ({}));
+      mount(t, routes as never, `/o/${t.org}/w/${t.wg}/settings`, locale);
+      const shown = () => screen.queryAllByTestId('wg-settings.profile.type').map((box) => box.dataset.type);
+      await waitFor(() => expect(shown()).toEqual(names.slice(0, 10)));
+      expect(screen.getByTestId('wg-settings.profile.types.choices.more')).toHaveTextContent(more);
+      const field = screen.getByTestId('wg-settings.profile.types.choices.search');
+      expect(field).toHaveAccessibleName(search);
+      fireEvent.click(screen.getByRole('checkbox', { name: 'area.type_01' }));
+      fireEvent.change(field, { target: { value: 'TYPE_11' } });
+      expect(shown()).toEqual(['area.type_11']);
+      fireEvent.click(screen.getByRole('checkbox', { name: 'area.type_11' }));
+      // the first one stays chosen and named while the search hides it
+      expect(screen.getByTestId('wg-settings.profile.types.choices.chosen')).toHaveTextContent(chosen);
+      fireEvent.change(screen.getByTestId('wg-settings.profile.name'), { target: { value: 'scan' } });
+      fireEvent.click(screen.getByTestId('wg-settings.profile.save'));
+      await waitFor(() => expect(t.client.of(`PUT /v1/workgroups/${t.wg}/agent-profiles/scan`)).toHaveLength(1));
+      expect(t.client.of(`PUT /v1/workgroups/${t.wg}/agent-profiles/scan`)[0]!.body).toEqual({
+        operations: ['area.type_01', 'area.type_11'],
+        reads: 'all',
+      });
+    }
+  });
+
   it('shows a failed list and saves the merge rules with the settings', async () => {
     const t = await taskWorld();
     serve(t);

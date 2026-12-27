@@ -700,10 +700,13 @@ def test_a_stopped_vm_that_lima_did_not_delete_stays_and_its_release_says_so(one
     assert any("runner.workvm release_failed" in line for line in one_slot.logs)
 
 
-@pytest.mark.parametrize("why", ["renewed", "guarding"])
-def test_an_expired_vm_whose_slot_is_held_goes_only_as_it_still_is(one_slot: World, why: str) -> None:
-    """Review 2 of #3254, the path without a mark (`parked_deleting`): the keep time was renewed during the pass, or a
-    round of the network guard has not renewed it yet while the boundary holds again."""
+@pytest.mark.parametrize("why", ["renewed", "guarding", "guarded during the look"])
+def test_an_expired_vm_whose_slot_is_held_goes_only_as_it_still_is(
+    one_slot: World, monkeypatch: pytest.MonkeyPatch, why: str
+) -> None:
+    """Review 2 of #3254, the path without a mark (`parked_deleting`): the keep time was renewed during the pass, a
+    round of the network guard has not renewed it yet while the boundary holds again, or one did right after the store
+    read the row (Review 1 of #3330)."""
 
     async def body(vms: WorkVms) -> list[str]:
         vm = await parked(vms)
@@ -718,6 +721,21 @@ def test_an_expired_vm_whose_slot_is_held_goes_only_as_it_still_is(one_slot: Wor
             vms._guard_all = round_of  # type: ignore[method-assign,assignment]
             one_slot.boundary = False
             await vms.guard_pass()
+        elif why == "guarded during the look":
+            get, looks = records.get, 0
+
+            async def read_before_the_round(db: Any, workvm_id: str) -> WorkVm | None:
+                nonlocal looks
+                looks += 1
+                old = await get(db, workvm_id)
+                if looks == 2:  # the look right before `parked_deleting`; the round is over when it answers
+                    vms.guard_rounds += 1
+                    await records.update(db, vm.id, expect=("stopped",), stopped_at=one_slot.now)
+                return old
+
+            monkeypatch.setattr(records, "get", read_before_the_round)
+            found = await vms.idle_pass()
+            assert looks >= 2
         else:
             holds = vms._boundary_holds
 
