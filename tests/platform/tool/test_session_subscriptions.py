@@ -623,7 +623,8 @@ def test_the_decision_names_the_reason_of_a_stored_address(
         assert ("address_fallback" in row) == (reason is not None)
     [other] = decision["candidates"]
     assert (other["title"], "address_fallback" in other) == ("team@example.com", False)
-    name = "seat@example.com" if reason is None else "seat@example.com [address_fallback: token_unreadable]"
+    # the use of the own sessions stands beside the address, as for the first provider's login
+    name = "seat@example.com (own sessions)" + ("" if reason is None else " [address_fallback: token_unreadable]")
     assert decision["text"] == f"Runs on {name} \N{EN DASH} 40% free, the most of the subscriptions it may use."
     # as a candidate that was not chosen; the line names the other one and no reason
     decision = shown(_decision(_candidate(40.0, subscription_id=own), _candidate(12.0, subscription_id=program)))[
