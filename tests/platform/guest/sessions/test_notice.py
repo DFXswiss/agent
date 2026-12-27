@@ -564,6 +564,25 @@ def test_a_restart_of_the_control_process_between_two_texts_goes_on_with_the_nex
     assert manager.take_notice(SESSION) is None
 
 
+@pytest.mark.parametrize("source", ["one start", "a resume per text", "the meta file of an earlier guest"])
+def test_a_repeated_fact_line_is_told_once_and_the_notice_ends(manager: sessions.SessionManager, source: str) -> None:
+    """Review 1 of #3045: a line that stands again after a very long one made every next text the same."""
+    lines = ["- a: new", "- " + "f" * 9000, "- a: new"]
+    manager.create(request())
+    if source == "the meta file of an earlier guest":
+        manager._write_meta(SESSION, {**manager._meta(SESSION), "notice": {"sentences": ["S."], "facts": lines}})
+        found = [manager.take_notice(SESSION) for _ in range(6)]
+    elif source == "one start":
+        found = [resume(manager, lines), *(manager.take_notice(SESSION) for _ in range(5))]
+    else:
+        found = [resume(manager, lines) for _ in range(6)]
+    texts = [text for text in found if text is not None]
+    assert found == [*texts, *[None] * (6 - len(texts))]
+    assert len(texts) == 3
+    assert told_facts(texts) == lines[:2]
+    assert manager._meta(SESSION)["facts"][:2] == lines[:2]
+
+
 @pytest.mark.parametrize("known", [["- a: old"], None])
 def test_a_notice_of_a_guest_from_before_the_texts_is_told_whole(
     manager: sessions.SessionManager, known: list[str] | None

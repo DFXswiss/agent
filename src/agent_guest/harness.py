@@ -690,9 +690,9 @@ def render(
 
 def fact_lines(facts: SessionFacts, context_markdown: str) -> list[str]:
     """The facts the harness tells the model (blocks 2 and 3 of the module docstring), one per line; headings and
-    blank lines are left out."""
+    blank lines are left out, a repeated line counts once: what was told is known by the line itself."""
     lines = [*context_markdown.strip().splitlines(), *_session_block(facts)]
-    return [line.rstrip() for line in lines if line.strip() and not line.startswith("#")]
+    return list(dict.fromkeys(line.rstrip() for line in lines if line.strip() and not line.startswith("#")))
 
 
 def skills_block(skills: Sequence[tuple[str, str]]) -> list[str]:

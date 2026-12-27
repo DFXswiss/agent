@@ -1751,7 +1751,8 @@ class SessionManager:
             pending = meta.get("notice")
             if not isinstance(pending, dict):
                 return None
-            current, pieces = _lines(pending.get("facts")) or [], pending.get("pieces")
+            # each line once (``harness.fact_lines``), also from the meta file of an earlier guest
+            current, pieces = list(dict.fromkeys(_lines(pending.get("facts")) or [])), pending.get("pieces")
             told = pending.get("skills")
             told = told if isinstance(told, dict) else None  # an earlier guest's text: unknown to the next start
             notice = harness.notice(

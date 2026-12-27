@@ -211,6 +211,30 @@ def test_the_first_prompt_carries_every_text_of_a_long_notice(
     manager.stop(SESSION)
 
 
+def test_the_first_prompt_ends_when_a_fact_line_is_repeated(
+    manager: sessions.SessionManager, context: ControlContext, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 1 of #3045: a line that stands again after a very long one repeated the same text without an end."""
+    launcher = ThreadLauncher()
+    enable(manager, launcher)  # type: ignore[arg-type]
+    take, handed = manager.take_notice, list[str | None]()
+
+    def bounded(session_id: str) -> str | None:
+        handed.append(take(session_id) if len(handed) < 10 else None)
+        return handed[-1]
+
+    monkeypatch.setattr(manager, "take_notice", bounded)
+    facts = ["- fact", "- " + "f" * 9000, "- fact"]
+    manager.create(codex_request(resume_claude_session_id=THREAD, harness={"context_markdown": "\n".join(facts)}))
+    assert manager.start(SESSION) is True
+    wait_for(lambda: len(records(context, "session.output")) == 1)
+    [first] = turns(launcher)
+    assert len(handed) == 4  # three texts, then none
+    assert first.split("\n").count("- fact") == 1
+    assert first.endswith("\n\nSummarise the repository.")
+    manager.stop(SESSION)
+
+
 def test_a_resume_the_program_answers_with_another_thread_fails_the_start(
     manager: sessions.SessionManager, context: ControlContext
 ) -> None:
