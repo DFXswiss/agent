@@ -3013,7 +3013,7 @@ The tab is the design's card "What this task has consumed" (the prototype's `pag
   - CPU (core time, mean and peak in cores) and memory (mean, peak, GiB-hours), each "not measured" when it never was.
     The measured CPU and memory are never shown in money (the equivalent prices the reservation).
   - Test runs and work VM jobs (ADR-477 section 6, `core/consumption/machines.ts`, from the sealed `test.run`, `workvm.run` and `workvm.state` events the tab pulls with the others): their number by result (lost named "lost"), the summed waiting time for a VM apart from the summed run time (a running test run or job grows).
-    Since [ADR-3022](../adr/3022-what-the-hub-stops-keeping.md) work VM jobs show only for the events stored before.
+    Since [ADR-3022](../adr/3022-what-the-hub-stops-keeping.md) only the test runs show here; the work VM jobs stored before are in the chat of their session.
   - "Reserved capacity" (`consumption.reserved`): a note without numbers that the reserved vCPUs and memory of the USD equivalent are a reservation, not use, with "not measured" for the use inside test VMs and unmeasured work VMs.
     The USD equivalent is the one place of their vCPU-hours and GiB-hours, the hub's `vcpu` and `memory` quantities, never computed by the web.
     It reads "loading" or "could not be read" until the events are known, never 0.

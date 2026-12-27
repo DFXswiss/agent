@@ -30,8 +30,9 @@ It also amends [ADR-080](080-test-runs-as-operations.md), [ADR-325](325-dedicate
    - The runtime, CPU and memory of a work VM are what the hub measured of it (`workvms` of `GET /v1/tasks/{task}/consumption`, [ADR-477](477-what-every-task-has-consumed.md)); billing and monitoring never read the events.
    - The page of a session, the consumption tab and the agent tool show these measured figures, and no list of commands.
    - The runner's own log names every deletion of a work VM with its reason (`runner.workvm deleted`).
-   - The kinds stay in the contracts, and every reader still shows the events stored before.
-     Whether those go is not decided; nothing here removes one.
+   - The kinds stay in the contracts, and the chat of a session and `agent-platform test show` still show the events stored before.
+     The consumption tab, `task usage` and `session workvm` list no commands any more, also not those stored before: a list and sums that end on the day of the release would read as the whole consumption of the task.
+     Whether the stored events go is not decided; nothing here removes one.
 2. **The archive of removed context chunks keeps 72 hours.**
    It is a safety window for a wrong removal: long enough to cover a weekend, and no reader of the hub ever loads a row of it except the export of an organization.
    The job `storage.context_archive` removes older chunks every ten minutes, the oldest first.
@@ -39,8 +40,10 @@ It also amends [ADR-080](080-test-runs-as-operations.md), [ADR-325](325-dedicate
    This replaces the part of decision B of 2026-12-14 that kept the last checkpoint of each session in the archive without a bound.
    The hub itself moves a checkpoint into the archive only once its task was closed for 30 days or a newer checkpoint of the task replaced it, so no continuation needs it; an operator can move further ones by hand with a class of `storage-cleanup`.
 3. **`session.hook` and `platform.read` stay 14 days.**
-   The first is one record per hook call and shows only in the full view of a session; the second is one record per read of a platform tool and shows in no view.
-   What must stay of them stays in the audit: `hook.denied` for a refused tool call, `read.session.<tool>` for a read.
+   The first records the hook calls of a session, routine ones summed up; the full view of a session shows all of them, the normal chat only the refused ones.
+   The second is one record per read of a platform tool and shows in no view.
+   What must stay of them stays in the audit: `hook.denied` for a tool call a rule refused before it ran, with the tool and the number of the rule, and `read.session.<tool>` for a read.
+   The reason text of a refusal and every other hook record are gone after the 14 days.
    The job `storage.event_retention` removes older ones every minute, only once the audit job counted them, and books them in `hub.event_pruned`, so a restore still proves that nothing else is missing.
    There is no placeholder.
 4. **The rules stand in the database.**
@@ -60,10 +63,12 @@ It also amends [ADR-080](080-test-runs-as-operations.md), [ADR-325](325-dedicate
 
 - A checkpoint removed by mistake can be taken from the archive for 72 hours, after that only from a backup.
   Take the chunks out before the restored hub starts: its job removes again what is older than 72 hours.
-- The full view of a session shows no hook records older than 14 days; its conversation, tool calls and files stay.
+- A session shows no hook records older than 14 days, in the normal chat no refusals either; its conversation, tool calls and files stay.
+- The commands of work VMs stored before are found in the chat of their session, no longer in the consumption of the task.
 - A person sees no more the exit code, the time and the size of the output of a command in a work VM.
   The session's tool call (`session.tool`) still names its program, because sessions stay logged.
 - The first pass after the release starts on the backlog: at most 200 chunks per ten minutes and 2,000 events per minute, so both are at their bound after about a day.
+  The archive holds 72 hours only while no more than 28,800 chunks a day enter it, the most the job removes; more than that waits longer.
 - The files shrink only with `agent-hub storage-reclaim` ([runbook](../runbooks/hub-storage.md) section 4); a dump holds the live rows alone and shrinks at once.
 
 ## Rejected

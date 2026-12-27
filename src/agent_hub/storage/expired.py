@@ -1,9 +1,10 @@
 """The hook and read records of a session are kept 14 days (ADR-3022).
 
-`session.hook` (one event per hook call of a session) and `platform.read` (one per read of a platform tool) are details
-of a turn: the first shows only in the full view of a session, the second in no view at all. What must stay of them
-stays elsewhere: a refused tool call has its audit row `hook.denied`, a platform read its audit row
-`read.session.<tool>`. So the hub removes both `KEEP_DAYS` after it stored them, the oldest first.
+`session.hook` (the hook calls of a session, routine ones summed up) and `platform.read` (one per read of a platform
+tool) are details of a turn: the first shows in the full view of a session, a refusal also in the normal chat, the
+second in no view at all. What must stay of them stays elsewhere: a tool call refused before it ran has its audit row
+`hook.denied` (tool and rule number, not the reason text), a platform read its audit row `read.session.<tool>`. So the
+hub removes both `KEEP_DAYS` after it stored them, the oldest first.
 
 The rule stands in the database (`hub.event_expired`, migration `20261226200100_bounded_retention`), and the function
 `hub.prune_expired_events` is the only way through the append-only guard. It removes an event only after the audit job

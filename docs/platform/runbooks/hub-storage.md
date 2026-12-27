@@ -40,7 +40,7 @@ The database therefore grows; section 6 says how to size the disk.
 - Data: Hook and read records of a session (`session.hook`, `platform.read`)
   - Bound of the live table: 14 days after the hub stored them ([ADR-3022](../adr/3022-what-the-hub-stops-keeping.md))
   - Where: job `storage.event_retention` (every minute, at most 2,000 events a pass, only events the audit job counted), `hub.prune_expired_events`
-  - What is kept: the counts in `event_pruned`, and in the audit `hook.denied` and `read.session.<tool>`
+  - What is kept: the counts in `event_pruned`, and in the audit `hook.denied` (a tool call refused before it ran: tool and rule number, not the reason text) and `read.session.<tool>`
 - Data: Commands and states of work VMs (`workvm.run`, `workvm.state`)
   - Bound of the live table: no new one is stored ([ADR-3022](../adr/3022-what-the-hub-stops-keeping.md))
   - Where: the runner writes none; the hub acknowledges those of an older runner and stores none
@@ -364,7 +364,9 @@ AGENT_HUB_OWNER_DATABASE=… agent-hub storage-reclaim --plain          # withou
 ## 6. Growth under E-66 and sizing the disk
 
 Under E-66 nothing the hub received is deleted, so the database grows, except for what [ADR-3022](../adr/3022-what-the-hub-stops-keeping.md) bounds: archived context chunks go after 72 hours, the events `session.hook` and `platform.read` after 14 days, and work VMs write no events.
-The figures of this section were measured before that decision, so the checkpoint archives below now hold at most three days of their daily growth.
+The figures of this section were measured before that decision, so the checkpoint archive below now holds about three days of its daily growth, once the backlog of the first day is gone.
+That is no fixed maximum: the job removes at most 28,800 chunks a day (200 per pass, 144 passes), so more than that a day, or a job that stands still, lets it grow.
+The file keeps its largest size until `agent-hub storage-reclaim` gives the space back (section 4): size the disk for the peak, not for the three days.
 The expected growth per table, each figure with
 its basis (cadence in the code with file and line, the measurement of 1 December, the row size from the column list),
 is the table of [ADR-111](../adr/111-bounded-hub-storage.md) §7.
