@@ -5462,6 +5462,7 @@ A measuring run renews every row of the two lists of a core repository at one co
 No feature switch: the repositories of `measuring/repositories.json` that the organization lists can be measured.
 A start writes only the run; the job `measuring.plan` plans its VMs outside of the request, once the hub holds both lists of the run's commit, the newest head of develop the hub knew at the start (`lists_moved`: they changed before the plan, `lists_not_read`: not held within 15 minutes; both end the run).
 After a lost delivery of a push the hub knows the head before it until the pull reader's next read, and a start measures that one.
+The job `measuring.night` starts the runs of the night (`night` their date, `started_by` null).
 The job `measuring.place` puts the VMs on runner devices, `measuring.source` fetches the links of their source, and `measuring.publish` writes the pull request (spec 16 §18.1b).
 
 - Method and path: `GET /v1/orgs/{org}/measuring-runs?before`
@@ -6250,7 +6251,7 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
   - Right: device
   - Request → Response: `{placement, outcome, reason?, rows?, changes?}` → `{taken}`: `done`, `lost` (the platform's fault, with the `rows` that were finished) or `refused` (no VM ever existed).
     `rows` are `{list, entry, line, verdict, milliseconds?}` with the line the repository's own script printed; the hub leaves out a row it cannot keep, which then stays not finished.
-    `changes` are `{list, entry, was, becomes}`, the lines of the lists the VM that enters the results changed; each list holds at most 200.
+    `changes` are `{list, entry, was, becomes}`, the lines of the lists the VM that enters the results changed; `rows` and `changes` hold at most 200 each.
     `taken` false: the report does not fit the job any more, or it says `done` or `lost` of a job the device never started; either way the device is done with it.
 - Endpoint: `GET /v1/device/pr-watch` **(ADR-608)**
   - Right: device:wg
@@ -6281,14 +6282,14 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     **ADR-1316 P3 (2026-12-21, contracts/changes/ADR-608.md):** every item carries `core` (boolean: the link's workgroup belongs to the core organization of `AGENT_HUB_CORE_REPOS_ORG`), and the answer `core_repos` (the coordinated core repositories, `owner/name` in lower case, as `GET /v1/device/core-repos` lists them; empty for a device outside the core organization).
     An item whose link a report named in the clear (`POST`, below) carries `pull` `{repo, number, state, head, head_sha, base, base_sha, text_due, text_mark}`, the hub's state of the link derived from its reader's row of ADR-1137
     (`hub.core_pull`: `merged`, `closed`, `checking` while GitHub's merge state is not computed for the current head and base, else `conflict` or `clean`; `base_sha` the tip of a conflict, else null),
-    with `text_due` true while the reader's head, base, base tip or GitHub's `updated_at` moved since the mark of the last judgement of the title and text (`pr_link_watch.text_mark`; false for an ended pull request) -
+    with `text_due` true while the reader's head, base, base tip or GitHub's `updated_at`, or the version of the text check (`hubfacts.TEXT_VERSION`, ADR-702), moved since the mark of the last judgement of the title and text (`pr_link_watch.text_mark`; false for an ended pull request) -
     only while `hub.core_pull_task` ties that pull request to the link's watching task and the reader keeps its repository current (`reader` `ok`, no `read_error`, no `read_failure`); an item whose kept pull request it does not tie carries no `pull`, the device reads it nowhere, and past the bound its `untold` names the hub's reason `untied` (no item carries `unbound` any more).
     The device reports that state as it is and reads GitHub only where the hub asks (`05-runner.md` §11.5).
     **ADR-2032 (contracts/changes/ADR-2032-rounds.md):** while the switch `rounds_from_hub` or `pr_outcomes_book` is on, the assignment reads three more columns of the rows it joins, and while the reader's row is at most `FRESH_S` (120 s, `pulls.device_pull`) old (`GREATEST(read_at, reconciled_at)`, ADR-1490) `pull` also names `ended_at`
     (GitHub's `merged_at` of a merge, else null) and `served_until` (that time plus `FRESH_S`), which the device's outcome round takes instead of its own read for a merge and the open state until then; a close it reads at GitHub.
     While `pr_outcomes_book` is on, `pull` also names `covered` (true) and `covered_ended_at` (GitHub's `merged_at` of a merge whatever the row's age, `closed_at` of a close only from a row at most `FRESH_S` old, else null: an outdated close never counts as ended): the hub books the link's outcome itself, and the device's outcome round reads nothing of it at GitHub (`05-runner.md` §11.5).
     **Pull request #3054 (contracts/changes/PR-3054-watch-text.md):** with such a row `pull` of a due title and text also names the hub's own judgement (`contexts.watch_text`).
-    `text_kept` (true) says that they keep the rule, from the facts of auto-merge (`hub.core_pull_facts`, the fact `wording`) built for exactly this head and base after the reader's newest change; the device reports `text` empty under the mark and reads nothing at GitHub.
+    `text_kept` (true) says that they keep the rule, from the facts of auto-merge (`hub.core_pull_facts`, the facts `wording` and `summary_both` both true) built for exactly this head and base after the reader's newest change with the current version of the text check (the fact `text_check`); the device reports `text` empty under the mark and reads nothing at GitHub.
     `text_due` stays false while the hub's build of those facts is outstanding, at most 120 s after GitHub's newest change of the pull request, or 600 s after a judgement since which only something else moved (the base tip).
     A broken text, a failed build and a pull request without facts ask the device as before.
     `changed_files` is the reader's count of the changed files of exactly `head_sha`.
@@ -7450,6 +7451,7 @@ A `github.comment` whose text is a visual review comment names `visual_comment:{
 While the visual record decides, on a listed coordinated core repository such a comment is `rejected` with `params_invalid` and answers `review_record:{refused:"visual_recorded"}`, so no visual review comment is posted; otherwise it is decided as without the field and answers none.
 A `github.comment` that is a note and nothing else names `plain_comment:{repo,number}` ([ADR-2925](../adr/2925-notes-about-a-pull-request-stay-on-the-platform.md)), only to a hub with `limits.api` 15 (the device state's `limits.api` is 15 since this change).
 Not such a note are an A38 review comment, a local CI report, a visual review comment, a comment with `release_record` or a release record's marker and a command of the CI controller (`/agent-ci run`); the runner leaves the field out for them.
+Neither is the closing comment of the coordinator, which a session posts unchanged while the hub does not keep the closing as a record (`agent_hub.coordinator.texts.closing_comment`): the runner knows it by its last fact line.
 On a pull request of a listed coordinated core repository such a comment is `rejected` with `params_invalid` and answers `review_record:{refused:"note_instead"}`, and nothing is posted; its message sends the session to `pull.note`.
 On an issue and in every other repository it is decided as without the field; the rule has no switch.
 H3h, the notice record of a `github.update_issue` that closes a pull request or a `github.update_pull_request` that sets `waits-for:<login>` (docs/platform/pull-request-records.md, "Closing and notice records"; `agent_hub.operations.notice_records`), is decided only while the switches `pull_records` and `pull_records_notice` are on.

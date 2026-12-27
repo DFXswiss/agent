@@ -939,7 +939,7 @@ A session a person stopped is `stopping` before it fails, so its turn never coun
     `repo_id` uuid NULL → `core_repo` and `number` int NULL (> 0), both or none: the link's core pull request as the watching device named it in the clear,
     kept only for a listed coordinated core repository of the core organization (ADR-1316 P3, hub migration `20261221213001_pr_watch_pull`),
     so the assignment joins the link to the reader's row of `core_pull` - only while `core_pull_task` ties that pull request to the link's watching task;
-    `text_mark` text NULL (SHA-256 in hex, the same migration): the hub's mark of its reader's state - head, base branch, GitHub's `updated_at`, base tip - under which the device last judged the title and text because the hub asked for it, null when no such judgement was reported (the hub asks again once the mark moves);
+    `text_mark` text NULL (SHA-256 in hex, the same migration): the hub's mark of its reader's state - head, base branch, GitHub's `updated_at`, base tip - and of the version of the text check (`hubfacts.TEXT_VERSION`), under which the device last judged the title and text because the hub asked for it, null when no such judgement was reported (the hub asks again once the mark moves);
     CHECK `conflict_key` and `conflict_since` exactly with `conflict`, the three `told_*` all or none
   - Keys: index `pr_link_watch_reader` (`wg_id`, `epoch`, `tag` COLLATE "C") WHERE `repo_id` IS NOT NULL AND `state` <> `merged` (hub migration `20261222225014_pr_link_watch_reader`: the candidates of `watch.reader_ended` in the order it locks them)
   - Notes: the merge state of a link as the device of its watching task's newest main session last read it (ADR-608, migration `0093_pr_watch`, `POST /v1/device/pr-watch`): `conflict_key` is an opaque HMAC of the workgroup over base tip, head and tag (`04-crypto.md` §4.11b), never a SHA;
@@ -2314,7 +2314,7 @@ The backup exports none of them: a restored hub projects its audit again.
     The history trigger also keeps no version for a change of `read_due_at` alone.
     Since migration `20261224121328_pull_record_pull_merge` (#2558), behind the same switch with `merge_executor`, the hub's merge of such a pull request (`agent_hub.records.outside_merge`):
     `merge_head` text (a SHA), `merge_base` text (1 to 255 characters) and `merge_facts` jsonb (an object): the head, the base and the facts of auto-merge of the last build, all three set or none (`pull_record_pull_merge`).
-    `merge_failure` text (CHECK `^[a-z][a-z0-9_:]{0,63}$`): why the last build kept none, or `held:<reason>` why the job asked nothing for the build.
+    `merge_failure` text (CHECK `^[a-z][a-z0-9_:]{0,63}$`): why the last build kept none, or `held:<reason>` why the hub asks nothing for the build, written with the build or by the job (`held:asked`: the head was asked before and that request ended without the merge).
     `merge_built_at` timestamptz: the time of the last build; `merge_asked` text (a SHA): the head the job last asked the merge executor for, so it asks once per head.
     Partial index `pull_record_pull_merge_due` (`org_id`, `updated_at`, `id`) of the open rows the last read names no draft, green and mergeable, and `pull_record_pull_merge_ready` (`merge_built_at`, `id`) of the open rows with a build and no failure.
     The history trigger keeps no version for a change of the six columns alone, and `hub.merge_request.origin` also admits `records_outside`.
