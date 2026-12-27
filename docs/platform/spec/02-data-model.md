@@ -2184,6 +2184,17 @@ The backup exports none of them: a restored hub projects its audit again.
   - Keys: PK (`repo_id`, `branch`, `list`, `entry`); (`repo_id`, `branch`, `list`) → `core_list`; partial index (`repo_id`, `branch`, `list`) WHERE `gone_at` IS NULL
   - Notes: one row of such a list as the file has it; whether it is due or red is judged at the time of the question and stored nowhere.
     A row the file no longer has is marked, never deleted (E-66); every overwrite is kept by `hub.keep_row()`.
+- Table: `core_skip_read` **(new, ADR-3234)**
+  - Columns: `repo_id` PK → `core_repo`, `org_id`, `branch` (the branch read), `started_at` (when the newest read began),
+    `head_sha` NULL, `markers` NULL and `read_at` NULL (all or none: the commit whose markers `core_skip` holds, their number, and when they were taken over), `failed_at` NULL and `failure` NULL (both or neither: the newest read failed, and its code)
+  - Keys: PK (`repo_id`)
+  - Notes: the hub's read of the tests a core repository skips in its code (hub migration `20261227094500_core_skips`), written by the job `pulls.skips` (`agent_hub.pulls.skips`) alone.
+    A read runs while `started_at` lies after `read_at` and `failed_at`; every overwrite is kept by `hub.keep_row()` (bump column `started_at`).
+- Table: `core_skip` **(new, ADR-3234)**
+  - Columns: `org_id`, `repo_id` → `core_skip_read`, `path` (at most 1,024 bytes), `line`, `kind` (`skip`, `todo`, `fixme`, `failing`), `gone_at` NULL (the code no longer has the marker)
+  - Keys: PK (`repo_id`, `path`, `line`); partial index (`repo_id`) WHERE `gone_at` IS NULL (`core_skip_listed`)
+  - Notes: one marker that always skips a test or a group of tests; never the name of the test or a line of code (E-67).
+    A marker that is gone is marked, never deleted (E-66); every overwrite is kept by `hub.keep_row()`.
 - Table: `core_pull` **(new, ADR-1137)**
   - Columns: `id` PK, `org_id`, `repo_id` → `core_repo`, `number`, `title` (at most 300 characters), `author`, `draft`, `labels` text[], `state` (`open`, `merged`, `closed`), `base`, `head`, `head_sha`, `merged_by` NULL, `created_at`, `updated_at`, `merged_at` NULL, `closed_at` NULL,
     `review_decision` NULL (`APPROVED`, `CHANGES_REQUESTED`, `REVIEW_REQUIRED`; display only), `mergeable` NULL (`clean`, `conflict`), `mergeable_head_sha` NULL, `mergeable_base_sha` NULL, `mergeable_current`, `mergeable_pending_since` NULL, `ci`, `ci_counts` jsonb,
