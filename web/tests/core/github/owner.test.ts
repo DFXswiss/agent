@@ -48,7 +48,7 @@ describe('the page', () => {
     expect(found.repos[0]).toMatchObject({
       private: null,
       pulls: null,
-      branches: [{ name: 'develop', ci: 'success' }],
+      branches: [{ name: 'develop', ci: 'success', readAt: NOW }],
     });
     expect(found.repos[0]!.releases[0]!.holds).toEqual(holds);
     expect(found.repos[0]!.lists.staging['response-times']).toMatchObject({ state: 'current', counts: counts() });

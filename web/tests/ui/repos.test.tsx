@@ -315,6 +315,22 @@ describe('a repository', () => {
     expect(screen.getByTestId('repos.repo.ignored')).toHaveAttribute('aria-pressed', 'false');
   });
 
+  it('lists exactly the pull requests of a count of the overview page, without the switches that contradict it', async () => {
+    const t = await taskWorld();
+    serveSummary(t);
+    const queries = servePulls(t);
+    mount(t, `/o/${t.org}/repos/dfxswiss/backend?counted=review&release=1`);
+    await screen.findAllByTestId('repos.pull');
+    expect(queries[0]!.toString()).toBe('repo=dfxswiss%2Fbackend&counted_as=review');
+    const filter = screen.getByLabelText('Counts on the GitHub overview as');
+    expect(filter).toHaveDisplayValue('in review');
+    for (const id of ['release', 'ignored']) expect(screen.queryByTestId(`repos.repo.${id}`)).toBeNull();
+    // without the count, the switches are back
+    fireEvent.change(filter, { target: { value: '' } });
+    await waitFor(() => expect(queries.at(-1)!.get('counted_as')).toBeNull());
+    expect(screen.getByTestId('repos.repo.ignored')).toBeInTheDocument();
+  });
+
   it('drops the failure of a first page a newer read replaced', async () => {
     const t = await taskWorld();
     serveSummary(t);
