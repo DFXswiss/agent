@@ -35,6 +35,7 @@
     "workvm_disk": "execution:VM",
     "workvm_health": "execution:VM",
     "workvm_placed": "execution:VM",
+    "workvm_proof": "execution:VM",
     "ws": "execution:support"
   },
   "requests": {

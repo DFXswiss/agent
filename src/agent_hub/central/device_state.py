@@ -94,6 +94,15 @@ API = 3
 PAGE = 500
 ROUTED_WINDOW = timedelta(hours=1)
 OPEN = ["accepted", "executing"]
+"""The states of an open operation. `OPERATIONS` and `ROUTED` name them as constants, never as a parameter: the route
+plans each statement once for all values (`agent_hub.device.routes.STATE_SNAPSHOT`), and such a plan uses a partial
+index only when the statement itself proves the index's condition."""
+OPERATIONS = (
+    "SELECT id, org_id, wg_id, task_id, session_id, device_id, type, state, params_event_id, github_identity,"
+    " triggered_by, boot_key, boot_sig, decided_at FROM hub.operation"
+    " WHERE executor_id = %s AND state IN ('accepted', 'executing') ORDER BY decided_at, id LIMIT %s"
+)
+"""The open operations routed to an executor (module docstring; index `operation_executor_open`)."""
 CHECKS = (
     "SELECT t.operation_id, t.session_id, t.device_id, r.type, t.at FROM hub.central_transfer t"
     " JOIN LATERAL (SELECT n.device_id, n.type, n.executor_id FROM hub.central_route n"
@@ -167,12 +176,8 @@ def _b64u(value: bytes | None) -> str | None:
 
 
 def _operations(request: StateRequest) -> list[dict[str, Any]]:
-    rows = request.connection.execute(
-        "SELECT id, org_id, wg_id, task_id, session_id, device_id, type, state, params_event_id, github_identity,"
-        " triggered_by, boot_key, boot_sig, decided_at FROM hub.operation WHERE executor_id = %s AND state = ANY(%s)"
-        " ORDER BY decided_at, id LIMIT %s",
-        (request.device_id, OPEN, PAGE),
-    ).fetchall()
+    """`operations` of a central executor (module docstring)."""
+    rows = request.connection.execute(OPERATIONS, (request.device_id, PAGE)).fetchall()
     names = (
         "operation_id",
         "org_id",
