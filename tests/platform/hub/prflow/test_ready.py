@@ -23,12 +23,14 @@ from psycopg_pool import ConnectionPool
 
 from agent_hub.automerge import hubfacts
 from agent_hub.db.pool import transaction
+from agent_hub.dfx_app.provider import DfxAppError
 from agent_hub.operations import readying
-from agent_hub.prflow import live, ready, store
+from agent_hub.prflow import live, ready, ready_writer, store
 from agent_hub.prflow.plan import Assessment
 from tests.platform.hub.conftest import FixedClock
 from tests.platform.hub.prflow.test_live import HEAD, NEXT, ORG, OTHER_ORG, REPO, _claims, _intent, _runs
 from tests.platform.hub.prflow.test_live import _seed as _live_seed
+from tests.platform.hub.prflow.test_ready_writer import Client, Provider
 
 Pool = ConnectionPool[psycopg.Connection[Any]]
 CLEAN = Assessment(
@@ -208,6 +210,84 @@ def test_a_write_that_raises_is_recorded_once(
     # a `failed` Ready may have written: its compensation waits while the reader shows the readied head (never run)
     assert ready.run_pass(hub_pool, clock(), orgs) == ({"deferred": 1} if outcome == "failed" else {})
     assert _runs(owner) == {key: outcome}
+
+
+@pytest.mark.parametrize("code", ["timeout", "throttled", "GitHub-Down " + "x" * 60])
+def test_a_ready_that_never_left_the_hub_is_recorded_as_such_and_needs_no_compensation(
+    hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock, code: str
+) -> None:
+    repo = _seed(owner)
+    key = _intent(owner, repo, "ready", clock(), mode="hub")
+    orgs, _ = writers(Lifecycle(live.WriteRefused(code, unsent=True)))
+    [(outcome, count)] = ready.run_pass(hub_pool, clock(), orgs).items()
+    assert (outcome.startswith("refused:unsent_"), count) == (True, 1)
+    assert readying.never_left(outcome)
+    assert not ready.unclear(outcome)
+    assert (_runs(owner), _claims(owner)) == ({key: outcome}, {key})
+    assert ready.run_pass(hub_pool, clock(), orgs) == {}  # neither the same Ready again nor a draft for it
+
+
+@pytest.mark.parametrize("code", ["github_500", "github_502"])
+def test_a_ready_whose_result_is_unknown_keeps_its_compensation(
+    hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock, code: str
+) -> None:
+    """Only what provably never left the hub is no attempt: GitHub may have carried this one out."""
+    repo = _seed(owner)
+    key = _intent(owner, repo, "ready", clock(), mode="hub")
+    orgs, _ = writers(Lifecycle(live.WriteRefused(code)))
+    assert ready.run_pass(hub_pool, clock(), orgs) == {f"refused:{code}": 1}
+    assert not readying.never_left(_runs(owner)[key])
+    kinds = owner.execute("SELECT kind FROM hub.core_pull_intent WHERE detail ->> 'unclear' = 'true'").fetchall()
+    assert kinds == [("draft_hold",)]
+
+
+def test_a_ready_waits_unclaimed_while_its_writer_waits_out_a_rate_limit(
+    hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock
+) -> None:
+    class Paused(Lifecycle):
+        limited = True
+
+        def paused(self) -> bool:
+            return self.limited
+
+    repo = _seed(owner)
+    key = _intent(owner, repo, "ready", clock(), mode="hub")
+    paused = Paused()
+    orgs, _ = writers(paused)
+    assert ready.run_pass(hub_pool, clock(), orgs) == {"deferred": 1}
+    assert (_runs(owner), _claims(owner), paused.written) == ({}, set(), [])
+    paused.limited = False
+    assert ready.run_pass(hub_pool, clock(), orgs) == {"done": 1}
+    assert _runs(owner) == {key: "done"}
+
+
+@pytest.mark.parametrize(
+    ("error", "outcome", "attempts"),
+    [
+        (DfxAppError("throttled", unsent=True), "refused:unsent_throttled", 0),  # held by the rate guard
+        (DfxAppError("timeout"), "refused:timeout", 1),  # sent, and no answer in time
+    ],
+)
+def test_the_ready_only_writer_claims_during_a_rate_limit_and_a_timeout_gets_no_compensation(
+    hub_pool: Pool,
+    owner: psycopg.Connection[Any],
+    clock: FixedClock,
+    *,
+    error: DfxAppError,
+    outcome: str,
+    attempts: int,
+) -> None:
+    """It has no `paused`, unlike the full writer, so the Ready is claimed; what never left the hub is no attempt."""
+    repo = _seed(owner)
+    key = _intent(owner, repo, "ready", clock(), mode="hub")
+    provider: Any = Provider(Client(error=error), tenant=str(ORG))
+    seen = SimpleNamespace(decides=lambda _repo: True, reaches=lambda _repo: True)
+    scope: Any = SimpleNamespace(decides=seen.decides, seen=lambda: seen)
+    orgs = live.OrgWriters({ORG: ready_writer.ReadyWriter(str(ORG), lambda: scope, lambda: provider)})
+    assert ready.run_pass(hub_pool, clock(), orgs) == {outcome: 1}
+    assert (_runs(owner), _claims(owner)) == ({key: outcome}, {key})
+    assert readying.attempts(owner, repo, 7, HEAD) == attempts
+    assert owner.execute("SELECT 1 FROM hub.core_pull_intent WHERE kind = 'draft_hold'").fetchall() == []
 
 
 def test_deferred_intents_never_starve_a_newer_one(

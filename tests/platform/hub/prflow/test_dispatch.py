@@ -38,6 +38,7 @@ from tests.platform.hub.prflow.test_live import (
     Pool,
     Recording,
     _claims,
+    _reopened,
     _runs,
     _seed,
     _trusted,
@@ -308,10 +309,11 @@ def _start(
     kind: str = "ci_dispatch",
     mode: str = "live",
     marked: bool = True,
+    cycle: str = "0",
 ) -> str:
     """A start of the light checks as the planner records it (`plan.hub_starts`), or another intent."""
     key = UUID(str(uuid7())).hex * 2
-    detail = {"cycle": "0", **({"records": "true"} if marked else {})}
+    detail = {"cycle": cycle, **({"records": "true"} if marked else {})}
     owner.execute(
         "INSERT INTO hub.core_pull_intent (id, org_id, repo_id, number, head_sha, kind, key, mode, detail,"
         " recorded_at) VALUES (%s, %s, %s, 7, %s, %s, %s, %s, %s, %s)",
@@ -633,6 +635,24 @@ def test_a_start_is_revalidated_as_prflow_live_revalidates_it(
     waiting = _start(owner, _seed(owner, name="invented-org/invented-other"), clock())
     assert dispatch.run_pass(hub_pool, clock(), dispatcher, Assessing(None)) == {"deferred": 1}
     assert waiting not in _runs(owner)
+
+
+@pytest.mark.parametrize("kind", ["ci_dispatch", "ci_recover"])
+def test_a_waiting_start_is_stale_once_the_pull_request_was_reopened(
+    hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock, kind: str
+) -> None:
+    """Closed and reopened at the same commit while the start was held: only the new cycle's dispatch is sent."""
+    repo = _seed(owner)
+    waiting = _start(owner, repo, clock() - timedelta(seconds=1), kind=kind)
+    dispatcher = Dispatching("scope_unknown")
+    assert dispatch.run_pass(hub_pool, clock(), dispatcher, Assessing()) == {"held:scope_unknown": 1}
+    _reopened(owner, repo, clock())
+    anew = _start(owner, repo, clock(), cycle="1")
+    dispatcher.holding = None
+    found = dispatch.run_pass(hub_pool, clock(), dispatcher, Assessing())
+    assert [write.detail["cycle"] for write in dispatcher.writes] == ["1"]
+    assert found == {"stale": 1, "done": 1}
+    assert (_runs(owner), _claims(owner)) == ({waiting: "stale", anew: "done"}, {anew})
 
 
 def test_a_refusal_is_recorded_with_the_start(
