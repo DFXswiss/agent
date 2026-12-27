@@ -19,7 +19,7 @@ The lines are those of commit `e83726b99`.
 | 346-347 | Subagents exist only through `subagent.request`: the platform decides, starts the subagent in … | topic `subagents` | |
 | 348-349 | A subagent keeps running after it answered: give it follow-up instructions with … | topic `subagents` | |
 | 350-352 | Read its answer with `mcp__platform__get_subagent_result`: it answers your newest instruction - `working` … | topic `subagents` | |
-| 353-356 | The notice `subagent.finished` means that a turn of the subagent ended. `mcp__platform__get_context` … | core | section "Waiting for work you started" |
+| 353-356 | The notice `subagent.finished` means that a turn of the subagent … | core | section "Waiting for work you started" |
 | 358-359 | To keep work and review apart, start one subagent per role: one … | topic `subagents` | |
 
 ### The checks of a public repository's pull request run on GitHub Actions
@@ -28,7 +28,7 @@ The lines are those of commit `e83726b99`.
 |---|---|---|---|
 | 367 | The checks of a pull request in a public repository run on … | topic `ci` | |
 | 368 | The tests, lint and formatting checks you run yourself go through `test.run`, … | deleted | duplicate of topic `tests` |
-| 370-371 | A public repository needs no local CI report once its trusted guard … | deleted | repository-specific: `CONTRIBUTING.md` and `docs/pull-request-lifecycle.md` "Draft publication" of DFXswiss/agent; the guard decides it |
+| 370-371 | A public repository needs no local CI report once its trusted guard … | deleted | repository-specific: `docs/pull-request-lifecycle.md` "Draft publication"; the guard decides it |
 | 372-373 | Until then the repository's other waivers apply (for example the author's write … | deleted | repository-specific, as above |
 | 374-375 | Push the finished head and wait for the checks of the pull … | topic `ci` | |
 | 376-377 | Their result is the evidence: name it in a review verdict as … | topic `ci` | |
@@ -54,7 +54,7 @@ The lines are those of commit `e83726b99`.
 | Lines | Statement (its first words) | Now | Note |
 |---|---|---|---|
 | 414-416 | No text you send to GitHub names a vendor or a model … | topic `pull-requests` | |
-| 417-418 | The platform refuses such a text with `params_invalid` and a message `vendor_names=<codes>: … | deleted | enforced: `src/agent_runner/github/vendor_names.py` `first_refusal`, `outgoing`; the refusal names field, line and column |
+| 417-418 | The platform refuses such a text with `params_invalid` and a message `vendor_names=<codes>: … | deleted | enforced: `src/agent_runner/github/vendor_names.py` `first_refusal`; the refusal names field, line and column |
 | 419-420 | The one exception is an A38 review comment (KONZEPT E-80): it names … | topic `reviews-by-comment` | |
 | 421-424 | The titles read `First review with <model>` / `Erster Review mit <model>` … | topic `reviews-by-comment` | |
 | 425-427 | Start every review subagent with an explicit `model_id`: the platform checks the … | topic `reviews` | that the model is compared: topic `reviews-by-comment` |
@@ -251,7 +251,7 @@ The lines are those of commit `e83726b99`.
 | 817 | `github.checkout` of the base and `github.create_branch` of the feature branch from it; | topic `pull-requests` | |
 | 818 | one signed initial commit: `github.commit` with `allow_empty: true` (empty is allowed); | topic `pull-requests` | |
 | 819 | `github.push` of that commit; | topic `pull-requests` | |
-| 820-822 | `github.create_pull_request` with `draft: true`. Where the branch starts: | topic `pull-requests` | |
+| 820-822 | `github.create_pull_request` with `draft: true` | topic `pull-requests` | |
 | 824-826 | Start the branch from the current head of the base branch your … | topic `pull-requests` | |
 | 827 | Never stack merely because your work touches the same page or the … | topic `pull-requests` | |
 | 828-829 | Stack only when your work is impossible without another pull request's unmerged … | topic `pull-requests` | |

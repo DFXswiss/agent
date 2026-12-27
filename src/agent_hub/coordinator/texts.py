@@ -53,7 +53,7 @@ IGNORED_ROWS = (
     " merge blocker, with the harm regression. That the pull request's text does not name an ignored row's evidence or"
     " who repairs it is a to-do."
 )
-"""How a review reads an ignored row (ADR-2777; the rule: images/harness/topics/tests.md); a part of `CLASSES_PROMPT`."""
+"""How a review reads an ignored row (ADR-2777; the rule: images/harness/topics/tests.md); part of `CLASSES_PROMPT`."""
 CLASSES_PROMPT = (
     ' Finding classes (REVIEW.md, "Three classes of finding"): first read the task\'s to-do list with task.todo_list;'
     " what stands there as open is known and is not reported again. Check every to-do the pull request claims as done;"
@@ -328,8 +328,8 @@ NO_SUITE = (
     "Run no whole suite for a local CI report without a person's order; when no waiver of the repository applies, name"
     " the missing report as a remaining point of your answer."
 )
-"""What a job says of the local CI report of a private repository (images/harness/topics/tests.md): no job asks a session
-for a whole suite."""
+"""What a job says of the local CI report of a private repository (images/harness/topics/tests.md): no job asks a
+session for a whole suite."""
 BASE_STEP = (
     "1b. Before you change anything, compare with the base branch: read its checks with github.get_checks (ref the"
     " base branch). When the same check is red there too, the failure is not this change's: fix nothing of it here;"

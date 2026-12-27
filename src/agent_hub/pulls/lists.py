@@ -1,7 +1,7 @@
 """The two lists of a core repository in the hub: its test runs and its response times (ADR-2784).
 
-A core repository keeps one row per test run and one per endpoint in two CSV files (`images/harness/topics/tests.md`, "What a
-pull request tests and measures"; the column `ignored_until` is ADR-2777). The pull reader (`agent_hub.pulls.reader`)
+A core repository keeps one row per test run and one per endpoint in two CSV files (the rule:
+`images/harness/topics/tests.md`; the column `ignored_until` is ADR-2777). The pull reader (`agent_hub.pulls.reader`)
 asks for the blob IDs of both files on the branches `BRANCHES` in its reconciliation query and reads a file only when
 its ID is another one than the hub holds.
 

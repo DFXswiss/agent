@@ -71,9 +71,7 @@ def audiences() -> dict[str, harness.Audience]:
 def read(texts: dict[str, str], switches: frozenset[str]) -> dict[str, dict[str, str]]:
     """What each session reads of `texts` (name: raw text), on one line each; an empty text is one it cannot read."""
     return {
-        session: {
-            name: " ".join(harness.selected(text, audience, switches).split()) for name, text in texts.items()
-        }
+        session: {name: " ".join(harness.selected(text, audience, switches).split()) for name, text in texts.items()}
         for session, audience in audiences().items()
     }
 
@@ -137,7 +135,8 @@ def test_a_word_outside_its_block_is_reported_with_its_text_and_state(topics: di
 
 @pytest.mark.parametrize("switch", sorted(WORDS))
 def test_every_switch_changes_what_a_session_reads(topics: dict[str, str], switch: str) -> None:
-    on, off = (read(topics, STATES[state])["main session with the profile none"] for state in ("all on", f"{switch} off"))
+    session = "main session with the profile none"
+    on, off = (read(topics, STATES[state])[session] for state in ("all on", f"{switch} off"))
     assert on != off
     if switch in ("hub_self_merge", "pull_records_outside_hub"):
         assert on["merge"] != off["merge"]
@@ -160,7 +159,7 @@ def test_a_topic_is_short_enough_to_be_read_at_once(topics: dict[str, str]) -> N
         assert [line for line in lines if len(line) > 120] == [], name
 
 
-# --------------------------------------------------------------------------------- the forms a mechanism reads or writes
+# -------------------------------------------------------------------------------- the forms a mechanism reads or writes
 
 
 def test_the_topics_state_the_forms_of_the_mechanisms(topics: dict[str, str]) -> None:
@@ -180,7 +179,8 @@ def test_the_titles_of_a_review_comment_are_those_the_guard_reads(topics: dict[s
     english, german = {"first": ("First", "Erster"), "second": ("Second", "Zweiter")}[kind]
     titles = [f"{english} review with <model>", f"{german} Review mit <model>"]
     assert f"`{titles[0]}` and `{titles[1]}`" in flat
-    lines = [f"## {title.replace('<model>', 'Example 1')}" for title in titles]
+    first, second = (title.replace("<model>", "Example 1") for title in titles)
+    lines = ["EN:", first, "Summary.", "DE:", second, "Zusammenfassung."]
     assert a38_review._stated_title_model(lines, kind) == "Example 1"
 
 
