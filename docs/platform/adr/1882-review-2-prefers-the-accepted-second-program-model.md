@@ -840,6 +840,7 @@ A list that holds subscriptions of both programs must say which entry is which; 
    The record's `kind` is not used: a client would need the hub's table from kind to family, and a shared entry names no kind.
 2. **The routes.**
    New are the own rows of `GET /v1/me/subscriptions`, `GET /v1/me/subscriptions/usage`, both lists of `GET /v1/orgs/{org}/subscriptions` and `GET /v1/device/subscriptions` (`contracts/changes/SUB-PROVIDER.md`).
+   So are the subscriptions that served a session (`GET /v1/sessions/{session}`, the session rows of `GET /v1/tasks/{task}/consumption`) and the items of a transfer (`/v1/orgs/{org}/subscription-transfers`), there null for a record that is gone.
    The provider is derived from the kind of the row the hub reads anyway, so no route has a further statement or a lookup per entry.
    It is named for another owner's subscription too; nothing else of the record is.
    The usage route names it for the subscriptions of both programs, whose use the hub keeps since the section "Amendment of 2026-12-27: every subscription is an equal record".

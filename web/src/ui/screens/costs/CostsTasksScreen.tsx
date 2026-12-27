@@ -5,7 +5,7 @@
 // responsible person and leads to its tab "Consumption" where the caller reads it.
 import '../../../core/i18n/lazy/costs';
 import { useParams } from 'react-router-dom';
-import { TASK_SORTS, type TaskSort } from '../../../core/costs/costs';
+import { TASK_SORTS } from '../../../core/costs/costs';
 import { FullListPage } from '../../calm/FullListPage';
 import { useI18n } from '../../i18n';
 import {
@@ -26,9 +26,9 @@ export function CostsTasksScreen() {
   const { org } = useParams() as { org: string };
   const { t } = useI18n();
   const state = useCostPeriod();
-  const order = useHubSort<TaskItem, TaskSort>(TASK_SORTS);
+  const sort = useHubSort(TASK_SORTS);
   const text = useTaskText();
-  const read = useCostOverview(org, state.query, 'tasks', order.sort);
+  const read = useCostOverview(org, state.query, 'tasks', sort);
   const answer = read.answer;
   const { name } = usePeople(org, [], state.search);
   const items = answer === null ? [] : taskItems(org, answer.topTasks, name, state.search);

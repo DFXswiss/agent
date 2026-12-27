@@ -655,6 +655,10 @@ describe('the resolutions', () => {
     const reads = () => t.client.of(`GET /v1/orgs/${t.org}/resolutions`).length;
     const before = reads();
     fireEvent.click(screen.getByTestId('workconfig.resolutions.new'));
+    fireEvent.keyDown(await screen.findByTestId('workconfig.resolution.dialog'), { key: 'Escape' });
+    expect(screen.queryByTestId('workconfig.resolution.dialog')).toBeNull();
+    expect(reads()).toBe(before);
+    fireEvent.click(screen.getByTestId('workconfig.resolutions.new'));
     dialog = await screen.findByTestId('workconfig.resolution.dialog');
     fireEvent.change(within(dialog).getByTestId('workconfig.resolution.name-field'), { target: { value: 'Fixed' } });
     fireEvent.click(within(dialog).getByTestId('workconfig.resolution.save'));

@@ -430,6 +430,15 @@ describe('Pull requests screen', () => {
     fireEvent.submit(screen.getByTestId('pulls.filter.search').closest('form')!);
     await waitFor(() => expect(router.state.location.pathname).toBe(all));
     expect(router.state.location.hash).toBe('#q=Org%2FApp%237');
+    // "All" is no filter: it opens nothing; a search without words opens the full list as it is
+    await act(() => router.navigate(`/o/${t.org}/w/${t.wg}/pulls`));
+    fireEvent(await screen.findByTestId('pulls.filter.state'), new Event('change', { bubbles: true }));
+    expect(router.state.location.pathname).toBe(`/o/${t.org}/w/${t.wg}/pulls`);
+    fireEvent.change(screen.getByTestId('pulls.filter.search'), { target: { value: '  ' } });
+    fireEvent.submit(screen.getByTestId('pulls.filter.search').closest('form')!);
+    await waitFor(() => expect(router.state.location.pathname).toBe(all));
+    expect(router.state.location.search).toBe('');
+    expect(router.state.location.hash).toBe('');
   });
 
   it('shows a reader the rows without controls', async () => {
