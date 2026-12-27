@@ -6183,7 +6183,9 @@ CI_START_SENTENCES: dict[str, tuple[str, ...]] = {
     ),
     "docs/a38.md": (
         "The label `ci` does not lift the gate; a new commit voids it.",
-        "A newer commit cancels everything of the older one at once, without a runner (`ci-cancel.yml`, one run per "
+        "In every repository a newer commit of a pull request cancels the runs of the older one.",
+        "The runs of an older commit ([Start and budget of the checks](#start-and-budget-of-the-checks)) are cancelled "
+        "here at once and without a runner (`ci-cancel.yml`, one run per "
         "push, [ADR-957](platform/adr/957-fewer-ci-runs-per-head.md)), apart from the "
         "five cases CONTRIBUTING.md states: the close of a pull request that GitHub reports as conflicting, a newer "
         "commit of a release pull request (the `pull_request` runs of `release source branch` and the release gate "

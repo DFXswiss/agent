@@ -185,7 +185,7 @@ hub/profiles and reports,2026-12-27T09:28:48Z,142.247,4,pass,
 
 hub/pull request flow,2026-12-27T13:03:10Z,290.841,4,pass,
 
-hub/pulls,2026-12-27T07:52:44Z,236.755,4,pass,
+hub/pulls,2026-12-27T11:16:24Z,206.738,4,pass,
 
 hub/pulls: open counts and age filter,2026-12-25T03:38:03Z,135.444,4,pass,
 
@@ -287,7 +287,7 @@ repository/attacks,2026-12-26T18:33:25Z,14.782,4,pass,
 
 repository/basics,2026-12-27T11:55:39Z,76.606,4,fail,2027-01-10T00:00:00Z
 
-repository/ci rules,2026-12-27T11:21:43Z,265.391,4,fail,2027-01-03T00:00:00Z
+repository/ci rules,2026-12-27T12:58:12Z,270.019,4,fail,2027-01-10T00:00:00Z
 
 repository/contracts,2026-12-27T09:22:42Z,61.817,4,pass,
 
@@ -465,7 +465,7 @@ web e2e volume/costs and subscriptions,2026-12-27T12:04:33Z,652.713,8,fail,2027-
 
 web e2e volume/devices and monitoring,2026-12-27T07:22:11Z,354.457,4,pass,
 
-web e2e volume/github and pulls,2026-12-27T09:45:14Z,588.355,4,pass,
+web e2e volume/github and pulls,2026-12-27T11:47:58Z,723.854,4,fail,2027-01-10T00:00:00Z
 
 web e2e volume/home and overview,2026-12-27T05:57:27Z,381.646,4,pass,
 
