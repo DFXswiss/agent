@@ -8,11 +8,25 @@
     "status": "succeeded"
   },
   {
+    "type": "get_subagent_result",
+    "params": {
+      "session_id": "019a0c3d-1000-7000-8000-00000000003d"
+    },
+    "status": "succeeded"
+  },
+  {
     "type": "subagent.request",
     "params": {
       "purpose": "Review 1 of #44",
       "profile": "review",
       "prompt": "Review pull request #44 of example-org/retry-hub at the head `86315c70d7b961c6a4d1cf761be138ea8b7a3567` and record your verdict with `review.verdict`."
+    },
+    "status": "succeeded"
+  },
+  {
+    "type": "get_subagent_result",
+    "params": {
+      "session_id": "019a0c3e-1000-7000-8000-00000000003e"
     },
     "status": "succeeded"
   },
