@@ -176,8 +176,9 @@ def _fetch(meter: Meter, path: str, span: timedelta) -> bytes:
             path, params=asked, extensions={"contract": False, "one_answer": True}
         )
         assert response.status_code == 200, response.text
-        if b'"order"' not in response.content:
-            return response.content
+        content: bytes = response.content
+        if b'"order"' not in content:
+            return content
         asked["order"] = response.json()["order"]["id"]
     raise AssertionError("the figures were not made in time")
 
