@@ -53,9 +53,7 @@ _LIVE_PLACEMENTS = (
     " task_id = (SELECT task_id FROM hub.session WHERE id = %(session)s) WHERE id = ANY(%(own)s::uuid[])"
 )
 """The caller's running placements belong to a session that lives, on a target that is online."""
-_RUNS = (
-    "UPDATE hub.work_placement SET state = 'running', kept_until = NULL, expires_at = %(lease)s WHERE id = %(id)s"
-)
+_RUNS = "UPDATE hub.work_placement SET state = 'running', kept_until = NULL, expires_at = %(lease)s WHERE id = %(id)s"
 _ALL_STOPPED = (
     "UPDATE hub.work_placement SET state = 'stopped', kept_until = %(now)s WHERE state IN ('placed', 'running')"
 )

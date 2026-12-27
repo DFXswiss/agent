@@ -515,10 +515,7 @@ def report(  # noqa: PLR0911, PLR0912 - each event, and a placement whose source
     found = _locked(db, placement_id)
     if found is None or found.target != device:
         raise HubError("not_found")
-    if found.state == STOPPED and event == "ended":
-        _end(db, found.id, "ended", reason, now)
-        return {"state": "ended"}
-    if found.state not in LIVE:
+    if found.state not in LIVE and (found.state, event) != (STOPPED, "ended"):
         return _state(db, found.id)
     gone = source_gone(db, found, now)
     if gone is not None:
@@ -703,9 +700,7 @@ def _kept(db: Connection, found: Placement) -> dict[str, Any]:
     }
 
 
-HELD = (
-    "p.state IN ('placed', 'accepted', 'running', 'stopped') AND (p.state = 'running' OR p.kept_until IS NOT NULL)"
-)
+HELD = "p.state IN ('placed', 'accepted', 'running', 'stopped') AND (p.state = 'running' OR p.kept_until IS NOT NULL)"
 """The placements `p` the source must name in its report (`held`): a running or stopped VM and one it resumes."""
 HELD_SQL = (
     "SELECT p.id, p.id = ANY(%(held)s::uuid[]), p.missing_since IS NULL"

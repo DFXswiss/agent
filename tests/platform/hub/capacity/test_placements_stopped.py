@@ -246,8 +246,8 @@ def test_the_release_and_the_loss_of_the_disk_end_a_stopped_vm(scene: Moves) -> 
     session, placement, _until = stopped(scene)
     release = {"placement_id": placement, "reason": "released"}
     assert scene.fleet.client(scene.short).post(CANCEL, json=release).json() == {"state": "cancelled"}
-    other_session, other, _until = stopped(scene)
-    assert orders(scene) == [(other, "stopped", _until)]
+    other_session, other, until = stopped(scene)
+    assert orders(scene) == [(other, "stopped", until)]
     assert report(scene, scene.room, other, "ended", "volume_lost").json() == {"state": "ended"}
     assert orders(scene) == []
     assert placements(scene, session) == [(scene.room.id, "cancelled", "released")]
