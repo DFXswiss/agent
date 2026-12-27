@@ -390,9 +390,7 @@ class Shared:
     seen: Seen
 
 
-def _subscription(
-    connection: Connection, asked: Asked, facts: Facts, own: Mapping[str, UUID], given: Shared
-) -> Choice:
+def _subscription(connection: Connection, asked: Asked, facts: Facts, own: Mapping[str, UUID], given: Shared) -> Choice:
     """The program of the subscription a task takes (module docstring): the own ones are judged first, and the
     organization's are read only when the crossing rules let them serve the owner."""
     fable = facts.model is not None and quotas.model_family(facts.model) == quotas.FABLE
