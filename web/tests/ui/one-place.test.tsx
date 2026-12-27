@@ -120,6 +120,8 @@ const VIEWS: Readonly<Record<string, string>> = {
   // summary above the member card and a person's details in the dialog of its row's menu, no second list
   AccessSummary: 'src/ui/screens/members/MembersScreen.tsx',
   AccessDialog: 'src/ui/screens/members/MembersScreen.tsx',
+  // ADR-2813: the unique name of an organization in its links, set, changed and removed on the page "Workgroups" only
+  UniqueNameDialog: 'src/ui/screens/workgroups/WorkgroupsScreen.tsx',
   // ADR-775: the release of a workgroup for production logs and the record of its log queries
   ProductionLogsSection: 'src/ui/screens/wg-settings/WgSettingsScreen.tsx',
   // ADR-1660: the merge of one pull request by the hub, on that pull request's page only, and the merge grants, the
@@ -710,6 +712,9 @@ const LINKS: Readonly<Record<string, readonly string[]>> = {
   // the tab "Pull requests": the line of the start page and the numbers of the task's pull requests in the sub-line of
   // the task page's head (the DFX Work design)
   '?tab=pulls': ['src/ui/screens/home/PullLine.tsx', 'src/ui/screens/task/TaskHeadLine.tsx'],
+  // the tab "Browser" of a session, the one place of the live picture and the record: the cards of the browser in the two
+  // looks of the conversation, and a question that waits for a sign-in, which mostly stands in that browser (ADR-106)
+  '?tab=browser': ['src/ui/browser/ClaudeState.tsx', 'src/ui/browser/StateCard.tsx', 'src/ui/screens/home/Actions.tsx'],
   // the task's tab "Details": the rows of the task lists
   '?tab=details': [
     'src/ui/screens/tasks/TableView.tsx',

@@ -116,6 +116,7 @@
   "tree.empty": "No agent has started yet.",
   "question.loading": "Loading the question…",
   "question.unverifiable": "The question cannot be verified ({code}).",
+  "question.browser": "Open the session's browser",
   "question.reason.sign_in": "Why a person: a sign-in, a captcha or a second factor.",
   "question.reason.missing_access": "Why a person: a missing right, connection or secret.",
   "question.reason.reserved_approval": "Why a person: an approval the rules reserve for a person.",

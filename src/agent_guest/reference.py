@@ -11,10 +11,10 @@ never drift from what the platform checks.
   call reads again)
 * ``operation(reader, name) -> dict`` and ``topic(reader, name) -> dict`` - the answer (``contracts/mcp``
   ``output_get_reference``): ``{found: true, name, text, ...}`` or ``{found: false, entries: [{name, when}]}``
-* ``unknown_type(kind, reader) -> str`` and ``params_invalid(kind, reader) -> str`` - the message of a request refused
-  before it was forwarded, with the closest types or the example of the type. It names no entry the session cannot read
-  (one behind a switch that is off, or none at all without a reader), and no example that would pass the contract's
-  length
+* ``unknown_type(kind, reader) -> str`` and ``params_invalid(kind, reader, said) -> str`` - the message of a refused
+  request, by the guest or with ``elsewhere`` by the platform, with the closest types or the example of the type. It
+  names no entry the session cannot read (one behind a switch that is off, or none at all without a reader), and no
+  example that would pass the contract's length
 
 No clock and no request to runner or hub: an answer takes a few milliseconds.
 """
@@ -145,12 +145,17 @@ class Node:
         return next((schema[keyword] for _, schema in self.layers if keyword in schema), default)
 
     def at(self, keyword: str, *place: str | int) -> Node:
-        """The schema below a keyword: ``at("items")``, ``at("properties", name)``, ``at("oneOf", 0)``."""
-        base, schema = next(layer for layer in self.layers if keyword in layer[1])
-        below = schema[keyword]
-        for step in place:
-            below = below[step]
-        return Node.of(self.schemas, base, below)
+        """The schema below a keyword: ``at("items")``, ``at("properties", name)``, ``at("oneOf", 0)``. A property holds
+        for every layer that names it: ``test.run`` narrows one beside its ``$ref`` and leaves the others empty."""
+        found = [layer for layer in self.layers if keyword in layer[1]]
+        named = [layer for layer in found if keyword == "properties" and place[0] in layer[1][keyword]]
+        layers: list[tuple[str, Mapping[str, Any]]] = []
+        for base, schema in named or found[:1]:
+            below = schema[keyword]
+            for step in place:
+                below = below[step]
+            layers += Node.of(self.schemas, base, below).layers
+        return Node(self.schemas, tuple(layers))
 
 
 def _parameter(name: str, node: Node, required: bool) -> dict[str, Any]:
@@ -206,15 +211,24 @@ def unknown_type(kind: str, reader: Reader | None) -> str:
     )
 
 
-def params_invalid(kind: str, reader: Reader | None) -> str:
-    """The message of a request whose parameters break the contract: the example of its type and what to do next. The
-    entry is named only when the session can read it."""
+def params_invalid(kind: str, reader: Reader | None, said: str = PARAMS_INVALID, *, elsewhere: bool = False) -> str:
+    """The message of a request whose parameters are refused: what was ``said`` about them, the example of its type and
+    what to do next, as far as the contract's length allows. The entry is named only when the session can read it. What
+    was refused ``elsewhere`` (by the runner or the hub) may need another step than new parameters, for example a review
+    record that exists already: its own words come first there."""
+    correct = "orrect the parameters and request it again"
+    correct = f"Unless this refusal says otherwise, c{correct}" if elsewhere else f"C{correct}"
     if reader is None or kind not in reader.operations():
-        return f"{PARAMS_INVALID} Correct the parameters and request it again."
+        return _fitting(said, f" {correct}.")
     shown = example(reader.rules.operations[kind])
-    step = f"Correct the parameters and request it again; {_read_entry(kind)} explains each of them."
+    step = f"{correct}; {_read_entry(kind)} explains each of them."
     if shown is not None:
-        message = f"{PARAMS_INVALID} Example: {json.dumps(shown)}. {step}"
+        message = f"{said} Example: {json.dumps(shown)}. {step}"
         if len(message) <= MAX_MESSAGE:
             return message
-    return f"{PARAMS_INVALID} {step}"
+    return _fitting(said, f" {step}")
+
+
+def _fitting(said: str, more: str) -> str:
+    """What was said is never cut for the help."""
+    return said + more if len(said) + len(more) <= MAX_MESSAGE else said
