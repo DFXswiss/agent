@@ -59,7 +59,7 @@ hub/boards: room and unseen,2026-12-25T00:45:21Z,106.364,4,pass,
 
 hub/calls,2026-12-25T09:15:04Z,58.436,2,pass,
 
-hub/capacity,2026-12-26T20:32:39Z,129.006,4,pass,
+hub/capacity,2026-12-27T00:02:27Z,219.312,4,pass,
 
 hub/capacity: rebalance and run placement,2026-12-26T20:17:34Z,209.081,4,fail,2027-01-10T00:00:00Z
 
@@ -71,7 +71,7 @@ hub/ci start,2026-12-26T20:40:23Z,175.660,2,pass,
 
 hub/community and invites,2026-12-26T16:52:48Z,55.358,2,pass,
 
-hub/contexts,2026-12-26T22:35:55Z,74.463,2,pass,
+hub/contexts,2026-12-26T23:39:27Z,104.265,2,pass,
 
 hub/contexts: core reads and reviews,2026-12-26T09:50:14Z,120.968,4,pass,
 
@@ -83,7 +83,7 @@ hub/contexts: merge obligations,2026-12-26T21:29:23Z,368.033,2,pass,
 
 hub/contexts: pull request links and people,2026-12-26T11:57:58Z,387.933,2,pass,
 
-hub/contexts: pull request watch,2026-12-26T19:27:53Z,503.040,2,fail,2027-01-10T00:00:00Z
+hub/contexts: pull request watch,2026-12-26T23:40:46Z,332.157,2,pass,
 
 hub/coordinator,2026-12-26T19:10:23Z,429.525,2,fail,2027-01-10T00:00:00Z
 
@@ -307,7 +307,7 @@ runner/crypto,2026-12-26T19:40:51Z,24.293,4,pass,
 
 runner/doctor and enroll,2026-12-26T22:11:23Z,35.770,2,pass,
 
-runner/github,2026-12-26T22:27:34Z,138.039,2,pass,
+runner/github,2026-12-27T00:01:58Z,494.687,4,pass,
 
 runner/github: a38 and approvals,2026-12-25T00:05:19Z,52.843,4,pass,
 
@@ -315,13 +315,13 @@ runner/github: app and connection,2026-12-26T19:17:34Z,199.045,2,pass,
 
 runner/github: commits and checkouts,2026-12-26T21:30:46Z,166.585,4,pass,
 
-runner/github: merges,2026-12-26T22:06:18Z,119.756,2,pass,
+runner/github: merges,2026-12-27T00:13:15Z,132.164,4,pass,
 
 runner/github: pull requests and reviews,2026-12-26T22:05:36Z,60.876,2,pass,
 
 runner/github: quota and budgets,2026-12-26T21:30:17Z,115.875,4,pass,
 
-runner/github: watch,2026-12-26T22:07:26Z,64.701,2,pass,
+runner/github: watch,2026-12-27T00:22:51Z,185.752,4,fail,2026-12-31T00:00:00Z
 
 runner/guest link and inbox,2026-12-26T22:08:04Z,88.206,2,pass,
 
@@ -341,7 +341,7 @@ runner/operations,2026-12-26T19:36:54Z,225.031,2,pass,
 
 runner/organizations,2026-12-24T13:40:37Z,91.103,4,pass,
 
-runner/prompts,2026-12-26T20:14:05Z,86.957,4,pass,
+runner/prompts,2026-12-26T23:57:22Z,362.510,4,pass,
 
 runner/queries,2026-12-26T17:12:31Z,133.410,2,pass,
 
@@ -399,7 +399,7 @@ tool/pull requests,2026-12-26T09:30:01Z,145.096,4,pass,
 
 tool/sessions,2026-12-26T21:51:01Z,168.153,2,pass,
 
-tool/setup,2026-12-26T19:54:03Z,145.593,4,pass,
+tool/setup,2026-12-27T00:06:15Z,158.563,4,pass,
 
 tool/subscriptions,2026-12-26T22:20:08Z,344.193,2,pass,
 
