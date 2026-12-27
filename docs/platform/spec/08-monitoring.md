@@ -442,7 +442,7 @@ The guest diagnostics of §1.1, §4.1 and §6 (VM rows, charts, series, metrics 
 - Metric: `agent_ci_github_requests_total` (every GitHub request of the CI controller, by type of work, endpoint and the runner's outcome - `counted`, `not_modified`, `cached`, `fresh`, `coalesced`; one meter for all of the controller's clients and its whole life; the controller's textfile `agent_ci.prom`, ADR-2032 S0)
   - Type: counter
   - Labels: `type`, `endpoint`, `outcome`
-- Metric: `agent_hub_github_deliveries_total` / `agent_hub_github_deliveries_refused_total` (GitHub webhook deliveries the hub stored, by event, and refused, by reason: `headers`, `signature`, `body`, `owner`, `owner_unread`, `installation`, `replay`; hub textfile) / `agent_hub_github_delivery_lag_seconds_max`, `_sum`, `_count` (the time the payload names to the receipt, deliveries of the last hour)
+- Metric: `agent_hub_github_deliveries_total` / `agent_hub_github_deliveries_refused_total` (GitHub webhook deliveries the hub stored, by event, or refused, by reason: `headers`, `signature`, `body`, `owner`, `owner_unread`, `installation`, `replay`; hub textfile) / `agent_hub_github_delivery_lag_seconds_max`, `_sum`, `_count` (the time the payload names to the receipt, deliveries of the last hour)
   The counters of ADR-798 addendum 1; the reason `installation` since 2026-12-22 (ADR-2032 S2): an `app` hook's delivery without a bound installation; the reason `owner_unread` since 2026-12-27: a delivery whose owner cannot be read, refused `400`.
   - Type: counter / gauge
   - Labels: `event` / `reason` / –
