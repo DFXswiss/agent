@@ -8,6 +8,8 @@ touch few pages, so they stay fast with empty caches."""
 from __future__ import annotations
 
 import time
+from collections.abc import Callable
+from typing import Any
 
 import pytest
 
@@ -45,7 +47,7 @@ FROM (SELECT max(seq) AS seq FROM hub.audit) h CROSS JOIN generate_series(1, %(r
 
 @pytest.mark.timing
 def test_every_audit_request_stays_within_100_ms_at_volume(
-    world: World, fleet: Fleet, migrated_db: HubDatabase
+    world: World, fleet: Fleet, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     reads = Reads.build(world, fleet)
     task = reads.task(reads.ago(days=92))
@@ -58,11 +60,18 @@ def test_every_audit_request_stays_within_100_ms_at_volume(
     quiet(migrated_db, "hub.audit")
     steps: list[float] = []
 
-    def pause(seconds: float) -> None:
-        steps.append(seconds * 1000)  # the job pauses as long as its step took
-        time.sleep(seconds)
+    def timed(step: Callable[..., int]) -> Callable[..., int]:
+        def run(connection: Any) -> int:
+            started = time.perf_counter()
+            taken = step(connection)
+            steps.append((time.perf_counter() - started) * 1000)
+            return taken
 
-    assert counts.run_fold(reads.hub.app.state.hub, sleep=pause) > ROWS
+        return run
+
+    monkeypatch.setattr(counts, "fold", timed(counts.fold))  # each step, also the last ones, which no pause follows
+    monkeypatch.setattr(counts, "close", timed(counts.close))
+    assert counts.run_fold(reads.hub.app.state.hub) > ROWS
     print(f"\n{len(steps)} steps of the job, slowest {max(steps):.1f} ms")
     quiet(migrated_db, "hub.audit", *COUNTS)
     with migrated_db.admin() as admin:

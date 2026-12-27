@@ -53,7 +53,7 @@ membership spans (migration `20261227003000_org_member_span_fill_seed`)."""
 COUNTED_AUDIT = ("audit_count_open", "audit_count_closed", "audit_prefix_count", "audit_count_cursor")
 """The counts of the audit, which the restore fills from its restored rows (step `counts`), with their seeded cursor.
 The estate's audit covers no whole day, so none of its counts is over (`audit_count_closed` is empty; the move of a
-restore: `test_a_restore_moves_the_days_that_are_over`)."""
+restore: `test_a_restore_moves_the_days_that_are_over` of `tests/platform/hub/analysis/test_audit_counts.py`)."""
 assert {*SEEDED_EXCLUDED_ROWS, "audit_count_cursor"} == EXCLUDED_SEEDED
 RECOUNTED_EXCLUDED = ("session_open_count", "session_open_delta")
 """The tables no export carries that the triggers of a restored table count again while the restore inserts its rows:

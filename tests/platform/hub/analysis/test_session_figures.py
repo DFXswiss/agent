@@ -268,6 +268,30 @@ def test_the_job_never_waits_for_a_session_another_writer_moves(
     _assert_equal(reads)
 
 
+def test_a_step_full_of_the_changes_of_a_held_session_takes_those_of_the_others(
+    reads: Reads, owner: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The oldest changes are those of a held session, more than a step takes: the step takes the ones behind them."""
+    held, start = _full(reads), reads.ago(hours=3)
+    free = [reads.session(reads.task(start), start, state="stopped", ended=reads.ago(hours=2)) for _ in range(2)]
+    for session in free:
+        reads.usage(session, 5, 8000, 300)
+    _fold(reads)
+    for session in (held, held, held, *free, free[0]):
+        reads.execute("UPDATE hub.usage_counter SET requests = requests + 1 WHERE session_id = %s", session)
+    waiting = "SELECT session_id::text FROM hub.session_figure_delta ORDER BY id"
+    assert [row[0] for row in _rows(reads, waiting)] == [held, held, held, *free, free[0]]
+    monkeypatch.setattr(figures, "FOLD_ROWS", 2)
+    with owner.transaction():
+        owner.execute("UPDATE hub.session SET created_at = created_at - interval '1 hour' WHERE id = %s", (held,))
+        with reads.hub.pool.connection() as connection:
+            assert [figures.fold(connection) for _ in range(3)] == [2, 1, 0]
+        assert [row[0] for row in _rows(reads, waiting)] == [held, held, held]
+        _assert_equal(reads)
+    assert _fold(reads) == 4  # the counter's three changes and the runtime's
+    _assert_equal(reads)
+
+
 def test_the_changes_of_a_held_session_go_with_the_next_pass(reads: Reads, owner: psycopg.Connection[Any]) -> None:
     session = _full(reads)
     _fold(reads)

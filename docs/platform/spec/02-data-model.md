@@ -396,7 +396,7 @@ Size limits from `04-crypto.md` E8.
   - The trigger takes the figures of the row from `usage_counter`, `charge` and `operation` when a session is inserted or its ID changes, and the same statement deletes the changes of it that wait (#3000, hub migration `20261226190500_session_figure_identity`); so a session that comes back has its figures again.
   - A session that is deleted or takes another ID waits for a running step of the fold, by the fold's advisory lock (hub migration `20261227042814_session_figure_waiting`); no other write does, and the hub makes neither.
   - Its figures change only by `hub.session_figure_fold(rows)` (owner's rights, an advisory lock), which the job `analysis.session_figures` calls every 10 s in steps of at most 1000 delta rows.
-    It leaves the changes of a session without a row until that row is there (`20261227042814_session_figure_waiting`), and those of a session whose row another transaction holds until the next pass, so it waits for no writer (`20261227073010_session_figure_locked`).
+    It leaves the changes of a session without a row until that row is there (`20261227042814_session_figure_waiting`), and those of a session whose row another transaction holds until the next pass, so it waits for no writer; the changes of the other sessions go on (`20261227073010_session_figure_locked`).
   - Writer gets `SELECT` only; derived, so no export carries it (`agent_hub.backup.tables.EXCLUDED`) and the triggers fill it again in a restore.
   - Notes: `GET /v1/device/workgroups/{wg}/usage` reads its figures from it (`agent_hub.analysis.figures`).
 - Table: `session_figure_delta` (V54, #2866, hub migration `20261226123000_session_figures`)
@@ -2900,7 +2900,7 @@ may only read and insert; 08-monitoring.md section 4.1).
   - Rows no list shows (the spread row of a move) and rows without a workgroup or an organization are not counted.
     An audit row may name a workgroup of another organization, so a reader names both, as the lists do.
   - Written only by `hub.audit_count_fold(rows)` (owner's rights, an advisory lock), which the job `audit.counts` calls every 10 s in steps of at most 100 rows with a pause as long as the step after each, by a restore over all rows, and by `hub.prune_audit_reads`, which takes the rows it removes out of the counts.
-    After its folds the same job calls `hub.audit_count_close(parts)` for one day or seven days of a workgroup per step, until none that is over is left.
+    After its folds the same job calls `hub.audit_count_close(false)`, which moves the oldest day or seven days of a workgroup, until none that is over is left; a restore moves all of them in one statement (`hub.audit_count_close(true)`).
     A step commits without waiting for the disk (`synchronous_commit` off for its transaction only): a crash forgets it as a whole, and it is done again.
   - Writer gets `SELECT` only; derived from `audit`, so no export carries it (`agent_hub.backup.tables.EXCLUDED`); a restore counts its rows before it commits, so the restored hub answers from it at once.
   - Notes: `GET /v1/device/workgroups/{wg}/audit` counts a period from the largest parts it holds, and a page of an action or a group learns from it which actions occur in the ten minutes and days that hold the page (`agent_hub.audit.counts`).

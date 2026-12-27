@@ -14,6 +14,7 @@ import pytest
 
 from agent_hub.audit import counts
 from agent_hub.audit.query import COLUMNS, HIDDEN
+from agent_hub.backup.restore import fill_counts
 from agent_hub.db.migrate import default_directory
 from agent_hub.jobs import Job
 from agent_hub.registry import JOBS, concat_sequences
@@ -302,7 +303,8 @@ def test_the_migration_counts_the_rows_already_stored(reads: Reads, migrated_db:
         fills += [part.split(";", 1)[0] for part in text.split("\nINSERT INTO ")[1:] if part.startswith("hub.audit")]
     assert len(fills) == 4
     text = default_directory().joinpath("20261227073011_audit_count_closed.sql").read_text(encoding="utf-8")
-    move = "WITH gone AS (" + text.split("\nWITH gone AS (", 1)[1].split(";", 1)[0]
+    move = "SELECT hub.audit_count_close(true)"
+    assert f"\n{move};\n" in text
     with migrated_db.admin() as admin:
         admin.execute(
             "TRUNCATE hub.audit_count_open, hub.audit_count_closed, hub.audit_prefix_count, hub.audit_count_cursor"
@@ -314,6 +316,27 @@ def test_the_migration_counts_the_rows_already_stored(reads: Reads, migrated_db:
     assert _rows(reads, _OPEN) == kept != []
     assert _rows(reads, _CLOSED) == closed != []
     assert _rows(reads, prefixes) == prefixed != []
+
+
+def test_a_restore_moves_the_days_that_are_over(reads: Reads, migrated_db: HubDatabase) -> None:
+    """The restore's step `counts` over an audit of 24 days counts every row and moves every day and seven days that are
+    over, so the job finds nothing left."""
+    _scene(reads)
+    reads.audit("hook.denied", _day(reads) + timedelta(hours=1))
+    owner = migrated_db.connect(migrated_db.owner_role)
+    try:
+        fill_counts(owner)
+        owner.commit()
+    finally:
+        owner.close()
+    assert _rows(reads, _OVER) == [(0,)]
+    assert {row[2] for row in _rows(reads, _CLOSED)} == {1440, 10080}
+    assert _rows(reads, _KEPT) == _rows(reads, _DERIVED)
+    assert _rows(reads, _PREFIXED) == _by_prefix(reads)
+    _assert_equal(reads)
+    closed = _rows(reads, _CLOSED)
+    assert counts.run_fold(reads.hub.app.state.hub) == 0
+    assert _rows(reads, _CLOSED) == closed
 
 
 def test_a_step_commits_without_waiting_for_the_disk_and_only_itself(reads: Reads) -> None:

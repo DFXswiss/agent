@@ -9,8 +9,8 @@
 --
 -- * `hub.audit_count_open` is the table that was `hub.audit_count`: the folds write it as before.
 -- * `hub.audit_count_closed` has its columns and its key and holds the days and seven days that are over. The job
---   `audit.counts` calls `hub.audit_count_close(parts)` after its folds: each part moves as a whole, sorted, in one
---   transaction, under the fold's lock. A part is over when the last counted audit row lies behind it.
+--   `audit.counts` calls `hub.audit_count_close(false)` after its folds, once per part: it moves as a whole, sorted, in
+--   one transaction, under the fold's lock. A part is over when the last counted audit row lies behind it.
 -- * `hub.audit_count` is a view of both. The number of a part, action and result is the sum over its rows, which at most
 --   one row of each table gives. So a row that comes later for such a day is counted in the open table and moves with the
 --   next pass, and no number depends on when a part moves.
@@ -19,9 +19,11 @@
 -- fold only name the table by its new name. The new table is derived like the other counts (`agent_hub.storage.history`
 -- class 3c) and no export carries it: a restore counts and moves everything itself.
 --
--- Back-fill: the parts that are over, from the counts alone. The hub is stopped while it migrates
--- (runbooks/platform-release.md steps 4 and 5). The previous hub code runs on this schema unchanged: it reads the view
--- and calls the fold by their names; without the new step the days that are over stay in the open table.
+-- Back-fill: the parts that are over, from the counts alone (`hub.audit_count_close(true)`). The hub is stopped while it
+-- migrates (runbooks/platform-release.md steps 4 and 5). The previous hub code serves its requests and runs its jobs on
+-- this schema unchanged: it reads the view and calls the fold by their names; without the new step the days that are
+-- over stay in the open table. Its export and restore refuse a table they do not know, as after every migration that
+-- adds one: a backup runs with the code of its schema.
 
 ALTER TABLE hub.audit_count RENAME TO audit_count_open;
 CREATE INDEX audit_count_open_parts ON hub.audit_count_open (minutes, start) WHERE minutes > 10;
@@ -44,14 +46,6 @@ CREATE TABLE hub.audit_count_closed (
   autovacuum_vacuum_insert_threshold = 1000
 );
 
-WITH gone AS (DELETE FROM hub.audit_count_open c WHERE c.minutes > 10 AND c.start + make_interval(mins => c.minutes)
-    <= (SELECT a.at FROM hub.audit a WHERE a.seq <= (SELECT n.seq FROM hub.audit_count_cursor n WHERE n.id = 1)
-      ORDER BY a.seq DESC LIMIT 1)
-    RETURNING c.wg_id, c.org_id, c.minutes, c.start, c.action, c.result, c.rows, c.first_seq, c.last_seq)
-  INSERT INTO hub.audit_count_closed (wg_id, org_id, minutes, start, action, result, rows, first_seq, last_seq)
-  SELECT g.wg_id, g.org_id, g.minutes, g.start, g.action, g.result, g.rows, g.first_seq, g.last_seq
-  FROM gone g ORDER BY 1, 2, 3, 4, 5, 6;
-
 CREATE VIEW hub.audit_count AS
   SELECT o.wg_id, o.org_id, o.minutes, o.start, o.action, o.result, o.rows, o.first_seq, o.last_seq
     FROM hub.audit_count_open o
@@ -59,43 +53,59 @@ CREATE VIEW hub.audit_count AS
   SELECT c.wg_id, c.org_id, c.minutes, c.start, c.action, c.result, c.rows, c.first_seq, c.last_seq
     FROM hub.audit_count_closed c;
 
--- One step of the job `audit.counts` after its folds: at most `p_parts` days or seven days of a workgroup that are over
--- move into `hub.audit_count_closed`, the oldest first. The number of parts moved, or -1 when a fold holds the lock.
-CREATE FUNCTION hub.audit_count_close(p_parts integer) RETURNS integer
+-- The days and seven days of a workgroup that are over move into `hub.audit_count_closed`: the oldest one, which is a step
+-- of the job `audit.counts` after its folds, or (`p_all`) every one in one statement, for this migration and a restore,
+-- where no request waits. The number of parts moved, or -1 when a fold holds the lock.
+CREATE FUNCTION hub.audit_count_close(p_all boolean) RETURNS integer
   LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
 DECLARE
   reached timestamptz;
   part record;
-  moved integer := 0;
+  moved integer;
 BEGIN
   IF NOT pg_try_advisory_xact_lock(hashtextextended('hub.audit_count_fold', 0)) THEN
     RETURN -1;
   END IF;
   SELECT a.at INTO reached FROM hub.audit a
     WHERE a.seq <= (SELECT c.seq FROM hub.audit_count_cursor c WHERE c.id = 1) ORDER BY a.seq DESC LIMIT 1;
-  WHILE moved < p_parts LOOP
-    SELECT n.wg_id, n.org_id, n.minutes, n.start INTO part FROM (
-      (SELECT o.wg_id, o.org_id, o.minutes, o.start FROM hub.audit_count_open o
-        WHERE o.minutes = 1440 AND o.start <= reached - interval '1 day' ORDER BY o.start LIMIT 1)
-      UNION ALL
-      (SELECT o.wg_id, o.org_id, o.minutes, o.start FROM hub.audit_count_open o
-        WHERE o.minutes = 10080 AND o.start <= reached - interval '7 days' ORDER BY o.start LIMIT 1)) n LIMIT 1;
-    EXIT WHEN NOT FOUND;
-    WITH gone AS (DELETE FROM hub.audit_count_open o WHERE o.wg_id = part.wg_id AND o.org_id = part.org_id
-        AND o.minutes = part.minutes AND o.start = part.start
-        RETURNING o.wg_id, o.org_id, o.minutes, o.start, o.action, o.result, o.rows, o.first_seq, o.last_seq)
-      INSERT INTO hub.audit_count_closed AS c (wg_id, org_id, minutes, start, action, result, rows, first_seq, last_seq)
-      SELECT g.wg_id, g.org_id, g.minutes, g.start, g.action, g.result, g.rows, g.first_seq, g.last_seq
-      FROM gone g ORDER BY 5, 6
-      ON CONFLICT (wg_id, org_id, minutes, start, action, result) DO UPDATE SET rows = c.rows + EXCLUDED.rows,
-        first_seq = least(c.first_seq, EXCLUDED.first_seq), last_seq = greatest(c.last_seq, EXCLUDED.last_seq);
-    moved := moved + 1;
-  END LOOP;
-  RETURN moved;
+  IF p_all THEN
+    WITH gone AS (DELETE FROM hub.audit_count_open o
+        WHERE o.minutes > 10 AND o.start + make_interval(mins => o.minutes) <= reached
+        RETURNING o.wg_id, o.org_id, o.minutes, o.start, o.action, o.result, o.rows, o.first_seq, o.last_seq),
+      put AS (INSERT INTO hub.audit_count_closed AS c
+        (wg_id, org_id, minutes, start, action, result, rows, first_seq, last_seq)
+        SELECT g.wg_id, g.org_id, g.minutes, g.start, g.action, g.result, g.rows, g.first_seq, g.last_seq
+        FROM gone g ORDER BY 1, 2, 3, 4, 5, 6
+        ON CONFLICT (wg_id, org_id, minutes, start, action, result) DO UPDATE SET rows = c.rows + EXCLUDED.rows,
+        first_seq = least(c.first_seq, EXCLUDED.first_seq), last_seq = greatest(c.last_seq, EXCLUDED.last_seq))
+    SELECT count(*) INTO moved FROM (SELECT DISTINCT g.wg_id, g.org_id, g.minutes, g.start FROM gone g) p;
+    RETURN moved;
+  END IF;
+  SELECT n.wg_id, n.org_id, n.minutes, n.start INTO part FROM (
+    (SELECT o.wg_id, o.org_id, o.minutes, o.start FROM hub.audit_count_open o
+      WHERE o.minutes = 1440 AND o.start <= reached - interval '1 day' ORDER BY o.start LIMIT 1)
+    UNION ALL
+    (SELECT o.wg_id, o.org_id, o.minutes, o.start FROM hub.audit_count_open o
+      WHERE o.minutes = 10080 AND o.start <= reached - interval '7 days' ORDER BY o.start LIMIT 1)) n
+    ORDER BY n.start LIMIT 1;
+  IF NOT FOUND THEN
+    RETURN 0;
+  END IF;
+  WITH gone AS (DELETE FROM hub.audit_count_open o WHERE o.wg_id = part.wg_id AND o.org_id = part.org_id
+      AND o.minutes = part.minutes AND o.start = part.start
+      RETURNING o.wg_id, o.org_id, o.minutes, o.start, o.action, o.result, o.rows, o.first_seq, o.last_seq)
+    INSERT INTO hub.audit_count_closed AS c (wg_id, org_id, minutes, start, action, result, rows, first_seq, last_seq)
+    SELECT g.wg_id, g.org_id, g.minutes, g.start, g.action, g.result, g.rows, g.first_seq, g.last_seq
+    FROM gone g ORDER BY 5, 6
+    ON CONFLICT (wg_id, org_id, minutes, start, action, result) DO UPDATE SET rows = c.rows + EXCLUDED.rows,
+      first_seq = least(c.first_seq, EXCLUDED.first_seq), last_seq = greatest(c.last_seq, EXCLUDED.last_seq);
+  RETURN 1;
 END
 $$;
-REVOKE ALL ON FUNCTION hub.audit_count_close(integer) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION hub.audit_count_close(integer) TO {writer};
+REVOKE ALL ON FUNCTION hub.audit_count_close(boolean) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION hub.audit_count_close(boolean) TO {writer};
+
+SELECT hub.audit_count_close(true);
 
 CREATE OR REPLACE FUNCTION hub.audit_count_fold(p_rows integer) RETURNS integer
   LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$

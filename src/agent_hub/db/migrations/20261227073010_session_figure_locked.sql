@@ -8,7 +8,8 @@
 --
 -- The step now locks the rows it will write first and leaves out those another transaction holds (`SKIP LOCKED`). Their
 -- changes stay delta rows, which every read adds, until the next pass of the job. So a step that holds the advisory lock
--- waits for no row.
+-- waits for no row. It looks for its changes again without the sessions it left out until it holds the row of every
+-- session among them, so the changes of a held session, however many, keep no other session waiting.
 --
 -- The function alone changes, no stored row does. The previous hub code runs on this schema unchanged.
 
@@ -16,18 +17,29 @@ CREATE OR REPLACE FUNCTION hub.session_figure_fold(p_rows integer) RETURNS integ
   LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
 DECLARE
   folded integer;
+  wanted uuid[];
+  held uuid[];
+  skipped uuid[] := '{}';
 BEGIN
   IF NOT pg_try_advisory_xact_lock(hashtextextended('hub.session_figure_fold', 0)) THEN
     RETURN -1;
   END IF;
-  WITH ready AS MATERIALIZED (SELECT n.id, n.session_id FROM hub.session_figure_delta n
-      WHERE EXISTS (SELECT FROM hub.session_figure f WHERE f.session_id = n.session_id)
-      ORDER BY n.id LIMIT p_rows),
-    held AS MATERIALIZED (SELECT f.session_id FROM hub.session_figure f
-      WHERE f.session_id IN (SELECT r.session_id FROM ready r)
-      ORDER BY f.session_id FOR NO KEY UPDATE SKIP LOCKED),
-    moved AS (DELETE FROM hub.session_figure_delta d
-      WHERE d.id IN (SELECT r.id FROM ready r JOIN held h ON h.session_id = r.session_id)
+  LOOP
+    SELECT array_agg(DISTINCT n.session_id) INTO wanted FROM (SELECT d.session_id FROM hub.session_figure_delta d
+      WHERE d.session_id <> ALL (skipped)
+        AND EXISTS (SELECT FROM hub.session_figure f WHERE f.session_id = d.session_id)
+      ORDER BY d.id LIMIT p_rows) n;
+    IF wanted IS NULL THEN
+      RETURN 0;
+    END IF;
+    SELECT array_agg(h.session_id) INTO held FROM (SELECT f.session_id FROM hub.session_figure f
+      WHERE f.session_id = ANY (wanted) ORDER BY f.session_id FOR NO KEY UPDATE SKIP LOCKED) h;
+    EXIT WHEN cardinality(held) = cardinality(wanted);
+    skipped := skipped || ARRAY(SELECT w.id FROM unnest(wanted) AS w (id) WHERE w.id <> ALL (COALESCE(held, '{}')));
+  END LOOP;
+  WITH moved AS (DELETE FROM hub.session_figure_delta d
+      WHERE d.id IN (SELECT n.id FROM hub.session_figure_delta n WHERE n.session_id = ANY (held)
+        ORDER BY n.id LIMIT p_rows)
       RETURNING d.session_id, d.requests, d.input_tokens, d.output_tokens, d.cache_read_tokens, d.cache_write_tokens,
         d.cost_micro_usd, d.charged_micro_usd, d.ended_ms, d.operations, d.failed_operations),
     summed AS (SELECT m.session_id, sum(m.requests) AS requests, sum(m.input_tokens) AS input_tokens,

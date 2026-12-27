@@ -277,10 +277,10 @@ def fold(connection: Connection, rows: int = FOLD_ROWS) -> int:
 
 
 def close(connection: Connection) -> int:
-    """Move the oldest day or seven days of a workgroup that is over (`hub.audit_count_close`) in its own transaction;
-    1, 0 when none is left, -1 when a fold held the lock."""
+    """Move the oldest day or seven days of a workgroup that is over (`hub.audit_count_close(false)`) in its own
+    transaction; 1, 0 when none is left, -1 when a fold held the lock."""
     with connection.transaction():
-        row = connection.execute(_CLOSE, (1,)).fetchone()
+        row = connection.execute(_CLOSE, (False,)).fetchone()
     # a function call always answers one row
     assert row is not None
     return int(row[0])

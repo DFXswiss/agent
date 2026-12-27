@@ -148,7 +148,7 @@ Source = bytes | str | os.PathLike[str]
 LOCK_TIMEOUT_MS = 60000
 COUNTS: tuple[tuple[str, LiteralString, str | None], ...] = (
     ("hub.audit_count_fold", "SELECT hub.audit_count_fold(2147483647)", None),
-    ("hub.audit_count_fold", "SELECT hub.audit_count_close(2147483647)", None),
+    ("hub.audit_count_fold", "SELECT hub.audit_count_close(true)", None),
     ("hub.operation_count_fold", "SELECT hub.operation_count_fold(2147483647)", "operation_count_delta"),
     ("hub.session_figure_fold", "SELECT hub.session_figure_fold(2147483647)", "session_figure_delta"),
     ("hub.session_open_fold", "SELECT hub.session_open_fold()", "session_open_delta"),
