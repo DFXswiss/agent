@@ -16,7 +16,7 @@ They were made at 390, 820 and 1470 CSS px, each light and dark; `05-ignored-per
 
 - Pictures: `01-situation-filter`
   - Screen: the task overview with "More filters and counts" opened
-  - What it shows: the situation filter is a plain field again, as its five choices need no search
+  - What it shows: the situation filter is the shared chooser `PickerSelect` now; with five choices it is a native select and looks as before, above ten it would become a searched field
 - Pictures: `02-capture-fields`
   - Screen: the capture form with a topic of twelve custom fields
   - What it shows: ten fields, the search above them and the line that says ten of twelve are shown

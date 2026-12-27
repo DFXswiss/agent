@@ -1,3 +1,3 @@
 | Method | Path | Auth | Kind | State |
 |---|---|---|---|---|
-| GET | `/settings/connections/vault/workgroups` | anon | plain | partly measured [P-PR3266-b](../P-PR3266-b.md) |
+| GET | `/settings/connections/vault/workgroups` | anon | plain | partly measured [P-PR3443](../P-PR3443.md) |
