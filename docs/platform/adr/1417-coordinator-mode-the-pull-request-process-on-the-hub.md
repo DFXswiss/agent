@@ -650,7 +650,9 @@ The hub never starts the light checks of a fork's head, since its workflow files
   It has no limit and leads to no job: the page of the pull request and the audit row name it, and nobody is asked.
 - The hub does not move the change into a branch of the repository by itself.
   `CONTRIBUTING.md` leaves that to a person with write access, and a rule of security is not loosened for a report.
-- Once the light checks have a run on the head, the step goes on as for every other pull request.
+- Once the light checks have a run on the head, the step goes on as for every other pull request, and its limit of six hours begins then.
+- The driver state keeps the wait (`fork_wait`): a pass whose facts cannot be read names that reason, but neither ends the wait nor asks.
+  A state stored before that field has the wait when it names `fork_head` in `checks`.
 
 ## Addendum 2026-12-27: A session leaves the mode on
 
