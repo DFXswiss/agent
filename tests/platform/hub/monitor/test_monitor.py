@@ -448,20 +448,27 @@ def test_a_malformed_page_of_monitors_is_refused(ops: Ops, params: dict[str, str
     assert (refused.status_code, refused.json()["error"]) == (400, "request_invalid")
 
 
-def test_the_figures_are_counted_up_to_their_bound(ops: Ops, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_the_figures_of_a_page_count_every_monitor(ops: Ops) -> None:
     _mixed_monitors(ops)
-    monkeypatch.setattr(routes, "TOTAL_MAX", 1)
     body = ops.scene.writer.browser.get("/v1/monitors", params={"limit": "1"}).json()
-    assert (body["total"], body["truncated"]) == (2, True)  # 2: more than 1
-    # each state on its own: two running and four off are "more than 1", the one paused and the one stale stay exact
-    assert body["by_state"] == {"running": 2, "degraded": 0, "stale": 1, "paused": 1, "off": 2}
+    assert (len(body["monitors"]), body["total"], body["truncated"]) == (1, 8, True)
+    assert body["by_state"] == {"running": 2, "degraded": 0, "stale": 1, "paused": 1, "off": 4}
 
 
-def test_many_running_monitors_hide_no_other_state(ops: Ops) -> None:
-    """More than `TOTAL_MAX` monitors that may run and a few in another state: the few are counted exactly."""
+def test_a_mode_carries_the_workgroup_of_its_task(ops: Ops) -> None:
+    """The trigger `task_mode_wg`: no writer names the workgroup, and the list reads the modes by it."""
+    task, _session = _on(ops)
+    found = ops.desk.rows(
+        "SELECT m.wg_id = t.wg_id FROM hub.task_mode m JOIN hub.task t ON t.id = m.task_id WHERE t.id = %s", task
+    )
+    assert found == [(True,)]
+
+
+def test_more_than_a_thousand_monitors_are_counted_exactly(ops: Ops) -> None:
+    """The clients show the figures as exact numbers, so the hub bounds none of them."""
     task, _session = _on(ops)
     _checked(ops, task)
-    _more_monitors(ops, task, routes.TOTAL_MAX + 4)
+    _more_monitors(ops, task, 1_004)
     ops.desk.execute(
         "INSERT INTO hub.task_mode (task_id, mode, version, state, chosen_by, way, changed_at)"
         " SELECT m.task_id, t.mode, t.version, t.state, t.chosen_by, t.way, t.changed_at"
@@ -475,10 +482,9 @@ def test_many_running_monitors_hide_no_other_state(ops: Ops) -> None:
         " (SELECT task_id FROM hub.monitor WHERE task_id <> %s ORDER BY task_id DESC LIMIT 3)",
         task,
     )
-    more = routes.TOTAL_MAX + 1  # 1,002 are running
     body = ops.scene.reader.browser.get("/v1/monitors", params={"limit": "10"}).json()
-    assert body["by_state"] == {"running": more, "degraded": 0, "stale": 3, "paused": 0, "off": 0}
-    assert (body["total"], len(body["monitors"]), body["truncated"]) == (more, 10, True)
+    assert body["by_state"] == {"running": 1_002, "degraded": 0, "stale": 3, "paused": 0, "off": 0}
+    assert (body["total"], len(body["monitors"]), body["truncated"]) == (1_005, 10, True)
     stale = ops.scene.reader.browser.get("/v1/monitors", params={"state": "stale", "limit": "10"}).json()
     assert (stale["total"], len(stale["monitors"]), stale["truncated"]) == (3, 3, False)
     assert stale["by_state"] == body["by_state"]

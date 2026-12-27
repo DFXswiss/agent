@@ -4,10 +4,9 @@
   first (`GET /v1/monitors`), with `--state` only those in that state: every record the hub answers, the hub's figures
   - `total` (under `--state`) and `by_state` (the count per state, `STATES`, without it) - in a first line
   (`figures_line`), one line per monitor (`monitor_line`) and the hub's `truncated`, with a last line when more follow:
-  `NEXT_LINE` with the cursor `next_before`, which the hub gives with `--before` or `--limit`, else `CUT_LINE`. The hub
-  counts each figure up to `COUNTED_MAX` + 1, which the line shows as "more than" (`shown`). A `total` or a count that
-  is no non-negative integer, a `by_state` without exactly the keys of `STATES`, a `truncated` that is no boolean or a
-  `next_before` that is neither a text nor null is `response_invalid`;
+  `NEXT_LINE` with the cursor `next_before`, which the hub gives with `--before` or `--limit`, else `CUT_LINE`. A
+  `total` or a count that is no non-negative integer, a `by_state` without exactly the keys of `STATES`, a `truncated`
+  that is no boolean or a `next_before` that is neither a text nor null is `response_invalid`;
 - `monitor show --task ID`: one task's monitor (`GET /v1/tasks/{task}/monitor`), the record, its line and one line per
   open hit (`hit_line`); a read, it wakes nothing;
 - `task pause --task ID` / `task resume --task ID`: `PUT /v1/tasks/{task}/monitor` with `{"paused": true|false}` (a
@@ -50,9 +49,6 @@ STATES = ("running", "degraded", "stale", "paused", "off")
 """The keys of the hub's `by_state` (`api/monitors-list.response.json`), in the order of the figures' line."""
 PAGE_MAX = 100
 """The most monitors of one answer (`agent_hub.monitor.routes.LIST_MAX`)."""
-COUNTED_MAX = 1000
-"""The hub counts a figure up to one more than this (`agent_hub.monitor.routes.TOTAL_MAX`): 1001 says "more than
-1000"."""
 CUT_LINE = (
     "the list is cut: these are the most recently changed monitors, more exist; page through them with --limit"
     f" {PAGE_MAX}"
@@ -136,16 +132,11 @@ def _count(value: object) -> bool:
     return isinstance(value, int) and not isinstance(value, bool) and value >= 0
 
 
-def shown(count: int) -> str:
-    """A figure of the hub in words: `more than 1000` once it passes the bound it is counted to (`COUNTED_MAX`)."""
-    return f"more than {COUNTED_MAX}" if count > COUNTED_MAX else str(count)
-
-
 def figures_line(total: int, by_state: Mapping[str, int], state: str | None = None) -> str:
-    """`total <n>: running <a>, degraded <b>, stale <c>, paused <d>, off <e>`, the hub's figures (`shown`); of a list
-    of one `state`, whose `total` counts that state alone, `total <state> <n>; all: running <a>, ...`."""
-    states = ", ".join(f"{name} {shown(by_state[name])}" for name in STATES)
-    return f"total {shown(total)}: {states}" if state is None else f"total {state} {shown(total)}; all: {states}"
+    """`total <n>: running <a>, degraded <b>, stale <c>, paused <d>, off <e>`, the hub's figures; of a list of
+    one `state`, whose `total` counts that state alone, `total <state> <n>; all: running <a>, ...`."""
+    states = ", ".join(f"{name} {by_state[name]}" for name in STATES)
+    return f"total {total}: {states}" if state is None else f"total {state} {total}; all: {states}"
 
 
 def monitor_list(

@@ -1169,8 +1169,6 @@ The line of a monitor reads
 `<task_id>  <state> (<reason>)  every <n>s  check v<n>  last ok <time>  open hits <n>  wakes <n>/<cap> per hour`; the
 states are `running`, `degraded` (a run failed), `stale` (no successful run for three intervals), `paused` (reason
 `person`, `wake_cap` or `cost_cap`) and `off`.
-The hub counts the total and each state up to 1001: 1001 in `total` or `by_state` means more than 1000, and the first
-line says "more than 1000" - never pass 1001 on as an exact number.
 With `--state` the total counts that state alone, `by_state` still all of them.
 A hit is shown by its digest only: the platform never sees what the check
 found.

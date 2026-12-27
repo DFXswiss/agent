@@ -7,11 +7,12 @@ between, and once more after an analyze. The steps of the job that tells the org
 100 ms too (`hub-call-inventory/V-PR2834.md`).
 
 The estate: `TASKS` tasks spread evenly over `ALL_WORKGROUPS` workgroups, each with a monitor that ran, except every
-hundredth, whose record is not written yet, and silent (`stale`) in every five hundredth; the mode is on for `ON` of
-them, off for the others; `RUNS` runs of the tasks with the newest changes. The reader's workgroups all hold monitors,
-so none is left out early. The rows are inserted as the superuser without triggers: the membership log of thousands of
-workgroups is not what is measured, and the read takes its rights from the same tables. Every measured call goes through
-the auto-fix timing test's timer around the hub app's whole ASGI stack (`Timer`), and its maximum stays below 100 ms."""
+hundredth, whose record is not written yet, and silent (`stale`) in every five hundredth; the mode is on for 50,000 of
+them - 5,000 in the reader's workgroups, 45,000 in the others, which the read must not touch (`on`) -, off for the
+others; `RUNS` runs of the tasks with the newest changes. The reader's workgroups all hold monitors, so none is left out
+early. The rows are inserted as the superuser without triggers: the membership log of thousands of workgroups is not
+what is measured, and the read takes its rights from the same tables. Every measured call goes through the auto-fix
+timing test's timer around the hub app's whole ASGI stack (`Timer`), and its maximum stays below 100 ms."""
 
 from __future__ import annotations
 
@@ -24,7 +25,7 @@ import pytest
 
 from agent_hub.db.pool import transaction
 from agent_hub.http import limits
-from agent_hub.monitor.routes import LIST_MAX, TOTAL_MAX
+from agent_hub.monitor.routes import LIST_MAX
 from agent_hub.support import notify
 from tests.platform.hub.autofix.test_autofix_timing import BOUND_SECONDS, CALLS, WARM, Timer, figures
 from tests.platform.hub.conftest import HubDatabase
@@ -32,7 +33,9 @@ from tests.platform.hub.contexts.support import NOT_CONTRACT
 from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.quiet import quiet
 
-WORKGROUPS, RELEASED, ALL_WORKGROUPS, TASKS, ON, RUNS = 5_000, 1_000, 10_000, 200_000, 5_000, 100_000
+WORKGROUPS, RELEASED, ALL_WORKGROUPS, TASKS, RUNS = 5_000, 1_000, 10_000, 200_000, 100_000
+ON_READ, ON_OTHERS = 10_000, 90_000
+"""The mode is on for the tasks up to `ON_READ` in the reader's workgroups, up to `ON_OTHERS` in the others (`on`)."""
 WG = "('00000000-0000-7000-8000-' || lpad(to_hex({n}), 12, '0'))::uuid"
 TASK = "('00000000-0000-7000-9000-' || lpad(to_hex(n), 12, '0'))::uuid"
 TASK_WG = WG.format(n="1 + n %% %(all)s")
@@ -53,9 +56,10 @@ INSERT INTO hub.monitor (task_id, org_id, wg_id, state, interval_s, wakes_per_ho
 SELECT {TASK}, %(org)s, {TASK_WG}, CASE WHEN n %% 500 = 1 THEN 'stale' ELSE 'running' END, 300, 6,
   1000000, %(now)s, %(now)s, %(now)s - n * interval '7 second'
   FROM generate_series(1, %(tasks)s) AS n WHERE n %% 100 <> 3;
-INSERT INTO hub.task_mode (task_id, mode, version, state, chosen_by, way, changed_at)
-SELECT {TASK}, 'monitor', 1, CASE WHEN n <= %(on)s THEN 'on' ELSE 'off' END, %(owner)s, 'web',
-  %(now)s - n * interval '5 second' FROM generate_series(1, %(tasks)s) AS n;
+INSERT INTO hub.task_mode (task_id, mode, version, state, chosen_by, way, changed_at, wg_id)
+SELECT {TASK}, 'monitor', 1, CASE WHEN n <= CASE WHEN 1 + n %% %(all)s <= %(wgs)s THEN %(on_read)s
+  ELSE %(on_others)s END THEN 'on' ELSE 'off' END, %(owner)s, 'web', %(now)s - n * interval '5 second', {TASK_WG}
+  FROM generate_series(1, %(tasks)s) AS n;
 INSERT INTO hub.monitor_run (id, task_id, session_id, device_id, check_version, state, timeout_s, ordered_at,
   reported_at, ended_at)
 SELECT gen_random_uuid(), {TASK}, gen_random_uuid(), gen_random_uuid(), 1, 'ok', 60, %(now)s - i * interval '5 minute',
@@ -85,6 +89,21 @@ NEXT = "next page"
 FIRST, TOLD = "support, first access of every release", "job support.tell_access, one step"
 UNSEEN = "support, first access of every release, no analyze since the first one"
 ACCESSES = ("hub.support_release", "hub.support_access", "hub.support_access_due")
+
+
+def on(n: int) -> bool:
+    """Whether the mode of task `n` is on (`VOLUME`)."""
+    return n <= (ON_READ if 1 + n % ALL_WORKGROUPS <= WORKGROUPS else ON_OTHERS)
+
+
+def expected(workgroups: int) -> tuple[int, dict[str, int]]:
+    """The exact figures of the first `workgroups` workgroups: every record and every switched-on task."""
+    read = [n for n in range(1, TASKS + 1) if 1 + n % ALL_WORKGROUPS <= workgroups]
+    running = [n for n in read if on(n)]
+    stale = sum(1 for n in running if n % 500 == 1)
+    off = sum(1 for n in read if not on(n) and n % 100 != 3)
+    states = {"running": len(running) - stale, "degraded": 0, "stale": stale, "paused": 0, "off": off}
+    return len(running) + off, states
 
 
 def too_slow(name: str, seen: list[float]) -> list[float]:
@@ -142,7 +161,8 @@ def test_the_list_over_thousands_of_workgroups_answers_every_call_within_100_ms(
         "person": ops.scene.stranger.id,
         "released": RELEASED,
         "tasks": TASKS,
-        "on": ON,
+        "on_read": ON_READ,
+        "on_others": ON_OTHERS,
         "runs": RUNS,
     }
     with migrated_db.admin() as admin:
@@ -161,13 +181,10 @@ def test_the_list_over_thousands_of_workgroups_answers_every_call_within_100_ms(
         return dict(response.json())
 
     first = call({"limit": "10"})
-    assert (len(first["monitors"]), first["total"], first["truncated"]) == (10, TOTAL_MAX + 1, True)
-    # the tasks 1 to ON whose mode is on, spread evenly over all workgroups: the reader's share of them
-    share = [n for n in range(1, ON + 1) if 1 + n % ALL_WORKGROUPS <= WORKGROUPS]
-    stale = sum(1 for n in share if n % 500 == 1)
-    assert len(share) - stale > TOTAL_MAX
-    # the many running ones stop at the bound, the few silent ones are counted all the same
-    assert (first["by_state"]["running"], first["by_state"]["stale"]) == (TOTAL_MAX + 1, stale)
+    assert sum(1 for n in range(1, TASKS + 1) if on(n)) == 50_000
+    total, states = expected(WORKGROUPS)
+    assert (len(first["monitors"]), first["total"], first["truncated"]) == (10, total, True)
+    assert first["by_state"] == states
     person = ops.scene.stranger
 
     def many(name: str, user: Any, query: dict[str, str]) -> list[float]:
@@ -185,7 +202,8 @@ def test_the_list_over_thousands_of_workgroups_answers_every_call_within_100_ms(
     # every connection planned its statements while no access was recorded; then thousands are, with no analyze between
     assert ops.desk.rows("SELECT count(*) FROM hub.support_access") == [(0,)]
     supported = call({"limit": "10"}, person)
-    assert (len(supported["monitors"]), supported["total"], supported["truncated"]) == (10, TOTAL_MAX + 1, True)
+    assert (len(supported["monitors"]), supported["truncated"]) == (10, True)
+    assert (supported["total"], supported["by_state"]) == expected(RELEASED)
     assert ops.desk.rows("SELECT count(*) FROM hub.support_access") == [(RELEASED,)]
     over[UNSEEN] = first_accesses(ops, timer, UNSEEN, lambda: call({"limit": "10"}, person))
     quiet(migrated_db, *ACCESSES)

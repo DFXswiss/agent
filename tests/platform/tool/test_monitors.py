@@ -156,7 +156,7 @@ def test_monitor_list_of_one_state_by_page(tool: Tool, hub: HubFake, account: Us
 
     hub.add_route("GET", r"/v1/monitors", page)
     row = f"{task}  stale  every 180s  check none  last ok never  open hits 0  wakes 0/6 per hour"
-    figures = "total stale 3; all: running more than 1000, degraded 0, stale 3, paused 0, off 0"
+    figures = "total stale 3; all: running 1001, degraded 0, stale 3, paused 0, off 0"
     # the first page, the next one from its cursor, and the last one without a cursor
     answer["next_before"] = "next"
     first = tool.run("monitor", "list", "--state", "stale", "--limit", "1")[1]
@@ -175,13 +175,6 @@ def test_monitor_list_of_one_state_by_page(tool: Tool, hub: HubFake, account: Us
     assert tool.run("monitor", "list", "--state", "other")[0] != 0  # no state of a monitor: nothing is asked
     assert len(asked) == 3
     assert account.id
-
-
-def test_a_figure_above_the_hubs_bound_is_more_than_it() -> None:
-    assert [monitors.shown(count) for count in (0, 1000, 1001)] == ["0", "1000", "more than 1000"]
-    line = monitors.figures_line(1001, by_state(running=1001, paused=1000, off=1001))
-    expected = "running more than 1000, degraded 0, stale 0, paused 1000, off more than 1000"
-    assert line == f"total more than 1000: {expected}"
 
 
 def test_monitor_list_of_none(tool: Tool, hub: HubFake, account: User) -> None:

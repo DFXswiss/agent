@@ -270,6 +270,7 @@ Frame (`03-api.md` §5):
   a moderator - each confirmed; no menu without actions.
   A moderator sees the list of muted users (with the last known
   name and mark, else the mark) and can unmute.
+  The client reads the list page by page to its end, so it shows every mute that binds.
 - Background job `community`: join, bootstrap, request and open the key, serve requests (§4.2), the hub's unread
   count.
 - Settings section "Account" shows the user ID with a copy button (needed by the operator to grant the moderator role).

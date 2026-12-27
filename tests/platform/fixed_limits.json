@@ -2352,7 +2352,6 @@
   },
   "src/agent_hub/monitor/routes.py": {
    "LIST_MAX": "page",
-   "TOTAL_MAX": "page",
    "SEALED_MAX": "size",
    "STATE_MAX": "size",
    "HIT_JSON_MAX": "size",

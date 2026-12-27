@@ -210,52 +210,41 @@ async def put_task_monitor(
     return {"monitor": record}
 
 
-SWITCHED_ON = (
-    "hub.task_mode tm CROSS JOIN LATERAL"
-    " (SELECT k.wg_id, k.state FROM hub.task k WHERE k.id = tm.task_id OFFSET 0) AS t"
-    " WHERE tm.mode = 'monitor' AND tm.state = 'on'"
-)
-"""The tasks whose mode `monitor` is on (the index `task_mode_monitor`), closed ones included. `OFFSET 0` keeps the
-planner from reading every task instead of the few it needs by their primary key."""
 ON_SQL = (
-    "WITH live AS MATERIALIZED (SELECT tm.task_id, tm.changed_at, t.wg_id, t.state = 'closed' AS closed"
-    f" FROM {SWITCHED_ON}),"
-    " mine AS MATERIALIZED (SELECT live.task_id, live.changed_at, live.closed, mo.task_id IS NOT NULL AS recorded,"
-    " mo.state, mo.updated_at FROM live LEFT JOIN LATERAL (SELECT m.task_id, m.state, m.updated_at FROM hub.monitor m"
-    " WHERE m.task_id = live.task_id OFFSET 0) AS mo ON true WHERE live.wg_id IN (SELECT unnest(%(wgs)s::uuid[])))"
+    "WITH mine AS MATERIALIZED (SELECT tm.task_id, tm.changed_at, t.state = 'closed' AS closed,"
+    " mo.task_id IS NOT NULL AS recorded, mo.state, mo.updated_at"
+    " FROM (SELECT DISTINCT unnest(%(wgs)s::uuid[]) AS id) AS w"
+    " JOIN hub.task_mode tm ON tm.wg_id = w.id AND tm.mode = 'monitor' AND tm.state = 'on'"
+    " CROSS JOIN LATERAL (SELECT k.state FROM hub.task k WHERE k.id = tm.task_id OFFSET 0) AS t"
+    " LEFT JOIN LATERAL (SELECT m.task_id, m.state, m.updated_at FROM hub.monitor m"
+    " WHERE m.task_id = tm.task_id OFFSET 0) AS mo ON true)"
 )
-"""`live`: every switched-on monitor; `mine`: those of the readable workgroups, with their record while one is written
-(`recorded`). Both are read once for the figures and the page together, so no record asks for its mode on its own. The
-workgroups are a subquery, which PostgreSQL hashes: `= ANY` of the parameter compares each row with the whole array in
-the plan of a prepared statement (37 ms instead of 9 for the figures at 2,000 workgroups,
-`docs/platform/hub-call-inventory/V-PR2834.md`)."""
-MAY_NOT_RUN = "mo.task_id NOT IN (SELECT l.task_id FROM live l WHERE NOT l.closed)"
-"""SQL over a record `mo`: its monitor may not run (not `store.ACTIVE`), so it is `off`."""
+"""`mine`: the switched-on monitors of the readable workgroups (the index `task_mode_monitor`, one range per workgroup),
+closed tasks included, with their record while one is written (`recorded`). They are read once for the figures and the
+page together, and never those of other workgroups. `OFFSET 0` keeps the planner from reading every task instead of the
+few it needs by their primary key."""
+MAY_NOT_RUN = "mo.task_id NOT IN (SELECT l.task_id FROM mine l WHERE NOT l.closed)"
+"""SQL over a record `mo` of the readable workgroups: its monitor may not run (not `store.ACTIVE`), so it is `off`."""
 STATE = "coalesce(mine.state, 'running')"
 """The state of a monitor of `mine` that may run (`agent_hub.sessions.rows.MONITOR_STATE`)."""
 HOLDS_SQL = (
     "(SELECT true FROM hub.monitor mo WHERE mo.wg_id = r.wg_id LIMIT 1) IS NOT NULL"
-    f" OR r.wg_id IN (SELECT t.wg_id FROM {SWITCHED_ON})"
+    " OR (SELECT true FROM hub.task_mode tm WHERE tm.wg_id = r.wg_id AND tm.mode = 'monitor' AND tm.state = 'on'"
+    " LIMIT 1) IS NOT NULL"
 )
 """The released workgroup `r` holds a monitor (`rights.readable_holding`: a release without one is not read, so no first
-access is recorded for it). A subquery with `LIMIT`, as the access in `rights._holding`: PostgreSQL may answer an
+access is recorded for it). Subqueries with `LIMIT`, as the access in `rights._holding`: PostgreSQL may answer an
 `EXISTS` by hashing every monitor of the platform."""
 COUNTS_SQL = (
-    f"SELECT c.state, least(count(*), %(bound)s) AS number FROM (SELECT {STATE} AS state FROM mine"
-    " WHERE NOT mine.closed) AS c GROUP BY c.state"
-    " UNION ALL SELECT 'off', count(*) FROM (SELECT 1 FROM ("
-    f"(SELECT 1 FROM hub.monitor mo WHERE mo.wg_id = ANY(%(wgs)s::uuid[]) AND {MAY_NOT_RUN} LIMIT %(bound)s)"
-    " UNION ALL (SELECT 1 FROM mine WHERE mine.closed AND NOT mine.recorded LIMIT %(bound)s)"
-    ") AS o LIMIT %(bound)s) AS c"
+    f"SELECT c.state, count(*) AS number FROM (SELECT {STATE} AS state FROM mine WHERE NOT mine.closed) AS c"
+    " GROUP BY c.state UNION ALL SELECT 'off', (SELECT count(*) FROM hub.monitor mo"
+    " WHERE mo.wg_id IN (SELECT unnest(%(wgs)s::uuid[]))) - count(*) FILTER (WHERE mine.recorded AND NOT mine.closed)"
+    " + count(*) FILTER (WHERE mine.closed AND NOT mine.recorded) FROM mine"
 )
-"""The monitors per state, each state at most `%(bound)s`. Those that may run are grouped before the bound, so a state
-with many monitors never hides one with few; they are the rows of `mine`, which the statement reads anyway.
-Those that are `off` - a record whose mode is off or whose task is closed, and a closed task without a record - are read
-only up to the bound: every monitor that ever ran may be among them."""
+"""The monitors per state, exact. Those that may run are the rows of `mine`, which the statement reads anyway. Those
+that are `off` are every record of the workgroups (counted in the index `monitor_wg` alone, no record is read) without
+the ones that may run, and the closed tasks without a record."""
 STATES = (store.RUNNING, store.DEGRADED, store.STALE, store.PAUSED, store.OFF)
-TOTAL_MAX = 1000
-"""How many monitors each figure names, the total and every state on its own: `TOTAL_MAX` + 1 says "more than
-`TOTAL_MAX`" (ADR-1191, `COUNTS_SQL`)."""
 
 
 def list_sql(state: str | None, *, later: bool) -> str:
@@ -310,16 +299,16 @@ def listed(connection: Any, user: UUID, now: datetime, window: paging.Window, st
     """The answer of `GET /v1/monitors`: the monitors of the tasks the user reads, the newest change first - the newest
     `LIST_MAX`, or the page of `window` with its `next_before` -, only those of `state` when it is named; their `total`
     under the same filter, the number per state without it (`by_state`, the state of the task row's `monitor_state`),
-    the total and each state counted up to `TOTAL_MAX` + 1, and `truncated` when more follow - all from the database at
-    request time, with one readability rule for the items and the figures (`task:read` on the task's workgroup,
-    `rights.readable_holding`). A task with the mode on and no record yet is listed with the defaults (`read`,
-    `store.virtual`). The number of statements grows neither with the list nor with the workgroups the user reads,
-    their own or released ones; one more records the first accesses of a support person together. The caller
-    reads it in one `REPEATABLE READ` transaction, so the figures and the items come from one snapshot. It runs without
-    JIT: compiling costs more than these reads take (`agent_hub.monitoring.capacity._no_jit`)."""
+    both exact, and `truncated` when more follow - all from the database at request time, with one readability rule for
+    the items and the figures (`task:read` on the task's workgroup, `rights.readable_holding`). A task with the mode on
+    and no record yet is listed with the defaults (`read`, `store.virtual`). The number of statements grows neither
+    with the list nor with the workgroups the user reads, their own or released ones; one more records the first
+    accesses of a support person together. The caller reads it in one `REPEATABLE READ` transaction, so the figures and
+    the items come from one snapshot. It runs without JIT: compiling costs more than these reads take
+    (`agent_hub.monitoring.capacity._no_jit`)."""
     connection.execute("SET LOCAL jit = off")
     values: dict[str, Any] = {"wgs": rights.readable_holding(connection, user, HOLDS_SQL)}
-    values |= {"limit": window.limit + 1, "state": state, "bound": TOTAL_MAX + 1}
+    values |= {"limit": window.limit + 1, "state": state}
     if window.before is not None:
         values |= {"at": window.before[0], "id": window.before[1]}
     found = connection.execute(list_sql(state, later=window.before is not None), values).fetchall()
@@ -331,7 +320,7 @@ def listed(connection: Any, user: UUID, now: datetime, window: paging.Window, st
     monitors = [(records.get(row[1]) or store.virtual(TaskRow(*row[1:7]), now), row[7]) for row in rows]
     answer: dict[str, Any] = {
         "monitors": store.as_jsons(connection, monitors, now=now),
-        "total": min(sum(by_state.values()), TOTAL_MAX + 1) if state is None else by_state[state],
+        "total": sum(by_state.values()) if state is None else by_state[state],
         "by_state": by_state,
     }
     if window.paged:
