@@ -284,6 +284,17 @@ def held(connection: Connection, org: UUID, topic: UUID) -> list[UUID]:
     return found
 
 
+HELD_OF_SQL = (
+    "SELECT u.s FROM unnest(%(statuses)s::uuid[]) u(s) CROSS JOIN LATERAL (SELECT 1 FROM hub.task t"
+    " WHERE t.org_id = %(org)s AND t.topic_id = %(topic)s AND t.status_id >= u.s AND t.status_id <= u.s"
+    " ORDER BY t.status_id, t.id LIMIT 1) found ORDER BY u.s"
+)
+"""Which of `statuses` a task of `topic` of `org` holds (`held_of`). The probe names its status as a range of one value,
+in the order of the index `task_topic_status`: with an equality and a limit alone the planner expects every status to
+have many tasks when the organization's tasks hold few statuses, and reads all of `hub.task` for each status no task
+holds (inventory V-PR2190-b)."""
+
+
 def held_of(connection: Connection, org: UUID, topic: UUID, statuses: Sequence[UUID]) -> list[UUID]:
     """Those of `statuses` a task of `topic` of `org` holds: one probe of the index `task_topic_status` per status,
     each naming the organization, the topic and the status, so it reads only that status's entries of the topic - never
@@ -293,11 +304,7 @@ def held_of(connection: Connection, org: UUID, topic: UUID, statuses: Sequence[U
     turn into a join over the topic's whole range of the index."""
     if not statuses:
         return []
-    found = connection.execute(
-        "SELECT u.s FROM unnest(%(statuses)s::uuid[]) u(s) CROSS JOIN LATERAL (SELECT 1 FROM hub.task t"
-        " WHERE t.org_id = %(org)s AND t.topic_id = %(topic)s AND t.status_id = u.s LIMIT 1) found ORDER BY u.s",
-        {"statuses": sorted(set(statuses)), "org": org, "topic": topic},
-    ).fetchall()
+    found = connection.execute(HELD_OF_SQL, {"statuses": sorted(set(statuses)), "org": org, "topic": topic}).fetchall()
     return [row[0] for row in found]
 
 
