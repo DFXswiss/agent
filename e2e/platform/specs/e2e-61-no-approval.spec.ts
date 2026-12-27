@@ -15,12 +15,7 @@
 import { readFileSync } from 'node:fs';
 import { expect, test } from '../fixtures/test.ts';
 import type { Orchestrator } from '../fixtures/orchestrator.ts';
-import {
-  anonymousBudget,
-  closingChecks,
-  COST,
-  navigate,
-} from '../fixtures/identity.ts';
+import { anonymousBudget, closingChecks, COST, navigate } from '../fixtures/identity.ts';
 import { expectNoPlaintext, runnerStore } from '../fixtures/guest.ts';
 import { agentTool } from '../fixtures/agent-tool.ts';
 import {

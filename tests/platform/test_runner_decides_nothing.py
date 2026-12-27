@@ -155,7 +155,6 @@ ALLOWED: dict[str, str] = {
     "cfpages/files.py::_assets": "the files of a Cloudflare Pages upload in path order",
     "cfpages/files.py::_functions": "the unknown function files of a Pages upload, listed in an error",
     "cfpages/files.py::digest_of": "the digest of a Pages upload over its files in path order",
-    "config.py::environment": "the configured organizations of the operator's directory as one sorted text",
     "contexts/gitpart.py::_committed": "the files of a context checkpoint in path order",
     "contexts/gittree.py::encode": "the file list of a context checkpoint, encoded in path order",
     "contexts/restore.py::Restorer.fallback": "the emergency path of a context restore: a fresh session",
@@ -627,4 +626,4 @@ def test_the_real_pool_ranks_nothing() -> None:
     tree = ast.parse((RUNNER / name).read_text(encoding="utf-8"))
     assert rankings(name, tree) == {f"{name}::Pool.__repr__"}
     assert uses(name, tree) == set()
-    assert {"Pool.scan", "Pool.state", "Pool.current", "refresh_shared", "bind"} <= defined(tree)
+    assert {"Pool.allowed", "Pool.current", "refresh_shared", "bind"} <= defined(tree)

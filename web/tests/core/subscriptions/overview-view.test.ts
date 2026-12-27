@@ -16,19 +16,7 @@ import {
 } from '../../../src/core/subscriptions/overview-view';
 import type { Status, SubscriptionRow } from '../../../src/core/subscriptions/subscriptions';
 import { entries, parseSummary } from '../../../src/core/subscriptions/summary';
-import {
-  account,
-  asked,
-  factor,
-  figure,
-  headline,
-  iso,
-  part,
-  ranked,
-  section,
-  unchecked,
-  variant,
-} from './answer';
+import { account, asked, factor, figure, headline, iso, part, ranked, section, unchecked, variant } from './answer';
 
 const NOW = Date.UTC(2026, 11, 8, 12);
 

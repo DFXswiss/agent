@@ -320,6 +320,17 @@ describe('model access and quotas', () => {
     expect(screen.getByTestId('model-quotas.section')).not.toHaveTextContent('team-a');
   });
 
+  it('names the last observed limit alone while its end is not known', async () => {
+    const t = await taskWorld();
+    const own = { ...QUOTAS.own, limited: { at: AT, until: null, readable: true } };
+    t.client.on(`GET /v1/orgs/${t.org}/quotas`, () => ({ ...QUOTAS, own }));
+    mount(t, [{ path: '/settings', element: <ModelQuotasSection /> }], '/settings');
+    act(() => setActiveOrg(t.store, t.org));
+    const limit = await screen.findByTestId('model-quotas.own.limited');
+    // the whole text: no "free from"
+    expect(limit.textContent).toBe(`Last observed limit: ${clock(AT)}`);
+  });
+
   it('says it is loading until the first answer', async () => {
     const t = await taskWorld();
     setActiveOrg(t.store, t.org);

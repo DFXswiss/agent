@@ -94,7 +94,6 @@ RULE_TEXTS = {
         "**Runner devices are plain, interchangeable VM hosts, without exception**",
         "No further device gets them",
     ),
-    "docs/platform/runbooks/operator-subscriptions.md": ("**Set this up on no further device**",),
     "docs/platform/runbooks/dedicated-mac.md": ("**Set this up on no further device**",),
     "docs/platform/runbooks/model-access.md": ("**Set this up on no further device**",),
     "docs/platform/runbooks/operator-github.md": ("**Set this up on no further device**",),

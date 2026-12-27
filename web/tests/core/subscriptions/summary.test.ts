@@ -243,7 +243,14 @@ describe('the course in pages (SUB-COURSE-PAGED)', () => {
     const client = new FakeClient();
     client.on(`GET ${SUMMARY}`, () => paged(`${CURSOR}.1`, 1));
     let live = true;
-    const found = await loadSummary(context(client), historyRange('24h'), NOW, null, () => (live = false), () => live);
+    const found = await loadSummary(
+      context(client),
+      historyRange('24h'),
+      NOW,
+      null,
+      () => (live = false),
+      () => live,
+    );
     expect(client.calls).toHaveLength(2);
     expect(courseIncomplete(found)).toBe(true);
     const whole = new FakeClient();

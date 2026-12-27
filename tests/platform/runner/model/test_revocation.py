@@ -64,10 +64,9 @@ class Upstream:
 
 def run(dsn: str, body: Body, **options: Any) -> None:
     async def main() -> None:
-        async with model_env(dsn) as env:
-            async with fallback_kit(env, **options) as found:
-                found.kit.session_env.clock = found.clock
-                await body(found)
+        async with model_env(dsn) as env, fallback_kit(env, **options) as found:
+            found.kit.session_env.clock = found.clock
+            await body(found)
 
     asyncio.run(main())
 
