@@ -893,7 +893,7 @@ def test_a_result_taken_before_the_runs_were_looked_at_is_never_offered_again(
             forgetting.set()
             await asyncio.Event().wait()
 
-        target._forget = hangs  # type: ignore[method-assign]
+        target._forget = hangs  # type: ignore[method-assign, assignment]
 
     async def then(first: Target, following: Callable[[], Target], run: asyncio.Task[dict[str, Any]]) -> dict[str, Any]:
         await forgetting.wait()
