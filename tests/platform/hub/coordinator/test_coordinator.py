@@ -845,10 +845,11 @@ def test_an_unconfirmed_job_is_audited_offered_again_and_wakes_an_ended_task(
 
 
 def _woken_takes_the_job(ops: Ops, task: str, repo: str, order: machine.Order, *, woken: str, later: datetime) -> None:
-    """One start per job; the started session `woken` takes the same job, and its result counts as the delivery."""
+    """No second start within `machine.start_wait`; the started session `woken` takes the same job, and its result
+    counts as the delivery."""
     _ended(ops, woken, "stopped", later)
     _sweep(ops, later + openpulls.GUARD_AFTER * 2)
-    assert len(_main_sessions(ops, task)) == 2  # one start per job
+    assert len(_main_sessions(ops, task)) == 2  # the next start comes 30 minutes after its end (ADR-3370)
     _session(ops, woken, "idle")
     ops.desk.execute("UPDATE hub.session SET device_id = %s WHERE id = %s", str(ops.device.id), woken)
     [job] = _jobs(ops)  # the started session takes the same job
