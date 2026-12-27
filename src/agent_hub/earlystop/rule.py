@@ -131,6 +131,10 @@ _ADDRESSED = (
 """Before a verb of choosing, what makes it a request to the reader: the start of the sentence or a clause, a "please",
 or the reader, the owner or a person as who must choose. What a product lets its users choose is none ("the parser now
 lets you select 1 or more rows", "users can pick one of the models", "added a select option to the form")."""
+_ACTS = r"(?:decide|choose|confirm|approve|merge|release|deploy|publish|review|grant|log\s+in|sign\s+in)"
+_ACTS_DE = r"(?:entscheiden|wählen|bestätigen|freigeben|genehmigen|mergen|releasen|deployen|veröffentlichen|prüfen|anmelden)"
+"""The acts a text parks on a person it names as who must do them ("you need to merge #12", "das musst du
+entscheiden")."""
 _PARKED = (
     r"\bopen\s+for\s+(?:a\s+person|you|the\s+(?:owner|person))\b|\boffen\s+für\s+(?:eine\s+person|dich|den\s+owner)\b"
     rf"|{_ADDRESSED}(?:choose|pick|select|decide|wähle?|entscheide?)"
@@ -151,8 +155,8 @@ _PARKED = (
     r"|\bbitte\s+(?:mergen?|freigeben|genehmigen?|prüfen?|bestätigen?|entscheiden?)\b"
     r"|\bdeine\s+(?:entscheidung|wahl|freigabe|bestätigung)\s+(?:braucht|brauche|benötigt|benötige)\b"
     r"|\bliegt\s+bei\s+dir\b|\b(?<!only\s)(?:you|the\s+owner|a\s+person|someone|somebody)\s+(?:must|should|needs?\s+to|has\s+to|have\s+to)"
-    r"\s+(?:now\s+|still\s+)?(?:decide|choose|confirm|approve)\b"
-    r"|\bdu\s+(?:musst|müsstest|solltest)\s+(?:\w+\s+){0,4}?(?:entscheiden|wählen|bestätigen|freigeben)\b"
+    rf"\s+(?:now\s+|still\s+)?{_ACTS}\b"
+    rf"|\b(?:du\s+(?:musst|müsstest|solltest)|(?:musst|müsstest|solltest)\s+du)\s+(?:[\w#]+\s+){{0,4}}?{_ACTS_DE}\b"
 )
 """A point the text parks on a person: the line "Open for a person: ..." of the rules before #3282 in both languages, a
 choice between variants it lays out ("choose A (recommended), B or C"), and a decision, a confirmation, an approval or a
@@ -164,7 +168,7 @@ otherwise is missed, as with every cause (module docstring)."""
 _PROTECTED = (
     r"(?:\b(?:needs?|requires?|braucht|benötigt)\s+(?:the\s+owner['\u2019]s|a\s+person['\u2019]s|eine)"
     r"\s+(?:approval|confirmation|go-ahead|freigabe|bestätigung)\b"
-    r"|\b(?:the\s+owner|a\s+person)\s+(?:must|should|needs?\s+to|has\s+to)\s+(?:confirm|approve)\b"
+    rf"|\b(?:the\s+owner|a\s+person)\s+(?:must|should|needs?\s+to|has\s+to)\s+{_ACTS}\b"
     r"|\bwaits?\s+for\s+(?:a\s+person|the\s+owner)\b|\bwartet\s+auf\s+(?:eine\s+person|den\s+owner)\b)"
 )
 _PROTECTED_ACT = (
@@ -198,6 +202,14 @@ _KEPT_TODO = (
 )
 """What the entry of `task.todo_drop` asks a session to say of a to-do that does not apply any more, since only a person
 drops one: no open work."""
+_WORK_ON_WAITS = (
+    r"\b(?:no\s+longer|never|not)\s+waits?\s+for\s+(?:you|a\s+person|the\s+owner)\b"
+    r"|\bthe\s+(?:hub|page|card|gate|guard|dialog|app|endpoint)\s+now\s+"
+    r"(?:(?:waits?\s+for|needs?|requires?)\s+(?:a\s+person|the\s+owner)(?:['\u2019]s\s+\w+)?|shows?\b[^.;:,]{0,80})"
+)
+"""Finished work that is about waiting: a wait it ended ("the merge no longer waits for a person") and what a part of
+the product now does ("the hub now waits for a person before it merges", "the page now shows which tasks wait for
+you"). "The pull request now waits for a person." and "the gate still requires the owner's approval" stay parks."""
 _HANDED = re.compile(
     r"(?m)^[ \t>*+\-]*(?:other\s+work\s+worth\s+doing|weitere\s+lohnende\s+arbeit)\s*:"
     f"(?![^\\n]*?(?:{_PARKED}))[^\\n]*$"
@@ -215,7 +227,7 @@ _EN_GAP = r"(?:(?!(?:but|except|besides)\b)\w+\s+){0,3}?"
 "but", "except" or "besides" ("finished everything but the TODO" stays open work; "removed the parser TODO" and "fixed
 the only remaining TODO" pass)."""
 _NEGATED = re.compile(
-    f"{_REPORT}|{_QUOTED}|{_KEPT_TODO}|"
+    f"{_REPORT}|{_QUOTED}|{_KEPT_TODO}|{_WORK_ON_WAITS}|"
     r"\b(?:nothing|none|no(?:\s+\w+){0,2}?|keine?\w*(?:\s+\w+){0,1}?|nichts)\s+"
     r"(?:(?:is|are|was|were|ist|sind|bleibt|bleiben|remains?)\s+)?(?:still\s+|left\s+|mehr\s+|noch\s+)?"
     r"(?:open|outstanding|pending|left|remaining|unfinished|to\s+do|offen|übrig|aus)\b"

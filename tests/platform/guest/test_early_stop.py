@@ -146,7 +146,7 @@ def cause(text: str) -> str | None:
         ("The fix is pushed. Someone needs to approve it.", "open"),
         ("Der Fix ist gepusht. Ich warte auf dich.", "open"),
         ("Der Fix ist gepusht. Ich brauche deine Freigabe.", "open"),
-        ("Please choose option A, but I did not merge it, because the merge needs a person's approval.", "open"),
+        ("Please choose option A, but I did not merge it, because the merge needs a person's approval.", "question"),
         # ... also hidden in the line of other work, which names work and offers nothing
         ("Pushed.\nOther work worth doing: choose A (recommended) or B for the retry loop.", "open"),
         # Review 1 at 0d43cda: real questions, announcements and open work stay early stops beside the closing
@@ -186,6 +186,16 @@ def cause(text: str) -> str | None:
         ("Ich habe das TODO nicht entfernt.", "open"),
         # #2335: the negation guard holds for the verbs the rule held before #2310 as well
         ("I have not removed the TODO.", "open"),
+        # #3282: an act named for a person parks the work, whichever act it is
+        ("The pull request is ready. You need to merge #12.", "open"),
+        ("The owner has to merge it into main.", "open"),
+        ("A person must log in first.", "open"),
+        ("You must still deploy it.", "open"),
+        ("Du musst den PR noch mergen.", "open"),
+        ("Das musst du entscheiden.", "open"),
+        ("The pull request now waits for a person.", "open"),
+        ("The gate still requires the owner's approval.", "open"),
+        ("The page now shows the tasks, please merge it.", "open"),
     ],
 )
 def test_an_early_stop_is_found_with_its_kind(text: str, kind: str) -> None:
@@ -347,6 +357,11 @@ def test_a_partial_result_worded_otherwise_is_read_as_finished_as_on_develop(tex
         "Removed the TODO but kept the test.",
         "The remaining steps are done but the merge is the owner's.",
         "Removed the TODO besides fixing the typo.",
+        # #3282: finished work about waiting parks nothing
+        "The hub now waits for a person before it merges.",
+        "Fixed the bug: the merge no longer waits for a person.",
+        "The page now shows which tasks wait for you.",
+        "I did not merge it into main, because the owner has to merge it.",
     ],
 )
 def test_a_finished_turn_is_no_early_stop(text: str) -> None:
