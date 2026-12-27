@@ -184,7 +184,11 @@ describe('every open pull request on the one page', () => {
     expect(within(release).getByTestId('pulls.every.release.total')).toHaveTextContent('1 open');
     expect(within(release).getByTestId('pulls.every.next')).toHaveTextContent('A person merges');
     expect(release).toHaveTextContent('Release into staging');
-    expect(explained('pulls.every.release.info', release)).toContain('A person merges it.');
+    // each way the hub takes for a release (`RELEASE_HEADS` of src/agent_hub/pulls/derive.py), also past staging
+    expect(explained('pulls.every.release.info', release)).toBe(
+      'A release pull request carries develop to staging, staging to main, or develop directly to main. ' +
+        'A person merges it.',
+    );
     expect(screen.queryByTestId('pulls.every.feature.info')).toBeNull();
     expect(feature.compareDocumentPosition(release) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     // the workgroup's linked list with its actions stays below, under its own title

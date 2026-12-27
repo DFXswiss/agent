@@ -323,7 +323,8 @@ export function ModelAccess() {
   return (
     <div className="flex flex-col gap-6" data-testid="model">
       <h3 className="font-semibold">{t('credentials.model.title')}</h3>
-      <p className="text-sm">{t('credentials.model.intro')}</p>
+      {/* who can read what a person enters here stays in the open (C15) */}
+      <p data-testid="model.intro">{t('credentials.model.intro')}</p>
       <KeyPart family="google" kind="google_api_key" stored={find('google_api_key')} onChanged={load} />
       <SubscriptionPart
         family="google"
