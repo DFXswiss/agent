@@ -93,6 +93,7 @@ export function TypeField({ row, writer }: { readonly row: WorkRow; readonly wri
         list: withHeld(offer, held).map((item): Choice => ({
           id: offeredId(item),
           current: offeredId(item) === offeredId(held),
+          text: typeName(t, labelOf(item)),
           label: (
             <>
               <TypeIcon type={labelOf(item)} testId="task.type.choice.icon" />

@@ -109,6 +109,8 @@ export const LIST_IDS = [
   'task.people',
   // the links of a task (ADR-455 section 4, at most 1000)
   'task.links',
+  // the custom fields of a task (ADR-455 section 2, at most 50 of its topic and the values of earlier ones)
+  'task.custom-fields',
   // the runs of the own CI of the platform for a task, one per pull request head (ADR-691)
   'task.ci',
   // the support area (ADR-096): the releases of a support person, the tasks of a released workgroup

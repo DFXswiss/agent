@@ -134,6 +134,7 @@ export const VIEW_PATTERNS = {
     '/monitors/all',
     '/o/:org/t/:task/pulls',
     '/o/:org/t/:task/links',
+    '/o/:org/t/:task/fields',
     '/o/:org/t/:task/queue',
     '/o/:org/t/:task/operations',
     '/o/:org/t/:task/sessions',

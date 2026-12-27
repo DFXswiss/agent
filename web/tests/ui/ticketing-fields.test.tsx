@@ -26,6 +26,7 @@ import { loadTasks } from '../../src/core/tasks/list';
 import type { Label } from '../../src/core/tasks/labels';
 import { I18nProvider } from '../../src/ui/i18n';
 import { TaskCustomFields } from '../../src/ui/screens/task/TaskCustomFields';
+import { CustomFieldsScreen } from '../../src/ui/screens/task/CustomFieldsScreen';
 import { TaskLabels } from '../../src/ui/screens/task/TaskLabels';
 import { FieldsDialog } from '../../src/ui/screens/tasks/FieldsDialog';
 import {
@@ -53,6 +54,7 @@ import {
   fieldSet,
   label,
   mount,
+  mountPath,
   OTHER,
   STRANGER,
   TASK,
@@ -621,6 +623,29 @@ describe('fields of this topic', () => {
     expect(t.client.of('POST /v1/events')).toHaveLength(2);
   });
 
+  it('shows ten of more fields and options, a new one first, and keeps an entry while it is renamed', async () => {
+    const { t } = await ticketWorld();
+    const many = Array.from({ length: 11 }, (_, n) => String(n + 1).padStart(12, '0'));
+    const options = many.map((n) => ({ id: `0190f000-0000-7000-8001-${n}`, label: `Option ${Number(n)}` }));
+    defs(t, 20, TOPIC, [
+      { id: '0190f000-0000-7000-8002-000000000099', name: 'Choice', type: 'single', options },
+      ...many.map((n): FieldDef => ({ id: `0190f000-0000-7000-8002-${n}`, name: `Field ${Number(n)}`, type: 'text' })),
+    ]);
+    mount(t, <FieldsDialog org={t.org} topic={TOPIC} topicName="Billing" onClose={vi.fn()} />);
+    await waitFor(() => expect(screen.queryByTestId('fields.loading')).toBeNull());
+    expect(screen.getAllByTestId('fields.field')).toHaveLength(10);
+    expect(screen.getAllByTestId('fields.option')).toHaveLength(10);
+    fireEvent.change(screen.getByTestId('fields.option.new'), { target: { value: 'Newest' } });
+    fireEvent.click(screen.getByTestId('fields.option.add'));
+    expect(screen.getAllByTestId('fields.option.label')[0]).toHaveValue('Newest');
+    fireEvent.change(screen.getByTestId('fields.new.name'), { target: { value: 'Added' } });
+    fireEvent.click(screen.getByTestId('fields.new.add'));
+    expect(screen.getAllByTestId('fields.field.name')[0]).toHaveValue('Added');
+    fireEvent.change(screen.getByTestId('fields.picker.search'), { target: { value: 'field 11' } });
+    fireEvent.change(screen.getByTestId('fields.field.name'), { target: { value: 'Renamed' } });
+    expect(screen.getByTestId('fields.field.name')).toHaveValue('Renamed');
+  });
+
   it('says when a topic has no fields and closes', async () => {
     const { close } = await dialog(TOPIC2);
     expect(screen.getByTestId('fields.empty')).toBeInTheDocument();
@@ -947,6 +972,33 @@ describe('the custom fields and labels of a task', () => {
     expect(others.map((node) => node.textContent)).toEqual(['LegacyL', 'Unknown fieldZ']);
     expect(screen.getAllByTestId('task.labels.chips.chip').map((node) => node.textContent)).toEqual(['Bug', 'Label']);
     expect(screen.queryByTestId('task.labels.empty')).toBeNull();
+  });
+
+  it('shows ten lines in all, those of the topic first, and leads to the list page', async () => {
+    const values = Object.fromEntries(
+      Array.from({ length: 5 }, (_, n) => [`0190f000-0000-7000-8003-00000000000${n}`, `Value ${n}`]),
+    );
+    const { t, row } = await world(values);
+    await panel(t, row);
+    // six fields of the topic (its archived ones hold no value) and four of the five others
+    expect(screen.getAllByTestId('task.custom.field')).toHaveLength(6);
+    expect(screen.getAllByTestId('task.custom.other')).toHaveLength(4);
+    const all = screen.getByRole('link', { name: 'Show all custom fields' });
+    expect(all).toHaveAttribute('href', `/o/${t.org}/t/${TASK}/fields`);
+  });
+
+  it('lists every line on the list page, searched by name and value and edited by a writer', async () => {
+    const values = Object.fromEntries(
+      Array.from({ length: 5 }, (_, n) => [`0190f000-0000-7000-8003-00000000000${n}`, `Value ${n}`]),
+    );
+    const { t, row } = await world({ ...values, [POINTS.id]: 7 });
+    act(() => putTasks(t.store, [row]));
+    mountPath(t, '/o/:org/t/:task/fields', <CustomFieldsScreen />, `/o/${t.org}/t/${TASK}/fields`);
+    await waitFor(() => expect(screen.getByTestId('task.fields.page.rows')).toHaveAttribute('data-total', '11'));
+    expect(within(line(POINTS.id)).getByTestId('task.custom.edit')).toBeEnabled();
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'value 3' } });
+    await waitFor(() => expect(screen.getByTestId('task.custom.other')).toHaveTextContent('Value 3'));
+    expect(screen.queryByTestId('task.custom.field')).toBeNull();
   });
 
   it('shows "not unique" from the tasks of the topic the browser holds, and says when a check finds none', async () => {

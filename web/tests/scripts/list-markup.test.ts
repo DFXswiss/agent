@@ -286,10 +286,10 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
       'the labels of one task (at most 20)',
   },
   'src/ui/screens/tasks/FieldsDialog.tsx': {
-    count: 5,
+    count: 3,
     reason:
-      'the fields of one topic (at most 50) with their options (at most 50 per field), the six field types (closed ' +
-      'list, twice) and the two bounds of a number',
+      'the six field types (closed list, twice) and the two bounds of a number; the fields of a topic and the options ' +
+      'of a field are searchable Pickers',
   },
   'src/ui/screens/tasks/LabelsDialog.tsx': {
     count: 1,
@@ -319,8 +319,8 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
   'src/ui/screens/task/TaskCustomFields.tsx': {
     count: 3,
     reason:
-      'the fields of the task topic (at most 50), the values of fields of an earlier topic of the task and the hints ' +
-      'of one value (at most three)',
+      'the first ten custom fields of a task (OVERVIEW_LIMIT, in two groups: of its topic and of an earlier one; every ' +
+      'one is on the list page task.custom-fields) and the hints of one value (at most three)',
   },
   'src/ui/screens/task/TaskLinks.tsx': {
     count: 2,
@@ -337,7 +337,7 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
   },
   'src/ui/screens/task/work/ChoiceMenu.tsx': {
     count: 1,
-    reason: 'the types a topic offers (at most 105, the hub bound of a topic list: five built-in and own types)',
+    reason: 'the first ten choices of a field (OVERVIEW_LIMIT, useMenuSearch), a search finds the others',
   },
   'src/ui/screens/task/work/DetailColumn.tsx': {
     count: 1,
@@ -346,10 +346,6 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
   'src/ui/screens/task/work/ParentField.tsx': {
     count: 1,
     reason: 'the candidates of the parent picker: at most eight of the bounded pages the hub answers',
-  },
-  'src/ui/screens/task/work/StatusButton.tsx': {
-    count: 1,
-    reason: 'the live resolutions of the organization (at most 20, the hub bound)',
   },
   'src/ui/screens/task/work/TaskChildren.tsx': {
     count: 1,
@@ -492,9 +488,8 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
   'src/ui/work/DragDrop.tsx': {
     count: 2,
     reason:
-      'the six dots of the drag handle and the targets of "Move to …" (the targets of one place: the three ' +
-      'categories of a status, the columns of a board, at most ten; the moves of the status button, the ' +
-      'transitions of a workflow, at most 200 live ones, a few from one status)',
+      'the six dots of the drag handle and the first ten targets of "Move to …" (OVERVIEW_LIMIT, useMenuSearch), a ' +
+      'search finds the others',
   },
   'src/ui/work/KeyText.tsx': {
     count: 1,
@@ -534,9 +529,9 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     reason:
       'the timeline of a topic, each list bounded: the first ten epics, and the first ten children of an epic opened ' +
       'on request (the hub page of TIMELINE_SHOWN; every other one is on the full list ' +
-      '/o/:org/topics/:topic/timeline/all); the three figures of the summary; the marks of the axis (at most 53, the ' +
-      'Mondays of 364 days); the links of a page of ten rows, as marks and as their arrows; and the days of the period ' +
-      'as drop targets while a handle is lifted (at most 364, never shown as a list)',
+      '/o/:org/topics/:topic/timeline/all); the three figures of the summary. No entries: the marks of the axis (one per ' +
+      'Monday or month of the period), the links between the ten rows as marks and as their arrows, and the days of the ' +
+      'period as unseen drop targets while a handle is lifted',
   },
   'src/ui/screens/tasks/CaptureWork.tsx': {
     count: 2,

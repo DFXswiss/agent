@@ -11,6 +11,8 @@ export const COVERS = [
   'tab:details',
   'route:/o/:org/t/:task/links',
   'list:task.links',
+  'route:/o/:org/t/:task/fields',
+  'list:task.custom-fields',
   'route:/o/:org/t/:task/queue',
   'list:task.queue',
   'route:/o/:org/t/:task/operations',
@@ -86,6 +88,17 @@ test('route:/o/:org/t/:task/queue', async ({ volume }, info) => {
     ready: (page) => page.getByTestId('task.queue.page.rows').getByTestId('chat.queue.item').first(),
     primary: (page) => page.getByTestId('task.queue.page.back'),
     also: ['list:task.queue'],
+  });
+});
+
+// the 50 custom fields of the second task (ADR-455 §2): the list page behind "Show all" of the ten of its details
+test('route:/o/:org/t/:task/fields', async ({ volume }, info) => {
+  await openView(volume, info, {
+    id: 'route:/o/:org/t/:task/fields',
+    path: orgPath(volume.data, `/t/${volume.data.small_task}/fields`),
+    ready: (page) => page.getByTestId('task.fields.page.rows').getByTestId('task.custom.other').first(),
+    primary: (page) => page.getByTestId('task.fields.page.back'),
+    also: ['list:task.custom-fields'],
   });
 });
 

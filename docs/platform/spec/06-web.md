@@ -219,6 +219,9 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
 - Route: `/o/:org/t/:task/links`
   - Screen: the full list of the links of the task (§5.2b, ADR-796)
   - Right: task:read
+- Route: `/o/:org/t/:task/fields`
+  - Screen: the full list of the custom fields of the task (§5.2b, ADR-796)
+  - Right: task:read
 - Route: `/o/:org/t/:task/queue`
   - Screen: the full list of the waiting instructions of the task (§5.2, ADR-796)
   - Right: task:read
@@ -2846,6 +2849,8 @@ The task list links here
   holds this value." or that not every task could be read (`task.custom.checked`).
   Values of
   fields the current topic does not define stay under "Fields of another topic".
+  The task page shows ten lines in all, those of the topic first; with more, "Show all custom fields" leads to the list page `/o/:org/t/:task/fields` (`CustomFieldsScreen.tsx`, the windowed list `task.custom-fields`) with a search over names and values, where a writer edits as on the task page.
+  The link names no number: the values are sealed, so the hub cannot count them.
   "Fields of this topic" opens the
   definitions (any member): add a field (name, type), rename, set the range, mark a text unique, add, rename and
   archive options (two options of a field never share a label, in any case), archive or restore a field; the type of a
@@ -2861,6 +2866,7 @@ The task list links here
   label has already, in any case, is refused, and a new name is refused unchecked, never checked on part of the labels,
   when the read of every label of the organization stopped before the start: `names_unchecked`);
   the labels of both are a searchable list of at most 20 at a time.
+  The fields of a topic and the options of a field are such a list of at most ten at a time, new ones first while there are more; the search finds an entry by the name it had when the dialog opened, so nothing leaves the list while it is renamed.
   "Fields of this topic" and "Manage labels" are the
   modal dialog of the screens (the responsive sheet with its focus trap; Escape closes it, not while the fields are
   being saved).
@@ -3057,6 +3063,7 @@ blocks (§12.3c).
   stays (`aria-disabled`) until the parent arrives and then gives it to the parent's link; "Search again" of a number
   gives it to the picker's search field; a page the picker reads while scrolling never takes the focus; "Read the children again" stays until the children are
   read and then gives it to the section; "Try again" of the full list's first page gives it to the page's search field.
+  A menu or step with more than ten choices (types, moves, resolutions, "Move to …") shows ten and a search field, which a menu gives the focus when it opens; the arrow down leads from it to the choices.
   The step that asks for a resolution takes the focus on its group while the resolutions are read, the retry when
   their read failed ("Read the resolutions again"), the first resolution once they arrive while the focus is still in
   the step; Escape cancels it from anywhere in it and gives the focus back to the status button.

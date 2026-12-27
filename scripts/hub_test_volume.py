@@ -258,6 +258,8 @@ BIG = 64 * 1024
 REPOSITORIES = 2_000
 #: Issues of the operation that answered with a list: the largest page of `github.list_issues`.
 ISSUES = 100
+#: Custom fields of a topic: the bound of `topic.fields`.
+FIELDS = 50
 """Repositories of the largest operation result (about 160 KB of JSON: close to the 256 KiB ciphertext bound)."""
 VALUE_MODELS = (
     ("claude-opus-5-5", 15),
@@ -1641,7 +1643,17 @@ class Seeder:
         # tasks no other part of the data set uses (the AI value's are the first 1 200 after the live sessions)
         self.timeline(org, founder.id, topic, tasks[2_000 : 2_000 + counts["timeline_epics"]], counts["timeline_links"])
         self.topic_types(org, topic)
+        self.custom_fields(founder, org, tasks[1], topic)
         return topic
+
+    def custom_fields(self, founder: Actor, org: Org, task: str, topic: str) -> None:
+        """The most custom fields a topic has (`topic.fields`, ADR-455 section 2) and a value of each at `task`
+        (`task.fields`): the task page shows ten of them, their list page every one. The task itself stays without a
+        topic, so they are its values of another topic."""
+        fields = [{"id": str(uuid7()), "name": f"Field {index:02d}", "type": "text"} for index in range(FIELDS)]
+        self.store(founder, [org.seal(founder, "topic.fields", {"fields": fields}, scope="org", ref=topic)])
+        values = {field["id"]: f"Value of {field['name']}" for field in fields}
+        self.store(founder, [org.seal(founder, "task.fields", {"values": values, "labels": []}, task=task)])
 
     def rules_and_todos(
         self, founder: Actor, org: Org, topic: str, tasks: Sequence[str], counts: dict[str, int]

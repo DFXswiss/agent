@@ -35,6 +35,7 @@ const OUTSIDE: Readonly<Record<string, string>> = {
   '/o/:org/t/:task': 'a task, below the lists of the category "Tasks"',
   '/o/:org/t/:task/pulls': 'the full list of the pull requests of the task at a glance, below its task page',
   '/o/:org/t/:task/links': 'the full list of the links of a task, below its task page: "Show all {n}" of its links',
+  '/o/:org/t/:task/fields': 'the full list of the custom fields of a task, below its task page: "Show all" of them',
   '/o/:org/t/:task/queue':
     'the full list of the waiting instructions of a task, below its task page: "Show all {n}" of the queue of its chat',
   '/o/:org/t/:task/operations':
@@ -940,6 +941,10 @@ const SUB_PAGES: Readonly<
   '/o/:org/t/:task/links': {
     landing: '/o/:org/t/:task',
     module: 'src/ui/screens/task/LinksScreen.tsx',
+  },
+  '/o/:org/t/:task/fields': {
+    landing: '/o/:org/t/:task',
+    module: 'src/ui/screens/task/CustomFieldsScreen.tsx',
   },
   // every waiting instruction of a task (ADR-083): the tabs "Chat" and "Claude Code" show the first ten
   '/o/:org/t/:task/queue': {

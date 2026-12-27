@@ -9,10 +9,12 @@
 //   opens); "Check uniqueness" scans the whole topic on request and says what it found;
 // - an archived field takes no new value; "Clear" removes the value it holds;
 // - the values of fields the topic does not define (the task moved to another topic) under "Fields of another topic";
+// - ten lines in all; with more "Show all" leads to the list page `/o/:org/t/:task/fields` (`CustomFieldsScreen.tsx`);
 // - "Fields of this topic" opens the definitions (`FieldsDialog.tsx`), any member;
 // The task's labels are the card "Labels" of the tab "Details" (`TaskLabels.tsx`). The values are the task's own newest `task.fields`, read from the hub (`useTaskFieldSet`): until it is
 // read the section says "Loading", a failed read says why, and nothing can be changed while the set is unknown.
 import { useId, useMemo, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { readableWorkgroups } from '../../../core/tasks/overview';
 import {
   type FieldDef,
@@ -26,6 +28,7 @@ import {
   type TopicScope,
   withValue,
 } from '../../../core/tasks/fields';
+import { OVERVIEW_LIMIT } from '../../calm/Overview';
 import { useStore } from '../../hooks/useStore';
 import { sendErrorCode } from '../../../core/tasks/send';
 import { taskTopic } from '../../../core/tasks/tickets';
@@ -49,7 +52,7 @@ import { topicLabel, useTopics } from '../tasks/tickets';
 import '../../../core/i18n/lazy/ticketing';
 import '../../../core/i18n/lazy/tickets';
 
-import { BUTTON, FACT_LABEL, FACT_VALUE, FACTS, PRIMARY, QUIET } from './look';
+import { BUTTON, FACT_LABEL, FACT_VALUE, FACTS, LINK, PRIMARY, QUIET } from './look';
 
 /** The workgroups of the task's organization the user reads (the scope of the uniqueness check). */
 function useReadable(org: string): readonly string[] {
@@ -268,32 +271,88 @@ function FieldLine({
   );
 }
 
-export function TaskCustomFields({ row, writer }: { readonly row: TaskRow; readonly writer: boolean }) {
-  const { app } = useAppEnv();
-  const { t, error } = useI18n();
-  const id = useId();
-  const org = row.org_id;
+/** One line of the custom fields: a field of the task's topic, or the value of a field the topic does not define
+ *  (`def` names the topic's field that does, null when none is known). */
+export type CustomLine =
+  | { readonly own: true; readonly field: string; readonly def: FieldDef; readonly value: FieldValue | undefined }
+  | { readonly own: false; readonly field: string; readonly def: FieldDef | null; readonly value: FieldValue };
+
+/** The custom fields of `row` in their order - those of its topic, then the values of others - and how their read
+ *  stands: the task's own newest set, read from the hub; until it is known nothing is shown as its values or changed. */
+export function useCustomLines(row: TaskRow) {
   const topic = taskTopic(row);
-  const topics = useTopics(org);
-  const byTopic = useDefsByTopic(org);
-  // the task's own newest set, read from the hub; until it is known nothing is shown as its values or changed
+  const byTopic = useDefsByTopic(row.org_id);
   const read = useTaskFieldSet(row);
   const set = read.set ?? EMPTY_SET;
   const known = read.set !== null;
   // the newest values are sealed with a key this browser does not hold: shown as locked, not changed here
   const locked = read.code === 'fields_locked';
-  const loading = !known && read.code === null;
-  const failed = !known && read.code !== null && !locked;
-  const [dialog, setDialog] = useState<'fields' | null>(null);
   const defs = topic === null ? [] : (byTopic.get(topic) ?? []);
-  const shown = defs.filter((def) => def.archived !== true || set.values[def.id] !== undefined);
   const own = new Set(defs.map((def) => def.id));
+  const shown = defs
+    .filter((def) => def.archived !== true || set.values[def.id] !== undefined)
+    .map((def): CustomLine => ({ own: true, field: def.id, def, value: set.values[def.id] }));
   // a value of a field the topic does not define: named by the topic that defines it, if any
-  const elsewhere = Object.entries(set.values).flatMap(([field, value]) => {
+  const elsewhere = Object.entries(set.values).flatMap(([field, value]): readonly CustomLine[] => {
     if (own.has(field)) return [];
     const def = [...byTopic.values()].flat().find((item) => item.id === field) ?? null;
-    return [{ field, value, def }];
+    return [{ own: false, field, value, def }];
   });
+  return {
+    topic,
+    /** Every line; the fields of the topic only once the values are known. */
+    lines: known ? [...shown, ...elsewhere] : elsewhere,
+    known,
+    locked,
+    /** Why the read failed, null while it runs, once it is known and while it is locked. */
+    code: known || locked ? null : read.code,
+  };
+}
+
+/** One line of the custom fields as a group of a `<dl>`. */
+export function CustomFieldLine({
+  row,
+  line,
+  writer,
+}: {
+  readonly row: TaskRow;
+  readonly line: CustomLine;
+  readonly writer: boolean;
+}) {
+  const { app } = useAppEnv();
+  const { t } = useI18n();
+  if (line.own)
+    return (
+      <FieldLine
+        row={row}
+        topic={taskTopic(row)!}
+        def={line.def}
+        value={line.value}
+        writer={writer}
+        onSave={async (value) => {
+          await editTaskFields(app.tasks, row, (current) => withValue(current, line.def.id, value));
+        }}
+      />
+    );
+  return (
+    <div className="flex min-w-0 flex-col gap-2" data-testid="task.custom.other" data-field={line.field}>
+      <dt className={FACT_LABEL}>{line.def?.name ?? t('ticketing.field.unknown')}</dt>
+      <dd className={FACT_VALUE}>{valueText(t, line.def, line.value)}</dd>
+    </div>
+  );
+}
+
+export function TaskCustomFields({ row, writer }: { readonly row: TaskRow; readonly writer: boolean }) {
+  const { t, error } = useI18n();
+  const id = useId();
+  const org = row.org_id;
+  const topics = useTopics(org);
+  const { topic, lines, known, locked, code } = useCustomLines(row);
+  const [dialog, setDialog] = useState<'fields' | null>(null);
+  // ten lines in all, those of the topic first; every one is on the list page
+  const first = lines.slice(0, OVERVIEW_LIMIT);
+  const shown = first.filter((line) => line.own);
+  const elsewhere = first.filter((line) => !line.own);
   return (
     <div className="flex min-w-0 flex-col gap-4 border-t border-gray-200 pt-4" data-testid="task.custom">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -320,35 +379,25 @@ export function TaskCustomFields({ row, writer }: { readonly row: TaskRow; reado
           {t('ticketing.custom.locked')}
         </p>
       )}
-      {loading && (
+      {!known && !locked && code === null && (
         <p className="text-sm text-gray-700" role="status" data-testid="task.custom.loading">
           {t('ticketing.custom.loading')}
         </p>
       )}
-      {failed && (
-        <p className="text-sm text-red-800" role="alert" data-testid="task.custom.failed" data-code={read.code}>
-          {t('ticketing.custom.failed', { reason: error(read.code!).title })}
+      {code !== null && (
+        <p className="text-sm text-red-800" role="alert" data-testid="task.custom.failed" data-code={code}>
+          {t('ticketing.custom.failed', { reason: error(code).title })}
         </p>
       )}
-      {known && shown.length === 0 && elsewhere.length === 0 && (
+      {known && lines.length === 0 && (
         <p className="text-sm text-gray-700" data-testid="task.custom.empty">
           {topic === null ? t('ticketing.custom.no-topic') : t('ticketing.custom.none')}
         </p>
       )}
-      {known && shown.length > 0 && (
+      {shown.length > 0 && (
         <dl className={FACTS} aria-labelledby={`${id}-fields`}>
-          {shown.map((def) => (
-            <FieldLine
-              key={def.id}
-              row={row}
-              topic={topic!}
-              def={def}
-              value={set.values[def.id]}
-              writer={writer}
-              onSave={async (value) => {
-                await editTaskFields(app.tasks, row, (current) => withValue(current, def.id, value));
-              }}
-            />
+          {shown.map((line) => (
+            <CustomFieldLine key={line.field} row={row} line={line} writer={writer} />
           ))}
         </dl>
       )}
@@ -356,19 +405,21 @@ export function TaskCustomFields({ row, writer }: { readonly row: TaskRow; reado
         <div className="flex flex-col gap-1" data-testid="task.custom.elsewhere">
           <h4 className="text-sm font-semibold text-gray-900">{t('ticketing.custom.elsewhere')}</h4>
           <dl className={FACTS}>
-            {elsewhere.map(({ field, value, def }) => (
-              <div
-                key={field}
-                className="flex min-w-0 flex-col gap-2"
-                data-testid="task.custom.other"
-                data-field={field}
-              >
-                <dt className={FACT_LABEL}>{def?.name ?? t('ticketing.field.unknown')}</dt>
-                <dd className={FACT_VALUE}>{valueText(t, def, value)}</dd>
-              </div>
+            {elsewhere.map((line) => (
+              <CustomFieldLine key={line.field} row={row} line={line} writer={writer} />
             ))}
           </dl>
         </div>
+      )}
+      {lines.length > OVERVIEW_LIMIT && (
+        // the values are sealed: the hub cannot count them, so the link names no number
+        <Link
+          className={`${LINK} self-start text-sm`}
+          to={`/o/${encodeURIComponent(org)}/t/${encodeURIComponent(row.task_id)}/fields`}
+          data-testid="task.custom.show-all"
+        >
+          {t('ticketing.custom.show-all')}
+        </Link>
       )}
     </div>
   );
