@@ -19,12 +19,12 @@ import { meOrgs } from '../../../core/account/session';
 import {
   type Entry,
   type EntryFilter,
-  findOwner,
   LISTS,
   type ListFile,
   type ListName,
-  type OwnerFound,
+  type OwnerOutcome,
   type OwnerPage,
+  readOwner,
   type OwnerRepo,
   PULL_STATES,
   type PullState,
@@ -436,8 +436,11 @@ function Owner({ page }: { readonly page: OwnerPage }) {
   );
 }
 
-/** What the page shows: `kept` are the organizations whose newest read failed and whose page is of another one. */
-interface Shown extends OwnerFound {
+/** What the page shows, in the order of the organizations: `failed` are those whose newest read failed, `kept` the ones
+ *  of them with a page of an older read. */
+interface Shown {
+  readonly pages: readonly OwnerPage[];
+  readonly failed: readonly { readonly org: string; readonly code: string }[];
   readonly kept: readonly string[];
 }
 
@@ -449,63 +452,62 @@ interface Reads {
 }
 
 /** `before` with what the read number `read` brought; the order in which reads are answered makes no difference. */
-function add(before: ReadonlyMap<string, Reads>, found: OwnerFound, orgs: readonly string[], read: number) {
-  return new Map(
-    orgs.map((org): [string, Reads] => {
-      const { answer, failure } = before.get(org) ?? { answer: null, failure: null };
-      const failed = found.failed.find((item) => item.org === org);
-      if (failed !== undefined)
-        return [
-          org,
-          { answer, failure: failure !== null && failure.read > read ? failure : { read, code: failed.code } },
-        ];
-      const page = found.pages.find((item) => item.org === org) ?? null;
-      return [org, { answer: answer !== null && answer.read > read ? answer : { read, page }, failure }];
-    }),
-  );
+function add({ answer, failure }: Reads, outcome: OwnerOutcome, read: number): Reads {
+  if ('code' in outcome)
+    return { answer, failure: failure !== null && failure.read > read ? failure : { read, code: outcome.code } };
+  return { answer: answer !== null && answer.read > read ? answer : { read, page: outcome.page }, failure };
 }
 
-/** The newest answer of each organization, and the failure of those whose newest read failed after it. So an older page
- *  still fills the place of a failed read, and never the one of an organization that no longer knows the owner. */
-function show(reads: ReadonlyMap<string, Reads>): Shown {
-  const all = [...reads];
-  const failed = all.flatMap(([org, { answer, failure }]) =>
-    failure !== null && failure.read > (answer?.read ?? 0) ? [{ org, code: failure.code }] : [],
-  );
-  const pages = all.flatMap(([, { answer }]) => answer?.page ?? []);
-  return {
-    pages,
-    failed,
-    kept: failed.map((item) => item.org).filter((org) => pages.some((page) => page.org === org)),
-  };
+/** The newest answer of each organization, and the failure of those whose newest read failed after it; null until each
+ *  of them is known. So an older page still fills the place of a failed read, and never the one of an organization that
+ *  no longer knows the owner. */
+function show(reads: ReadonlyMap<string, Reads>, orgs: readonly string[]): Shown | null {
+  const pages: OwnerPage[] = [];
+  const failed: { org: string; code: string }[] = [];
+  const kept: string[] = [];
+  for (const org of orgs) {
+    const known = reads.get(org);
+    if (known === undefined) return null;
+    const { answer, failure } = known;
+    const page = answer?.page ?? null;
+    if (page !== null) pages.push(page);
+    if (failure === null || failure.read < (answer?.read ?? 0)) continue;
+    failed.push({ org, code: failure.code });
+    if (page !== null) kept.push(org);
+  }
+  return { pages, failed, kept };
 }
 
-/** What the page shows of the owner (`show`); it stays while a live frame reads again. */
+const NOTHING: ReadonlyMap<string, Reads> = new Map();
+
+/** What the page shows of the owner (`show`); it stays while a live frame reads again. Each organization counts as soon
+ *  as it answers, and an answer to a read of an earlier visit (another owner or other organizations since) never. */
 function useOwner(owner: string, orgs: string | null): { readonly found: Shown | null; readonly retry: () => void } {
   const { app } = useAppEnv();
   const changes = useAnyChange(orgs);
   const [attempt, setAttempt] = useState(0);
   const subject = `${owner} ${orgs ?? ''}`;
-  const [answer, setAnswer] = useState<{ subject: string; reads: ReadonlyMap<string, Reads> } | null>(null);
-  const newest = useRef({ subject, asked: 0 });
+  const each = useMemo(() => (orgs === null || orgs === '' ? [] : orgs.split(' ')), [orgs]);
+  const [known, setKnown] = useState<{ subject: string; reads: ReadonlyMap<string, Reads> } | null>(null);
+  const visit = useRef({ subject });
+  const asked = useRef(0);
   useEffect(() => {
-    if (orgs === null) return;
-    const asked = newest.current.asked + 1;
-    newest.current = { subject, asked };
-    const each = orgs === '' ? [] : orgs.split(' ');
-    void findOwner(app.tasks, each, owner).then((found) => {
-      if (newest.current.subject !== subject) return;
-      setAnswer((last) => ({
-        subject,
-        reads: add(last !== null && last.subject === subject ? last.reads : new Map(), found, each, asked),
-      }));
-    });
-  }, [app, owner, orgs, subject, changes, attempt]);
+    if (visit.current.subject !== subject) visit.current = { subject };
+    const here = visit.current;
+    const read = (asked.current += 1);
+    for (const org of each)
+      void readOwner(app.tasks, org, owner).then((outcome) => {
+        if (visit.current !== here) return;
+        setKnown((last) => {
+          const reads = last !== null && last.subject === subject ? last.reads : NOTHING;
+          const before = reads.get(org) ?? { answer: null, failure: null };
+          return { subject, reads: new Map(reads).set(org, add(before, outcome, read)) };
+        });
+      });
+  }, [app, owner, each, subject, changes, attempt]);
   const retry = useCallback(() => setAttempt((value) => value + 1), []);
-  const found = useMemo(
-    () => (answer !== null && answer.subject === subject ? show(answer.reads) : null),
-    [answer, subject],
-  );
+  const reads = known !== null && known.subject === subject ? known.reads : NOTHING;
+  const found = useMemo(() => (orgs === null ? null : show(reads, each)), [orgs, reads, each]);
   return { found, retry };
 }
 
