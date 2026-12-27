@@ -108,6 +108,7 @@ from __future__ import annotations
 import re
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass, replace
+from itertools import pairwise
 from typing import Any
 
 from agent_cli.a38_review import looks_like_review, mixes_report_and_review
@@ -796,7 +797,7 @@ def _unfilled(lines: list[str], rule: Rule) -> list[Broken]:
     (`rule.both`): a label counts as filled when a line that is no label follows it."""
     if not rule.both:
         return []
-    filled = {label for label, line in zip(lines, lines[1:], strict=False) if line not in (EN, DE)}
+    filled = {label for label, line in pairwise(lines) if line not in (EN, DE)}
     found = [] if EN in filled else [_missing(rule)]
     if DE not in filled:
         found.append(_no_german(rule) if DE in lines else _no_block(rule))
