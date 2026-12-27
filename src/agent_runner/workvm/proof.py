@@ -14,9 +14,10 @@ and connected, and no work VM started. So an update ends green only after the ru
 A device that is not ready yet - the start reconciliation, a watcher that was just reloaded, no room for the VM - is
 looked at again every `RETRY_S` for `SETTLE_S`; then the last cause is the answer (`CAUSES`).
 
-Test runs outlive the update and hold their VMs for up to 88 minutes (ADR-3021). When there is no room for the proof's
-VM, but there would be with the room of those VMs (`WorkVms.held_by_runs`), and the boundary holds at a last fresh look,
-the answer is `OCCUPIED`: no fault of the device, so it stops no rollout; that a new work VM starts is then not proven.
+Test runs outlive the update and hold their VMs for up to 88 minutes (ADR-3021). When the proof's VM was refused for
+RAM, disk or a slot, but there would be room with what those VMs measurably hold (`WorkVms.held_by_runs`), and the
+boundary holds at a last fresh look, the answer is `OCCUPIED`: no fault of the device, so it stops no rollout; that a
+new work VM starts is then not proven. Every other refusal, a busy CPU too, stays `no_room`.
 """
 
 from __future__ import annotations
@@ -30,7 +31,7 @@ from psycopg import Connection
 from agent_runner.crypto.ids import uuid7
 from agent_runner.operations.extensions import OperationFailed
 from agent_runner.workvm import records
-from agent_runner.workvm.manager import WorkVms
+from agent_runner.workvm.manager import NoRoom, WorkVms
 from agent_runner.workvm.records import WorkVm
 
 REQUEST_KEY = "workvm_proof_request"
@@ -108,14 +109,14 @@ async def prove(workvms: WorkVms, request: str) -> str | None:
     `OCCUPIED` (module docstring)."""
     until = workvms.deps.now() + timedelta(seconds=SETTLE_S)
     while True:
-        cause = await _unready(workvms)
+        cause, refusal = await _unready(workvms), None
         if cause is None:
             found = await _start(workvms, request)
             if isinstance(found, WorkVm):
                 break
-            cause = found
+            cause, refusal = found
         if workvms.deps.now() >= until:
-            if cause == "no_room" and await workvms.held_by_runs(PROOF_CPUS):
+            if await workvms.held_by_runs(PROOF_CPUS, refusal):
                 return OCCUPIED if await _boundary(workvms) else "boundary"
             return cause
         await workvms.deps.sleep(RETRY_S)
@@ -156,9 +157,11 @@ async def _unready(workvms: WorkVms) -> str | None:
     return cause
 
 
-async def _start(workvms: WorkVms, request: str) -> WorkVm | str:
+async def _start(workvms: WorkVms, request: str) -> WorkVm | tuple[str, str | None]:
+    """The running VM, else the cause and, for a start that found no room, what refused it (`NoRoom.reason`)."""
     try:
         return await workvms.obtain_login(request, cpus=PROOF_CPUS)
     except OperationFailed as failed:
-        workvms.deps.log(f"runner.workvm proof_start_failed error={failed.code}")
-        return "no_room" if failed.code == "timeout" else "start"
+        refusal = failed.reason if isinstance(failed, NoRoom) else None
+        workvms.deps.log(f"runner.workvm proof_start_failed error={failed.code} held_back={refusal or NONE}")
+        return "no_room" if failed.code == "timeout" else "start", refusal

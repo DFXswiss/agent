@@ -5,7 +5,8 @@
 | the boundary holds, a work VM starts and answers, the boundary still holds | proven, the VM is gone |
 | the boundary does not hold, before the start or beside the running VM | `boundary` |
 | no slots, no image, no volume, no room, a VM that does not start, a daemon that still reconciles | that cause |
-| no room, because test runs that outlived the restart hold it, and the boundary holds | `test_runs`, no fault |
+| test runs that outlived the restart hold the missing RAM, disk or slot, the boundary holds | `test_runs`, no fault |
+| the CPU refuses the VM, or their VMs hold too little or an unknown part | `no_room` |
 | warm reserve VMs are ready, but no new VM starts | `start` |
 | the VM cannot be deleted | `delete`; proven once the sweep deleted it |
 | the device settles meanwhile | asked again, then proven |
@@ -28,9 +29,12 @@ import pytest
 from psycopg.rows import dict_row
 
 from agent_runner.cli import run_cli
+from agent_runner.metrics.workvm import PROC_ARGV
 from agent_runner.store.cluster import ClusterTools
 from agent_runner.store.migrate import migrate
+from agent_runner.vm import diskfit
 from agent_runner.workvm import cli, firewall, proof, records, service
+from agent_runner.workvm.jobs import ShellResult
 from agent_runner.workvm.manager import WorkVms
 
 from .kit import SESSION, World
@@ -121,39 +125,81 @@ def test_each_other_cause_is_named(world: World, cause: str) -> None:
 @pytest.mark.parametrize(
     ("case", "answer"),
     [
-        ("held", proof.OCCUPIED),
+        ("memory", proof.OCCUPIED),
+        ("standalone", proof.OCCUPIED),
         ("disk", proof.OCCUPIED),
+        ("slot", proof.OCCUPIED),
         ("boundary", "boundary"),
-        ("small", "no_room"),
-        ("no_disk", "no_room"),
+        ("cpu", "no_room"),
+        ("untouched", "no_room"),
+        ("silent", "no_room"),
+        ("unwritten", "no_room"),
         ("gone", "no_room"),
     ],
 )
 def test_only_test_runs_that_hold_the_missing_room_are_no_fault_of_the_device(
     world: World, case: str, answer: str
 ) -> None:
-    """Test runs outlive the restart (ADR-3021). A device that lacks more room than they hold has a fault, and so has
-    one whose boundary does not hold at the last look."""
-    vm = dataclasses.replace(ROW, scope="run", session_id=SESSION, memory_mib=1024 if case == "small" else 65536)
+    """Test runs outlive the restart (ADR-3021). A device that lacks more room than their VMs really hold - never their
+    configured size - has a fault, and so has one whose CPU refuses the VM (`cpu`: a free slot, enough RAM and disk, an
+    idle kept VM) or whose boundary does not hold at the last look."""
+    vm = dataclasses.replace(ROW, scope="run", session_id=SESSION, memory_mib=65536, disk_gib=200)
+    refusal = {"standalone": "memory", "boundary": "memory", "untouched": "memory", "silent": "memory"}
+    refusal |= {"gone": "memory", "unwritten": "disk"}
+    settled: list[str | None] = []
 
     async def look() -> bool:
-        late = sum(world.sleeps) >= proof.SETTLE_S and world.logs[-1].startswith(FAILED_START)
-        return case != "boundary" or not late
+        return case != "boundary" or not settled
+
+    async def connected(_request: Any) -> str:
+        raise AssertionError("a login VM asks the hub for no ticket")
+
+    async def busy() -> float:
+        return 1.0
+
+    async def shell(argv: Any, **_limits: Any) -> ShellResult:
+        assert argv == PROC_ARGV
+        free_kib = (65 if case == "untouched" else 32) * 1024**2
+        text = f"MemTotal: {66 * 1024**2} kB\nMemFree: {free_kib} kB\nMemAvailable: {60 * 1024**2} kB\n"
+        return ShellResult(255 if case == "silent" else 0, text.encode(), False)
+
+    async def disk_measured(_pool_gib: int) -> diskfit.Figures:
+        """At the reserve (`disk`, `unwritten`), else with room; the VM wrote 30 GiB or 1 GiB beside its base."""
+        free = diskfit.RESERVE_MIN_MIB * diskfit.MIB + (0 if case in ("disk", "unwritten") else 100 * diskfit.GIB)
+        wrote = (1 if case == "unwritten" else 30) * diskfit.GIB
+        disk = diskfit.Disk(200 * diskfit.GIB, 5 * diskfit.GIB + wrote, True, 5 * diskfit.GIB, vm.lima_name)
+        return diskfit.figures(free, None, [disk]) or pytest.fail("no figures")
 
     async def body(vms: WorkVms) -> str | None:
         vms.reconciled = True
         vms.deps.boundary_look = look
-        if case in ("disk", "no_disk"):
-            world.disk_free_gib = 0
-        else:
+        vms.deps.shell_for = lambda _vm: shell
+        vms.deps.disk_measured = disk_measured
+        if case != "standalone":
+            vms.deps.start_request = connected
+        if case == "cpu":
+            vms.deps.admission.cpu_load = busy
+            vms.deps.admission.cpu_load_max = 0.85
+        elif case not in ("disk", "unwritten", "slot"):
             world.free_mib = 0
         if case != "gone":
-            await records.insert(vms.deps.db, dataclasses.replace(vm, disk_gib=1 if case == "no_disk" else 200))
+            await records.insert(vms.deps.db, vm)
         vms.kept_runs.add(vm.id)
+        judge = vms.held_by_runs
+
+        async def held(cpus: int, reason: str | None) -> bool:
+            settled.append(reason)
+            return await judge(cpus, reason)
+
+        vms.held_by_runs = held  # type: ignore[method-assign]
         return await proof.prove(vms, REQUEST)
 
+    if case == "slot":
+        world.settings = dataclasses.replace(world.settings, slots=1)
     assert world.run(body) == answer
+    assert settled == [refusal.get(case, case)]
     assert sum(world.sleeps) >= proof.SETTLE_S
+    assert world.logs[-1] == f"{FAILED_START} error=timeout held_back={settled[0]}"
 
 
 def test_a_ready_reserve_vm_is_no_proof_that_one_starts(world: World) -> None:

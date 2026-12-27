@@ -1184,7 +1184,7 @@ def disk_measured_of(
                 if boots:
                     starting.append((diskfit.start_gib(gib), on_work))
                 shared = None if base is None else found.get(base)
-                disks.append(diskfit.Disk(gib * GIB_BYTES, found.get(name), work_volume=on_work, shared_bytes=shared))
+                disks.append(diskfit.Disk(gib * GIB_BYTES, found.get(name), on_work, shared, name))
         # the container's size from the same read (FREE-FIGURE.md): the whole of the hub's disk share, measured only
         return diskfit.figures(
             None if container is None else container[1],

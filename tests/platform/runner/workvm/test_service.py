@@ -1914,6 +1914,8 @@ def test_a_work_vm_and_a_pool_entry_count_what_they_wrote_once_beside_their_slot
         "disk_container_growth_mib": 92 * 1024,
         "disk_container_size_mib": 1000 * 1024,
     }
+    # what each disk's deletion gives back at least (the proof of an update, `WorkVms.held_by_runs`)
+    assert found.written_mib == {"agent-wvm-0000000a": 22 * 1024, "agent-pool": 1024, "agent-wvm-0000000b": 0}
     assert asked == [(0, ("agent-wvm-0000000a", "agent-pool", base)), (1, ("agent-wvm-0000000b", base))]
 
 
