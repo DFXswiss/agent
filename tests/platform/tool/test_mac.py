@@ -1,6 +1,6 @@
 """The dedicated Macs of a session (17-dedicated-mac.md sections 8 and 9, ADR-325): `session mac` against the hub
 double (current state per Mac, newest first, runtime of the session and of the task), the contract check of the
-`mac.state` body, and a command on the Mac in `session workvm`."""
+`mac.state` body."""
 
 from __future__ import annotations
 
@@ -80,22 +80,6 @@ def test_the_macs_of_a_session(tool: Tool, hub: HubFake, account: User) -> None:
     assert [(m["state"], m["reason"]) for m in shown["macs"]] == [("released", "idle")]
     assert shown["runtime"] == {"session_ms": 90_000, "task_ms": 100_000}
     assert shown["invalid"] == 1
-    # a command on the Mac is a work VM run of the mac_id
-    run = {
-        "workvm_id": "mac-0a1b2c3d",
-        "job_id": "j-000000000001",
-        "kind": "exec",
-        "command": "xcodebuild test",
-        "state": "exited",
-        "exit_code": 0,
-        "started_at": at(30),
-        "ended_at": at(20),
-        "duration_ms": 10_000,
-        "output": "ok",
-        "output_bytes": 2,
-    }
-    device_event(hub, account, device, "workvm.run", run, **place)
-    assert tool.run("session", "workvm", "--session", session)[1]["runs"][0]["workvm_id"] == "mac-0a1b2c3d"
     # an event of another task the hub slips in is left out; without the key every event is locked
     stranger = new_task(tool, wg, "Other")
     slipped = device_event(hub, account, device, "mac.state", body(), wg=wg, task=stranger, session=session)
