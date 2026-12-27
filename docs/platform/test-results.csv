@@ -27,7 +27,7 @@ hub/analysis and attachments,2026-12-27T11:49:42Z,465.821,4,fail,2027-01-10T00:0
 
 hub/attention,2026-12-27T07:48:11Z,179.541,4,pass,
 
-hub/audit,2026-12-27T13:16:35Z,231.017,4,pass,
+hub/audit,2026-12-27T10:43:13Z,127.428,4,pass,
 
 hub/auth,2026-12-27T08:45:11Z,146.198,8,pass,
 
@@ -97,7 +97,7 @@ hub/credentials: own login occupancy,2026-12-24T20:52:10Z,181.125,4,pass,
 
 hub/credentials: program login,2026-12-25T02:30:06Z,248.329,4,pass,
 
-hub/crypto and db,2026-12-27T12:06:19Z,209.154,4,pass,
+hub/crypto and db,2026-12-27T11:55:45Z,273.359,4,pass,
 
 hub/dates and events,2026-12-27T09:01:57Z,248.453,4,pass,
 
@@ -157,7 +157,7 @@ hub/monitoring: capacity and delivery,2026-12-27T06:17:16Z,423.862,4,fail,2027-0
 
 hub/monitoring: fleet and devices,2026-12-27T06:22:04Z,324.315,4,fail,2027-01-10T00:00:00Z
 
-hub/monitoring: github,2026-12-27T13:10:30Z,468.108,4,pass,
+hub/monitoring: github,2026-12-26T12:03:42Z,233.589,2,pass,
 
 hub/moved target,2026-12-24T18:01:54Z,113.140,8,pass,
 
@@ -395,7 +395,7 @@ tool/community and mail,2026-12-27T03:57:48Z,175.922,2,pass,
 
 tool/devices,2026-12-27T06:59:33Z,176.743,4,pass,
 
-tool/github,2026-12-27T11:58:50Z,227.026,4,pass,
+tool/github,2026-12-27T08:49:59Z,182.739,8,pass,
 
 tool/identity and keys,2026-12-27T09:52:11Z,112.835,4,pass,
 
@@ -425,7 +425,7 @@ web core/costs and subscriptions,2026-12-27T06:32:24Z,10.761,4,pass,
 
 web core/crypto and log,2026-12-26T18:47:33Z,24.127,4,pass,
 
-web core/monitoring and release,2026-12-27T12:01:24Z,1.731,4,pass,
+web core/monitoring and release,2026-12-27T08:52:56Z,1.578,8,pass,
 
 web core/net and store,2026-12-27T08:53:09Z,1.049,8,pass,
 
@@ -467,7 +467,7 @@ web e2e volume/devices and monitoring,2026-12-27T07:22:11Z,354.457,4,pass,
 
 web e2e volume/github and pulls,2026-12-27T09:45:14Z,588.355,4,pass,
 
-web e2e volume/home and overview,2026-12-27T12:14:47Z,404.872,4,pass,
+web e2e volume/home and overview,2026-12-27T05:57:27Z,381.646,4,pass,
 
 web e2e volume/organization,2026-12-27T01:50:14Z,754.911,8,pass,
 
@@ -503,7 +503,7 @@ web e2e/work management,2026-12-27T00:17:29Z,427.978,4,pass,
 
 web ui/agents and chat,2026-12-27T11:18:02Z,12.052,4,pass,
 
-web ui/basics,2026-12-27T13:29:21Z,99.824,4,pass,
+web ui/basics,2026-12-27T12:38:38Z,84.751,4,pass,
 
 web ui/calm pages and shell,2026-12-27T08:53:24Z,4.578,8,pass,
 
