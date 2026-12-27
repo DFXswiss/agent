@@ -23,6 +23,8 @@ standard library, so the script runs without an installed hub.
 - **A list of test runs or response times** (`LISTS`, the same paths in every repository): judged row by row over the
   four contents (`rows_kept`). A row the pull request did not change is the base's; one only the pull request changed is
   its own; of one both changed the newer run stands there.
+- **An entry of such a list** (`is_entry`, ADR-3245) that the reviewed change removed and the later one does not name:
+  the base branch removed it as well. Only an entry no row needs any more is ever removed, so both did the same.
 - Everything else, a conflict resolution in any other file included, is another change.
 """
 
@@ -171,6 +173,11 @@ def _places(text: list[str], part: list[str]) -> list[int]:
     return [at for at in starts if text[at] == part[0] and text[at : at + len(part)] == part]
 
 
+def is_entry(name: str) -> bool:
+    """Whether a path is an entry in the folder of a list (`agent_hub.pulls.list_entries`)."""
+    return name.endswith(".csv") and f"{name.rpartition('/')[0]}.csv" in LISTS
+
+
 def _alike(before: File, after: File) -> bool:
     return (before.status, before.previous) == (after.status, after.previous)
 
@@ -202,6 +209,8 @@ def difference(before: Sequence[File], after: Sequence[File], entries: Mapping[s
     rows: list[str] = []
     moved: list[File] = []
     for name in sorted(first.keys() | second.keys()):
+        if name not in second and first[name].status == "removed" and is_entry(name):
+            continue
         if name not in shared or not same_modes(entries[name]):
             changed.append(name)
             continue

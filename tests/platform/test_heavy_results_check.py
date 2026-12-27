@@ -658,7 +658,13 @@ def test_a_commit_is_judged_by_its_own_files(repository: Repository, tmp_path_fa
     repository.rows[ONE] = f"{FRESH},{RUN[:-4]}fail"
     failed = repository.commit()
     elsewhere, url = tmp_path_factory.mktemp("elsewhere"), repository.root.as_uri()
-    for commit, code in ((passed, 0), (failed, 1)):
+    # an entry beside the file counts as well (ADR-3245), a newer one over the row of the file
+    entry = f"{RESULTS.removesuffix('.csv')}/20261224T110000Z-0011aabb.csv"
+    repository.write(entry, f"2026-12-24T10:59:00Z,1.000,4,pass,,{ONE}\n")
+    renewed = repository.commit()
+    repository.write(entry, "of another form\n")
+    unreadable = repository.commit()
+    for commit, code in ((passed, 0), (failed, 1), (renewed, 0), (unreadable, 2)):
         assert check.main(["--commit", commit, "--url", url], elsewhere, NOW) == code
     assert list(elsewhere.iterdir()) == []
 

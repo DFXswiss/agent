@@ -1,0 +1,74 @@
+# ADR-3245: Two branches never conflict in a result list
+
+Status: Accepted (2026-12-27), on the owner's order of that day.
+It amends [ADR-2777](2777-a-row-of-the-two-lists-can-be-ignored-until-a-time.md) point 7, [ADR-2784](2784-the-hub-reads-the-lists-of-test-runs-and-response-times.md) points 3, 4 and 7, [ADR-2852](2852-the-hub-measures-develop-every-night.md) point 8 and [ADR-2930](2930-a-review-stays-valid-when-the-head-only-takes-develop-in.md).
+[ADR-3037](3037-the-platform-merges-the-generated-lists-by-their-rows.md) stays for the lists of other repositories and for branches from before this decision.
+
+- [KONZEPT](../KONZEPT.md): [E-54](../KONZEPT.md#e-54), [E-76](../KONZEPT.md#e-76), [E-87](../KONZEPT.md#e-87)
+- Deviates from DESIGN.md: no
+- Summary: A renewed row of the list of the test runs or of the response times is a small file of its own that nobody changes afterwards.
+  The list is the old file with these entries, and the newest run of a row counts, whatever the order of the merges.
+
+(Numbered after its pull request, `adr/README.md`.)
+
+## Context
+
+- The goal of the order: a merge of one pull request into develop never makes another one unmergeable on GitHub only because both entered or renewed rows of a result list.
+- The last 50 merges into develop before this decision (2026-12-27, 07:20 to 09:35 UTC) show the size of it, read from the rows' own times and the squashed commits:
+  - 48 of the 50 changed the list of the test runs and 19 the one of the response times.
+  - In 25 of them another merge renewed a row they had entered themselves before they were merged, 59 times in all.
+  - Most often it was the row `hub/pulls` (8), then `hub/merging` and `hub/agents` (5 each) and `hub/subscriptions` (3).
+- The blank line between two rows already keeps neighbouring rows apart, and neither list has a counter, a common time or a generated order that changes with every row.
+  So the one cause left is the same row, renewed on both sides.
+- [ADR-3037](3037-the-platform-merges-the-generated-lists-by-their-rows.md) and [ADR-2930](2930-a-review-stays-valid-when-the-head-only-takes-develop-in.md) repair such a conflict and keep the reviews.
+  Until then GitHub calls the pull request unmergeable, and it needs a new head with new light checks.
+
+## Decision
+
+1. **An entry is a file.**
+   The two CSV files stay as they are.
+   Beside each lies a folder of its name without `.csv`, and whoever enters rows adds one file to it: `<time of the entry>-<random>.csv`, one line per row, without a header.
+   Nobody changes such a file, so git has nothing to merge.
+2. **The list is the file with its entries** (`scripts/list_entries.py`).
+   The newest run of a row counts; of two with the same time the worse one stays.
+   A run more than five minutes ahead of its own entry comes from a wrong clock and counts as none.
+3. **`ignored_until` follows the run.**
+   A good run takes it back, and `0` in an entry takes it back by hand.
+   A bad run leaves it and repeats it in its own line, so an older good run of another branch does not take it back.
+   `new` in that column gives a row that never ran, `gone` takes a row away.
+4. **The time stands first in a line and the name last.**
+   git takes a removed and an added file for one renamed file when half of it is the same, compared in pieces of 64 bytes, and two branches that rename one file differently do conflict.
+   With the time in front this needs lines of at least 128 bytes; the longest line of the two lists is shorter, and a test holds that.
+5. **Every call tidies a little.**
+   It removes at most ten of the oldest entries no row needs any more, and none beside a line of that length.
+   Two branches may remove the same file, and no order of merges loses the newest run.
+6. **Every reader reads both**: the scripts of the lists, the check of the touched runs and endpoints, the release gate and the hub.
+   A run counts as one of the branch when the branch added its entry.
+   The hub asks for the ID of the folder in the query it sends anyway, and reads the entries in the one query that reads the file.
+   Its tables, routes and pages stay as they are.
+7. **The measuring run of develop alone writes the CSV files** ([ADR-2852](2852-the-hub-measures-develop-every-night.md)).
+   Its VM writes the list with its entries into the file, and the hub takes over the lines of the rows it measured, as before.
+   A row only an entry has gets its line then.
+   There is one such pull request at a time, so it conflicts with nothing.
+8. **A removed entry voids no review.**
+   When the pull request removed an entry and the base branch removed it too, that is no change of the pull request ([ADR-2930](2930-a-review-stays-valid-when-the-head-only-takes-develop-in.md)).
+9. A branch from before this decision that renewed a row in the CSV file stays valid, and its rows count as before.
+   It is the last kind of branch that can still conflict there.
+10. A value of a test VM that is newer than one of production now counts without a conflict that would have named it.
+    `--keep-production` keeps the production value when the row is entered, as before.
+
+## Consequences
+
+- A pull request shows its renewed rows as one new file of a few lines.
+- `python3 scripts/last_test_results.py --show` and `python3 scripts/response_times.py --show` print the whole list; the CSV file alone is no longer the newest state.
+- The folder holds about as many files as there are rows renewed since the last measuring run, and the hub refuses more than 3,000.
+- A script that writes a CSV file without a row writes it as a whole, so the workflow `heavy-results` works as before.
+
+## Alternatives considered
+
+- **`merge=union` in `.gitattributes`**: tried on GitHub with two branches that renewed one row (#3246).
+  GitHub does not use it for its merge and called the pull request unmergeable, and a local merge would leave the row twice.
+- **One file per row**: the same row on both sides still conflicts, so it changes nothing about the measured cause.
+- **The results in the hub, outside the repository**: no conflict either, but a branch, the light check and the release gate would need the hub to judge a commit.
+  It needs a new write access for sessions and workflows, a table and routes, and a result would no longer be part of the reviewed change.
+- **Only the repair of ADR-3037 and ADR-2930**: every conflict still costs a new head, new light checks and the time until then.

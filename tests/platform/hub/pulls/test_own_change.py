@@ -230,6 +230,18 @@ def test_a_list_is_left_to_its_rows_in_every_repository() -> None:
         assert difference([before], [before]) == Difference((), (), ())
 
 
+def test_an_entry_both_removed_is_no_change() -> None:
+    """The reviewed change removed an entry no row needs any more, and so did the base before the merge of it."""
+    for name in own_change.LISTS:
+        entry = code(name=f"{name.removesuffix('.csv')}/20261227T080000Z-0011aabb.csv", status="removed")
+        assert difference([entry], []) == Difference((), (), ())
+        assert difference([], [entry]) == Difference((entry.name,), (), ())
+        added = code(name=entry.name, status="added")
+        assert difference([added], []) == Difference((entry.name,), (), ())
+    other = code(name="docs/other/20261227T080000Z-0011aabb.csv", status="removed")
+    assert difference([other], []) == Difference((other.name,), (), ())
+
+
 BASE, OWN = rows(run("a", 1), run("b", 1)), rows(run("a", 10), run("b", 1))
 """The reviewed head renewed the row `a`."""
 
