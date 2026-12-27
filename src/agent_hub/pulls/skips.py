@@ -85,9 +85,7 @@ _GUARD = re.compile(rb"[ \t}]*(?:if|elif|else|case|switch|catch|except)\b")
 _CLOSER = re.compile(rb"[ \t]*[)\]}]")
 """A line that ends what a line of the same indent above it began, as the last one of a condition over several lines."""
 _STRING = rb"(?:\\.)++|'[^'\\\n]*+(?:\\.[^'\\\n]*+)*+'" + rb'|"[^"\\\n]*+(?:\\.[^"\\\n]*+)*+"'
-_SCRIPT_ASIDE = re.compile(
-    _STRING + rb"|`[^`\\\n]*+(?:\\.[^`\\\n]*+)*+`|//[^\n]*+|(?<!\S)/\*[^*]*+(?:\*(?!/)[^*]*+)*+(?:\*/)?", re.DOTALL
-)
+_SCRIPT_ASIDE = re.compile(_STRING + rb"|//[^\n]*+|(?<!\S)/\*[^*]*+(?:\*(?!/)[^*]*+)*+(?:\*/)?", re.DOTALL)
 _PYTHON_ASIDE = re.compile(
     rb"'''[^'\\]*+(?:(?:\\.|'(?!''))[^'\\]*+)*+(?:''')?|"
     + rb'"""[^"\\]*+(?:(?:\\.|"(?!""))[^"\\]*+)*+(?:""")?|'
@@ -96,9 +94,9 @@ _PYTHON_ASIDE = re.compile(
     re.DOTALL,
 )
 """The comments and strings of a language. A string on one line stays; it is matched so that nothing in it looks like a
-comment. A quote its line does not close opens nothing: an apostrophe in a text or a regular expression, an end of a
-template literal over several lines. A `/*` nothing closes is no comment either (`_blank`); one in such a template that
-a later `*/` closes is still taken for a comment.
+comment. A quote its line does not close opens nothing, such as an apostrophe in a text or a regular expression. A `/*`
+nothing closes is no comment either (`_blank`). A template literal is not matched, because no line says whether a
+backtick opens or ends one: a `/*` in it that a later `*/` closes is taken for a comment.
 
 A search holds every other thread of the hub (E-87), so these patterns never go back (`*+`): a line is read at most once
 more for each kind of quote, because an escaped quote opens nothing. `_PYTHON` has no such bound: its time grows with

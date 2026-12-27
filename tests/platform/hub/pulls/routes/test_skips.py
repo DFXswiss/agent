@@ -168,7 +168,8 @@ def test_what_nothing_closes_hides_neither_a_marker_nor_a_comment() -> None:
     assert found("const a = `one\n  /* two`;" + marker) == [(3, SKIP)]
     for line in ("const a = /'/;", "<b>don't</b>", "const a = `one\n  two`;", r"const a = /\'/;"):
         assert found(line + marker) == [(line.count("\n") + 2, SKIP)], line
-        assert found(f"{line} /* why{marker}\n*/") == [], line
+        # a backtick in the comment pairs with none before it
+        assert found(f"{line} /* why `x`{marker}\n*/{marker}") == [(line.count("\n") + 4, SKIP)], line
 
 
 def test_the_lines_of_a_string_enclose_nothing() -> None:
