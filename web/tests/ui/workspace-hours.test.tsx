@@ -198,6 +198,26 @@ describe('the token use per hour of the workspace', () => {
     cleanup();
   });
 
+  it('shows its loading state while the hub makes the figures, and then the bars', async () => {
+    const t = await world(true);
+    let made = false;
+    const none = { total: null, hours: null, people: null, categories: null };
+    t.client.on(ROUTE(t.org), () =>
+      made ? answer(t.me.id) : { ...answer(t.me.id), ...none, order: { id: 'a'.repeat(22), state: 'waiting' } },
+    );
+    page(t);
+    const section = await screen.findByTestId('subscriptions.hours');
+    await waitFor(() => expect(t.client.of(ROUTE(t.org)).length).toBeGreaterThan(1));
+    expect(t.client.of(ROUTE(t.org))[1]!.target).toBe(`${workspaceHoursTarget(t.org, DAY)}&order=${'a'.repeat(22)}`);
+    expect(within(section).getByTestId('subscriptions.hours.loading')).toBeInTheDocument();
+    expect(within(section).queryByTestId('uplot')).toBeNull();
+    made = true;
+    expect(await within(section).findByTestId('uplot')).toBeInTheDocument();
+    expect(within(section).queryByTestId('subscriptions.hours.loading')).toBeNull();
+    expect(within(section).queryByTestId('subscriptions.hours.failed')).toBeNull();
+    cleanup();
+  });
+
   it("names the hub's sum of further access kinds as one part", async () => {
     const t = await world(true);
     t.client.on(ROUTE(t.org), () => {

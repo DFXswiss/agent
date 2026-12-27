@@ -28,10 +28,10 @@ The span: `since` (required) and `until` (default now), at most 92 days (`agent_
 `until` is listed, oldest first, also an hour without use (`tokens` 0). A slot of five minutes (`outbox.SLOT`) lies in
 exactly one hour, so the figures are exact; the last hour counts only the slots before `until`.
 
-The figures come from the stored day rows (`agent_hub.subscriptions.usagedays`, ADR-2880) and equal the sums of the
-five-minute rows at every moment. With `partial` (`true`, SUB-HOURS-PREPARED) the hub reads a bounded number of rows
-whatever it has still to sum, and the answer says with `prepared` whether it holds every hour: false means that tokens
-may be missing. Without `partial` the answer has no `prepared` and misses nothing.
+The figures come from the stored day rows (`agent_hub.subscriptions.usagedays`, ADR-2880). The hub reads a bounded
+number of rows whatever it has still to sum, and every answer says with `prepared` whether it holds every hour
+(SUB-HOURS-PREPARED): then it equals the sums of the five-minute rows; false means that tokens may be missing. The
+answer is made after the request (`agent_hub.subscriptions.orders`, SUB-HOURS-ORDER).
 
 Numbers only: no person, no session, no subscription.
 """
@@ -39,7 +39,7 @@ Numbers only: no person, no session, no subscription.
 from __future__ import annotations
 
 from collections import defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID
@@ -111,36 +111,34 @@ _FIRST = (
 )
 _SOURCE = usagedays.SUBSCRIPTION_USAGE.name
 HOURS = (
-    f"WITH {usagedays.RANGES.format(source=_SOURCE)},"
-    + _DAYS
-    + _single("hub.subscription_usage_late u", "u.tokens", usagedays.LATE_IN)
-)
-"""The tokens of the rows the module docstring counts over the span, in one statement and so at one moment
-(`agent_hub.subscriptions.usagedays`). The 24 hours of each day and line: the caller's records and the workspace's with
-their workspace organizations (`seen`: one pair of record and organization each) by the rows per record, the caller's
-use of the workspace's records beyond these and of every other record by the rows per person. Then the slots that are
-not summed and the late rows, by their record or person and slot. Each row: line, the place of its first hour in the
-span, the tokens of its hours."""
-BOUNDED_HOURS = (
     f"WITH {usagedays.BOUNDED.format(source=_SOURCE)},"
     + _DAYS
     + _single("l u", "u.tokens", usagedays.LATE_IN)
     + f" UNION ALL SELECT NULL, NULL, {usagedays.WHOLE.format(source=_SOURCE, first=_FIRST)}"
 )
-"""`HOURS` for a request that takes a partial answer (`usagedays.BOUNDED`); one row more, without a line, holds whether
-nothing is missing (`usagedays.WHOLE`)."""
+"""The tokens of the rows the module docstring counts over the span, in one statement and so at one moment
+(`agent_hub.subscriptions.usagedays`). The 24 hours of each day and line: the caller's records and the workspace's with
+their workspace organizations (`seen`: one pair of record and organization each) by the rows per record, the caller's
+use of the workspace's records beyond these and of every other record by the rows per person. Then the slots that are
+not summed and the late rows, by their record or person and slot, both bounded (`usagedays.BOUNDED`). Each row: line,
+the place of its first hour in the span, the tokens of its hours; one row more, without a line, holds whether nothing is
+missing (`usagedays.WHOLE`)."""
 
 
 @dataclass(frozen=True)
 class Query:
-    """The checked span of a request: the start of its first hour, its end, the minute its hours begin at, the time of
-    the request (`usagedays.Span.now`) and whether it takes a partial answer."""
+    """The checked span of a request: the start of its first hour, its end, the minute its hours begin at, the time its
+    figures are read (`usagedays.Span.now`) and whether it ends then, as the request named no end (`opened`)."""
 
     since: datetime
     until: datetime
     minute: int
     now: datetime | None = None
-    partial: bool = False
+    opened: bool = False
+
+    def begun(self, now: datetime) -> Query:
+        """The span once the work for it begins: a span without a named end reaches to `now`."""
+        return replace(self, until=now if self.opened else self.until, now=now)
 
 
 def hour_of(at: datetime, minute: int) -> datetime:
@@ -160,17 +158,13 @@ def starts(query: Query, count: int) -> list[str]:
     return found[first : first + count]
 
 
-def checked(
-    since: str | None, until: str | None, minute: str | None, now: datetime, partial: str | None = None
-) -> Query:
+def checked(since: str | None, until: str | None, minute: str | None, now: datetime) -> Query:
     """The span of a request (`400 request_invalid` with the pointer of a malformed value)."""
     found = period({"since": since, "until": until}, now, since_required=True)
     if minute is not None and minute not in MINUTES:
         raise HubError("request_invalid", detail={"pointers": ["/minute"]})
-    if partial not in (None, "true"):
-        raise HubError("request_invalid", detail={"pointers": ["/partial"]})
     shift = 0 if minute is None else int(minute)
-    return Query(hour_of(found.since, shift), found.until, shift, now, partial is not None)
+    return Query(hour_of(found.since, shift), found.until, shift, now, until is None)
 
 
 @dataclass(frozen=True)
@@ -222,7 +216,7 @@ def answer(connection: Connection, caller: UUID, query: Query, platform: Platfor
     used: dict[str, list[int]] = defaultdict(span.line)
     prepared = True
     connection.execute(usagedays.NO_JIT)
-    for line, at, figures in connection.execute(BOUNDED_HOURS if query.partial else HOURS, params).fetchall():
+    for line, at, figures in connection.execute(HOURS, params).fetchall():
         if line is None:
             prepared = figures == [1]
             continue
@@ -237,5 +231,5 @@ def answer(connection: Connection, caller: UUID, query: Query, platform: Platfor
             for start, *values in zip(starts(query, span.count), *used.values(), strict=True)
         ],
         "lines": [{"category": category, "provider": PROVIDER, "tokens": used[category]} for category in categories],
-        **({"prepared": prepared} if query.partial else {}),
+        "prepared": prepared,
     }

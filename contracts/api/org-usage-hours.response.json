@@ -15,30 +15,68 @@
       "type": "integer",
       "enum": [0, 5, 10, 15, 20, 25, 30, 35, 40, 45, 50, 55]
     },
+    "order": {
+      "description": "SUB-HOURS-ORDER (ADR-2880 point 9): the figures are not made yet, every field of figures is null. `id`: the order the hub keeps for them, sent as the query parameter `order` to fetch them; `state`: `waiting` while other orders are made before it, `working` while it is made. Absent when the answer holds the figures, and from an older hub.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{22}$"
+        },
+        "state": {
+          "type": "string",
+          "enum": ["waiting", "working"]
+        }
+      },
+      "required": ["id", "state"],
+      "additionalProperties": false
+    },
     "total": {
-      "$ref": "#/$defs/tokens"
+      "description": "Null only when the figures are not made yet (`order`).",
+      "anyOf": [
+        { "$ref": "#/$defs/tokens" },
+        { "type": "null" }
+      ]
     },
     "hours": {
-      "type": "array",
-      "items": {
-        "$ref": "#/$defs/hour"
-      },
-      "minItems": 1,
-      "maxItems": 2210
+      "description": "Null only when the figures are not made yet (`order`).",
+      "anyOf": [
+        {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/hour"
+          },
+          "minItems": 1,
+          "maxItems": 2210
+        },
+        { "type": "null" }
+      ]
     },
     "people": {
-      "type": "array",
-      "items": {
-        "$ref": "#/$defs/person"
-      },
-      "maxItems": 10000
+      "description": "Null only when the figures are not made yet (`order`).",
+      "anyOf": [
+        {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/person"
+          },
+          "maxItems": 10000
+        },
+        { "type": "null" }
+      ]
     },
     "categories": {
-      "type": "array",
-      "items": {
-        "$ref": "#/$defs/category"
-      },
-      "maxItems": 6
+      "description": "Null only when the figures are not made yet (`order`).",
+      "anyOf": [
+        {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/category"
+          },
+          "maxItems": 6
+        },
+        { "type": "null" }
+      ]
     },
     "people_rest": {
       "$ref": "#/$defs/rest"
@@ -48,7 +86,7 @@
     },
     "prepared": {
       "type": "boolean",
-      "description": "only in the answer to `partial=true`: false while the hub still sums hours of the span, so that tokens of older hours may be missing in every figure (SUB-HOURS-PREPARED, ADR-2880); an answer without it misses none"
+      "description": "in every answer with figures: false while the hub still sums hours of the span, so that tokens of older hours may be missing in every figure (SUB-HOURS-PREPARED, ADR-2880); figures without it, from an older hub, miss none"
     }
   },
   "required": ["since", "until", "minute", "total", "hours", "people", "categories", "people_rest", "categories_rest"],

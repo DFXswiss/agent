@@ -21,13 +21,11 @@ Before a hub serves a request, the job sums what is not summed yet, for a bounde
 these rows into the day rows. A write of an hour that is not summed holds that hour's shared lock until it commits, and
 the job sums an hour only under the exclusive one, which it only tries.
 
-**What a request reads**, in one statement and so at one moment (`Span`, `RANGES`): the day rows, the five-minute rows
-of the slots that are not summed, the late rows, and for an hour the span's end cuts the five-minute rows alone. So the
-figures are those of the five-minute rows at every moment, also while the job is not done; the more it has left, the
-longer such a read takes. A request that asks for it (`partial`, SUB-HOURS-PREPARED) gets a bounded read instead
-(`BOUNDED`): the day rows, the hour the end cuts, the newest `RAW_HOURS` after the summed ones and the oldest
-`LATE_READ` late rows, whatever is stored and whatever the job has left. When that is not all of the span, the answer
-says so (`WHOLE`, its field `prepared`). The web client always asks for it."""
+**What an answer reads**, in one statement and so at one moment (`Span`, `BOUNDED`): the day rows, the five-minute rows
+of the hour the span's end cuts and of the newest `RAW_HOURS` after the summed ones, and the oldest `LATE_READ` late
+rows. That is bounded whatever is stored and whatever the job has left. When it is all of the span, the figures are
+those of the five-minute rows; when it is not, the answer says so (`WHOLE`, its field `prepared`,
+SUB-HOURS-PREPARED)."""
 
 from __future__ import annotations
 
@@ -313,16 +311,6 @@ def step(connection: Connection, source: Source, now: datetime, back: int = BACK
     return None if held else False
 
 
-RANGES = (
-    "f AS MATERIALIZED (SELECT coalesce(min(folded_from), 'infinity'::timestamptz) AS lo,"
-    " coalesce(min(folded_to), 'infinity'::timestamptz) AS hi FROM hub.usage_day_fill WHERE source = '{source}'),"
-    " r AS MATERIALIZED (SELECT v.lo, v.hi FROM f CROSS JOIN LATERAL (VALUES"
-    " (%(since)s::timestamptz, least(f.lo, %(cut)s::timestamptz)),"
-    " (greatest(f.hi, %(since)s::timestamptz), %(cut)s::timestamptz),"
-    " (%(cut)s::timestamptz, %(until)s::timestamptz)) AS v(lo, hi) WHERE v.lo < v.hi)"
-)
-"""The stretches `r` of the span a request reads from the five-minute rows of `source`: before and after the summed
-hours, and the hour the end of the span cuts (from `cut`). No mark: the whole span."""
 RAW_HOURS = 3
 """The hours after the summed ones a bounded read takes from the five-minute rows at most (`BOUNDED`). The job sums each
 hour within seconds of its end, so there is one of them; the others are for a job that is late (ADR-2880)."""
@@ -340,10 +328,11 @@ BOUNDED = (
     " WHERE v.begins < v.hi),"
     f" l AS MATERIALIZED (SELECT * FROM hub.{{source}}_late ORDER BY id LIMIT {LATE_READ})"
 )
-"""The same of a request that takes a partial answer, bounded in every state: of the hours after the summed ones the
-newest `RAW_HOURS` up to `newest` (without a mark nothing is summed, so all of the span lies after them), the hour the
-end cuts, and nothing of the past, which the job sums; `l`: the oldest late rows. The job moves these in the same order
-and a row's differences come one after the other, so no hour falls below zero. What this leaves out names `WHOLE`."""
+"""The stretches `r` of the span an answer reads from the five-minute rows of `source`, bounded in every state: of the
+hours after the summed ones the newest `RAW_HOURS` up to `newest` (without a mark nothing is summed, so all of the span
+lies after them), the hour the end of the span cuts (from `cut`), and nothing of the past, which the job sums; `l`: the
+oldest late rows. The job moves these in the same order and a row's differences come one after the other, so no hour
+falls below zero. What this leaves out names `WHOLE`."""
 WHOLE = (
     "ARRAY[(NOT EXISTS (SELECT 1 FROM r WHERE r.lo > r.begins)"
     " AND NOT EXISTS (SELECT 1 FROM hub.{source}_late u WHERE u.id > (SELECT max(l.id) FROM l))"

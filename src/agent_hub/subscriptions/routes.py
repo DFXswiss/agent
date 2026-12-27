@@ -19,7 +19,8 @@
 While the switch `urgency_quota_pause` is on, the summary also names `urgency_holds` (ADR-1148 section 7 point 3,
 `agent_hub.urgency.store.summary_holds`), read in the transaction of the answer; switched off the field is absent and
 the rule is not asked. The request itself reads and computes no figure: it leaves an order or fetches the answer of one
-(`agent_hub.subscriptions.orders`).
+(`agent_hub.subscriptions.orders`). So do the two reads of the token use per hour (`_hours`), of which the workspace's
+checks the membership in every request.
 While the switch `multi_agent` is on, the summary also has a row of the caller's own subscription login of the second
 agent program (`summary.program_rows`); switched off it is not read.
 
@@ -69,6 +70,7 @@ from __future__ import annotations
 import asyncio
 import json
 from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import datetime
 from typing import Annotated, Any, Literal
 from uuid import UUID
@@ -265,15 +267,57 @@ async def get_subscriptions_usage_hours(
     until: str | None = None,
     minute: str | None = None,
     partial: str | None = None,
+    order: str | None = None,
 ) -> Response:
+    del partial  # of older clients, which stays declared and is never read: every answer names `prepared` (ADR-2880)
     user = user_id(principal)
-    query = hours.checked(since, until, minute, context.clock(), partial)
+    query = hours.checked(since, until, minute, context.clock())
 
-    def work(connection: Any) -> dict[str, Any]:
+    def read(connection: Any, begun: hours.Query) -> bytes:
         platform = platform_state(connection, context.config.platform_root_key)
-        return hours.answer(connection, user, query, platform)
+        return _json(hours.answer(connection, user, begun, platform))
 
-    return await _encoded(await _in_transaction(context, work))
+    asked = Asked(orders.Scope("me.subscriptions.usage.hours"), query, (since, until, minute), ("hours", "lines"))
+    return _hours(context, user, order, asked, read)
+
+
+@dataclass(frozen=True)
+class Asked:
+    """A read of the token use per hour: what its order is for (`orders.Scope`), its checked span, the span as the
+    request named it (requests that name the same one share an order) and the fields of its figures, which are null
+    until the order's answer is made."""
+
+    scope: orders.Scope
+    query: hours.Query
+    named: tuple[str | None, ...]
+    figures: tuple[str, ...]
+
+
+def _hours(
+    context: HubContext, user: UUID, name: str | None, asked: Asked, read: Callable[[Any, hours.Query], bytes]
+) -> Response:
+    """The answer of the order `name`, once it is made, else the state of that order or of the new one the request
+    leaves (`agent_hub.subscriptions.orders`, SUB-HOURS-ORDER). The figures are those of the time the work begins, so
+    also a request that shares a waiting order gets none older than itself."""
+    found, query = orders.find(context, user, name, scope=asked.scope), asked.query
+    if found is None:
+
+        def work() -> bytes:
+            begun = query.begun(context.clock())
+            with context.pool.connection() as connection, connection.transaction():
+                return read(connection, begun)
+
+        found = orders.place(context, user, asked.named, work, scope=asked.scope)
+    elif found.answer.done():
+        return Response(found.answer.result(), media_type="application/json")
+    body = {
+        "since": format_time(query.since),
+        "until": format_time(query.until),
+        "minute": query.minute,
+        **dict.fromkeys(asked.figures),
+        "order": {"id": found.id, "state": found.state},
+    }
+    return Response(_json(body), media_type="application/json")
 
 
 @router.get(
@@ -292,17 +336,17 @@ async def get_workspace_usage_hours(
     until: str | None = None,
     minute: str | None = None,
     partial: str | None = None,
+    order: str | None = None,
 ) -> Response:
     """The token use per hour of the workspace `org` (`tokens.answer`, ADR-896 section 8): every active member reads
-    it; anybody else gets `404 not_found`, as for an unknown organization."""
+    it; anybody else gets `404 not_found`, as for an unknown organization. The right is checked in every request, the
+    one that leaves an order and each one that fetches its answer."""
+    del partial  # as in `get_subscriptions_usage_hours`
     user, found = user_id(principal), path_id(org)
-    query = hours.checked(since, until, minute, context.clock(), partial)
-
-    def work(connection: Any) -> bytes:
-        rights.require(connection, user, rights.ORG_MEMBER, org_id=found)
-        return tokens.answer(connection, found, query)
-
-    return Response(await _in_transaction(context, work), media_type="application/json")
+    query = hours.checked(since, until, minute, context.clock())
+    await _in_transaction(context, lambda c: rights.require(c, user, rights.ORG_MEMBER, org_id=found))
+    asked = Asked(orders.Scope("org.usage.hours", found), query, (since, until, minute), tokens.FIGURES)
+    return _hours(context, user, order, asked, lambda connection, begun: tokens.answer(connection, found, begun))
 
 
 @router.get("/v1/me/subscriptions/summary", auth="browser", right="user", read_resource="me.subscriptions.summary")

@@ -333,6 +333,18 @@ def test_a_malformed_span_is_refused(since: str | None, until: str | None, minut
     assert refused.value.detail == {"pointers": [pointer]}
 
 
+def test_a_span_without_an_end_reaches_to_the_time_its_figures_are_read() -> None:
+    """SUB-HOURS-ORDER: the work begins after the request; a named end stays where the request put it."""
+    now = datetime(2026, 11, 21, 12, tzinfo=UTC)
+    later = now + timedelta(minutes=7)
+    since = format_time(now - timedelta(hours=2))
+    opened = hours.checked(since, None, None, now)
+    assert (opened.until, opened.now) == (now, now)
+    assert opened.begun(later) == hours.checked(since, None, None, later)
+    closed = hours.checked(since, format_time(now), None, now).begun(later)
+    assert (closed.until, closed.now) == (now, later)
+
+
 def test_the_longest_span_stays_within_the_contract() -> None:
     now = datetime(2026, 11, 21, 12, tzinfo=UTC)
     query = hours.checked(format_time(now - timedelta(days=92)), None, "55", now)
@@ -340,3 +352,6 @@ def test_the_longest_span_stays_within_the_contract() -> None:
     assert query.minute == 55
     # every hour that begins before the end: 92 days and the part of an hour before `since`
     assert -(-(query.until - query.since) // hours.HOUR) == 92 * 24 + 1 <= 2210
+    # and one more when the hour changes before the figures are read
+    begun = query.begun(now + timedelta(hours=1))
+    assert -(-(begun.until - begun.since) // hours.HOUR) == 2210

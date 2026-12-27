@@ -1,0 +1,11 @@
+{
+  "since": "2026-12-11T12:00:00.000Z",
+  "until": "2026-12-12T12:00:00.000Z",
+  "minute": 0,
+  "hours": null,
+  "lines": null,
+  "order": {
+    "id": "Y2FsbGVycy1ob3Vycy1hYg",
+    "state": "working"
+  }
+}

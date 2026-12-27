@@ -54,7 +54,7 @@ export function useHours(range: HistoryRange, read = true) {
     let live = true;
     const load = () => {
       const at = app.tasks.now();
-      return loadHours(app.tasks, range, at).then(
+      return loadHours(app.tasks, range, at, () => live).then(
         (hours) => {
           if (!live) return;
           setFound({ range: range.id, hours });

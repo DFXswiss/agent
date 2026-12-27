@@ -30,9 +30,10 @@ the hours, and the hours to `total`: the hub sums, the client sums nothing. A ba
 colour each: a split with more lines is drawn as its first `SERIES - 1` lines and `people_rest` / `categories_rest`,
 the hub's sum of all further lines (`count`, `total`, `tokens` per hour); null while a split has at most `SERIES`
 lines. The figures come from the stored day rows (`agent_hub.subscriptions.usagedays`, ADR-2880) and equal the sums of
-the five-minute rows at every moment; a request with `partial` takes an answer that may miss tokens while the hub still
-sums, and `prepared` then says whether it does (SUB-HOURS-PREPARED). The use of a person's sessions in another
-organization never counts here (`org_id`), so a member's own subscription stays private outside the workspace.
+the five-minute rows; while the hub still sums, tokens may be missing, and `prepared` says whether they are
+(SUB-HOURS-PREPARED). The answer is made after the request (`agent_hub.subscriptions.orders`, SUB-HOURS-ORDER). The use
+of a person's sessions in another organization never counts here (`org_id`), so a member's own subscription stays private
+outside the workspace.
 """
 
 from __future__ import annotations
@@ -101,19 +102,19 @@ _FIRST = (
     "(SELECT u.slot FROM hub.token_usage u WHERE u.org_id = %(org)s AND u.slot >= %(since)s ORDER BY u.slot LIMIT 1)"
 )
 _SOURCE = usagedays.TOKEN_USAGE.name
-HOURS = f"WITH {usagedays.RANGES.format(source=_SOURCE)}{_DAYS} FROM hub.token_usage_late{_LATE}"
-"""The tokens of the organization's sessions over the span, in one statement and so at one moment
-(`agent_hub.subscriptions.usagedays`): one row per person and one per access kind with all of their days, and one per
-day with the 24 hours of all of them, by the primary keys; per hour, person and access kind the slots that are not
-summed, by the index `token_usage_org`, and the late rows, by `token_usage_late_org`. Each row: person, access kind, the
-place of its first hour in the span and the tokens of its hours - of a line's days their places, their figures as text
-and their sum (`usagedays.DAYS`)."""
-BOUNDED_HOURS = (
+HOURS = (
     f"WITH {usagedays.BOUNDED.format(source=_SOURCE)}{_DAYS} FROM l{_LATE}"
     f" UNION ALL SELECT NULL, NULL, NULL, {usagedays.WHOLE.format(source=_SOURCE, first=_FIRST)}, NULL, NULL"
 )
-"""`HOURS` for a request that takes a partial answer (`usagedays.BOUNDED`); one row more, without a place, holds
-whether nothing is missing (`usagedays.WHOLE`)."""
+"""The tokens of the organization's sessions over the span, in one statement and so at one moment
+(`agent_hub.subscriptions.usagedays`): one row per person and one per access kind with all of their days, and one per
+day with the 24 hours of all of them, by the primary keys; per hour, person and access kind the slots that are not
+summed, by the index `token_usage_org`, and the late rows, both bounded (`usagedays.BOUNDED`). Each row: person, access
+kind, the place of its first hour in the span and the tokens of its hours - of a line's days their places, their figures
+as text and their sum (`usagedays.DAYS`); one row more, without a place, holds whether nothing is missing
+(`usagedays.WHOLE`)."""
+FIGURES = ("total", "hours", "people", "categories", "people_rest", "categories_rest")
+"""The fields of the answer that hold figures: null in the answer to a request that only leaves an order."""
 
 
 Key = tuple[datetime, UUID, UUID, str, str, str]
@@ -233,8 +234,7 @@ def answer(connection: Connection, org: UUID, query: Query) -> bytes:
     hours = span.line()  # every token has one person and one access kind, so the lines of either split add up to it
     prepared = True
     connection.execute(usagedays.NO_JIT)
-    statement = BOUNDED_HOURS if query.partial else HOURS
-    for user, access, at, figures, text, total in connection.execute(statement, {"org": org, **span.params}).fetchall():
+    for user, access, at, figures, text, total in connection.execute(HOURS, {"org": org, **span.params}).fetchall():
         if text is not None:
             line = kinds[access] if user is None else people[user]
             line.put(figures, text, total)
@@ -251,10 +251,9 @@ def answer(connection: Connection, org: UUID, query: Query) -> bytes:
     bars = (
         f'{{"start":"{start}","tokens":{found}}}' for start, found in zip(starts(query, span.count), hours, strict=True)
     )
-    said = f',"prepared":{"true" if prepared else "false"}' if query.partial else ""
     return (
         f'{{"since":"{format_time(query.since)}","until":"{format_time(query.until)}","minute":{query.minute},'
         f'"total":{sum(hours)},"hours":[{",".join(bars)}],"people":{_lines("user_id", persons)},'
         f'"categories":{_lines("category", categories)},"people_rest":{rest(persons, hours)},'
-        f'"categories_rest":{rest(categories, hours)}{said}}}'
+        f'"categories_rest":{rest(categories, hours)},"prepared":{"true" if prepared else "false"}}}'
     ).encode()

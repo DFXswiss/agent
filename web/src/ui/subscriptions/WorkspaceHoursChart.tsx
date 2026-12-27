@@ -63,7 +63,7 @@ export function useWorkspaceHours(org: string | null, range: HistoryRange) {
     if (org === null) return;
     let live = true;
     const read = () =>
-      loadWorkspaceHours(app.tasks, org, range, app.tasks.now()).then(
+      loadWorkspaceHours(app.tasks, org, range, app.tasks.now(), () => live).then(
         (hours) => {
           if (!live) return;
           setFound({ key, hours });

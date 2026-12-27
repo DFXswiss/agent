@@ -2,9 +2,9 @@
 from which `GET /v1/orgs/{org}/usage/hours` and `GET /v1/me/subscriptions/usage/hours` read a span. The answers equal,
 value for value, the sums of the five-minute rows they were read from before (`_org_reference`, `_me_reference`: the
 former statements and their answers, kept here) - before, during and after the back-fill, for every minute an hour can
-begin at, before and after 1970, with late rows and corrections. A request with `partial` (SUB-HOURS-PREPARED) reads
-a bounded number of rows in each of these states: its answer equals the same sums without the hours it leaves out
-(`_gone`), and says so. A push waits for no other push, only for a step that sums its own hour right then, and the job
+begin at, before and after 1970, with late rows and corrections. Each of them reads a bounded number of rows in each of
+these states (SUB-HOURS-PREPARED): it equals the same sums without the hours it leaves out (`_gone`), and says so. A
+push waits for no other push, only for a step that sums its own hour right then, and the job
 for no push."""
 
 from __future__ import annotations
@@ -17,7 +17,6 @@ import threading
 import time
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from contextlib import ExitStack
-from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from functools import partial
 from types import SimpleNamespace
@@ -69,9 +68,9 @@ SPAN = (
     " WHERE u.slot >= gone.first AND u.slot < gone.next)"
 )
 Gone = Sequence[tuple[datetime, datetime]]
-Left = tuple[Gone, bool | None]
-"""The hours a bounded read leaves out and the `prepared` of its answer; None: an answer without that field."""
-WHOLE: Left = ((), None)
+Left = tuple[Gone, bool]
+"""The hours a read leaves out and the `prepared` of its answer."""
+WHOLE: Left = ((), True)
 ORG_RAW = (
     f"SELECT {HOUR_OF} AS hour, u.user_id, u.access, sum({SUM}) FROM hub.token_usage u WHERE u.org_id = %(org)s"
     f" AND {SPAN} GROUP BY 1, 2, 3"
@@ -186,7 +185,7 @@ def _org_reference(connection: Connection, org: UUID, query: Query, left: Left =
         "categories": categories,
         "people_rest": _rest(persons, count),
         "categories_rest": _rest(categories, count),
-        **({} if prepared is None else {"prepared": prepared}),
+        "prepared": prepared,
     }
 
 
@@ -236,7 +235,7 @@ def _me_reference(
             }
             for category in categories
         ],
-        **({} if prepared is None else {"prepared": prepared}),
+        "prepared": prepared,
     }
 
 
@@ -350,27 +349,21 @@ class Use:
         now: datetime | None = None,
     ) -> bool:
         """Both answers equal their former ones for every span, with hours that begin at each of `minutes`, in every
-        state. With `partial` they equal them but for the hours they leave out, and say whether they lack any: the
-        result is whether none did."""
+        state, but for the hours they leave out, and say whether they lack any: the result is whether none did."""
         whole = True
         listed = list(self.spans() if spans is None else spans)
         with transaction(self.meter.hub.pool) as connection:
             for since, until in listed:
                 for minute in minutes:
                     query = Query(hours.hour_of(since, minute), until, minute, now)
-                    bounded = replace(query, partial=True)
                     for org in (self.org, self.other_org):
-                        former = _written(_org_reference(connection, org, query))
-                        assert tokens.answer(connection, org, query) == former, query
                         left = self.left(connection, query, org)
                         former = _written(_org_reference(connection, org, query, left))
-                        assert tokens.answer(connection, org, bounded) == former, bounded
+                        assert tokens.answer(connection, org, query) == former, query
                         whole = whole and left[1]
-                    theirs = _me_reference(connection, self.caller, query, self.listed)
-                    assert hours.answer(connection, self.caller, query) == theirs, query
                     left = self.left(connection, query)
                     theirs = _me_reference(connection, self.caller, query, self.listed, left)
-                    assert hours.answer(connection, self.caller, bounded) == theirs, bounded
+                    assert hours.answer(connection, self.caller, query) == theirs, query
                     whole = whole and left[1]
         return whole
 
@@ -486,7 +479,7 @@ def test_use_written_long_after_its_time_is_summed_and_read_by_no_request(
     assert use.late() == [0, 0]
     assert not use.equal(spans=spans)
     assert use.equal()  # no such use in these spans: nothing is missing there
-    query = Query(hours.hour_of(old, 0), NOW, 0, NOW, partial=True)
+    query = Query(hours.hour_of(old, 0), NOW, 0, NOW)
     with transaction(meter.hub.pool) as connection:
         read = connection.execute(
             f"WITH {usagedays.BOUNDED.format(source='token_usage')} SELECT count(*) FROM r JOIN hub.token_usage u"
@@ -517,9 +510,9 @@ def test_the_first_start_passes_over_the_weeks_before_the_use(meter: Meter, use:
     assert use.equal(spans=[(NOW - timedelta(days=700), NOW - timedelta(days=610)), (NOW - timedelta(days=5), NOW)])
 
 
-def test_a_client_from_before_the_parameter_gets_every_hour(meter: Meter, use: Use) -> None:
-    """SUB-HOURS-PREPARED: without `partial` the hub answers as before, with every token and without `prepared`,
-    whatever is not summed yet; with it the same question says that it lacks some. Any other value is refused."""
+def test_the_parameter_of_older_clients_changes_nothing(meter: Meter, use: Use) -> None:
+    """SUB-HOURS-PREPARED: every answer reads a bounded number of rows and says whether it lacks hours, with `partial`,
+    without it and whatever its value: none passes a part off as the whole."""
     use.write(200)
     _enter(meter)
     now = meter.hub.clock()
@@ -527,20 +520,16 @@ def test_a_client_from_before_the_parameter_gets_every_hour(meter: Meter, use: U
     asked = {"since": format_time(since), "until": format_time(NOW)}
     query = Query(hours.hour_of(since, 0), NOW, 0, now)
     with transaction(meter.hub.pool) as connection:
-        org = _org_reference(connection, use.org, query)
-        me = _me_reference(connection, use.caller, query, use.listed)
+        org = _org_reference(connection, use.org, query, use.left(connection, query, use.org))
+        me = _me_reference(connection, use.caller, query, use.listed, use.left(connection, query))
+        whole = _org_reference(connection, use.org, query)
+    assert (org["prepared"], me["prepared"]) == (False, False)
+    assert org["total"] < whole["total"]
     get = meter.scene.writer.browser.get
     for path, former in ((f"/v1/orgs/{use.org}/usage/hours", org), ("/v1/me/subscriptions/usage/hours", me)):
-        response = get(path, params=asked)
-        assert (response.status_code, response.json()) == (200, former)
-        assert "prepared" not in response.json()
-        partial_ = get(path, params={**asked, "partial": "true"}).json()
-        assert partial_["prepared"] is False
-        assert sum(hour["tokens"] for hour in partial_["hours"]) < sum(hour["tokens"] for hour in former["hours"])
-        for value in ("false", "1", "True", ""):
-            refused = get(path, params={**asked, "partial": value}, extensions={"contract": False})
-            assert refused.status_code == 400
-            assert refused.json()["detail"] == {"pointers": ["/partial"]}
+        for further in ({}, {"partial": "true"}, {"partial": "false"}):
+            response = get(path, params={**asked, **further}, extensions={"contract": False})
+            assert (response.status_code, response.json()) == (200, former), further
 
 
 def test_the_hours_after_the_summed_ones_are_bounded_too(meter: Meter, use: Use) -> None:
@@ -571,19 +560,26 @@ def test_the_hours_around_1970_lie_in_their_own_days(meter: Meter, use: Use) -> 
         cursor.executemany(TOKEN_WRITE, [use.token_row(slot, place) for place, slot in enumerate(slots, 1)])
         cursor.executemany(USAGE_WRITE, [use.usage_row(slot, place) for place, slot in enumerate(slots, 1)])
 
+    def sums() -> list[Any]:
+        found: list[Any] = []
+        with transaction(meter.hub.pool) as connection:
+            for minute in (0, 30):
+                query = Query(hours.hour_of(slots[0], minute), now, minute)
+                found.append(_org_reference(connection, use.org, query))
+                found.append(_me_reference(connection, use.caller, query, use.listed))
+        return found
+
     def answers() -> list[Any]:
         found: list[Any] = []
         with transaction(meter.hub.pool) as connection:
             for minute in (0, 30):
                 query = Query(hours.hour_of(slots[0], minute), now, minute)
-                org = _org_reference(connection, use.org, query)
-                me = _me_reference(connection, use.caller, query, use.listed)
-                assert tokens.answer(connection, use.org, query) == _written(org), query
-                assert hours.answer(connection, use.caller, query) == me, query
-                found += [org, me]
+                found.append(json.loads(tokens.answer(connection, use.org, query)))
+                found.append(hours.answer(connection, use.caller, query))
         return found
 
-    raw = answers()
+    raw = sums()
+    assert not use.equal((0, 30), [(slots[0], now)])
     _all(meter, now)
     for source in usagedays.SOURCES:
         [(folded_from, folded_to, _fill_to)] = meter.rows(MARK, source.name)
@@ -601,7 +597,7 @@ def test_the_hours_around_1970_lie_in_their_own_days(meter: Meter, use: Use) -> 
         meter.execute(USAGE_WRITE, *use.usage_row(slot, 5000))
     assert use.late() == [2, 2]
     late = answers()
-    assert late != raw
+    assert late == sums() != raw
     assert _all(meter, now) == 2
     assert use.late() == [0, 0]
     assert answers() == late
@@ -626,8 +622,8 @@ def _mark(meter: Meter, at: datetime, goal: datetime) -> None:
 def test_both_routes_at_the_ends_of_time(
     meter: Meter, use: Use, first: datetime, spans: tuple[tuple[int, int | None, int], ...]
 ) -> None:
-    """The earliest and the latest time a request may name: both routes answer the sums of the five-minute rows, before
-    and after the hours are summed, and with `partial` but for the hours they leave out."""
+    """The earliest and the latest time a request may name: both routes answer the sums of the five-minute rows but for
+    the hours they leave out, before and after the hours are summed."""
     slots = [first + place * timedelta(minutes=5) for place in range(60)]
     with transaction(meter.hub.pool) as connection, connection.cursor() as cursor:
         cursor.executemany(TOKEN_WRITE, [use.token_row(slot, place) for place, slot in enumerate(slots, 1)])
@@ -640,20 +636,12 @@ def test_both_routes_at_the_ends_of_time(
             query = Query(hours.hour_of(since, minute), until, minute, meter.hub.clock())
             asked = {"since": format_time(since), "until": format_time(until), "minute": str(minute)}
             with transaction(meter.hub.pool) as connection:
-                org = _org_reference(connection, use.org, query)
-                me = _me_reference(connection, use.caller, query, use.listed)
-                org_left = _org_reference(connection, use.org, query, use.left(connection, query, use.org))
-                me_left = _me_reference(connection, use.caller, query, use.listed, use.left(connection, query))
-            assert org["total"] > 0, query
-            workspace, caller = f"/v1/orgs/{use.org}/usage/hours", "/v1/me/subscriptions/usage/hours"
-            for path, params, former in (
-                (workspace, asked, org),
-                (caller, asked, me),
-                (workspace, {**asked, "partial": "true"}, org_left),
-                (caller, {**asked, "partial": "true"}, me_left),
-            ):
-                response = meter.scene.writer.browser.get(path, params=params)
-                assert (response.status_code, response.json()) == (200, former), (path, params)
+                assert _org_reference(connection, use.org, query)["total"] > 0, query
+                org = _org_reference(connection, use.org, query, use.left(connection, query, use.org))
+                me = _me_reference(connection, use.caller, query, use.listed, use.left(connection, query))
+            for path, former in ((f"/v1/orgs/{use.org}/usage/hours", org), ("/v1/me/subscriptions/usage/hours", me)):
+                response = meter.scene.writer.browser.get(path, params=asked)
+                assert (response.status_code, response.json()) == (200, former), (path, asked)
 
     equal()  # no mark
     now = first + 3 * HOUR
@@ -790,8 +778,8 @@ def test_a_push_waits_for_no_other_push(meter: Meter, use: Use) -> None:
 
 
 def test_an_hour_a_writer_holds_is_left_for_the_next_pass(meter: Meter, use: Use) -> None:
-    """The job waits for nobody: it leaves the hours of its step when one of them is held, which a request reads from
-    the five-minute rows or, with `partial`, names missing, and counts the held row once when it goes on."""
+    """The job waits for nobody: it leaves the hours of its step when one of them is held, which an answer names missing,
+    and counts the held row once when it goes on."""
     for slot in (NOW - 6 * HOUR, NOW - HOUR):
         meter.execute(TOKEN_WRITE, *use.token_row(slot))
         meter.execute(USAGE_WRITE, *use.usage_row(slot))
@@ -866,21 +854,17 @@ def _beside(work: Callable[[], object], count: int = 1) -> tuple[list[threading.
 
 @pytest.mark.timeout(600)
 def test_a_request_beside_the_job_reads_one_moment(meter: Meter, use: Use) -> None:
-    """Nobody writes, so every bounded answer is the one of a state between two steps, each lacking no more than the one
-    before, and every other answer is the same one all the time: an hour, its mark and the late rows change for a
-    request at once."""
+    """Nobody writes, so every answer is the one of a state between two steps, each lacking no more than the one before:
+    an hour, its mark and the late rows change for a request at once."""
     use.write(300)
     _enter(meter)
     use.steps(3)
     use.write(100)
     use.correct()
     query = Query(hours.hour_of(FIRST, 45), NOW, 45)
-    bounded = replace(query, partial=True)
     org_states: list[bytes] = []
     me_states: list[dict[str, Any]] = []
     with transaction(meter.hub.pool) as connection:
-        org = _written(_org_reference(connection, use.org, query))
-        me = _me_reference(connection, use.caller, query, use.listed)
         for source in usagedays.SOURCES:
             [(folded_from, folded_to, goal)] = meter.rows(MARK, source.name)
             [(first,)] = meter.rows(f"SELECT min(slot) FROM hub.{source.name}")
@@ -899,10 +883,7 @@ def test_a_request_beside_the_job_reads_one_moment(meter: Meter, use: Use) -> No
     seen: list[tuple[int, int]] = []
     while job.is_alive():
         with transaction(meter.hub.pool) as connection:
-            found = tokens.answer(connection, use.org, bounded), hours.answer(connection, use.caller, bounded)
-        with transaction(meter.hub.pool) as connection:
-            assert tokens.answer(connection, use.org, query) == org
-            assert hours.answer(connection, use.caller, query) == me
+            found = tokens.answer(connection, use.org, query), hours.answer(connection, use.caller, query)
         seen.append((org_states.index(found[0]), me_states.index(found[1])))  # ValueError: the answer of no state
     job.join()
     assert failed == []
@@ -1021,12 +1002,10 @@ def test_the_late_rows_of_a_job_that_stands_still(meter: Meter, use: Use) -> Non
     assert count > usagedays.LATE_READ
     query = Query(hours.hour_of(slot, 0), NOW, 0)
     with transaction(meter.hub.pool) as connection:
-        assert tokens.answer(connection, use.org, query) == _written(_org_reference(connection, use.org, query))
         whole = _me_reference(connection, use.caller, query, use.listed)
-        assert hours.answer(connection, use.caller, query) == whole
         parts = (
-            json.loads(tokens.answer(connection, use.org, replace(query, partial=True))),
-            hours.answer(connection, use.caller, replace(query, partial=True)),
+            json.loads(tokens.answer(connection, use.org, query)),
+            hours.answer(connection, use.caller, query),
         )
     for part in parts:
         assert part["prepared"] is False

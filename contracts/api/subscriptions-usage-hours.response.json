@@ -15,25 +15,53 @@
       "type": "integer",
       "enum": [0, 5, 10, 15, 20, 25, 30, 35, 40, 45, 50, 55]
     },
-    "hours": {
-      "type": "array",
-      "items": {
-        "$ref": "#/$defs/hour"
+    "order": {
+      "description": "SUB-HOURS-ORDER (ADR-2880 point 9): the figures are not made yet, `hours` and `lines` are null. `id`: the order the hub keeps for them, sent as the query parameter `order` to fetch them; `state`: `waiting` while other orders are made before it, `working` while it is made. Absent when the answer holds the figures, and from an older hub.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{22}$"
+        },
+        "state": {
+          "type": "string",
+          "enum": ["waiting", "working"]
+        }
       },
-      "minItems": 1,
-      "maxItems": 2210
+      "required": ["id", "state"],
+      "additionalProperties": false
+    },
+    "hours": {
+      "description": "Null only when the figures are not made yet (`order`).",
+      "anyOf": [
+        {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/hour"
+          },
+          "minItems": 1,
+          "maxItems": 2210
+        },
+        { "type": "null" }
+      ]
     },
     "lines": {
-      "type": "array",
-      "items": {
-        "$ref": "#/$defs/line"
-      },
-      "minItems": 0,
-      "maxItems": 3
+      "description": "Null only when the figures are not made yet (`order`).",
+      "anyOf": [
+        {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/line"
+          },
+          "minItems": 0,
+          "maxItems": 3
+        },
+        { "type": "null" }
+      ]
     },
     "prepared": {
       "type": "boolean",
-      "description": "only in the answer to `partial=true`: false while the hub still sums hours of the span, so that tokens of older hours may be missing in every figure (SUB-HOURS-PREPARED, ADR-2880); an answer without it misses none"
+      "description": "in every answer with figures: false while the hub still sums hours of the span, so that tokens of older hours may be missing in every figure (SUB-HOURS-PREPARED, ADR-2880); figures without it, from an older hub, miss none"
     }
   },
   "required": ["since", "until", "minute", "hours", "lines"],

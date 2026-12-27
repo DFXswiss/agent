@@ -4,14 +4,17 @@ that sums the hours and every write of a five-minute row (ADR-2880, ADR-1191).
 
 Volume: 90 days of use of 40 people, `SESSIONS` sessions at a time, so `DAYS` x 288 x `SESSIONS` five-minute rows of
 each source, on `RECORDS` subscriptions of the caller. Each route is read for 1 h, 5 h, 24 h, 7, 30 and 90 days, with
-hours that begin at :00, :30 and :45, by one reader: with `partial`, as the web reads, while no hour is summed; then the
-job sums them all, each step measured; then, beside late rows, with `partial` and without it; then with `partial` after
-old use was reported that lies before the past the job summed. Every request and every statement must hold the bound, no
-percentile (ADR-1191 section 2). Marked `timing`: CI runs it without coverage tracing."""
+hours that begin at :00, :30 and :45, by one reader who follows the orders (SUB-HOURS-ORDER): while no hour is summed;
+then the job sums them all, each step measured; then beside late rows; then after old use was reported that lies before
+the past the job summed; then by `READERS` readers of one user at once, who all get their figures. Every request and
+every statement, also those of the orders' thread, must hold the bound, no percentile (ADR-1191 section 2). Marked
+`timing`: CI runs it without coverage tracing."""
 
 from __future__ import annotations
 
 import time
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 from typing import Any
 from urllib.parse import urlencode
@@ -38,7 +41,11 @@ hour."""
 MINUTES = ("0", "30", "45")
 ROUNDS = 5
 BOUND_MS = 100.0
+READERS = 10
+"""More than the orders of one user the hub keeps waiting (`orders.WAITING`)."""
 ORG_ROUTE, ME_ROUTE = "GET /v1/orgs/{org}/usage/hours", "GET /v1/me/subscriptions/usage/hours"
+ORG_WORK, ME_WORK = "task org.usage.hours", "task me.subscriptions.usage.hours"
+"""The owners of the statements that read the figures: the orders of each route (`orders.Scope`)."""
 TABLES = (
     "hub.token_usage",
     "hub.subscription_usage",
@@ -130,23 +137,38 @@ def _late(meter: Meter) -> float:
     return longest
 
 
-def _read(
-    meter: Meter, *, partial: bool = True, whole: timedelta = SPANS[-1], further: tuple[timedelta, ...] = ()
-) -> None:
-    """Every case once, with `partial` or as an older client asks, over `SPANS` and `further`; an answer over a
-    span longer than `whole` says that it lacks hours."""
-    writer, now = meter.scene.writer, meter.hub.clock()
+def _paths(meter: Meter) -> tuple[str, str]:
+    return f"/v1/orgs/{meter.desk.org}/usage/hours", "/v1/me/subscriptions/usage/hours"
+
+
+def _ask(meter: Meter, path: str, span: timedelta, minute: str) -> dict[str, Any]:
+    """One answer with its figures: the client of the tests follows the order."""
     # the clock of the test stands still, so the requests of a session per minute never refill
     meter.hub.app.state.hub.limiter._buckets["session"].clear()
-    for path in (f"/v1/orgs/{meter.desk.org}/usage/hours", "/v1/me/subscriptions/usage/hours"):
+    asked = {"since": format_time(meter.hub.clock() - span), "minute": minute}
+    response = meter.scene.writer.browser.get(f"{path}?{urlencode(asked)}")
+    assert response.status_code == 200, response.text
+    answer: dict[str, Any] = response.json()
+    assert sum(item["tokens"] for item in answer["hours"]) > 0
+    return answer
+
+
+def _read(meter: Meter, *, whole: timedelta = SPANS[-1], further: tuple[timedelta, ...] = ()) -> None:
+    """Every case once over `SPANS` and `further`; an answer over a span longer than `whole` says that it lacks
+    hours."""
+    for path in _paths(meter):
         for span in (*SPANS, *further):
             for minute in MINUTES:
-                asked = {"since": format_time(now - span), "minute": minute, **({"partial": "true"} if partial else {})}
-                response = writer.browser.get(f"{path}?{urlencode(asked)}")
-                assert response.status_code == 200, response.text
-                answer: dict[str, Any] = response.json()
-                assert sum(item["tokens"] for item in answer["hours"]) > 0
-                assert answer.get("prepared") is ((span <= whole) if partial else None)
+                assert _ask(meter, path, span, minute)["prepared"] is (span <= whole)
+
+
+def _read_at_once(meter: Meter) -> None:
+    """`READERS` readers of one user, each with a span of its own (so no two share an order), over the longest spans."""
+    for path in _paths(meter):
+        spans = [SPANS[-1] - timedelta(hours=reader) for reader in range(READERS)]
+        with ThreadPoolExecutor(READERS) as pool:
+            answers = list(pool.map(lambda span, path=path: _ask(meter, path, span, "0"), spans))
+        assert [answer["prepared"] for answer in answers] == [True] * READERS
 
 
 def _old(meter: Meter, database: HubDatabase) -> None:
@@ -174,38 +196,39 @@ def _old(meter: Meter, database: HubDatabase) -> None:
 def test_the_bar_charts_stay_below_100_ms_for_every_span(
     meter: Meter, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    def measured(word: str, *, partial: bool = True, whole: timedelta = SPANS[-1], **further: Any) -> None:
+    def measured(word: str, read: Callable[[], None]) -> None:
         quiet(migrated_db, *TABLES)
-        _read(meter, partial=partial, whole=whole, **further)  # the warm-up, not measured
+        read()  # the warm-up, not measured
         figures = timing.Timings()
         monkeypatch.setattr(timing, "TIMINGS", figures)
         for _ in range(ROUNDS):
-            _read(meter, partial=partial, whole=whole, **further)
+            read()
         print(f"\n{word}:")
-        _report(figures, partial)
+        _report(figures)
 
     _seed(meter, migrated_db)
-    measured("no hour summed", whole=UNSUMMED_READ)
+    measured("no hour summed", lambda: _read(meter, whole=UNSUMMED_READ))
     step, late = _sum(meter), _late(meter)
     print(f"\nthe job's longest step {step:.1f} ms, the longest write of a summed slot {late:.1f} ms")
-    measured("all summed, late rows")
-    measured("the same without `partial`", partial=False)
+    measured("all summed, late rows", lambda: _read(meter))
+    measured(f"{READERS} readers at once", lambda: _read_at_once(meter))
     _old(meter, migrated_db)
-    measured("old use reported late", further=(LONGEST,))
+    measured("old use reported late", lambda: _read(meter, further=(LONGEST,)))
     assert max(step, late) <= BOUND_MS
 
 
-def _report(figures: timing.Timings, partial: bool) -> None:
-    """Print the slowest request and statement of both routes and hold them to the bound."""
+def _report(figures: timing.Timings) -> None:
+    """Print the slowest request of both routes and the slowest statement of it and of its orders, and hold them to the
+    bound."""
     snapshot = figures.snapshot()
     shapes = {(kept.owner, kept.shape.digest) for kept in snapshot.statements}
-    workspace, caller = (tokens.BOUNDED_HOURS, hours.BOUNDED_HOURS) if partial else (tokens.HOURS, hours.HOURS)
-    assert (ORG_ROUTE, timing.shape_of(workspace).digest) in shapes
-    assert (ME_ROUTE, timing.shape_of(caller).digest) in shapes
-    for route in (ORG_ROUTE, ME_ROUTE):
+    assert (ORG_WORK, timing.shape_of(tokens.HOURS).digest) in shapes
+    assert (ME_WORK, timing.shape_of(hours.HOURS).digest) in shapes
+    for route, work in ((ORG_ROUTE, ORG_WORK), (ME_ROUTE, ME_WORK)):
         hub = max(found.largest for found in snapshot.routes if f"{found.method} {found.route}" == route)
         longest = max(
-            (kept for kept in snapshot.statements if kept.owner == route), key=lambda statement: statement.largest
+            (kept for kept in snapshot.statements if kept.owner in (route, work)),
+            key=lambda statement: statement.largest,
         )
         print(f"{route}: slowest {hub * 1000:.1f} ms at the hub, statement {longest.largest * 1000:.1f} ms")
         assert hub * 1000 <= BOUND_MS, f"{route}: a request took {hub * 1000:.1f} ms at the hub"
