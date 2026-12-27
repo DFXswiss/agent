@@ -53,6 +53,10 @@ with the start's reason (`events.fail`) and stops its guest session. A session t
 began (`resuming` could not be set) is left alone (`ended`).
 A repeated resume of a session the guest already resumed is answered by the guest without a second start.
 
+A hosted orchestrator's main session that comes to another VM is resumed without its prompt (`PLATFORM_WAKE`,
+`orchestrator.gate.begins`): it becomes `idle`, its orchestrator is restored there, and only then the prompt follows.
+Until then `waking` keeps a caller with a held prompt from resuming it a second time.
+
 A **child session** (`depth` > 0, ADR-088 section 1) is resumed the same way by the subagent area with its parent and
 depth (the guest's identity of the session) and the caller's `amend(session, request)`, which adds what a child's
 start had (resource limits, harness line). A child has no context checkpoint (ADR-072 takes them of main sessions), so
@@ -83,6 +87,7 @@ from psycopg_pool import PoolTimeout
 from agent_runner.errors import RunnerError
 from agent_runner.guestlink.errors import GuestError, GuestRefused, GuestUnreachable
 from agent_runner.model import access, orders
+from agent_runner.orchestrator import gate
 from agent_runner.prompts import queue
 from agent_runner.sessions import failure, lifetime, pull_repos, records
 from agent_runner.sessions.desired import Desired, desired_sessions, program_fields, vm_choice, workgroup_cpus
@@ -260,13 +265,16 @@ class Resumer:
         when the session came back meanwhile (`_came_back`, `_move`), so it never disturbs a live session. So is one
         whose caller read the session `suspended` before another attempt resumed it, also while its agent is not ready
         yet (`_taken`): the guest gets one request. A caller that read it `resuming` asks for another request on
-        purpose (a prompt the guest lost)."""
+        purpose (a prompt the guest lost). A session on its way back without the prompt it was resumed for answers
+        `retry` (`waking`), also to one that waited or read an outdated state."""
+        if reason is None and await self.waking(session):
+            return RETRY
         before = self.brought.get(session.id, 0)
         async with self._lock(session.id), self.env.turn("resume", session.id):
             self.waiting.discard(session.id)
             waited = self.brought.get(session.id, 0) != before
             if (waited and await self._came_back(session.id)) or await self._taken(session):
-                return RESUMED
+                return RETRY if reason is None and await gate.waking(self.env, session.id) else RESUMED
             if await self._gone(session.id):
                 return ENDED
             made: list[str] = []
@@ -284,6 +292,13 @@ class Resumer:
             else:
                 self.unsent.discard(session.id)
             return outcome
+
+    async def waking(self, session: LocalSession) -> bool:
+        """An earlier resume already brings the hosted orchestrator's session back without its prompt, which waits for
+        the orchestrator's tools (`gate.waking`); False after an attempt that must be made again (`attempts`)."""
+        return (
+            session.state == "resuming" and session.id not in self.attempts and await gate.waking(self.env, session.id)
+        )
 
     async def wake(self, session: LocalSession, amend: Amend | None = None, reason: str = TERMINAL_WAKE) -> str:
         """Resume `session` - read under its caller's lock - for a wake without a prompt of the queue, with `reason`
@@ -466,6 +481,8 @@ class Resumer:
         except Exception as exc:
             placed = exc  # failed below like any other failure of the resume
         try:
+            if reason is None and isinstance(placed, VmRow) and await gate.begins(env, session, placed.id):
+                reason = PLATFORM_WAKE  # its prompt waits for the orchestrator's tools: `idle` comes first
             vm_id = None if isinstance(placed, Exception) else placed.id
             current = await self._move(sid, reason, vm_id, restarted=vm_id is not None and not ran)
             if current is None or current.state != "resuming":
