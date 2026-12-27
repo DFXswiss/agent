@@ -40,7 +40,7 @@ _LIST = (
 STATES = ("live", "ended")
 """The values of `state`: the live managers and the ended ones."""
 KIND = pages.Kind(
-    "hub.merge_manager", _COLUMNS, "org_id", "set_at", "ended_at IS NULL", "ended_at IS NOT NULL", few=True
+    "hub.merge_manager", _COLUMNS, "org_id = %(scope)s", "set_at", "ended_at IS NULL", "ended_at IS NOT NULL", few=True
 )
 IS_MANAGER = (
     "SELECT 1 FROM hub.merge_manager g JOIN hub.org_member m ON m.org_id = g.org_id AND m.principal_id = g.person_id"

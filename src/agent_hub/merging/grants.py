@@ -38,7 +38,7 @@ _LIST = (
 STATES = ("open", "revoked")
 """The values of `state`: the open grants, also those whose end passed, and the revoked ones."""
 KIND = pages.Kind(
-    "hub.merge_grant", _COLUMNS, "wg_id", "set_at", "revoked_at IS NULL", "revoked_at IS NOT NULL", few=True
+    "hub.merge_grant", _COLUMNS, "wg_id = %(scope)s", "set_at", "revoked_at IS NULL", "revoked_at IS NOT NULL", few=True
 )
 _ONLY_PERSON = " AND person_id = %(person)s"
 """Only the grants of one person; the open ones by the index `merge_grant_open`."""

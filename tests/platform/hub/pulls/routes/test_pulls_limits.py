@@ -191,6 +191,17 @@ def test_the_total_leaves_out_what_the_caller_ignores(desk: Desk, seed: Seed, re
     assert get(desk, "", ignored="1", limit="1", total="true")["total"] == 1
 
 
+def test_the_ignored_ones_of_another_organization_are_not_read(desk: Desk, seed: Seed, repos: dict[str, str]) -> None:
+    """What the caller ignores in another organization is no part of this one's list. Red on the old state: the IDs of
+    every organization were read."""
+    row = {"user_id": desk.scene.reader.id, "created_at": seed.now}
+    here, there = seed.pull(repos["web"], 9), seed.pull(repos["web"], 10)
+    seed.insert("core_pull_ignore", {**row, "id": seed.id(), "org_id": desk.scene.org, "core_pull_id": here})
+    seed.insert("core_pull_ignore", {**row, "id": seed.id(), "org_id": seed.id(), "core_pull_id": there})
+    body = get(desk, "", ignored="1", limit="10", total="true")
+    assert ([item["number"] for item in body["pulls"]], body["total"]) == ([9], 1)
+
+
 def test_a_page_of_the_list_and_its_total_are_one_snapshot(
     desk: Desk, seed: Seed, repos: dict[str, str], monkeypatch: pytest.MonkeyPatch
 ) -> None:

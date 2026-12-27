@@ -11,7 +11,7 @@ A request without the new parameters gets exactly the answer of before.
 - Contract: `api/workgroup-merge-grants.request.json` (`GET /v1/workgroups/{wg}/merge-grants`)
   - Added: `before`, `limit` (`1` to `200`), `state` (`open`, `revoked`), and `person`, only together with `state` `open`: the open grants of one person.
 - Contract: `api/workgroup-merge-requests.request.json` (`GET /v1/workgroups/{wg}/merge-requests`)
-  - Added: `before`, `limit`, `state` (`live`, `ended`), and `repo` with `number`, only together: the requests of one pull request.
+  - Added: `before`, `limit`, `state` (`live`, `ended`), and `repo` with `number` (`1` to `2147483647`), only together: the requests of one pull request.
 - Contract: `api/org-merge-managers.request.json` (`GET /v1/orgs/{org}/merge-managers`)
   - Added: `before`, `limit` and `state` (`live`, `ended`).
 - Contract: `api/workgroup-merge-grants.response.json`, `api/workgroup-merge-requests.response.json`, `api/org-merge-managers.response.json`
@@ -42,6 +42,7 @@ Both ship in one hub image and one release, so there is no separate deployment a
 - A page reads at most `limit` + 1 rows and a count at most 10,001, also of the live rows and however many live rows stand in front of the ended ones.
   All, the live and the ended rows and the rows of one pull request each have an index in the order of the list; migration `20261227134100_merge_list_ended` adds those of the ended rows.
   The open grants (at most 200) and the live managers (at most 100) are read whole.
+- Every page keeps the planner on the order of its index, also on a table without statistics; the requests of one pull request are never looked for among those of the workgroup.
 - A first page is one transaction of the isolation level repeatable read.
   When another call records the first access of the same support person meanwhile, it is read once more in a new snapshot.
 - The list of the grants asks once instead of twice whether the caller manages, and the sentences of the blockers of refused requests are built once.
@@ -50,6 +51,6 @@ Both ship in one hub image and one release, so there is no separate deployment a
 ## Fixtures
 
 - Each `.request`: `valid/first.json`, `next.json`; `invalid/limit-over-200.json`, `state-unknown.json`.
-- `api/workgroup-merge-requests.request/valid/one-pull-request.json`; `invalid/number-zero.json`.
-- `api/workgroup-merge-grants.request/valid/one-person.json`; `invalid/person-malformed.json`.
+- `api/workgroup-merge-requests.request/valid/one-pull-request.json`, `number-largest.json`; `invalid/number-zero.json`, `number-over-bound.json`.
+- `api/workgroup-merge-grants.request/valid/one-person.json`; `invalid/person-malformed.json`, `person-uuid4.json`.
 - Each `.response`: `valid/page.json`, `last-page.json`; `invalid/total-over-bound.json`, `total-negative.json`.
