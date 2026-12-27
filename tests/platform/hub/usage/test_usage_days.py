@@ -446,7 +446,8 @@ def test_the_answers_equal_the_sums_of_the_five_minute_rows_at_every_moment(mete
     assert use.equal()
     use.write(100)
     use.correct()
-    assert use.equal(MINUTES)  # everything summed, late rows beside it
+    # everything summed, late rows beside it; as in a request, the hours of a span after now are none that are missing
+    assert use.equal(MINUTES, now=NOW)
     # three hours later: the hours that ended are summed, the slots of the running one are not
     _all(meter, NOW + 3 * HOUR)
     assert use.late() == [0, 0]
@@ -537,7 +538,7 @@ def test_a_client_from_before_the_parameter_gets_every_hour(meter: Meter, use: U
         assert partial_["prepared"] is False
         assert sum(hour["tokens"] for hour in partial_["hours"]) < sum(hour["tokens"] for hour in former["hours"])
         for value in ("false", "1", "True", ""):
-            refused = get(path, params={**asked, "partial": value})
+            refused = get(path, params={**asked, "partial": value}, extensions={"contract": False})
             assert refused.status_code == 400
             assert refused.json()["detail"] == {"pointers": ["/partial"]}
 

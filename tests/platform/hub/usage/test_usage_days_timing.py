@@ -136,6 +136,8 @@ def _read(
     """Every case once, with `partial` or as an older client asks, over `SPANS` and `further`; an answer over a
     span longer than `whole` says that it lacks hours."""
     writer, now = meter.scene.writer, meter.hub.clock()
+    # the clock of the test stands still, so the requests of a session per minute never refill
+    meter.hub.app.state.hub.limiter._buckets["session"].clear()
     for path in (f"/v1/orgs/{meter.desk.org}/usage/hours", "/v1/me/subscriptions/usage/hours"):
         for span in (*SPANS, *further):
             for minute in MINUTES:
