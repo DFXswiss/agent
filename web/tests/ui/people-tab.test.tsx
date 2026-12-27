@@ -26,6 +26,8 @@ describe('participants', () => {
     expect(rows.every((row) => Object.keys(row).sort().join() === 'roles,user')).toBe(true);
     expect(participants(null, null, [])).toEqual([]);
     expect(participants(null, null, ['z', 'y']).map((row) => row.user)).toEqual(['y', 'z']);
+    // whatever order the sessions come in
+    expect(participants(null, null, ['v', 'w', 'u', 'x']).map((row) => row.user)).toEqual(['u', 'v', 'w', 'x']);
   });
 });
 

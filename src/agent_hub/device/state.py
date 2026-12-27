@@ -127,8 +127,8 @@ LIVE_SQL = (
 """The device's sessions that have not ended (`StateRequest.live_sessions`), by the partial index
 `session_device_open`. A child whose model access the hub still decides, right after the answer of its registration
 (`agent_hub.operations.children.create_child`, `agent_hub.models.pending`), is left out until then: its runner would
-fail a session without an access order (`access_order_missing`). One probe of the primary key of `hub.access_pending`
-per child that has not started."""
+fail a session without an access order (`access_order_missing`). The open rows of `hub.access_pending` are read once,
+and only when the device has a child that has not started (figures: `docs/platform/hub-call-inventory/V33.md`)."""
 
 
 def live_read(device: UUID) -> kept.Read:
