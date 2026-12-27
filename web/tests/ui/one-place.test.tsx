@@ -37,6 +37,8 @@ const OUTSIDE: Readonly<Record<string, string>> = {
   '/o/:org/t/:task/links': 'the full list of the links of a task, below its task page: "Show all {n}" of its links',
   '/o/:org/t/:task/queue':
     'the full list of the waiting instructions of a task, below its task page: "Show all {n}" of the queue of its chat',
+  '/o/:org/t/:task/operations':
+    'the full list of the operations of a task, below its task page: "Show all {n}" of its tab "Operations"',
   '/o/:org/t/:task/children':
     'the full list of the children of a task (work management, WM-08), below its task page: "Show all {n} children"',
   '/o/:org/t/:task/watchers':
@@ -549,7 +551,7 @@ const KEPT: Readonly<Record<string, { readonly modules: readonly string[]; reado
     modules: ['src/ui/chat-items/operation/Card.tsx', 'src/ui/task-tabs/operations/OperationsTab.tsx'],
     reason:
       "an operation as an event of the conversation at its time, and in the task's register of operations with its " +
-      'pages ("Load more") and its detail drawer',
+      'list page and its detail dialog',
   },
   // the memory and CPU timeline of one ended job (JOB-TIMELINE, `screens/monitoring/JobMemory.tsx`)
   OpenJobMemory: {
@@ -894,6 +896,11 @@ const SUB_PAGES: Readonly<
   '/o/:org/t/:task/queue': {
     landing: '/o/:org/t/:task',
     module: 'src/ui/screens/task/QueueScreen.tsx',
+  },
+  // every operation of a task: the tab "Operations" shows the ten newest
+  '/o/:org/t/:task/operations': {
+    landing: '/o/:org/t/:task',
+    module: 'src/ui/screens/task/OperationsScreen.tsx',
   },
   // every child of a task by rank (WM-08): the tab "Details" shows the first ten
   '/o/:org/t/:task/children': {

@@ -694,7 +694,9 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
   },
   'src/ui/task-tabs/operations/OperationsTab.tsx': {
     count: 1,
-    reason: 'transitions of one operation (at most 100, hub operations/read.py)',
+    reason:
+      'the steps of one operation: received, decided, executing and ended, at most 4, as no step leads back ' +
+      '(hub outbox/handlers_operation.py, `ALLOWED_FROM`)',
   },
   // the cost monitoring (ADR-1010): its people, tasks and models are OverviewLists and WindowedLists
   'src/ui/screens/costs/parts.tsx': {

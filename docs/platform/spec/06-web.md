@@ -222,6 +222,9 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
 - Route: `/o/:org/t/:task/queue`
   - Screen: the full list of the waiting instructions of the task (§5.2, ADR-796)
   - Right: task:read
+- Route: `/o/:org/t/:task/operations`
+  - Screen: the full list of the operations of the task (§5.4, ADR-796)
+  - Right: task:read
 - Route: `/o/:org/s/:session`
   - Layout (DFX Work design, §12.3a): the whole content column; the head with the task's title, below it the session's name ("Main session", "Subagent 1.2 · started by subagent 1") and on its right the session's state ring and the row menu of the head with "Make this session an orchestrator";
     then the cards "Sessions", "Overview" (the facts as tiles: state, where it runs - the device, quiet below it its VM and whether the hub reaches the device -, the model's name with its ID quiet below it, tokens, cost, and the work VM time of the session with the task's quiet below it - the session's runtime while the task had no work VM), "Subscriptions" beside "Work VM",
@@ -3373,9 +3376,11 @@ View type of the UI health report: `starts`.
 word), When (the relative time) and the row menu, whose "Details" opens the dialog with the operation's card (subject,
 facts, errors, who did it), its transitions (with the log time), decrypted params and result, with
 the same readable views of issue and pull request lists and of a read issue as the chat card (§5.2).
-The tab shows the first ten rows, and "Show all {n}" leads to the list page of the task's operations (§12.3c C3).
-On the list page the rows are a windowed list `task.operations` (100 rows at first, 50 per move, at most 200 rendered); older pages
-(50 each) are loaded while scrolling, when the window reaches the loaded end.
+The tab reads and shows the ten newest (`limit=10`), and "Show all {n}" with the hub's `total` leads to the list page of the task's operations `/o/:org/t/:task/operations` (`OperationsScreen.tsx`, §12.3c C3).
+Above 10 000 operations the hub counts no further, and the link names no number.
+The list page has the same columns, a search over the operation and its state, and the windowed list `task.operations`; it reads pages of 100 while scrolling.
+A new operation appears live in both; the hub's page and number are read again one second later, and after every reconnect.
+"Details" opens the dialog on the page shown (`?op=<id>`), and closing it leaves the rest of the address as it was.
 One selector builds the views of the task's
 operations (memoized per row and per operation's events).
 The detail's params and result are pretty-printed JSON,

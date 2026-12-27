@@ -135,6 +135,7 @@ export const VIEW_PATTERNS = {
     '/o/:org/t/:task/pulls',
     '/o/:org/t/:task/links',
     '/o/:org/t/:task/queue',
+    '/o/:org/t/:task/operations',
     '/o/:org/t/:task/children',
     '/o/:org/t/:task/watchers',
     '/o/:org/t/:task/worklogs',

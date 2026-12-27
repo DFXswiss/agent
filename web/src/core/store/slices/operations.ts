@@ -1,7 +1,7 @@
 // Slice `operations` (06-web.md sections 5.2 and 5.4, 03-api.md sections 4.7 and 5): operation rows as the hub reports
 // them (`GET /v1/tasks/{task}/operations`, `GET /v1/operations/{id}`, live `operation` frames), the transitions of
-// operations whose detail was loaded, and per task how far its list was paged. Rows carry metadata only: type, state,
-// error code, the duplicate's original and the IDs of the encrypted `operation.params`/`operation.result` events.
+// operations whose detail was loaded. Rows carry metadata only: type, state, error code, the duplicate's original and
+// the IDs of the encrypted `operation.params`/`operation.result` events.
 //
 // A row never goes back: rows carry no version, so a row whose state ranks below the stored one (a list answer
 // overtaken by a frame) is ignored (`received` < decided < `executing` < final).
@@ -49,16 +49,9 @@ export interface OperationTransition {
   readonly by_id: string | null;
 }
 
-export interface TaskOperations {
-  /** `next_before` of the last page, null when every page was read. */
-  readonly nextBefore: string | null;
-  readonly loaded: boolean;
-}
-
 export interface OperationsState {
   readonly rows: Readonly<Record<string, OperationRow>>;
   readonly transitions: Readonly<Record<string, readonly OperationTransition[]>>;
-  readonly tasks: Readonly<Record<string, TaskOperations>>;
   /**
    * Counts the live channel's `hello` and `resync` frames: every (re)connect or resync may have lost `operation`
    * frames, so the operation lists are pulled again for each value (push is a hint, pull is the truth).
@@ -74,7 +67,7 @@ declare module '../store' {
 
 export const slice: Slice<'operations'> = {
   name: 'operations',
-  initial: () => ({ rows: {}, transitions: {}, tasks: {}, round: 0 }),
+  initial: () => ({ rows: {}, transitions: {}, round: 0 }),
 };
 
 const RANK: Readonly<Record<string, number>> = {
@@ -165,14 +158,6 @@ export function putTransitions(store: Store, operation: string, transitions: rea
   const unique = new Map(transitions.map((item) => [item.seq, item]));
   const sorted = [...unique.values()].sort((a, b) => a.seq - b.seq);
   store.update('operations', (state) => ({ ...state, transitions: { ...state.transitions, [operation]: sorted } }));
-}
-
-/** Records how far the task's list was paged. */
-export function setTaskPage(store: Store, task: string, nextBefore: string | null): void {
-  store.update('operations', (state) => ({
-    ...state,
-    tasks: { ...state.tasks, [task]: { nextBefore, loaded: true } },
-  }));
 }
 
 /** Newest first: `created_at`, then the operation ID (UUIDv7, stable tie-breaker). */

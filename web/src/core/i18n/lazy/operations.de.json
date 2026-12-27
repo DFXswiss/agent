@@ -4,6 +4,8 @@
   "empty": "Dieser Task hat noch keine Operationen.",
   "loading": "Operationen werden geladen …",
   "failed": "Die Operationen konnten nicht geladen werden: {reason}",
+  "page.title": "Operationen von {task}",
+  "page.search": "Operationen durchsuchen",
   "type.github.list_repositories": "Repositories auflisten",
   "type.github.checkout": "Auschecken",
   "type.github.get_pull_request": "Pull-Request lesen",
