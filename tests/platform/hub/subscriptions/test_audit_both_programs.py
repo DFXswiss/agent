@@ -8,8 +8,8 @@ kind fails. No row holds anything of the sealed content.
 
 `OPEN` holds the paths whose action does not exist for the second program yet. Part B of the same order adds these
 actions; until then each is a strict expected failure, which turns red once the action exists: the change that adds it
-moves its entry from `OPEN` to `SHARED` and is held to the same rows. The next attempt of a task after a stored login is
-missing as well; `tests/platform/hub/scheduler/test_model_retry.py` holds that gap, and part A of the order closes it.
+moves its entry from `OPEN` to `SHARED` and is held to the same rows. The next attempt of a task after a stored login
+exists for both; `tests/platform/hub/scheduler/test_model_retry.py` holds its row for every kind.
 """
 
 from __future__ import annotations
