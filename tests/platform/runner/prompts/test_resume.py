@@ -271,9 +271,7 @@ def test_resume_failure_reasons(rig: Rig) -> None:
         run(rig, case)
 
 
-@pytest.mark.parametrize(
-    ("kind", "outcome"), [("refused", "vm_start_failed"), ("unexpected", "agent_start_failed")]
-)
+@pytest.mark.parametrize(("kind", "outcome"), [("refused", "vm_start_failed"), ("unexpected", "agent_start_failed")])
 def test_a_resume_without_a_vm_leaves_no_failure_behind(rig: Rig, kind: str, outcome: str) -> None:
     """The failure of the VM's choice waits in the frame for the session's move to `resuming`: kept there, it would hold
     the session's desired entry until a garbage collection."""

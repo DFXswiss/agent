@@ -235,15 +235,16 @@ def test_a_start_refused_for_want_of_a_turn_leaves_no_failure_behind(
     harness.physical_mib = 32768
     monkeypatch.setattr(lifecycle, "LOCK_WAIT_S", 0.05)
 
-    async def body(manager: VmManager) -> bool:
+    async def body(manager: VmManager) -> None:
         session_id = new_session(harness)
         async with manager.room_lock:
-            with no_frame_kept(VmManager._room_turn), contextlib.suppress(RunnerError):
-                await manager.ensure_vm(ORG, WG_A, session_id=session_id, task_id=str(uuid.uuid4()))
-                return False
-        return True
+            with no_frame_kept(VmManager._room_turn):
+                with contextlib.suppress(RunnerError):
+                    await manager.ensure_vm(ORG, WG_A, session_id=session_id, task_id=str(uuid.uuid4()))
+                    raise AssertionError("the refusal passed")
+                await asyncio.sleep(0.01)  # the loop lets the timeout of the wait go
 
-    assert harness.run(body)
+    harness.run(body)
 
 
 def test_a_start_cancelled_while_it_waits_for_another_one_leaves_no_frame_behind(harness: Harness) -> None:
