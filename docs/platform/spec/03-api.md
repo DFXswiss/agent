@@ -6766,13 +6766,14 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     The open pull requests by their creation, of one base branch or of all (`agent_hub.ghmirror.sessionlist`); a malformed value is `400 request_invalid`.
     `kept` under the rules above, and only while the reader and the mirror name the same open pull requests in the same state; while they differ the answer is `projecting`.
     Read audit `read.device.github_mirror_pulls`
-- Endpoint: `GET /v1/device/core-reviews/{owner}/{name}/{head}?number=<n>&follows=1` **(pull request records, switch `records_decide`)**
+- Endpoint: `GET /v1/device/core-reviews/{owner}/{name}/{head}?number=<n>&follows=1&base=<base>` **(pull request records, switch `records_decide`)**
   - Right: device:wg
   - Request → Response: `number` (optional) → `{records:false,reason}` or `{records:true,head_sha,pull:{number,head_sha}|null,review1,review2}`, each run `{at,defects,model,counts,clean}` or null.
     The review facts of the head `head` as the hub counts them from the review records (`agent_hub.pulls.device_reviews`), the one read of every place of a device that waits for Review 1 or Review 2 (docs/platform/pull-request-records.md).
     `records` false with `reason` `switch` while `records_decide` is off, `not_core` for a device of no workgroup of the core organization or a repository that is no listed coordinated core repository: the comments decide as before.
     Without `number` the answer is for the one pull request whose current head is `head`; `pull` null when there is none or more than one.
     With `follows=1` (hub API 16) the answer with `records` true also names `review2_follows`: whether Review 2 of this pull request follows the hub's merge by the organization's setting, so the approval gate holds no merge for a missing one, only for one with a merge blocker (ADR-1153, amendments of 2026-12-26 and 2026-12-27); any other value is `400 request_invalid`.
+    With `base` beside it (1 to 255 characters, else `400 request_invalid`; hub API 18) it is false when the hub keeps the pull request with another base than the one the device judges.
     While `pull_records_all_repositories` is on as well (with `pull_records`), a repository that is no listed coordinated core repository answers from the rows of `hub.pull_record_pull` of the asking task's organization (#2433).
     The route names no task, so that is only a device of exactly one organization; a device of several, or an organization that lists the repository, answers `not_core`.
     No row of the pull request, or without `number` no row at the head, stays `not_core`, so the comments decide as before.
