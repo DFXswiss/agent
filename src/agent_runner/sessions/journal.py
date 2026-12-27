@@ -399,6 +399,17 @@ UNREADABLE = "guest_unreachable"
 form the runner understands (`15-prerequisites.md`)."""
 
 
+def _resumed_ready(session: LocalSession, fields: dict[str, object]) -> str:
+    """The target of the ready report (`prompt_delivering`) of a `resuming` session's agent. `idle` for one woken for a
+    person's terminal (E-56), a Telegram text (ADR-706), a monitor run or a platform prompt (`wake_vm`, ADR-1495 section
+    7): no prompt of the runner's queue follows. Else no transition, the acceptance of its prompt is awaited; the note
+    in `fields` lets the session rest when that prompt falls away (`prompts.resume.Resumer.rest`)."""
+    if session.resume_reason in WAKE_REASONS:
+        return "idle"
+    fields["resume_reason"] = AGENT_READY
+    return "prompt_delivering"
+
+
 async def _apply_state(
     journal: Any, conn: AsyncConnection[Any], session: LocalSession, record: JournalRecord, at: str
 ) -> None:
@@ -414,14 +425,7 @@ async def _apply_state(
     else:
         target = "working" if state == "prompt_accepted" else state
         if target == "prompt_delivering" and session.state == "resuming":
-            if session.resume_reason in WAKE_REASONS:
-                # woken for a person's terminal (E-56), a Telegram text (ADR-706), a monitor run or a platform prompt
-                # (`wake_vm`, ADR-1495 section 7): no prompt of the runner's queue follows, its resumed agent is ready
-                target = "idle"
-            else:
-                # resumed for a prompt: no transition, its acceptance is awaited; the note lets the session rest when
-                # that prompt falls away (`prompts.resume.Resumer.rest`)
-                fields["resume_reason"] = AGENT_READY
+            target = _resumed_ready(session, fields)
         if state == "prompt_accepted":
             # the hub never counts a turn of the platform's own prompt or of typed text as a delivered prompt
             kind = await turn_reason(conn, session, record.body.get("prompt_id"))

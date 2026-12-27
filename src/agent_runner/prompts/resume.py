@@ -325,9 +325,9 @@ class Resumer:
     async def rest(self, unneeded: Sequence[LocalSession]) -> None:
         """Let the `resuming` sessions rest whose prompt fell away. `unneeded`: every session of the caller's area that
         is `resuming` with nothing to deliver, read just now (`Deliverer.rest_resuming`, `Turns.rest`); one that stays
-        in that list for `REST_S` leaves `resuming`: `idle` when its agent is ready (`_ready_to_rest`), `suspended` when no
-        request went to a guest (`_put_back`). One whose request went out and whose agent never got ready is
-        left to the hub's watchdog. No session is waited for: one that is being resumed is left for a later call. A
+        in that list for `REST_S` leaves `resuming`: `idle` when its agent is ready (`_ready_to_rest`), `suspended` when
+        no request went to a guest (`_put_back`). One whose request went out and whose agent never got ready is left to
+        the hub's watchdog. No session is waited for: one that is being resumed is left for a later call. A
         prompt handed over meanwhile is not lost: the guest types it into an `idle` session as well, and a resume finds
         the session `idle` or `suspended` under the row's lock (`_move`)."""
         env = self.env
