@@ -1072,7 +1072,7 @@ def test_a_process_that_reaches_no_vm_does_not_start(monkeypatch: pytest.MonkeyP
     the connection takes too long; a later start connects anew."""
     monkeypatch.setattr(remote, "START_SECONDS", 0.05)
     logs: list[str] = []
-    reasons: list[Exception] = [WorkVmError("workvm_unavailable"), CryptoError("secret")]
+    reasons: list[Exception] = [WorkVmError("workvm_unavailable"), CryptoError("decrypt_failed")]
 
     async def connect() -> remote.RemoteShell:
         if reasons:
