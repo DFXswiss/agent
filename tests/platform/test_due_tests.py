@@ -549,6 +549,27 @@ def test_the_overrun_of_the_base_holds_no_newer_failure(
     assert (f"- {UNITS}: {message}" in capfd.readouterr().out.splitlines()) == bool(message)
 
 
+def test_a_task_named_for_a_far_overrun_lets_no_newer_failure_through(
+    repository: Repository, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """A line the script refuses to write, by hand on the base: its time would hide every later failure."""
+    file, far = repository.root / RESULTS, "2027-01-23T12:00:00Z"
+    repository.write(f"{RESULTS.removesuffix('.csv')}/README.md", "What these files are.\n")
+    repository.rows[UNITS] = "2026-12-24T09:00:00Z,1.000,4,fail"
+    repository.save()
+    for why in (f"106.2 ms: SELECT {'x' * 120}", TASK):  # a long line stays beside the one after it
+        due.results.ignore(file, UNITS, far, NOW, why)
+    base = repository.commit()
+    assert call(repository, "check", "--base", base, now=NOW) == 0
+    rows = due.results.held(file)
+    rows[UNITS] = rows[UNITS]._replace(last_run="2026-12-24T11:00:00Z")
+    due.results.save(file, rows, NOW, {UNITS: TASK})
+    assert due.results.held(file)[UNITS] == rows[UNITS]
+    capfd.readouterr()
+    assert call(repository, "check", "--base", base, now=NOW) == 1
+    assert f"- {UNITS}: {far} {FAR}" in capfd.readouterr().out.splitlines()
+
+
 def test_a_time_a_merge_brings_from_develop_is_none_of_the_branch(
     repository: Repository, capfd: pytest.CaptureFixture[str]
 ) -> None:

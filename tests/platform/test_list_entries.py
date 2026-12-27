@@ -431,6 +431,8 @@ def test_a_task_named_after_a_long_overrun_keeps_only_a_near_time_for_a_newer_ru
     assert len(texts) > 1
     newer = entries.merged(TESTS, base | {"a": ran(20, "fail")}, texts).rows["a"]
     assert newer == ran(20, "fail", until if kept else "")
+    made.renew("a", 20, bad=True)  # as the script enters it
+    assert made.held()["a"] == newer
 
 
 @ORDERS

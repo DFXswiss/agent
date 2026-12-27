@@ -167,16 +167,29 @@ def read(form: Form, file: str, text: str) -> Rows:
     return rows
 
 
+def later(file: str, until: str, old: str, why: str) -> str:
+    """Why a time is set after a line of the entry `file` that says `why`; `old` is the reason before it. A line without
+    a reason leaves the old one. A task takes over from an overrun only for a time at most `TASK_AHEAD` after its entry:
+    one further ahead would hide every later failure of the row."""
+    if overrun(why):
+        return why
+    if not TASK.fullmatch(why):
+        return old
+    ends = moment(until)
+    return old if overrun(old) and (ends is None or ends > _entered(file) + TASK_AHEAD) else why
+
+
 def repairs(form: Form, files: Mapping[str, str]) -> dict[tuple[str, str], str]:
     """The task that repairs a row, or its overrun, by the row's name and the `ignored_until` whose line names it, for
-    every line of the entries `files` that sets a time; empty when none does. Of several the latest file decides."""
+    every line of the entries `files` that sets a time; empty when none does. Of several the latest one decides
+    (`later`)."""
     found: dict[tuple[str, str], str] = {}
     for file in sorted(files):
         rows = read(form, file, files[file])
         for first, *_values, name in filter(None, csv.reader(io.StringIO(files[file]), strict=True)):
             until, why = rows[name][-1], first.partition(" ")[2]
             if moment(until) is not None:
-                found[name, until] = why if TASK.fullmatch(why) or overrun(why) else found.get((name, until), "")
+                found[name, until] = later(file, until, found.get((name, until), ""), why)
     return found
 
 
@@ -239,19 +252,20 @@ def merged(form: Form, base: Mapping[str, Values], files: Mapping[str, str]) -> 
     """The list of the rows `base` of its CSV file and the texts of its entries by their file name; ValueError for an
     entry of another form or name."""
     entries: dict[str, list[tuple[str, Values]]] = {}
-    overruns: dict[str, set[tuple[str, str]]] = {}
+    reasons: dict[tuple[str, str, str], str] = {}
     for file in sorted(files):
-        entered = _entered(file)
+        _entered(file)
         rows_of = read(form, file, files[file])
         for name, values in rows_of.items():
             entries.setdefault(name, []).append((file, values))
-        if overruns or " ms: " in files[file]:
+        if reasons or " ms: " in files[file]:
             for (name, until), why in repairs(form, {file: files[file]}).items():
-                given, ends = (rows_of[name][form.time], until), moment(until)
-                if overrun(why):
-                    overruns.setdefault(name, set()).add(given)
-                elif why and ends is not None and ends <= entered + TASK_AHEAD:  # a task for the same run and time
-                    overruns.get(name, set()).discard(given)
+                given = (name, rows_of[name][form.time], until)
+                reasons[given] = later(file, until, reasons.get(given, ""), why)
+    overruns: dict[str, set[tuple[str, str]]] = {}
+    for (name, ran, until), why in reasons.items():
+        if overrun(why):
+            overruns.setdefault(name, set()).add((ran, until))
     rows = dict(base)
     used: set[str] = set()
     for name, found in entries.items():

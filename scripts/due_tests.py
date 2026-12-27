@@ -152,11 +152,14 @@ def rows_at(root: Path, commit: str) -> Mapping[str, Any]:
 def reason_of(texts: Mapping[str, str], name: str, row: Any) -> str:
     """Why the entries `texts` ignore the row `name` until its time; empty when none says it. An overrun counts for the
     run it was given for alone."""
-    form, found = results.entries.TESTS, ""
+    form, last, found = results.entries.TESTS, "", ""
     for file, text in sorted(texts.items()):
         why = results.entries.repairs(form, {file: text}).get((name, row.ignored_until), "")
+        last = results.entries.later(file, row.ignored_until, last, why)
+        if not why or last != why:
+            continue
         ran = results.entries.read(form, file, text)[name][form.time] if results.entries.overrun(why) else row.last_run
-        if why and ran == row.last_run:
+        if ran == row.last_run:
             found = why
     return found
 
