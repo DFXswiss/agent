@@ -1543,6 +1543,63 @@ def test_the_lists_of_a_group_are_one_membership_test(desk: Desk) -> None:
     assert _ids(_list(desk, {"where": {"or": [children, children]}})) == []
 
 
+def test_pairs_of_a_list_and_a_clause_stand_behind_one_test_of_their_lists(desk: Desk) -> None:
+    """A list function beside another clause in several alternatives (`and` in `or`, and the opposite lists in `or` in
+    `and`): one membership test of all the lists comes before the pairs, and what a statement needs to know first of
+    the task is that test alone. The routes answer what the pairs answer one by one."""
+    first, second, third, fourth, alone = (_capture(desk) for _index in range(5))
+    for source, target in ((first, second), (third, fourth)):
+        body = {"link_id": new_id(), "to_task_id": target, "kind": "blocks"}
+        assert desk.scene.writer.browser.post(f"/v1/tasks/{source}/links", json=body).status_code == 200
+    for task in (third, fourth):
+        _set(desk, task, status="inProgress")
+    reader = Reader(UUID(A_USER), NOW, UTC, lambda: [UUID(desk.wg)])
+    of_first, of_third, of_fourth, of_alone = (
+        _leaf("task", "in", list={"fn": "linkedTasks", "args": [ref]}) for ref in (first, third, fourth, alone)
+    )
+    todo, doing = _leaf("status", "=", value="todo"), _leaf("status", "=", value="inProgress")
+    any_of = [
+        {"and": [of_first, todo]},
+        {"and": [doing, of_third]},
+        {"and": [of_fourth, todo]},  # its list holds a task the clause refuses
+        {"and": [{"or": [of_alone, of_first]}, doing]},
+    ]
+    all_of = [
+        {"or": [{**of_first, "op": "not_in"}, doing]},
+        {"or": [todo, {**of_third, "op": "not_in"}]},
+    ]
+    for tree, test, tests in (({"or": any_of}, "t.id IN (", 5), ({"and": all_of}, "t.id NOT IN (", 3)):
+        (clause,), _params = query.condition(query.parse(json.dumps({"where": tree})), reader)
+        assert clause.count(test) == tests, clause  # the one of all lists and one per pair
+        assert clause.startswith(f"(COALESCE(({test}"), clause
+    every = {first, second, third, fourth, alone}
+    either = [set(_ids(_list(desk, {"where": pair}))) for pair in any_of]
+    assert either == [{second}, {fourth}, set(), set()]
+    both = [set(_ids(_list(desk, {"where": pair}))) for pair in all_of]
+    assert both == [every - {second}, every - {fourth}]
+    merge = _leaf("situation", "in", values=["merge"])
+    merging = set(_ids(_list(desk, {"where": merge})))
+    for tree, expected in (
+        ({"or": any_of}, {second, fourth}),
+        ({"or": [*any_of, merge]}, {second, fourth} | merging),
+        ({"not": {"and": [{"not": pair} for pair in any_of]}}, {second, fourth}),
+        ({"and": all_of}, every - {second, fourth}),
+        ({"not": {"or": [{"not": pair} for pair in all_of]}}, every - {second, fourth}),
+    ):
+        assert set(_ids(_list(desk, {"where": tree}))) == expected, tree
+        assert _counted(desk, {"where": tree}) == len(expected), tree
+        listed = _get(desk.scene.writer, f"/v1/orgs/{desk.org}/tasks", query=json.dumps({"where": tree}))
+        assert listed.status_code == 200, listed.text
+        assert {row["task_id"] for row in listed.json()["tasks"]} == expected, tree
+        assert listed.json()["total"] == len(expected), tree
+    required = query.required_of(
+        query.parse(json.dumps({"where": {"or": [*any_of, merge]}})), reader, read.COUNTED_SOURCES
+    )
+    assert required is not None
+    assert required.beside is not None
+    assert (required.beside[0].count("t.id IN ("), required.beside[0].count("t.status")) == (1, 0)
+
+
 def test_what_a_query_requires_beside_the_record_checks_its_lists_together() -> None:
     """`query.required_of` writes the ways of a tree flat: the list functions of its alternatives are one membership
     test, however the tree groups them and also under `not`. A list under `not` is the opposite list only for a field

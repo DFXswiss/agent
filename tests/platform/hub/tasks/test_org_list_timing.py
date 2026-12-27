@@ -10,12 +10,14 @@ thousands. A third person reads the same `READABLE` workgroups and owns only `FE
 
 Measured around the hub app's whole ASGI stack (`Timer`, ADR-1191 section 2): `CALLS` calls of the first page of 10 and
 of 200 tasks per filter, and of the second where the filter leaves one - of 10 tasks always for the reader of many
-workgroups -, every single one below 100 ms; the suite's statement guard holds every statement to the same bound. Two
+workgroups -, every single one below 100 ms, and so is every other request since the timer is in place, the first one
+and the `WARM` ones too; the suite's statement guard holds every statement to the same bound. Two
 kinds of pages find few tasks in the whole volume: the own tasks of the third person (`FEW`), and the last page of the
 reader of many workgroups (`ENDS`), whose cursor leaves `LAST` tasks while the total still counts the whole list. The
 slowest trees of the query language found on this route are four of the filters, one that half of the tasks match, two
-that none does and one of 49 different `linkedTasks` that few tasks match; all the worst trees are in
-`test_query_cost.py`. The figures at 100,000 tasks are in the hub call inventory (`P-PR2831.md`).
+that none does and one of 49 different `linkedTasks` that few tasks match; two more hold 24 pairs of such a list and
+another clause. All the worst trees are in `test_query_cost.py`. The figures at 100,000 tasks are in the hub call
+inventory (`P-PR2831.md`).
 """
 
 from __future__ import annotations
@@ -152,6 +154,11 @@ def _filters(wg: str) -> dict[str, dict[str, Any]]:
         for n in range(query.MAX_LEAVES - 1)
     ]
     lists = json.dumps({"where": {"or": [*linked, others]}}, separators=(",", ":"))
+    urgent = {"field": "priority", "op": "=", "value": "urgent"}
+    pairs = [{"and": [leaf, urgent]} for leaf in linked[: query.MAX_LEAVES // 2 - 1]]
+    in_pairs = json.dumps({"where": {"or": [others, *pairs]}}, separators=(",", ":"))
+    outside = [{"or": [{**leaf, "op": "not_in"}, urgent]} for leaf in linked[: query.MAX_LEAVES // 2 - 1]]
+    in_none = json.dumps({"where": {"and": outside}}, separators=(",", ":"))
     return {
         "all": {},
         "mine": {"mine": "1"},
@@ -175,6 +182,8 @@ def _filters(wg: str) -> dict[str, dict[str, Any]]:
         "a tree without a match": {"query": unmatched},
         "either of two without a match": {"query": either},
         "one of 49 lists of few tasks": {"query": lists},
+        "one of 24 pairs of a list and a clause": {"query": in_pairs},
+        "in none of 24 lists, or urgent": {"query": in_none},
     }
 
 
@@ -210,24 +219,30 @@ def test_every_page_of_the_organization_s_list_answers_within_100_ms(
     seed(migrated_db, values)
     quiet(migrated_db, *SEEDED)
     path = f"/v1/orgs/{desk.org}/tasks"
-    # the total of the reader of many workgroups is over its bound, that of the other reader exact
-    small = desk.rows("SELECT count(*) FROM hub.task WHERE wg_id = %s", SMALL)[0][0]
-    assert ok(writer.browser.get(path))["total"] == read.ORG_TOTAL_MAX + 1
-    assert 0 < ok(reader.browser.get(path))["total"] == small < 200
-    timer = Timer(desk.hub.app.middleware_stack)
+    timer = Timer(desk.hub.app.middleware_stack)  # before the first request at this volume
     monkeypatch.setattr(desk.hub.app, "middleware_stack", timer)
     bench = Bench(timer)
+    asked_for: list[str] = []
+
+    def get(actor: Actor, params: dict[str, Any], **more: Any) -> Any:
+        asked_for.append(str(params)[:200])
+        return ok(actor.browser.get(path, params=params, **more))
+
+    # the total of the reader of many workgroups is over its bound, that of the other reader exact
+    small = desk.rows("SELECT count(*) FROM hub.task WHERE wg_id = %s", SMALL)[0][0]
+    assert get(writer, {})["total"] == read.ORG_TOTAL_MAX + 1
+    assert 0 < get(reader, {})["total"] == small < 200
 
     def call(actor: Actor, params: dict[str, Any]) -> Callable[[], Any]:
         # without the test client's own check of the contract: it takes 0.4 s for 200 rows, outside the timer
-        return lambda: ok(actor.browser.get(path, params=params, extensions={"contract": False}))
+        return lambda: get(actor, params, extensions={"contract": False})
 
     for who, actor, wg in (("many", writer, BIG), ("one", reader, SMALL)):
         for name, params in _filters(wg).items():
             for limit in ("10", "200"):
                 asked = {**params, "limit": limit}
                 bench.routes[f"{who}: {name}, {limit}"] = call(actor, asked)
-                first = ok(actor.browser.get(path, params=asked))
+                first = get(actor, asked)
                 following = first["next_before"]
                 assert (first["total"] == 0) == (name in NO_MATCH), (who, name)  # the filter reaches tasks
                 if following is None:
@@ -243,7 +258,7 @@ def test_every_page_of_the_organization_s_list_answers_within_100_ms(
         end = call(writer, {**params, "limit": "10", "before": near_the_end(desk, condition)})
         body = end()
         assert (len(body["tasks"]), body["next_before"]) == (LAST, None), name
-        assert body["total"] == ok(writer.browser.get(path, params=params))["total"] > 1000, name  # the whole list
+        assert body["total"] == get(writer, params)["total"] > 1000, name  # the whole list
         bench.routes[f"many: {name}, last page"] = end
     measured = {name: bench.measure(name, calls=CALLS, warm=WARM) for name in bench.routes}
     for name, durations in measured.items():
@@ -253,3 +268,10 @@ def test_every_page_of_the_organization_s_list_answers_within_100_ms(
         for name, durations in measured.items()
     }
     assert not any(over.values()), {name: found for name, found in over.items() if found}
+    # every request, also the first ones and the `WARM` ones (ADR-1191 section 1)
+    late = [
+        f"request {place}: {seconds * 1000:.1f} ms, {params}"
+        for place, (seconds, params) in enumerate(zip(timer.seen, asked_for, strict=True), 1)
+        if seconds >= BOUND_SECONDS
+    ]
+    assert not late, late

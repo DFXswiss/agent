@@ -845,6 +845,56 @@ def _merged_lists(node: Group, reader: Reader) -> tuple[list[tuple[str, list[Any
     return parts, rest
 
 
+def _lists_of(child: Leaf | Group | Not, op: str) -> list[Leaf]:
+    """The list functions of one field that decide alone whether `child`, an `and` inside an `or` (`op`), can be true:
+    a clause `in` of its own, or a nested group of nothing but such clauses; none without. For an `or` inside an `and`
+    the same with `not in`, which decide alone that it is true."""
+    wanted, inner = (IN, "and") if op == "or" else (NOT_IN, "or")
+    if not isinstance(child, Group) or child.op != inner or len(child.children) < 2:
+        return []
+    for part in child.children:
+        found = part.children if isinstance(part, Group) and part.op == op else (part,)
+        lists = [leaf for leaf in found if isinstance(leaf, Leaf) and leaf.call is not None and leaf.op == wanted]
+        if len(lists) == len(found) and len({leaf.field.sql for leaf in lists}) == 1:
+            return lists
+    return []
+
+
+def _guarded_lists(
+    op: str, children: list[Leaf | Group | Not], reader: Reader
+) -> tuple[list[tuple[str, list[Any]]], list[Leaf | Group | Not]]:
+    """The pairs of a list function and other clauses in a group (`op`), behind one membership test of all their
+    lists: `(x IN (A) AND a) OR (x IN (B) AND b)` is `x IN (A UNION ALL B) AND (...)`, and `(x NOT IN (A) OR a) AND
+    (x NOT IN (B) OR b)` is `x NOT IN (A UNION ALL B) OR (...)`. A task in none of the lists is then decided by one
+    test instead of one per pair (ADR-1191: twenty-four pairs over 40,000 tasks took up to 101 ms). The other children
+    as they are."""
+    pairs: dict[str, list[tuple[Leaf | Group | Not, list[Leaf]]]] = {}
+    rest: list[Leaf | Group | Not] = []
+    for child in children:
+        lists = _lists_of(child, op)
+        if lists:
+            pairs.setdefault(lists[0].field.sql, []).append((child, lists))
+        else:
+            rest.append(child)
+    parts: list[tuple[str, list[Any]]] = []
+    for column, found in pairs.items():
+        checks: list[tuple[str, list[Any]]] = []
+        for child, _lists in found:
+            check = _sql(child, reader)
+            if check not in checks:
+                checks.append(check)
+        if len(checks) == 1:
+            parts += checks
+            continue
+        unique = _selects([leaf for _child, lists in found for leaf in lists], reader)
+        listed = " UNION ALL ".join(f"({sql})" for sql, _params in unique)
+        sign, inner = ("IN", "AND") if op == "or" else ("NOT IN", "OR")
+        every = f" {op.upper()} ".join(sql for sql, _params in checks)
+        values = [value for _sql_text, params in (*unique, *checks) for value in params]
+        parts.append((f"(COALESCE(({column} {sign} ({listed})), FALSE) {inner} ({every}))", values))
+    return parts, rest
+
+
 def _leaf_sql(leaf: Leaf, reader: Reader) -> tuple[str, list[Any]]:
     entry = leaf.field
     if leaf.op in (EMPTY, NOT_EMPTY):
@@ -875,8 +925,9 @@ def _sql(node: Leaf | Group | Not, reader: Reader) -> tuple[str, list[Any]]:
     # once, so a tree of copies costs the database one clause per task, not one per copy (ADR-1191: the counters of a
     # tree of fifty copies over a large workgroup took up to 1 s)
     merged, rest = _merged_lists(node, reader)
+    guarded, rest = _guarded_lists(node.op, rest, reader)
     parts: list[tuple[str, list[Any]]] = []
-    for part in [*(_sql(child, reader) for child in rest), *merged]:
+    for part in [*(_sql(child, reader) for child in rest), *merged, *guarded]:
         if part not in parts:
             parts.append(part)
     if len(parts) == 1:
@@ -982,7 +1033,8 @@ def joined_condition(
     if query is None or query.where is None:
         return [], [], []
     joined = frozenset(provided)
-    sql, params = _hoisted(query.where, reader, joined)
+    # flat, so that the lists of nested groups and under `not` are checked together as well
+    sql, params = _hoisted(_flat(query.where) if joined else query.where, reader, joined)
     used = {leaf.field.derived[0] for leaf in _leaves(query.where) if leaf.field.derived is not None} & joined
     return [sql], params, [f"CROSS JOIN LATERAL ({provided[alias]}) {alias}" for alias in sorted(used)]
 
@@ -1071,6 +1123,23 @@ def _ways(node: Leaf | Group | Not, provided: frozenset[str]) -> list[_Way]:
     return found
 
 
+def _listed_only(node: Leaf | Group | Not) -> Leaf | Group | Not:
+    """What `node`, a tree of `_flat`, asks at least: two or more pairs of a list function and other clauses joined
+    with `or` (`_lists_of`) ask that the task is in one of the lists. That is one membership test, where the pairs are
+    a sub-select each, which the database plans once more in every statement that holds them."""
+    if not isinstance(node, Group):
+        return node
+    children = [_listed_only(child) for child in node.children]
+    if node.op == "or":
+        lists = [_lists_of(child, node.op) for child in children]
+        columns = [found[0].field.sql for found in lists if found]
+        children = [
+            Group("or", tuple(found)) if found and columns.count(found[0].field.sql) > 1 else child
+            for child, found in zip(children, lists, strict=True)
+        ]
+    return _flat(Group(node.op, tuple(children)))
+
+
 def required_of(query: Query | None, reader: Reader, provided: Mapping[str, str]) -> Required | None:
     """What a query's `where` requires of the `provided` sources (`joined_condition`) and of the rest of a task, so that
     a statement can leave out most tasks before it reads those sources of each. None when it asks nothing of them."""
@@ -1079,18 +1148,20 @@ def required_of(query: Query | None, reader: Reader, provided: Mapping[str, str]
     joined = frozenset(provided)
     ways = _ways(_flat(query.where), joined)
 
-    def any_of(asked: list[tuple[Leaf | Group | Not, ...]]) -> tuple[str, list[Any]] | None:
-        found = Group("or", tuple(Group("and", parts) for parts in asked))
-        return _hoisted(_flat(found), reader, joined) if asked else None
+    def any_of(asked: list[tuple[Leaf | Group | Not, ...]], least: bool = False) -> tuple[str, list[Any]] | None:
+        if not asked:
+            return None
+        found = _flat(Group("or", tuple(Group("and", parts) for parts in asked)))
+        return _hoisted(_listed_only(found) if least else found, reader, joined)
 
     records = any_of([records for records, _rest in ways if records])
     if records is None or ((), ()) in ways:  # a way of parts that were all left out asks nothing
         return None
     return Required(
         records,
-        beside=any_of([rest for records, rest in ways if not records]),
+        beside=any_of([rest for records, rest in ways if not records], least=True),
         alone=any_of([records for records, rest in ways if not rest]),
-        rest=any_of([rest for _records, rest in ways if rest]),
+        rest=any_of([rest for _records, rest in ways if rest], least=True),
     )
 
 
