@@ -5,7 +5,8 @@ so every call of the one App client (`github_app.GitHubApp`, its token and its r
 pass at a time. A pass:
 
 1. writes the reader's state on every listed repository (`not_configured` without the App variables; `throttled`
-   with `reader_reset_at` while the guard holds the reader; `ok` with `reconcile_seconds`, 60 or 300), and builds the
+   with `reader_reset_at` while the guard holds the reader or the repository's own installation (`GitHubApp.guard_on`,
+   ADR-2842); `ok` with `reconcile_seconds`, 60 or 300), and builds the
    facts of auto-merge of the pull requests that changed since their build, at most `hubfacts.URGENT_PER_PASS`, a live
    merge request's and one that may be finished first (`hubfacts.build_due` with `urgent`; incident of 2026-12-22:
    behind the reconciliation and the queued reads of a pass, the builds came about twice a minute for 360 open pull
@@ -77,7 +78,7 @@ from agent_hub import github_access
 from agent_hub.db.pool import transaction
 from agent_hub.features import FINDING_CLASSES, RECORDS_DECIDE
 from agent_hub.pulls import core_repos, derive, frames, lists, metrics, rules, store, told
-from agent_hub.pulls.github_app import GitHubApp, GitHubAppError
+from agent_hub.pulls.github_app import GitHubApp, GitHubAppError, RateGuard
 from agent_hub.pulls.graphql import (
     GUARD_FILE,
     PULL_QUERY,
@@ -246,10 +247,20 @@ class Reader:
     def _set_state(self, connection: Any, repo: store.Repo, now: datetime) -> bool:
         if self.app is None or (self.scope is not None and not self.scope.permits(repo.org_id, repo.full_name)):
             return store.set_reader(connection, repo, "not_configured", None, None)
-        held = self.app.guard.paused_until(now.timestamp())
+        at = now.timestamp()
+        # the reader's own guard ends every pass; the guard of the repository's installation (ADR-2842) holds its own
+        # repositories alone, whose state names it
+        guards = (self.app.guard, self._guard_on(repo))
+        held = max((until for guard in guards if (until := guard.paused_until(at)) is not None), default=None)
         if held is not None:
             return store.set_reader(connection, repo, "throttled", None, datetime.fromtimestamp(held, UTC))
-        return store.set_reader(connection, repo, "ok", self.app.guard.reconcile_seconds(now.timestamp()), None)
+        return store.set_reader(connection, repo, "ok", self.app.guard.reconcile_seconds(at), None)
+
+    def _guard_on(self, repo: store.Repo) -> RateGuard:
+        """The rate guard of the installation that reads `repo` (`GitHubApp.guard_on`); the reader's own for a
+        repository without a name."""
+        assert self.app is not None
+        return self.app.guard if repo.full_name is None else self.app.guard_on(repo.full_name)
 
     async def _reconcile_due(self, context: Any, repos: list[store.Repo], at: float, changed: set[UUID]) -> None:
         assert self.app is not None
@@ -304,9 +315,9 @@ class Reader:
 
     def _failed(self, context: Any, repo: store.Repo, error: GitHubAppError) -> None:
         """Record the failed read (`store.set_read_failure`, ADR-1316 P5): the code, status and message of GitHub's
-        answer, and the guard's remaining points and reset - the time a rate limit names, else the window's."""
-        assert self.app is not None
-        guard = self.app.guard
+        answer, and the remaining points and reset of the guard of the repository's installation (`_guard_on`) - the
+        time a rate limit names, else the window's."""
+        guard = self._guard_on(repo)
         reset = error.reset_at if error.reset_at is not None else guard.reset_at
         failure = store.Failure(
             code=error.code,
