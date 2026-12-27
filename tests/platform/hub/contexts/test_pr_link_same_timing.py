@@ -21,7 +21,9 @@ prepared before the test's call (`writes`), and each figure names the slowest st
 of the three routes is measured as well while another call of the workgroup holds the lock (`contended`): a device's
 link with `aliases` that marks a group of 65, the longest holder, runs in a second thread, and the measured call is sent
 once the holder holds the lock, so it waits for it (`same.serialize`, counted by ADR-1191 section 2). The writes count
-every measured call (`every`), and the member's route asserts its slowest statement too.
+every measured call (`every`), and the member's route asserts its slowest statement too. Each request is built
+before its clock starts (`Sender`): the tags of up to 65 keys are the client's work, not the hub's (ADR-1191
+section 2).
 
 The seed, its marks, the second key epoch, the links the routes name and the copies of the involvement rows'
 operation are written by the fixtures `marked`, `pending` and `writes` before the test's call, as marked fixture setup
@@ -159,7 +161,7 @@ def test_the_open_list_of_counted_links_answers_within_100_ms(checkpoints: Check
 
     def case(name: str, call: Callable[[], object]) -> None:
         with recorded() as figures:
-            took = every(call)
+            took = every(lambda: call)
         longest = slowest(figures, "GET")
         report(name, took)
         print(f"{name}: slowest statement {longest.largest * 1000:.1f} ms ({longest.shape.text!r})")
@@ -263,13 +265,14 @@ SERIALIZE = "SELECT pg_catalog.pg_advisory_xact_lock(hashtextextended("
 """The start of the statement of `same.serialize`, as the hub's figures name its shape."""
 
 
-def every(call: Callable[[], object]) -> list[float]:
+def every(ready: Callable[[], Callable[[], object]]) -> list[float]:
     """`WARMUP` calls, then `RUNS` measured calls in one round, sorted: every measured call counts, so no later round
-    replaces a call over the bound (unlike `measured`)."""
+    replaces a call over the bound (unlike `measured`). `ready` builds each call before its clock starts."""
     for _ in range(WARMUP):
-        call()
+        ready()()
     took = []
     for _ in range(RUNS):
+        call = ready()
         start = time.perf_counter()
         call()
         took.append((time.perf_counter() - start) * 1000)
@@ -417,7 +420,7 @@ def test_the_writes_of_a_pull_requests_links_answer_within_100_ms(checkpoints: C
     group holds the workgroup's lock (`contended`), the waiting call, the holding call, the wait for the lock and the
     slowest statement within the bound."""
     sender = Sender(checkpoints, writes)
-    cases: list[tuple[str, str, Callable[[], None]]] = [
+    cases: list[tuple[str, str, Callable[[], Send]]] = [
         ("POST /v1/device/pr-links with aliases, marks a group", "POST", sender.mark),
         ("POST /v1/device/pr-links with aliases, changes nothing", "POST", sender.again),
         ("POST /v1/device/pr-links without aliases, changes nothing", "POST", sender.again_plain),
@@ -430,9 +433,9 @@ def test_the_writes_of_a_pull_requests_links_answer_within_100_ms(checkpoints: C
         ("DELETE .../pr-links/{epoch}/{tag} of a link alone", "DELETE", sender.unlink_single),
     ]
     over: list[str] = []
-    for name, method, call in cases:
+    for name, method, ready in cases:
         with recorded() as figures:
-            took = every(call)
+            took = every(ready)
         longest = slowest(figures, method)
         report(name, took)
         print(f"{name}: slowest statement {longest.largest * 1000:.1f} ms ({longest.shape.text!r})")
@@ -500,16 +503,17 @@ def contended(checkpoints: Checkpoints, sender: Sender, case: str) -> tuple[list
     """`CONTENDED` calls of `case`, each sent while a call on the largest group (`Sender.hold`, a device's link with
     `aliases` that marks 65 links, the longest holder of the lock) holds the workgroup's lock of `same` in another
     thread: the waiting calls' and the holding calls' milliseconds, sorted, and how many waiting calls were sent while
-    the holder held the lock and had not answered (each of them waits for the lock, `same.serialize`)."""
+    the holder held the lock and had not answered (each of them waits for the lock, `same.serialize`). Both requests
+    of a round are built before the holder starts."""
     desk, key = checkpoints.outbox.desk, f"pr_link_same:{checkpoints.scene.wg}"
     waited: list[float] = []
     held: list[float] = []
     overlapped = 0
 
-    def hold(failed: list[BaseException], done: threading.Event) -> None:
+    def hold(send: Send, failed: list[BaseException], done: threading.Event) -> None:
         start = time.perf_counter()
         try:
-            sender.hold()
+            send()
         except BaseException as error:  # asserted in the test's thread below
             failed.append(error)
         finally:
@@ -519,23 +523,29 @@ def contended(checkpoints: Checkpoints, sender: Sender, case: str) -> tuple[list
     for _ in range(CONTENDED):
         failed: list[BaseException] = []
         done = threading.Event()
-        thread = threading.Thread(target=hold, args=(failed, done), name="pr-link-same-holder")
+        holding, waiting = sender.hold(), getattr(sender, case)()
+        thread = threading.Thread(target=hold, args=(holding, failed, done), name="pr-link-same-holder")
         thread.start()
         deadline = time.monotonic() + 10
         while not done.is_set() and not desk.rows(_LOCKED, key):
             assert time.monotonic() < deadline, "the holding call never took the workgroup's lock"
         overlapped += not done.is_set()
         start = time.perf_counter()
-        getattr(sender, case)()
+        waiting()
         waited.append((time.perf_counter() - start) * 1000)
         thread.join()
         assert not failed, failed
     return sorted(waited), sorted(held), overlapped
 
 
+Send = Callable[[], None]
+"""A request that is built: calling it sends it and checks the answer."""
+
+
 class Sender:
     """The calls of `test_the_writes_of_a_pull_requests_links_answer_within_100_ms`, each on the next prepared call of
-    its case (`writes`); a call that changes nothing repeats the last call of the case before it."""
+    its case (`writes`); a call that changes nothing repeats the last call of the case before it. Each method builds
+    its request and answers what sends it (`Send`)."""
 
     def __init__(self, checkpoints: Checkpoints, writes: Writes) -> None:
         self.device = writes.ops.fleet.client(writes.ops.device)
@@ -545,17 +555,24 @@ class Sender:
         self.next = {case: iter(calls).__next__ for case, calls in writes.cases.items()}
         self.last: dict[str, Call] = {}
 
-    def _link(self, call: Call, *, aliases: bool, replayed: bool, holding: bool = False) -> None:
+    def _link(self, call: Call, *, aliases: bool, replayed: bool, holding: bool = False) -> Send:
         body: dict[str, Any] = {"session_id": call.session, "epoch": EPOCHS, "tag": pull_tag(EPOCHS, call.number)}
         body["sealed"] = BODY
         if aliases:
             body["aliases"] = places(range(1, EPOCHS), call.number)
         client = self.holding if holding else self.device
-        response = client.post("/v1/device/pr-links", json=body, extensions=NOT_CONTRACT)
-        assert response.status_code == 200, response.text
-        assert response.json() == {"replayed": replayed}
+        return self._post(client, "/v1/device/pr-links", body, replayed)
 
-    def _involve(self, call: Call, *, replayed: bool) -> None:
+    @staticmethod
+    def _post(client: Any, path: str, body: dict[str, Any], replayed: bool) -> Send:
+        def send() -> None:
+            response = client.post(path, json=body, extensions=NOT_CONTRACT)
+            assert response.status_code == 200, response.text
+            assert response.json() == {"replayed": replayed}
+
+        return send
+
+    def _involve(self, call: Call, *, replayed: bool) -> Send:
         body = {
             "session_id": call.session,
             "operation_id": call.operation,
@@ -565,54 +582,57 @@ class Sender:
             "sealed": BODY,
             "aliases": places(range(1, EPOCHS), call.number),
         }
-        response = self.device.post("/v1/device/pr-involvement", json=body, extensions=NOT_CONTRACT)
-        assert response.status_code == 200, response.text
-        assert response.json() == {"replayed": replayed}
+        return self._post(self.device, "/v1/device/pr-involvement", body, replayed)
 
-    def _unlink(self, call: Call) -> None:
-        response = self.browser.delete(f"{self.path}/1/{pull_tag(1, call.number)}", extensions=NOT_CONTRACT)
-        assert response.status_code == 200, response.text
+    def _unlink(self, call: Call) -> Send:
+        path = f"{self.path}/1/{pull_tag(1, call.number)}"
 
-    def mark(self) -> None:
+        def send() -> None:
+            response = self.browser.delete(path, extensions=NOT_CONTRACT)
+            assert response.status_code == 200, response.text
+
+        return send
+
+    def mark(self) -> Send:
         self.last["mark"] = self.next["mark"]()
-        self._link(self.last["mark"], aliases=True, replayed=False)
+        return self._link(self.last["mark"], aliases=True, replayed=False)
 
-    def again(self) -> None:
-        self._link(self.last["mark"], aliases=True, replayed=True)
+    def again(self) -> Send:
+        return self._link(self.last["mark"], aliases=True, replayed=True)
 
-    def again_plain(self) -> None:
-        self._link(self.last["mark"], aliases=False, replayed=True)
+    def again_plain(self) -> Send:
+        return self._link(self.last["mark"], aliases=False, replayed=True)
 
-    def replace(self) -> None:
-        self._link(self.next["replace"](), aliases=True, replayed=False)
+    def replace(self) -> Send:
+        return self._link(self.next["replace"](), aliases=True, replayed=False)
 
-    def replace_plain(self) -> None:
-        self._link(self.next["replace_plain"](), aliases=False, replayed=False)
+    def replace_plain(self) -> Send:
+        return self._link(self.next["replace_plain"](), aliases=False, replayed=False)
 
-    def plain(self) -> None:
-        self._link(self.next["plain"](), aliases=False, replayed=False)
+    def plain(self) -> Send:
+        return self._link(self.next["plain"](), aliases=False, replayed=False)
 
-    def involve(self) -> None:
+    def involve(self) -> Send:
         self.last["involve"] = self.next["involve"]()
-        self._involve(self.last["involve"], replayed=False)
+        return self._involve(self.last["involve"], replayed=False)
 
-    def involve_again(self) -> None:
-        self._involve(self.last["involve"], replayed=True)
+    def involve_again(self) -> Send:
+        return self._involve(self.last["involve"], replayed=True)
 
-    def unlink(self) -> None:
-        self._unlink(self.next["unlink"]())
+    def unlink(self) -> Send:
+        return self._unlink(self.next["unlink"]())
 
-    def unlink_single(self) -> None:
-        self._unlink(self.next["unlink_single"]())
+    def unlink_single(self) -> Send:
+        return self._unlink(self.next["unlink_single"]())
 
-    def hold(self) -> None:
-        self._link(self.next["hold"](), aliases=True, replayed=False, holding=True)
+    def hold(self) -> Send:
+        return self._link(self.next["hold"](), aliases=True, replayed=False, holding=True)
 
-    def wait_mark(self) -> None:
-        self._link(self.next["wait_mark"](), aliases=True, replayed=False)
+    def wait_mark(self) -> Send:
+        return self._link(self.next["wait_mark"](), aliases=True, replayed=False)
 
-    def wait_involve(self) -> None:
-        self._involve(self.next["wait_involve"](), replayed=False)
+    def wait_involve(self) -> Send:
+        return self._involve(self.next["wait_involve"](), replayed=False)
 
-    def wait_unlink(self) -> None:
-        self._unlink(self.next["wait_unlink"]())
+    def wait_unlink(self) -> Send:
+        return self._unlink(self.next["wait_unlink"]())

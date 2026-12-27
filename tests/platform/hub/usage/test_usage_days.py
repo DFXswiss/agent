@@ -1,11 +1,11 @@
 """U-HUB-usage (ADR-2880, ADR-1191): the token use per hour in one row per day (`agent_hub.subscriptions.usagedays`),
 from which `GET /v1/orgs/{org}/usage/hours` and `GET /v1/me/subscriptions/usage/hours` read a span. The answers equal,
 value for value, the sums of the five-minute rows they were read from before (`_org_reference`, `_me_reference`: the
-former statements and their answers, kept here) - before, during and after the back-fill, for every minute an hour can
-begin at, before and after 1970, with late rows and corrections. A request with `partial` (SUB-HOURS-PREPARED) reads
-a bounded number of rows in each of these states: its answer equals the same sums without the hours it leaves out
-(`_gone`), and says so. A push waits for no other push, only for a step that sums its own hour right then, and the job
-for no push."""
+former statements and their answers, kept here, the second with a line per provider) - before, during and after the
+back-fill, for every minute an hour can begin at, before and after 1970, with late rows and corrections. A request with
+`partial` (SUB-HOURS-PREPARED) reads a bounded number of rows in each of these states: its answer equals the same sums
+without the hours it leaves out (`_gone`), and says so. A push waits for no other push, only for a step that sums its
+own hour right then, and the job for no push."""
 
 from __future__ import annotations
 
@@ -77,20 +77,23 @@ ORG_RAW = (
     f" AND {SPAN} GROUP BY 1, 2, 3"
 )
 ME_RAW = (
-    "SELECT hour, line, sum(tokens) FROM ("
-    f" SELECT {HOUR_OF} AS hour,"
+    "SELECT used.hour, used.line, c.kind, sum(used.tokens) FROM ("
+    f" SELECT u.credential_id AS record, {HOUR_OF} AS hour,"
     " CASE WHEN u.credential_id = ANY(%(view)s::uuid[]) THEN 'view' ELSE 'workspace' END AS line,"
     f" {SUM} AS tokens FROM hub.subscription_usage u WHERE u.credential_id = ANY(%(own)s::uuid[]) AND {SPAN}"
     " UNION ALL"
-    f" SELECT {HOUR_OF}, 'workspace', {SUM} FROM hub.subscription_usage u"
+    f" SELECT u.credential_id, {HOUR_OF}, 'workspace', {SUM} FROM hub.subscription_usage u"
     f" WHERE u.credential_id = ANY(%(shared)s::uuid[]) AND {SPAN} AND (u.user_id = %(caller)s OR EXISTS ("
     " SELECT 1 FROM unnest(%(seen_ids)s::uuid[], %(seen_orgs)s::uuid[]) AS seen(id, org)"
     " WHERE seen.id = u.credential_id AND seen.org = u.org_id))"
     " UNION ALL"
-    f" SELECT {HOUR_OF}, 'other', {SUM} FROM hub.subscription_usage u"
+    f" SELECT u.credential_id, {HOUR_OF}, 'other', {SUM} FROM hub.subscription_usage u"
     f" WHERE u.user_id = %(caller)s AND {SPAN} AND NOT u.credential_id = ANY(%(listed)s::uuid[])"
-    ") AS used GROUP BY hour, line"
+    ") AS used JOIN hub.credential c ON c.id = used.record GROUP BY 1, 2, 3"
 )
+PROVIDERS = {"claude_subscription": "claude", "openai_subscription": "openai"}
+"""The provider of each kind of subscription, written out: the reference does not ask the hub's mapping."""
+LINES = ("workspace", "view", "other")
 
 
 def _count(query: Query) -> int:
@@ -209,10 +212,13 @@ def _me_reference(
         "listed": [*listed.own, *listed.shared],
         **_lacks(gone),
     }
-    used: dict[str, dict[int, int]] = {}
-    for hour, line, value in connection.execute(ME_RAW, params).fetchall():
-        used.setdefault(line, {})[hour] = int(value)
-    categories = listed.categories() + (["other"] if any(used.get("other", {}).values()) else [])
+    used: dict[tuple[str, str], dict[int, int]] = {}
+    for hour, category, kind, value in connection.execute(ME_RAW, params).fetchall():
+        used.setdefault((category, PROVIDERS[kind]), {})[hour] = int(value)
+    records = [*listed.own.items(), *((record, "workspace") for record in listed.shared)]
+    held = {(category, PROVIDERS[listed.kinds[record]]) for record, category in records}
+    held |= {line for line, values in used.items() if any(values.values())}
+    lines = sorted(held, key=lambda line: (LINES.index(line[0]), line[1]))
     count = _count(query)
     return {
         "since": format_time(query.since),
@@ -228,10 +234,10 @@ def _me_reference(
         "lines": [
             {
                 "category": category,
-                "provider": "claude",
-                "tokens": [used.get(category, {}).get(index, 0) for index in range(count)],
+                "provider": provider,
+                "tokens": [used.get((category, provider), {}).get(index, 0) for index in range(count)],
             }
-            for category in categories
+            for category, provider in lines
         ],
         **({} if prepared is None else {"prepared": prepared}),
     }
@@ -241,9 +247,10 @@ def _me_reference(
 
 
 class Use:
-    """Six people of two organizations on six subscriptions: the caller's own (one "view only", one of the workspace),
-    one shared with the caller by both organizations, one by one of them and one by none, and one the page does not
-    list."""
+    """Six people of two organizations on six subscriptions of each provider: the caller's own (one "view only", one of
+    the workspace), one shared with the caller by both organizations, one by one of them and one by none, and one the
+    page does not list. So every category holds subscriptions of both providers, also "view only", which the hub does
+    not give a person's subscription of the second program today."""
 
     def __init__(self, meter: Meter) -> None:
         self.meter = meter
@@ -252,23 +259,31 @@ class Use:
         self.owner = UUID(meter.scene.reader.id)
         self.people = [self.caller, self.owner, *(UUID(new_id()) for _ in range(4))]
         self.org, self.other_org = UUID(meter.desk.org), UUID(new_id())
-        self.records = [self._record(self.caller), self._record(self.caller), *self._others()]
-        view, workspace, both, one, none, self.unlisted = self.records
-        self.listed = hours.Listed(
-            {view: hours.VIEW, workspace: hours.WORKSPACE},
-            {both: [str(self.org), str(self.other_org)], one: [str(self.org)], none: []},
-        )
+        self.listed = hours.Listed({}, {}, {})
+        self.records, self.seconds = (self._provided(kind) for kind in PROVIDERS)
 
-    def _others(self) -> list[UUID]:
-        return [self._record(self.owner) for _ in range(4)]
+    def _provided(self, kind: str) -> list[UUID]:
+        """The six subscriptions of one kind."""
+        records = [self._record(owner, kind) for owner in (*[self.caller] * 2, *[self.owner] * 4)]
+        view, workspace, both, one, none, _unlisted = records
+        self.listed.own.update({view: hours.VIEW, workspace: hours.WORKSPACE})
+        self.listed.shared.update({both: [str(self.org), str(self.other_org)], one: [str(self.org)], none: []})
+        self.listed.kinds.update(dict.fromkeys(records[:-1], kind))
+        return records
 
-    def _record(self, owner: UUID) -> UUID:
+    def _record(self, owner: UUID, kind: str) -> UUID:
+        """A further subscription of `owner`. A person holds no further one of the second program
+        (`credential_primary_check`), so the organization holds those; `listed` alone says what each is to the
+        caller."""
+        held = kind == "openai_subscription"
         record = UUID(new_id())
         self.meter.execute(
-            "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at,"
-            " created_at, is_primary) VALUES (%s, %s, 'claude_subscription', 1, 1, 'h', %s, %s, now(), now(), false)",
+            "INSERT INTO hub.credential (id, owner_id, owner_kind, kind, version, epoch, header_text, ct, sig,"
+            " updated_at, created_at, is_primary) VALUES (%s, %s, %s, %s, 1, 1, 'h', %s, %s, now(), now(), false)",
             record,
-            owner,
+            self.org if held else owner,
+            "org" if held else "user",
+            kind,
             secrets.token_bytes(32),
             secrets.token_bytes(64),
         )
@@ -284,7 +299,7 @@ class Use:
 
     def write(self, count: int) -> None:
         """`count` random rows of each source; every tenth holds no input and output."""
-        choice, slots = self.random.choice, range(SLOTS)
+        choice, slots, records = self.random.choice, range(SLOTS), [*self.records, *self.seconds]
         with transaction(self.meter.hub.pool) as connection, connection.cursor() as cursor:
             for index in range(count):
                 slot = FIRST + choice(slots) * timedelta(minutes=5)
@@ -296,7 +311,7 @@ class Use:
                 )
                 cursor.execute(
                     USAGE_WRITE,
-                    self.usage_row(slot, used, record=choice(self.records), org=org, person=choice(self.people)),
+                    self.usage_row(slot, used, record=choice(records), org=org, person=choice(self.people)),
                 )
 
     def correct(self) -> None:
@@ -471,6 +486,33 @@ def test_the_answers_equal_the_sums_of_the_five_minute_rows_at_every_moment(mete
     assert not use.equal()
     assert _all(meter, NOW + 3 * HOUR) > 0
     assert use.equal(MINUTES)
+
+
+def test_every_category_holds_a_line_per_provider(meter: Meter, use: Use) -> None:
+    """The mixed case the comparisons above rest on: both providers in every category, from the five-minute rows and
+    from the day rows, each line with the tokens of its own subscriptions."""
+    places = {"view": 0, "workspace": 1, "other": 5}
+    for place in places.values():
+        for tokens_, records in ((100, use.records), (2000, use.seconds)):
+            row = use.usage_row(NOW - 9 * HOUR, tokens_ + place, record=records[place])
+            meter.execute(USAGE_WRITE, *row)
+    expected: list[dict[str, Any]] = [
+        {"category": category, "provider": provider, "tokens": tokens_ + places[category] + 3}
+        for category in LINES
+        for provider, tokens_ in (("claude", 100), ("openai", 2000))
+    ]
+
+    def lines() -> list[dict[str, Any]]:
+        query = Query(hours.hour_of(NOW - 24 * HOUR, 0), NOW, 0, NOW)
+        with transaction(meter.hub.pool) as connection:
+            found = hours.answer(connection, use.caller, query)["lines"]
+        return [{**line, "tokens": sum(line["tokens"])} for line in found]
+
+    assert lines() == expected
+    _all(meter)
+    assert _total(meter, "hub.subscription_usage_org_day") == sum(line["tokens"] for line in expected)
+    assert lines() == expected
+    assert use.equal()
 
 
 def test_use_written_long_after_its_time_is_summed_and_read_by_no_request(
