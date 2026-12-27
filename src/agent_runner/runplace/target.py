@@ -760,11 +760,13 @@ class Target:
 
     async def _drop(self, placement: str) -> None:
         """Delete the kept result and its files. A record a restart left of its run goes first: without the result it
-        would look like a run to go on with after one more restart (`_take_up`)."""
-        if self.runs.keep is not None:
-            for task_id, attempt in await self.runs.keep.placed():
-                if attempt == placement:
-                    await self.runs.keep.forget(task_id, attempt)
+        would look like a run to go on with after one more restart (`_take_up`). While that record cannot be removed the
+        result stays, its time over: it is never offered again, and the next start tries again (`resume`)."""
+        if self.runs.keep is not None and not await self.runs.keep.retire(placement):
+            self.log(f"runner.runplace record_left placement_id={placement}")
+            await self._until(placement, self.runs.store.now())
+            self.kept.discard(placement)
+            return
         async with self.runs.store.db.connection() as conn:
             await conn.execute("DELETE FROM runner.placed_result WHERE placement_id = %s", (placement,))
         await bulkio.run(_remove_parts, resultfiles.directory(self.scratch), placement)
@@ -773,26 +775,22 @@ class Target:
     async def resume(self) -> None:
         """After a start of the daemon: every kept result whose time the hub gave has not passed (or that the hub has
         not answered yet) is reported `ended` again (the report may have been lost) and offered until taken; one whose
-        time passed is deleted (module docstring, step 5)."""
+        time passed is deleted (module docstring, step 5), beside the runs `_take_up` goes on with: their lease does not
+        wait for that."""
         now = self.runs.store.now()
         async with self.runs.store.db.connection() as conn:
             cursor = await conn.execute(
-                "SELECT placement_id::text FROM runner.placed_result WHERE keep_until < %s", (now,)
-            )
-            passed = [str(row[0]) for row in await cursor.fetchall()]
-        for placement in passed:
-            self.before.add(placement)
-            await self._drop(placement)
-        async with self.runs.store.db.connection() as conn:
-            cursor = await conn.execute(
-                "SELECT placement_id::text, sealed, sig, outcome FROM runner.placed_result ORDER BY kept_at"
+                "SELECT placement_id::text, sealed, sig, outcome, coalesce(keep_until <= %s, false)"
+                " FROM runner.placed_result ORDER BY kept_at",
+                (now,),
             )
             rows = await cursor.fetchall()
         await bulkio.run(_remove_parts, resultfiles.directory(self.scratch), None, {str(row[0]) for row in rows})
-        for placement, sealed, sig, outcome in rows:
+        for placement, sealed, sig, outcome, passed in rows:
             self.kept.add(placement)
             self.before.add(placement)
-            self.tasks[placement] = asyncio.ensure_future(self._resumed(placement, bytes(sealed), sig, outcome))
+            work = self._drop(placement) if passed else self._resumed(placement, bytes(sealed), sig, outcome)
+            self.tasks[placement] = asyncio.ensure_future(work)
 
     async def _resumed(self, placement: str, sealed: bytes, sig: str, outcome: str) -> None:
         ended = await self._report(placement, "ended", outcome=outcome)

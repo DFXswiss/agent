@@ -933,6 +933,112 @@ def test_a_result_the_runner_before_kept_is_never_settled_or_offered_again(
     assert sum("runplace ran " in line for line in scene[DEVICE_B].world.logs) == 1
 
 
+@pytest.mark.parametrize("fails", ["removal", "listing"])
+def test_a_result_whose_record_cannot_be_removed_goes_with_it_after_the_next_restart(
+    scene: dict[str, Device], monkeypatch: pytest.MonkeyPatch, fails: str
+) -> None:
+    """Red before: the result went alone, and the runner after the next restart settled the run a second time."""
+    monkeypatch.setattr(placed_target, "STOP_S", 0.05)
+    hub = FakeHub(choose=lambda refused: DEVICE_B)
+    forgetting = asyncio.Event()
+
+    def prepare(target: Target) -> None:
+        async def hangs(*_args: Any) -> None:
+            forgetting.set()
+            await asyncio.Event().wait()
+
+        target._forget = hangs  # type: ignore[method-assign, assignment]
+
+    def broken(*_args: Any) -> Any:
+        raise OSError("read-only")
+
+    async def then(first: Target, following: Callable[[], Target], run: asyncio.Task[dict[str, Any]]) -> dict[str, Any]:
+        await forgetting.wait()
+        await stop(first)
+        with monkeypatch.context() as patched:
+            patched.setattr(runkeep, "_remove" if fails == "removal" else "_names", broken)
+            second = following()
+            result = await run
+            await until(lambda: second.before and not second.kept)
+            await stop(second)
+        assert len(await second.runs.keep.placed()) == 1
+        assert rows(scene[DEVICE_B], "SELECT keep_until IS NULL FROM runner.placed_result") == [(False,)]
+        third = following()
+        await until(lambda: third.before and not third.kept)
+        await judged(third)
+        assert third.taking is not None
+        await third.taking
+        assert await third.runs.keep.placed() == []
+        assert rows(scene[DEVICE_B], "SELECT count(*) FROM runner.placed_result") == [(0,)]
+        return result
+
+    assert carried(scene, hub, then, prepare=prepare)["state"] == "passed"
+    logs = scene[DEVICE_B].world.logs
+    assert sum("runplace ran " in line for line in logs) == 1
+    assert any("record_left" in line for line in logs)
+
+
+def test_the_end_of_an_old_result_never_holds_the_lease_of_a_run_that_goes_on(
+    scene: dict[str, Device], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Red before: the run was taken up only once the record of the old result was removed, however long that took."""
+    hub = FakeHub(choose=lambda refused: DEVICE_B)
+    runs_on(scene)
+    old, remove = "0193002d-0000-7000-8000-0000000000f1", runkeep._remove
+    removing, goes, alive = threading.Event(), threading.Event(), asyncio.Event()
+
+    def slow(root: Any, names: Any) -> None:
+        if any(old in name for name in names):
+            removing.set()
+            assert goes.wait(30)
+        remove(root, names)
+
+    async def then(first: Target, following: Callable[[], Target], run: asyncio.Task[dict[str, Any]]) -> dict[str, Any]:
+        await follows(scene)
+        await stop(first)
+        keep = first.runs.keep
+        assert keep is not None
+        ((task, placement),) = await keep.placed()
+        begun = await keep.get(runkeep.PLACED, task, placement)
+        assert begun is not None
+        assert await keep.put(runkeep.PLACED, task, old, begun)
+        async with first.runs.store.db.connection() as conn:
+            await conn.execute(
+                "INSERT INTO runner.placed_result (placement_id, operation_id, session_id, source, sealed, sig,"
+                " outcome, kept_at, keep_until) VALUES (%s, %s, %s, %s, %s, 'sig', 'passed', %s, %s)",
+                (old, OP, SESSION, DEVICE_A, b"sealed", START - timedelta(days=2), START - timedelta(days=1)),
+            )
+        monkeypatch.setattr(runkeep, "_remove", slow)
+        second = following()
+        post = second.post
+
+        async def noted(path: str, body: Mapping[str, Any]) -> Mapping[str, Any]:
+            if body["event"] == "alive":
+                assert body["placement_id"] == placement
+                alive.set()
+            return await post(path, body)
+
+        second.post = noted
+        try:
+            await judged(second)
+            await until(removing.is_set)
+            await asyncio.wait_for(alive.wait(), 20)
+            await ends(scene)
+            result = await run
+            assert not goes.is_set()
+        finally:
+            goes.set()
+        await until(lambda: all(task.done() for task in second.tasks.values()))
+        assert second.taking is not None
+        await second.taking
+        assert second.runs.keep is not None
+        assert await second.runs.keep.placed() == []
+        assert rows(scene[DEVICE_B], "SELECT count(*) FROM runner.placed_result") == [(0,)]
+        return result
+
+    assert carried(scene, hub, then)["state"] == "passed"
+
+
 def test_a_late_write_never_brings_a_forgotten_record_back(
     scene: dict[str, Device], monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -976,7 +1082,7 @@ def test_a_record_that_cannot_be_removed_is_logged_and_never_written_again(scene
 
     async def main() -> None:
         folder.directory.write_bytes(b"")  # no directory, so the removal fails
-        await folder.forget(TASK, OP)
+        assert not await folder.forget(TASK, OP)
         folder.directory.unlink()
         assert not await folder.put(runkeep.PLACED, TASK, OP, {})
         assert await folder.placed() == []

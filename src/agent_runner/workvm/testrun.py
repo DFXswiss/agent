@@ -2058,7 +2058,8 @@ class TestRuns:
         still runs, or whose end was kept (`_keep_end`), waits in `placed_here` for the target to take it up
         (`agent_runner.runplace.target`). One whose VM is gone before that waits there as well, with the end `vm_lost`
         and the last output that was kept, so its session hears of it at once. Without a record that can be read it
-        goes, and the hub's lease ends the attempt."""
+        goes, once the others are known, and the hub's lease ends the attempt."""
+        lost: list[tuple[str, str]] = []
         for task_id, placement in [] if self.keep is None else await self.keep.placed():
             if placement in self.placed_here or placement in self.carrying:
                 continue
@@ -2072,12 +2073,15 @@ class TestRuns:
                 begun = begun if begun.get("ended") is not None else {**begun, "ended": _gone(begun.get("saved"))}
             if begun is None or vm is None:
                 self.store.log(f"runner.testrun attempt_lost placement_id={placement}")
-                await self.keep.forget(task_id, placement)
+                lost.append((task_id, placement))
                 continue
             self.placed_here[placement] = PlacedHere(task_id, vm, begun)
             state = "survived" if survived else "attempt_ended"
             self.store.log(f"runner.testrun {state} placement_id={placement} workvm_id={vm.id}")
         self.placed_known.set()
+        for task_id, placement in lost:
+            assert self.keep is not None
+            await self.keep.forget(task_id, placement)
 
     async def _placed_pass(self) -> None:
         """Delete the VM of an attempt in `placed_here` whose command's time is over: the hub names no attempts to this
