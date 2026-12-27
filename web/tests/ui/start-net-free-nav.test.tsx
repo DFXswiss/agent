@@ -237,6 +237,10 @@ describe('the sub-pages of the situation view', () => {
     await waitFor(() => expect(router.state.location.pathname).toBe(`/o/${t.org}/situation`));
     fireEvent.click(await waitFor(() => tileSwitch('done')));
     expect(router.state.location.search).toBe('?show=done');
+    // "By situation" is the view of this page already: a press on it leads nowhere
+    fireEvent.click(screen.getByTestId('agents.switch.situation'));
+    expect(router.state.location.pathname).toBe(`/o/${t.org}/situation`);
+    expect(router.state.location.search).toBe('?show=done');
     const back = await screen.findByTestId('home.situation.back');
     expect(back).toHaveAttribute('href', `/o/${t.org}`);
     expect(back).toHaveTextContent(/^Home$/);
