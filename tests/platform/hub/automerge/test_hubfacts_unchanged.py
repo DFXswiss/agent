@@ -287,6 +287,28 @@ def test_a_failed_build_forgets_the_one_before(lane: Lane) -> None:
     assert unchanged.UNCHANGED.of(key) is None
 
 
+def test_a_renewal_decides_no_link_of_an_unfinished_pull_request(lane: Lane, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(hubdecide, "finished_of", lambda *_, **_named: False)
+    lane.ready()
+    lane.due()
+    assert lane.build() == 0
+    assert lane.decided == []
+
+
+def test_a_build_without_standing_answers_of_the_repository_is_not_remembered(lane: Lane) -> None:
+    lane.ready()
+    held, clock = lane.scene.held(), lane.scene.clock
+    read = hubfacts.AppRead(lane.github, clock, settled=hubfacts.SETTLED)  # type: ignore[arg-type]
+    asyncio.run(read.get(f"/repos/{STORED}/pulls/{NUMBER}"))
+    pull = SimpleNamespace(full_name=STORED, number=NUMBER, coordinated=False, conflicted=False)
+    tips = {"develop": BASE, "main": BASE}
+    job: Any = SimpleNamespace(held=held, pull=pull, tips=tips, at=clock(), fell_back=False, visual=())
+    built = hubfacts.Built(HEAD, "develop", {}, hubfacts.Checked(True))
+    assert hubfacts._seen(lane.stored.context, read, job, built, (), finished=False) is not None
+    standing.STANDING.forget()
+    assert hubfacts._seen(lane.stored.context, read, job, built, (), finished=False) is None
+
+
 def test_the_memory_is_bounded(lane: Lane, monkeypatch: pytest.MonkeyPatch) -> None:
     lane.ready()
     seen = unchanged.UNCHANGED.of((lane.stored.repo, NUMBER))

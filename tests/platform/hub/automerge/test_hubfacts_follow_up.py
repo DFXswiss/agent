@@ -109,6 +109,7 @@ def calls(monkeypatch: pytest.MonkeyPatch) -> Calls:
     found = Calls([])
     monkeypatch.setattr(hubfacts, "_take", found.take)
     monkeypatch.setattr(hubfacts, "_build_one", found.build_one)
+    monkeypatch.setattr(hubfacts, "_renew", lambda *_: False)  # its jobs are numbers
     return found
 
 

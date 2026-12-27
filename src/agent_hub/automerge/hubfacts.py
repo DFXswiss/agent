@@ -2091,8 +2091,8 @@ only a build or two when each takes long (`PASS_S`)."""
 
 def reset() -> None:
     """Forget the settled answers, what this process measured waiting, whose turn it is and what the builds asked
-    (`SETTLED`, `standing.STANDING`, `unchanged.UNCHANGED`, `_SEEN`, `_LOOKED`, `_RENEW_TURN`, `SHAPES`, `_IN_LANE`): the state a process
-    starts with, for a test."""
+    (`SETTLED`, `standing.STANDING`, `unchanged.UNCHANGED`, `_SEEN`, `_LOOKED`, `_RENEW_TURN`, `SHAPES`, `_IN_LANE`):
+    the state a process starts with, for a test."""
     with _SETTLED_LOCK:
         SETTLED.clear()
     standing.STANDING.clear()
