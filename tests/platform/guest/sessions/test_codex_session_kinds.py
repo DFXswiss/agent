@@ -263,13 +263,13 @@ def test_the_first_prompt_ends_when_a_fact_line_is_repeated(
     """Review 1 of #3045: a line that stands again after a very long one repeated the same text without an end."""
     launcher = ThreadLauncher()
     enable(manager, launcher)
-    take, handed = manager.take_notice, list[str | None]()
+    take, handed = sessions._take_facts, list[str | None]()
 
-    def bounded(session_id: str) -> str | None:
-        handed.append(take(session_id) if len(handed) < 10 else None)
+    def bounded(meta: dict[str, Any]) -> str | None:
+        handed.append(take(meta) if len(handed) < 10 else None)
         return handed[-1]
 
-    monkeypatch.setattr(manager, "take_notice", bounded)
+    monkeypatch.setattr(sessions, "_take_facts", bounded)
     facts = ["- fact", "- " + "f" * 9000, "- fact"]
     manager.create(codex_request(resume_claude_session_id=THREAD, harness={"context_markdown": "\n".join(facts)}))
     had_a_turn(launcher.home, THREAD)

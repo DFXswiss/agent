@@ -23,6 +23,8 @@ Line numbers refer to bfd6583, except those of `src/agent_runner/prompts/wake.py
 `src/agent_guest/fscrypt.py` | none - fscrypt v2 policies and keys of the session folders, carried out as the runner sends them (crypto)
 `src/agent_guest/journalseal.py` | none - seals the guest journal's content under the session's journal key (crypto, format)
 `src/agent_runner/ci/build.py` | none - the one fixed build command of ADR-865 section 3 (format)
+`src/agent_runner/ci/measuring.py` | none - starts and reports the VMs of the measuring runs the hub placed on this device (ADR-2852); the hub decides them
+`src/agent_runner/ci/measuring_program.py` | none - the program inside such a VM: runs the repository's own commands and passes their lines on
 `src/agent_runner/ci/publish.py` | none - checks the format of an image archive and pushes it by the registry protocol (format, transport)
 `src/agent_runner/metrics/cpu.py` | none - measures the CPU of every VM and reports it (physics, format)
 `src/agent_runner/pings/note.py` | ED-01
