@@ -25,7 +25,7 @@ from agent_runner.vm.capacity import vm_footprint_mib
 from agent_runner.vm.lima import LimaError
 from agent_runner.workvm import records
 from agent_runner.workvm.jobs import ShellResult, WorkVmError
-from agent_runner.workvm.manager import POOL_PROBE_ID, RUN_OUTPUT_LIMIT, CallFailed, WorkVms
+from agent_runner.workvm.manager import POOL_PROBE_ID, CallFailed, WorkVms
 from agent_runner.workvm.records import WorkVm
 
 from .kit import CHILD, ORG, SESSION, START, TASK, TASK_B, FakeLima, World, session
@@ -64,7 +64,7 @@ def rows(world: World) -> list[dict[str, Any]]:
 
 
 def states(world: World) -> list[tuple[str, str | None]]:
-    return [(body["state"], body["reason"]) for _i, kind, body in world.events if kind == "workvm.state"]
+    return world.vm_states()
 
 
 # -- paused sessions -------------------------------------------------------------------------------------------------
@@ -250,7 +250,7 @@ def test_closing_a_task_deletes_every_vm_of_it(world: World) -> None:
     removed = world.run(body)
     assert len(removed) == 2
     assert Counter(row["delete_reason"] for row in rows(world)) == {"task_closed": 2, None: 2}
-    assert states(world).count(("deleted", "task_closed")) == 1  # the run VM writes no work VM event
+    assert states(world).count(("deleted", "task_closed")) == 1  # the run VM is no work VM
 
 
 def test_run_vms_skip_the_idle_pass(world: World) -> None:
@@ -607,30 +607,7 @@ def test_a_sweep_finds_a_row_that_changed_meanwhile(world: World, monkeypatch: p
 
 def test_an_implicit_start_announces_itself_first(world: World) -> None:
     world.run(lambda vms: vms.call(None, session(), "workvm_exec", {"cpus": 4, "command": "true", "sync": "none"}))
-    assert [state for state, _reason in states(world)] == ["starting", "created"]
-
-
-def test_a_long_job_names_its_log_on_the_machine_and_uploads_nothing(world: World) -> None:
-    """The final event of a job with more output than it keeps names the size and that the complete output stays in
-    the work VM (`workvm_output` with an offset reads it while the VM lives); no log object is written - the hub stores
-    no full log (ADR-080, addendum of 2026-12-12). A job within the limit names no log."""
-    world.scripts["noisy"] = (b"x" * (RUN_OUTPUT_LIMIT + 10), "exited", 0)
-    world.scripts["quiet"] = (b"short", "exited", 0)
-
-    async def body(vms: WorkVms) -> None:
-        await vms.call(None, session(), "workvm_exec", {"cpus": 4, "command": "noisy", "sync": "none"})
-        await vms.call(None, session(), "workvm_exec", {"cpus": 4, "command": "quiet", "sync": "none"})
-        vm = await records.for_scope(vms.deps.db, task_id=TASK, session_id=None)
-        assert vm is not None
-        await vms.delete(vm, reason="released")
-
-    world.run(body)
-    finals = [body for _i, kind, body in world.events if kind == "workvm.run" and body["state"] == "exited"]
-    assert finals[0]["log"] == {"bytes": RUN_OUTPUT_LIMIT + 10, "kept": "machine"}
-    # owner decision of 2026-12-12: the event keeps no output at all, only its size (the log stays on the machine)
-    assert all("output" not in final for final in finals)
-    assert finals[0]["output_bytes"] == RUN_OUTPUT_LIMIT + 10
-    assert "log" not in finals[1]
+    assert [state for state, _reason in states(world)] == ["created"]
 
 
 def test_a_request_starts_a_stopped_vm_again_and_pause_skips_a_vm_that_does_not_run(
@@ -685,15 +662,16 @@ def test_the_default_credit_check_never_refuses() -> None:
     assert manager._never(ORG) is False
 
 
-def test_a_failed_implicit_start_ends_its_countdown(world: World) -> None:
+def test_a_failed_implicit_start_leaves_nothing(world: World) -> None:
     world.free_mib = 1024  # no VM fits: the queue times out
 
     with pytest.raises(CallFailed):
         world.run(lambda vms: vms.call(None, session(), "workvm_exec", {"cpus": 4, "command": "true", "sync": "none"}))
-    assert states(world) == [("starting", None), ("deleted", "failed")]
+    assert rows(world) == []
+    assert any("runner.workvm implicit_start_failed" in line for line in world.logs)
 
 
-def test_a_failing_stop_whose_deletion_fails_too_writes_no_deleted_event(world: World) -> None:
+def test_a_failing_stop_whose_deletion_fails_too_leaves_it_deleting(world: World) -> None:
     async def body(vms: WorkVms) -> bool:
         created = await vms.request(session(), {"cpus": 4})
         world.fail.update({"stop", "delete"})
