@@ -288,7 +288,10 @@ def test_a_pass_takes_every_row_in_bounded_steps(reads: Reads, monkeypatch: pyte
     monkeypatch.setattr(counts, "FOLD_ROWS", 4)
     monkeypatch.setattr(counts.fold, "__defaults__", (4,))
     rows = _rows(reads, "SELECT count(*) FROM hub.audit")[0][0]
-    assert counts.run_fold(reads.hub.app.state.hub) == rows > 8
+    pauses: list[float] = []
+    assert counts.run_fold(reads.hub.app.state.hub, sleep=pauses.append) == rows > 8
+    assert len(pauses) == rows // 4  # one after every full step, as long as the step took
+    assert min(pauses) > 0
     assert _rows(reads, _KEPT) == _rows(reads, _DERIVED)
 
 

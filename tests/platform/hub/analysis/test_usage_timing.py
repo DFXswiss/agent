@@ -7,7 +7,8 @@ The kept figures (`agent_hub.analysis.figures`) are measured with it, each singl
 step of the job's fold, and the writes that change a figure: an update of a counter or of an operation's state and
 the insert of a charge, spread over `WRITTEN` sessions, the updates of a counter also all on one session, and the
 insert of `WRITTEN` new sessions. Every kind but the first run on one session is written while requests run beside
-it. The steps of the job run alone, before and after the writes."""
+it, the updates first, then the inserts, each writer as fast as it can. The steps of the job run alone,
+before and after the writes."""
 
 from __future__ import annotations
 
@@ -35,7 +36,8 @@ DAYS = 91
 CALLS = 20
 BOUND_MS = 100.0
 WRITTEN = 2_000
-"""The writes of each kind between two passes of the job: 200 a second, each to another session or all to one."""
+"""The writes of each kind: as many as 200 a second between two passes of the job, each to another session or all to
+one."""
 _ID = "overlay(overlay(md5('{kind}-' || {number}) placing '7' from 13 for 1) placing '8' from 17 for 1)::uuid"
 _TASKS = f"""
 INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at)
@@ -182,20 +184,25 @@ def _beside_writers(reads: Reads, database: HubDatabase, slowest: dict[str, floa
     one.run()
     slowest["a write to one session"] = one.slowest
     ask(", changes of one session waiting")
-    writers = [
-        _Writer(database, [(_COUNT, session) for session in sessions]),
-        _Writer(database, [(_SWITCH, operation) for operation in operations]),
-        _Writer(database, [(_COUNT, sessions[1])] * WRITTEN),
-        _Writer(database, [(_CHARGE, session) for session in sessions]),
-        _Writer(database, [(_START, session) for session in sessions]),
-    ]
-    for writer in writers:
-        writer.start()
-    ask(", beside writers")
-    for writer in writers:
-        writer.join(120)
-    assert [writer.written for writer in writers] == [WRITTEN] * len(writers)
-    slowest["a write beside the others"] = max(writer.slowest for writer in writers)
+    rounds = {
+        ", beside writers": [
+            _Writer(database, [(_COUNT, session) for session in sessions]),
+            _Writer(database, [(_SWITCH, operation) for operation in operations]),
+            _Writer(database, [(_COUNT, sessions[1])] * WRITTEN),
+        ],
+        ", beside charges and new sessions": [
+            _Writer(database, [(_CHARGE, session) for session in sessions]),
+            _Writer(database, [(_START, session) for session in sessions]),
+        ],
+    }
+    for note, writers in rounds.items():
+        for writer in writers:
+            writer.start()
+        ask(note)
+        for writer in writers:
+            writer.join(120)
+        assert [writer.written for writer in writers] == [WRITTEN] * len(writers)
+        slowest[f"a write{note}"] = max(writer.slowest for writer in writers)
     ask(", changes of many sessions waiting")
     with reads.hub.pool.connection() as connection:
         slowest["a step of the job over many sessions"] = max(_steps(connection))

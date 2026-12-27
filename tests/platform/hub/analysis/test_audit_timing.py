@@ -1,8 +1,9 @@
 """U-HUB-analysis (time, V54, ADR-1191): `GET /v1/device/workgroups/{wg}/audit` answers every request within 100 ms with
 500,000 audit rows of one workgroup with over 400 actions over the longest period of 92 days: a page, a page of a period
 far back, of an action that does not occur or only at the far end, of a group of 282 actions, of a task and a session,
-and the counts of the whole period. Every request is timed around the client's call, which includes the hub's whole
-answer. The counts of the whole period also touch few pages, so they stay fast with empty caches."""
+and the counts of the whole period. A pass of the job counts the rows before, each step within the same bound. Every
+request is timed around the client's call, which includes the hub's whole answer. The counts of the whole period also
+touch few pages, so they stay fast with empty caches."""
 
 from __future__ import annotations
 
@@ -53,20 +54,20 @@ def test_every_audit_request_stays_within_100_ms_at_volume(
     with migrated_db.admin() as admin:
         admin.execute(_SEED, {**seed, "org": reads.scene.org, "wg": reads.wg})
     quiet(migrated_db, "hub.audit")
-    steps = []
-    with reads.hub.pool.connection() as connection:
-        while True:
-            started = time.perf_counter()
-            taken = counts.fold(connection)
-            steps.append((time.perf_counter() - started) * 1000)
-            if taken < counts.FOLD_ROWS:
-                break
+    steps: list[float] = []
+
+    def pause(seconds: float) -> None:
+        steps.append(seconds * 1000)  # the job pauses as long as its step took
+        time.sleep(seconds)
+
+    assert counts.run_fold(reads.hub.app.state.hub, sleep=pause) > ROWS
     print(f"\n{len(steps)} steps of the job, slowest {max(steps):.1f} ms")
     quiet(migrated_db, "hub.audit", "hub.audit_count", "hub.audit_prefix_count", "hub.audit_count_cursor")
     with migrated_db.admin() as admin:
         actions = admin.execute("SELECT count(DISTINCT action) FROM hub.audit_count").fetchone()
     assert actions is not None
     assert actions[0] > 400
+    assert max(steps) <= BOUND_MS
     with reads.hub.pool.connection() as connection:
         period = (reads.scene.org, reads.wg, reads.ago(days=92), reads.now())
         touched = pages_read(connection, lambda at: counts.grouped(at, *period, action=None, limit=201))

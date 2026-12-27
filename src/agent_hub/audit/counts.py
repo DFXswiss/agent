@@ -12,6 +12,8 @@ The rows no list shows (`query.HIDDEN`) and those without a workgroup or an orga
 A step commits without waiting for the disk (`synchronous_commit` off for its transaction only, as a step of
 `agent_hub.reports.projection`): the counts and the cursor change in that one transaction, so a crash of the database
 before the next flush of the write-ahead log forgets the step as a whole, and the job counts the same rows again.
+A pass pauses after each step as long as the step took: steps without a pause filled the buffers of the write-ahead
+log faster than the disk took them, and then a step waited for the disk after all (V54, ADR-1191).
 
 - `grouped` counts a period from the largest parts it holds, so 92 days are at most 13 times seven days, 12 days and
   286 times ten minutes; the rows behind the cursor and the rest at both ends come from the audit itself. It
@@ -31,7 +33,8 @@ All answer exactly what the audit holds in the same snapshot."""
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+import time
+from collections.abc import Callable, Sequence
 from datetime import datetime, timedelta
 from typing import Any
 
@@ -45,8 +48,7 @@ FOLD_SECONDS = 10.0
 """The interval of the job `audit.counts` (`run_fold`)."""
 FOLD_ROWS = 100
 """At most this many audit rows go into the counts per statement (`hub.audit_count_fold`): each row counts in three
-parts and in those of its prefixes, and a step that has to write changed pages to the disk itself took up to 158 ms at
-250 rows (ADR-1191)."""
+parts and in those of its prefixes, and a step of 250 rows took up to 158 ms (ADR-1191)."""
 FOLD_STEPS = 10_000
 """At most this many statements per pass of the job, each its own transaction: a million rows, so the counts catch
 up within a few passes after a standstill of the job. A restore fills them itself (`agent_hub.backup.restore`)."""
@@ -268,14 +270,17 @@ def fold(connection: Connection, rows: int = FOLD_ROWS) -> int:
     return int(row[0])
 
 
-def run_fold(context: Any) -> int:
-    """One pass of the job `audit.counts`: steps until the counts have reached the newest row (at most `FOLD_STEPS`);
-    the number of rows taken."""
+def run_fold(context: Any, *, sleep: Callable[[float], None] = time.sleep) -> int:
+    """One pass of the job `audit.counts`: steps until the counts have reached the newest row (at most `FOLD_STEPS`),
+    each with a connection of its own and followed by `sleep` of the seconds it took (module docstring); the number of
+    rows taken."""
     taken = 0
-    with context.pool.connection() as connection:
-        for _ in range(FOLD_STEPS):
+    for _ in range(FOLD_STEPS):
+        started = time.monotonic()
+        with context.pool.connection() as connection:
             step = fold(connection)
-            taken += max(step, 0)
-            if step < FOLD_ROWS:
-                break
+        taken += max(step, 0)
+        if step < FOLD_ROWS:
+            break
+        sleep(time.monotonic() - started)
     return taken
