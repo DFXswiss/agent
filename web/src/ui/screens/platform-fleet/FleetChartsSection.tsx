@@ -8,7 +8,7 @@ import '../../../core/i18n/lazy/platform-fleet';
 import { deviceSection, platformSection } from '../../../core/calm/collapse';
 import { Disclosure } from '../../calm/Disclosure';
 import { useI18n } from '../../i18n';
-import { DeviceCharts, PlatformCharts } from './FleetCharts';
+import { DeviceCharts, PlatformCharts, PlatformRange } from './FleetCharts';
 
 /** The address key that opens the charts. */
 const CHARTS_KEY = 'charts';
@@ -24,6 +24,8 @@ export function PlatformChartsSection() {
       urlKey={CHARTS_KEY}
       lockId={platformSection('fleet.charts')}
       defaultOpen
+      // the range switch on the heading's line while the charts are open, so it takes no line of its own (C2)
+      aside={(open) => open && <PlatformRange />}
       testId="platform-fleet.charts.disclosure"
     >
       <PlatformCharts />

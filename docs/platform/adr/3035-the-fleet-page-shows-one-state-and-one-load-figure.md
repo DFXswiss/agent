@@ -38,6 +38,22 @@ It builds on [ADR-2928](2928-a-device-takes-work-by-what-its-disk-really-holds.m
    Central hosts are left out of every figure, also one removed since, so the platform shows the runner devices alone.
    On the overview the charts stand open at load, by the owner's order of 2026-12-26 ("Here I miss the charts"): an exception to calm-page rule C6 (06-web.md section 12.3c), as on "My subscriptions".
    A person can close them; the address keeps that choice (`?charts=0`, `?charts=1` opens) and the padlock holds it.
+   The page keeps calm-page rule C2 with the charts open, without an exception.
+   It shows two compact charts, the platform load and the work carried, side by side from `lg` on, with plots 120 px high (`OVERVIEW_HEIGHT`).
+   The range switch stands on the line of the section's heading while the charts are open.
+   The device counts of each step stand in the data table of the load chart, as columns without a line.
+   The landing page shows the first five devices of the chosen order at every size, with "Show all" to every device.
+   Measured in the volume gate (`web/e2e/volume/calm.ts`, volume data and the app shell, desktop 1470 × 923, limit 1 385 px; phone 390 × 844, limit 2 532 px):
+
+   | Tree | Desktop | Phone | Run |
+   |---|---|---|---|
+   | develop `32c791ac`, without charts, ten rows | 1 390 px, over C2 | 2 229 px | `tr-428f500dcffb` |
+   | develop `99722cfa`, without charts, ten rows | 1 358 px | 2 229 px | `tr-d599b37ef9eb` |
+   | this change before the compaction, charts open, ten rows | 1 572 px, over C2 | 2 369 px | `tr-428f500dcffb` |
+   | this change, charts open, five rows | 1 292 px | 2 369 px | `tr-ec8c104a354f`, `tr-d599b37ef9eb` |
+
+   The volume hub holds no steps, so its charts read "No data"; drawn charts add about 105 px on the desktop, about 1 397 px with these volume data.
+   With the seven devices of the pictures of `design-acceptance/FLEET-PAGE` and drawn charts the page is 1 281 px high on the desktop without the app shell, about 1 374 px with it.
 5. **Charts of a device.**
    `GET /v1/platform/fleet/{device}/series?range=` answers per step the device's CPU, RAM, disk and load in percent; disk is the share of its container that is not free for a new VM.
    On the device's page they stay in a disclosure closed by default (C6).

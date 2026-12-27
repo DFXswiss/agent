@@ -434,15 +434,17 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
       'main agent and subagents, ADR-1032) and the two fallback settings (ADR-081 section 1)',
   },
   'src/ui/charts/DataTable.tsx': {
-    count: 3,
+    count: 5,
     reason:
       'at most TABLE_ROWS buckets of a chart range (the newest of the hourly bars of 30 and 90 days, with a note), a ' +
-      'real table (header cells, rows, cells)',
+      'real table (header cells, rows, cells), and the columns a chart adds without a line of its own (a handful of ' +
+      'its caller, `ChartProps.columns`: the two device counts of the platform load) in its header and its rows',
   },
   'src/ui/screens/platform-fleet/PlatformFleetScreen.tsx': {
-    count: 6,
+    count: 7,
     reason:
-      "the admin's own orgs whose names are read (GET /v1/me, a handful, they render nothing), the four state tiles " +
+      "the admin's own orgs whose names are read (GET /v1/me, a handful, they render nothing), the hub's three " +
+      'hardware sums in the information of the device list (cores, RAM, disk; closed list), the four state tiles ' +
       'and the four states of the filter "State" (offline, paused, restricted, online; closed list), the five fixed ' +
       'columns of the sort select (name, state, load, active, VMs; closed list), the seven fixed VM ' +
       'groups of one device and the orgs one platform device serves (administrative assignments); the devices are ' +

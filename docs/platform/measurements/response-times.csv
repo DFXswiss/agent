@@ -1177,11 +1177,11 @@ PUT /v1/platform/devices/{device}/vm-class,8.4,2026-12-26T14:01:21.206Z,
 
 GET /v1/platform/enrollments,2.6,2026-12-25T07:40:59.564Z,
 
-GET /v1/platform/fleet,6.6,2026-12-27T11:19:48.720Z,
+GET /v1/platform/fleet,5.1,2026-12-27T12:41:57.607Z,
 
-GET /v1/platform/fleet/series,4.6,2026-12-27T05:25:20.683Z,
+GET /v1/platform/fleet/series,1.8,2026-12-27T12:42:07.671Z,
 
-GET /v1/platform/fleet/{device}/series,3.1,2026-12-27T05:25:37.559Z,
+GET /v1/platform/fleet/{device}/series,1.8,2026-12-27T12:42:18.377Z,
 
 GET /v1/platform/github-budgets,2.1,2026-12-26T11:04:28.284Z,
 

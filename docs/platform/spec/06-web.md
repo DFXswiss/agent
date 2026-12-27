@@ -4332,7 +4332,7 @@ The landing page and the full list are device lists: they show no guest memory a
 **A calm page with two sub-pages** ([ADR-796](../adr/796-calm-pages.md), §12.3c); what the two points below list is
 all still shown, in these places:
 
-- **The landing page** `/platform/fleet`: the tiles, the charts, the filters, at most ten devices as one row each, "Show all" and the work starts, in this order.
+- **The landing page** `/platform/fleet`: the tiles, the charts, the filters, at most five devices as one row each, "Show all" and the work starts, in this order.
   The tiles are the four states of the hub's `summary.states` (offline, paused, restricted, online), then active sessions and VMs: six figures (C14).
   The four state counts are the hub's and add up to its `summary.devices`, which stands once below the first of them ("of 9 devices"); the page counts no state of its own (E-58).
   A state tile that counts a device takes the tone of its state (offline bad, paused and restricted a warning); a tile at zero and the tile online stay calm.
@@ -4361,10 +4361,13 @@ all still shown, in these places:
   **The charts** stand between the tiles and the devices, in a disclosure "Load over time" that is open at load, an exception to C6 by the owner's order of 2026-12-26 ("Here I miss the charts", ADR-3035).
   A person can still close it; the choice stands in the address (`?charts=0` closed, `?charts=1` open) and its padlock keeps it.
   The charts of one device on its page stay in a disclosure closed by default (C6).
-  Opened, it reads `GET /v1/platform/fleet/series?range=` and shows three charts with the shared chart component and the range switch of the monitoring (1 h, 5 h, 24 h, 7 d, 30 d, 90 d; 24 h by default, `?fleet_range=`).
+  Opened, it reads `GET /v1/platform/fleet/series?range=` and shows two compact charts with the shared chart component, side by side from `lg` on, and the range switch of the monitoring (1 h, 5 h, 24 h, 7 d, 30 d, 90 d; 24 h by default, `?fleet_range=`) on the line of its heading, only while it is open.
   The first chart is the platform's load in percent per step (`load_pct`), one line of the hub's total.
-  The second shows the devices behind it per step: those that reported (`devices`) and those with a load figure (`measured`), so a device without a figure is told and never hidden in the load.
-  The third shows the work the platform carried per step in CPU core hours (`core_hours`).
+  Its data table also names the devices behind it per step: those that reported (`devices`) and those with a load figure (`measured`), so a device without a figure is told and never hidden in the load; they are no chart of their own.
+  The second shows the work the platform carried per step in CPU core hours (`core_hours`).
+  On the wide screens both plots are 120 px high (`OVERVIEW_HEIGHT`, the shared chart's `height`), lower than a chart of the monitoring page; a phone shows the shared small sparklines.
+  These charts and the five rows of the devices (below) keep the landing page with the charts open within C2 (§12.3c), measured in the volume gate with the app shell; ADR-3035 names the figures.
+  Without the charts, develop at `32c791ac` was already 1 390 px high on the desktop with ten rows, over the 1 385 px of C2.
   A step without a value, and a step the hub has not computed yet (`computed: false`), is a gap of its line, never a zero.
   A range without any value reads "No data", a failed read is a sentence with its reason, and the charts load only while the disclosure is open.
   **The rows**: each row shows, in this order, the device's own name, its one state, its load, the last contact, its active work, the number of its VMs and the row menu with "Copy ID".
@@ -4394,13 +4397,18 @@ all still shown, in these places:
   **The filters** below the head of the devices card: a search by name, the order, the state with exactly the four states and the kind; each applies on change to the loaded rows, without a count of them.
   A click on the head of a sortable column orders the rows, a number with the most first, a second click turns it; the order "State" follows the precedence of the hub, offline first, then paused, restricted and online.
   There is no total row: the number of devices stands below the first state tile.
+  The installed hardware of the listed devices stands in the i symbol beside the heading of the devices (`platform-fleet.devices.info`), below where the values come from.
+  It is the hub's `hardware_total`: the logical CPU cores, the RAM and the free of the total disk, each with "reported by n of m devices" while not every listed device reported it.
+  A sum no device reported is left out, and an older hub without `hardware_total` adds nothing.
+  The full list shows the same in its i symbol; no row or tile of the page holds these sums.
   "Show all {n}" leads to the full list, {n} the hub's number of devices (`summary.devices`), never the length of the list the hub may cut.
   The card of the rows names no number beside its title: its rows are the loaded devices after the filters.
-  Below `md`, where every row is a stacked card, the landing page shows the first five rows of the chosen order (`PHONE_ROWS`), and "Show all {n}" appears once there are more than five devices, so every device stays reachable.
+  The landing page shows the first five rows of the chosen order at every size (`LANDING_ROWS`), as stacked cards below `md`, and "Show all {n}" appears once there are more than five devices, so every device stays reachable.
+  The search, the filters and an order chosen work on all the rows the page holds.
   What the hub cut stands above the rows.
   The i symbol of the card of the rows names their source: each row is a physical host with its one state and its load, and the details and the values of its VMs are on the page of its device (`platform-fleet.devices.info`, C15).
   No sentence about memory alarms stands on the page.
-  The ten rows are the first ten of the hub's order, the newest enrolment first – the page picks none by a rule of its own.
+  The page holds the first ten of the hub's order, the newest enrolment first – the page picks none by a rule of its own.
   After the devices stands the section "Scheduling: central work starts waiting" (`08-monitoring.md` §4.3), scheduling and no device monitoring: closed by default, its summary in sight, on how many devices central work starts wait (rows of the hub's `work_starts`, no total of the page's own).
   Opened, it lists at most ten devices with waits, the oldest first, each with the hub's central waits, oldest wait and reasons in words and the device's own queue in a column of its own, never added to the central waits; no task, session or text.
   With more devices "Show all {n}" leads to `/platform/fleet/work-starts` (`FullListPage`, list `platform.fleet.work-starts`): every device with waits in the same row, the oldest wait first, with a search by name, hardware name or ID and the orders "most central waits" and name.

@@ -2,8 +2,9 @@
 // `FleetChartsSection.tsx`, so the first read of the page never waits for a series, and the chart library itself loads
 // lazily (`Chart`):
 //
-// - on the landing page (`PlatformCharts`) the platform's load in percent as the total line, the devices behind it
-//   (those that reported and those with a load figure) and the work it carries in CPU core hours;
+// - on the landing page (`PlatformCharts`) two compact charts: the platform's load in percent as the total line, with
+//   the devices behind it (those that reported and those with a load figure) in its data table, and the work it
+//   carries in CPU core hours;
 // - on the page of one device (`DeviceCharts`) its load, CPU, memory and disk in percent over time.
 //
 // Both use the shared chart (`ui/charts/Chart`: legend, data table, a sparkline on a phone, "No data" for an answer
@@ -55,7 +56,19 @@ function useTimes() {
   };
 }
 
-/** The platform's load and the work it carries over the range of the address. */
+/** The height of the plots of the overview on the wide screens: lower than the shared chart's `HEIGHT`, so the two
+ *  charts open at load keep the landing page within its height (06-web.md section 12.3c C2); a phone draws its small
+ *  sparklines. */
+export const OVERVIEW_HEIGHT = 120;
+
+/** The range switch of the platform's charts, on the line of their heading while they are open (`PlatformChartsSection`). */
+export function PlatformRange() {
+  return <RangeRow testId="platform-fleet.charts.range" rangeKey={FLEET_RANGE_KEY} />;
+}
+
+/** The platform's load and the work it carries over the range of the address, side by side from `lg` on. The devices
+ *  behind the load (those that reported and those with a load figure) are columns of the load chart's data table, not
+ *  a chart of their own. The range switch stands on the heading's line (`PlatformRange`). */
 export function PlatformCharts() {
   const { t, locale } = useI18n();
   const times = useTimes();
@@ -68,12 +81,12 @@ export function PlatformCharts() {
     const span: [number, number] = [series.window.from / 1000, series.window.to / 1000];
     return { span, load: loadChartData(series), devices: devicesChartData(series), work: workChartData(series) };
   }, [read.answer]);
+  const count = (value: number) => formatNumber(value, locale);
   return (
     <section className="flex min-w-0 flex-col gap-2" data-testid="platform-fleet.charts" data-range={range.id}>
-      <RangeRow testId="platform-fleet.charts.range" rangeKey={FLEET_RANGE_KEY} />
       <ReadState read={read} {...READ} testId="platform-fleet.charts" />
       {charts !== null && (
-        <div className="grid min-w-0 gap-2 lg:grid-cols-3">
+        <div className="grid min-w-0 gap-2 lg:grid-cols-2">
           <Chart
             id="platform-fleet-load"
             title={t('platform-fleet.charts.load')}
@@ -82,15 +95,19 @@ export function PlatformCharts() {
             format={(value) => formatPercent(value / TOP, locale)}
             yMax={TOP}
             axis={{ span: charts.span }}
-            {...times}
-          />
-          <Chart
-            id="platform-fleet-devices"
-            title={t('platform-fleet.charts.devices')}
-            data={charts.devices}
-            labels={[t('platform-fleet.charts.devices.reporting'), t('platform-fleet.charts.devices.measured')]}
-            format={(value) => formatNumber(value, locale)}
-            axis={{ span: charts.span }}
+            height={OVERVIEW_HEIGHT}
+            columns={[
+              {
+                label: t('platform-fleet.charts.devices.reporting'),
+                values: charts.devices.series[0]!.values,
+                format: count,
+              },
+              {
+                label: t('platform-fleet.charts.devices.measured'),
+                values: charts.devices.series[1]!.values,
+                format: count,
+              },
+            ]}
             {...times}
           />
           <Chart
@@ -100,6 +117,7 @@ export function PlatformCharts() {
             labels={[t('platform-fleet.charts.work.core-hours')]}
             format={(value) => coreHours(value * 3600)}
             axis={{ span: charts.span }}
+            height={OVERVIEW_HEIGHT}
             {...times}
           />
         </div>

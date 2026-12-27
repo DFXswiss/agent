@@ -13,6 +13,9 @@ The series cover 24 hours in steps of 5 minutes, the newest step not computed ye
 The charts are opened through the address (`?charts=1`).
 Since the owner's order of 2026-12-26 ("Here I miss the charts", an exception to calm-page rule C6) the charts of the overview stand open at load without that address, as in `01-overview`; a person can still close them (`?charts=0`).
 The charts on the page of one device stay closed by default; `02-device` shows them opened through the address.
+The pictures `01-overview` were taken once more after Review 1 of `01999b3e`, which asked the page with its charts open to keep calm-page rule C2.
+They show the overview as it is since: two compact charts with plots 120 px high, the range switch on the line of the heading, the device counts in the data table of the load chart, and the first five devices with "Show all 7".
+The pictures `02-device` are unchanged.
 The theme was set to light or dark on the document's root.
 Desktop: 1440 CSS px wide.
 Phone: 390 CSS px wide.
@@ -23,7 +26,7 @@ Each picture is the whole page from its top.
 
 - Pictures: `01-overview`
   - Screen: the landing page `/platform/fleet`
-  - What it shows: the four state tiles counted by the hub, the work and the VMs; the open charts of the platform's load, the devices behind it and the core hours; one row per device with its own name, the model below it, exactly one state, one load figure with its bar, the last contact, the active work and the VMs
+  - What it shows: the four state tiles counted by the hub, the work and the VMs; the two open charts of the platform's load and the core hours, with the range switch on the heading's line; the first five devices, one row each with its own name, the model below it, exactly one state, one load figure with its bar, the last contact, the active work and the VMs, and "Show all 7"
 - Pictures: `02-device`
   - Screen: the page of `runner-03`
   - What it shows: its one state "Restricted" with its reason in words, the load with the resource that binds and the time of the measurement, CPU, memory and disk in absolute figures, the hardware sizes, and the chart of its load, CPU, memory and disk over time

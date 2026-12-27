@@ -20,10 +20,10 @@ import { orgEntry, setPlatform } from '../../src/core/store/slices/orgs';
 import { setProfile } from '../../src/core/store/slices/me';
 import { setActiveOrg } from '../../src/core/store/slices/session';
 import {
+  LANDING_ROWS,
   PlatformFleetAllScreen,
   PlatformFleetDeviceScreen,
   PlatformFleetScreen,
-  PHONE_ROWS,
   POLL_MS,
   VM_FIRST,
   VM_PAGE,
@@ -2946,7 +2946,7 @@ describe('platform overview: short names, the model below them and the rows of a
     expect(screen.getByTestId('platform-fleet.screen').textContent).not.toMatch(UUID);
   });
 
-  it('orders by name and by load, and shows a phone the first PHONE_ROWS rows of the chosen order', async () => {
+  it('orders by name and by load, and shows the first LANDING_ROWS rows of the chosen order at every size', async () => {
     await landing();
     const order = () => devices().map((item) => item.dataset.device);
     sortBy('name');
@@ -2955,17 +2955,24 @@ describe('platform overview: short names, the model below them and the rows of a
     );
     sortBy('load');
     expect(order()).toEqual([8, 7, 6, 5, 4, 3, 2, 1, 0].map(id));
-    // below `md` a row is a card: the first five stand on a phone, the others from `md` on (06-web.md §12.3c C2)
-    const phone = devices().map((item) => item.dataset.phone);
-    expect(phone).toEqual([...Array<string>(PHONE_ROWS).fill('true'), ...Array<string>(9 - PHONE_ROWS).fill('false')]);
-    for (const item of devices().slice(0, PHONE_ROWS)) expect(item).not.toHaveClass('max-md:hidden');
-    for (const item of devices().slice(PHONE_ROWS)) expect(item).toHaveClass('max-md:hidden', 'md:table-row');
-    // every device stays reachable on a phone through the full list; from md on all nine rows stand in the table and
-    // no empty line is left below it (there is no total row any more)
+    // the first five stand on the page, as cards on a phone and as table rows from `md` on; the others are hidden at
+    // every size, so the page with its charts open stays within C2 (06-web.md §12.3c, ADR-3035)
+    const shown = devices().map((item) => item.dataset.shown);
+    expect(shown).toEqual([
+      ...Array<string>(LANDING_ROWS).fill('true'),
+      ...Array<string>(9 - LANDING_ROWS).fill('false'),
+    ]);
+    for (const item of devices().slice(0, LANDING_ROWS)) expect(item).not.toHaveClass('hidden');
+    for (const item of devices().slice(LANDING_ROWS)) expect(item).toHaveClass('hidden', 'md:hidden');
+    // a new order brings other devices into the five
+    sortBy('load');
+    expect(devices().find((item) => item.dataset.device === id(0))).toHaveAttribute('data-shown', 'true');
+    expect(devices().find((item) => item.dataset.device === id(8))).toHaveAttribute('data-shown', 'false');
+    // every device stays reachable through the full list, at every size (there is no total row any more)
     const footer = screen.getByTestId('platform-fleet.devices.footer');
     expect(footer).toContainElement(screen.getByTestId('platform-fleet.show-all'));
     expect(screen.getByTestId('platform-fleet.show-all')).toHaveAttribute('href', '/platform/fleet/all');
-    expect(footer).toHaveClass('md:hidden');
+    expect(footer).not.toHaveClass('md:hidden');
     expect(screen.queryByTestId('platform-fleet.total')).toBeNull();
   });
 
@@ -3484,5 +3491,76 @@ describe('platform overview: a device that differs from the other runner devices
       for (const device of [UNKNOWN, OLDER_HUB]) expect(badge(device)).toBeNull();
       cleanup();
     }
+  });
+});
+
+describe('platform overview: the installed hardware in the information of the device list', () => {
+  /** The hub's sums of the listed devices: not every device reported its CPUs and its RAM, two of three a disk. */
+  const TOTAL = {
+    devices: 3,
+    cpus: 48,
+    cpus_devices: 2,
+    memory_total_mib: 196608,
+    memory_devices: 3,
+    pool_ready: 2,
+    disk_total_bytes: 4 * 1024 ** 4,
+    disk_free_bytes: 1024 ** 4,
+    disk_devices: 2,
+  };
+
+  /** The totals as the open (i) of the devices' heading shows them: its title and one line per sum. */
+  function totals(where: HTMLElement = document.body): { title: string; lines: Record<string, string> } {
+    fireEvent.click(within(where).getByTestId('platform-fleet.devices.info'));
+    const text = screen.getByTestId('platform-fleet.devices.info.text');
+    const total = within(text).getByTestId('platform-fleet.total');
+    const shown = {
+      title: total.querySelector('p')!.textContent!,
+      lines: Object.fromEntries(
+        within(total)
+          .getAllByRole('listitem')
+          .map((item) => [item.dataset.testid!.replace('platform-fleet.total.', ''), item.textContent!]),
+      ),
+    };
+    fireEvent.click(screen.getByTestId('platform-fleet.devices.info.close'));
+    return shown;
+  }
+
+  it('names the hub\'s cores, RAM and free disk with "reported by n of m", beside the heading and on the full list', async () => {
+    const w = await adminWorld();
+    w.client.on(GET, () => fleetBody(w, { hardware_total: TOTAL }));
+    const view = mount(w, at, '/platform/fleet');
+    await waitFor(() => expect(devices()).toHaveLength(2));
+    // no row and no tile of their own: the sums stand in the information beside the heading of the list
+    expect(screen.queryByTestId('platform-fleet.total')).toBeNull();
+    const section = screen.getByTestId('platform-fleet.devices.section');
+    const shown = totals(section);
+    expect(shown.title).toBe('Installed hardware (3 listed devices), as the hub sums it:');
+    expect(shown.lines.cores).toBe('48 logical CPU cores (reported by 2 of 3 devices)');
+    // every device reported its RAM: no count beside it
+    expect(shown.lines.ram).toBe('192 GiB RAM');
+    expect(shown.lines.disk).toMatch(/^1(\.0)? TiB free of 4(\.0)? TiB disk \(reported by 2 of 3 devices\)$/);
+    // the full list names the same sums
+    await act(() => view.router.navigate('/platform/fleet/all'));
+    await screen.findByTestId('platform-fleet.devices.info');
+    expect(totals().lines.cores).toBe('48 logical CPU cores (reported by 2 of 3 devices)');
+  });
+
+  it("speaks German, leaves out a sum no device reported and shows nothing without the hub's sums", async () => {
+    const w = await adminWorld();
+    const sums = { ...TOTAL, devices: 1, cpus: null, cpus_devices: 0, memory_devices: 1, disk_total_bytes: null };
+    w.client.on(GET, () => fleetBody(w, { hardware_total: { ...sums, disk_free_bytes: null, disk_devices: 0 } }));
+    mount(w, at, '/platform/fleet', {}, 'de');
+    await waitFor(() => expect(devices()).toHaveLength(2));
+    const shown = totals(screen.getByTestId('platform-fleet.devices.section'));
+    expect(shown.title).toBe('Eingebaute Hardware (1 aufgeführtes Gerät), wie der Hub sie summiert:');
+    expect(shown.lines).toEqual({ ram: '192 GiB RAM' });
+    cleanup();
+    // an older hub without sums: the information names where the values come from, nothing more
+    const older = await adminWorld();
+    mount(older, at, '/platform/fleet');
+    await waitFor(() => expect(devices()).toHaveLength(2));
+    fireEvent.click(screen.getByTestId('platform-fleet.devices.info'));
+    const text = screen.getByTestId('platform-fleet.devices.info.text');
+    expect(within(text).queryByTestId('platform-fleet.total')).toBeNull();
   });
 });

@@ -1,6 +1,8 @@
 // U-WEB-ui-platform-fleet-charts (calm pages ADR-796): the charts of the platform overview and of one device's page
 // (06-web.md section 7.6) - open at load on the overview (a C6 exception by the owner's order of 2026-12-26) and closed
-// until asked for on the device's page (C6), read only once open, one range switch for the charts of a page,
+// until asked for on the device's page (C6), read only once open, one range switch for the charts of a page (on the
+// overview on the heading's line while open), two compact charts on the overview with the devices behind the load in
+// the data table of the load chart,
 // loading, "No data", a failed read with "Reload" and a step without a figure as a gap; and the one state of a device
 // for every state and reason the hub sends, an older hub's missing state and load as "not known", and a runner below
 // the minimum version on the device's page - in jsdom against the org world.
@@ -17,15 +19,22 @@ import {
   PlatformFleetDeviceScreen,
   PlatformFleetScreen,
 } from '../../src/ui/screens/platform-fleet/PlatformFleetScreen';
+import { OVERVIEW_HEIGHT } from '../../src/ui/screens/platform-fleet/FleetCharts';
 import { orgWorld, type OrgWorld } from '../core/org/world';
 import { DEVICE, deviceJson, loadJson, statusJson } from '../core/platform/fleet-fixtures';
 import { mount } from './org-world';
 
 // uPlot draws in the browser specs; here it is replaced by the lines it is given
 vi.mock('../../src/ui/charts/UPlotChart', () => ({
-  default: (props: { title: string; labels: readonly string[]; data: { series: { values: (number | null)[] }[] } }) => (
+  default: (props: {
+    title: string;
+    labels: readonly string[];
+    data: { series: { values: (number | null)[] }[] };
+    height?: number;
+  }) => (
     <p
       data-testid="uplot"
+      data-height={String(props.height ?? '')}
       data-labels={JSON.stringify(props.labels)}
       data-values={JSON.stringify(props.data.series.map((line) => line.values))}
     >
@@ -134,12 +143,16 @@ describe('the charts of the platform overview', () => {
     const toggle = screen.getByTestId('platform-fleet.charts.disclosure.toggle');
     expect(toggle).toHaveAttribute('aria-expanded', 'true');
     expect(toggle).toHaveTextContent('Load over time');
-    await waitFor(() => expect(screen.getAllByTestId('uplot')).toHaveLength(3));
+    await waitFor(() => expect(screen.getAllByTestId('uplot')).toHaveLength(2));
     expect(w.client.of(SERIES).at(-1)!.target).toBe('/v1/platform/fleet/series?range=24h');
+    // the range switch stands on the line of the heading while the charts are open
+    const heading = screen.getByRole('heading', { level: 2, name: 'Load over time' });
+    expect(heading.parentElement).toContainElement(screen.getByTestId('platform-fleet.charts.range.24h'));
     // a person can close them: the choice stands in the address, so a reload or a link keeps them closed
     fireEvent.click(toggle);
     expect(toggle).toHaveAttribute('aria-expanded', 'false');
     expect(screen.queryByTestId('platform-fleet.charts')).toBeNull();
+    expect(screen.queryByTestId('platform-fleet.charts.range.24h')).toBeNull();
     await waitFor(() => expect(router.state.location.search).toContain('charts=0'));
     cleanup();
     const reads = w.client.of(SERIES).length;
@@ -148,22 +161,37 @@ describe('the charts of the platform overview', () => {
     expect(closed).toHaveAttribute('aria-expanded', 'false');
     expect(w.client.of(SERIES)).toHaveLength(reads);
     fireEvent.click(closed);
-    await waitFor(() => expect(screen.getAllByTestId('uplot')).toHaveLength(3));
-    const [load, reporting, work] = screen.getAllByTestId('uplot') as [HTMLElement, HTMLElement, HTMLElement];
+    await waitFor(() => expect(screen.getAllByTestId('uplot')).toHaveLength(2));
+    const [load, work] = screen.getAllByTestId('uplot') as [HTMLElement, HTMLElement];
     expect(JSON.parse(load.dataset.values!)).toEqual([[40, null, null]]);
     expect(JSON.parse(load.dataset.labels!)).toEqual(['Load of the platform']);
-    // the devices behind the load: a device without a figure is told, never hidden in the line of the load
-    expect(JSON.parse(reporting.dataset.values!)).toEqual([
-      [3, 2, null],
-      [2, 0, null],
-    ]);
-    expect(JSON.parse(reporting.dataset.labels!)).toEqual(['Reporting', 'With a load figure']);
     expect(JSON.parse(work.dataset.values!)).toEqual([[1.5, null, null]]);
     expect(JSON.parse(work.dataset.labels!)).toEqual(['Core hours']);
-    expect(screen.getAllByTestId('monitoring.chart').map((chart) => chart.dataset.chart)).toEqual([
-      'platform-fleet-load',
-      'platform-fleet-devices',
-      'platform-fleet-work',
+    // two compact charts: lower than a chart of the monitoring page, so the overview keeps its height (C2)
+    expect([load.dataset.height, work.dataset.height]).toEqual([String(OVERVIEW_HEIGHT), String(OVERVIEW_HEIGHT)]);
+    const charts = screen.getAllByTestId('monitoring.chart');
+    expect(charts.map((chart) => chart.dataset.chart)).toEqual(['platform-fleet-load', 'platform-fleet-work']);
+    // the devices behind the load stand in its data table: a device without a figure is told, never hidden in the
+    // line of the load; newest step first
+    fireEvent.click(within(charts[0]!).getByTestId('monitoring.chart.table-toggle'));
+    const table = within(charts[0]!).getByTestId('monitoring.chart.table');
+    expect(
+      within(table)
+        .getAllByRole('columnheader')
+        .map((cell) => cell.textContent),
+    ).toEqual(['Time', 'Load of the platform', 'Reporting', 'With a load figure']);
+    expect(
+      within(table)
+        .getAllByTestId('monitoring.chart.table.row')
+        .map((row) =>
+          within(row)
+            .getAllByTestId('monitoring.chart.table.column')
+            .map((cell) => cell.textContent),
+        ),
+    ).toEqual([
+      ['–', '–'],
+      ['2', '0'],
+      ['3', '2'],
     ]);
     // the range switch reads its range and keeps it in the address
     fireEvent.click(screen.getByTestId('platform-fleet.charts.range.7d'));
@@ -180,10 +208,10 @@ describe('the charts of the platform overview', () => {
         : platformSeries([platformStep(0, { load_pct: 10, devices: 1, measured: 1, cores: 8, core_hours: 2 })]),
     );
     mount(w, at, '/platform/fleet?charts=1');
-    await waitFor(() => expect(screen.getAllByTestId('uplot')).toHaveLength(3));
-    expect(JSON.parse(screen.getAllByTestId('uplot')[2]!.dataset.values!)).toEqual([[2]]);
+    await waitFor(() => expect(screen.getAllByTestId('uplot')).toHaveLength(2));
+    expect(JSON.parse(screen.getAllByTestId('uplot')[1]!.dataset.values!)).toEqual([[2]]);
     fireEvent.click(screen.getByTestId('platform-fleet.charts.range.1h'));
-    await waitFor(() => expect(screen.getAllByTestId('monitoring.chart.empty')).toHaveLength(3));
+    await waitFor(() => expect(screen.getAllByTestId('monitoring.chart.empty')).toHaveLength(2));
     expect(screen.queryByTestId('uplot')).toBeNull();
   });
 

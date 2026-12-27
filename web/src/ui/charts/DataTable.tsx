@@ -74,6 +74,11 @@ export function DataTable(props: ChartProps & { readonly timeLabel: string }) {
                 {props.totals.label}
               </th>
             )}
+            {props.columns?.map((column) => (
+              <th key={column.label} scope="col" className="px-2 py-1">
+                {column.label}
+              </th>
+            ))}
           </tr>
         </thead>
         <tbody>
@@ -100,6 +105,11 @@ export function DataTable(props: ChartProps & { readonly timeLabel: string }) {
                   {totalOf(props.totals.values[index], props.format)}
                 </td>
               )}
+              {props.columns?.map((column) => (
+                <td key={column.label} className="px-2 py-1 tabular-nums" data-testid="monitoring.chart.table.column">
+                  {totalOf(column.values[index], column.format)}
+                </td>
+              ))}
             </tr>
           ))}
         </tbody>

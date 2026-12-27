@@ -4,13 +4,13 @@
 // - `/platform/fleet` (`PlatformFleetScreen`), the landing page in the prototype's layout ("Fleet"): the card of tiles -
 //   the devices per state (the hub's `summary.states`, the four adding up to its devices), active sessions (with the
 //   active VMs) and every VM (the inventory, with reserve, stopped and set aside, and the test VMs) -, the charts of the
-//   platform's load and work over time (`FleetChartsSection.tsx`, closed until asked for), the filters (search, sort,
+//   platform's load and work over time (`FleetChartsSection.tsx`, open at load), the filters (search, sort,
 //   state, kind; each applies on change to the rows the page has) and the card table of the devices: the device's own
 //   name with its hardware model below it, exactly one state (the hub's `status`, its reasons in the hint), one load
 //   figure (the hub's `load_use`, the binding resource in the hint), the last contact, the active work and every VM with
-//   its groups in neutral words, ordered by a click on a head; a phone shows the first `PHONE_ROWS` rows as cards, at
-//   most ten rows from `md` on, with "Show all {n}". CPU, memory and disk of a device and its hardware sizes are details
-//   of the page of one device;
+//   its groups in neutral words, ordered by a click on a head; the page shows the first `LANDING_ROWS` rows of that
+//   order at every size (as cards on a phone), with "Show all {n}". CPU, memory and disk of a device and its hardware
+//   sizes are details of the page of one device;
 // - `/platform/fleet/all` (`PlatformFleetAllScreen`), every device with search, order and filters, in the same row;
 // - `/platform/fleet/:device` (`PlatformFleetDeviceScreen`), one device: its one state with its reasons in words, its
 //   load figure with the binding resource, CPU, memory and disk with their absolute values and the time of the
@@ -75,6 +75,7 @@ import {
   type Fleet,
   type FleetDevice,
   type FleetVm,
+  type HardwareTotal,
   GROUPS,
   groupsOf,
   type KnownNames,
@@ -114,7 +115,6 @@ import { FilterBar, type FilterDef } from '../../calm/FilterBar';
 import { FullListPage, type SortDef } from '../../calm/FullListPage';
 import { NameWithId } from '../../calm/NameWithId';
 import { Card } from '../../calm/Card';
-import { OVERVIEW_LIMIT } from '../../calm/Overview';
 import { type Column, ResponsiveTable, ROW_HIT, type TableSort } from '../../calm/ResponsiveTable';
 import { RowMenu } from '../../calm/RowMenu';
 import { StateLabel } from '../../calm/StateLabel';
@@ -345,13 +345,77 @@ function RunnerVersion({ version }: { readonly version: DeviceRunnerVersion | nu
   );
 }
 
+/** Installed RAM in MiB as GiB, the unit the devices are bought in ("1,376 GiB"), rounded to one decimal. */
+const gibOf = (mib: number, number: (value: number) => string): string =>
+  `${number(Math.round((mib / 1024) * 10) / 10)} GiB`;
+
+/** The installed hardware of the listed devices as the hub sums it (`hardware_total`, rule E-58: no sum of the page's
+ *  own): the logical CPU cores, the RAM and the free disk, each with the hub's "reported by n of m" while not every
+ *  listed device reported it; a sum no device reported is left out. Nothing without the hub's sums. */
+export function HardwareTotals({ total }: { readonly total: HardwareTotal | null }) {
+  const { t } = useI18n();
+  const units = useUnits();
+  if (total === null) return null;
+  const all = units.number(total.devices);
+  const reported = (count: number | null) =>
+    count === null || count >= total.devices
+      ? ''
+      : ` (${t('platform-fleet.total.reported', { reported: units.number(count), devices: all })})`;
+  const sums = [
+    total.cpus === null
+      ? null
+      : {
+          id: 'cores',
+          text: t('platform-fleet.total.cores', { count: units.number(total.cpus) }),
+          by: total.cpus_devices,
+        },
+    total.memory_total_mib === null
+      ? null
+      : {
+          id: 'ram',
+          text: t('platform-fleet.total.ram', { value: gibOf(total.memory_total_mib, units.number) }),
+          by: total.memory_devices,
+        },
+    total.disk_total_bytes === null || total.disk_free_bytes === null
+      ? null
+      : {
+          id: 'disk',
+          text: t('platform-fleet.total.disk', {
+            free: units.bytes(total.disk_free_bytes),
+            total: units.bytes(total.disk_total_bytes),
+          }),
+          by: total.disk_devices,
+        },
+  ].filter((sum): sum is NonNullable<typeof sum> => sum !== null);
+  if (sums.length === 0) return null;
+  const devices =
+    total.devices === 1
+      ? t('platform-fleet.total.devices.one')
+      : t('platform-fleet.total.devices.many', { count: units.number(total.devices) });
+  return (
+    <div className="mt-2" data-testid="platform-fleet.total">
+      <p>{t('platform-fleet.total.title', { devices })}</p>
+      <ul className="list-disc pl-5">
+        {sums.map((sum) => (
+          <li key={sum.id} data-testid={`platform-fleet.total.${sum.id}`}>
+            {sum.text}
+            {reported(sum.by)}
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
 /** Where the values of the device lists come from (08-monitoring.md section 1.2): the state, notice and bars of a row
- *  are its host's, measured by its runner; a VM's own values are on the page of its device. */
-function HostSource() {
+ *  are its host's, measured by its runner; a VM's own values are on the page of its device. Below it the installed
+ *  hardware of the listed devices (`HardwareTotals`), which the page shows in no row or tile of its own. */
+function HostSource({ total }: { readonly total: HardwareTotal | null }) {
   const { t } = useI18n();
   return (
     <Info topic={t('platform-fleet.devices')} testId="platform-fleet.devices.info">
       {t('platform-fleet.devices.source')}
+      <HardwareTotals total={total} />
     </Info>
   );
 }
@@ -576,10 +640,12 @@ function Tile(props: {
 const stateTileTone = (state: HubState, count: number | null): Tone =>
   count === null || count === 0 || state === 'online' ? 'neutral' : STATE_TONE[state];
 
-/** The rows of the landing page a phone shows (06-web.md section 7.6: at most ten devices; "Show all" leads to every
- *  one). Below `md` each row is a card of its lines (name, state, load, active work, VMs), and ten of them made the page
- *  higher than a phone's landing page (§12.3c C2); from `md` on the table shows all ten rows. */
-export const PHONE_ROWS = 5;
+/** The rows of the landing page (06-web.md section 7.6; "Show all" leads to every device): the first five of the
+ *  chosen order, at every size. Below `md` each row is a card of its lines, and ten of them made the page higher than a
+ *  phone's landing page (§12.3c C2); from `md` on ten rows with the charts open made it 1 572 px high in the volume gate,
+ *  over the 1 385 px of C2, and five keep it within (ADR-3035). The page holds the hub's ten, so the search, the
+ *  filters and an order chosen work on all of them. */
+export const LANDING_ROWS = 5;
 
 /** The landing page in the prototype's layout: the card of tiles with the hub's figures of the whole platform (the
  *  devices per state, active sessions, VMs), the charts of the platform (closed until asked for), the filters (search,
@@ -618,14 +684,16 @@ function Landing({ fleet, names }: { readonly fleet: Fleet; readonly names: Know
   // FLEET-ASSIGNMENT: what the work and test VMs do now and the starts that wait, shown as lines of the summary's
   // tiles (C14: the summary keeps at most six figures); null from an older hub
   const work = fleet.work_state;
-  // a phone shows the first `PHONE_ROWS` of the rows in their order: each is a card there; "Show all" reaches the rest
-  const onPhone = useMemo(() => new Set(rows.slice(0, PHONE_ROWS).map(deviceKey)), [rows]);
+  // the first `LANDING_ROWS` of the rows in their order stand on the page at every size; "Show all" reaches the rest.
+  // `hidden` before `md` and `md:hidden` from it: each comes after the row's own display of that size (a card, a table
+  // row) in the stylesheet, so the row stays hidden at every size
+  const shown = useMemo(() => new Set(rows.slice(0, LANDING_ROWS).map(deviceKey)), [rows]);
   const landingAttributes = (item: DeviceItem) => {
-    const phone = onPhone.has(deviceKey(item));
+    const visible = shown.has(deviceKey(item));
     return {
       ...deviceAttributes(item),
-      'data-phone': String(phone),
-      ...(!phone && { className: 'max-md:hidden' }),
+      'data-shown': String(visible),
+      ...(!visible && { className: 'hidden md:hidden' }),
     };
   };
   const columns: Column<DeviceItem>[] = [
@@ -799,7 +867,11 @@ function Landing({ fleet, names }: { readonly fleet: Fleet; readonly names: Know
       {/* no number beside the title: the rows are the loaded devices (the hub may cut them) after the filters; the
           hub's total stands below the first tile. The filters stand in the card of the table they filter, below its
           head (a card of their own above it made the page higher than ADR-796 C2 allows) */}
-      <Card title={t('platform-fleet.devices')} info={<HostSource />} testId="platform-fleet.devices.section">
+      <Card
+        title={t('platform-fleet.devices')}
+        info={<HostSource total={fleet.hardware_total} />}
+        testId="platform-fleet.devices.section"
+      >
         <div className="flex min-w-0 flex-wrap items-end gap-4 px-4 pb-4" data-testid="platform-fleet.filters">
           <label htmlFor={ids.search} className={`${FIELD_LABEL} basis-80 grow-[2]`}>
             {t('platform-fleet.filter.search')}
@@ -899,14 +971,10 @@ function Landing({ fleet, names }: { readonly fleet: Fleet; readonly names: Know
           }
           testId="platform-fleet.devices"
         />
-        {/* "Show all" once a phone shows fewer rows than there are (`PHONE_ROWS`), from `md` once the table does
-            (`OVERVIEW_LIMIT`): every device stays reachable; hidden from `md` while the table shows every row, so no
-            empty strip stands below the table */}
-        {rows.length > PHONE_ROWS && (
+        {/* "Show all" once the page shows fewer rows than there are (`LANDING_ROWS`): every device stays reachable */}
+        {rows.length > LANDING_ROWS && (
           <div
-            className={`flex min-w-0 flex-wrap items-center justify-end border-t border-gray-200 px-4 py-2${
-              rows.length <= OVERVIEW_LIMIT ? ' md:hidden' : ''
-            }`}
+            className="flex min-w-0 flex-wrap items-center justify-end border-t border-gray-200 px-4 py-2"
             data-testid="platform-fleet.devices.footer"
           >
             <Link className={LINK} to={`${FLEET}/all`} data-testid="platform-fleet.show-all">
@@ -1151,7 +1219,7 @@ export function PlatformFleetAllScreen() {
   return (
     <FullListPage<DeviceItem>
       title={t('platform-fleet.all.title')}
-      info={<HostSource />}
+      info={<HostSource total={fleet?.hardware_total ?? null} />}
       back={{ to: FLEET, label: t('platform-fleet.title') }}
       listId="platform.fleet"
       items={items}
