@@ -38,7 +38,11 @@ def test_a_sample_names_the_cause_of_a_wait() -> None:
     # the write of the log: whoever writes it holds the lock
     assert cause_of({1: Process("LWLock/WALWrite"), **writer}, 1) == ("LWLock/WALWrite<IO/WALSync", "disk")
     assert cause_of({1: Process("LWLock/WALWrite")}, 1) == ("LWLock/WALWrite", "lock")
-    assert cause_of({1: Process("LWLock/BufferContent"), **writer}, 1) == ("LWLock/BufferContent", "lock")
+    # any other lock inside the server: a process that waits for the disk beside it, marked as not known as the holder
+    assert cause_of({1: Process("LWLock/XactBuffer"), **writer}, 1) == ("LWLock/XactBuffer~IO/WALSync", "disk")
+    reader = {7: Process("IO/DataFileRead")}
+    assert cause_of({1: Process("LWLock/WALWrite"), **reader}, 1) == ("LWLock/WALWrite~IO/DataFileRead", "disk")
+    assert cause_of({1: Process("LWLock/XactBuffer"), 7: Process(None)}, 1) == ("LWLock/XactBuffer", "lock")
 
 
 def test_a_lock_is_the_disk_only_when_its_holder_waits_for_the_disk() -> None:

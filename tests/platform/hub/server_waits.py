@@ -13,8 +13,9 @@ every test process with a test server keeps one connection of its own that looks
 For a slow statement `Sampler.waits` reads what lay between its start and its end. The line names
 
 - `cause=` the largest part of the statement's time, and every wait event with its milliseconds. `disk`: its process, or
-  the one it waited behind, was in a read, write or sync of a file. `lock`: it waited for a lock whose holder was not in
-  such a wait. `cpu`: it was at work and waited for nothing, so it ran or waited for a CPU, which `cpu_some` and `steal`
+  the one it waited behind, was in a read, write or sync of a file. For a lock inside the server (`LWLock`), whose
+  holder the server does not name, any process in such a wait counts as that one and the line marks it with `~`; the
+  stall times beside it show whether that holds. `lock`: it waited for a lock and none of that was seen. `cpu`: it was at work and waited for nothing, so it ran or waited for a CPU, which `cpu_some` and `steal`
   tell apart. `client`: the server had nothing to do for it, so the time was spent in the test's process. `sleep`: a
   sleep on purpose. `unsampled`: no sample was taken, because the machine or the test's process stood still;
 - `wal`: what the whole server wrote into its log in that time and the syncs it counted until a second after the end (a
@@ -161,27 +162,32 @@ def machine(root: Path = PROC) -> Machine:
 
 
 def cause_of(processes: Mapping[int, Process], pid: int, seen: frozenset[int] = frozenset()) -> tuple[str, str]:
-    """What the process `pid` waited for in a sample, with what it waited behind (`<`), and the cause that is (module
-    docstring)."""
+    """What the process `pid` waited for in a sample, with what the process in front of it waited for (`<`, or `~` where
+    the server does not name that process), and the cause that is (module docstring)."""
     found = processes.get(pid)
     if found is None:
         return "idle", "client"
     if found.wait is None:
         return "none", "cpu"
-    front = _in_front(processes, found, seen | {pid})
-    if front is not None:
-        return f"{found.wait}<{front[0]}", "disk" if front[1] == "disk" else "lock"
     kind = found.wait.partition("/")[0]
+    if kind == "LWLock":
+        return _behind_a_light_lock(processes, found.wait)
+    holders = [holder for holder in found.behind if holder not in seen]
+    if holders:
+        front, cause = cause_of(processes, holders[0], seen | {pid})
+        return f"{found.wait}<{front}", "disk" if cause == "disk" else "lock"
     return found.wait, CAUSES.get(kind, kind.lower())
 
 
-def _in_front(processes: Mapping[int, Process], found: Process, seen: frozenset[int]) -> tuple[str, str] | None:
-    """`cause_of` the process that holds the lock `found` waits for; None when it is known of none. The server names
-    the holders of a lock (`behind`), but not the one of the lock on the write of the log: that is whoever writes it."""
-    holders = [holder for holder in found.behind if holder not in seen]
-    if found.wait == "LWLock/WALWrite":
-        holders = [other for other, process in processes.items() if (process.wait or "").startswith("IO/WAL")]
-    return cause_of(processes, holders[0], seen) if holders else None
+def _behind_a_light_lock(processes: Mapping[int, Process], wait: str) -> tuple[str, str]:
+    """`cause_of` a process that waits for a lock inside the server, whose holder the server does not name. The lock on
+    the write of the log is held by the process that writes it (`<`). For any other one a process that waits for the
+    disk at the same moment is taken as the one in front of it (`~`: seen beside it, not known as the holder)."""
+    disk = sorted(other.wait for other in processes.values() if other.wait and other.wait.startswith("IO/"))
+    log = [other for other in disk if other.startswith("IO/WAL")]
+    if wait == "LWLock/WALWrite" and log:
+        return f"{wait}<{log[0]}", "disk"
+    return (f"{wait}~{disk[0]}", "disk") if disk else (wait, "lock")
 
 
 def parts(
