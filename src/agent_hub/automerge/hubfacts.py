@@ -42,8 +42,8 @@ the device's rules (`agent_hub.automerge.rules`, each with a parity test against
   decision does not read it (`facts_of` takes only the fields of `Facts`).
 - **Merge assessment** (ADR-1688): while the switch `merge_executor` is on, every build adds the inputs of the merge
   assessment (`agent_hub.mergepolicy.inputs`, the key `merge_policy`: the trusted profile and the state of the
-  release gate the hub declares for the base and of every check its rulesets require); auto-merge's decision does not
-  read them either.
+  release gate the hub declares for the base or the organization's setting names, and of every check its rulesets
+  require); auto-merge's decision does not read them either.
 - **Fork approval** (ADR-1661 step 5): the build of a fork's head adds the fact `fork_approval` (`FORK_APPROVAL`,
   `fork_approval`): whether the trusted `.github/pr-guard.json` enables `workflow_approval`, whether the opener is
   listed in its `one_review_authors`, whether the guard's report waiver of a public repository holds
@@ -2377,6 +2377,8 @@ class _Job:
     where they are current (`heldchecks.head_of`)."""
     tips: standing.Tips = field(default_factory=dict)
     """The proven tips of the repository's branches (`standing.tips`)."""
+    gated: tuple[str, ...] = ()
+    """The bases whose releases wait for their release gate by the organization's setting (`mergerules.gated`)."""
 
 
 _IN_LANE: set[tuple[UUID, int]] = set()
@@ -2437,7 +2439,8 @@ def _job_of(connection: Connection, context: Any, org_of: Mapping[UUID, UUID], p
     mirrored = switches is not None and mirror_checks.enabled_in(switches)
     held = heldchecks.head_of(connection, pull.repo_id, pull.number, now, enabled=mirrored)
     tips = standing.tips(connection, pull.repo_id, now)
-    return _Job(pull, org_id, fell_back, tuple(visual), now, held, tips)
+    gated = mergerules.gated(connection, org_id, pull.full_name) if merge_inputs.enabled(switches) else ()
+    return _Job(pull, org_id, fell_back, tuple(visual), now, held, tips, gated)
 
 
 PROJECTED_S = 2.0
@@ -2494,7 +2497,7 @@ def _inputs(context: Any, job: _Job) -> str:
     switches = context.config.features
     on = switches is not None and (switches.enabled(FINDING_CLASSES), merge_inputs.enabled(switches))
     pull = job.pull
-    return repr((job.fell_back, job.visual, pull.coordinated, pull.conflicted, on, review_columns.records()))
+    return repr((job.fell_back, job.visual, pull.coordinated, pull.conflicted, on, review_columns.records(), job.gated))
 
 
 def _covers(read: AppRead, ask: Ask, job: _Job, base: str, merge: object) -> dict[str, str] | None:
@@ -2628,7 +2631,7 @@ async def _build_one(context: Any, read: AppRead, org_of: Mapping[UUID, UUID], s
             built = await basemerge.with_overlap(read, pull.full_name, built)
         # ADR-1688: the inputs of the merge assessment, only while the executor is on
         if merge_inputs.enabled(switches):
-            built = await merge_inputs.with_inputs(read, pull.full_name, built)
+            built = await merge_inputs.with_inputs(read, pull.full_name, built, gated=job.gated)
         # the carry by the records (`visual_carry`): unchanged, and no read, without a visual record of the head
         built = await visual_carry.with_carry(read, pull.full_name, pull.number, built, job.visual)
     except GitHubAppError as error:
