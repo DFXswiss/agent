@@ -3088,8 +3088,8 @@ Indexes `row_history_table` (`table_name`,`changed_at`), `row_history_sel` (`sel
 row of a credential record, through which a cascade child finds the record's owner).
 Each table of `HISTORY` has an
 AFTER trigger `<table>_history` (`UPDATE OR DELETE`; `device_presence` only `UPDATE`, as `0095_device_presence_kept`
-keeps the row itself; `credential` BEFORE `UPDATE OR DELETE`, so its history row exists before the cascade removes
-its children) that runs `hub.keep_row()` with six comma-separated arguments, and an optional seventh: 0 the selection kinds (a kind,
+keeps the row itself; `credential` BEFORE, so its history row exists before the cascade removes its children, on
+`UPDATE OR DELETE` for the kinds kept whole and on `DELETE` for every other kind, whose updates are written once per statement, below) that runs `hub.keep_row()` with six comma-separated arguments, and an optional seventh: 0 the selection kinds (a kind,
 `=<column>` for the kind in that column with `cred` → the owner (`org` or `user`) and `platform` → `hub`, `owner` for
 `org` when the ID is an organization's, else `user`, or `credential` for the owner of the credential record the ID
 names - from the live record, or from the record's kept delete row when a cascade of that delete removes the row),

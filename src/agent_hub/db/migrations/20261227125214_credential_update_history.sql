@@ -9,7 +9,9 @@
 -- `hub.keep_credential_updates()` writes the same history rows with one insert per statement from the statement's old
 -- and new rows, and never reads the ciphertext. Its arguments: 0 the excluded columns, 1 the kinds it leaves to
 -- `credential_history_rules`, whose text the history keeps. The columns come from the catalog at each call, so a column
--- added later is kept as well. A record whose ID changed keeps its whole old row but the excluded columns.
+-- added later is kept as well, and their JSON values are compared, as `hub.keep_row()` does, so a column of any type
+-- can be. One case differs: of a record whose ID changed it keeps every old value that was not NULL but the excluded
+-- columns, where `hub.keep_row()` kept the changed ones; no statement of the hub changes the ID of a record.
 --
 -- A delete stays with `credential_history` (`hub.keep_row()`, before the change): the cascade children of a record name
 -- their owner through its history row. Both triggers are replaced in this file's transaction, so no write meets the
@@ -20,7 +22,7 @@ CREATE FUNCTION hub.keep_credential_updates() RETURNS trigger
 DECLARE
   compared text;
 BEGIN
-  SELECT string_agg(format('(%1$L, to_jsonb(g.%1$I), g.%1$I IS DISTINCT FROM c.%1$I)', a.attname), ', ') INTO compared
+  SELECT string_agg(format('(%1$L, to_jsonb(g.%1$I), to_jsonb(c.%1$I))', a.attname), ', ') INTO compared
     FROM pg_attribute a
     WHERE a.attrelid = TG_RELID AND a.attnum > 0 AND NOT a.attisdropped
       AND a.attname <> ALL (string_to_array(TG_ARGV[0], ','));
@@ -34,7 +36,8 @@ BEGIN
         LEFT JOIN hub.org o ON o.id = g.owner_id
         CROSS JOIN LATERAL (
           SELECT jsonb_object_agg(v.name, v.old_value) AS kept
-            FROM (VALUES %s) AS v (name, old_value, changed) WHERE v.changed
+            FROM (VALUES %s) AS v (name, old_value, new_value)
+            WHERE v.old_value IS DISTINCT FROM v.new_value
         ) k
         WHERE k.kept IS NOT NULL AND g.kind <> ALL ($1)$q$, compared)
     USING string_to_array(TG_ARGV[1], ',');

@@ -642,7 +642,8 @@ def test_the_updates_of_credentials_have_one_trigger_per_statement(owner: Connec
 
 def test_one_update_of_many_credentials_keeps_each_record_once(writer: Connection, owner: Connection) -> None:
     """The rows `hub.keep_row()` wrote per record: the old values of the changed columns, by the old owner. A column
-    added later is kept without a change of the function, and a record whose ID changes keeps its whole old row."""
+    added later is kept without a change of the function, one of a type without an equality of its own (`json`)
+    included, and a record whose ID changes keeps every old value that was not NULL."""
     org, user = _org(writer), _principal(writer)
     company = _credential(writer, org, "github", "org")
     secret = _credential(writer, user, "claude_subscription", "user")
@@ -666,6 +667,9 @@ def test_one_update_of_many_credentials_keeps_each_record_once(writer: Connectio
     owner.execute("ALTER TABLE hub.credential ADD COLUMN later text DEFAULT 'before'")
     owner.execute("UPDATE hub.credential SET later = 'after' WHERE id = %s", (secret,))
     assert _history(writer, "credential")[-1][2] == {"later": "before"}
+    owner.execute("""ALTER TABLE hub.credential ADD COLUMN form json DEFAULT '{"a": 1}'""")
+    owner.execute("""UPDATE hub.credential SET form = '{"a": 2}' WHERE id = %s""", (secret,))
+    assert _history(writer, "credential")[-1][2] == {"form": {"a": 1}}
     moved = uuid7()
     owner.execute("UPDATE hub.credential SET id = %s WHERE id = %s", (moved, secret))
     [(_, key, whole, kind, sel)] = [row for row in _history(writer, "credential") if "owner_id" in row[2]]
