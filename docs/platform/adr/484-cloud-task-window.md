@@ -113,7 +113,8 @@ Decision for [E-51](../KONZEPT.md#e-51) (package CLD-01).
    `tasks.waiting_reason`, `diagnose.task_next`, `diagnose.start_stuck` and the hub's attention record of the task
    (its category and reason, the start page's situations): waits for a place to run (with the reason and its next
    step, for example `capacity_exhausted`), starting in its work VM, a start that is stuck (with the step of
-   `diagnose`), works, waits for an answer to a question or an approval, its pull request waits for the merge, waits
+   `diagnose`), works, waits for an answer to a question or an approval, its pull request waits for the merge, its pull
+   request is open and lacks something else (with what is missing), waits
    for model quota (with the consent command where a person may choose), waits for the person it is assigned to, any
    other decision or a stuck task (with the reason, the browser names it), nobody started an agent on it yet (a
    prompt starts it), finished its turn, failed (reason, next step, a prompt starts it again), closed (a prompt opens

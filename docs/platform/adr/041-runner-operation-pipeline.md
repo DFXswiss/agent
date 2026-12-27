@@ -42,6 +42,7 @@ The specification leaves open:
   Amended by ADR-524 §6 (2026-12-07): a type of `pipeline.INTERRUPTED_ACTIONS` (`cloudflare.pages_deploy`,
   `cloudflare.pages_rollback`), whose request may have changed Cloudflare before the stop, ends `timeout` without
   `retryable` and with the advice to check the project's deployments first.
+  Amended by [ADR-3021](3021-a-restart-never-throws-away-a-test-run.md) (2026-12-26): `test.run`, `subagent.request` and `subagent.instruct` (`drain.RESUMABLE`) are taken up again instead.
 
 ## Consequences
 - RUN-09/RUN-10/RUN-11 add `executors.py` and `op_prechecks.py` in their areas; RUN-14 adds `op_finished.py`;
