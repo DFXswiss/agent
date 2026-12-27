@@ -30,6 +30,7 @@ from agent_runner.github.client import GitHubError
 from agent_runner.github.quota import ResponseCache
 from agent_runner.operations.settings import WorkgroupSettings
 from tests.platform.hub.automerge.rules import device_original as automerge
+from tests.platform.runner.github.run10_kit import NoGit
 
 REPO = "DFXswiss/app"
 NUMBER = 5
@@ -105,7 +106,7 @@ class Answer:
     headers: dict[str, str] = field(default_factory=dict)
 
 
-class DeviceClient:
+class DeviceClient(NoGit):
     """The device's GitHub client on the world (`GitHubClient`'s `request`, `items` and the guard's attributes)."""
 
     api_url = "https://api.github.com"
@@ -134,10 +135,6 @@ class DeviceClient:
 
     async def graphql_read(self, query: str, variables: Any) -> Any:
         raise GitHubError("not_found", status=404)
-
-    async def upload_pack(self, *_: Any, **__: Any) -> None:
-        """No Git protocol on the world: the device reads its refs over REST (`gitdata.tip`)."""
-        raise GitHubError("server_error", status=502)
 
 
 class HubRead:
