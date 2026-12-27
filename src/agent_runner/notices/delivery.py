@@ -38,7 +38,7 @@ wake of the hub's supervision of a task's pull requests is a notice about its br
 ADR-1490; so are the notes of other tasks about its pull requests, ADR-2925; so is the hub's answer of the moved-target
 check, ADR-1316 P9b, as the runner's own answer was before, and the hub's continuation of an early stop, #2194, which
 continues the same instruction as that answer does)."""
-REPORT_UNLISTED = frozenset({"moved_target", "early_stop", "note"})
+REPORT_UNLISTED = frozenset({"coordinator", "moved_target", "early_stop", "note"})
 """The kinds whose `delivered` is reported until the hub took it, also once the hub no longer lists the notice: the
 hub lists a moved-target answer only while its session has ended its turn, so after the session took the prompt a
 lost report (a `503` of the hub's audit lock, a transport error) would never reach the hub: the session's audit would
@@ -46,7 +46,9 @@ lack the delivery, and the hub's bound of two answers in a row would hold a next
 counts the answer anyway (ADR-497, `agent_hub.movedtarget.store.answers_in_row`). The hub's continuation of an early
 stop (#2194) is listed the same way, so its delivery reaches the session's audit as well. So are the notes of other
 tasks (ADR-2925): with a further note the hub lists another notice that covers the reported ones too (`_overlaps`).
-Every other kind is forgotten with its listing, as before."""
+So are the jobs of the coordinator (ADR-1417 section 5): the hub lists a job only while its session has ended its turn,
+and an undelivered job holds every other pull request of its task. Every other kind is forgotten with its listing, as
+before; one the hub lists again is reported `delivered` from the runner's store (`accepted`)."""
 TURN_BOUND = frozenset({"moved_target", "early_stop"})
 """The kinds that answer the end of one turn (the hub's moved-target answer, ADR-1316 P9b, and its continuation of an
 early stop, #2194): handed only while the
@@ -454,6 +456,11 @@ _BOUND_LISTED = (
 (`bound`; the primary key, at most the 100 notices of one listing, `contracts/api/device-notices.response.json`)."""
 _FIRST = ("-infinity", "00000000-0000-0000-0000-000000000000")
 """Where the first page starts (`Memory.bound_after` None): before every platform prompt."""
+_ACCEPTED = (
+    "SELECT EXISTS (SELECT 1 FROM runner.platform_prompt WHERE prompt_id = %s AND session_id = %s"
+    " AND accepted_at IS NOT NULL)"
+)
+"""Whether the session's guest accepted the notice's platform prompt (`accepted`; the primary key)."""
 _DECIDED = (
     "SELECT p.accepted_at IS NOT NULL, p.refused_at IS NOT NULL, t.turn FROM (SELECT 1) AS one"
     " LEFT JOIN runner.platform_prompt p ON p.prompt_id = %(prompt)s AND p.session_id = %(session)s"
@@ -534,6 +541,20 @@ async def settled(context: Any, notice: Notice) -> str | None:
     return HELD if (newest or 0) != notice.turn else None
 
 
+async def accepted(context: Any, notice: Notice) -> bool:
+    """The session took the notice's prompt before: its guest accepted it (`credentials.acting.prompt_accepted` marks
+    the platform prompt). The hub lists such a notice again when the `delivered` was lost - the report failed and the
+    listing ended with the session's turn, the daemon restarted, or the guest's answer to the registration never came -
+    and a new hand-over cannot tell it: the guest refuses an accepted prompt (`state_conflict`), so the notice would be
+    reported `held` at every turn end and never leave the hub's list. False without a deliverer."""
+    deliverer = deliverer_for(context)
+    if deliverer is None:
+        return False
+    async with deliverer.env.transaction() as conn:
+        row = await (await conn.execute(_ACCEPTED, (notice.prompt_id, notice.session_id))).fetchone()
+    return bool(row is not None and row[0])
+
+
 def _now() -> float:
     return asyncio.get_running_loop().time()
 
@@ -608,8 +629,8 @@ async def run_once(context: Any) -> int:
 
 async def _listed(context: Any, kept: Memory, notice: Notice, binding: Notice | None) -> None:
     """One notice the hub lists (`run_once`): reported again when handed before, settled - or registered once more -
-    when its platform prompt is bound (`binding`), else handed; a `REGISTERED` hand-over is reported only once
-    settled."""
+    when its platform prompt is bound (`binding`), `delivered` without a hand-over when the session took it before
+    (`accepted`), else handed; a `REGISTERED` hand-over is reported only once settled."""
     if notice.key in kept.delivered:
         # as it was handed: an older note that arrived late may stand in `covers` by now, and the session has not got it
         notice = kept.unreported.get(notice.key, notice)
@@ -621,7 +642,7 @@ async def _listed(context: Any, kept: Memory, notice: Notice, binding: Notice | 
     elif _overlaps(kept, notice):
         return
     else:
-        outcome = await hand(context, notice)
+        outcome = DELIVERED if await accepted(context, notice) else await hand(context, notice)
         if outcome == REGISTERED:
             outcome = None
         else:

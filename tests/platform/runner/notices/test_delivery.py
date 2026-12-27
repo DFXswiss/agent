@@ -69,7 +69,12 @@ def hub(monkeypatch: pytest.MonkeyPatch) -> Hub:
     found = Hub()
     monkeypatch.setattr(delivery, "runtime", lambda _context: SimpleNamespace(client=found))
     monkeypatch.setattr(delivery, "bound", Bound().read)  # no continuation bound in the runner's store
+    monkeypatch.setattr(delivery, "accepted", untaken)  # no prompt accepted before in the runner's store
     return found
+
+
+async def untaken(_context: Any, _notice: delivery.Notice) -> bool:
+    return False
 
 
 class Bound:
@@ -710,6 +715,7 @@ def test_a_note_whose_delivery_was_lost_is_not_handed_again_with_a_further_note(
 
     monkeypatch.setattr(delivery, "runtime", lambda _context: SimpleNamespace(client=Notes()))
     monkeypatch.setattr(delivery, "bound", Bound().read)
+    monkeypatch.setattr(delivery, "accepted", untaken)
     RESULTS[:] = [True, True]
     ctx = context()
 

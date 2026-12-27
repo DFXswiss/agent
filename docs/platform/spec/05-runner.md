@@ -5083,6 +5083,10 @@ stored for nobody with the cause of its kind (`monitor` for the notices of monit
 Each outcome goes once to `POST /v1/device/notices/{id}` as `{kind, outcome, session_id, covers}`: `delivered`, or
 `held` while the session cannot take it now; the hub lists a held notice again, and an outcome the hub could not be told
 is reported with the next fetch.
+The `delivered` of a job of the coordinator, of an answer to a turn end and of a note is reported so also once the hub no
+longer lists it, as its session works.
+A notice the hub lists although its session accepted the prompt before (`runner.platform_prompt.accepted_at`) is not
+handed again and reported `delivered`: the guest refuses an accepted prompt, so the notice would stay `held` forever.
 Since P4 the notices of monitors to the owner's hosted orchestrator come only this way: the section `monitor` of the
 device state no longer lists them, and the reconcile step `monitor` no longer hands them.
 

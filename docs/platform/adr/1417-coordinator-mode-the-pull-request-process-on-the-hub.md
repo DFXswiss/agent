@@ -129,6 +129,9 @@ A wait counts from the delivery of the job that started its step, since a job wa
 
 The hub writes every job (`agent_hub.coordinator.texts`): a head line that names the pull request, the head and the job, its steps, and the line "Do only this job, then end your turn: the hub decides the next step."
 A job reaches the session as a notice of the kind `coordinator` of `GET /v1/device/notices` (ADR-1316 P4), only while the task's newest main session runs on the requesting device and has ended its turn; the device reports `delivered` and the hub marks the job delivered.
+The device reports `delivered` until the hub took it, also while the session works and the hub no longer lists the job.
+A job the hub lists although its session accepted the prompt before - the report was lost, also by a restart of the runner - is reported `delivered` and not handed again (2026-12-27).
+Before, the guest refused the accepted prompt at every later turn end and the device reported `held`: the job stayed undelivered and held the task's other pull requests (dfxswiss/backend#7255, three hours).
 The runner hands the kind as a mode's prompt (cause `mode`); a runner of version 2 drops it, so this change raises the runner version to 3 (E-89).
 
 - Job: `review_1`, `review_2`
