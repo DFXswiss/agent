@@ -19,7 +19,7 @@ import { resetNearViewport } from '../../src/ui/lists/near';
 import { Board } from '../../src/ui/whiteboard/Board';
 import { MAX_ROWS, PAGE, WINDOW } from '../../src/ui/whiteboard/BoardEntries';
 import { entryAttributes, sameItem } from '../../src/ui/whiteboard/EntryItem';
-import { sameVersion, versionItems } from '../../src/ui/whiteboard/History';
+import { readFrom, sameVersion, versionItems } from '../../src/ui/whiteboard/History';
 import { LineDiff } from '../../src/ui/whiteboard/LineDiff';
 import { VersionsPage } from '../../src/ui/whiteboard/VersionsPage';
 import { selectBoardEvents } from '../../src/ui/whiteboard/select';
@@ -27,15 +27,12 @@ import { type BoardWorld, boardWorld } from '../core/whiteboards/world';
 import { mount } from './chat-world';
 import { readOn, toEnd } from './reach';
 
-const empty = { events: [], next_after: null, head: 0 };
-
 /** The admin's org board with no rows on the hub (`next`: an older page follows); entries are put into the store. */
 async function board(next: string | null = null) {
   const w = await boardWorld();
   w.client.on('GET /v1/whiteboards', (_body, target) =>
     target.includes('before=') ? { entries: [], next_before: null } : { entries: [], next_before: next },
   );
-  w.client.on(`GET /v1/scopes/${w.org}/events`, () => empty);
   const location: BoardLocation = orgBoard(w.org);
   mount(w, [{ path: '/b', element: <Board location={location} /> }], '/b');
   // the load completed: events put from now on are newer than what the rows were checked against
@@ -97,7 +94,6 @@ describe('board window', () => {
     const w = await boardWorld();
     let total = 11;
     w.client.on('GET /v1/whiteboards', () => ({ entries: [], next_before: 'c1', total }));
-    w.client.on(`GET /v1/scopes/${w.org}/events`, () => empty);
     const location = orgBoard(w.org);
     mount(w, [{ path: '/b', element: <Board location={location} preview /> }], '/b');
     await screen.findByTestId('whiteboard.empty');
@@ -111,7 +107,7 @@ describe('board window', () => {
     total = 12;
     await waitFor(() => expect(all).toHaveTextContent('Show all 12'), { timeout: 3000 });
     expect(w.client.of('GET /v1/whiteboards').map((call) => call.target.split('level=org&')[1])).toEqual([
-      'limit=10',
+      'limit=10&events=true',
       'limit=1',
     ]);
   });
@@ -126,12 +122,13 @@ describe('board window', () => {
     w.client.on('GET /v1/whiteboards/ref-3/history', (_body, target) => ({
       events: [],
       next_before: target.includes('before=') ? null : 1,
+      total: 14,
     }));
     fireEvent.click(within(items()[0]!).getByTestId('whiteboard.note.more'));
     fireEvent.click(within(items()[0]!).getByTestId('whiteboard.item.history'));
     const dialog = await screen.findByTestId('whiteboard.history');
     const all = await within(dialog).findByTestId('whiteboard.history.overview.show-all');
-    expect(all).toHaveTextContent(/^Show all$/);
+    expect(all).toHaveTextContent(/^Show all 14$/);
     expect(all).toHaveAttribute('href', `/o/${w.org}/whiteboard/ref-3/history`);
     expect(w.client.of('GET /v1/whiteboards/ref-3/history').map((call) => call.target)).toEqual([
       '/v1/whiteboards/ref-3/history?limit=10',
@@ -176,8 +173,6 @@ describe('history of an entry', () => {
   it('has every version on its page, read page by page', async () => {
     const w = await boardWorld();
     const location = orgBoard(w.org);
-    w.client.on('GET /v1/whiteboards', () => ({ entries: [], next_before: null }));
-    w.client.on(`GET /v1/scopes/${w.org}/events`, () => empty);
     let fail = true;
     w.client.on('GET /v1/whiteboards/long/history', (_body, target) => {
       if (fail) throw new HubError('unavailable', 503);
@@ -187,12 +182,14 @@ describe('history of an entry', () => {
     const failed = await screen.findByTestId('whiteboard.versions.failed');
     fail = false;
     fireEvent.click(within(failed).getByTestId('whiteboard.versions.failed.retry'));
-    // an entry the board does not hold
+    // an entry without any version
     await waitFor(() =>
       expect(screen.getByTestId('whiteboard.versions.empty')).toHaveTextContent('This entry is not available.'),
     );
     long(w);
     await waitFor(() => expect(screen.getAllByTestId('whiteboard.history.version').length).toBeGreaterThan(10));
+    // the history alone is read, nothing of the board
+    expect(w.client.of('GET /v1/whiteboards')).toEqual([]);
     expect(screen.getByTestId('whiteboard.versions.back')).toHaveAttribute('href', `/o/${w.org}/whiteboard`);
     toEnd('whiteboard.versions.rows');
     readOn('whiteboard.versions.rows');
@@ -214,7 +211,7 @@ describe('history of an entry', () => {
     expect(within(versions()[0]!).getByTestId('whiteboard.history.action')).toHaveTextContent('Edited');
     // no diff is built before it is expanded
     expect(within(dialog).queryByTestId('whiteboard.diff')).toBeNull();
-    const toggle = within(versions()[0]!).getByTestId('whiteboard.history.diff.toggle');
+    const toggle = await within(versions()[0]!).findByTestId('whiteboard.history.diff.toggle');
     expect(toggle).toHaveAttribute('aria-expanded', 'false');
     expect(toggle).toHaveTextContent('Show changes');
     fireEvent.click(toggle);
@@ -229,6 +226,23 @@ describe('history of an entry', () => {
     ).toEqual(['@@ -1,1 +1,1 @@', '− v99', '+ v100']);
     fireEvent.click(toggle);
     expect(within(dialog).queryByTestId('whiteboard.diff')).toBeNull();
+  });
+
+  it('says of a version whose predecessor is not read that it is not, and compares it with nothing', async () => {
+    const w = await board();
+    long(w);
+    // the ten newest versions are read: the oldest of them has its predecessor on the next page
+    w.client.on(`GET /v1/whiteboards/long/history`, () => ({ events: [], next_before: 91, total: 100 }));
+    fireEvent.click(within(items()[0]!).getByTestId('whiteboard.note.more'));
+    fireEvent.click(within(items()[0]!).getByTestId('whiteboard.item.history'));
+    const dialog = await screen.findByTestId('whiteboard.history');
+    expect(await within(dialog).findByText('Show all 100')).toBeInTheDocument();
+    const versions = within(dialog).getAllByTestId('whiteboard.history.version');
+    expect(versions).toHaveLength(10);
+    expect(within(dialog).getAllByTestId('whiteboard.history.diff.toggle')).toHaveLength(9);
+    expect(within(versions[9]!).getByTestId('whiteboard.history.diff.unread')).toHaveTextContent(
+      'The version before this one is not read yet.',
+    );
   });
 });
 
@@ -325,13 +339,14 @@ describe('rows and selector', () => {
   });
 
   it('pairs versions with the text before them, newest first', () => {
-    const version = (eventId: string, text: string | null): Version => ({
+    const version = (eventId: string, text: string | null, base: string | null = null): Version => ({
       eventId,
-      seq: 1,
+      seq: Number(eventId),
       kind: 'whiteboard.edit',
       author: 'u',
       at: 1,
       text,
+      base,
     });
     const built = versionItems([version('1', 'a'), version('2', 'b'), version('3', null)]);
     expect(built.map((item) => [item.version.eventId, item.before])).toEqual([
@@ -339,6 +354,28 @@ describe('rows and selector', () => {
       ['2', 'a'],
       ['1', ''],
     ]);
+    const texts = (from: number, versions: Version[]) =>
+      versionItems(versions, from).map((item) => [item.version.eventId, item.before]);
+    const read = [version('1', 'a'), version('4', 'b', '1'), version('6', 'c', '5')];
+    // a page is read from 4 on: the older version waits for its page, the oldest of the page has no text before it
+    expect(texts(4, read)).toEqual([
+      ['6', 'b'],
+      ['4', null],
+    ]);
+    // no page is read: only a version that names the one before it as its base has a text before it
+    expect(texts(Infinity, read)).toEqual([
+      ['6', null],
+      ['4', 'a'],
+      ['1', null],
+    ]);
+    const created: Version = { ...version('1', 'a'), kind: 'whiteboard.entry' };
+    expect(texts(Infinity, [created])).toEqual([['1', '']]);
+    expect(texts(1, [created])).toEqual([['1', '']]);
+    expect(readFrom(null)).toBe(Infinity);
+    const load = { status: 'ready', code: null, next: null, total: null } as const;
+    expect(readFrom(load)).toBe(0);
+    expect(readFrom({ ...load, next: 4 })).toBe(4);
+    expect(readFrom({ ...load, status: 'loading' })).toBe(Infinity);
     const [first] = built;
     expect(sameVersion(first!, { ...first!, version: { ...first!.version } })).toBe(true);
     expect(sameVersion(first!, { ...first!, before: 'x' })).toBe(false);

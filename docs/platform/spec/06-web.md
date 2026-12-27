@@ -3143,8 +3143,7 @@ Each opening, "Reload" and a resync read anew.
 A count whose noun changes with the number names it first ("requests: 4", "test VMs: 1", "error: 2"), so any number reads right.
 
 The tab "Costs" is the one place of the charges (their total, per session the token and runtime charges, per person; [ADR-642](../adr/642-every-view-in-one-place.md)).
-It reads and shows the ten newest sessions and shows the first ten people; "Show all" leads to `/o/:org/t/:task/charges` (every session, read in pages while scrolling) and to `/o/:org/t/:task/charges/people` (every person, with a search by name).
-The hub names the number of neither, so the links name none.
+It reads and shows the ten newest sessions and the first ten people; "Show all {n}" with the hub's number leads to `/o/:org/t/:task/charges` (every session, `GET /v1/tasks/{task}/charges`) and to `/o/:org/t/:task/charges/people` (every person with a search by name, `GET /v1/tasks/{task}/charges/people`), each read in pages of 100 while scrolling.
 
 ### 5.2d History (`/o/:org/t/:task?tab=history`, tab History, ADR-455 §1)
 
@@ -3981,13 +3980,16 @@ Every frame `pulls` of the org reads the pages again; the pages compute no figur
   The number is read again (`limit=1`) one second after a newer entry arrived.
   On the pages of their own the entries are a windowed list (`whiteboard.entries`, newest first, 40 rows at first,
   20 more per move, at most 60 rendered), rows memoized on their content, the Markdown parsed only near the viewport;
-  the board reads its events (newest 10 pages) and the first page of rows (`limit=200`); older pages of rows only while
-  scrolling (`before=<next_before>`, ADR-086 §2), never all pages in a loop.
+  the board reads the first page of rows (`limit=50`); older pages of rows only while scrolling
+  (`before=<next_before>`, ADR-086 §2), never all pages in a loop.
+  Each row brings the events that say what the entry is now (`events=true`: its creating event, its newest edit and its
+  delete), so the board reads no other event of its scope.
   An entry known from its events but
   missing from the rows read so far counts as unlisted (`event_conflict`) only when every page is read or the hub
   received its creating event strictly (ms) after the `created_at` of the oldest row read (the hub orders rows by
   `created_at DESC`); otherwise it is shown from its verified events.
-  The history drawer reads and shows the newest ten versions (`limit=10`), and "Show all" leads to their list page, `…/whiteboard/:entry/history` (§12.3c C3); the hub names no number of the versions, so the link names none.
+  The history drawer reads and shows the newest ten versions (`limit=10`), and "Show all {n}" with the hub's `total` leads to their list page, `…/whiteboard/:entry/history` (§12.3c C3).
+  A version whose predecessor is not read yet says so in place of its diff.
   The list page reads pages newest first
   (`limit=50`, then `before=<next_before>` while scrolling); a hub that refuses `before`/`limit`
   (`400 request_invalid`) is asked once more without them (whole history, capped) and remembered per client.

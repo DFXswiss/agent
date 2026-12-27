@@ -39,6 +39,7 @@
   "reload": "Erneut versuchen",
   "history.diff.show": "Änderungen zeigen",
   "history.diff.hide": "Änderungen ausblenden",
+  "history.diff.unread": "Die Fassung davor ist noch nicht gelesen.",
   "diff.none": "Keine Zeile geändert.",
   "entries": "Einträge",
   "item.actions": "Eintrag"

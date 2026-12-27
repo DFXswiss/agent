@@ -39,6 +39,7 @@
   "reload": "Try again",
   "history.diff.show": "Show changes",
   "history.diff.hide": "Hide changes",
+  "history.diff.unread": "The version before this one is not read yet.",
   "diff.none": "No lines changed.",
   "entries": "Entries",
   "item.actions": "Entry"

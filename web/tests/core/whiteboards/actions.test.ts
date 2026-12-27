@@ -1,5 +1,5 @@
-// Board actions against the scriptable client with a real reader: loading rows and events (the first page, older pages
-// on demand, task filter, once per generation, errors), the history page by page (and on a hub without paging), the
+// Board actions against the scriptable client with a real reader: loading rows with their events (the first page, older
+// pages on demand, task filter, errors), the history page by page (and on a hub without paging), the
 // `ListPaging` of both, create with and without notify, edit and delete with `base_event_id`, the
 // rights check before sealing, text limits, missing keys, kept events for retries.
 import { describe, expect, it } from 'vitest';
@@ -30,9 +30,8 @@ import { keepWrite, setBoardError, setBoardLoading, setHistoryLoad } from '../..
 import { boardEvent, boardWorld, entryId } from './world';
 
 const TASK = '0190f000-0000-7000-8000-00000000000c';
-const empty = { events: [], next_before: null, head: 0 };
 
-const row = (entry: string, org: string) => ({
+const row = (entry: string, org: string, events: readonly unknown[] = []) => ({
   entry_id: entry,
   org_id: org,
   level: 'org',
@@ -43,6 +42,7 @@ const row = (entry: string, org: string) => ({
   updated_at: '2026-11-21T12:00:00.000Z',
   deleted: false,
   latest_event: { scope_id: org, scope_seq: 1 },
+  events,
 });
 
 /** Accepts `POST /v1/events`, numbering per scope, and records the bodies. */
@@ -65,66 +65,96 @@ describe('listTarget', () => {
       level: 'task',
       wg: 'w',
       task: 't',
-      limit: '200',
+      limit: '50',
       before: 'cursor',
+      events: 'true',
     });
-    expect(listTarget(orgBoard('o'), null)).toBe('/v1/whiteboards?org=o&level=org&limit=200');
+    expect(listTarget(orgBoard('o'), null)).toBe('/v1/whiteboards?org=o&level=org&limit=50&events=true');
+    // the number of entries alone
+    expect(listTarget(orgBoard('o'), null, 1, false)).toBe('/v1/whiteboards?org=o&level=org&limit=1');
   });
 });
 
 describe('loadBoard', () => {
-  it('pulls the board events once, then lists the first page of rows and older pages on demand', async () => {
+  it('lists the first page of rows with their events and older pages on demand', async () => {
     const w = await boardWorld();
     const board = orgBoard(w.org);
     const a = await entryId('a');
-    const stored = await boardEvent(w, board, 'whiteboard.entry', a, { level: 'org', text: 'Hello' });
+    const b = await entryId('b');
+    const stored = async (seq: number, ref: string, text: string) => ({
+      scope_seq: seq,
+      received_at: null,
+      event: await boardEvent(w, board, 'whiteboard.entry', ref, { level: 'org', text }),
+    });
+    const [newer, older] = [await stored(4, a, 'Hello'), await stored(2, b, 'Before')];
     w.client.on('GET /v1/whiteboards', (_body, target) =>
       target.includes('before=')
-        ? { entries: [row(a, w.org), row('b', w.org)], next_before: null }
-        : { entries: [row(a, w.org)], next_before: 'c1' },
+        ? { entries: [row(a, w.org, [newer]), row(b, w.org, [older])], next_before: null, total: 2 }
+        : { entries: [row(a, w.org, [newer])], next_before: 'c1', total: 2 },
     );
-    w.client.on(`GET /v1/scopes/${w.org}/events`, () => ({
-      events: [{ scope_seq: 4, received_at: null, event: stored }],
-      next_before: null,
-      head: 4,
-    }));
     await loadBoard(w.context, board);
     const key = boardKey(board);
     const state = () => w.store.getState().whiteboards.boards[key]!;
-    expect(state()).toMatchObject({ status: 'ready', code: null, checked: 4, next: 'c1' });
+    expect(state()).toMatchObject({ status: 'ready', code: null, checked: 0, counted: 4, total: 2, next: 'c1' });
     expect(state().rows.map((r) => r.entry_id)).toEqual([a]);
-    expect(w.client.calls.map((call) => call.target.split('?')[0])).toEqual([
-      `/v1/scopes/${w.org}/events`,
-      '/v1/whiteboards',
-    ]);
+    // nothing but the board's own list is read
+    expect(w.client.calls.map((call) => call.target)).toEqual([listTarget(board, null)]);
     expect(boardPaging(w.context, board, state())).toMatchObject({ hasMore: true, loading: false });
     // the next page on demand: appended without repeating a listed row, then nothing more
     boardPaging(w.context, board, state()).loadMore();
     expect(state().status).toBe('loading');
     await expect.poll(() => state().status).toBe('ready');
-    expect(state().rows.map((r) => r.entry_id)).toEqual([a, 'b']);
-    expect(state()).toMatchObject({ checked: 4, next: null });
+    expect(state().rows.map((r) => r.entry_id)).toEqual([a, b]);
+    expect(state()).toMatchObject({ checked: 0, next: null });
     expect(w.client.of('GET /v1/whiteboards')[1]!.target).toContain('before=c1');
     expect(boardPaging(w.context, board, state()).hasMore).toBe(false);
     await loadBoardPage(w.context, board);
     expect(w.client.of('GET /v1/whiteboards')).toHaveLength(2);
-    const pull = new URL(w.client.of(`GET /v1/scopes/${w.org}/events`)[0]!.target, 'https://h');
-    expect(pull.searchParams.get('kinds')).toBe('whiteboard.entry,whiteboard.edit,whiteboard.delete');
-    expect(pull.searchParams.has('task')).toBe(false);
     const view = projectBoard(w.store.getState().events[w.org], board, [], null);
-    expect((view.items[0] as { text: string }).text).toBe('Hello');
-    // a reload lists the first page again, the events were pulled once
+    expect(view.items.map((item) => (item as { text: string }).text)).toEqual(['Hello', 'Before']);
+    // a reload lists the first page again; an event the reader settled is not read twice
     await loadBoard(w.context, board);
     expect(w.client.of('GET /v1/whiteboards')).toHaveLength(3);
     expect(state().rows.map((r) => r.entry_id)).toEqual([a]);
-    expect(w.client.of(`GET /v1/scopes/${w.org}/events`)).toHaveLength(1);
+    expect(state()).toMatchObject({ checked: 4, counted: 4 });
+    expect(w.ingested.map((item) => item.items.map((read) => read.scope_seq))).toEqual([[4], [2]]);
+  });
+
+  it('refuses rows without readable events and reads no number the hub did not name', async () => {
+    const w = await boardWorld();
+    const board = orgBoard(w.org);
+    const state = () => w.store.getState().whiteboards.boards[boardKey(board)]!;
+    for (const events of [undefined, 'none', [{ scope_seq: 'x' }]]) {
+      w.client.on('GET /v1/whiteboards', () => ({ entries: [{ ...row('a', w.org), events }], next_before: null }));
+      await loadBoard(w.context, board);
+      expect(state()).toMatchObject({ status: 'error', code: 'unavailable', rows: [] });
+    }
+    w.client.on('GET /v1/whiteboards', () => ({ entries: [row('a', w.org)], next_before: null }));
+    await loadBoard(w.context, board);
+    expect(state()).toMatchObject({ status: 'ready', total: null });
+  });
+
+  it('keeps nothing of a page when a sign-out comes while the reader works on its events', async () => {
+    const w = await boardWorld();
+    const board = orgBoard(w.org);
+    const a = await entryId('a');
+    const event = await boardEvent(w, board, 'whiteboard.entry', a, { level: 'org', text: 'Hello' });
+    const read = { entries: [row(a, w.org, [{ scope_seq: 4, received_at: null, event }])], next_before: null };
+    w.context.ingest.mockImplementation(async () => w.store.reset());
+    w.client.on('GET /v1/whiteboards', () => read);
+    await loadBoard(w.context, board);
+    expect(w.store.getState().whiteboards.boards).toEqual({});
+    w.client.on('GET /v1/whiteboards', (_body, target) =>
+      target.includes('before=') ? read : { entries: [], next_before: 'c1' },
+    );
+    await loadBoard(w.context, board);
+    await loadBoardPage(w.context, board);
+    expect(w.store.getState().whiteboards.boards).toEqual({});
   });
 
   it('drops answers that arrive after a sign-out', async () => {
     const w = await boardWorld();
     const board = orgBoard(w.org);
-    w.client.on(`GET /v1/scopes/${w.org}/events`, () => empty);
-    w.client.on(`GET /v1/scopes/${w.wg}/events`, () => empty);
     w.client.on('GET /v1/whiteboards', () => {
       w.store.reset();
       return { entries: [], next_before: null };
@@ -143,7 +173,7 @@ describe('loadBoard', () => {
     });
     await loadHistory(w.context, board, 'e1');
     expect(w.store.getState().whiteboards.histories).toEqual({});
-    // only the (empty) board pulls were read, nothing of the history
+    // nothing of the history was read
     expect(w.ingested.flatMap((item) => item.items)).toEqual([]);
     w.client.on('GET /v1/whiteboards/e2/history', () => {
       w.store.reset();
@@ -168,10 +198,10 @@ describe('loadBoard', () => {
     const w = await boardWorld();
     const board = taskBoard(w.org, w.wg, TASK);
     w.client.on('GET /v1/whiteboards', () => ({ entries: [], next_before: null }));
-    w.client.on(`GET /v1/scopes/${w.wg}/events`, () => empty);
     await loadBoard(w.context, board);
-    const pull = new URL(w.client.of(`GET /v1/scopes/${w.wg}/events`)[0]!.target, 'https://h');
-    expect(pull.searchParams.get('task')).toBe(TASK);
+    const read = new URL(w.client.of('GET /v1/whiteboards')[0]!.target, 'https://h');
+    expect(read.searchParams.get('task')).toBe(TASK);
+    expect(read.searchParams.get('events')).toBe('true');
     w.client.on('GET /v1/whiteboards', () => ({ entries: [{ entry_id: 1 }], next_before: null }));
     await loadBoard(w.context, board);
     expect(w.store.getState().whiteboards.boards[boardKey(board)]).toMatchObject({
@@ -190,7 +220,6 @@ describe('loadBoard', () => {
     const w = await boardWorld();
     const board = orgBoard(w.org);
     const key = boardKey(board);
-    w.client.on(`GET /v1/scopes/${w.org}/events`, () => empty);
     // nothing loaded yet
     await loadBoardPage(w.context, board);
     expect(w.client.calls).toEqual([]);
@@ -232,7 +261,6 @@ describe('loadBoard', () => {
     };
     await loadBoardPage(w.context, board);
     expect(w.store.getState().whiteboards.boards).toEqual({});
-    w.client.on(`GET /v1/scopes/${w.org}/events`, () => empty);
     answer = () => ({ entries: [], next_before: 'c3' });
     await loadBoard(w.context, board);
     answer = () => {
@@ -270,11 +298,21 @@ describe('loadHistory', () => {
       ],
     }));
     await loadHistory(w.context, board, a);
-    expect(w.store.getState().whiteboards.histories[a]).toEqual({ status: 'ready', code: null, next: null });
+    expect(w.store.getState().whiteboards.histories[a]).toEqual({
+      status: 'ready',
+      code: null,
+      next: null,
+      total: null,
+    });
     const entry = projectBoard(w.store.getState().events[w.org], board, [], null).entries.get(a)!;
     expect(entry.versions.map((v) => v.text)).toEqual(['v1', 'v2']);
     setHistoryLoad(w.store, a, 'ready');
-    expect(w.store.getState().whiteboards.histories[a]).toEqual({ status: 'ready', code: null, next: null });
+    expect(w.store.getState().whiteboards.histories[a]).toEqual({
+      status: 'ready',
+      code: null,
+      next: null,
+      total: null,
+    });
     // a second load reads only what the reader has not settled yet (an unverifiable event stays as well)
     w.store.update('events', (events) => {
       const entries = new Map(events[w.org]!.entries);
@@ -318,7 +356,12 @@ describe('loadHistory', () => {
     const board = orgBoard(w.org);
     w.client.on('GET /v1/whiteboards/e1/history', () => ({ events: [{ scope_seq: 'x' }] }));
     await loadHistory(w.context, board, 'e1');
-    expect(w.store.getState().whiteboards.histories.e1).toEqual({ status: 'error', code: 'unavailable', next: null });
+    expect(w.store.getState().whiteboards.histories.e1).toEqual({
+      status: 'error',
+      code: 'unavailable',
+      next: null,
+      total: null,
+    });
     w.client.on('GET /v1/whiteboards/e2/history', () => null);
     await loadHistory(w.context, board, 'e2');
     expect(w.store.getState().whiteboards.histories.e2!.code).toBe('unavailable');
@@ -335,13 +378,14 @@ describe('loadHistory', () => {
     const [second, third] = [await edit('v2'), await edit('v3')];
     w.client.on(`GET /v1/whiteboards/${a}/history`, (_body, target) =>
       new URL(target, 'https://h').searchParams.get('before') === '5'
-        ? { events: [{ scope_seq: 2, received_at: null, event: first }], next_before: null }
+        ? { events: [{ scope_seq: 2, received_at: null, event: first }], next_before: null, total: 3 }
         : {
             events: [
               { scope_seq: 8, received_at: null, event: third },
               { scope_seq: 5, received_at: null, event: second },
             ],
             next_before: 5,
+            total: 3,
           },
     );
     const history = () => w.store.getState().whiteboards.histories[a] ?? null;
@@ -354,7 +398,7 @@ describe('loadHistory', () => {
     expect(w.client.calls).toEqual([]);
     await loadHistory(w.context, board, a);
     expect(w.client.calls[0]!.target).toBe(`/v1/whiteboards/${a}/history?limit=${HISTORY_PAGE}`);
-    expect(history()).toEqual({ status: 'ready', code: null, next: 5 });
+    expect(history()).toEqual({ status: 'ready', code: null, next: 5, total: 3 });
     // the page is read in ascending order
     expect(w.ingested.at(-1)!.items.map((item) => item.scope_seq)).toEqual([5, 8]);
     expect(historyPaging(w.context, board, a, history())).toMatchObject({ hasMore: true, loading: false });
@@ -374,7 +418,7 @@ describe('loadHistory', () => {
       throw new HubError('rate_limited', 429);
     });
     await loadHistoryPage(w.context, board, a);
-    expect(history()).toEqual({ status: 'error', code: 'rate_limited', next: 5 });
+    expect(history()).toEqual({ status: 'error', code: 'rate_limited', next: 5, total: 3 });
     expect(historyPaging(w.context, board, a, history())).toMatchObject({ hasMore: true, failed: true });
   });
 
@@ -392,7 +436,12 @@ describe('loadHistory', () => {
       `/v1/whiteboards/${a}/history?limit=${HISTORY_PAGE}`,
       `/v1/whiteboards/${a}/history`,
     ]);
-    expect(w.store.getState().whiteboards.histories[a]).toEqual({ status: 'ready', code: null, next: null });
+    expect(w.store.getState().whiteboards.histories[a]).toEqual({
+      status: 'ready',
+      code: null,
+      next: null,
+      total: null,
+    });
     await loadHistory(w.context, board, a);
     expect(w.client.calls.map((call) => call.target).slice(2)).toEqual([`/v1/whiteboards/${a}/history`]);
     expect(historyTarget('x y', 3)).toBe('/v1/whiteboards/x%20y/history?limit=50&before=3');

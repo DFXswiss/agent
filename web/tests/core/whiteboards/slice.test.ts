@@ -7,6 +7,7 @@ import {
   putBoardRows,
   setBoardError,
   setBoardTotal,
+  setHistoryLoad,
   type WhiteboardRow,
 } from '../../../src/core/store/slices/whiteboards';
 
@@ -68,6 +69,22 @@ describe('whiteboards slice', () => {
     expect(store.getState().whiteboards.boards.k).toMatchObject({ total: 1, counted: 7 });
     setBoardTotal(store, 'k', 3, 9);
     expect(store.getState().whiteboards.boards.k).toMatchObject({ total: 3, counted: 9, checked: 7 });
+    // the number covers the events the page brought as well
+    putBoardRows(store, 'k', [row('a')], 7, null, 1, 12);
+    expect(store.getState().whiteboards.boards.k).toMatchObject({ total: 1, counted: 12, checked: 7 });
+  });
+
+  it('keeps the position and the number of a history until a page names others', () => {
+    const store = createStore();
+    const load = () => store.getState().whiteboards.histories.e;
+    setHistoryLoad(store, 'e', 'ready', null, 5, 12);
+    setHistoryLoad(store, 'e', 'loading');
+    expect(load()).toEqual({ status: 'loading', code: null, next: 5, total: 12 });
+    const before = store.getState().whiteboards;
+    setHistoryLoad(store, 'e', 'loading');
+    expect(store.getState().whiteboards).toBe(before);
+    setHistoryLoad(store, 'e', 'ready', null, null, null);
+    expect(load()).toEqual({ status: 'ready', code: null, next: null, total: null });
   });
 
   it('appends older pages without repeating a listed row, also to an unknown board', () => {

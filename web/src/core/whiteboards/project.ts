@@ -4,8 +4,10 @@
 // - verified `whiteboard.*` events of the board, ascending by `scope_seq`, applied with the hub's projection rules
 //   (`agent_hub.whiteboards.projection`): an entry creates the entry `ref` (the first one wins, later ones with the same
 //   ID are ignored); an edit replaces the text and a delete ends the entry, both only for an existing entry that is
-//   not deleted. Every applied event is a version of the entry's history (author, time, text). An entry body whose
-//   `level` disagrees with the header, or a body that is not valid, is shown as an unverifiable row (`header_invalid`);
+//   not deleted. Every applied event is a version of the entry's history (author, time, text); a board holds of an
+//   entry its creating event, its newest edit and its delete, the versions between come with the history. An entry body
+//   whose `level` disagrees with the header, or a body that is not valid, is shown as an unverifiable row
+//   (`header_invalid`);
 // - unverifiable events whose unchecked header places them on the board: a neutral row with the code (e.g.
 //   `author_not_writer` when the author lacked the right at `lh`), never content, never dropped;
 // - locked events (the epoch key is not held, e.g. history before a grant without history): a neutral "cannot be
@@ -13,8 +15,8 @@
 // - an entry whose ID an earlier `whiteboard.entry` of the scope already claimed on another board, or one the hub does
 //   not list although it existed when the rows were listed (an ID reused in another scope): the hub did not project it,
 //   so it is a neutral `event_conflict` row, never an entry;
-// - entries the hub lists without any event of them in the store (the rows are listed after the board's pull): a
-//   "not available" row.
+// - entries the hub lists without any event of them in the store (their events come with the rows): a "not available"
+//   row.
 //
 // Paged rows (ADR-086 section 2): the rows arrive page by page, newest first by the hub's order (`created_at DESC, id
 // DESC`, where `created_at` is the receive time of the creating event). An entry missing from the rows read so far is
@@ -61,6 +63,8 @@ export interface Version {
   readonly at: number;
   /** The text after this event; null for the delete. */
   readonly text: string | null;
+  /** The event its author knew as the newest one of the entry; null for the creating event. */
+  readonly base: string | null;
 }
 
 export interface BoardEntry {
@@ -152,19 +156,26 @@ function validBody(kind: string, body: unknown, location: BoardLocation): boolea
   return isUuid7(body.base_event_id) && (kind === DELETE || validText(body.text));
 }
 
-/** Applies one verified event to the drafts (hub rules, module comment). */
-function apply(drafts: Map<string, Draft>, entry: EventEntry, header: Readonly<Record<string, unknown>>): void {
+/** The version a verified event of an entry is. */
+function versionOf(entry: EventEntry, header: Readonly<Record<string, unknown>>): Version {
   const kind = header.kind as string;
-  const ref = header.ref as string;
   const body = entry.body as Record<string, unknown>;
-  const version: Version = {
+  return {
     eventId: header.id as string,
     seq: entry.scopeSeq,
     kind,
     author: header.author as string,
     at: timeOf(header.ts),
     text: kind === DELETE ? null : (body.text as string),
+    base: kind === ENTRY ? null : (body.base_event_id as string),
   };
+}
+
+/** Applies one verified event to the drafts (hub rules, module comment). */
+function apply(drafts: Map<string, Draft>, entry: EventEntry, header: Readonly<Record<string, unknown>>): void {
+  const kind = header.kind as string;
+  const ref = header.ref as string;
+  const version = versionOf(entry, header);
   const draft = drafts.get(ref);
   if (kind === ENTRY) {
     if (draft !== undefined) return;
@@ -275,6 +286,25 @@ export function projectBoard(
     (a, b) => b.seq - a.seq || Number(a.key > b.key) - Number(a.key < b.key),
   );
   return { items, entries };
+}
+
+/**
+ * The versions of `entry` among the events of the scope, ascending: every event the hub's history named and the reader
+ * verified, also while its creating event is on a page not read yet.
+ */
+export function projectVersions(scope: ScopeEvents | undefined, location: BoardLocation, entry: string): Version[] {
+  const found: Version[] = [];
+  const events = scope === undefined ? [] : [...scope.entries.values()].sort((a, b) => a.scopeSeq - b.scopeSeq);
+  for (const event of events) {
+    const { header } = event;
+    if (event.status !== 'verified' || header === null || header.ref !== entry) continue;
+    const kind = header.kind as string;
+    if (!KINDS.has(kind) || !onBoard(header, location) || !validBody(kind, event.body, location)) continue;
+    // the hub's rules: the first creating event wins, and nothing follows a delete
+    if ((kind === ENTRY && found.length > 0) || found.at(-1)?.kind === DELETE) continue;
+    found.push(versionOf(event, header));
+  }
+  return found;
 }
 
 /** What a neutral row says: the message key of the `whiteboard` catalog, its parameters and the code (if any). */

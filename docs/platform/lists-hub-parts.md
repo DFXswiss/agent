@@ -68,6 +68,7 @@ The hub pull request that brings a part writes it into `spec/03-api.md` and `con
 - Route: `GET /v1/whiteboards?org&wg&task&level&before&limit&events=true` (exists; `events` is new)
 - New with `events=true`: each row of `entries` carries `events`, the stored events `{scope_seq, received_at, event}` that say what the entry is now.
   These are its creating `whiteboard.entry`, its newest `whiteboard.edit` and its `whiteboard.delete`, ascending, one to three of them.
+- With `events=true` a page holds at most 50 rows, and the hub may end it earlier when its events are large; `next_before` then names the next one.
 - The board then needs no read of the scope's events: at most ten rows and their events for the ten entries it shows.
 
 ## 6. The people of a task

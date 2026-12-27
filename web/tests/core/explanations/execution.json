@@ -666,6 +666,7 @@
     "vm-memory.warning": "state",
     "vmqueue.entry.hold": "state",
     "whiteboard.delete.confirm": "warning",
+    "whiteboard.history.diff.unread": "state",
     "whiteboard.item.locked": "state",
     "workvm.panel.starting": "state",
     "workvm.run.output.not_stored": "state"
