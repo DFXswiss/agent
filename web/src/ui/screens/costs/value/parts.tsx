@@ -7,6 +7,7 @@
 // Every figure, share, count, order and reason is the hub's answer as it is; the view only chooses which of the hub's
 // figures a part shows.
 import '../../../../core/i18n/lazy/value';
+import type { ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import {
   type Assumption,
@@ -25,6 +26,7 @@ import {
 import { formatCompact, formatNumber } from '../../../../core/i18n';
 import type { ChartData, Range } from '../../../../core/monitoring/series';
 import { costMonitoringOn } from '../../../../core/work/features';
+import { Info } from '../../../calm/Info';
 import { NameWithId } from '../../../calm/NameWithId';
 import { Overview } from '../../../calm/Overview';
 import { type Column, ResponsiveTable } from '../../../calm/ResponsiveTable';
@@ -58,7 +60,7 @@ const PALETTE: Readonly<Record<ValueView, readonly SeriesToken[]>> = {
 
 const VIEW_RANGES: readonly Range[] = VALUE_VIEWS.map((id) => ({ id }));
 
-/** The view switch (`RangeSwitch`: a radio group, arrow keys, one tab stop). */
+/** The view switch (`RangeSwitch`: a radio group, arrow keys, one tab stop); its (i) says what each view's value is. */
 export function ViewSwitch({
   view,
   setView,
@@ -77,18 +79,34 @@ export function ViewSwitch({
         label={t('value.view.label')}
         text={(id) => t(`value.view.${id}`)}
       />
+      <Info topic={t('value.view.label')} testId="value.view.info">
+        {t('value.formula.subscription')}
+        {t('value.formula.api')}
+      </Info>
     </div>
   );
 }
 
-/** That both are comparison values and nothing is charged: on every page of the overview, below its title. */
-export function NotCharged() {
+/** The (i) of a page's heading (`topic`): that both are comparison values and nothing is charged, then what else the
+ *  page explains (`children`). */
+export function ValueInfo({ topic, children }: { readonly topic: string; readonly children?: ReactNode }) {
   const { t } = useI18n();
   return (
-    <p className="text-sm font-medium text-gray-700" data-testid="value.note">
+    <Info topic={topic} testId="value.info">
       {t('value.note')}
-    </p>
+      {children}
+    </Info>
   );
+}
+
+/** How the hours before the exact recording are spread, for the (i) of a heading; nothing without such hours in the
+ *  period. */
+export function SpreadNote({ answer }: { readonly answer: ValueAnswer | null }) {
+  const { t, locale } = useI18n();
+  if (answer === null || answer.recordedSince === null) return null;
+  if (!answer.assumptions.includes('spread_before_recorded_since')) return null;
+  const time = new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'short', timeZone: answer.timeZone });
+  return <p>{t('value.spread', { time: time.format(answer.recordedSince) })}</p>;
 }
 
 /** The way to the page of the cost monitoring that shows the same figure (`to`), while the hub has the cost monitoring
@@ -114,8 +132,7 @@ export function CostsLink({
 }
 
 /** The headline: the chosen view's value, its price per million tokens, the tokens and the tasks; the comparison of
- *  both prices per million tokens and the factor (or the hub's reason why there is none, `factor_reason`), what the
- *  view's value is, and the spread of the hours before the exact recording. */
+ *  both prices per million tokens and the factor (or the hub's reason why there is none, `factor_reason`). */
 export function ValueHeadline({ answer, view }: { readonly answer: ValueAnswer; readonly view: ValueView }) {
   const { t, locale } = useI18n();
   const money = useMoney();
@@ -123,8 +140,6 @@ export function ValueHeadline({ answer, view }: { readonly answer: ValueAnswer; 
   const prices = [answer.api.perMillionMicroUsd, answer.subscription.perMillionMicroUsd];
   // a null factor without the hub's reason gets the generic sentence, never a guess
   const reason = answer.factorReason ?? 'other';
-  const spread = answer.recordedSince !== null && answer.assumptions.includes('spread_before_recorded_since');
-  const time = new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'short', timeZone: answer.timeZone });
   return (
     <div className="flex min-w-0 flex-col gap-2" data-testid="value.headline" data-view={view}>
       <Overview
@@ -140,9 +155,6 @@ export function ValueHeadline({ answer, view }: { readonly answer: ValueAnswer; 
         ]}
         testId="value.figures"
       />
-      <p className="text-sm text-gray-700" data-testid="value.formula">
-        {t(`value.formula.${view}`)}
-      </p>
       {!prices.includes(null) && (
         <p className="text-sm text-gray-700" data-testid="value.compare">
           {t('value.compare', { api: money(prices[0]!), subscription: money(prices[1]!) })}
@@ -157,11 +169,6 @@ export function ValueHeadline({ answer, view }: { readonly answer: ValueAnswer; 
           ? t(`value.factor.none.${reason}`)
           : t('value.factor', { factor: formatNumber(answer.factor, locale) })}
       </p>
-      {spread && (
-        <p className={QUIET} data-testid="value.spread">
-          {t('value.spread', { time: time.format(answer.recordedSince!) })}
-        </p>
-      )}
     </div>
   );
 }
