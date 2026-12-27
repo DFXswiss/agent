@@ -368,9 +368,10 @@ ROWS_STEP = (
 """Step 1c of a `fix_checks` job: the check of the rows of the heavy runs (ADR-3478) asks for runs, not for a fix."""
 FIX_CHECKS_STEPS = (
     "1. A check of this head failed: read the failed jobs with github.get_job_logs for the pull request. When no check"
-    " on GitHub is red, the hub refused a test run this change ignores: its time lies too far ahead, or the task its"
-    " entry names is closed, missing or this pull request's own. Name a task that may repair it, or the overrun of"
-    " 100 ms when the run is red for that alone, as your rules say, or take the ignored time back.",
+    f" on GitHub is red, or {HEAVY_ROWS} alone, look first at the test runs this change ignores: the hub refuses one"
+    " whose time lies too far ahead, or whose entry names a task that is closed, missing or this pull request's own."
+    " Name a task that may repair it, or the overrun of 100 ms when the run is red for that alone, as your rules say,"
+    " or take the ignored time back.",
     BASE_STEP,
     ROWS_STEP,
     "2. Fix the cause on the pull request's branch, run the targeted tests, commit and push to the same branch.",

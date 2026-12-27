@@ -46,20 +46,23 @@ It adds a field to the setting of [ADR-1153](1153-a-merge-never-waives-review-2-
    A time that comes from the base branch is none of the branch.
    One the base branch has for an overrun holds no newer run, so a new time of such a run is judged although it is earlier.
    That check reads the reason in the entries of the base branch.
-   The hub's rows hold no reason, so it judges every new time of a newer run that names one.
-   It passes over a time that is to the second the one the base branch has; `heavy test rows` still judges its form.
+   It holds that run only while the row still names an overrun: a task or no reason in its place is judged as new, because nothing would end the time with the next run any more.
+   The hub's rows hold no reason, so it judges every time of a newer run that names one, also the time the base branch has.
+   Of two runs with the same time it judges the reason of the one that counts.
+   What takes the place of an overrun for the same run and time only `heavy test rows` judges.
 4. **The script refuses first.**
    `scripts/last_test_results.py --ignore "<run>" <time> <task ID>` takes no time over 3 days ahead, none without a task ID, and none for a list without a folder of entries, because a line of the CSV file can name no task.
    With `"106.2 ms: <statement or call>"` in place of the task ID it takes a time up to 30 days ahead, but only for a value over 100 ms and a row whose last run is red.
 5. **The check of the rows refuses the form.**
    The comparison of `scripts/due_tests.py check`, on a pull request the commit status `heavy test rows` (`scripts/list_checks.py --rows`, ADR-3478) and no light check, fails for a new or extended time that is too far ahead or names neither a task ID nor the overrun of a red row, in any row, also in the CSV file.
    Whether the run is red for the overrun alone no check can see, because a row says only that its run failed; the review compares the reason with the run (`REVIEW.md`).
+   A commit that changes only CSV files keeps the reviews of the head before it, so no review reads an overrun that such a commit names: only the entry and the pull request's text show it.
 6. **The hub refuses the task.**
    The build of a pull request's merge facts reads the entries the pull request changes and judges the time again and the task by the hub's own tables (`agent_hub.automerge.ignores`).
    - A task is one that sets the entry when it opened the pull request, stands in its title or is responsible for it.
      It repairs the row itself when `task.capture` assigned the row to it or to this pull request (`hub.entry_repair`).
      Of any other task the hub checks only that it is open, not that it repairs this row.
-   - A refusal counts as a failed check of the head: nothing merges it, and the coordinator gives it back to its session.
+   - A refusal counts as a failed check of the head, also while `heavy test rows` is not green: nothing merges it, no heavy run is ordered for it, and the coordinator gives it back to its session.
      The merge conditions name each row with its reason: `ignore_unnamed`, `ignore_too_far`, `ignore_task_closed` or `ignore_own_task`.
    - An entry the hub could not read (`ignore_unread`) holds the head until a build reads it.
    - The hub keeps the row's name and the reason with the facts, and nothing else of the file.

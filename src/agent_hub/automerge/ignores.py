@@ -6,20 +6,22 @@ the facts follows it.
 
 Such a time lies at most `AHEAD` ahead, and its entry names the task that repairs the row
 (`agent_hub.pulls.list_entries.repairs`). A row that is red only because something took over 100 ms needs no task: its
-entry names the measured value with its statement or call, and its time lies at most `OVERRUN_AHEAD` ahead. The light
-check of the repository judges the time and the form of the reason (`unrepaired` of `scripts/due_tests.py`). Only the
-hub knows the task itself, so the build of the facts judges all of it (`with_ignores`):
+entry names the measured value with its statement or call, and its time lies at most `OVERRUN_AHEAD` ahead. The
+check `heavy test rows` of the repository judges the time and the form of the reason (`unrepaired` of
+`scripts/due_tests.py`). Only the hub knows the task itself, so the build of the facts judges all of it
+(`with_ignores`):
 
 - It reads the entries the pull request changes, each blob once (`READ`), and puts them on top of the rows of the base
   (`hub.core_list_row`). A row that is then ignored longer than before, and still is, was ignored by this pull request.
   A line of the CSV file itself can name no task, which `heavy test rows` refuses, so its change is not read here.
-  A newer run with another time and a reason of its own is judged as well, also when the base has a later time:
+  A newer run with a reason of its own is judged as well, also when the base has the same time or a later one:
   that one may be for an overrun of the older run, which the rows of the base do not say (`unrepaired` does).
+  The reason is the one of the run that counts (`list_entries.reason_of`), never one an entry gives another run.
 - Its task exists in the organization and is not closed. It is no task of this pull request, except one that
   `task.capture` assigned to repair exactly this row (`hub.entry_repair`).
 - What does not hold is kept under `KEY` of the check details as `[row, reason]` (`REASONS`), and the facts `checks`,
-  `red_checks` and `triage` say that a check failed, so nothing merges it and the coordinator hands it back to its
-  session. An entry that did not read (`UNREAD`) only holds the head.
+  `red_checks`, `triage` and `light_alone` say that a check failed, so nothing merges it, no heavy run is ordered for
+  it and the coordinator hands it back to its session. An entry that did not read (`UNREAD`) only holds the head.
 
 A list of changed files that did not read, or may be cut, judges nothing here: the fact `protected` holds such a head.
 No rule of a release branch asks for a repair (`mergerules.put`), so a release is never judged: it carries what its
@@ -39,6 +41,7 @@ from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
 from agent_hub.automerge import check_details, mergerules
+from agent_hub.automerge.rules import checks
 from agent_hub.automerge.rules.migrations import contents
 from agent_hub.automerge.rules.read import is_holding
 from agent_hub.pulls import list_entries, lists
@@ -121,11 +124,10 @@ async def _entry(read: Any, repo: str, sha: object, file: str) -> tuple[tuple[st
 
 async def entries(
     read: Any, repo: str, files: Collection[Mapping[str, Any]]
-) -> tuple[dict[str, str], dict[tuple[str, str], str], list[str]]:
-    """The entries among the changed `files` by their name, as texts again, the tasks and overruns they name and the
-    entries that did not read; a failure that holds the reader is raised (`rules.read.HOLDING`)."""
+) -> tuple[dict[str, str], list[str]]:
+    """The entries among the changed `files` by their name, as texts again with the tasks and overruns they name, and
+    the entries that did not read; a failure that holds the reader is raised (`rules.read.HOLDING`)."""
     texts: dict[str, str] = {}
-    tasks: dict[tuple[str, str], str] = {}
     unread: list[str] = []
     place = folder(repo)
     for item in sorted(files, key=lambda one: str(one.get("filename"))):
@@ -147,28 +149,20 @@ async def entries(
             unread.append(f"{place}/{file}")
             continue
         texts[file] = text
-        for name, values, task in lines:
-            tasks[name, values[-1]] = task or tasks.get((name, values[-1]), "")
-    return texts, tasks, unread
+    return texts, unread
 
 
 def _longer(
-    connection: Any,
-    repo_id: UUID,
-    base: str,
-    texts: Mapping[str, str],
-    tasks: Mapping[tuple[str, str], str],
-    *,
-    now: datetime,
-) -> dict[str, list_entries.Values]:
+    connection: Any, repo_id: UUID, base: str, texts: Mapping[str, str], *, now: datetime
+) -> dict[str, tuple[list_entries.Values, str]]:
     """The rows the entries `texts` ignore longer than the branch `base` does, or anew for a newer run, with their
-    values; `tasks` are the reasons the entries name."""
+    values and the reason the entries name for them."""
     form = list_entries.TESTS
+    lines = list_entries.lines(form, texts)
     times = {
         name
-        for file, text in texts.items()
-        for name, values in list_entries.read(form, file, text).items()
-        if (until := list_entries.moment(values[-1])) is not None and until > now
+        for name, found_in in lines.items()
+        if any((list_entries.moment(values[-1]) or now) > now for _file, values, _why in found_in)
     }
     if not times:
         return {}
@@ -178,14 +172,16 @@ def _longer(
             ROWS, (repo_id, base, lists.TESTS, sorted(times))
         ).fetchall()
     }
-    found: dict[str, list_entries.Values] = {}
+    found: dict[str, tuple[list_entries.Values, str]] = {}
     for name, values in list_entries.merged(form, before, texts).rows.items():
         until = list_entries.moment(values[-1])
+        if name not in times or until is None or until <= now:
+            continue
         held = before.get(name, form.never)
         old = list_entries.moment(held[-1])
-        anew = bool(tasks.get((name, values[-1]))) and until != old and values[form.time] != held[form.time]
-        if name in times and until is not None and until > now and (anew or old is None or until > old):
-            found[name] = values
+        why = list_entries.reason_of(form, lines[name], values)
+        if old is None or until > old or (why and values[form.time] != held[form.time]):
+            found[name] = values, why
     return found
 
 
@@ -197,16 +193,14 @@ def judge(
     *,
     base: str,
     texts: Mapping[str, str],
-    tasks: Mapping[tuple[str, str], str],
     now: datetime,
 ) -> list[list[str]] | None:
     """What does not hold of the rows the pull request ignores, as `[row, reason]` (module docstring); None when it
     ignores none longer than its `base` does. At most four statements, each by a key."""
-    longer = _longer(connection, repo_id, base, texts, tasks, now=now)
+    longer = _longer(connection, repo_id, base, texts, now=now)
     if not longer:
         return None
-    named = {name: tasks.get((name, values[-1]), "") for name, values in longer.items()}
-    idents = sorted({why for why in named.values() if why and not list_entries.overrun(why)})
+    idents = sorted({why for _values, why in longer.values() if why and not list_entries.overrun(why)})
     alive: set[str] = set()
     own: set[str] = set()
     assigned: dict[str, tuple[str, int | None]] = {}
@@ -218,8 +212,8 @@ def judge(
         rows = connection.execute(ASSIGNED, (repo_id, lists.TESTS, sorted(longer))).fetchall()
         assigned = {str(entry): (str(task), pull) for entry, task, pull in rows}
     found: list[list[str]] = []
-    for name, values in sorted(longer.items()):
-        task, at = named[name], list_entries.moment(values[-1])
+    for name, (values, task) in sorted(longer.items()):
+        at = list_entries.moment(values[-1])
         target = assigned.get(name, ("", None))
         over = list_entries.overrun(task)
         if at is None or at > now + (OVERRUN_AHEAD if over else AHEAD):
@@ -247,6 +241,9 @@ def with_reasons(built: Built, found: Sequence[Sequence[str]]) -> Built:
             facts["triage"] = {**facts["triage"], "checks": "failure"}
             if red:  # no run of GitHub is behind it, so none can be started again
                 facts["triage"].update(red=True, rerun=[], going=False)
+        alone = facts.get(checks.LIGHT_ALONE)
+        if isinstance(alone, dict):  # while the rows are open the light checks are read there alone (ADR-3478)
+            facts[checks.LIGHT_ALONE] = {**alone, "red": alone.get("red") is True or red, "checks": "failure"}
     return replace(built, facts=facts)
 
 
@@ -271,11 +268,11 @@ async def with_ignores(
     pull = await read.get(f"/repos/{repo}/pulls/{number}")
     changed = pull.get("changed_files") if isinstance(pull, dict) else None
     files = await hubfacts.changed_files(read, repo, number, changed)
-    texts, tasks, unread = await entries(read, repo, files or ())
+    texts, unread = await entries(read, repo, files or ())
     found: list[list[str]] | None = None
     if texts:
         with transaction(context.pool) as connection:
-            found = judge(connection, org_id, repo_id, number, base=base, texts=texts, tasks=tasks, now=now)
+            found = judge(connection, org_id, repo_id, number, base=base, texts=texts, now=now)
     if found is None and not unread:
         return built
     return with_reasons(built, [*(found or ()), *([file, UNREAD] for file in unread)])
