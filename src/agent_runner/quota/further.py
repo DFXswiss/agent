@@ -45,7 +45,8 @@ device state carries `subscriptions.api >= 1` (an older hub would refuse the ite
   record version (`human_check`, `login_failed`) and is tried again after `RETRY_S` of its blocker; meanwhile the
   record is measured again at once (or once the wait after a `429` ended), so the hub learns the blocker without
   waiting for the next poll. `need.Watch` keeps since when each record cannot be measured, for the monitoring
-  (`agent_runner.metrics.textfile`).
+  (`agent_runner.metrics.textfile`). A record whose token needs nothing and whose address nobody names carries
+  `address_unknown` (`need.with_address`), one without a token as well.
 """
 
 from __future__ import annotations
@@ -307,6 +308,7 @@ class FurtherPoller:
         if found.token:
             return
         need.watch_for(self.context, "further").mark(item.id, wanted, now, measured=False)
+        wanted = need.with_address(self.context, self.desired, (item.owner, item.id, item.version), wanted)
         if self.sent.get(item.id) == (item.version, wanted):
             return
         self.sent[item.id] = (item.version, wanted)
@@ -469,6 +471,7 @@ class FurtherPoller:
             return found
         wanted = await self.need_of(item, now, refused=refused)
         need.watch_for(self.context, "further").mark(item.id, wanted, now, measured=not refused)
+        wanted = need.with_address(self.context, self.desired, (item.owner, item.id, item.version), wanted)
         if wanted is not None:
             found["need"] = wanted.body()
             self.line(f"need id={item.id} cause={wanted.cause} blocker={wanted.blocker}")

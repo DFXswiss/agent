@@ -21,7 +21,7 @@ from agent_runner.crypto.subaddress import PROFILE_CLAIM, open_address, open_own
 from agent_runner.encoding import b64u_encode
 from agent_runner.orgs.db import session
 from agent_runner.orgs.keys import store_scope_key
-from agent_runner.quota import addresses, outcome
+from agent_runner.quota import addresses, need, outcome
 from agent_runner.quota.subscription import POLL_S, UNAVAILABLE_S
 
 from ..credentials.identity_kit import ORG_A
@@ -235,6 +235,39 @@ def test_a_record_nobody_names_is_reported_by_its_id_and_asked_again_after_a_day
     run(store_dsn, body, answer)
 
 
+def test_a_marked_record_nobody_names_needs_a_login_until_its_address_is_stored(store_dsn: str) -> None:
+    """`need.with_address`: from the round that found nobody naming it, for that version alone, until the hub no longer
+    marks it; a list that fails changes nothing."""
+
+    async def body(env: Env, hub: SubscriptionHub, routes: AddressHub, writer: Any, _seen: list[Any]) -> None:
+        record = hub.add(subscription_body(email=None), owner=ALICE)
+        unmarked = hub.add(subscription_body(email=None), owner=ALICE)
+        routes.owner_due.add(record)
+        await synced(env)
+        takes = {**DESIRED, "subscriptions": {"api": 10, "outcomes": True, "addresses": True}}
+
+        def wanted(record_id: str, version: int = 1, state: dict[str, Any] = takes) -> need.Need | None:
+            return need.with_address(env.context, state, (ALICE, record_id, version), None)
+
+        assert wanted(record) is None
+        for at in (NOW, NOW + POLL_S):  # asked at the provider once, needed in every round
+            await writer.tick(takes, [ALICE], at)
+            assert wanted(record) == need.Need("address_unknown", None)
+        assert (wanted(unmarked), wanted(record, 2), wanted(record, state=DESIRED)) == (None, None, None)
+        token = need.Need("token_expired", "manual")
+        assert need.with_address(env.context, takes, (ALICE, record, 1), token) == token
+        routes.owner_due.clear()  # a client stored it
+        await writer.tick(takes, [ALICE], NOW + 2 * POLL_S)
+        assert wanted(record) is None
+        routes.owner_due.add(record)
+        await writer.tick(takes, [ALICE], NOW + 3 * POLL_S)
+        assert wanted(record) is not None
+        await writer.tick(takes, [], NOW + 3 * POLL_S + 1)  # no longer the measuring device
+        assert need.unnamed(env.context) == {}
+
+    run(store_dsn, body, httpx.Response(403))
+
+
 def test_a_record_of_the_second_program_nobody_names_is_reported(store_dsn: str) -> None:
     async def body(env: Env, hub: SubscriptionHub, routes: AddressHub, writer: Any, seen: list[Any]) -> None:
         record = hub.add({"token": "opaque", "refresh_token": "r"}, owner=ALICE, kind=PROGRAM_KIND)
@@ -339,6 +372,10 @@ def test_only_a_hub_that_names_it_takes_failures_and_addresses() -> None:
     older = ({"subscriptions": None}, {"subscriptions": {"api": 99}}, {"subscriptions": {"outcomes": 1}})
     for state in (None, {}, *older):
         assert outcome.accepted(state) is False
+        assert need.takes_address(state) is False
+    assert need.takes_address({"subscriptions": {"api": need.API, "addresses": True}}) is True
+    for section in ({"api": 3, "addresses": True}, {"api": 10, "addresses": 1}, {"api": 10}):
+        assert need.takes_address({"subscriptions": section}) is False
     assert outcome.failure({"owner_id": ALICE}, outcome.UNREACHABLE, NOW) == {
         "owner_id": ALICE,
         "failure": "unreachable",

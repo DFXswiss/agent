@@ -33,6 +33,8 @@ owner that is due:
 - **need** (2026-12-01, `quota.need`): towards a hub with `subscriptions.api >= 4` every item of a primary record that
   is not measurable, or whose token without refresh token ends within `need.EXPIRING_S`, carries `need {cause,
   blocker: "manual"}` - its owner logs it in; `need.Watch` keeps since when it cannot be measured (monitoring).
+  A record whose token needs nothing and whose address nobody names carries `address_unknown` (`need.with_address`);
+  one without a token is reported `unavailable` with it, before its failure `no_login`.
 """
 
 from __future__ import annotations
@@ -240,6 +242,7 @@ class SubscriptionPoller:
             await self.failed(owner, outcome.UNOPENED, now)
             return
         if token is None:
+            await self.nameless(owner, version, now)
             await self.failed(owner, outcome.NO_LOGIN, now)
             return
         headers = {"Authorization": f"Bearer {token}", "anthropic-beta": OAUTH_BETA, "Accept": "application/json"}
@@ -344,6 +347,17 @@ class SubscriptionPoller:
         self.facts[owner] = (version, record_id, found)
         return record_id, found
 
+    async def nameless(self, owner: str, version: int, now: float) -> None:
+        """Report a record without a token whose address nobody names (module docstring)."""
+        known = await self.facts_of(owner, version) if need.takes_address(self.desired) else None
+        if known is None or need.judge_primary(known[1], now, refused=False) is not None:
+            return
+        wanted = need.with_address(self.context, self.desired, (owner, known[0], version), None)
+        if wanted is not None:
+            item = {"owner_id": owner, "unavailable": True, "fetched_at": time_text(now), "need": wanted.body()}
+            await self.enqueue(item)
+            self.line(f"need owner={owner} cause={wanted.cause} blocker={wanted.blocker}")
+
     async def with_need(
         self, owner: str, version: int, item: dict[str, Any], now: float, *, refused: bool
     ) -> dict[str, Any]:
@@ -356,6 +370,7 @@ class SubscriptionPoller:
         record_id, found = known
         wanted = need.judge_primary(found, now, refused=refused)
         need.watch_for(self.context, "primary").mark(record_id, wanted, now, measured=not refused)
+        wanted = need.with_address(self.context, self.desired, (owner, record_id, version), wanted)
         if wanted is None:
             return item
         self.line(f"need owner={owner} cause={wanted.cause} blocker={wanted.blocker}")

@@ -15,7 +15,9 @@ No login of either agent program is stored without its account's address: the wr
 - `write(send, body, owner)`: the request. Only the owning organization's address is required of a login, so when the
   hub refuses one of `addresses` (an organization's key rotated meanwhile, or it lost the subscription) the login is
   sent once more with the owner's organization alone: a login a person just finished is not lost for another
-  organization's key, and the measuring round writes the rest (`quota.addresses`).
+  organization's key, and the measuring round writes the rest (`quota.addresses`). A refusal for a missing address
+  (`detail.reason` `address_required`) is `CredentialUnavailable("no_address")`, for the missing one of the owning
+  organization `("key_missing")`, each with the code `address_required`.
 - `failure_code(reason)`: the code of a failed login for a `CredentialUnavailable` of the store.
 
 A renewal and a re-seal change no account and send neither field. The address, the token and the keys are never logged.
@@ -45,6 +47,8 @@ TARGET = "/v1/device/subscription-addresses"
 MAX_WRITE = 50
 """The most addresses one request names (`agent_hub.subscriptions.addresses.MAX_WRITE`)."""
 NO_ADDRESS, UNREAD = "no_address", "address_unread"
+REQUIRED = "address_required"
+"""`detail.reason` of the hub's refusal of a login without an address (`agent_hub.credentials.given.REASON`)."""
 FAILURES = {"key_missing": "credential_missing", NO_ADDRESS: "token_invalid", UNREAD: "upstream_unreachable"}
 """The code a login ends with, by the reason of `CredentialUnavailable`. `token_invalid` is what a login whose account
 names no address already ended with when the automation signed in (`login.full_login.read_login`)."""
@@ -131,13 +135,23 @@ def _of_an_organization(refusal: HubRefusal) -> bool:
     )
 
 
+async def _sent(send: Send, body: Json) -> Mapping[str, Any]:
+    """`send(body)`; the hub's refusal of a login without an address is `CredentialUnavailable` (module docstring)."""
+    try:
+        return await send(body)
+    except HubRefusal as refusal:
+        if refusal.code != "request_invalid" or refusal.detail.get("reason") != REQUIRED:
+            raise
+        raise CredentialUnavailable("key_missing" if _of_an_organization(refusal) else NO_ADDRESS, REQUIRED) from None
+
+
 async def write(send: Send, body: Json, owner: str) -> Mapping[str, Any]:
     """`send(body)`, once more with the owner's organization alone after a refusal of `addresses` (module docstring)."""
     try:
-        return await send(body)
+        return await _sent(send, body)
     except HubRefusal as refusal:
         given = body.get("addresses") or []
         required = [item for item in given if item["org_id"] == owner]
         if not _of_an_organization(refusal) or len(required) == len(given):
             raise
-    return await send({**body, "addresses": required})
+    return await _sent(send, {**body, "addresses": required})

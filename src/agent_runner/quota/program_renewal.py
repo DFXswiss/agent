@@ -70,7 +70,9 @@ but it opens them, so it reports for each record of an organization by its ID wh
 refused (`renewal_failed`), or a login without a refresh token ends or has ended -, with the blocker `manual`: an admin
 logs it in. The item is `quota {owner_id, subscription_id, unavailable: true, fetched_at, need}`; it is sent when the
 need changes and for each new version while there is one, and once without `need` when the record needs nothing (also
-at first sight after a start of the daemon), which clears it at the hub.
+at first sight after a start of the daemon), which clears it at the hub. A record whose token needs nothing and whose
+address nobody names is reported the same way with `address_unknown` and no blocker (`need.with_address`, ADR-1892
+section 6e), and so is a person's primary record, for which nothing else is reported here.
 
 Unlike the first program's further subscriptions (`central.renewals`, ADR-538 step P2) a pending row is not handed to
 the central executor yet: this login's record is an owner record of the device's cache, whose central measurement the
@@ -274,8 +276,10 @@ class ProgramRenewer:
     by_id: bool = False
     """The hub of the last tick lists the records of this kind (`program_records.API`), so its list can prove one gone
     (`_kept`)."""
+    desired: Mapping[str, Any] | None = None
 
     async def tick(self, desired: Mapping[str, Any] | None, now: float) -> None:
+        self.desired = desired
         if not accepted(desired):
             return  # no write path: never rotate at the provider (module docstring)
         by_id = self.by_id = program_records.api(desired)
@@ -286,19 +290,27 @@ class ProgramRenewer:
         seen: set[str] = set()
         for owner in named:
             await self._guarded(Slot(owner), now, self.renew(owner, now))
-            if by_id and await program_records.is_org(self.context, owner):
-                walk, report = Step(owner, "further"), Step(owner, "need")
-                if not self._waits(walk, now):
-                    await self._guarded(walk, now, self._further(owner, now))
-                primary, further = self.primary.get(owner), self.further.get(owner, [])
-                records = further if primary is None else [primary, *further]
-                if not self._waits(report, now):
-                    await self._guarded(report, now, self._report(owner, records, now))
-                seen.update(records)
+            if by_id:
+                seen.update(await self._by_id(owner, now))
         others = [org for org in await program_records.holding(self.context) if org not in named] if by_id else []
         for org in others:
             await self._guarded(Step(org, "records"), now, self._follow(org, now))
         self._forget(set(named), seen, set(others))
+
+    async def _by_id(self, owner: str, now: float) -> list[str]:
+        """The steps over the records of an owner by their ID (module docstring): an organization's further records and
+        the needs of all of its records, of a person's primary record only an unknown address. The records seen."""
+        org = await program_records.is_org(self.context, owner)
+        if not org and not need.takes_address(self.desired):
+            return []
+        walk, report = Step(owner, "further"), Step(owner, "need")
+        if org and not self._waits(walk, now):
+            await self._guarded(walk, now, self._further(owner, now))
+        primary, further = self.primary.get(owner), self.further.get(owner, [])
+        records = further if primary is None else [primary, *further]
+        if not self._waits(report, now):
+            await self._guarded(report, now, self._report(owner, records, now, tokens=org))
+        return records
 
     async def _follow(self, org: str, now: float) -> None:
         """The records of an organization this device does not renew, read again every `POLL_S` (module docstring)."""
@@ -376,13 +388,16 @@ class ProgramRenewer:
         if found.renewable and found.expires is not None and now >= found.expires - renewal.RENEW_BEFORE_S:
             await self._renew(slot, now)
 
-    async def _report(self, owner: str, records: list[str], now: float) -> None:
-        """Report what each record of an organization needs (module docstring)."""
+    async def _report(self, owner: str, records: list[str], now: float, *, tokens: bool) -> None:
+        """Report what each record needs (module docstring); `tokens`: also what its token needs (an organization)."""
         for record_id in records:
             known = self.facts.get(record_id)
             if known is None:
                 continue
-            version, wanted = known[0], need.judge_primary(known[1], now, refused=False)
+            version, token = known[0], need.judge_primary(known[1], now, refused=False)
+            wanted = need.with_address(self.context, self.desired, (owner, record_id, version), token)
+            if token is not None and not tokens:
+                wanted = None  # the token's need is the stronger one, and of a person's record it is not reported here
             before = self.sent.get(record_id)
             if before is not None and before[1] == wanted and (wanted is None or before[0] == version):
                 continue

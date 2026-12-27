@@ -29,7 +29,7 @@ from agent_runner.credentials import cache, program_records
 from agent_runner.crypto import credential as credential_format
 from agent_runner.crypto.encoding import parse_json
 from agent_runner.login.program_login import KIND, PROGRAM_REFRESH_AGE
-from agent_runner.quota import program_renewal, renewal
+from agent_runner.quota import need, program_renewal, renewal
 from agent_runner.quota.subscription import POLL_S
 from agent_runner.sessions.records import time_text
 from agent_runner.sync.outbox import open_item
@@ -621,12 +621,12 @@ def org_login(label: str, expires: float = NOW + 60, **changes: Any) -> dict[str
     return login(expires, token=f"access-{label}", refresh_token=f"refresh-{label}", **changes)
 
 
-async def needs(env: Env) -> list[tuple[str, dict[str, Any] | None]]:
+async def needs(env: Env, owner: str = ORG_A) -> list[tuple[str, dict[str, Any] | None]]:
     """`(record ID, need)` of every reading sent to the hub, in order."""
     found = await env.rows("SELECT origin_seq, item_kind, body_ct FROM runner.outbox ORDER BY origin_seq")
     items = [open_item(env.sync.storage_key, seq, kind, bytes(blob)) for seq, kind, blob in found if kind == "quota"]
     for item in items:
-        assert (item["owner_id"], item["unavailable"], "five_hour" in item) == (ORG_A, True, False)
+        assert (item["owner_id"], item["unavailable"], "five_hour" in item) == (owner, True, False)
     return [(item["subscription_id"], item.get("need")) for item in items]
 
 
@@ -943,12 +943,12 @@ def test_the_need_of_each_record_is_reported_and_cleared_by_its_id(store_dsn: st
         for at in (NOW, NOW + 1, NOW + 2):
             await found.tick(BY_ID, at)
         sent = await needs(env)
-        assert [need for record_id, need in sent if record_id == primary] == [None]
-        assert [need for record_id, need in sent if record_id == second][-1] == {
+        assert [wanted for record_id, wanted in sent if record_id == primary] == [None]
+        assert [wanted for record_id, wanted in sent if record_id == second][-1] == {
             "cause": "renewal_failed",
             "blocker": "manual",
         }
-        assert len([need for _record_id, need in sent if need is not None]) == 1
+        assert len([wanted for _record_id, wanted in sent if wanted is not None]) == 1
         assert "refresh_token" not in hub.opened(second)
         version = int(hub.served[second].record["header"]["version"])
         hub.add(org_login("again", later), owner=ORG_A, kind=KIND, version=version + 1, record_id=second)
@@ -1194,6 +1194,52 @@ def test_nothing_is_read_regularly_from_an_older_hub_or_without_the_organization
         assert env.hub.requests[before:] == []
 
     run_org(store_dsn, body)
+
+
+LATER = NOW + renewal.RENEW_BEFORE_S + 90_000
+UNKNOWN = {"cause": "address_unknown", "blocker": None}
+
+
+def addressed(owner: str) -> dict[str, Any]:
+    """The state of a hub that takes the need `address_unknown` (ADR-1892 section 6e)."""
+    return {"quota_poll_owners": [owner], "subscriptions": {"api": program_records.API, "addresses": True}}
+
+
+def test_an_unknown_address_of_an_organizations_record_is_reported_by_its_id(store_dsn: str) -> None:
+    async def body(env: Env, endpoint: Endpoint, hub: SubscriptionHub) -> None:
+        primary = hub.add(org_login("a", LATER), owner=ORG_A, kind=KIND, primary=True)
+        second = hub.add(org_login("b", LATER), owner=ORG_A, kind=KIND)
+        need.unnamed(env.context)[ORG_A] = {second: 1}
+        found = renewer(env, endpoint)
+        await found.tick(BY_ID, NOW)  # a hub that does not take it
+        assert dict(await needs(env)) == {primary: None, second: None}
+        await found.tick(addressed(ORG_A), NOW + 1)
+        await found.tick(addressed(ORG_A), NOW + 2)
+        assert (await needs(env))[2:] == [(second, UNKNOWN)]
+        need.unnamed(env.context)[ORG_A] = {}
+        await found.tick(addressed(ORG_A), NOW + 3)
+        assert (await needs(env))[3:] == [(second, None)]
+        assert endpoint.seen == []
+
+    run_org(store_dsn, body)
+
+
+@pytest.mark.parametrize("dead", [False, True])
+def test_of_a_persons_login_only_an_unknown_address_is_reported(store_dsn: str, dead: bool) -> None:
+    """A login whose token needs something is not reported here, so the weaker need never hides it."""
+
+    async def body(env: Env, endpoint: Endpoint) -> None:
+        gone = {"account_id": "acct-1", "kind": "oauth_login", "relogin": renewal.RELOGIN}
+        add(env, gone if dead else login(LATER))
+        need.unnamed(env.context)[ALICE] = {RECORD_ID: 1}
+        found = renewer(env, endpoint)
+        await found.tick(desired(ALICE, api=program_records.API), NOW)
+        assert await needs(env, ALICE) == []
+        await found.tick(addressed(ALICE), NOW + 1)
+        await found.tick(addressed(ALICE), NOW + 2)
+        assert await needs(env, ALICE) == [(RECORD_ID, None if dead else UNKNOWN)]
+
+    run(store_dsn, body)
 
 
 @pytest.mark.parametrize("step", ["further", "need"])

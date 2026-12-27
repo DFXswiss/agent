@@ -12,7 +12,7 @@ from typing import Any
 import httpx
 import pytest
 
-from agent_runner.credentials import subscriptions
+from agent_runner.credentials import addresses, subscriptions
 from agent_runner.credentials.cache import CredentialUnavailable, RecordRefused
 from agent_runner.credentials.hints import HANDLERS as HINTS
 from agent_runner.credentials.reconcile import STEPS
@@ -278,6 +278,27 @@ def test_a_refused_organization_never_costs_a_finished_login(store_dsn: str) -> 
             with pytest.raises(CredentialUnavailable) as caught:
                 await subscriptions.store_login(env.context, ALICE, NEW_ID, fields, request)
             assert caught.value.code == "request_invalid"
+
+    run(store_dsn, body)
+
+
+@pytest.mark.parametrize(
+    ("pointer", "reason", "code"),
+    [("/address", "no_address", "token_invalid"), ("/addresses", "key_missing", "credential_missing")],
+)
+def test_the_hubs_refusal_of_a_login_without_an_address_has_its_own_reason(
+    store_dsn: str, pointer: str, reason: str, code: str
+) -> None:
+    async def body(env: Env, hub: SubscriptionHub) -> None:
+        await env.add_ck()
+        fields = {"token": "t", "email": "team@example.com", "kind": "oauth_login"}
+        detail = {"pointers": [pointer], "reason": "address_required"}
+        hub.put_refusals[:] = [(400, {"error": "request_invalid", "detail": detail})]
+        with pytest.raises(CredentialUnavailable) as caught:
+            await subscriptions.store_login(env.context, ALICE, NEW_ID, fields, _login_request(env))
+        assert (caught.value.reason, caught.value.code) == (reason, "address_required")
+        assert addresses.failure_code(caught.value.reason) == code
+        assert (len(hub.puts), hub.served) == (1, {})
 
     run(store_dsn, body)
 

@@ -14,7 +14,11 @@ state carries `subscriptions.api >= API`) and keeps them for the monitoring (`Wa
   - `token_refused`: the usage endpoint refuses a token that has not ended by its own time (a setup token revoked by
     the provider, a token whose expiry the record does not name);
   - `renewal_failed`: the renewal with the refresh token failed - the provider refused it (`relogin:
-    "renewal_refused"`, the record holds no token any more) or the endpoint still refuses the renewed login.
+    "renewal_refused"`, the record holds no token any more) or the endpoint still refuses the renewed login;
+  - `address_unknown` (ADR-1892 section 6e): a record from before without its account's address, which neither the
+    record nor the provider names (`quota.addresses`) - its owner logs it in once. It has no blocker, counts only
+    while the token needs nothing (`with_address`), goes only to a hub that takes it (`takes_address`), and never
+    starts a login of the platform or an alert of the monitoring: the record may well be measurable.
 - **blocker** (what stops the platform; `None`: the platform renews the login itself, `login.unattended`):
   - `mailbox_missing`: the record holds no mailbox (and the owner has no single one), so the platform cannot sign in
     by itself;
@@ -44,7 +48,8 @@ API = 4
 EXPIRING_S = 6 * 3600.0
 """How long before the end of a token without refresh token the platform logs a subscription with a mailbox in again
 by itself, and asks the person for one without."""
-CAUSES = ("token_expiring", "token_expired", "token_refused", "renewal_failed")
+ADDRESS_UNKNOWN = "address_unknown"
+CAUSES = ("token_expiring", "token_expired", "token_refused", "renewal_failed", ADDRESS_UNKNOWN)
 BLOCKERS = ("mailbox_missing", "human_check", "login_failed", "manual")
 
 
@@ -53,6 +58,12 @@ def api(desired: Mapping[str, Any] | None) -> bool:
     found = None if desired is None else desired.get("subscriptions")
     version = found.get("api") if isinstance(found, Mapping) else None
     return isinstance(version, int) and not isinstance(version, bool) and version >= API
+
+
+def takes_address(desired: Mapping[str, Any] | None) -> bool:
+    """The hub takes the cause `address_unknown` (`subscriptions.addresses` of its device state)."""
+    found = None if desired is None else desired.get("subscriptions")
+    return api(desired) and isinstance(found, Mapping) and found.get("addresses") is True
 
 
 @dataclass(frozen=True)
@@ -127,6 +138,30 @@ def judge_primary(found: Facts, now: float, *, refused: bool) -> Need | None:
     """The need of a primary record: its owner logs it in (`manual`)."""
     reason = cause(found, now, refused=refused)
     return None if reason is None else Need(reason, "manual")
+
+
+UNNAMED = "subscription_unnamed"
+
+
+def unnamed(context: Any) -> dict[str, dict[str, int]]:
+    """Owner -> record ID -> version of every record the hub holds no address of and nobody names one for; kept by the
+    address round (`quota.addresses`)."""
+    found = getattr(context, UNNAMED, None)
+    if not isinstance(found, dict):
+        found = {}
+        setattr(context, UNNAMED, found)
+    return found
+
+
+def with_address(
+    context: Any, desired: Mapping[str, Any] | None, record: tuple[str, str, int], wanted: Need | None
+) -> Need | None:
+    """`wanted`, what the token of `record` (owner, ID, version) needs, else `address_unknown` for a record nobody names
+    the address of, towards a hub that takes it (module docstring)."""
+    owner, record_id, version = record
+    if wanted is not None or not takes_address(desired):
+        return wanted
+    return Need(ADDRESS_UNKNOWN, None) if unnamed(context).get(owner, {}).get(record_id) == version else None
 
 
 @dataclass

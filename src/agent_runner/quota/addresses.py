@@ -20,7 +20,8 @@ record has its address when it is first listed:
   (`subaddress.token_address`). A record of the first program from before without one is asked for at the provider's
   profile endpoint with its own token (`account.read_address`). When that names none either, nothing is written and the
   record is logged by its ID (`address_unknown id=…`), at most once per version and `UNAVAILABLE_S`: its owner logs it
-  in again.
+  in again. While the hub marks such a record (`owner_due`), the readings report it with the need `address_unknown`
+  (`need.unnamed`, `need.with_address`).
 
 The address, the token and the keys are never logged; a failure of one owner or record never stops the others or the
 readings.
@@ -38,7 +39,7 @@ from agent_runner.credentials.subscriptions import KIND, PROGRAM_KIND, Subscript
 from agent_runner.crypto.subaddress import is_address, seal_address, seal_owner_address, token_address
 from agent_runner.orgs import keys
 from agent_runner.orgs.db import session as store_session
-from agent_runner.quota import outcome
+from agent_runner.quota import need, outcome
 from agent_runner.quota.account import read_address
 from agent_runner.quota.reader import ClientFactory, default_client
 from agent_runner.quota.subscription import POLL_S, UNAVAILABLE_S
@@ -72,6 +73,7 @@ class AddressWriter:
         named = polled if outcome.accepted(desired) else []
         for owner in [name for name in self.owners if name not in named]:
             del self.owners[owner]
+            need.unnamed(self.context).pop(owner, None)
         for owner in named:
             try:
                 await self._owner(owner, now)
@@ -109,6 +111,7 @@ class AddressWriter:
         except (HubRefusal, HubTransportError):
             view.versions = {}  # asked again with the next round
             raise
+        unnamed: dict[str, int] = {}
         for entry in wire.array(answer.get("addresses"), "addresses"):
             data = wire.obj(entry, "addresses")
             record_id = wire.uuid_text(data.get("id"), "addresses")
@@ -122,6 +125,9 @@ class AddressWriter:
             except (HubRefusal, HubTransportError, cache.CredentialUnavailable) as exc:
                 view.versions = {}
                 self.line(f"address_failed id={record_id} error={type(exc).__name__}")
+            if own and self.absent.get(item.id, (0, 0.0))[0] == item.version:
+                unnamed[item.id] = item.version
+        need.unnamed(self.context)[owner] = unnamed
 
     async def _address(self, item: Subscription, now: float) -> str | None:
         """The record's address; None while the provider gives no answer, and for a record that names none (logged once
@@ -137,7 +143,9 @@ class AddressWriter:
         known, found = True, None
         if item.kind != PROGRAM_KIND and isinstance(token, str) and token:
             known, found = await read_address(self.client, self.usage_url, token)
-        if known and found is None:
+        if found is not None:
+            self.absent.pop(item.id, None)
+        elif known:
             self.absent[item.id] = (item.version, now + UNAVAILABLE_S)
             self.line(f"address_unknown id={item.id}")
         return found
