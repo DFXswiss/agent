@@ -20,7 +20,7 @@ import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
 
-from agent_runner import sealfile
+from agent_runner import bulkio, sealfile
 from agent_runner.crypto.encoding import b64u_encode
 from agent_runner.operations.extensions import OperationFailed
 from agent_runner.runplace import seal, source, stream
@@ -520,6 +520,7 @@ def test_the_files_of_a_run_come_after_its_result_and_a_broken_archive_never_cos
     wanted = dataclasses.replace(ORDER, files=ASKED, files_to=out)
     with no_frame_kept(Source._files):  # its frame names the transfer's key
         assert go(made, Path("unused"), order=wanted) == {"state": "passed"}  # the transfer's key goes no further
+        bulkio.shutdown()  # a thread of the pool holds the failure of its last step until it lets the step go
     assert end.sent == [stream.TAKEN]
     if case == "whole":
         assert sealfile.read_bytes(out) == b"archive"
@@ -597,6 +598,7 @@ def test_a_full_disk_costs_the_files_and_never_the_result(at: str, monkeypatch: 
     wanted = dataclasses.replace(ORDER, files=ASKED, files_to=Path("gone/files.tar"))
     with no_frame_kept(Source._files):
         assert go(made, Path("unused"), order=wanted) == {"state": "passed"}
+        bulkio.shutdown()  # as above: the thread that found no file to remove
     assert end.sent == [stream.TAKEN]
     assert logs == [f"runner.runplace files_refused placement_id={PLACEMENT} error=OSError"]
 
