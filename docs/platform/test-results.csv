@@ -383,7 +383,7 @@ runner/workvm: test runs and results,2026-12-27T00:22:06Z,51.075,2,pass,
 
 tool/agents and models,2026-12-24T13:38:41Z,344.025,4,pass,
 
-tool/attention and boards,2026-12-26T22:04:36Z,101.108,2,pass,
+tool/attention and boards,2026-12-27T03:31:15Z,63.197,4,pass,
 
 tool/basics,2026-12-26T17:29:40Z,39.949,2,pass,
 
@@ -501,7 +501,7 @@ web e2e/work management,2026-12-27T00:17:29Z,427.978,4,pass,
 
 web ui/agents and chat,2026-12-27T03:35:53Z,23.507,8,pass,
 
-web ui/basics,2026-12-27T03:16:16Z,75.967,4,pass,
+web ui/basics,2026-12-27T03:31:54Z,95.437,4,pass,
 
 web ui/calm pages and shell,2026-12-27T03:35:31Z,6.621,8,pass,
 
