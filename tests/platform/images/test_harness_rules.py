@@ -328,8 +328,10 @@ def test_no_restriction_on_merging_the_base_into_the_own_branch(text: str, state
 def test_merge_base_description_names_no_precondition(text: str) -> None:
     flat = " ".join(text.split())
     dash = "\N{EN DASH}"
-    described = f"`github.merge_base` {dash} take the base into a pull request (every merge is a new head to review)"
-    assert f"- {described}: merges the base into the pull request's branch" in flat
+    described = (
+        f"`github.merge_base` {dash} take the base into a pull request (a merge is a new head; which reviews stay valid"
+    )
+    assert f"- {described} there: topic `reduced-review`): merges the base into the pull request's branch" in flat
 
 
 TODO_TYPES = frozenset({"task.todo_list", "task.todo_add", "task.todo_done", "task.todo_drop"})

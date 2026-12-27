@@ -6405,7 +6405,7 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
   - Right: device:wg
   - Request → Response: → `{orders:[{id,task_id,session_id,priority,prompt_id,text,chat,rehand_after_s,hold_s}]}`: the open orders (`ordered`, `handed`) of the hub's decision to fix a merge conflict, of the open tasks whose newest main session runs on the calling device, in the workgroups it serves (at most 100, oldest first).
     `priority` is 1; `prompt_id` is a UUIDv7 derived from the order and the session (the order's time, bits of SHA-256 over both IDs), so a repeated hand-over to that session is the same prompt and a woken session gets its own;
-    `text` is the instruction v2 the hub built (ADR-1088 §9); `chat` `{repo,number,head_sha,base_ref,base_sha}` the facts of the sealed chat event `pr.fix_instruction` the device writes with the hand-over.
+    `text` is the instruction v3 the hub built (ADR-1088 §9); `chat` `{repo,number,head_sha,base_ref,base_sha}` the facts of the sealed chat event `pr.fix_instruction` the device writes with the hand-over.
     `rehand_after_s` (300) is the time after which the device hands a handed order again whose prompt was not taken, and `hold_s` (900) the longest it holds a person's prompt back behind a handed priority-1 prompt that was not taken.
     The hub sends the hint `fix_order_now` when it makes or re-opens an order; read-logged `read.device.fix_orders`; while the switch is off the route does not exist (`404`).
 - Endpoint: `POST /v1/device/fix-orders/{id}` **(ADR-1088 §6; feature `auto_fix_conflicts`)**

@@ -2229,6 +2229,8 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Prüfung, kein Signal- oder Guard-Job, keine Prüfung der Plattform.
   Das Label `ci` hebt diese Sperre nicht auf, ein
   neuer Commit setzt sie wieder, bis ein Review-1-Kommentar den neuen Head nennt.
+  Wo Records entscheiden, genügt der Review-1-Record, auch der, den der Hub auf den neuen Head übernommen hat
+  ([ADR-2930](adr/2930-a-review-stays-valid-when-the-head-only-takes-develop-in.md)).
   Danach startet der Workflow `ci after
   review 1` die leichten Prüfungen (`platform-static`, `platform-pr-check`) für genau diesen Head, ein Entwurf nur mit
   dem Label `ci`; der CI-Controller hält jede Prüfung eines Heads, leichte wie aufwendige, bis zu dessen
