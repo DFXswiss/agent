@@ -30,7 +30,10 @@ derivation calls `refresh` at the end of its transaction (`agent_hub.sessions.ta
    `wg_id`, `owner_id`, `category`, `reason`, `seq`, `task_state`; sent after the commit, the notifications area
    subscribes) - not for a row created late for an older task (`since` before `now`), which describes a known state.
    A `need` that starts sends that signal with the need as its `reason`, and the person of the step, who was told when
-   the step was recorded, gets no second one.
+   the step was recorded, gets no second one;
+5. keeps the event of a task that went idle, asks, failed or stopped for the passes of the hosted orchestrators that
+   watch it (`agent_hub.orchestration.events`), in the same transaction and after the attention rows; a `need` that
+   starts is such an event as well.
 
 `refresh_all(connection, task_ids, now, effects)` does the same for several tasks with each step once for all of them
 (ADR-1191: a request that ends the work of many tasks, `agent_hub.tasks.completion.report`): the audit lock once, the
@@ -74,6 +77,7 @@ from agent_hub.attention.derive import (
 from agent_hub.audit.chain import AUDIT_LOCK
 from agent_hub.billing import credit
 from agent_hub.operations.types import PERSON_REQUEST
+from agent_hub.orchestration import events
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.rows import as_json
 
@@ -707,10 +711,15 @@ def refresh_all(
         ),
     ).fetchall()
     records = {cast(UUID, row[0]): attention_json(row) for row in found}
+    woken: list[tuple[UUID, str]] = []
     for task_id, (current, stored, new, read) in changed.items():
         effects.org_frame(stored.org_id, FRAME, records.get(task_id) or {}, wg_id=stored.wg_id)
         # A row created late for an older task (before the backfill reached it) describes a known state: no signal.
         fresh = not new or stored.since >= now
+        event = events.kind_of(stored.category, stored.reason)
+        before = None if new else events.kind_of(current.category, current.reason)
+        if event is not None and fresh and (stored.seq != current.seq or event != before):
+            woken.append((task_id, event))
         for reason in _occasions(current, stored, new) if fresh else []:
             effects.signal(
                 SIGNAL,
@@ -723,4 +732,5 @@ def refresh_all(
                 seq=stored.seq,
                 task_state=read.inputs.task_state,
             )
+    events.record(connection, woken, now)
     return set(changed)

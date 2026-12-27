@@ -11,6 +11,22 @@ from typing import Any
 from agent_hub.db.pool import transaction
 from agent_hub.subscriptions import steps
 
+_STEP = "s.since + make_interval(secs => s.step * (e.k - 1)) AS ts"
+RECORD_STEPS = (
+    f"(SELECT s.credential_id, s.step, {_STEP}, s.owner_id, e.at, e.general, e.fable, s.xmin::text AS version"
+    " FROM hub.subscription_course s CROSS JOIN LATERAL unnest(s.at, s.general, s.fable) WITH ORDINALITY"
+    " AS e(at, general, fable, k) WHERE e.at IS NOT NULL)"
+)
+"""The step rows of the records, one per element with a value of their packed rows (migration
+20261226203500_subscription_course), in the columns of the former `hub.subscription_step` and the version (`xmin`)
+of the packed row that holds it."""
+FILE_STEPS = (
+    f"(SELECT s.device_id, s.label, s.step, {_STEP}, e.at, e.read, e.general, e.fable, s.xmin::text AS version"
+    " FROM hub.operator_course s CROSS JOIN LATERAL unnest(s.at, s.read, s.general, s.fable) WITH ORDINALITY"
+    " AS e(at, read, general, fable, k) WHERE e.at IS NOT NULL)"
+)
+"""The same of the token files (the former `hub.operator_step`)."""
+
 
 def drained(hub: Any) -> int:
     """Run `steps.fill_gap` until no gap is left; the rows it wrote."""
