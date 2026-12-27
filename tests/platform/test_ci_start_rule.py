@@ -159,7 +159,7 @@ GUARD_REMOVED = ("a38-guard.yml", "a38-pr-event.yml")
 """The guard's workflow files this repository removed (ADR-871 section 7, phase 3); the consumer examples
 (`examples/a38-guard.yml`, `examples/a38-pr-event.yml`) stay for the repositories that still run the guard."""
 CONTROL_PINS = {
-    "auto-release-pr.yaml": "b837c7b8a0d22bffc6da5c9adcce74cc7dcc195bb7213b6bf6e16a5610d3e8f5",
+    "auto-release-pr.yaml": "dfa26c60b13560f732b1cb335d1d40c19e22aaf1bd6748064353bc4cbc770783",
     "platform-release-source.yml": "8b467de2058f75b81628ae9d40d129013808f4a4be89d95a8545cf177d5152ed",
     RELEASE_GATE_FILE: "32f72faae5d23548c972498a0120e1f8d88f26e42ad7f9f6334f6bb4c079b590",
 }
@@ -237,7 +237,7 @@ GATE_SCRIPT_CHANGED = "the gate's script is not the pinned script"
 GATE_SCRIPT_EXPRESSION = "the gate's script holds a ${{ expression"
 """Every value of the event reaches the gate's script through the step's `env`; an expression in the script would
 paste a comment's body, a title or a branch name into the code (script injection)."""
-LIGHT_CANCEL = "${{ github.event_name != 'push' || github.ref != 'refs/heads/develop' }}"
+LIGHT_CANCEL = "${{ github.ref != 'refs/heads/develop' }}"
 LIGHT_NEEDS: dict[str, Any] = {"platform-pr-check.yml/check": ["platform", "web"]}
 """The exact `needs` of each light job (`<file>/<job>` -> value): only the required job `check` of platform-pr-check
 waits for its two parts, every other light job has none, so any other `needs` is refused."""
@@ -698,19 +698,16 @@ def _group(data: dict[Any, Any]) -> str | None:
 
 def _resolved_group(data: dict[Any, Any]) -> str | None:
     """The group as GitHub evaluates it on a branch: `${{ github.workflow }}` is the workflow's name, and the key of a
-    light workflow is the ref, but for a push to develop (`LIGHT_KEY`), which no canceller joins."""
+    light workflow is the ref, but on develop (`LIGHT_KEY`), which no canceller joins."""
     group = _group(data)
     if group is None:
         return None
     return group.replace("${{ github.workflow }}", str(data.get("name"))).replace(LIGHT_KEY, "${{ github.ref }}")
 
 
-LIGHT_KEY = (
-    "${{ github.event_name == 'push' && github.ref == 'refs/heads/develop' && "
-    "format('{0}-{1}', github.ref, github.sha) || github.ref }}"
-)
-"""The key of a light workflow's group: the ref, and for a push to develop the ref and the head, so no later merge
-replaces or cancels the run of a head (ADR-957, addendum "Every head of develop gets its light result")."""
+LIGHT_KEY = "${{ github.ref == 'refs/heads/develop' && format('head-of-develop-{0}', github.sha) || github.ref }}"
+"""The key of a light workflow's group: the ref, and on develop the head, so no later merge replaces or cancels the run
+of a head (ADR-957, addendum "Every head of develop gets its light result")."""
 
 
 def light_group(data: dict[Any, Any]) -> str:
@@ -6989,20 +6986,24 @@ def test_a_closed_or_merged_pull_request_never_joins_a_push_group_of_its_base_or
 @pytest.mark.parametrize("name", sorted(LIGHT_FILES))
 def test_every_head_of_develop_has_a_light_run_no_later_merge_replaces(name: str) -> None:
     """ADR-957, addendum "Every head of develop gets its light result": GitHub keeps one waiting run per group, so two
-    pushes to develop never share one. Staging, main and a branch keep one group per ref, whatever the head, and a
-    dispatch on develop is in the group of the ref, apart from every push."""
+    heads of develop never share one. A start by hand and a re-run for a head are in the group of its push, where
+    nothing cancels the run in progress, so the results of one head come one after the other. Staging, main and a
+    branch keep one group per ref, whatever the head, and no branch name leads into the group of a head of develop."""
     group = committed()[name]["concurrency"]["group"]
+    assert committed()[name]["concurrency"]["cancel-in-progress"] == LIGHT_CANCEL
 
     def key(ref: str, event: str, sha: str) -> str:
         return evaluate(group, _run_on(f"refs/heads/{ref}", event, sha))
 
     first, second = key("develop", "push", "a" * 40), key("develop", "push", "b" * 40)
     assert first != second
-    assert first.endswith("-refs/heads/develop-" + "a" * 40)
+    assert key("develop", "workflow_dispatch", "a" * 40) == first
+    for branch in ("develop-" + "a" * 40, "head-of-develop-" + "a" * 40):
+        pushed = evaluate(canceller_group(committed(), name), _run_on(f"refs/heads/{branch}", "push"))
+        assert first not in {key(branch, "workflow_dispatch", "a" * 40), pushed}
     for ref, event in (("staging", "push"), ("main", "push"), ("feature", "workflow_dispatch")):
         assert key(ref, event, "a" * 40) == key(ref, event, "b" * 40)
         assert key(ref, event, "a" * 40).endswith(f"-refs/heads/{ref}")
-    assert key("develop", "workflow_dispatch", "a" * 40).endswith("-refs/heads/develop")
 
 
 def _run_on(ref: str, event: str, sha: str = "c" * 40) -> dict[str, Any]:

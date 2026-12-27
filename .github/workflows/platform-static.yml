@@ -60,13 +60,12 @@ permissions:
   contents: read
 
 concurrency:
-  # A push to develop has a group of its own per head, so no newer merge replaces or cancels its run (ADR-957, addendum
-  # "Every head of develop gets its light result"). Every other run shares the group of its ref: a newer commit cancels
-  # the older run at once.
+  # Develop has a group per head, so no newer merge replaces or cancels its run (ADR-957, addendum "Every head of
+  # develop gets its light result"); its name begins with no ref, so no branch name leads into it. Every other run
+  # shares the group of its ref: a newer commit cancels the older run at once.
   group: >-
-    platform-static-${{ github.event_name == 'push' && github.ref == 'refs/heads/develop' &&
-    format('{0}-{1}', github.ref, github.sha) || github.ref }}
-  cancel-in-progress: ${{ github.event_name != 'push' || github.ref != 'refs/heads/develop' }}
+    platform-static-${{ github.ref == 'refs/heads/develop' && format('head-of-develop-{0}', github.sha) || github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/develop' }}
 
 jobs:
   static:

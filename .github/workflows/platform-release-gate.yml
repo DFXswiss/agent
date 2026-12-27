@@ -6,11 +6,11 @@
 # DFXswiss/agent#1560): its description says how many of the items passed and which are open or failed, and its link
 # opens the judging run, whose job summary lists every item - each light check, the heavy results, each
 # record - with its state, its detail and its deciding run, job log or comment, and every job that did not pass with a
-# link to its log. The ruleset of main in docs/platform/runbooks/ci-rules/main.json requires the status `release gate`
-# from the source GitHub Actions; once an administrator applied it, that status holds the merge (owner's choice "c" of
-# 2026-12-16), since the required `pull_request` run of this workflow always ends green unless it breaks. Until then
-# only the hub's merges wait for it, and GitHub lets a person merge past a red gate (ADR-2559 point 15). No check,
-# status, job or workflow name of it contains the name of the standard.
+# link to its log. Only the hub's merges wait for that status (exception: ADR-1821 section 12): no ruleset of main
+# requires it, and GitHub lets a person merge past a red gate (ADR-2559 point 15). Nobody applies
+# docs/platform/runbooks/ci-rules/main.json as it stands, since it has no bypass for the owner (ADR-1921, amendment of
+# 2026-12-27); it lists what the release into main needs. The `pull_request` run of this workflow always ends green
+# unless it breaks. No check, status, job or workflow name of it contains the name of the standard.
 #
 # An item status (`release gate / release review`, `release gate / Cloudflare security review`) is created on no head,
 # and no ruleset requires one. A head that already carries one (posted by an older gate file) keeps it updated under
@@ -39,21 +39,17 @@
 # branch of this repository - a person or an agent - can add a workflow with a `push` or `pull_request` trigger and
 # `statuses: write`, and GitHub runs it on that push before any review (the limit of ADR-902 that platform-static.yml
 # names), with the source GitHub Actions; other tokens with the right to write statuses exist as well (the App of the
-# guard action, the dispatch token of the deploy workflow, a personal token). The ruleset's source GitHub Actions
-# keeps out the other tokens, not a workflow a branch adds; the owner accepted that residual with the choice "c"
-# (ADR-1065 section 8). The rule "Require workflows to pass" for this file holds nothing by the run's conclusion,
-# which is green.
+# guard action, the dispatch token of the deploy workflow, a personal token). The owner accepted that residual with the
+# choice "c" (ADR-1065 section 8). The conclusion of this run says nothing about the gate, since it is green.
 #
 # A skipped job counts as passed for a required workflow. This job is skipped for every pull request into main that is
-# not staging of this repository (another head branch, a fork), so for those it holds nothing by itself: there the
-# required workflow `platform-release-source.yml` (`release source branch`), which runs a job on every pull request
-# into staging or main and fails in its first step for any head other than staging of this repository opened by the
-# release automation, blocks the merge. Both files belong under "Require workflows to pass" of main's ruleset.
+# not staging of this repository (another head branch, a fork), so for those it says nothing by itself: there
+# `platform-release-source.yml` (`release source branch`), which runs a job on every pull request into staging or main,
+# fails in its first step for any head other than staging of this repository opened by the release automation.
 #
-# The required run is the `pull_request` run of the head (owner's choice "c" of 2026-12-16, ADR-1065 amendment of
-# 2026-12-16): it judges like every other run, posts the statuses and ends green; only a run that breaks ends red. The
-# merge into main is held by the required status `release gate`, which main's ruleset accepts only from the source
-# GitHub Actions. A cancelled or red required run while a record is still open would leave a red check on the newest
+# The `pull_request` run of the head (owner's choice "c" of 2026-12-16, ADR-1065 amendment of 2026-12-16) judges like
+# every other run, posts the statuses and ends green; only a run that breaks ends red. The verdict is the status
+# `release gate` alone. A cancelled or red run while a record is still open would leave a red check on the newest
 # staging commit, which the owner refused ("auf dem neusten commit, da verlange ich grüne ci"). The status stays
 # forgeable by a workflow a branch adds, as above.
 #
