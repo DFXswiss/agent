@@ -52,6 +52,8 @@ Amended by #3097 (2026-12-27): the first pass tries again what is held, beside r
    The more hours are not summed, the longer that read takes; it has no bound of its own.
    A request with `partial=true` gets a bounded read instead (`usagedays.BOUNDED`): the day rows, the cut hour, at most the newest three hours after the summed ones (`RAW_HOURS`), at most 1,000 late rows (`LATE_READ`), and nothing of a past that is not summed.
    When that leaves something of the span out, the answer says so: `prepared` is false (`contracts/changes/SUB-HOURS-PREPARED.md`), as the course of "net free" says it ([ADR-2721](2721-read-the-course-from-prepared-rows-only.md)).
+   For the past that is not summed, only use that counts in the answer itself decides that, by the rule of its sums ([ADR-896](896-workspace-members-see-the-use-of-the-workspace.md) §2); neither other use nor how far back the job has still to sum does.
+   The other two reasons are states of the job for the whole hub: more than three hours after the summed ones, and more than 1,000 late rows.
    The web always asks this way and names the state above the bars; it ends by itself with the passes of the job.
    Every other client gets the whole answer, because it would show a part as the whole: an older web client that is still open, and `agent-platform`.
 6. **Nothing received is deleted** ([E-66](../KONZEPT.md#e-66)): the five-minute rows stay, and a late row is a derived difference that goes once it is in the day rows.
