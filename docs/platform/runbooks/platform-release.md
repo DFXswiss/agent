@@ -741,17 +741,20 @@ The daily backup and the organization exports
     Or a run stopped the runner for an installation of the work VM part and did not end well (§2.5): then `current` is as before
   - Action: look at the device as for exit 3; once the runner of `current` is known to run with the hub (`agent-runner status` after its start), `operations resume`, point `previous` at the release before, remove `pg.before-release` and `.switch-pending`.
     On a device with work VMs start no runner before `workvm idle --from 0` answers `result=ok` (§2.3); when `current` is as before, leave `previous` as it is.
-    When the runner of `current` runs with the hub and `current` is as before, the run was ended between the record and the stop: `operations resume`, then remove only `.switch-pending`
-- Line: `reason=switch_record` (exit 1, or 4 in phase `images`)
+    When the runner of `current` runs with the hub and `current` is as before, the run was ended before the stop, or the stop was sent and never confirmed; then the runner may still end.
+    So leave the drain and the file, and wait until `workvm idle --from 0` answers `result=ok`; then restart the runner (`launchctl bootout`, ask `launchctl print` until it no longer knows it, start as in §2.3 step 6) and remove the file once it runs with the hub
+- Line: `reason=switch_record` (exit 1, or 4 once the runner runs the release: phase `images`, or the same step of `all`)
   - Meaning: `<base>/.switch-pending` could not be written, before the runner was stopped for an installation of the work VM part (§2.5) or before the link moved
   - Action: the runner of `current` runs, and its drain ended; check the disk and the rights of `<base>`, then release again
 - Line: `release.switch record_left=<path>`
   - Meaning: `<base>/.switch-pending` could not be removed, although the run no longer needs it; the next switch is red `switch_unfinished`
   - Action: read how that run ended (its last line): when the runner of `current` runs with the hub (`agent-runner status`), check the disk and the rights of `<base>` and remove the file; else act as for that line first
 - Line: `reason=daemon_did_not_stop` (exit 3)
-  - Meaning: the service manager did not confirm in time (30 s) that the runner stopped; nothing was switched or installed
-  - Action: the old runner was kept or started again; it may still end later, so look at the device as for exit 3 below.
-    When a work VM ran that a start would end, the line is `workvm_slots_busy` with exit 3 instead, and no runner was started: ask `launchctl print system/swiss.dfx.agent-runner` first, because the old one may still run
+  - Meaning: the service manager did not confirm in time (30 s) that the runner stopped.
+    Without a line `release.switch … way_back=<old>` in the run's log it was the old runner, and nothing was switched or installed; with that line it was the new one, on the way back
+  - Action: without that line the old runner was kept or started again (with `+bootstrap` its start failed); it may still end later, so look at the device as for exit 3 below.
+    With that line `current` is still the new release, no runner was started again, the drain holds and `.switch-pending` is there: act as for `switch_unfinished`.
+    When a work VM ran that a start would end, the line is `workvm_slots_busy` with exit 3 instead
 - Line: `reason=current_not_running` (exit 3)
   - Meaning: `current` names the commit, but the daemon does not run or its store records no hub connection; or the release keeps the runner (phase `plan`, which every release runs on every device, or `switch` with `unchanged`) and the daemon of `current` does not run
   - Action: as exit 3 below
@@ -779,7 +782,8 @@ The daily backup and the organization exports
 - Line: `reason=workvm_slots_busy` (phases `switch` and `images`, exit 1, 3 or 4, after the line `release.host workvm_idle_output`)
   - Meaning: a work VM runs in a slot that `workvm install` of the release, or of the previous one on the way back, would take away, or in any slot while the number shrinks (§2.5), or that could not be told (`unknown`)
   - Action: with exit 1 nothing changed, with exit 4 the runner runs on: close the device, wait until its work VMs ended, then release again.
-    With exit 3 the runner is stopped and the VM still runs: wait until it ended or end it, with `workvm idle --from 0` as in §2.3.
+    With exit 3 the runner was told to stop and the VM still runs: wait until it ended or end it, with `workvm idle --from 0` as in §2.3.
+    Then ask `launchctl print system/swiss.dfx.agent-runner`: when the stop was never confirmed the old runner may still run; end it with `launchctl bootout` before you start one.
     `<base>/.switch-pending` is there, so nothing else starts the runner.
     Without a line `release.switch … way_back=<old>` in the run's log `current` is as before: start its runner as in §2.3 step 6, remove the file once the runner has connected to the hub, and release again.
     With that line the new runner did not connect or never started: run `workvm install` of the previous release, link `current` to it and start it as in §2.3; finish as for `switch_unfinished`.
@@ -838,7 +842,7 @@ The daily backup and the organization exports
   - Meaning: the settings on disk give the device fewer work VM slots than it serves now (for example a larger memory reserve without a restart), or one its boundary blocks, and a VM runs; an update the device started itself ends none for that (§2.4).
     The line before it names the slot, or `unknown` when the processes could not be read, the installed slot wrapper names none of the slots of the settings or is an older one without their UIDs, that wrapper is gone while the boundary is installed, or an account the wrapper names or the boundary blocks did not answer `id -u` with its UID
   - Action: with exit 1 nothing changed, with exit 2 the previous release runs again: close the device, wait until its work VMs ended, then release again.
-    With exit 3 the runner is stopped and the VM still runs: act as the entry above says for exit 3; `.switch-pending` is there, also when `current` is still the previous release.
+    With exit 3 the runner was told to stop and the VM still runs: act as the entry above says for exit 3; `.switch-pending` is there, also when `current` is still the previous release.
     With exit 4 the new runner runs and starts no work VM: end the VM of the named slot, then run `workvm install` by hand as root ([work-vms.md §3](work-vms.md)); the release command alone skips it when the installation's code did not change.
     When the wrapper names none of the slots, has no UIDs or is gone, `workvm install` by hand is the way in both cases.
     When an account does not answer, release again once `id -u <account>` answers; for an account that was deleted, `workvm install` by hand
