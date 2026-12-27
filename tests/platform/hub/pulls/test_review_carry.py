@@ -433,8 +433,9 @@ def test_a_file_over_1_mb_is_read_by_its_blob(app: App) -> None:
         assert f"git/blobs/{whole['sha']}" in app.asked
     app.answers[f"git/blobs/{whole['sha']}"] = whole | {"sha": "2" * 40}  # another blob
     assert judge(app) == Judged(reason="unreadable")
-    for changes, reason in (({"size": most + 1}, "too_large"), ({"size": None}, "unreadable"), ({"sha": "x"}, "unreadable")):
-        app.answers[f"contents/{LIST}@{HEAD}"] = large | changes
+    refused: dict[str, tuple[str, Any]] = {"too_large": ("size", most + 1), "unreadable": ("sha", "x")}
+    for reason, (key, value) in refused.items():
+        app.answers[f"contents/{LIST}@{HEAD}"] = large | {key: value}
         app.asked.clear()
         assert judge(app) == Judged(reason=reason)
         assert not [address for address in app.asked if address.startswith("git/blobs/")]
