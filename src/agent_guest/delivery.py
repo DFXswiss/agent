@@ -13,7 +13,9 @@ Delivery of one registered prompt (``POST /v1/sessions/{id}/prompts`` after ``Pr
 1. Wait until the session can take input: state ``prompt_delivering`` or ``idle`` and the input box visible in the
    pane. A ``working`` session is waited for without limit (the turn ends with the Stop hook); every other live
    state (``sandbox_ready``, ``agent_starting``, ``suspended``: a start or resume in progress) at most
-   ``WAIT_SECONDS``. A session that ends (``stopping``, ``stopped``, ``failed``) refuses the prompt. The runner hands
+   ``WAIT_SECONDS``. A session whose orchestrator was just imported takes no input either until its agent ran again
+   and listed the orchestrator's tools (``orchestrator.Orchestrator.awaits_tools``, ADR-320 section 4). A session that
+   ends (``stopping``, ``stopped``, ``failed``) refuses the prompt. The runner hands
    the next prompt of a working main session over at once (2026-12-02, ``agent_guest.waiting`` tells the agent):
    after an ``interrupt`` ended that turn the prompt waits ``INTERRUPT_SETTLE_SECONDS`` once more, and when the
    session was suspended meanwhile (a credit or model pause interrupts and suspends it) and is still suspended at
@@ -98,7 +100,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from typing import Protocol
 
-from agent_guest import sessions, tmux, toolsready
+from agent_guest import orchestrator, sessions, tmux, toolsready
 from agent_guest.clock import iso_ms
 from agent_guest.control import ControlContext
 from agent_guest.journal import JournalError
@@ -567,7 +569,11 @@ class Delivery:
                 seen.add(session.state)
             if session is None or session.state not in READY_STATES | STARTING_STATES | {"working"}:
                 return False
-            if session.state in READY_STATES and self._box(session_id) is not None:
+            if (
+                session.state in READY_STATES
+                and self._box(session_id) is not None
+                and not orchestrator.orchestrator(self.context).awaits_tools(session_id)
+            ):
                 return True
             resumed = seen is not None and "working" in seen and session.state in RESUME_STATES
             if session.state != "working" and not resumed:

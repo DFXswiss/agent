@@ -25,7 +25,9 @@ derivation calls `refresh` at the end of its transaction (`agent_hub.sessions.ta
 4. records, for a change, the stream frame `attention` (the `attention_row`, for the readers of the task's workgroup)
    and, when an occasion of `needs_decision` / `blocked` starts, the signal `task.attention` (`task_id`, `org_id`,
    `wg_id`, `owner_id`, `category`, `reason`, `seq`, `task_state`; sent after the commit, the notifications area
-   subscribes) - not for a row created late for an older task (`since` before `now`), which describes a known state.
+   subscribes) - not for a row created late for an older task (`since` before `now`), which describes a known state;
+5. keeps the event of a task that went idle, asks, failed or stopped for the passes of the hosted orchestrators that
+   watch it (`agent_hub.orchestration.events`), in the same transaction and after the attention rows.
 
 `refresh_all(connection, task_ids, now, effects)` does the same for several tasks with each step once for all of them
 (ADR-1191: a request that ends the work of many tasks, `agent_hub.tasks.completion.report`): the audit lock once, the
@@ -69,6 +71,7 @@ from agent_hub.attention.derive import (
 from agent_hub.audit.chain import AUDIT_LOCK
 from agent_hub.billing import credit
 from agent_hub.operations.types import PERSON_REQUEST
+from agent_hub.orchestration import events
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.rows import as_json
 
@@ -189,7 +192,7 @@ _INPUTS = (
     " ORDER BY v.at DESC, v.id DESC LIMIT 1), false),"
     # rule 2a b: the main session's current access order still waits (by the primary key of `hub.session_access`)
     " EXISTS (SELECT 1 FROM hub.session_access q WHERE q.session_id = m.id AND q.wait IS NOT NULL),"
-    # rule 6 (ADR-2911): the person an open step waits for - a task a `person.request` captured (by the primary key of
+    # rule 1a (ADR-2911): the person an open step waits for - a task a `person.request` captured (by the primary key of
     # `hub.operation`); one nobody is assigned to any more waits for its owner
     " (SELECT COALESCE(t.assignee_id, t.owner_id) FROM hub.operation r WHERE r.id = t.request_operation_id"
     f" AND r.type = '{PERSON_REQUEST}')"
@@ -686,10 +689,15 @@ def refresh_all(
         ),
     ).fetchall()
     records = {cast(UUID, row[0]): attention_json(row) for row in found}
+    woken: list[tuple[UUID, str]] = []
     for task_id, (current, stored, new, read) in changed.items():
         effects.org_frame(stored.org_id, FRAME, records.get(task_id) or {}, wg_id=stored.wg_id)
         # A row created late for an older task (before the backfill reached it) describes a known state: no signal.
         fresh = not new or stored.since >= now
+        event = events.kind_of(stored.category, stored.reason)
+        before = None if new else events.kind_of(current.category, current.reason)
+        if event is not None and fresh and (stored.seq != current.seq or event != before):
+            woken.append((task_id, event))
         if stored.category in OCCASIONS and fresh and (new or stored.seq != current.seq):
             effects.signal(
                 SIGNAL,
@@ -702,4 +710,5 @@ def refresh_all(
                 seq=stored.seq,
                 task_state=read.inputs.task_state,
             )
+    events.record(connection, woken, now)
     return set(changed)

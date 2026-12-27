@@ -68,6 +68,16 @@ With write rights such a text could do harm, so the bound does not rest on the m
   A task that gets a wrong prompt still needs both reviews before anything of it is merged.
   A release merge under a grant the user holds for a release base stays possible for every agent of the user, as before ([ADR-1905](1905-an-authorized-agent-marks-ready-and-asks-the-hub-to-merge.md)); the rules leave it to the person, and `main` of this repository needs the person's release approval.
 
+### 5. When the platform starts passes
+
+- The platform starts the passes of the hosted orchestrator by a schedule and by the events of watched tasks, while that orchestrator holds the claim (`contracts/changes/ORCHESTRATOR-PASSES.md`).
+- Both begin only once the user watches at least one task (`mission watch add`).
+  Without one no timed pass and no event wake runs, an open pass is cancelled, and `mission passes show` names the reason `no_watched_task`.
+- Opening the page "Orchestrator" creates the hosted orchestrator, and every pass costs a turn of its session.
+  So a user who only opened the page gets no passes and pays for none.
+- There is no feature switch for this: the watched task itself is the start, and `mission passes pause` stops the passes at any time.
+- Follow-up: a stored mission record starts the schedule as well, and the page "Orchestrator" shows the state and the cost of the passes.
+
 ## Consequences
 
 - An older runner or guest applies the wider profile unchanged, because both apply the profile the hub sends (E-76); a running session gets the new types with its next start or resume.
