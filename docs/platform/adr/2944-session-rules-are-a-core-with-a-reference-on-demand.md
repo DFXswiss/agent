@@ -88,15 +88,18 @@ The sizes of the first step, the most of any combination of the switches, in lin
 - The three briefs at the end of the context (process analysis, hosted orchestrator, orchestrator session) are gone: the core holds a block for each of these roles, so a role is told once.
 - The line of the runner keeps naming the sections `Working mode: <name>`; the section "Working modes" of the core maps each name to its topic, and the section of `auto_merge` stays for now.
 
-The sizes with this step, with the index and without the briefs, in lines / bytes:
+The size now also counts the lines the runner adds to the context of a session, in their longest form for each session: the working modes, the rights profile, the size of the work VMs and, for a subagent, its own line.
+`tests/platform/images/test_harness_reference.py` takes them from the runner's own functions, so a longer line there counts as well.
+
+The sizes with this step, with the index and without the briefs, both columns with the lines of the runner, in lines / bytes:
 
 | Role | Before | After |
 | --- | --- | --- |
-| `main` | 1270 / 98111 | 1001 / 79382 |
-| `subagent` | 1270 / 98156 | 988 / 78145 |
-| `analysis` | 1303 / 99779 | 947 / 75230 |
-| `hosted` | 1407 / 111457 | 968 / 76988 |
-| `orchestrator` | 1310 / 101423 | 970 / 76953 |
+| `main` | 1273 / 100419 | 1004 / 81690 |
+| `subagent` | 1274 / 100846 | 992 / 80835 |
+| `analysis` | 1306 / 101306 | 950 / 76757 |
+| `hosted` | 1410 / 112780 | 971 / 78311 |
+| `orchestrator` | 1313 / 103145 | 973 / 78675 |
 
 ## Consequences
 

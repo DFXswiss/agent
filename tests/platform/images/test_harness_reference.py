@@ -20,7 +20,13 @@ from agent_guest import codex_runtime, harness, profiles, reference
 from agent_guest.mcp import load_tools
 from agent_guest.sandbox import settings
 from agent_guest.schema import SchemaSet
+from agent_hub.modes.catalog import CATALOG
 from agent_hub.profiles import model
+from agent_runner.modes import session_request as mode_request
+from agent_runner.profiles import model as runner_model
+from agent_runner.profiles import session_request as profile_request
+from agent_runner.subagents import rules as subagent_rules
+from agent_runner.workvm import session_request as workvm_request
 from tests.platform import harness_text
 
 ROOT = harness_text.ROOT
@@ -28,16 +34,20 @@ IMAGE = ROOT / "images" / "harness"
 SID = "01a1ee56-5e00-7003-8f1b-340691d99f03"
 TASK = "01a1ee56-5e00-7005-8f1b-340691d99f05"
 PARENT = "01a1ee56-5e00-7006-8f1b-340691d99f06"
-CONTEXT = harness.context_markdown(
+FACTS = harness.context_markdown(
     org=("01a1ee56-5e00-7001-8f1b-340691d99f01", "Example"),
     workgroup=("01a1ee56-5e00-7002-8f1b-340691d99f02", "Default", True),
     task=(TASK, "Fix the typo in the README of the example repository"),
     owner="Ada",
     rights="write",
-    limits=(5, 0, 0, 0),
+    limits=(5, 0, 0, 0, 20, 100),
     github="example-user",
 )
-"""The context the runner sends without a working mode: the size of a task's own facts is not the rules' matter."""
+"""The facts of the task the context starts with, in short values: their size is not the rules' matter."""
+MODES_ON = sorted(str(entry["name"]) for entry in CATALOG if not entry["test"])
+"""Every working mode a person can choose for a task, which no rule keeps from being on together."""
+WORK_VM_CPUS = 1
+"""The one cap of the work VMs the device state can name (`contracts/api/device-state.response.json`)."""
 
 
 def rights(name: str) -> dict[str, Any]:
@@ -48,6 +58,23 @@ def rights(name: str) -> dict[str, Any]:
 
 PROFILES: dict[str, dict[str, Any] | None] = {"none": None, **{name: rights(name) for name in sorted(model.BUILTIN)}}
 SESSIONS = [(depth, name) for depth in (0, 1) for name in PROFILES]
+
+
+def context(depth: int, profile: dict[str, Any] | None) -> str:
+    """The context as the runner sends it: the facts of the task and the lines its request amenders append, each from
+    the runner's own function in its longest form - all working modes on, the work VMs capped, a subagent on a current
+    guest - and in their order (`sessions.extensions`: by area)."""
+    lines = [mode_request.harness_line(MODES_ON)]
+    if profile is not None:
+        granted = runner_model.parse(profile)
+        assert granted is not None
+        lines.append(profile_request.harness_line(granted, depth))
+    if depth:
+        lines.append(subagent_rules.harness_line(PARENT, TASK))
+    lines.append(workvm_request.harness_line(WORK_VM_CPUS))
+    return "\n".join([FACTS.rstrip("\n"), *lines])
+
+
 COMBINATIONS = [
     frozenset(on)
     for count in range(len(harness.RULE_SWITCHES) + 1)
@@ -204,7 +231,7 @@ def test_a_session_reads_the_section_of_its_role_and_no_other(rules: harness.Rul
         assert "<!-- switch" not in text
         assert re.search(r"[^\n]\n## |\n\n\n", text) is None  # a block that goes takes its blank line with it
         assert {named for named, heading in SECTIONS.items() if heading in text} == {role} & set(SECTIONS)
-        rendered = harness.render(rules, facts(depth, profile), CONTEXT, switches=switches)
+        rendered = harness.render(rules, facts(depth, profile), context(depth, profile), switches=switches)
         assert rendered.startswith(text.rstrip("\n") + f"\n\n{harness.TOPICS_HEADING}\n")
 
 
@@ -220,7 +247,7 @@ def test_the_index_names_exactly_the_topics_the_session_can_read(
         reader = reference.Reader(rules, schemas, audience, switches)
         answered = {topic for topic in rules.topics if reference.topic(reader, topic)["found"]}
         assert answered == TOPICS[depth, name]
-        rendered = harness.render(rules, facts(depth, profile), CONTEXT, switches=switches)
+        rendered = harness.render(rules, facts(depth, profile), context(depth, profile), switches=switches)
         index = rendered[
             rendered.index(f"\n{harness.TOPICS_HEADING}\n") : rendered.index("\n# Context of this session\n")
         ]
@@ -234,7 +261,7 @@ def test_every_topic_is_in_the_index_of_a_role(rules: harness.Rules) -> None:
 
 
 def test_rules_without_a_topic_have_no_index() -> None:
-    assert harness.TOPICS_HEADING not in harness.render(harness.Rules("R\n", ""), facts(0, None), CONTEXT)
+    assert harness.TOPICS_HEADING not in harness.render(harness.Rules("R\n", ""), facts(0, None), context(0, None))
 
 
 @pytest.mark.parametrize(("depth", "name"), SESSIONS)
@@ -401,15 +428,16 @@ def test_no_text_points_to_what_its_reader_does_not_have(rules: harness.Rules) -
 
 SIZES = {
     # role: (lines, bytes)
-    "main": (1001, 79382),
-    "subagent": (988, 78145),
-    "analysis": (947, 75230),
-    "hosted": (968, 76988),
-    "orchestrator": (970, 76953),
+    "main": (1004, 81690),
+    "subagent": (992, 80835),
+    "analysis": (950, 76757),
+    "hosted": (971, 78311),
+    "orchestrator": (973, 78675),
 }
-"""The most the platform may put into a session of each role: rules, index of topics, context and tool list, without
-the task owner's personal rules and the organization's skills, in the worst combination of switches. The end state is a
-core of at most 200 lines and 24 000 bytes of rules per role (ADR-2944)."""
+"""The most the platform may put into a session of each role: rules, index of topics, context with the lines the
+runner adds (`context`) and tool list, without the task owner's personal rules and the organization's skills, in the
+worst combination of switches. The numbers rose once, when the lines of the runner were first counted (#3125); no text
+grew with it. The end state is a core of at most 200 lines and 24 000 bytes of rules per role (ADR-2944)."""
 SLACK = 1500
 """How far below its number a role may lie before the number has to follow (bytes): a small edit needs none."""
 ADVICE = (
@@ -437,7 +465,7 @@ def measured(rules: harness.Rules) -> dict[str, tuple[int, int]]:
     for depth, name in SESSIONS:
         profile = PROFILES[name]
         text = harness.addressed(rules.text, harness.Audience.of(depth, profile))
-        around = harness.render(harness.Rules("R\n", "", rules.topics), facts(depth, profile), CONTEXT)
+        around = harness.render(harness.Rules("R\n", "", rules.topics), facts(depth, profile), context(depth, profile))
         lines, size = largest(text)
         total = (lines + around.count("\n") - 1, size + len(around.encode()) - 2)
         role = role_of(depth, profile)
@@ -464,7 +492,7 @@ def test_the_measured_text_is_the_rendered_one(rules: harness.Rules) -> None:
     for depth, name in SESSIONS:
         profile = PROFILES[name]
         for switches in (frozenset(), harness.RULE_SWITCHES):
-            whole = harness.render(rules, facts(depth, profile), CONTEXT, switches=switches)
+            whole = harness.render(rules, facts(depth, profile), context(depth, profile), switches=switches)
             limit = SIZES[role_of(depth, profile)]
             assert whole.count("\n") <= limit[0]
             assert len(whole.encode()) <= limit[1]
