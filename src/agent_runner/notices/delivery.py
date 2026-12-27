@@ -6,7 +6,7 @@ import asyncio
 import re
 import time
 from collections.abc import Collection, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 from agent_runner.crypto.ids import uuid7, uuid7_ms
@@ -125,8 +125,9 @@ class Memory:
     reported: dict[Key, str] = field(default_factory=dict)
     """Notice and session -> the outcome the hub took: the same outcome is not reported twice for the same session; a
     notice the hub lists for another session is handed and reported anew."""
-    delivered: set[Key] = field(default_factory=set)
-    """Notices and sessions handed whose `delivered` the hub has not taken yet: reported again, not handed again."""
+    delivered: dict[Key, Notice] = field(default_factory=dict)
+    """The notices handed whose `delivered` the hub has not taken yet, each as it was handed: reported again so, not
+    handed again."""
     unreported: dict[Key, Notice] = field(default_factory=dict)
     """The handed notices of `REPORT_UNLISTED` whose `delivered` the hub has not taken yet, kept also after the hub no
     longer lists them, and reported with every fetch until the hub takes it or answers `404` (`report`), at most
@@ -546,7 +547,8 @@ async def accepted(context: Any, notice: Notice) -> bool:
     the platform prompt). The hub lists such a notice again when the `delivered` was lost - the report failed and the
     listing ended with the session's turn, the daemon restarted, or the guest's answer to the registration never came -
     and a new hand-over cannot tell it: the guest refuses an accepted prompt (`state_conflict`), so the notice would be
-    reported `held` at every turn end and never leave the hub's list. False without a deliverer."""
+    reported `held` at every turn end and never leave the hub's list. The store does not keep what the prompt covered,
+    only its ID, which the newest item names. False without a deliverer."""
     deliverer = deliverer_for(context)
     if deliverer is None:
         return False
@@ -585,7 +587,7 @@ async def report(context: Any, notice: Notice, outcome: str, *, stored: bool = F
         _line(context, f"report_failed id={notice.id} error={type(failed).__name__}")
         return
     kept.reported[key] = outcome
-    kept.delivered.discard(key)
+    kept.delivered.pop(key, None)
     kept.unreported.pop(key, None)
     kept.tries.pop(key, None)
     kept.not_before.pop(key, None)
@@ -613,7 +615,7 @@ async def run_once(context: Any) -> int:
     keep = listed | set(kept.unreported) | {binding.key for binding in held_over.values()}
     for gone in [key for key in kept.reported if key not in listed]:
         del kept.reported[gone]
-    kept.delivered &= keep
+    kept.delivered = {key: handed for key, handed in kept.delivered.items() if key in keep}
     now = _now()  # a refusal's time is kept whatever page its binding is on, until it passed
     for gone in [key for key, until in kept.not_before.items() if key not in keep and until <= now]:
         del kept.not_before[gone]
@@ -630,10 +632,11 @@ async def run_once(context: Any) -> int:
 async def _listed(context: Any, kept: Memory, notice: Notice, binding: Notice | None) -> None:
     """One notice the hub lists (`run_once`): reported again when handed before, settled - or registered once more -
     when its platform prompt is bound (`binding`), `delivered` without a hand-over when the session took it before
-    (`accepted`), else handed; a `REGISTERED` hand-over is reported only once settled."""
+    (`accepted`; then for the item that names the prompt alone), else handed; a `REGISTERED` hand-over is reported
+    only once settled."""
     if notice.key in kept.delivered:
-        # as it was handed: an older note that arrived late may stand in `covers` by now, and the session has not got it
-        notice = kept.unreported.get(notice.key, notice)
+        # as it was handed: an older item that arrived late may stand in `covers` by now, and the session has not got it
+        notice = kept.delivered[notice.key]
         outcome: str | None = DELIVERED
     elif binding is not None:
         outcome = await settled(context, notice)
@@ -642,7 +645,12 @@ async def _listed(context: Any, kept: Memory, notice: Notice, binding: Notice | 
     elif _overlaps(kept, notice):
         return
     else:
-        outcome = DELIVERED if await accepted(context, notice) else await hand(context, notice)
+        if await accepted(context, notice):
+            # only what names the prompt was surely in it: an item that arrived later stands in `covers` under the same
+            # prompt ID, so the hub lists every other one again under a prompt of its own
+            notice, outcome = replace(notice, covers=(notice.id,)), DELIVERED
+        else:
+            outcome = await hand(context, notice)
         if outcome == REGISTERED:
             outcome = None
         else:
@@ -666,7 +674,7 @@ def _overlaps(kept: Memory, notice: Notice) -> bool:
 
 def _delivered(kept: Memory, notice: Notice, outcome: str) -> None:
     if outcome == DELIVERED:
-        kept.delivered.add(notice.key)
+        kept.delivered[notice.key] = notice
         if notice.kind in REPORT_UNLISTED:
             kept.unreported[notice.key] = notice
 
@@ -708,7 +716,7 @@ async def _report_unlisted(context: Any, kept: Memory, listed: set[Key]) -> None
         if kept.tries[key] > UNREPORTED_TRIES:
             # the hub keeps refusing it: given up, so the memory stays bounded (`UNREPORTED_TRIES`)
             del kept.unreported[key], kept.tries[key]
-            kept.delivered.discard(key)
+            kept.delivered.pop(key, None)
             kept.not_before.pop(key, None)
             _line(context, f"report_given_up id={notice.id}")
             continue

@@ -5087,6 +5087,8 @@ The `delivered` of a job of the coordinator, of an answer to a turn end and of a
 longer lists it, as its session works.
 A notice the hub lists although its session accepted the prompt before (`runner.platform_prompt.accepted_at`) is not
 handed again and reported `delivered`: the guest refuses an accepted prompt, so the notice would stay `held` forever.
+That report covers only the item that names the prompt, since another one may have arrived after it; the hub lists the
+others again.
 Since P4 the notices of monitors to the owner's hosted orchestrator come only this way: the section `monitor` of the
 device state no longer lists them, and the reconcile step `monitor` no longer hands them.
 

@@ -1,10 +1,9 @@
 """A notice whose session took the prompt but whose `delivered` was lost still reaches the hub (ADR-1417 section 5).
 
-The case of 2026-12-27: a job `quick_checks` was handed at 09:38, the session did it and ended its turn at 09:47, and
-the hub never learned of the delivery. The hub lists a job only while its session has ended its turn, so the listing
-ended with the hand-over and the lost report was forgotten. At each later turn end the job was handed again, the guest
-refused the prompt it had accepted (`state_conflict`), and the device reported `held` - for three hours, while the
-undelivered job held the task's other pull requests (`agent_hub.coordinator.store._one_job`).
+The hub lists a job only while its session has ended its turn, so the listing ends with the hand-over, and a lost report
+was forgotten with it. At each later turn end the job was handed again, the guest refused the prompt it had accepted
+(`state_conflict`), and the device reported `held`, while the undelivered job held the task's other pull requests
+(`agent_hub.coordinator.store._one_job`).
 
 Every case runs `delivery.run_once` with the real hand-over on the runner's store; only the guest, the session's VM and
 the hub are stood in for.
@@ -14,6 +13,7 @@ from __future__ import annotations
 
 import asyncio
 from typing import Any
+from uuid import UUID
 
 import pytest
 from psycopg_pool import AsyncConnectionPool
@@ -42,6 +42,8 @@ JOB = {"id": KEY, "kind": "coordinator", "session_id": MAIN, "prompt_id": PROMPT
 LOST = (HubRefusal(503, "unavailable"), HubTransportError("unreachable"))
 KINDS = ("coordinator", "pull", "supervision", "monitor")
 TAKEN = {"state": "delivered"}
+LATE = str(UUID(int=UUID(KEY).int ^ 1))
+"""An older item that reached the hub after the prompt was handed."""
 
 
 def _listed(kind: str) -> list[Any]:
@@ -128,6 +130,30 @@ def test_a_notice_its_session_took_is_reported_delivered_when_the_hub_lists_it_a
         await _ended(pool)
         assert await delivery.run_once(_context()) == 1  # a daemon after its restart: nothing in its memory
         assert _outcomes(found) == ["delivered", "delivered"]
+        assert (len(env.prompts), env.refused) == (1, 0)
+
+    _run(store_dsn, body)
+
+
+@pytest.mark.parametrize("restarted", [True, False], ids=["restarted", "same daemon"])
+@pytest.mark.parametrize("kind", ["note", "monitor"])
+def test_an_item_that_arrived_after_the_hand_over_is_never_reported_delivered(
+    store_dsn: str, rig: Any, hub: Any, kind: str, restarted: bool
+) -> None:
+    """The ID and the prompt ID are those of the newest item, so an older one that arrives late joins `covers` under the
+    same prompt: the session never got it, and the hub must list it again."""
+
+    async def body(pool: AsyncConnectionPool[Any]) -> None:
+        env = Once(pool)
+        rig(Locking(env))
+        grown = [{**JOB, "kind": kind, "covers": [KEY, LATE]}]
+        found = hub([_listed(kind), grown], [HubRefusal(503, "unavailable"), TAKEN])
+        await _idle(pool)
+        ctx = _context()
+        assert await delivery.run_once(ctx) == 1
+        await _ended(pool)
+        assert await delivery.run_once(_context() if restarted else ctx) == 1
+        assert [(body["outcome"], body["covers"]) for body in found.reports] == [("delivered", [KEY])] * 2
         assert (len(env.prompts), env.refused) == (1, 0)
 
     _run(store_dsn, body)
