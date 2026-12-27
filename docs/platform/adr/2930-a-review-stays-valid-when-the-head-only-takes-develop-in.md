@@ -105,8 +105,9 @@ Amended by [ADR-3245](3245-two-branches-never-conflict-in-a-result-list.md) (202
     It is judged by its rows (`agent_hub.pulls.own_change.rows_kept`).
     A row the pull request did not change is that of the base branch, and one only the pull request changed is its own.
     Of a row both sides changed, a list whose kind a script resolves holds what the script makes of it.
+    Two counts of requests of one time are the exception: the script asks the list of measurements beside them, so the row of either side stands there.
     In every other CSV file the row of either side stands there.
-    A lost row, a row of neither side, or another header is another change.
+    A lost row, a row of neither side, or a changed first row is another change.
 21. The kinds the platform merges by itself stand in `agent_runner.github.merge_lists.FORMS` alone ([ADR-3037](3037-the-platform-merges-the-generated-lists-by-their-rows.md)); a test holds the hub's rule to what that merge writes.
 22. No place asks for a new Review 1 of such a head: Ready, the start of the checks, the coordinator's review jobs, the merge conditions, `agent/approval` and the page of the pull request all read the carried record.
     A test per place fails when one still does.
@@ -115,7 +116,29 @@ Amended by [ADR-3245](3245-two-branches-never-conflict-in-a-result-list.md) (202
 24. The rule is defined in `docs/a38.md` (section "Review records") alone, for every repository; another repository only refers to it.
 
 What stays uncovered: a CSV file both sides added under the same path, one that was renamed or got another mode, and one GitHub gives no text of (over 1 MB) get a new review.
-The order of the rows is not compared.
+The same holds for some correct resolutions the hub cannot prove:
+- a list of measurements in which only one side changed a row and set it back, or a list of requests whose script takes a count out: the hub expects the row of that side, or the count;
+- a CSV file whose rows cannot be told apart, because one stands there twice: it keeps the reviews only when every changed row of both sides is there, and where both changed how often one row stands, either count may stand;
+- a CSV file, except a list of results, in which both sides took the same row out and put different ones in;
+- a CSV file, except a list of results, in which both sides added a row of the same name with other values: these may be one row or two;
+- a list of results in which both sides changed a row, be it only its `ignored_until`, and one of the two times has another form than its script writes: UTC with a `T` and a `Z`, whole seconds for a run and also milliseconds for a measurement; the same holds for a duration of a measurement that is no number;
+- a CSV file whose first row one side changed, added or moved: nobody can tell a header from a row; only a list of runs or measurements may get or lose its column `ignored_until`;
+- a file both sides changed with only blank or repeated lines between the two changes.
+
+What names a row and which script judges it is read from the two sides and their merge base, never from the new head.
+So a file that holds both rows of a conflict gets a new review.
+That includes a row one side changed beside the rows the other side put in when it took that row out: one of them may be the same row renamed.
+Without that changed row the reviews stay: of a row one side renamed and the other changed, as in a file whose first column holds the value, the renamed one may stand alone.
+Of a row one side took out without putting others in and the other changed, the changed row may stand or none, because no row says which side is right.
+A blank first line or a carriage return neither side has gets a new review as well.
+A list of runs or measurements keeps the column `ignored_until` while one side has it, as its script does, and a row may carry the time without the column.
+A script judges only a file whose whole header is one its lists have and whose rows all have its width on both sides, else the row of either side stands as in every other CSV file, and of a row both sides changed a time counts only in the form the script writes.
+In every other CSV file a value more or less makes another row.
+Two measurements of the same millisecond are of one time, as the script writes and compares them.
+Of a measurement both sides changed, the newer row stands, as the script keeps it.
+The platform's own merge of such a list keeps the row of the only side that measured instead, also an older one ([ADR-3037](3037-the-platform-merges-the-generated-lists-by-their-rows.md)).
+It merges a list as a whole or not at all, so such a row stands only in a list that is the platform's result in every row: every time has milliseconds, and no row was measured by both sides.
+The order of the other rows is not compared.
 The harm accepted with it: where code reads a CSV file as its data or configuration, a resolution can take the row of either side without a review; the checks at the new head are what covers it.
 
 ## Alternatives not taken

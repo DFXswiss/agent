@@ -55,7 +55,7 @@ class GitHub:
     refused: dict[str, int] = field(default_factory=dict)
     writes: list[str] = field(default_factory=list)
     asked: list[str] = field(default_factory=list)
-    unverified: set[str] = field(default_factory=set)
+    kept: str | None = None
     seen: results.Seen = field(default_factory=lambda: results.Seen(CORE))
 
     def __post_init__(self) -> None:
@@ -70,6 +70,10 @@ class GitHub:
     def repository(self, _org: str, name: str) -> writer.Repository:
         self.seen = results.Seen(CORE)  # each has a client of its own
         return writer.Repository(self, name)
+
+    def keep(self, commit: str) -> None:
+        """What the hub keeps of a pass, for the tests without its database."""
+        self.kept = commit
 
     def branch(self) -> Commit:
         return self.commits[self.refs[results.BRANCH]]
@@ -117,11 +121,9 @@ class GitHub:
             return found({"object": {"sha": head}}) if head else SimpleNamespace(status=404, data={})
         if rest.startswith("git/commits/"):
             commit = rest.removeprefix("git/commits/")
-            verification = {"verified": commit not in self.unverified}
             held = self.commits[commit]
             parents = [{"sha": sha} for sha in held.parents]
-            tree = {"sha": self._tree(held.files)}
-            return found({"tree": tree, "parents": parents, "message": held.message, "verification": verification})
+            return found({"tree": {"sha": self._tree(held.files)}, "parents": parents, "message": held.message})
         if rest.startswith("contents/"):
             place = rest.removeprefix("contents/") + "/"
             below: dict[str, dict[str, str]] = {}

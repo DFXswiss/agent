@@ -1195,9 +1195,11 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
      owner: "alle workspace mitglieder müssen alles aus diesem workspace sehen") the bar counts the total use of the
      subscriptions the page lists – every use of the user's own ones and every use of the workspace's (another owner's
      the user's sessions may use through the user's organizations) by the sessions of those organizations – and is split
-     into one stacked part per line of the course: "DFX Workspace · Claude", "View only · Claude", in the course's
+     into one stacked part per line of the course (category and provider): "DFX Workspace · Claude", "DFX Workspace · ChatGPT", "View only · Claude", in the course's
      colours and order, named so in the legend, the tooltip and the data table (one column per line); the user's own use
-     of subscriptions the page does not list is a last part of its own, "Other subscriptions (your use)".
+     of subscriptions the page does not list follows as the last parts, one per provider: "Other subscriptions (your use) · Claude".
+     Each part is named after the provider the hub sends with it, one the page has no name for by its ID, so a further provider needs no change of the chart (SUB-HOURS-PROVIDER).
+     The chart names six series colours, whose first four are those of the course, so with up to six parts no two share one.
      The note behind
      the (i) beside the title (`subscriptions.hours.note`) says so; a token file of a platform device adds nothing (no rows of use; the chart of the whole workspace below, ADR-896 §8, counts it as pool).
      The
