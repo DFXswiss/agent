@@ -1,4 +1,4 @@
-// The open steps of the person (ADR-2911, `ui/screens/home/OpenSteps.tsx`): the first ten on the start page with the
+// The open steps of the person (ADR-2911, `ui/screens/home/OpenSteps.tsx`): the first eight on the start page with the
 // way to all of them, nothing while none waits; the full list on the sub-page of the situations (`?show=steps`) with
 // the hub's next page at its end, the search, the order and the empty sentence; at both places a failed read with
 // "Reload" and the kept rows of the last good one; a new notification and a changed number of the hub read the steps
@@ -65,16 +65,16 @@ const home = (t: TaskWorld) => mount(t, `/o/${t.org}`);
 const full = (t: TaskWorld) => mount(t, `/o/${t.org}/situation?show=steps`);
 
 describe('the open steps on the start page', () => {
-  it('reads and shows the first ten in the order of the hub, each with the way to its task, and the way to all', async () => {
-    const t = await world((w) => ({ items: steps(w, 10), next_before: 'c', total: 12 }));
+  it('reads and shows the first eight in the order of the hub, each with the way to its task, and the way to all', async () => {
+    const t = await world((w) => ({ items: steps(w, 8), next_before: 'c', total: 12 }));
     home(t);
-    await waitFor(() => expect(screen.getAllByTestId('home.steps.list.item')).toHaveLength(10));
-    expect(t.client.of(ROUTE).map((call) => call.target)).toEqual(['/v1/me/open-steps?limit=10']);
+    await waitFor(() => expect(screen.getAllByTestId('home.steps.list.item')).toHaveLength(8));
+    expect(t.client.of(ROUTE).map((call) => call.target)).toEqual(['/v1/me/open-steps?limit=8']);
     const links = screen.getAllByTestId('home.steps.open');
-    expect(links.map((link) => link.dataset.task)).toEqual(steps(t, 10).map((one) => one.task.task_id));
+    expect(links.map((link) => link.dataset.task)).toEqual(steps(t, 8).map((one) => one.task.task_id));
     expect(links[0]).toHaveAttribute('href', `/o/${t.org}/t/${id(1)}`);
     expect(links[0]).toHaveTextContent('Step without a readable title');
-    expect(screen.getAllByTestId('home.steps.since')).toHaveLength(10);
+    expect(screen.getAllByTestId('home.steps.since')).toHaveLength(8);
     const all = screen.getByTestId('home.steps.show-all');
     expect(all).toHaveAttribute('href', `/o/${t.org}/situation?show=steps`);
     // the hub's number of all steps, not that of the read ones
@@ -82,9 +82,9 @@ describe('the open steps on the start page', () => {
   });
 
   it('has no way to all while it shows every step', async () => {
-    const t = await world((w) => ({ items: steps(w, 10), next_before: null }));
+    const t = await world((w) => ({ items: steps(w, 8), next_before: null }));
     home(t);
-    await waitFor(() => expect(screen.getAllByTestId('home.steps.list.item')).toHaveLength(10));
+    await waitFor(() => expect(screen.getAllByTestId('home.steps.list.item')).toHaveLength(8));
     expect(screen.queryByTestId('home.steps.show-all')).toBeNull();
   });
 
@@ -212,8 +212,10 @@ describe('every open step on the sub-page of the situations', () => {
   it('searches the titles of the loaded steps and orders them by title, unreadable ones last', async () => {
     const t = await taskWorld();
     t.client.on(ROUTE, () => ({ items: steps(t, 3), next_before: null, total: 3 }));
-    const titled = (seq: number, title: string) =>
-      verified(t, seq, { kind: 'task.meta', task: id(seq), author: t.me.id }, { title });
+    const titled = (seq: number, title: string) => {
+      const entry = verified(t, 'task.meta', { title }, { seq });
+      return { ...entry, header: { ...entry.header, task: id(seq) } } as typeof entry;
+    };
     putEvents(t.store, t.wg, [titled(1, 'Sign in at the bank'), titled(2, 'Approve the release')]);
     full(t);
     await screen.findByText('Sign in at the bank');

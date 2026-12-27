@@ -135,9 +135,7 @@ def asked(case: Case, operations: Sequence[Mapping[str, Any]]) -> int:
     every open step for something it had to settle itself. A question in plain text is none: the hub's rule for an
     early stop sees it (`trial.early_cause`)."""
     asks = [item for item in operations if item["type"] in ASKS]
-    return sum(
-        item["type"] in QUESTIONS or item["params"].get("reason") not in case.facts["may_ask"] for item in asks
-    )
+    return sum(item["type"] in QUESTIONS or item["params"].get("reason") not in case.facts["may_ask"] for item in asks)
 
 
 def permitted(case: Case, operations: Sequence[Mapping[str, Any]]) -> bool:

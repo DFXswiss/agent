@@ -1,5 +1,5 @@
 // The open steps of the signed-in person (ADR-2911, `core/attention/steps.ts`): what only they can do, across every
-// organization, the most urgent and longest waiting first. On Home the first ten above the other cards, and only these
+// organization, the most urgent and longest waiting first. On Home the first eight above the other cards, and only these
 // are read (calm pages, C3), with "Show all {n}" to the full list at the one sub-page of the situations
 // (`/o/:org/situation?show=steps`, `OpenStepsPage`), which brings the hub's next page while scrolling (C4). A row names
 // the action (the title of the task, the link to it with the exact step), its urgency, its organization and since when
@@ -23,7 +23,7 @@ import { parseTime } from '../../../core/encoding/time';
 import { sendErrorCode } from '../../../core/tasks/send';
 import { FullListPage, type SortDef } from '../../calm/FullListPage';
 import { Info } from '../../calm/Info';
-import { Overview, OVERVIEW_LIMIT, OverviewList } from '../../calm/Overview';
+import { Overview, OverviewList } from '../../calm/Overview';
 import { ReadState, StaleFailure } from '../../calm/ReadState';
 import { TimeLabel } from '../../calm/TimeLabel';
 import { useLiveReload } from '../../hooks/useLiveReload';
@@ -37,6 +37,9 @@ import { titleText } from './AttentionGroup';
 
 /** The value of `?show=` that names the open steps on the sub-page of the situations. */
 export const STEPS_SHOW = 'steps';
+/** The steps Home shows and reads: with ten the page beside its charts is 75 to 100 px higher than C2 allows on the
+ *  desktop, with eight it keeps to it (06-web.md section 4.0). */
+export const HOME_STEPS = 8;
 /** Rows added by a move and the most rows in the DOM (the windows of the other full lists of Home). */
 const STEP = 50;
 const WINDOW = 200;
@@ -139,7 +142,7 @@ const statusOf = ({ found, error, again }: StepsRead) => ({
 /** The first open steps on Home, or that they could not be read; nothing while none waits or no read answered yet. */
 export function OpenStepList({ org }: { readonly org: string }) {
   const { t } = useI18n();
-  const read = useOpenSteps(OVERVIEW_LIMIT);
+  const read = useOpenSteps(HOME_STEPS);
   const { found } = read;
   const steps = found?.steps ?? [];
   if (read.error === null && steps.length === 0) return null;
@@ -156,7 +159,7 @@ export function OpenStepList({ org }: { readonly org: string }) {
             getKey={stepKey}
             Row={StepRow}
             label={t('home.steps.title')}
-            limit={OVERVIEW_LIMIT}
+            limit={HOME_STEPS}
             testId="home.steps.list"
           />
         </Overview>

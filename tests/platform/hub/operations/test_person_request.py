@@ -235,6 +235,9 @@ def test_a_step_stays_in_the_list_while_an_agent_works_on_it_and_its_end_is_told
     event = ops.scene.wg_event(owner, "prompt", task=task, scope_id=desk.wg, wg=desk.wg)
     assert owner.browser.post(f"/v1/tasks/{task}/prompts", json={"event": event}).status_code == 200
     [(worker,)] = desk.rows("SELECT id::text FROM hub.session WHERE task_id = %s", task)
+    # the device took it up
+    placed = "UPDATE hub.session SET device_id = %s, state = 'agent_starting' WHERE id = %s"
+    desk.execute(placed, ops.scene.device.id, worker)
     ended = [("working", None, []), ("idle", None, ["task.idle"]), ("failed", "oom", ["task.failed", "task.idle"])]
     for state, reason, told in ended:
         ops.hub.clock.advance(30)
@@ -243,7 +246,9 @@ def test_a_step_stays_in_the_list_while_an_agent_works_on_it_and_its_end_is_told
         assert desk.rows(record, task) == [kept], state
         steps = owner.browser.get("/v1/me/open-steps").json()["items"]
         assert [row["task"]["task_id"] for row in steps] == [task], state
-        ends = [kind for kind in ("task.failed", "task.idle") for note in _notes(owner, kind) if note["task_id"] == task]
+        ends = [
+            kind for kind in ("task.failed", "task.idle") for note in _notes(owner, kind) if note["task_id"] == task
+        ]
         assert ends == told, state
     assert len([note for note in _notes(owner, "task.attention") if note["task_id"] == task]) == 1
 

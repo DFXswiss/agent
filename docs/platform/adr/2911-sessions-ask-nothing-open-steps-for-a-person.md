@@ -57,7 +57,7 @@ It amends [ADR-076](076-situation-view-and-attention-categories.md) section 3 (n
 6. **One list.**
    `GET /v1/me/open-steps` lists the tasks that wait for the caller by name in every organization and workgroup they read, by urgency and within it the longest waiting first.
    It reads the attention records that exist; there is no second store and no second notification.
-   - The start page shows the first ten above the other cards; every step stands on the existing sub-page of the situations (`/o/:org/situation?show=steps`).
+   - The start page shows the first eight above the other cards; every step stands on the existing sub-page of the situations (`/o/:org/situation?show=steps`).
    - The agent tool prints them with `agent-platform status --steps`.
    - A step also counts in "Waiting for you" of its organization, as every task that waits for a person does; that card is a part of the reader's tasks, this list is what only they can do.
 7. **A security message is seen at once.**
