@@ -140,7 +140,7 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - State: done
 - Action: task-consumption
   - Screen: screens/task (tab "Consumption": what the task consumed – the USD equivalent at market prices per resource and session, tokens per model, the comparison value (the charges are on the tab "Costs", ADR-642), runtime of sessions, work VMs and Macs, CPU and memory, the times of test runs with the reserved capacity, stored work VM jobs – with the breakdown per session, work VM,
-    and test run, each session with the Claude subscriptions that served it (ADR-103 §5); the one-glance line of the tab "Details"; ADR-477)
+    and test run, each session with the subscriptions that served it (ADR-103 §5); the one-glance line of the tab "Details"; ADR-477)
   - Command: `task usage --task`
   - State: done
 - Action: task-order-consumption
@@ -960,7 +960,7 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Command: `audit --org --task --action`
   - State: done
 - Action: session-view
-  - Screen: screens/session (also the Claude subscriptions that served the session with their figures and the one in use now, ADR-103 §5)
+  - Screen: screens/session (also the subscriptions that served the session with their provider, their figures and the one in use now, ADR-103 §5)
   - Command: `session show --session`
   - State: done
 - Action: session-workvm
@@ -1502,7 +1502,7 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Command: `api GET /v1/orgs/{org}/pulls/open-counts`, `api GET /v1/orgs/{org}/pulls/open-list`, `api GET /v1/orgs/{org}/pulls/open-history`, `api GET /v1/orgs/{org}/pulls/open-all`
   - State: done
 - Action: github-owner
-  - Screen: screens/github-owner (the overview page of a GitHub owner at `/github/:owner` and its full lists `/tests`, `/endpoints` and `/ignored`: the maintained repositories with their pull requests by state, the CI of their branches, what holds a release, and the test runs and endpoints that are red, due, ignored or over 100 ms; live; ADR-2895)
+  - Screen: screens/github-owner (the overview page of a GitHub owner at `/github/:owner` and its full lists `/tests`, `/endpoints` and `/ignored`: the maintained repositories with their pull requests by state, the CI of their branches, what holds a release, the test runs and endpoints that are red, due, ignored or over 100 ms, and what each repository ignores; live; ADR-2895, ADR-3234)
   - Command: `api GET /v1/orgs/{org}/github/{owner}`, `api GET /v1/orgs/{org}/github/{owner}/entries`
   - State: done
 - Action: pull-overview-setting

@@ -819,6 +819,11 @@
           ],
           "additionalProperties": false
         },
+        "mirror_target": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$",
+          "description": "for a github.get_pull_request, github.list_reviews, github.get_checks, github.get_job_logs (with number or ref) or github.list_pull_requests that passed the local checks, only to a hub with limits.api >= 17 (ADR-2032 S9): what the operation reads, as the SHA-256 in hex of the repository (owner/name) in lower case, a line feed, number, ref or repository, a line feed, and the number, the ref or nothing. The hub keeps it with the operation, and the routes GET /v1/device/github-mirror/... answer the operation for that alone; absent: they answer it nothing (reason access) and the device reads GitHub"
+        },
         "pull_page": {
           "type": "object",
           "description": "for a github.create_pull_request, and a github.update_pull_request that changes body, that passed the local checks, only to a hub with limits.api >= 11 whose device state publishes limits.pull_page_link exactly true; with the switch off, absent or of any other value the registration names nothing of it (PR-2279, the link at the top of the pull request text of docs/platform/pull-request-records.md): the repository (owner/name) as the session named it, in plaintext because the hub never sees the parameters. The hub answers the address prefix of the pull request page (pull_page of the answer) while its switch pull_page_link is on and the repository is a listed, coordinated repository of the task's organization; absent: the hub answers nothing of it and the device writes the text as before",

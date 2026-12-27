@@ -17,7 +17,7 @@ afterwards, `vm.cli.existing_store`); it makes no hub request. Facts, one per li
     runner.status.goldens count=<n> bytes=<n> unused=<n> unused_bytes=<n> min_guest=<v> vms_unsupported=<n>
     runner.status.pool size=<n> ready=<n> warm=on|off|unknown|unreadable    (the hub's pool.session while its switch
         `warm_vm_pool` is on, else 0; ADR-1824, ADR-820)
-    runner.capacity budget_mib=… used_mib=… slots_total=… slots_free=… pool_ready=… capacity_low=yes|no
+    runner.capacity budget_mib=… used_mib=… pool_ready=… capacity_low=yes|no
     runner.status.workvm slots=… held=… free=… stopped=… waiting=… oldest_wait_s=… memory_free_mib=…
         load_pct=… load_max_pct=… disk_used_gib=…   (with a store)
 
@@ -240,16 +240,16 @@ def cmd_status(_args: argparse.Namespace, ctx: Any) -> int:
     physical = capacity_module.physical_memory_mib()
     held = capacity_module.SLOT_STATES
     try:
-        vm_memory_mib: int | None = config.vm_pool_memory_mib
+        vm_memory_mib = config.vm_pool_memory_mib
         pool_size = config.pool_size
     except decisions.DecisionMissing as missing:
-        # no decision of the hub yet (ADR-820): the device keeps no pool and counts no slots in a size of its own
+        # no decision of the hub yet (ADR-820): the device keeps no pool
         out.fact("status.decisions", {"missing": missing.field})
-        vm_memory_mib, pool_size = None, 0
+        vm_memory_mib, pool_size = 0, 0
     capacity = capacity_module.compute(
         physical_mib=physical,
         reserve_mib=config.memory_reserve_mib,
-        vm_memory_mib=0 if vm_memory_mib is None else vm_memory_mib,
+        vm_memory_mib=vm_memory_mib,
         vms=slots,
     )
     warm = state.get(WARM_POOL_KEY, "unknown")  # the hub's switch as the daemon applied it last (ADR-1824)
@@ -259,8 +259,6 @@ def cmd_status(_args: argparse.Namespace, ctx: Any) -> int:
         {
             "budget_mib": capacity.budget_mib,
             "used_mib": capacity.used_mib,
-            "slots_total": "unknown" if vm_memory_mib is None else capacity.slots_total,
-            "slots_free": "unknown" if vm_memory_mib is None else capacity.slots_free,
             "pool_ready": capacity.pool_ready,
             "capacity_low": capacity.capacity_low,
         },

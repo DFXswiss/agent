@@ -41,13 +41,25 @@
             },
             "minProperties": 1,
             "additionalProperties": false
+          },
+          "markers": {
+            "description": "the tests the code of the repository skips; null unless the state skipped was asked for",
+            "anyOf": [
+              {
+                "$ref": "org-github.response.json#/$defs/ignored_cell"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
           "repo",
           "read_at",
           "problem",
-          "lists"
+          "lists",
+          "markers"
         ],
         "additionalProperties": false
       }

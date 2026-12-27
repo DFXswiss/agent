@@ -122,12 +122,12 @@ the RAM above the reserve: `memory` - the RAM really free (`memory_measured_free
 free, but the room the promise leaves (`memory_free_mib` below the measured figure) is not; `queued` - the work and CI
 VMs waiting in the device's queue leave too little once they have their RAM (alone when the RAM itself is free). A
 runner before CAPACITY-STATE reports only `memory_free_mib`, already less its queue: `memory` then means that figure. A
-runner that reports no free memory: `slots` - `vm_slots_free` is under 10 % of `vm_slots_total` (a device without them
-is low). The warning is shown and decides no placement; `promised` and `slots`, a promise and a count, decide nothing
-anywhere (`Capacity.ram_short` is what the moves of ADR-631 and ADR-1284 read).
+device whose stored capacity holds no `memory_free_mib`: `unreported` - the hub knows nothing about its free RAM and
+says so (contracts/changes/VM-SLOTS.md). The warning is shown and decides no placement; `promised` and `unreported`, a
+promise and a missing report, decide nothing anywhere (`Capacity.ram_short` is what the moves of ADR-631 and ADR-1284
+read).
 Every device list serves the warning with its reasons and the figures behind it, and the load (`Capacity.fields`:
-`capacity_low`, `capacity_reasons`, `memory_use`, `load`, `session_limit`), so no client judges the inputs a second
-time.
+`capacity_low`, `capacity_reasons`, `memory_use`, `load`), so no client judges the inputs a second time.
 """
 
 from __future__ import annotations
@@ -199,7 +199,7 @@ REUSE_JOIN, REUSE_AWAIT, REUSE_RESTART, REUSE_NONE, REUSE_LAST = range(5)
 """What a new session uses on a device, the first that applies (`Fit.reuse`, ADR-3028)."""
 NEW_VM_ELSEWHERE = "running_vm_elsewhere"
 """The point a device fails on in the placement log while another one has a VM the session joins (point 5a)."""
-CAPACITY_KEYS = ("vm_memory_budget_mib", "vm_memory_used_mib", "vm_slots_total", "vm_slots_free", "pool_ready")
+CAPACITY_KEYS = ("vm_memory_budget_mib", "vm_memory_used_mib", "pool_ready")
 OPTIONAL_KEYS = (
     "cpus",
     "memory_total_mib",
@@ -207,8 +207,6 @@ OPTIONAL_KEYS = (
     "vms_running",
     "sessions_active",
     "work_vms_running",
-    "sessions_per_vm",
-    "vms_max",
     "memory_free_mib",
     "memory_measured_free_mib",
     "memory_promised_mib",
@@ -233,7 +231,9 @@ OPTIONAL_KEYS = (
 (`LOAD_KEYS`) is
 not among them: it is stored in `hub.device_load` and on the device's two load columns, never in `device.capacity`
 (`agent_hub.stream.presence.heartbeat`). Neither are `cpu_load_pct` and `cpu_load_max_pct` (the load average and the
-bound of ADR-626): a stored capacity that still holds them gives no figure (ADR-819 section 3)."""
+bound of ADR-626): a stored capacity that still holds them gives no figure (ADR-819 section 3). The same holds for the
+VM slots and the two VM limits of an older runner, stored before the hub dropped them (contracts/changes/VM-SLOTS.md):
+a stored capacity that still holds them is read without them."""
 LOW_DIVISOR = 10
 """A memory figure is short below a tenth of the RAM above the reserve (the runner's `LOW_FRACTION`)."""
 REASON_MEMORY = "memory"
@@ -243,9 +243,10 @@ REASON_PROMISED = "promised"
 REASON_QUEUED = "queued"
 """The work and CI VMs waiting in the device's queue leave less than a tenth free once they have their RAM (named beside
 `memory` and `promised` as well; alone it means the RAM is free and promisable, but taken by the queue)."""
-REASON_SLOTS = "slots"
-"""A runner that does not report its free memory (before DEVICE-CPU): less than a tenth of its VM slots are free."""
-CAPACITY_REASONS = (REASON_MEMORY, REASON_PROMISED, REASON_QUEUED, REASON_SLOTS)
+REASON_UNREPORTED = "unreported"
+"""The device reported no free memory (`memory_free_mib`; a runner before DEVICE-CPU, or no heartbeat yet): the hub does
+not know whether it is short. It stands alone, says nothing about the RAM and decides nothing."""
+CAPACITY_REASONS = (REASON_MEMORY, REASON_PROMISED, REASON_QUEUED, REASON_UNREPORTED)
 """Every reason of the capacity warning, in the order a device's reasons are listed (`Capacity.reasons`)."""
 STRAIN_QUEUE = "queue"
 """Work or CI VMs wait in the device's queue for their RAM (`memory_queued_mib` above 0)."""
@@ -259,7 +260,7 @@ STRAINS = (STRAIN_QUEUE, STRAIN_MEMORY, STRAIN_DISK)
 """Every strain of a device, in the order `Capacity.strain` lists them (module docstring, point 7 of its list)."""
 WORK_DISK_MIN_MIB = disk_gib(SIZES[0], SOLD) * 1024
 """The disk of the smallest work VM of the class sold (1 core, 15 GiB): the bound of `STRAIN_DISK`."""
-CAPACITY_FIELDS = ("capacity", "capacity_low", "capacity_reasons", "memory_use", "load", "session_limit")
+CAPACITY_FIELDS = ("capacity", "capacity_low", "capacity_reasons", "memory_use", "load")
 """The fields `Capacity.fields` gives every device row of the API."""
 MAX_COUNT = 9007199254740991
 """The largest `count` of the contracts (2^53 - 1)."""
@@ -383,11 +384,7 @@ class Capacity:
 
     vm_memory_budget_mib: int = 0
     vm_memory_used_mib: int = 0
-    vm_slots_total: int = 0
-    vm_slots_free: int = 0
     pool_ready: int = 0
-    sessions_per_vm: int = 0
-    """Occupying sessions per VM an older runner reports; 0 = none. Shown (`session_limit`), decides nothing."""
     disk_free_mib: int | None = None
     optional: Mapping[str, int] = field(default_factory=dict)
     """The reported optional counters and settings (for the device lists)."""
@@ -399,7 +396,6 @@ class Capacity:
         optional = {key: counters.count(found[key]) for key in OPTIONAL_KEYS if key in found}
         return cls(
             **{key: counters.count(found.get(key)) for key in CAPACITY_KEYS},
-            sessions_per_vm=optional.get("sessions_per_vm", 0),
             disk_free_mib=optional.get("disk_free_mib"),
             optional=optional,
         )
@@ -440,9 +436,7 @@ class Capacity:
         """The memory part of `reasons`: what is short of the RAM a new VM needs, by the runner's counters."""
         free = self.optional.get("memory_free_mib")
         if free is None:
-            # before DEVICE-CPU: the free VM slots under a tenth of the slots
-            short = self.vm_slots_total == 0 or self.vm_slots_free * LOW_DIVISOR < self.vm_slots_total
-            return [REASON_SLOTS] if short else []
+            return [REASON_UNREPORTED]
         measured = self.optional.get("memory_measured_free_mib")
         if measured is None:
             # before CAPACITY-STATE: one figure, the room less the queue; the runner does not say which one is short
@@ -461,18 +455,18 @@ class Capacity:
     def reasons(self) -> tuple[str, ...]:
         """The reasons of the capacity warning (module docstring, `CAPACITY_REASONS`): what is short of the memory - the
         really free RAM (`memory`), the promise (`promised`), and the queue whose VMs leave too little once they have
-        their RAM (`queued`); `slots` for a runner that reports no free memory. Empty while nothing is short."""
+        their RAM (`queued`); `unreported` for a device that reported no free memory. Empty while nothing is short."""
         return tuple(self._memory_reasons())
 
     @property
     def low(self) -> bool:
-        """The capacity warning (module docstring): something is short (`reasons`)."""
+        """The capacity warning (module docstring): something is short or not known (`reasons`)."""
         return bool(self.reasons)
 
     @property
     def ram_short(self) -> bool:
         """The really free RAM is short, alone or once the queue has its RAM (the reasons `memory` and `queued`): what
-        a decision may read of the capacity warning. The promise and the slots of the warning are shown only."""
+        a decision may read of the capacity warning. The promise and a missing report are shown only."""
         return not {REASON_MEMORY, REASON_QUEUED}.isdisjoint(self._memory_reasons())
 
     def strain(self) -> tuple[str, ...]:
@@ -497,29 +491,24 @@ class Capacity:
     def memory_use(self) -> dict[str, Any]:
         """`memory_use` of the device lists: the memory the host really uses (`vm_memory_used_mib`, at most the budget)
         of the RAM above its reserve (`vm_memory_budget_mib`), the used share (0 without RAM), whether the host itself
-        is short of memory (`short`: `reasons` names the really free memory or an older runner's VM slots, not the
-        promise or the queue alone) and the free RAM under which a memory figure is short (`low_below_mib`, a tenth of
-        the budget)."""
+        is short of memory (`short`: `reasons` names the really free memory, not the promise, the queue alone or a
+        missing report) and the free RAM under which a memory figure is short (`low_below_mib`, a tenth of the
+        budget)."""
         budget = self.vm_memory_budget_mib
         used = min(budget, self.vm_memory_used_mib)
         return {
             "used_mib": used,
             "budget_mib": budget,
             "share": 0 if budget == 0 else used / budget,
-            "short": not {REASON_MEMORY, REASON_SLOTS}.isdisjoint(self._memory_reasons()),
+            "short": REASON_MEMORY in self._memory_reasons(),
             "low_below_mib": budget / LOW_DIVISOR,
         }
 
-    @property
-    def session_limit(self) -> int | None:
-        """The occupying sessions per VM an older runner reports (`sessions_per_vm`); None without a limit."""
-        return self.sessions_per_vm or None
-
     def fields(self, load: Mapping[str, Any] | None) -> dict[str, Any]:
         """The capacity fields of every device row of the API (03-api.md section 4.5): the reported `capacity`, the
-        warning `capacity_low` with its `capacity_reasons` (`warning`), `memory_use`, the device's `load`
-        (`agent_hub.scheduler.load.load_json`; null for a device that never reported a measurement) and
-        `session_limit` (`CAPACITY_FIELDS`)."""
+        warning `capacity_low` with its `capacity_reasons` (`warning`), `memory_use` and the device's `load`
+        (`agent_hub.scheduler.load.load_json`; null for a device that never reported a measurement)
+        (`CAPACITY_FIELDS`)."""
         warning = self.warning()
         values = (
             self.json(),
@@ -527,7 +516,6 @@ class Capacity:
             warning["capacity_reasons"],
             self.memory_use(),
             None if load is None else dict(load),
-            self.session_limit,
         )
         return dict(zip(CAPACITY_FIELDS, values, strict=True))
 

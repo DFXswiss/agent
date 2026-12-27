@@ -19,7 +19,7 @@ from agent_hub.prflow.facts import FactsAssessor
 from agent_hub.prflow.plan import Assessment
 from tests.platform.hub.prflow import test_live as writes
 from tests.platform.hub.prflow.test_dispatch import Dispatching
-from tests.platform.hub.prflow.test_record_start import AGENT, APP, LIGHT, LISTED, _facts, _passes, _scene
+from tests.platform.hub.prflow.test_record_start import AGENT, APP, LIGHT, LISTED, _facts, _passes, _scene, lead
 from tests.platform.hub.prflow.test_shadow import Pool
 from tests.platform.hub.records.test_decide import FLOW
 from tests.platform.hub.records.test_store import HEAD, NUMBER, OTHER, Scene
@@ -64,6 +64,7 @@ def test_its_light_checks_start_without_a_review(
 ) -> None:
     now = datetime.now(UTC)
     scene = _scene(writer, owner, AGENT)
+    lead(owner, scene)
     _facts(owner, scene, state)
     _run(owner, scene)
     dispatcher = Dispatching(listed=LISTED)
@@ -83,6 +84,7 @@ def test_any_other_pull_request_waits_for_its_review(
     """A commit somebody pushed onto the pull request ends the exemption, and so does another number."""
     now = datetime.now(UTC)
     scene = _scene(writer, owner, AGENT)
+    lead(owner, scene)
     _facts(owner, scene)
     if other != "none":
         _run(owner, scene, **({"commit": OTHER} if other == "head" else {"number": NUMBER + 1}))
@@ -96,6 +98,7 @@ def test_green_checks_bring_no_ready_and_no_merge(
     """A person merges it, although nothing of the flow is left to wait for."""
     now = datetime.now(UTC)
     scene = _scene(writer, owner, AGENT)
+    lead(owner, scene)
     _facts(owner, scene, light_missing=False, checks="success")
     _run(owner, scene)
     assert _passes(hub_pool, now, monkeypatch, Dispatching(listed=LISTED), first=0, last=180) == {}
@@ -113,6 +116,7 @@ def test_its_red_light_checks_are_re_run_without_a_review(
     """The pass that plans the re-run and the one that carries it out judge the head alike, and it goes out once."""
     now = datetime.now(UTC)
     scene = _scene(writer, owner, APP)
+    lead(owner, scene)
     _facts(owner, scene, **RED)
     _run(owner, scene)
     _red_run(monkeypatch)
@@ -144,6 +148,7 @@ def test_a_recorded_write_of_the_light_checks_needs_a_review_of_every_other_pull
     """Right before the write, on the hub's own facts of a head without any review."""
     now = datetime.now(UTC)
     scene = _scene(writer, owner, APP)
+    lead(owner, scene)
     _facts(owner, scene, **(RED if kind == "ci_rerun" else {}))
     if whose != "none":
         _run(owner, scene, **RUN_OF[whose])
@@ -177,6 +182,7 @@ def test_only_the_review_is_waived_right_before_a_write(
     """Every other condition holds for the measuring pull request too, above all the approval of a held run."""
     now = datetime.now(UTC)
     scene = _scene(writer, owner, APP)
+    lead(owner, scene)
     _facts(owner, scene)
     _run(owner, scene)
     _red_run(monkeypatch)

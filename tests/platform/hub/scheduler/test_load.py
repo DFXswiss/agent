@@ -89,7 +89,7 @@ def test_equal_scores_take_turns_and_one_point_decides(desk: Desk) -> None:
     """Equal scores (and equal occupancy): the devices take turns by the decision's round (ADR-1452) - the first
     decision of the database the smaller ID, the next one the other device; one point less decides whatever the turn."""
     first, second = devices(desk)
-    desk.online(first, {**CAPACITY, "vm_slots_free": 1, "pool_ready": 0}, load=(40, 10))
+    desk.online(first, {**CAPACITY, "pool_ready": 0}, load=(40, 10))
     desk.full_vm(second)
     desk.online(second, CAPACITY, load=(10, 40))
     assert decide(desk) == Placement(first.id, 8000)

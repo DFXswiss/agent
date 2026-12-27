@@ -26,7 +26,7 @@ from agent_runner import spawner
 from agent_runner.vaultuse import ssh
 from agent_runner.workvm import browser_helper, jobs, remote, sshagent
 from agent_runner.workvm.browser_live import spawn_process
-from tests.platform.runner.workvm.test_remote_shell import JOBS, Hub, SimVm, placed, seal
+from tests.platform.runner.workvm.test_remote_shell import JOBS, Hub, SimVm, placed, seal, sealed_scratch
 from tests.platform.runner.workvm.test_remote_shell_edges import Pipe, scripted
 from tests.platform.runner.workvm.test_ssh_jobs import make_key
 from tests.platform.runner.workvm.test_sshagent import IDENTITIES, SESSION, VM, Recorder
@@ -628,7 +628,7 @@ def test_the_target_ends_a_stream_that_breaks_the_rules(tmp_path: Path, records:
 )
 def test_the_target_ends_a_stream_whose_input_is_out_of_place(tmp_path: Path, records: list[Record]) -> None:
     async def body() -> None:
-        server = remote.RemoteServer(SimVm(tmp_path / "vm"), seal(), scratch=tmp_path / "kept")
+        server = remote.RemoteServer(SimVm(tmp_path / "vm"), seal(), scratch=sealed_scratch(tmp_path / "kept"))
         to_target: asyncio.Queue[bytes | str | None] = asyncio.Queue()
         opening: Record = (remote.OPEN, COLLECT, b"", 0)
         for kind, header, content, number in [opening, *records]:
@@ -643,7 +643,7 @@ def test_the_rest_of_the_input_of_a_refused_call_is_dropped(tmp_path: Path) -> N
     """The source sends on until it hears the refusal: the target counts these records, keeps none and serves on."""
 
     async def body() -> None:
-        server = remote.RemoteServer(SimVm(tmp_path / "vm"), seal(), scratch=tmp_path / "kept")
+        server = remote.RemoteServer(SimVm(tmp_path / "vm"), seal(), scratch=sealed_scratch(tmp_path / "kept"))
         to_target: asyncio.Queue[bytes | str | None] = asyncio.Queue()
         to_source: asyncio.Queue[bytes | str | None] = asyncio.Queue()
         serving = asyncio.ensure_future(server.serve(Pipe(to_target, to_source)))

@@ -71,9 +71,10 @@ import asyncio
 import base64
 import inspect
 import json
+import math
 import re
 import time
-from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Mapping
 from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from typing import Any
@@ -82,7 +83,7 @@ from urllib.parse import parse_qsl, urlencode, urlsplit
 import httpx
 
 from agent_runner import bulkio, hub_binding
-from agent_runner.github import gitobj, objects, quota, ready_shapes, vendor_names
+from agent_runner.github import gitobj, objects, quota, ready_shapes, rights, vendor_names
 from agent_runner.httpshare import AsyncClient, tls_context
 
 TOKEN_RE = re.compile(r"^[!-~]{1,4096}$")
@@ -912,6 +913,22 @@ class GitHubClient:
         for sha in commits:
             self.cache.saw_commit(repo, sha)
 
+    def _proved(self, ask: _Ask, status: int) -> None:
+        """Keep what GitHub's answer `status` says of the token's right to the read (`rights`)."""
+        read = None if ask.key is None else rights.read_of(self._relative(ask.target))
+        if read is not None and (status < 400 or status in rights.REFUSED):
+            self.cache.proved((self._token_key, *read), self.wall() if status < 400 else None)
+
+    def right_age(self, repo: str, reads: Iterable[str]) -> int | None:
+        """The seconds, rounded up, since GitHub answered each of `reads` in `repo` to this client's reading token, of
+        the oldest answer; None when it answered one of them never or by the clock not yet (`rights`)."""
+        found = [self.cache.rights.get((self._token_key, repo.lower(), read)) for read in reads]
+        known = [at for at in found if at is not None]
+        if self._token is None or len(known) < len(found):
+            return None
+        age = self.wall() - min(known)
+        return math.ceil(age) if age >= 0 and max(known) <= self.wall() else None
+
     async def _asked(self, ask: _Ask) -> tuple[GitHubResponse, quota.Cached | None]:
         """`_ask`, with the request named in a failure it raises (`GitHubError.call`, its endpoint)."""
         try:
@@ -939,6 +956,7 @@ class GitHubClient:
             request = self._client.build_request(method, target, headers=headers, params=params, content=content)
             status, answer_headers, raw = await self._send(request, MAX_BODY_BYTES)
             exhausted = self._note_limit(answer_headers, resource)
+            self._proved(ask, status)
             if status == 304 and cached is not None:
                 self.count(resource, endpoint, "not_modified")
                 confirmed = replace(

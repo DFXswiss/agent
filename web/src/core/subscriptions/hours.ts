@@ -1,8 +1,9 @@
 // The token use per hour on "My subscriptions" (SUB-HOURS; 2026-12-07: "ein Diagramm mit dem Tokenverbrauch pro Stunde
 // als Balken", below the course of "net free"). The hub sums the hours (`GET /v1/me/subscriptions/usage/hours`, ADR-896):
-// per hour and line of the course "net free" (category and provider: "DFX Workspace · Claude", "View only · Claude")
+// per hour and line of the course "net free" (category and provider: "DFX Workspace · Claude", "DFX Workspace · ChatGPT")
 // the tokens of everybody's use of the subscriptions the page lists – the own ones, and the workspace's by the sessions
-// of the user's organizations –, and the line `other`, the user's own use of subscriptions the page does not list;
+// of the user's organizations –, and per provider a line `other`, the user's own use of subscriptions the page does not
+// list; the provider is the one the hub names (SUB-HOURS-PROVIDER; an older hub names "claude" on every line);
 // every hour of the span, also one without use. The browser sums nothing: it asks for the span, draws per hour one bar
 // per line, stacked, and labels the hours in the viewer's time zone.
 //
@@ -23,7 +24,7 @@ import { type Category, CATEGORIES, type HistoryRange } from './summary';
 
 export const HOUR_MS = 3_600_000;
 
-/** The line of the user's own use of subscriptions the page does not list (ADR-896 section 6). */
+/** The category of the user's own use of subscriptions the page does not list (ADR-896 section 6). */
 export const OTHER = 'other';
 
 /** The category of a line of the bars: one of the page, or `OTHER`. */
@@ -129,7 +130,7 @@ function hourOf(value: unknown): Hour {
 export interface Hours {
   /** Oldest first. */
   readonly hours: readonly Hour[];
-  /** In the hub's order (the categories of the page, `OTHER` last), their tokens in the order of `hours`. */
+  /** In the hub's order (the categories of the page, `OTHER` last, in each one line per provider), their tokens in the order of `hours`. */
   readonly lines: readonly HoursLine[];
   /** False while the hub still sums hours of the span: tokens of older hours may be missing (SUB-HOURS-PREPARED); an
    *  older hub sends none, and its hours miss nothing. */

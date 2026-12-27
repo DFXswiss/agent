@@ -1,6 +1,7 @@
 # ADR-013: Device assignment, scheduling and offline sync (KONZEPT §3, §7, §14.6)
 
 Status: Accepted (2026-11-21)
+Amended by [ADR-2928](2928-a-device-takes-work-by-what-its-disk-really-holds.md) and DFXswiss/agent#3088 (2026-12-27, `contracts/changes/VM-SLOTS.md`): no device reports, and no decision or warning reads, a number of VM slots; the capacity is RAM, CPU and disk.
 
 - [KONZEPT](../KONZEPT.md): §3, §6, §7, §14.6
 - Deviates from DESIGN.md: yes (via ADR-002)

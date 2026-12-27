@@ -79,8 +79,6 @@ def snapshot(**overrides: Any) -> Snapshot:
         capacity=Capacity(
             budget_mib=65536,
             used_mib=16384,
-            slots_total=8,
-            slots_free=6,
             pool_ready=1,
             room_mib=49152,
             room_now_mib=49152,
@@ -202,9 +200,9 @@ def test_every_metric_has_help_and_type_and_labels_are_ids() -> None:
     assert 'agent_runner_device_model_spend_usd{window="day"} 1.25' in text
     expected = {
         "agent_runner_textfile_timestamp_seconds", "agent_runner_device_up", "agent_runner_device_hub_connected",
-        "agent_runner_device_sync_fatal", "agent_runner_device_outbox_backlog", "agent_runner_device_vm_slots",
+        "agent_runner_device_sync_fatal", "agent_runner_device_outbox_backlog",
         "agent_runner_device_outbox_held", "agent_runner_device_outbox_held_scopes",
-        "agent_runner_device_vm_slots_free", "agent_runner_device_vm_memory_budget_bytes",
+        "agent_runner_device_vm_memory_budget_bytes",
         "agent_runner_device_vm_memory_used_bytes", "agent_runner_device_pool_ready",
         "agent_runner_device_capacity_low", "agent_runner_device_vms_broken",
         "agent_runner_device_verify_failures_total",
@@ -334,7 +332,8 @@ def test_samples_match_the_outbox_contract() -> None:
     device, running, pool, stopped, working, ended = samples
     assert device["entity_kind"] == "device"
     assert device["ts"] == "2026-11-21T12:00:00.250Z"
-    assert (device["free_vm_slots"], device["free_mem_bytes"]) == (6, (65536 - 16384) * 1024 * 1024)
+    assert device["free_mem_bytes"] == (65536 - 16384) * 1024 * 1024
+    assert "free_vm_slots" not in device  # no number of VM places (contracts/changes/VM-SLOTS.md)
     assert (device["state"], device["reachable"]) == ("active", True)
     assert (running["reachable"], running["state"], running["cpu_ratio"]) == (True, "running", 0.75)
     assert (pool["reachable"], stopped["reachable"]) == (False, False)
@@ -421,7 +420,6 @@ def test_vm_samples_carry_vcpus_and_the_broken_state() -> None:
         "uptime_seconds": None,
         "reachable": True,
         "state": "stopped",
-        "free_vm_slots": None,
         "free_mem_bytes": None,
         "cpus": 4,
         **outbox.NO_CPU,  # a stopped work VM is not probed: its CPU health fields are null (CPU-HEALTH)

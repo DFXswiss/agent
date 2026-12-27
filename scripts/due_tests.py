@@ -61,7 +61,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
-from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import ModuleType
@@ -177,14 +177,8 @@ def renewed(root: Path, start: str, base: str) -> dict[str, Any]:
                 own[run] = row
     ask = functools.partial(git, root)
     added = results.times.branch_entries(ask, root, file, results.with_entries, start=start, base=base)
-
-    @functools.cache
-    def runs_at(commit: str) -> Collection[Any]:
-        texts = results.times.entries_at(ask, root, file, commit, results.with_entries)
-        found: Collection[Any] = results.times.runs_of(results.entries.TESTS, rows_at(root, commit), texts)
-        return found
-
-    for run, values in results.times.runs_in(results.entries.TESTS, added, runs_at):
+    of_base = functools.partial(results.times.ran_at, ask, file, results.entries.TESTS, base)
+    for run, values in results.times.runs_in(results.entries.TESTS, added, of_base):
         row = results.times.bare(results.Run(*values))
         own[run] = max(row, own.get(run, results.EMPTY))
     return own

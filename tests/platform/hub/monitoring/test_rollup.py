@@ -30,9 +30,8 @@ T0 = datetime(2026, 11, 21, 11, 0, tzinfo=UTC)
 DEVICE = new_id()
 OTHER_DEVICE = new_id()
 ROLLUP_COLUMNS = (
-    "device_id, samples, cpu_ratio_avg, cpu_ratio_max, mem_used_bytes_avg, mem_used_bytes_max, free_vm_slots_avg,"
-    " free_vm_slots_max, free_mem_bytes_avg, free_mem_bytes_max, net_rx_bytes, net_tx_bytes, uptime_seconds,"
-    " reachable, state"
+    "device_id, samples, cpu_ratio_avg, cpu_ratio_max, mem_used_bytes_avg, mem_used_bytes_max, free_mem_bytes_avg,"
+    " free_mem_bytes_max, net_rx_bytes, net_tx_bytes, uptime_seconds, reachable, state"
 )
 
 
@@ -67,8 +66,8 @@ def test_bucket_start() -> None:
 
 
 def test_gauges_average_and_maximum_counters_keep_the_newest_value(hub: HubHarness) -> None:
-    sample(hub, 0, cpu_ratio=0.5, mem_used_bytes=1000, free_vm_slots=2, free_mem_bytes=10, net_rx_bytes=5)
-    sample(hub, 100, cpu_ratio=1.5, mem_used_bytes=2001, free_vm_slots=5, free_mem_bytes=None, net_rx_bytes=50)
+    sample(hub, 0, cpu_ratio=0.5, mem_used_bytes=1000, free_mem_bytes=10, net_rx_bytes=5)
+    sample(hub, 100, cpu_ratio=1.5, mem_used_bytes=2001, free_mem_bytes=None, net_rx_bytes=50)
     sample(hub, 299.999, cpu_ratio=None, mem_used_bytes=None, reachable=False, state="stopping", net_rx_bytes=None)
     sample(hub, 300, cpu_ratio=4.0, net_rx_bytes=1, uptime_seconds=None, net_tx_bytes=None)
     insert_sample(hub, "device", DEVICE, T0 + timedelta(seconds=600), OTHER_DEVICE, cpu_ratio=0.0)
@@ -81,10 +80,10 @@ def test_gauges_average_and_maximum_counters_keep_the_newest_value(hub: HubHarne
     )
     found = rollups(hub)
     # mem_used_bytes: round(avg(1000, 2001)) = 1501 (PostgreSQL rounds half away from zero)
-    assert found[T0] == (UUID(DEVICE), 3, 1.0, 1.5, 1501, 2001, 3.5, 5, 10, 10, 50, 200, 60, False, "stopping")
+    assert found[T0] == (UUID(DEVICE), 3, 1.0, 1.5, 1501, 2001, 10, 10, 50, 200, 60, False, "stopping")
     second = found[T0 + timedelta(seconds=300)]
     assert second[1:4] == (1, 4.0, 4.0)
-    assert second[10:13] == (1, None, None)
+    assert second[8:11] == (1, None, None)
     assert found[T0 + timedelta(seconds=600)][0] == UUID(OTHER_DEVICE)
     assert rollups(hub, "vm-0a1b2c3d")[T0][2] == 7.0
 

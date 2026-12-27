@@ -146,7 +146,8 @@ family like `claude` (`agent_hub.agents.combinations.LOG_PROVIDERS`).
 
 1. **`no_device` means that no other device of the workgroup could ever start the reviewer.**
    A device could when it is active and assigned, announces the program's runtime, `capacity.move` and what the reviewer's access needs, and passes the scheduler's conditions that do not depend on the moment (`agent_hub.scheduler.load.other_structural`, asked by `agent_hub.operations.placement.other_mover`).
-   The parent's device never counts, because it never starts such a child ("the reviewer never starts on its parent's device").
+   The parent's device does not count ("the reviewer never starts on its parent's device").
+   A reviewer that already waits may be placed there all the same once that runner announced `subagent.beside` ([ADR-2928](2928-a-device-takes-work-by-what-its-disk-really-holds.md)): it starts the child from its entry of the device state, which names its program.
 2. **Closed for new sessions, offline, updating and full are states of the moment and no reason to fall back.**
    While such a device exists, the reviewer keeps the preferred model and its own combination and waits without a device like every other subagent; the sweep places it on a device of its program.
    At a bound on waiting children the request is denied `limit_exceeded`, as for every subagent; it does not fall back.
@@ -154,6 +155,7 @@ family like `claude` (`agent_hub.agents.combinations.LOG_PROVIDERS`).
    An attempt whose access is not usable any more still falls back at once with `quota` or `credential`.
 4. **A reviewer a device had no room for is no `start_failed`.**
    Its failure `capacity_exhausted` says something about the device and nothing about the program or the model (`review2_fallback.START_FAILED_SQL`).
+   The same holds for a start the hub ended `stalled` because the device gave it no VM ([ADR-2928](2928-a-device-takes-work-by-what-its-disk-really-holds.md)).
 5. **The wait has no bound of its own.**
    A first child that waits ends after 12 hours (`child_retry.OVERDUE`), before the parent's runner drops the request, and an attempt waits by the rules of every attempt.
    A shorter bound for reviewers would let a long rollout decide the model again.
@@ -834,13 +836,16 @@ A list that holds subscriptions of both programs must say which entry is which; 
    The record's `kind` is not used: a client would need the hub's table from kind to family, and a shared entry names no kind.
 2. **The routes.**
    New are the own rows of `GET /v1/me/subscriptions`, `GET /v1/me/subscriptions/usage`, both lists of `GET /v1/orgs/{org}/subscriptions` and `GET /v1/device/subscriptions` (`contracts/changes/SUB-PROVIDER.md`).
+   So are the subscriptions that served a session (`GET /v1/sessions/{session}`, the session rows of `GET /v1/tasks/{task}/consumption`) and the items of a transfer (`/v1/orgs/{org}/subscription-transfers`), there null for a record that is gone.
    The provider is derived from the kind of the row the hub reads anyway, so no route has a further statement or a lookup per entry.
    It is named for another owner's subscription too; nothing else of the record is.
+   `GET /v1/orgs/{org}/costs/value` names it per entry of `subscriptions`, and the settings of that overview per entry of `assignments`, there null for a record that is gone.
    The usage route names it for the subscriptions of both programs, whose use the hub keeps since the section "Amendment of 2026-12-27: every subscription is an equal record".
 3. **The agent tool.**
    `subscriptions list` and `subscriptions org` name `provider` per entry and `providers`, the count per provider of exactly the entries listed beside it.
    The counts of `summary` are those of the page's categories, which hold more than one of these lists; the answer says so in `summary_counts`, and a line names its count per provider when it has several.
 4. **The web** names the provider in the line of every subscription of the full list; the count per provider stands in its line of the overview ([ADR-796](796-calm-pages.md) section 13).
+   So do the rows of "Who used how much" per subscription and of the counted subscriptions of the AI value overview.
 
 ### Not built
 
@@ -877,7 +882,8 @@ While the switch `org_program_subscriptions` is off, neither a login nor a move 
 ### Built: the use of a subscription and the family of a session
 
 1. The runner named no record for the requests of a second-program session, and the hub kept only records of the first program, so every view of the use left these subscriptions out.
-   Now the runner keeps the record its last carried out order names or was opened from (`runner.session.served_record`) and names it with each `usage` item, also in the relay form.
+   Now each `usage` item names the record whose credential served its request, also in the relay form ([ADR-103](103-subscription-usage-per-person.md) section 1 as corrected on 2026-12-27).
+   The first form of this change named the record of the session's last order instead (`runner.session.served_record`, no longer used), which booked late usage to the subscription the session had moved to.
 2. The hub keeps the use of a second-program record its owner's sessions run on, a person's or an organization's (`agent_hub.subscriptions.shared.OWN_RECORD`, `agent_hub.subscriptions.outbox`), and counts it as `own_subscription` or `shared`.
    The use of the time before stays without a record: no stored fact names it.
 3. A session row names the provider family of the session's combination, else of its task's ([ADR-791](791-one-model-and-provider-family-per-session.md) as amended by [ADR-1027](1027-agent-programs-provider-families-and-access-kinds.md)).

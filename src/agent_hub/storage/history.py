@@ -862,6 +862,9 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         # written
         "core_list": (Kept(ORG, ("repo_id", "branch", "list"), bumped=("asked_at",)),),
         "core_list_row": (Kept(ORG, ("repo_id", "branch", "list", "entry")),),
+        # the tests the code skips by a marker (ADR-3234, 20261227094500_core_skips)
+        "core_skip_read": (Kept(ORG, ("repo_id",), bumped=("started_at",)),),
+        "core_skip": (Kept(ORG, ("repo_id", "path", "line")),),
         # `claimed` is derived from the append-only links (migration 20261214231556_core_pull_claimed), `changed_at`
         # from the writes of the row, its checks and its review comments (20261215213012_core_pull_facts)
         # `claimed` and `responsible_task` are derived by the database (20261214231556_core_pull_claimed,
@@ -1711,6 +1714,10 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             " (20261221151506_github_capacity)",
         ),
         "github_call_hour": ("additive", "an update only adds requests (20261221151507_github_breakdown)"),
+        "core_pull_build_hour": (
+            "additive",
+            "an update only adds builds and requests (20261227154315_core_pull_build_hour)",
+        ),
         "github_task_hour": ("additive", "an update only adds requests (20261221151507_github_breakdown)"),
         "github_budget_report": (
             "owner-exception",

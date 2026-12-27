@@ -256,7 +256,7 @@ async def _written_comments(
     ctx: OperationContext, client: GitHubClient, repo: str, number: int, kept: dict[str, Any] | None
 ) -> list[Any]:
     """The comments of the pull request: the hub's when it answered the pull request (`kept`), else GitHub's list."""
-    found = None if kept is None else await mirror.comments(ctx, repo, number)
+    found = None if kept is None else await mirror.comments(mirror.Asker(ctx, client), repo, number)
     return await client.items(f"/repos/{repo}/issues/{number}/comments") if found is None else found
 
 
@@ -267,7 +267,7 @@ async def get_pull_request(ctx: OperationContext, client: GitHubClient) -> dict[
     offset = int(ctx.params.get("body_offset", 0))
     # one read of the pull request, no wait for `mergeable` (module docstring); a continuation reads no files,
     # comments or patches
-    kept = await mirror.pull(ctx, repo, number)
+    kept = await mirror.pull(mirror.Asker(ctx, client), repo, number)
     pull = await read_pull(client, repo, number, settled=False) if kept is None else kept
     result, cut_title, cut_body = _header(pull)
     client.saw_commit(repo, result["head"]["sha"])

@@ -19,12 +19,6 @@ agent_runner_device_outbox_held 0
 # HELP agent_runner_device_outbox_held_scopes Scopes whose outbox queue waits.
 # TYPE agent_runner_device_outbox_held_scopes gauge
 agent_runner_device_outbox_held_scopes 0
-# HELP agent_runner_device_vm_slots VMs of the default size the RAM above the reserve holds (from the bytes, ADR-364).
-# TYPE agent_runner_device_vm_slots gauge
-agent_runner_device_vm_slots 8
-# HELP agent_runner_device_vm_slots_free VMs of the default size that fit into the really free room now (ADR-364).
-# TYPE agent_runner_device_vm_slots_free gauge
-agent_runner_device_vm_slots_free 6
 # HELP agent_runner_device_vm_memory_budget_bytes Memory budget for VMs.
 # TYPE agent_runner_device_vm_memory_budget_bytes gauge
 agent_runner_device_vm_memory_budget_bytes 68719476736

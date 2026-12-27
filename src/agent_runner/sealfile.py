@@ -28,6 +28,7 @@ removed file, a block of it in free space, a backup of the disk - can be opened.
 
 from __future__ import annotations
 
+import errno
 import io
 import os
 import secrets
@@ -94,7 +95,9 @@ def unbind(directory: Path | str) -> None:
 
 def forget(task_id: str) -> None:
     """Drop every binding to the task's seal (the task's wipe, with the destruction of its key): no `Seal` of a wiped
-    task stays in this process's memory, also not of a directory removed without `unbind`."""
+    task stays in this process's memory, also not of a directory removed without `unbind`. A file that is open then
+    keeps the key of this one file until its close, which its next segments need, and never the task's; whoever opens a
+    file with a `Seal` of its own drops it after the open."""
     with _lock:
         for bound in [bound for bound, seal in _bound.items() if seal is not None and seal.task_id == task_id]:
             del _bound[bound]
@@ -186,10 +189,18 @@ def _nonce(index: int) -> bytes:
 
 
 class _Writer(io.RawIOBase):
-    """Write-only, sequential: plain bytes in, sealed segments out (module docstring)."""
+    """Write-only, sequential: plain bytes in, sealed segments out (module docstring).
+
+    One index is never used twice, whoever writes and closes. A write that runs in a pool thread goes on when the call
+    that awaited it is cancelled (`bulkio.run`), so a close from another thread waits for it (`_lock`). An index is
+    taken before its segment is written: after a write that failed (a full disk) nothing more is sealed, and the file,
+    without its `final` segment, does not open; each later segment and the close raise `OSError`."""
 
     def __init__(self, raw: BinaryIO, seal: Seal) -> None:
         super().__init__()
+        self._lock = threading.Lock()
+        self._failed: int | None = None
+        """The error number of the write that failed."""
         self._raw = raw
         file_key = secrets.token_bytes(KEY_BYTES)
         self._aead = AESGCM(file_key)
@@ -203,16 +214,17 @@ class _Writer(io.RawIOBase):
         return True
 
     def write(self, data: bytes | bytearray | memoryview) -> int:  # type: ignore[override]
-        if self.closed:
-            raise ValueError("write to a closed file")
         view = memoryview(data).cast("B")
-        self._buffer += view
-        self._written += len(view)
-        # a full segment goes out only once a byte after it is known: the last segment is never empty but for an
-        # empty file
-        while len(self._buffer) > SEGMENT:
-            self._segment(bytes(self._buffer[:SEGMENT]), final=False)
-            del self._buffer[:SEGMENT]
+        with self._lock:
+            if self.closed:
+                raise ValueError("write to a closed file")
+            self._buffer += view
+            self._written += len(view)
+            # a full segment goes out only once a byte after it is known: the last segment is never empty but for an
+            # empty file
+            while len(self._buffer) > SEGMENT:
+                self._segment(bytes(self._buffer[:SEGMENT]), final=False)
+                del self._buffer[:SEGMENT]
         return len(view)
 
     def tell(self) -> int:
@@ -222,18 +234,28 @@ class _Writer(io.RawIOBase):
         return False
 
     def _segment(self, data: bytes, *, final: bool) -> None:
-        self._raw.write(self._aead.encrypt(_nonce(self._index), data, _aad(self._index, final)))
-        self._index += 1
+        """Seal and write one segment (under `_lock`)."""
+        if self._failed is not None:
+            raise OSError(self._failed, "an earlier write of this sealed file failed")
+        index, self._index = self._index, self._index + 1  # used, also when the write below fails
+        try:
+            self._raw.write(self._aead.encrypt(_nonce(index), data, _aad(index, final)))
+        except BaseException as error:
+            self._failed = (error.errno if isinstance(error, OSError) else None) or errno.EIO
+            raise
 
     def close(self) -> None:
-        if self.closed:
-            return
-        try:
-            self._segment(bytes(self._buffer), final=True)
-            self._buffer = bytearray()
-        finally:
-            self._raw.close()
-            super().close()
+        with self._lock:
+            if self.closed:
+                return
+            try:
+                self._segment(bytes(self._buffer), final=True)
+            finally:
+                self._buffer = bytearray()
+                try:
+                    self._raw.close()
+                finally:
+                    super().close()
 
 
 def _header_size(source: BinaryIO) -> int:

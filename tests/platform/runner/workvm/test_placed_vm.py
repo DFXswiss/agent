@@ -19,7 +19,7 @@ from typing import Any, cast
 
 import pytest
 
-from agent_runner import bulkio
+from agent_runner import bulkio, sealfile
 from agent_runner.runplace.source import Keys
 from agent_runner.runplace.target import REPORT_TRIES
 from agent_runner.store.migrate import migrate
@@ -195,6 +195,34 @@ def test_a_placed_vm_serves_its_session_until_the_hub_lists_it_no_more(world: Wo
 
     world.run(body)
     assert world.events == []  # the session's device writes the session's events
+
+
+def test_the_scratch_files_of_a_placement_are_sealed_with_its_tasks_key(world: World) -> None:
+    """The directory is bound to the task the hub's order names, the VM gets the input plain, and the binding goes with
+    the placement."""
+
+    async def body(vms: WorkVms) -> None:
+        link, reports = Hub(), Reports()
+        target = carrier(vms, reports, link)
+        vm = await started(target, reports)
+        scratch = target.calls.placed[PLACEMENT].scratch
+        assert sealfile.seal_for(scratch) == sealfile.task_seal(TASK)
+        world.helper.pack = b"the packed workspace"
+        shell = source_shell(link)
+        helper = ["sudo", "-n", jobs.HELPER]
+        await shell([*helper, "apply", "."], stdin=b"workspace", timeout=10.0, limit=4096)
+        packed = await shell([*helper, "pack", "."], stdin=None, timeout=10.0, limit=4096)
+        assert (world.helper.applied, packed.stdout) == ([(".", b"workspace")], b"the packed workspace")
+        stored = [path.read_bytes() for path in scratch.rglob("*") if path.is_file()]
+        assert len(stored) == 2
+        assert all(raw.startswith(sealfile.MAGIC) and b"workspace" not in raw for raw in stored)
+        target.follow([])
+        await over(target)
+        await shell.close()
+        assert sealfile.seal_for(scratch) is None
+        await nothing_left(world, target, vm)
+
+    world.run(body)
 
 
 def test_a_vm_that_does_not_fit_is_refused_with_its_reason(world: World) -> None:

@@ -119,6 +119,11 @@ class Lifetime:
         """The end of setup and job: the deadline minus finalization and teardown."""
         return self.deadline - self.policy.finalize - self.policy.teardown
 
+    @property
+    def teardown_from(self) -> float:
+        """The latest start of the VM's deletion: the deadline minus teardown."""
+        return self.deadline - self.policy.teardown
+
     def job_seconds(self, requested: int, now: float) -> int:
         """The job's time limit: the requested one, or what is left until `work_until` when that is shorter; 0 when no
         whole second is left (the job does not start)."""
@@ -126,7 +131,7 @@ class Lifetime:
 
     def finalize_until(self, now: float) -> float:
         """The end of finalization: `finalize_seconds` from `now`, never later than the deadline minus teardown."""
-        return min(now + self.policy.finalize, self.deadline - self.policy.teardown)
+        return min(now + self.policy.finalize, self.teardown_from)
 
     def body(self, *, reached: bool, cleanup: str) -> dict[str, Any]:
         """The `lifetime` of a result: the bound, the deadline, whether the bound ended the run and whether its VM is

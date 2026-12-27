@@ -361,8 +361,20 @@ def test_read_cursor_is_declared_with_the_route() -> None:
         probe.post("/v1/test/write", auth="device", right="device", read_cursor=("after",))
 
 
+MIRROR_READS = (
+    "pulls/{number}",
+    "issues/{number}/comments",
+    "pulls/{number}/reviews",
+    "checks",
+    "actions/runs",
+    "pulls",
+)
+"""The reads of a session the hub's mirror answers (`agent_hub.ghmirror.routes`)."""
+
+
 def test_the_feeds_declare_their_positions(hub_config: HubConfig) -> None:
-    """The polled feeds of ADR-063 section 3 (addendum of 2026-12-14) and nothing else name a position."""
+    """The polled feeds of ADR-063 section 3 (addendum of 2026-12-14) and nothing else name a position; the session
+    reads of the GitHub mirror leave out only the age of the device's proof (addendum of 2026-12-27), never a page."""
     app = create_app(hub_config, run_jobs=False)
     declared = {
         str(getattr(route, "path", "")): spec.read_cursor
@@ -373,6 +385,7 @@ def test_the_feeds_declare_their_positions(hub_config: HubConfig) -> None:
         "/v1/device/pull": ("cursor", "kinds", "limit", "ref", "heads"),
         "/v1/device/github-events": ("after",),
         "/v1/scopes/{scope_id}/events": ("after",),
+        **{f"/v1/device/github-mirror/{{owner}}/{{name}}/{read}": ("right_age",) for read in MIRROR_READS},
     }
 
 

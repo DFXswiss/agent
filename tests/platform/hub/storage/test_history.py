@@ -1065,6 +1065,8 @@ def test_the_bump_columns_are_a_seventh_argument_only_where_a_table_has_some() -
         "core_review",
         # ADR-2784: a request for the changed lists changes only when it was asked (20261226090000_core_lists)
         "core_list",
+        # ADR-3234: a read of the skipped tests that only started (20261227094500_core_skips)
+        "core_skip_read",
         # ADR-1088 section 11: the sweep's last look at an order (20261214082911_pr_auto_fix)
         "pr_fix",
         # TASK-GLANCE: a re-check that changes only its time and the branch head it saw

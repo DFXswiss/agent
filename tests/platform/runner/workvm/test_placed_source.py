@@ -41,7 +41,7 @@ from agent_runner.workvm.records import WorkVm
 from .kit import ORG, SESSION, START, TASK, WG, World, session
 from .test_remote_calls_stream import PLACEMENT, A, B
 from .test_remote_calls_stream import Hub as Sockets
-from .test_remote_shell import PUSHED, SimVm, tar_of
+from .test_remote_shell import PUSHED, SimVm, sealed_scratch, tar_of
 from .test_remote_shell import placed as linked
 from .test_task_vm_release import open_browser
 
@@ -938,7 +938,7 @@ def test_the_calls_reach_the_vm_over_the_device_sockets_with_sealed_scratch_file
 
         serving = calls.Calls(sockets.target.channel, kem=sockets.target.kem, peer_keys=source_keys)
         fields = calls.call_fields(placement_id=PLACEMENT, session_id=SESSION, source=A, target=B)
-        serving.add(fields, org=ORG, shell=there, scratch=tmp_path / "kept")
+        serving.add(fields, org=ORG, shell=there, scratch=sealed_scratch(tmp_path / "kept"))
         sockets.target.calls = serving
         hub = HubSide()
         party = Party(A, sockets.source.channel, target_keys, sockets.source.signing)
