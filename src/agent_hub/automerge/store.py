@@ -205,6 +205,7 @@ from uuid import UUID
 import psycopg
 from psycopg.types.json import Jsonb
 
+from agent_hub import personwaits
 from agent_hub.audit.chain import AUDIT_LOCK, AuditRow, append_audit, held_within, hold
 from agent_hub.audit.recorder import unchanged
 from agent_hub.automerge import admins, holds, hubfacts, mergerules, orders, reads, review_columns, selfmerge
@@ -2218,7 +2219,9 @@ def set_link(
     nothing. A `session` (an agent whose pairing belongs to a session, ADR-695 section 1) may only set `off` without
     conditions - anything else is `403 mode_needs_instruction`, as a session's working mode - and restarts nothing.
     A person's `on` or `inherit` also takes back the `off` of every other link of the same pull request in the
-    workgroup (`_TAKE_BACK`), each audited as that link's setting: an `off` holds for the pull request (`PULL_OFF`)."""
+    workgroup (`_TAKE_BACK`), each audited as that link's setting: an `off` holds for the pull request
+    (`PULL_OFF`). It ends the wait of the pull request for a person as well (`agent_hub.personwaits.end`), also when
+    the setting stays as it is."""
     rights.require(connection, user, rights.WG_WRITE, wg_id=wg, write=True)
     found = connection.execute(
         "SELECT task_id FROM hub.pr_link WHERE wg_id = %s AND epoch = %s AND tag = %s FOR KEY SHARE", (wg, epoch, tag)
@@ -2261,8 +2264,12 @@ def set_link(
         )
         _write(connection, key, state, replace(current, restarted=True) if current.state == MERGING else fresh, now)
     taken_back = [] if session or setting == OFF else _take_back_offs(connection, key, user, setting, now)
+    # a person's `on` or `inherit` is the word that ends the wait for a person as well (`agent_hub.personwaits`)
+    woken = (
+        not session and setting != OFF and personwaits.end(connection, wg=wg, epoch=epoch, tag=tag, user=user, now=now)
+    )
     link = links(connection, [key])[key]
-    if not changed and not restart and not taken_back:
+    if not changed and not restart and not taken_back and not woken:
         unchanged()
         return view(link)
     for other_epoch, other_tag, other_task, other_conditions in taken_back:
@@ -2290,7 +2297,7 @@ def set_link(
                 },
             ),
         )
-    if not changed and not restart:
+    if not changed and not restart and not woken:  # the end of a wait is a write of its own
         return view(link)
     append_audit(
         connection,

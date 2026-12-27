@@ -22,6 +22,10 @@ the hub's `total`, `people` (one line per person, the largest first), `categorie
 `people_rest` / `categories_rest` (the hub's sum of the lines after the first three of a split with more than four,
 else null) - all figures the hub's, checked and given as they are. Any active member may read it; for anybody else, and
 while the hub has the feature `workspace_usage` off, the hub answers `404 not_found`.
+
+The hub makes both answers after the request (SUB-HOURS-ORDER): the tool asks again with the order it got until the
+figures are there (`subsummary.ordered`), else `hub_refused` (`hours_waiting`). While the hub still sums hours of the
+span (`prepared` false, SUB-HOURS-PREPARED), tokens may be missing: the answer then has a `note` that says so.
 """
 
 from __future__ import annotations
@@ -29,7 +33,6 @@ from __future__ import annotations
 import time
 from datetime import UTC, datetime
 from typing import Any
-from urllib.parse import urlencode
 
 from agent_platform.account import Account, unverified
 from agent_platform.commands import Context, Tree
@@ -38,7 +41,7 @@ from agent_platform.eventio import uuid_argument
 from agent_platform.hub import segment
 from agent_platform.inbox import now_ms
 from agent_platform.modelaccess import parsed_time
-from agent_platform.subsummary import DEFAULT_RANGE, RANGES
+from agent_platform.subsummary import DEFAULT_RANGE, RANGES, ordered
 from agent_runner.crypto.encoding import format_time
 
 HOUR_MS = 3_600_000
@@ -50,6 +53,18 @@ ACCESS = ("pool", "shared", "own_subscription", "own_key", "platform", "unknown"
 """The access kinds of the workspace's answer (`agent_hub.subscriptions.tokens.ACCESS`, ADR-896 section 8)."""
 REST_LEAST = 2
 """The fewest lines a sum of further lines stands for (`people_rest`, `categories_rest`)."""
+UNPREPARED = "the hub still sums hours of this span: tokens of older hours may be missing in every figure"
+"""`note` of both commands while the hub's answer has `prepared` false (SUB-HOURS-PREPARED)."""
+
+
+def _read(account: Account, route: str, query: dict[str, str]) -> tuple[dict[str, Any], dict[str, str]]:
+    """The hub's answer with its figures, and the `note` of one that lacks hours; an older hub sends no `prepared`, and
+    its figures miss nothing."""
+    answer = ordered(account, route, query, waiting="hours_waiting")
+    prepared = answer.get("prepared", True)
+    if not isinstance(prepared, bool):
+        raise unverified("response_invalid")
+    return answer, {} if prepared else {"note": UNPREPARED}
 
 
 def local_minute(now: int) -> int:
@@ -98,7 +113,7 @@ def _line(value: object, hours: int) -> dict[str, Any]:
 def hours(account: Account, range_id: str, minute: int | None) -> dict[str, Any]:
     """`subscriptions hours` (module docstring)."""
     shift, query = _span(range_id, minute)
-    answer = account.call("GET", f"/v1/me/subscriptions/usage/hours?{urlencode(query)}")
+    answer, note = _read(account, "/v1/me/subscriptions/usage/hours", query)
     listed = answer.get("hours")
     if not isinstance(listed, list) or any(parsed_time(answer.get(name)) is None for name in ("since", "until")):
         raise unverified("response_invalid")
@@ -114,6 +129,7 @@ def hours(account: Account, range_id: str, minute: int | None) -> dict[str, Any]
         "total": sum(item["tokens"] for item in found),
         "hours": found,
         "lines": [_line(item, len(found)) for item in lines],
+        **note,
     }
 
 
@@ -168,8 +184,7 @@ def workspace_hours(account: Account, org: str, range_id: str, minute: int | Non
     """`subscriptions workspace-hours` (module docstring): the hub's answer for the workspace `org` as it is, checked;
     every figure and every sum is the hub's."""
     shift, query = _span(range_id, minute)
-    path = f"/v1/orgs/{segment(uuid_argument(org))}/usage/hours?{urlencode(query)}"
-    answer = account.call("GET", path)
+    answer, note = _read(account, f"/v1/orgs/{segment(uuid_argument(org))}/usage/hours", query)
     listed, people, kinds = answer.get("hours"), answer.get("people"), answer.get("categories")
     if (
         not isinstance(listed, list)
@@ -191,6 +206,7 @@ def workspace_hours(account: Account, org: str, range_id: str, minute: int | Non
         "categories": [_split_line(item, "category", _access, len(found)) for item in kinds],
         "people_rest": _rest(answer.get("people_rest"), len(found)),
         "categories_rest": _rest(answer.get("categories_rest"), len(found)),
+        **note,
     }
 
 

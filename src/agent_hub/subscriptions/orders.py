@@ -1,16 +1,20 @@
-"""The orders of the summary and of who used how much: accept and return (ADR-1191 section 4, ADR-2721 point 10,
-SUB-SUMMARY-ORDER, SUB-USAGE-ORDER).
+"""The orders of the summary, of the token use per hour and of who used how much: accept and return (ADR-1191 section 4,
+ADR-2721 point 10, SUB-SUMMARY-ORDER, SUB-HOURS-ORDER, SUB-USAGE-ORDER).
 
-`GET /v1/me/subscriptions/summary` reads, computes and encodes nothing itself. A request without a kept order leaves one
-here (`place`) and answers at once with its ID and its state; one thread of this process makes the answer after it
-(`WORKERS`), and the client fetches it with a request that names the order (`find`). `GET /v1/me/subscriptions/usage`
-does the same for a chosen span and for every request with `order`.
+`GET /v1/me/subscriptions/summary`, `GET /v1/me/subscriptions/usage/hours` and `GET /v1/orgs/{org}/usage/hours` read,
+compute and encode no figure themselves. A request without a kept order leaves one here (`place`) and answers at once
+with its ID and its state; one thread of this process makes the answers of all of them after it (`WORKERS`), and the
+client fetches its own with a request that names the order (`find`). `GET /v1/me/subscriptions/usage` does the same for
+a chosen span and for every request with `order`.
 
 - **No figure is older than its request.** An order never takes the answer of one that was already being made when the
   request came: the work reads the database after the request placed its order. Requests of one user for the same
   figures share an order that has not begun, so the same work never runs twice for requests that wait together.
-- **An order belongs to its user**, to the hub that took it and to what it was left for (`Scope`): named by anybody else
-  or on another route it is as unknown as one that does not exist, and the request then leaves an order of its own.
+- **An order belongs to its user**, to the hub that took it and to what it was left for (`Scope`: the route and its
+  organization): named by anybody else, on another route or for another organization it is as unknown as one that does
+  not exist, and the request then leaves an order of its own. So a route that checks a right for an organization checks
+  it for the figures it hands out, also when it only fetches them. An answer that depends on more than that is checked
+  by its route before it is handed out, by what the order keeps `about` it (`agent_hub.subscriptions.routes._hours`).
 - **The order of arrival.** Every order is worked off in it; none is refused and none has a time limit. A user with more
   than `WAITING` orders not begun yet - more than any client leaves - loses the oldest of them, and a request that still
   asks for that one leaves a new order.
@@ -52,6 +56,11 @@ KEPT_SECONDS = 60.0
 KEPT = 64
 WAITING = 8
 ORDER_RE = re.compile(r"^[A-Za-z0-9_-]{22}$")
+FETCH = ("order",)
+"""The `read_cursor` of the summary and of both routes of the hours (ADR-063 section 3): the name of an order says where
+its reader stands and no filter. As a part of the read's key it made the first fetch of every order an audit row of its
+own, whose commit that request waited for the disk with; now a fetch counts as a repeat of the read that left the
+order."""
 monotonic = time.monotonic
 """The clock of the expiry (a test sets its own)."""
 
@@ -59,9 +68,10 @@ monotonic = time.monotonic
 @dataclass(frozen=True)
 class Scope:
     """What an order is for: the read it answers, which also owns its statements (`task <owner>`,
-    `agent_hub.http.timing`)."""
+    `agent_hub.http.timing`), and the organization whose figures it holds."""
 
     owner: str
+    org: UUID | None = None
 
 
 SUMMARY = Scope(OWNER)
@@ -81,6 +91,8 @@ class Order:
     asked: Hashable
     work: Callable[[], bytes] | None
     """What makes the answer; None once the thread took it."""
+    about: Any = None
+    """What the read that left the order keeps with it for the requests that fetch the answer (`place`)."""
     answer: Future[bytes] = field(default_factory=Future)
     ended: float | None = None
 
@@ -152,9 +164,17 @@ def _make(order: Order, work: Callable[[], bytes] | None) -> None:
         order.answer.set_exception(failure)
 
 
-def place(context: Any, user: UUID, asked: Hashable, work: Callable[[], bytes], *, scope: Scope = SUMMARY) -> Order:
+def place(
+    context: Any,
+    user: UUID,
+    asked: Hashable,
+    work: Callable[[], bytes],
+    *,
+    scope: Scope = SUMMARY,
+    about: Any = None,
+) -> Order:
     """The order of `user` for the figures `asked` of `scope`: one that waits already, else a new one, whose `work`
-    makes the answer after this request. It never waits for an order."""
+    makes the answer after this request and which keeps `about`. It never waits for an order."""
     with _LOCK:
         _tidy()
         waiting = [order for order in _WAITING if order.context is context and order.user == user]
@@ -164,7 +184,8 @@ def place(context: Any, user: UUID, asked: Hashable, work: Callable[[], bytes], 
         for order in waiting[: max(0, len(waiting) - WAITING + 1)]:
             _drop(order)
         # the thread carries no context: its statements count under the read's own name and not under this request
-        order = Order(secrets.token_urlsafe(16), context, user, scope, asked, timing.owned("task", scope.owner, work))
+        owned = timing.owned("task", scope.owner, work)
+        order = Order(secrets.token_urlsafe(16), context, user, scope, asked, owned, about)
         _ORDERS[order.id] = order
         _WAITING.append(order)
         if not _busy[0]:

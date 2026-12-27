@@ -121,7 +121,8 @@ refused one in a transaction of its own as before. The rows `pr.conflict` and `p
 as before.
 
 `status` is what `GET /v1/orgs/{org}/audit/verify` tells of these rows (`agent_hub.audit.verification`): how many wait
-and since when.
+and since when, together with the windows of accepted pieces that are over and whose row no sweep has written yet
+(`agent_hub.audit.pieces.unwritten`).
 """
 
 from __future__ import annotations
@@ -130,6 +131,7 @@ import logging
 import threading
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
+from datetime import datetime
 from typing import Any, LiteralString
 
 import psycopg
@@ -575,16 +577,19 @@ def chained(pool: ConnectionPool[Connection], ids: Sequence[int]) -> dict[int, i
     return found
 
 
-def status(connection: Connection) -> dict[str, Any]:
+def status(connection: Connection, *, unwritten: tuple[int, datetime | None] = (0, None)) -> dict[str, Any]:
     """`{waiting, more, oldest_at}`: the rows that wait for their place now, counted up to `STATUS_LIMIT` (`more`:
     more wait), and the `at` of the oldest of them by `id` - a read's time, or for a repeat row the end of its window -
     (null when none waits); in the caller's transaction, reading at most `STATUS_LIMIT` + 1 waiting rows by an index
-    (`audit_read_wait_open`), never the chained rows."""
+    (`audit_read_wait_open`), never the chained rows. `unwritten` are the committed records whose row is not even
+    stored here yet and the time of the oldest of those counted (`agent_hub.audit.pieces.unwritten`): they wait as
+    well, so they are counted with these rows. With `more` the time is that of the counted ones alone."""
     found = connection.execute(_STATUS, (STATUS_LIMIT + 1,)).fetchone()
     assert found is not None
-    counted = int(found[0])
+    counted = int(found[0]) + unwritten[0]
+    times = [at for at in (found[1], unwritten[1]) if at is not None]
     return {
         "waiting": min(counted, STATUS_LIMIT),
         "more": counted > STATUS_LIMIT,
-        "oldest_at": None if found[1] is None else format_time(found[1]),
+        "oldest_at": format_time(min(times)) if times else None,
     }

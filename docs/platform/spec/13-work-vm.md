@@ -1417,7 +1417,9 @@ machine-id at first boot (cloud-init new instance-id).
   While its VM may still run, the sentence names the job, whose result `workvm_output` gives; only the end of the VM makes a result lost.
   `workvm_status` answers `unavailable` when the job list could not be read from the device, never an empty list.
   `workvm_output` and `workvm_kill` of a job whose VM ended there answer `not_found` and say that its end is not known.
-  No long-lived process reaches a placed VM yet: the live picture of a browser and an SSH agent connection answer `workvm_unavailable` there.
+  The live picture of a browser, the SSH agent connection of a job and the connection of a person to the browser's screen reach a placed VM over the same stream as the calls (`PlacedShell.spawn`), and so do the files of `browser_upload`.
+  While one of them runs, the target counts the VM as in use; it ends with its stream or its placement and is not started again by itself.
+  One that does not start is answered like one that does not start on one device.
 - **Not written any more** ([ADR-3022](../adr/3022-what-the-hub-stops-keeping.md)): a work VM is not logged.
   No runner writes `workvm.run` or `workvm.state`, here and wherever this document names one, and the hub acknowledges those of an older runner without storing them.
   Both kinds stay in the contracts, because the events stored before stay readable; their form was:
@@ -1726,7 +1728,10 @@ test run, never in the work VM ([E-90](../KONZEPT.md#e-90), ADR-1594, §12.1a).
   The shutdown hook `placed-runs` leaves the attempts before the hub client closes and waits at most 3 seconds for one that is being settled; the record also holds the end of the output and, before the VM goes, the end of the run, so the next process settles one that was cut off.
   Keeping that end holds the VM for at most 10 seconds and never into the teardown window of its lifetime (`runner.testrun end_not_kept`).
   The next process takes the attempts up, and renews their leases, before it judges the device's own runs; one whose VM is gone ends `vm_lost` at once, with the output kept last (`runner.testrun attempt_ended`).
-  A kept attempt nobody takes up has its VM deleted (`restart`) once its job's time and the time a lost attempt is waited for are over, and with a lifetime no later than its teardown window.
+  A kept attempt nobody takes up has its VM deleted (`restart`) once its job's time and the time a lost attempt is waited for are over, and with a lifetime once its teardown window begins.
+  The daemon task `workvm_untaken` looks every 5 seconds, beside the other passes, and tries a deletion that failed again.
+  The attempt itself stays for 900 seconds after it was found, with the end that was kept or `vm_lost`, so a target that comes later still reports it.
+  A result of the process before that the session's device already took is never settled or offered again, also after one more restart, and a write that ends late never brings a removed record back.
   While the volume of the slot homes is away (§6.1, HOT-25) `TestRuns.reconcile` judges nothing (`runner.testrun reconcile_held cause=volume_not_in_place`): the runs stay `running` and the daemon task asks again every round.
   The tail stays (ADR-087 §5): the daemon task `workvm` first takes the live VMs, then reconciles the runs, and only after that reconciliation ran the work VM reconciliation deletes the VMs it took (a VM obtained meanwhile stays).
   For a run that is not taken up again (its operation ended meanwhile) and whose VM is still `running`, the newest job of the VM with the run's command is killed (`KILL`), its tail and log reference are taken as in a run's `finally`, the result carries `log`, `tail` and `summary` and the final event `log` and `summary`, and only then the VM is deleted (`restart`).

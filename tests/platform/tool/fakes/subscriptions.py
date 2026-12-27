@@ -16,7 +16,8 @@ section 4.8):
 - `GET /v1/me/subscriptions/usage/hours`: the answer in `hours` as it is (SUB-HOURS), else one hour without use from
   `since`; the queries in `hours_queries`;
 - `GET /v1/orgs/{org}/usage/hours`: the answer in `workspace_hours` as it is (WS-HOURS), else `404 not_found`; the
-  organization and query of every read in `workspace_queries`;
+  organization and query of every read in `workspace_queries`; both answer the next of `hours_orders` first
+  (SUB-HOURS-ORDER);
 - `GET /v1/subscriptions/{id}/limits`: the page of `limits` for the record and cursor as it is (SUB-LIMITS), to the
   record's owner only, else `404 not_found`; the record and query of every read in `limits_queries`;
 - `GET /v1/me/devices` lists `features` once `announce` is on: `subscriptions` for every device but those in
@@ -93,6 +94,9 @@ class Subscriptions:
     """The answer of `GET /v1/me/subscriptions/usage/hours` (SUB-HOURS), sent as it is; None answers one hour without
     use from `since`."""
     hours_queries: list[dict[str, str]] = field(default_factory=list)
+    hours_orders: list[Any] = field(default_factory=list)
+    """The `order` of the next answers of either route of the hours (SUB-HOURS-ORDER), one each and without figures;
+    then the figures come."""
     workspace_hours: Any = None
     """The answer of `GET /v1/orgs/{org}/usage/hours` (WS-HOURS), sent as it is; None answers `404 not_found` (no
     member, or the feature off)."""
@@ -284,9 +288,16 @@ def install(hub: HubFake) -> None:  # noqa: PLR0915
             return 200, found.summary_pages[query["cursor"]]
         return 200, found.summary if found.summary is not None else empty
 
+    def placed(query: dict[str, str], *figures: str) -> Json:
+        """The answer of the hours without figures and with the next of `hours_orders`."""
+        span = {"since": query["since"], "until": query["until"], "minute": int(query["minute"])}
+        return {**span, **dict.fromkeys(figures), "order": found.hours_orders.pop(0)}
+
     def hours(request: Request, body: Any) -> tuple[int, Any]:
         query = dict(request.query)
         found.hours_queries.append(query)
+        if found.hours_orders:
+            return 200, placed(query, "hours", "lines")
         if found.hours is not None:
             return 200, found.hours
         empty = {"start": query["since"], "tokens": 0}
@@ -302,6 +313,9 @@ def install(hub: HubFake) -> None:  # noqa: PLR0915
         found.workspace_queries.append((org, dict(request.query)))
         if found.workspace_hours is None:
             return 404, {"error": "not_found"}
+        if found.hours_orders:
+            splits = ("people", "people_rest", "categories", "categories_rest")
+            return 200, placed(dict(request.query), "hours", "total", *splits)
         return 200, found.workspace_hours
 
     def limits(request: Request, body: Any, record_id: str) -> tuple[int, Any]:

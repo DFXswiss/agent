@@ -1,7 +1,7 @@
 {
-  "name": "staging CI on the current head",
+  "name": "staging: withdrawn, GitHub never holds the owner's merge by hand (ADR-1921)",
   "target": "branch",
-  "enforcement": "active",
+  "enforcement": "disabled",
   "conditions": {
     "ref_name": {
       "include": [
@@ -10,27 +10,5 @@
       "exclude": []
     }
   },
-  "rules": [
-    {
-      "type": "required_status_checks",
-      "parameters": {
-        "strict_required_status_checks_policy": false,
-        "do_not_enforce_on_create": false,
-        "required_status_checks": [
-          {
-            "context": "check",
-            "integration_id": 15368
-          },
-          {
-            "context": "static",
-            "integration_id": 15368
-          },
-          {
-            "context": "release source branch",
-            "integration_id": 15368
-          }
-        ]
-      }
-    }
-  ]
+  "rules": []
 }

@@ -76,7 +76,7 @@ const overall = (user: string, overrides: Record<string, unknown> = {}) => ({
   quota_share: 0.6,
   token_share: 0.7,
   subscriptions: [
-    { subscription_id: SUB, tokens: 1000, token_share: 0.75, estimated_percent: 30 },
+    { subscription_id: SUB, provider: 'openai', tokens: 1000, token_share: 0.75, estimated_percent: 30 },
     { subscription_id: OTHER, tokens: 150, token_share: 0.5, estimated_percent: null },
   ],
   ...overrides,
@@ -93,8 +93,9 @@ describe('parseUsage: the people across subscriptions', () => {
       [ADA, 20, 0.2, 0.7, 1150],
     ]);
     expect(found.people[0]!.subscriptions).toEqual([
-      { subscriptionId: SUB, tokens: 1000, tokenShare: 0.75, estimatedPercent: 30 },
-      { subscriptionId: OTHER, tokens: 150, tokenShare: 0.5, estimatedPercent: null },
+      { subscriptionId: SUB, provider: 'openai', tokens: 1000, tokenShare: 0.75, estimatedPercent: 30 },
+      // an older hub names no provider: none, never guessed
+      { subscriptionId: OTHER, provider: null, tokens: 150, tokenShare: 0.5, estimatedPercent: null },
     ]);
     expect(found.peopleTotal).toMatchObject({ people: 2, tokens: 2300, sessions: 2, quotaPercent: 80 });
   });

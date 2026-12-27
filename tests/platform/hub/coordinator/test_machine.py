@@ -1562,6 +1562,32 @@ def test_the_conflict_job_with_the_hub_s_list() -> None:
     assert "the hub's read" not in plain
 
 
+@pytest.mark.parametrize(
+    "values",
+    [
+        {},
+        {"paths": ("src/a.py",), "overlap": 1},
+        {"paths": (), "overlap": 0},
+        {"reason": machine.MERGE_UNKNOWN},
+    ],
+    ids=["plain", "listed", "clean", "unknown"],
+)
+def test_every_conflict_job_merges_at_once_and_tests_after_the_push(values: dict[str, object]) -> None:
+    """ADR-1088, amendment of 2026-12-27: the session merges itself, a workspace with other work goes to a new subagent,
+    and the merge is pushed before any test."""
+    job = texts.text(_order("conflict", **values), REPO, 7)
+    assert job.count(texts.MERGE_SELF) == 1
+    assert "never leave the merge to a subagent whose turn still runs" in job
+    assert job.count(texts.DIRTY) == 1
+    assert "neither wait nor discard anything" in job
+    assert "start a new subagent (subagent.request) at once, whose empty workspace" in job
+    assert "which never merges, closes or force-pushes the pull request" in job
+    assert "a subagent started for this merge reports the pushed SHA to the session that started it" in job
+    assert job.count("the targeted tests") == job.count(texts.PUSH_FIRST) == 1
+    assert "before any test: the base moves while a test run waits" in job
+    assert job.index("push to the same branch") < job.index("Run the targeted tests")
+
+
 def test_the_round_after_the_limit_asks_the_person() -> None:
     state = replace(step(facts(turn_ended=False), State()), rounds=machine.ROUNDS)
     asked = step(facts(review1=Review(machine.DEFECTS, 9, NOW)), state)
@@ -2241,7 +2267,7 @@ def test_a_scope_counts_only_from_the_source_the_switch_names(records: bool) -> 
 def test_a_carried_record_is_named_by_record_and_head_and_a_person_merges_it() -> None:
     """While the records decide, the Review 2 job and the closing of a carried head name the review record and its
     head, never a comment ID, and the closing says that a person merges the pull request (ADR-1468 section 6): the
-    closing record keeps codes only, so the closing job names it, and a closing comment names it as a fact line."""
+    closing record keeps codes only, so the closing job names it; no comment on GitHub names who merges."""
     found = facts(carriable=frozenset({1, 2}), light_ran=True, records=True)
     both = observed(_judged(1, record=CARRIED_RECORD), _judged(2, record=CARRIED_RECORD))
     carried = step(replace(found, ci="pending"), both)
@@ -2265,7 +2291,7 @@ def test_a_carried_record_is_named_by_record_and_head_and_a_person_merges_it() -
     assert machine.Write.of(write.json()) == write
     comment = texts.hub_closing_comment(write, REPO, 7)
     assert texts.CARRIED_RECORD_ID_LINE.format(record=CARRIED_RECORD, head=OTHER) in comment
-    assert f"- Merge: {texts.MERGED_BY_PERSON}" in comment
+    assert texts.MERGED_BY_PERSON not in comment  # who merges stands on agent.dfx.swiss, not on GitHub
     assert "comment None" not in comment
     # a closing comment the hub could not write goes back to the session still naming the record and the merge
     refused = replace(delivered(hub), writes=(replace(write, claimed_at=NOW, outcome="refused:http_404"),))
@@ -2273,7 +2299,7 @@ def test_a_carried_record_is_named_by_record_and_head_and_a_person_merges_it() -
     assert (back.kind, back.carried_records) == (machine.WRITE_BACK, (CARRIED_RECORD, CARRIED_RECORD))
     given = texts.text(back, REPO, 7)
     assert texts.CARRIED_RECORD_ID_LINE.format(record=CARRIED_RECORD, head=OTHER) in given
-    assert texts.MERGED_BY_PERSON in given
+    assert texts.MERGED_BY_PERSON not in given
     review2 = texts.text(
         _order("review_2", run=2, comments=(None,), carried=(OTHER, None), carried_records=(CARRIED_RECORD, None)),
         REPO,

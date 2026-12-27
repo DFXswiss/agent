@@ -20,7 +20,8 @@
   "writer": ["SELECT", "INSERT", "UPDATE"],
   "notes": {
     "columns": [
-      "hub migration 20261223180000_ci_start: a start of heavy checks as a platform action (ADR-889 comment command beside it)"
+      "hub migration 20261223180000_ci_start: a start of heavy checks as a platform action (ADR-889 comment command beside it)",
+      "hub migration 20261227174500_ci_start_by_hub: actor_id null for a start the hub ordered itself (ADR-3419)"
     ],
     "writer": [
       "ended, never deleted (E-66, migration 20261223180000_ci_start)"

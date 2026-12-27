@@ -269,17 +269,19 @@ Every copy sends this text, and `web/tests/core/pulls/address.test.ts` compares 
 ```text
 Platform instruction "fix merge conflicts" (v3, priority 1) for pull request {repo}#{number}:
 0. Priority 1: finish the step you are in, then do this before any other work; the work you were doing waits until step 9.
-1. Call github.merge_base with {"repo": "{repo}", "number": {number}}.
+1. Call github.merge_base with {"repo": "{repo}", "number": {number}} yourself, at once; never leave the merge to a subagent whose turn still runs, because an instruction reaches it only when that turn ends.
 2. If the result says up_to_date, say so and go on with step 9.
-3. If it is refused with merge_unsupported, branch_protected or repo_not_allowed, say so with the refusal's message and go on with step 9.
+3. If it is refused with workspace_dirty, neither wait nor discard anything: commit and push files that are finished work of this pull request and call it again; for any other files start a new subagent (subagent.request) at once, whose empty workspace takes steps 1 to 6 under the rules of step 8. If it is refused with merge_unsupported, branch_protected or repo_not_allowed, say so with the refusal's message and go on with step 9.
 4. Resolve every listed conflict in the workspace directory of the repository, keeping the intent of both sides; remove every conflict marker; record a decision for every conflict without markers.
-5. Run the targeted tests of the files the merge changed, as far as the repository's rules allow them before a review, and fix what the merge broke before you commit.
-6. Call github.commit with merge: true on the pull request's branch, then github.push of that commit to the same branch.
+5. Call github.commit with merge: true on the pull request's branch, then github.push of that commit to the same branch, both at once and before any test: the base moves while a test run waits. Then tell a subagent that works on this branch that the branch moved (subagent.instruct); the new subagent of step 3 reports the pushed SHA to the session that started it instead, and that session tells the other one.
+6. After the push run the targeted tests of the files the merge changed, as far as the repository's rules allow them before a review, and repair what the merge broke in a further commit.
 7. The merge commit is a new head. When nothing conflicted, or only CSV files did, and nothing else was changed by hand, order no new review and post none: agent.dfx.swiss compares the two heads itself and keeps the reviews, and only the checks of the new head have to be green. Repeat the reviews the repository's rules require for a new head only when anything else changed, or when agent.dfx.swiss asks for one.
 8. Never merge, close or force-push the pull request; decide a resolution you are unsure of consistent with both sides and the repository, record it in the pull request and go on; where the sides exclude each other, keep what the newest order of a person decided. Ask nothing and leave no conflict to a person.
 9. Then go back to the work you were doing before this instruction.
 Sent by agent.dfx.swiss because the pull request no longer merges into {base_ref} at {base_sha} on head {head_sha} (order {order_id}).
 ```
+
+Changed by the amendment of 2026-12-27 below: steps 1, 3, 5 and 6 make the repair start at once and push the merge before the tests, in all copies; the version stays 3, since only the meaning of these steps changes.
 
 ### 10. Visible (point 8)
 
@@ -375,6 +377,34 @@ The main session of the task decided the points the draft left open; the section
 7. **The instruction text v2** replaces v1 for every sender (a person's "Fix conflicts", `pr fix-conflicts`, the hub's order); the hub's order adds the reason line (pull request, head, base).
 8. **GitHub's answer decides**: a consistent `conflict` of the central state counts without a merge of a device (a device's confirmation would need a device that reads GitHub); a wrong conflict costs one turn that ends with `up_to_date` (instruction step 2).
 9. **In the clear**: the order's `text`, `head_sha`, `base_sha` and `base_ref` are stored in the clear, decided by the owner's decision of 2026-12-14 that the hub keeps the pull requests of the core repositories in the clear (ADR-1137); 04-crypto.md section 7 lists them.
+
+## Amendment of 2026-12-27: the repair starts at once
+
+The case is DFXswiss/agent#3035 on 2026-12-27 (times in UTC):
+
+- 17:44:42: the order is recorded, and 25 seconds later the main session ends its turn for it.
+- The session leaves the merge to the subagent that wrote the branch.
+  That subagent's turn waits for test runs, and an instruction of a parent reaches a subagent only when its turn ends (`agent_runner.subagents.turns`, `HANDABLE`).
+- 17:51:00: the session's own `github.merge_base` is refused `workspace_dirty`, because old uncommitted files lie in its workspace.
+- 17:52:55: a new subagent with an empty workspace starts, and at 17:58:33 it pushes the merge.
+- By 17:59 `develop` has moved, and the pull request conflicts again.
+
+So eight of the fourteen minutes passed before the merge began.
+The text of the order changes in these points, in all copies of section 9:
+
+1. The session that gets the order calls `github.merge_base` itself at once and never leaves the merge to a subagent whose turn still runs (step 1).
+2. On `workspace_dirty` it neither waits nor discards (step 3).
+   Finished work of the pull request it commits and pushes, as the refusal says; for any other files a new subagent with an empty workspace takes the merge at once.
+   That subagent works under the rules of step 8 as well: it never merges, closes or force-pushes the pull request.
+   Uncommitted files stay where they are: `discard: true` is no way to start the merge sooner, and the condition for it stands in ADR-084, as ADR-2911 changed it.
+3. The resolved merge is committed and pushed before any test, and a subagent that works on the branch is told that the branch moved (step 5).
+   A new subagent of step 3 cannot instruct that one, so it reports the pushed SHA to the session that started both, and that session tells it.
+   The base moves while a test run waits, and then the merge is stale before it is pushed.
+4. The targeted tests run after the push, and a repair is a further commit (step 6).
+
+No rule of the repository asks for tests before the merge commit: `images/harness/topics/tests.md` asks for them before Review 1, and a pull request is merged only with its reviews and green checks of exactly its head.
+`github.commit` still refuses conflict markers, an undecided conflict and a secret, and `github.push` still moves the branch fast-forward only.
+The conflict jobs of the coordinator (`agent_hub.coordinator.texts`) say the same.
 
 ## Consequences
 

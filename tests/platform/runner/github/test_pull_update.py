@@ -174,7 +174,7 @@ def test_prechecks_check_the_connection_and_the_repository(store_dsn: str, githu
         found = await PRECHECKS[op_type](precheck_request(env, op_type, {"repo": REPO}))
         # the facts of the label `ci` for the hub (ADR-983): no labels, so nothing read
         no_ci = {
-            "label_ci": {"requested": False, "present": None, "review1": None},
+            "label_ci": {"requested": False, "present": None, "review1": None, "person": False},
             # the reason of a refusal, kept on this device (`label_ci.Facts.detail`, with `unwritable`)
             "label_ci_detail": {"head": None, "reviewed": None, "unwritable": False},
         }
