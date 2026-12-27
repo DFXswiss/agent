@@ -681,7 +681,7 @@ POST /v1/me/agents,7.1,2026-12-26T11:10:36.873Z,
 
 DELETE /v1/me/agents/{agent_id},3.0,2026-12-26T10:58:58.353Z,
 
-GET /v1/me/approval-passkeys,2.6,2026-12-27T01:50:51.438Z,
+GET /v1/me/approval-passkeys,2.2,2026-12-27T09:11:49.054Z,
 
 POST /v1/me/approval-passkeys/register/begin,7.9,2026-12-27T02:26:05.352Z,
 
@@ -1111,7 +1111,7 @@ POST /v1/orgs/{org}/workflows/{workflow}/unarchive,2.9,2026-12-26T10:21:37.821Z,
 
 POST /v1/passkeys/login/begin,2.0,2026-12-26T11:11:24.906Z,
 
-POST /v1/passkeys/login/finish,3.5,2026-12-26T11:11:24.911Z,
+POST /v1/passkeys/login/finish,4.8,2026-12-27T09:12:24.950Z,
 
 POST /v1/passkeys/register/begin,3.4,2026-12-26T11:11:24.893Z,
 
