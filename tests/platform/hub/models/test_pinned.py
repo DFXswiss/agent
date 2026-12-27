@@ -67,6 +67,7 @@ CODEX_KEY = {"agent_program": "codex-app-server", "provider_family": "openai", "
 CODEX_LOGIN = {"agent_program": "codex-app-server", "provider_family": "openai", "access_kind": "subscription"}
 GOOGLE_KEY = {"agent_program": "antigravity-cli", "provider_family": "google", "access_kind": "api_key"}
 CLAUDE_KEY = {"agent_program": "claude-code", "provider_family": "claude", "access_kind": "api_key"}
+CLAUDE_LOGIN = {"agent_program": "claude-code", "provider_family": "claude", "access_kind": "subscription"}
 RELAY_FAILED = {"trigger": "start", "reason": "combination_unavailable", "detail": "relay"}
 
 
