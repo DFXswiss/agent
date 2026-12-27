@@ -32,9 +32,11 @@ It also amends [ADR-080](080-test-runs-as-operations.md), [ADR-325](325-dedicate
      The hub lists at most the 1,000 work VMs of a task measured last, while its sums count all: beyond them the page and the tool name the time of a session "at least" (`runtime.partial`), never as its whole.
    - The runner's own log names every deletion of a work VM with its reason (`runner.workvm deleted`).
    - The kinds stay in the contracts, and the chat of a session and `agent-platform test show` still show the events stored before.
-     The consumption tab and `task usage` show the commands stored before as "Stored work VM jobs", with their number by result and their run time, and say that they end with the release that stopped recording them, so neither the list nor the sums read as all the task ran.
+     The consumption tab and `task usage` show the commands stored before as "Stored work VM jobs", with their number by result and their run time, and say that they end with the release that stopped recording them, so they never read as all the task ran.
+     The tab shows them as one figure without a row per command; `task usage` lists each.
+     Events the reader cannot open or check are counted and named beside the figure.
      A task without stored commands shows nothing of them.
-     A command whose end was never recorded counts without a run time.
+     A command whose end is not known counts without a run time: it was never recorded, or the cleanup class `event-contents-2026-12` ([ADR-111](111-bounded-hub-storage.md)) removed its event.
      Whether the stored events go is not decided; nothing here removes one.
 2. **The archive of removed context chunks keeps 72 hours.**
    It is a safety window for a wrong removal: long enough to cover a weekend, and no reader of the hub ever loads a row of it except the export of an organization.

@@ -3056,7 +3056,8 @@ The tab is the design's card "What this task has consumed" (the prototype's `pag
     The measured CPU and memory are never shown in money (the equivalent prices the reservation).
   - Test runs (ADR-477 section 6, `core/consumption/machines.ts`, from the sealed `test.run` events the tab pulls with the others): their number by result (lost named "lost"), the summed waiting time for a VM apart from the summed run time (a running test run grows).
   - Stored work VM jobs (`consumption.jobs`, `storedJobs` of the same module, from the sealed `workvm.run` events): only for a task that has some, since none is written any more ([ADR-3022](../adr/3022-what-the-hub-stops-keeping.md)).
-    Their number by result ("end not recorded" for one whose last state is `running`), their summed run time, and that they go only up to the release that stopped recording them.
+    Their number by result ("end and run time not known" for one whose last state is `running`), the summed run time of the others, and that they go only up to the release that stopped recording them.
+    They have no rows: the chat of their session shows each.
   - "Reserved capacity" (`consumption.reserved`): a note without numbers that it is part of the USD equivalent, with "not measured" for the use inside test VMs; that a reservation is not use stands behind the i symbol of the card.
     The USD equivalent is the one place of their vCPU-hours and GiB-hours, the hub's `vcpu` and `memory` quantities, never computed by the web.
     It reads "loading" or "could not be read" until the events are known, never 0.
@@ -3072,13 +3073,13 @@ The tab is the design's card "What this task has consumed" (the prototype's `pag
   While the task row is not known yet, the sessions stand in a card of their own without the figures.
 - **Per work VM and test run** (`consumption.breakdown`, one order newest first: a work VM by its newest measurement, a test run by its request, the key breaking a tie): measured runtime, CPU and memory per work VM; per test run requested at (the log time), waiting, run time, result and reserved size.
   A test run's size shows the cores and memory of the hub's `sizes` (the size's name alone when they do not name it).
-  A task with stored work VM jobs has one row for each of them as well (its machine, start, run time and result), and the card's title names them.
   The tab shows the first ten rows, and "Show all {n}" leads to their list page (§12.3c C3), the windowed list `task.consumption`.
-- When the hub cut the list (1000 rows) a line says so; the figures cover all.
+- When the hub cut the list (1000 rows) a line says so; the figures of the sessions and work VMs cover all.
 
 The tab reads at most ten pages of the machine events (`consumption.machines-cut`): when older ones remain, a line says that the figures of the test runs and the Mac runtime miss them.
 The stored work VM jobs have a read of their own of at most five pages, so they never take a page from the test runs and Macs, and the event store drops them first.
-They and their figure show once that read is done ("could not be read" when it failed), and a line says when older ones are missing (`consumption.jobs-cut`).
+Their figure shows once that read is done ("could not be read" when it failed), and a line says when older ones are missing (`consumption.jobs-cut`).
+Another line counts their events this browser could not open, check or parse (`consumption.jobs-unread`); when no job is left to show, the figure says "could not be read".
 While it is open the tab shows its task and these events as a paged list (section 2.3), so live test runs reach it and the event store keeps them before everything else.
 When the store drops some all the same, a line says so (`consumption.machines-evicted`, "Reload" reads them again).
 Each opening, "Reload" and a resync read anew.

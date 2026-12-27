@@ -11,16 +11,17 @@
 //   1 CPU core, 2 GiB RAM, 15 GiB disk (owner rule of 2026-12-14) names its own cores and memory; for an older record of a size
 //   name they are the hub's (`sizes` of its answer, history): the web keeps no table of sizes. A reservation is never
 //   use.
-// - Stored jobs (`workvm.run`), the newest state of each: started at, run time and result. Nothing follows them, so
-//   nothing of them grows: a job whose newest state is `running` never got its end recorded (`UNENDED`), and its run
-//   time is not known. A list and sums of them end with the release that stopped recording; every view says so.
+// - Stored jobs (`workvm.run`), the newest state of each: their number by result and summed run time. Nothing follows
+//   them, so nothing of them grows: of a job whose newest state is `running` the end is not known (`UNENDED`: never
+//   recorded, or its event removed by the cleanup class of 2026-12, ADR-111), nor its run time, which the sum leaves
+//   out. They end with the release that stopped recording; every view says so.
 import { parseTime } from '../encoding/time';
 import type { Sizes } from './consumption';
 import type { TestRun } from '../chat/testrun';
 import type { WorkvmRun } from '../chat/workvm';
 
 export const LOST = 'lost';
-/** The result of a stored job whose end was never recorded. */
+/** The result of a stored job whose end is not known. */
 export const UNENDED = 'unended';
 
 /** A verified body with the time of its event. */
@@ -56,22 +57,11 @@ export interface Machines {
   readonly summary: MachineSummary;
 }
 
-/** A stored job of a work VM or a dedicated Mac. */
-export interface JobRow {
-  readonly jobId: string;
-  /** The work VM or the dedicated Mac it ran on. */
-  readonly machineId: string;
-  readonly startedAt: number;
-  /** Null when its end was never recorded (`UNENDED`). */
-  readonly runMs: number | null;
-  readonly result: string;
-}
-
+/** The jobs of work VMs and dedicated Macs stored before ADR-3022, as one figure. */
 export interface StoredJobs {
-  /** Newest start first. */
-  readonly rows: readonly JobRow[];
+  readonly count: number;
   readonly results: Readonly<Record<string, number>>;
-  /** The summed run time of the jobs whose end was recorded. */
+  /** The summed run time of the jobs whose end is known. */
   readonly runMs: number;
 }
 
@@ -144,21 +134,15 @@ export function machines(runs: readonly Timed<TestRun>[], now: number, sizes: Si
 
 const sum = (values: readonly number[]) => values.reduce((total, value) => total + value, 0);
 
-/** The jobs stored before work VMs stopped being logged, and their sums (module comment). */
+/** The number by result and the run time of the jobs stored before work VMs stopped being logged (module comment). */
 export function storedJobs(items: readonly Timed<WorkvmRun>[]): StoredJobs {
-  const rows = [...latest(items, (job) => job.job_id).values()]
-    .map((job): JobRow => {
-      const ended = job.state !== 'running';
-      return {
-        jobId: job.job_id,
-        machineId: job.workvm_id,
-        startedAt: parseTime(job.started_at),
-        runMs: ended ? job.duration_ms : null,
-        result: ended ? job.state : UNENDED,
-      };
-    })
-    .sort((a, b) => b.startedAt - a.startedAt || (a.jobId < b.jobId ? 1 : -1));
-  return { rows, results: counts(rows.map((row) => row.result)), runMs: sum(rows.map((row) => row.runMs ?? 0)) };
+  const jobs = [...latest(items, (job) => job.job_id).values()];
+  const ended = jobs.filter((job) => job.state !== 'running');
+  return {
+    count: jobs.length,
+    results: counts(jobs.map((job) => (job.state === 'running' ? UNENDED : job.state))),
+    runMs: sum(ended.map((job) => job.duration_ms)),
+  };
 }
 
 /**

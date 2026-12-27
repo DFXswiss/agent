@@ -333,7 +333,7 @@ describe('the tab Consumption', () => {
       duration_ms: 120_000,
       output_bytes: 0,
     };
-    // its end was never recorded: no run time, and nothing of it grows
+    // its end is not known: no run time, and nothing of it grows
     const unended = { ...job, job_id: 'j-000000000002', state: 'running', exit_code: null, ended_at: null };
     act(() =>
       putEvents(t.store, t.wg, [
@@ -343,14 +343,26 @@ describe('the tab Consumption', () => {
     );
     await waitFor(() =>
       expect(screen.getByTestId('consumption.jobs')).toHaveTextContent(
-        '2 (exited: 1, end not recorded: 1) · ran 2 min · only up to the release that stopped recording them',
+        '2 (exited: 1, end and run time not known: 1) · ran 2 min · only up to the release that stopped recording them',
       ),
     );
-    expect(screen.getByRole('heading', { name: 'Per work VM, test run and stored job' })).toBeVisible();
-    expect(screen.getAllByTestId('consumption.job').map((node) => node.textContent)).toEqual([
-      expect.stringMatching(/^Job j-000000000002 on wvm-0a1b2c3d · started .+ · ran – · end not recorded$/),
-      expect.stringMatching(/^Job j-000000000001 on wvm-0a1b2c3d · started .+ · ran 2 min · exited$/),
-    ]);
+    // one figure: the breakdown keeps its rows, and no job stands there
+    expect(screen.getByRole('heading', { name: 'Per work VM and test run' })).toBeVisible();
+    expect(screen.getByTestId('consumption.breakdown')).not.toHaveTextContent('j-00000000000');
+    expect(screen.queryByTestId('consumption.jobs-unread')).toBeNull();
+    // an event this browser cannot read is named, never left out in silence
+    act(() => putEvents(t.store, t.wg, [{ ...verified(t, 'workvm.run', null, { seq: 3 }), status: 'locked' }]));
+    expect(screen.getByTestId('consumption.jobs-unread')).toHaveTextContent('could not read: 1.');
+    expect(screen.getByTestId('consumption.jobs')).toHaveTextContent('2 (exited: 1');
+  });
+
+  it('says that the stored jobs could not be read when this browser can open none of them', async () => {
+    const t = await consumptionTab(() => consumptionBody(TASK), 'de');
+    await waitFor(() => expect(screen.getByTestId('consumption.test-runs')).toHaveTextContent('keine'));
+    const locked = (seq: number): EventEntry => ({ ...verified(t, 'workvm.run', null, { seq }), status: 'locked' });
+    act(() => putEvents(t.store, t.wg, [locked(1), locked(2)]));
+    expect(screen.getByTestId('consumption.jobs')).toHaveTextContent('konnte nicht gelesen werden');
+    expect(screen.getByTestId('consumption.jobs-unread')).toHaveTextContent('nicht lesen konnte: 2.');
   });
 
   it('reads the stored jobs apart from the test runs and Macs, which they never displace', async () => {
@@ -464,11 +476,9 @@ describe('the tab Consumption', () => {
       output_bytes: 0,
     };
     act(() => putEvents(t.store, t.wg, [verified(t, 'workvm.run', job, { seq: 1 })]));
-    expect(screen.queryByTestId('consumption.job')).toBeNull();
     expect(screen.queryByTestId('consumption.jobs')).toBeNull();
     await act(async () => fail());
     expect(screen.getByTestId('consumption.jobs')).toHaveTextContent('could not be read');
-    expect(screen.queryByTestId('consumption.job')).toBeNull();
     // the test runs do not depend on it
     expect(screen.getByTestId('consumption.test-runs')).toHaveTextContent('none');
   });

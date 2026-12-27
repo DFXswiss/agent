@@ -2881,8 +2881,8 @@ lists every test run (`test_runs`: requested at, `waiting_ms` for the VM apart f
 its VM was lost -, the reserved size `cpus`/`memory_mib`) and the `summary` (counts by result, summed waiting and run
 times; `unmeasured`: the test runs - the use inside them is not measured).
 `machines.jobs` holds the commands of work VMs and Macs stored before these stopped being logged (ADR-3022), each with
-its machine, start, `run_ms` and `result` (`unended`: its end was never recorded), summed as `jobs`, `job_results` and
-`job_run_ms`: they end with that release, as `jobs_note` says, so never read them as all the task ran.
+its machine, start, `run_ms` and `result` (`unended`: its end and run time are not known), summed as `jobs`, `job_results` and
+`job_run_ms`; an event of them that could not be read counts in `locked`, `invalid` or `unverified` alone: they end with that release, as `jobs_note` says, so never read them as all the task ran.
 The reserved capacity is the hub's: the `vcpu` and `memory`
 quantities of `total.equivalent.resources` (vCPU-hours and GiB-hours), a reservation, never use - the web shows them
 once, in the equivalent.

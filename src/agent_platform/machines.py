@@ -13,8 +13,9 @@ The hub never sees these: they live in the task's sealed `test.run` events (`rea
   `size` names the old name, null for a run of the packages). A run still waiting for its VM has no event yet: it
   appears once its VM is ready;
 - **stored jobs** (`workvm.run`), the newest state of each: its machine, started at, run time and result. Nothing
-  follows them, so nothing of them grows: a job whose newest state is `running` never got its end recorded
-  (`unended`), and its run time is null. `jobs_note` says that they end with the release that stopped recording
+  follows them, so nothing of them grows: of a job whose newest state is `running` the end is not known
+  (`unended`: never recorded, or its event removed by the cleanup class of 2026-12, ADR-111); its run time is null
+  and no part of the sum. `jobs_note` says that they end with the release that stopped recording
   them, null for a task without any;
 - **summary**: counts per result and the summed waiting and run times; `unmeasured` counts the test runs - the use
   inside them is "not measured". The capacity the VMs reserved is the hub's (`total.equivalent.resources` of
@@ -30,7 +31,7 @@ from agent_platform.workvm import _ms
 
 LOST = "lost"
 UNENDED = "unended"
-"""The result of a stored job whose end was never recorded."""
+"""The result of a stored job whose end is not known."""
 JOBS_NOTE = (
     "only the jobs up to the release that stopped recording them (ADR-3022); later ones are not listed or summed"
 )

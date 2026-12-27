@@ -66,6 +66,7 @@
     "consumption.equivalent.egress-scope": "state",
     "consumption.equivalent.unpriced": "state",
     "consumption.jobs.cut": "state",
+    "consumption.jobs.unread": "error",
     "consumption.jobs.value": "state",
     "consumption.machines.cut": "state",
     "consumption.machines.evicted": "state",

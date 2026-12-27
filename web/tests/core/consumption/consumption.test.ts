@@ -257,6 +257,10 @@ describe('the runtime of the Macs', () => {
       verified(t, 'task.meta', { title: 'x' }, { seq: 6 }),
       verified(t, 'workvm.run', { job_id: 'x' }, { seq: 7 }),
       verified(t, 'workvm.run', STORED_JOB, { seq: 8 }),
+      { ...verified(t, 'workvm.run', null, { seq: 9 }), status: 'locked' },
+      { ...verified(t, 'workvm.run', null, { seq: 10 }), status: 'unverifiable', header: null },
+      { ...verified(t, 'workvm.run', null, { seq: 11 }), status: 'pending', header: null },
+      { ...verified(t, 'test.run', null, { seq: 12 }), status: 'locked' },
     ]);
     const select = selectMachineStates(t.wg, TASK);
     const states = select(t.store.getState());
@@ -264,5 +268,7 @@ describe('the runtime of the Macs', () => {
     expect(macRuntime(states.macs, now)).toEqual({ ms: 120_000, vms: 1, running: true });
     expect(states.testRuns).toEqual([]);
     expect(states.jobs.map((job) => job.body.job_id)).toEqual(['j-000000000001']);
+    // the malformed, the locked and the unverifiable job; one still being read is not counted yet
+    expect(states.jobsUnread).toBe(3);
   });
 });

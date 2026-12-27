@@ -8,7 +8,7 @@ import { parseWorkvmRun, type WorkvmRun } from '../chat/workvm';
 import { MAC_STATE_KIND, macRuntimeMs, type MacState, parseMacState } from '../mac/state';
 import type { Timed } from './machines';
 import { memoize } from '../store/selectors';
-import type { EventEntry, ScopeEvents } from '../store/slices/events';
+import { type EventEntry, matchesQuery, type ScopeEvents } from '../store/slices/events';
 import type { StoreState } from '../store/store';
 
 const WORKVM_RUN_KIND = 'workvm.run';
@@ -28,6 +28,8 @@ export interface MachineStates {
   readonly testRuns: readonly Timed<TestRun>[];
   /** The jobs of work VMs and Macs stored before ADR-3022. */
   readonly jobs: readonly Timed<WorkvmRun>[];
+  /** The events of such jobs that could not be read: locked, not verifiable or malformed. */
+  readonly jobsUnread: number;
 }
 
 /** The summed runtime of machines. */
@@ -67,11 +69,18 @@ function collect(scope: ScopeEvents | undefined, task: string): MachineStates {
     const timed = machineOf(entry);
     if (timed !== null) found.get(String(entry.header!.kind))!.push(timed);
   }
+  const unread = [...(scope?.entries.values() ?? [])].filter(
+    (entry) =>
+      entry.status !== 'pending' &&
+      (entry.status !== 'verified' || (entry.header!.kind === WORKVM_RUN_KIND && machineOf(entry) === null)) &&
+      matchesQuery(entry, { kinds: JOB_KINDS, task }),
+  );
   const of = <T>(kind: string) => found.get(kind)! as Timed<T>[];
   return {
     macs: of<MacState>(MAC_STATE_KIND).map((item) => item.body),
     testRuns: of<TestRun>(TEST_RUN_KIND),
     jobs: of<WorkvmRun>(WORKVM_RUN_KIND),
+    jobsUnread: unread.length,
   };
 }
 
