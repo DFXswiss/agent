@@ -22,7 +22,7 @@ from __future__ import annotations
 
 import asyncio
 from dataclasses import replace
-from datetime import datetime
+from datetime import datetime, timedelta
 from types import SimpleNamespace
 from typing import Any, cast
 from uuid import UUID
@@ -267,14 +267,17 @@ def _asks(ops: Ops, repo: str) -> dict[str, Any]:
 
 @pytest.mark.parametrize("conflict", [None, *CONFLICTS])
 def test_nothing_asks_for_a_review_of_a_head_that_only_resolved_a_conflict_in_a_csv_file(
-    ops: Ops, conflict: str | None
+    ops: Ops, monkeypatch: pytest.MonkeyPatch, conflict: str | None
 ) -> None:
     """ADR-2930: develop was taken in and conflicted in nothing but a CSV file. Every reader takes both reviews of the
     head before as reviews of the new one - the page and the glance, the coordinator, the start of the checks, the
     guard, Ready, the merge and what a device decides on - and the hub orders no review. A file resolved or edited by
     hand beside it, or a row of neither side, makes each of them ask for a new Review 1."""
+    monkeypatch.setattr(pulls_store, "review2_model", lambda repo, base: None)
     task, session = _on(ops)
     repo, old = _pull(ops, task, merge_ready=conflict is None), "e" * 40
+    # a stored review reads again whether the pull request goes into the working branch
+    ops.desk.execute("UPDATE hub.core_repo SET default_branch = 'develop' WHERE id = %s", repo)
     author = ops.desk.rows("SELECT author FROM hub.core_pull WHERE repo_id = %s", repo)[0][0]
     for run in (1, 2):
         given = {"comment": None, "record": (task, session), "author": author}
@@ -296,7 +299,8 @@ def test_nothing_asks_for_a_review_of_a_head_that_only_resolved_a_conflict_in_a_
     _session(ops, session, "working")
     assert _sweep(ops, now) == 0
     _session(ops, session, "idle")
-    _sweep(ops, now)
+    for at in (now, now + machine.CARRY_WAIT + timedelta(minutes=1)):  # it waits for the reviewed head to name first
+        _sweep(ops, at)
     order = _state(ops, task).order
     kind = None if order is None else order.kind
     if conflict is None:

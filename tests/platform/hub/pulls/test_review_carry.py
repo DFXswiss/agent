@@ -285,7 +285,7 @@ def test_the_rule_holds_in_every_repository_the_hub_coordinates(
     writer: psycopg.Connection[Any], scene: Scene, app: App, name: str
 ) -> None:
     """No repository has a rule, a list entry or a switch of its own: the same two heads are due and judged alike."""
-    writer.execute("UPDATE hub.core_repo SET full_name = %s WHERE id = %s", (name, scene.repo))
+    writer.execute("UPDATE hub.core_repo SET full_name = %s WHERE id = %s", (name.lower(), scene.repo))
     reviewed(writer, scene)
     app.repo = name.lower()
     [found] = review_carry.due(writer, [scene.repo])

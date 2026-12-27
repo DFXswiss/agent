@@ -395,7 +395,8 @@ def test_a_list_is_kept_exactly_as_its_script_resolves_the_conflict(name: str) -
             kept = own_change.rows_kept(old, own, new, side)
             assert kept is (own_change._table(side) == own_change._table(head)), text
             seen.add(kept)
-        assert not own_change.rows_kept(old, own, new, head.replace(",20.0,", ",21.0,").replace(",1.000,", ",2.000,"))
+        other = head.replace(",20.0,", ",21.0,").replace(",120.0,", ",121.0,").replace(",1.000,", ",2.000,")
+        assert not own_change.rows_kept(old, own, new, other)
     assert seen == {True, False}
 
 
