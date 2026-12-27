@@ -244,9 +244,8 @@ def test_the_newest_poll_changes_the_word_of_what_waits_and_nothing_else(
     context, device, session = cast(Any, None), uuid4(), uuid4()
 
     def ask(ticket: str, action: Any = "poll", unready: Any = None) -> None:
-        request = starts.Request(
-            session_id=session, ticket=ticket * 16, cpus=1, kind="work", action=action, unready=unready
-        )
+        named = {} if unready is None else {"unready": unready}
+        request = starts.Request(session_id=session, ticket=ticket * 16, cpus=1, kind="work", action=action, **named)
         later_store.queue(context, device, request)
 
     def waits() -> list[tuple[str, str, str | None]]:
@@ -330,4 +329,21 @@ def test_only_a_work_start_names_it_and_only_with_a_known_reason(scene: Moves) -
     ):
         wrong = client.post(PATH, json={**sized(session, 1, 1), **body}, extensions={"contract": False})
         assert (wrong.status_code, wrong.json()["error"]) == (400, "request_invalid"), body
+    assert scene.desk.rows("SELECT count(*) FROM hub.work_start WHERE session_id = %s", session) == [(0,)]
+
+
+def test_an_explicit_null_is_refused_and_not_read_as_an_absent_field(scene: Moves) -> None:
+    """As the contract, which knows no null for `unready`: on the poll it belongs to and on every other request."""
+    _, session = scene.task(state="working")
+    client = scene.fleet.client(scene.short)
+    answers = {
+        f"{kind} {action}": client.post(
+            PATH,
+            json={**sized(session, 1, 1), "kind": kind, "action": action, "unready": None},
+            extensions={"contract": False},
+        )
+        for kind, action in (("work", "poll"), ("work", "refuse"), ("work", "close"), ("ci", "poll"))
+    }
+    found = {name: (answer.status_code, answer.json().get("error")) for name, answer in answers.items()}
+    assert found == dict.fromkeys(answers, (400, "request_invalid"))
     assert scene.desk.rows("SELECT count(*) FROM hub.work_start WHERE session_id = %s", session) == [(0,)]

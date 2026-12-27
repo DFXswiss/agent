@@ -5248,6 +5248,8 @@ covers that.
   - Items: MQ-55
 - Module: `src/agent_runner/central/handover.py`
   - Items: none - crypto: the sealed formats of an operation handed to a central executor and the runner's signature over the boot key (ADR-538 step P4; 04-crypto.md sections 4.15f and 4.15g); seal, open, sign and verify only, nothing is chosen
+- Module: `src/agent_runner/central/imagerun.py`
+  - Items: none - the central executor's pass of the images of the VMs (ADR-2020 D-2020-8, ML-05): it hands the stores the hub lists to the archive channel, reports each as stored or refused, repeats a report after the wait the hub names, and keeps the images the hub names as current or previous and those of its stores; nothing is chosen
 - Module: `src/agent_runner/central/minted.py`
   - Items: none - the central executor's code and the hand-over to it (ADR-538 step P4): a runner device seals and sends the hash of a GitHub token it minted and carries out the hub's answer; the executor keeps what verifies and confirms it; nothing is chosen
 - Module: `src/agent_runner/central/operations.py`

@@ -11,7 +11,7 @@ Spec: `docs/platform/spec/03-api.md` section 6.1, `docs/platform/spec/13-work-vm
 - Otherwise the hub answers such a poll like a `close`: no ticket opens, and a grant the caller holds for it goes back.
   - A placement whose VM has not started ends with it.
   - A ticket whose VM already started on a placement answers that placement, like every poll of such a closed ticket, so the session keeps a VM that runs when the switch goes off.
-- On any other kind, and with `refuse` or `close`, the field is `400 request_invalid`.
+- On any other kind, and with `refuse` or `close`, the field is `400 request_invalid`, and so is an explicit `null` on every request.
 - A poll left to the hub's worker (`poll_after_ms`) is judged with the `unready` of the ticket's newest poll, and keeps its place.
 - No migration; only the poll answered like a `close` sends one read more, by the ticket's unique key (ADR-1191).
 - The runner sends the field only while its connection announced `work.placed`, which no runner does yet.

@@ -293,10 +293,12 @@ class Request(BaseModel):
 
     @model_validator(mode="after")
     def _unready_poll(self) -> Request:
-        """As the contract: only the poll of a work start names `unready`. A poll the hub itself goes on with as a kept
-        refusal (`refusing`, a copy) keeps it."""
-        if self.unready is not None and (self.kind != "work" or self.action != "poll"):
-            raise ValueError("unready is given with the poll of a work start and with no other request")
+        """As the contract: only the poll of a work start names `unready`, and then a reason, never null. A poll the hub
+        itself goes on with as a kept refusal (`refusing`, a copy) keeps it."""
+        if "unready" not in self.model_fields_set:
+            return self
+        if self.unready is None or self.kind != "work" or self.action != "poll":
+            raise ValueError("unready is given with the poll of a work start and names a reason, never null")
         return self
 
     @property
