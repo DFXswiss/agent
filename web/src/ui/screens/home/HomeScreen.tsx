@@ -30,7 +30,7 @@ import { Link, Navigate, useNavigate, useParams, useSearchParams } from 'react-r
 import { FIRST_TILE, isTile, type Tile, tileList } from '../../../core/attention/tiles';
 import { selectNoTask } from '../../../core/attention/view';
 import { formatNumber } from '../../../core/i18n';
-import { adminOrgIds } from '../../../core/subscriptions/orgs';
+import { adminOrgIds, orgRequests } from '../../../core/subscriptions/orgs';
 import type { WaitingPlaces } from '../../../core/subscriptions/overview-view';
 import { ownerRequests } from '../../../core/subscriptions/subscriptions';
 import { withFiles } from '../../../core/subscriptions/summary';
@@ -287,8 +287,9 @@ export function HomeScreen() {
  * of the situation's tasks here (nothing while the counters are unknown). The other organizations with tasks of it
  * stand in the overview's own list (`ElsewhereList`). For "Needs a decision" the link to the user's subscriptions that
  * need their owner with the hub's number of them, and the one to those of the organizations that need the user as their
- * admin (`waiting`, each number the hub's own). While one of the two is not known (its read failed, or an older hub
- * names none) and the tile counts some (`requests`), the plain way there stands without a number.
+ * admin (`waiting`, each number the hub's own; the latter only for such an admin, `orgRequests`). While one of the two
+ * is not known (its read failed, or an older hub names none) and the tile counts some (`requests`), the plain way there
+ * stands without a number.
  */
 function SituationScope({
   org,
@@ -390,6 +391,7 @@ function SituationPage({ org }: { readonly org: string }) {
   const { app } = useAppEnv();
   const across = useStore((store) => store.attention.across, app.store);
   const admin = useStore((store) => adminOrgIds(store).length > 0, app.store);
+  const orgs = useStore(orgRequests, app.store);
   // the open deploy requests that lead "Needs a decision" (ADR-849 section 7), as `DeployApprovalList` read them
   const [deploys, setDeploys] = useState(0);
   // loaded for "Needs a decision" (the subscriptions that need their owner): the own records and, from the hub's
@@ -447,7 +449,8 @@ function SituationPage({ org }: { readonly org: string }) {
             waiting={{
               // the number of an earlier read is not the one of now, neither to count them nor to say that none waits
               own: summary.failed ? null : (summary.summary?.requests ?? null),
-              orgs: across?.org_subscription_requests ?? null,
+              // the hub's number for an admin alone, and only while its newest read is there
+              orgs,
             }}
             requests={requests}
             admin={admin}

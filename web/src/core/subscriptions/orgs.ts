@@ -4,6 +4,7 @@
 //
 // - `adminOrgIds`: the user's organizations whose verified log names the user an active admin (`orgkeys.adminLog`);
 //   none while the switch is off. Nobody else sees anything of an organization's subscriptions.
+// - `orgRequests`: the hub's number of them that wait, for such an admin only.
 // - `loadOrgSubscriptions`: ONE request, the one list of both providers with its sealed records (`orgList`,
 //   `GET /v1/orgs/{org}/subscriptions?records=sealed&list=one`) - the rows with reading and need as the own list has
 //   them (`listedItems`), `owner_requests` (the keys of the ones that ask an admin to act, by the rule of the tile
@@ -56,6 +57,16 @@ export function adminOrgIds(state: StoreState): string[] {
     .filter((org) => adminLog(state, org) !== null)
     .sort();
 }
+
+/** The hub's number of the organizations' subscriptions that wait for the user as an admin, as last read
+ *  (`org_subscription_requests` of `GET /v1/me/attention/summary`). Null while it is not read, from an older hub, and
+ *  for a user who is no active admin (any more): a number read before the role ended is not theirs. */
+export const lastOrgRequests = (state: StoreState): number | null =>
+  adminOrgIds(state).length === 0 ? null : (state.attention.across?.org_subscription_requests ?? null);
+
+/** The same number while it is known: null also after a failed read of it. */
+export const orgRequests = (state: StoreState): number | null =>
+  state.attention.acrossFailed ? null : lastOrgRequests(state);
 
 /** One subscription of an organization as an admin sees it. */
 export interface OrgSubscriptionRow {

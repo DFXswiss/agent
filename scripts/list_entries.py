@@ -184,8 +184,10 @@ def _one(form: Form, held: Values | None, entries: list[tuple[str, Values]]) -> 
     if says:
         at, file, values = max(says, key=lambda one: one[:2])
         until = "" if values[-1] == TAKEN_BACK else values[-1]
-        same = any(one[:2] == (at, "") and one[2][-1] == until for one in timed)
-        # one that takes nothing back decides nothing
+        # one that takes nothing back decides nothing, and neither does one that repeats the list file, unless another
+        # entry of the same run says something else and would decide without it
+        of_run = {one[1]: "" if one[2][-1] == TAKEN_BACK else one[2][-1] for one in says if one[0] == at}
+        same = "" in of_run and set(of_run.values()) == {until}
         if any(one[2][-1] not in ("", TAKEN_BACK) for one in says) and (values[-1] == TAKEN_BACK or not same):
             used.add(file)
     return (*run[:-1], until), used - {""}

@@ -270,7 +270,7 @@ def _parsed(answer: object, head: str, number: int | None, *, asked: bool = Fals
     if records["pull"] is None:  # the hub keeps no such pull request: it counts no review (a run would contradict it)
         return Reviews(records=True, head=head, follows=after) if runs == (None, None) and not after else None
     pull = _pull(records["pull"], head, number)
-    if pull is None:
+    if pull is None or (after and pull[1] != head):  # the hub says it only of the current head
         return None
     return Reviews(True, head, *pull, review1=runs[0], review2=runs[1], follows=after)
 
