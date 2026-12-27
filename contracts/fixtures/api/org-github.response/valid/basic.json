@@ -36,7 +36,8 @@
         "kind": "pull",
         "repo": "example-org/example-repo",
         "number": 42
-      }
+      },
+      "marker": null
     }
   ],
   "repos": [
@@ -140,6 +141,23 @@
             "counts": null
           }
         }
+      }
+    }
+  ],
+  "ignored_by_repo": [
+    {
+      "repo": "example-org/example-repo",
+      "measurements": {
+        "state": "current",
+        "count": 1,
+        "read_at": "2026-12-26T10:00:00.000Z"
+      },
+      "tests": {
+        "state": "current",
+        "count": 1,
+        "read_at": "2026-12-26T10:00:00.000Z",
+        "runs": 1,
+        "markers": 0
       }
     }
   ]
