@@ -353,7 +353,6 @@ describe('work VM panel of the session', () => {
     const box = screen.getByTestId('workvm.panel');
     expect(box).toHaveAttribute('data-phase', 'none');
     expect(screen.getByTestId('workvm.panel.state')).toHaveTextContent('none');
-    expect(screen.getByTestId('workvm.panel.state')).toHaveTextContent('none');
     expect(screen.queryByTestId('workvm.panel.runs')).toBeNull();
     expect(screen.queryByTestId('workvm.panel.countdown')).toBeNull();
   });

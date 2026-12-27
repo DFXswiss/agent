@@ -505,6 +505,7 @@
     "release.keys.exists": "error",
     "release.keys.first.done": "action",
     "release.keys.further.done": "state",
+    "release.keys.further.step": "action",
     "release.keys.ready": "state",
     "release.keys.ready.one": "state",
     "release.lock.branch_protected": "state",

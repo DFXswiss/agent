@@ -81,9 +81,12 @@ describe('the key steps', () => {
     expect(added).toBe(0);
     fireEvent.click(screen.getByTestId('release.keys.further'));
     expect(keys()).toHaveAttribute('data-step', 'further');
-    expect(screen.queryByTestId('release.keys.step')).toBeNull();
+    // where the new key must be is needed now, so it stands on the page and not behind the symbol
+    expect(screen.getByTestId('release.keys.step')).toHaveTextContent(
+      'The new key must be on another passkey provider, device or security key.',
+    );
     expect(screen.getByTestId('release.keys.create')).toHaveTextContent('Create further approval key');
-    expect(explained('release.keys.info')).toContain('It must be on another passkey provider');
+    expect(explained('release.keys.info')).toContain('because you lost one');
     fireEvent.click(screen.getByTestId('release.keys.create.other'));
     await waitFor(() => expect(keys()).toHaveAttribute('data-step', 'done'));
     expect(screen.getByTestId('release.keys.notice')).toHaveTextContent('Your further approval key is registered');

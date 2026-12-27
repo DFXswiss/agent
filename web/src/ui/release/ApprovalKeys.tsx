@@ -199,7 +199,7 @@ export function ApprovalKeys({
       )}
       {load.kind === 'ready' && step !== null && (
         <>
-          {(step === 'first' || step === 'second') && (
+          {step !== 'only' && (
             <p className="text-sm text-gray-700" data-testid="release.keys.step">
               {t(`release.keys.${step}.step`)}
             </p>
