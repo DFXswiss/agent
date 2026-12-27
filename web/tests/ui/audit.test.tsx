@@ -745,6 +745,68 @@ describe('agent actors (ADR-095 section 4)', () => {
     fireEvent.click(screen.getByTestId('audit.filter.reset'));
     expect(router.state.location.search).toBe('');
     expect(screen.getByTestId('audit.filter.period')).toHaveValue('');
+    // "All" takes the window away again
+    fireEvent.change(screen.getByTestId('audit.filter.period'), { target: { value: 'day' } });
+    expect(new URLSearchParams(router.state.location.search).get('from')).not.toBeNull();
+    fireEvent.change(screen.getByTestId('audit.filter.period'), { target: { value: '' } });
+    expect(router.state.location.search).toBe('');
+  });
+
+  it('applies no period while a typed field is not well-formed, and applies the whole form on Enter', async () => {
+    const { w, wg } = await world();
+    w.client.on(`GET /v1/orgs/${w.org}/audit`, () => ({ rows: rowsOf(w, wg), next_before: null }));
+    const start = `?from=${encodeURIComponent(iso(T0 + 6500))}`;
+    const { router } = mountScreen(w, start);
+    await screen.findAllByTestId('audit.row');
+    const field = (name: string) => screen.getByTestId(`audit.filter.${name}`);
+    fireEvent.change(field('session'), { target: { value: 'nope' } });
+    fireEvent.change(field('period'), { target: { value: 'week' } });
+    expect(field('invalid')).toHaveAttribute('role', 'alert');
+    expect(router.state.location.search).toBe(start);
+    // once the field is well-formed the period chosen meanwhile counts too
+    fireEvent.change(field('session'), { target: { value: SESSION } });
+    const query = new URLSearchParams(router.state.location.search);
+    expect(query.get('session')).toBe(SESSION);
+    expect(Date.now() - Date.parse(query.get('from')!)).toBeGreaterThan(6 * 86_400_000);
+    expect(Date.parse(query.get('from')!)).toBeGreaterThan(T0 + 6500);
+    // a link names milliseconds, the form whole seconds: Enter in the form applies what the form shows
+    await act(async () => {
+      await router.navigate(`/o/${w.org}/audit${start}`);
+    });
+    fireEvent.submit(screen.getByTestId('audit.filters'));
+    expect(router.state.location.search).toBe(`?from=${encodeURIComponent(iso(T0 + 6000))}`);
+  });
+
+  it('keeps an action of a link chosen that is no known one, and offers it no more once another is chosen', async () => {
+    const { w, wg } = await world();
+    w.client.on(`GET /v1/orgs/${w.org}/audit`, () => ({ rows: rowsOf(w, wg), next_before: null }));
+    mountScreen(w, '?action=future.thing');
+    await screen.findAllByTestId('audit.row');
+    expect(w.client.of(`GET /v1/orgs/${w.org}/audit`)[0]!.target).toContain('action=future.thing');
+    const action = screen.getByTestId('audit.filter.action');
+    expect(action).toHaveValue('future.thing');
+    fireEvent.change(action, { target: { value: 'log' } });
+    expect(action).toHaveValue('log');
+    expect(within(action).queryByRole('option', { name: 'future.thing' })).toBeNull();
+  });
+
+  it('orders the rows by the words each column shows, rows without a workgroup last', async () => {
+    const { w, wg } = await world();
+    w.client.on(`GET /v1/orgs/${w.org}/audit`, () => ({ rows: rowsOf(w, wg), next_before: null }));
+    mountScreen(w);
+    await screen.findAllByTestId('audit.row');
+    const order = (column: string) => {
+      const heads = screen.getAllByTestId('audit.rows.sort');
+      fireEvent.click(heads.find((head) => head.dataset.column === column)!);
+      return screen.getAllByTestId('audit.row').map((node) => Number(node.dataset.seq));
+    };
+    expect(order('action')).toEqual([5, 9, 7, 6, 8]);
+    // Failed before Passed
+    expect(order('result')[0]).toBe(8);
+    // Ada, Device without a name, Hub, Mac Studio, Name not known yet
+    expect(order('actor')).toEqual([9, 5, 7, 8, 6]);
+    // Default, Workgroup without a name, then the rows of none
+    expect(order('wg').slice(0, 2)).toEqual([9, 8]);
   });
 
   it('keeps the further filters open while the person clears the last of them', async () => {

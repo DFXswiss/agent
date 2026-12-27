@@ -1,7 +1,7 @@
 // Building blocks of the community screen (14-community.md section 6): the sender mark (`#` and four base32
-// characters of SHA-256 of the user ID, computed once per user), the receive time (`HH:MM`, date and time with seconds
-// as tooltip and in `<time dateTime>`), the day of a group ("Today", "Yesterday", else the date) and the text of a
-// message – line breaks kept, long words broken, `http(s)` links as links opening a new tab, never HTML.
+// characters of SHA-256 of the user ID, computed once per user), the receive time (`HH:MM` with its day when that is not
+// today, date and time with seconds as tooltip and in `<time dateTime>`) and the text of a message – line breaks kept,
+// long words broken, `http(s)` links as links opening a new tab, never HTML.
 import { useEffect, useState } from 'react';
 import { useNow } from '../../countdown/useNow';
 import { segments } from '../../../core/community/links';
@@ -40,17 +40,6 @@ export function dayKey(at: number): string {
   const date = new Date(at);
   const pad = (value: number) => String(value).padStart(2, '0');
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
-}
-
-/** The heading of a day group: "Today", "Yesterday" or the full date. */
-export function dayLabel(at: number, now: number, locale: Locale, t: (key: string) => string): string {
-  const yesterday = new Date(now);
-  yesterday.setDate(yesterday.getDate() - 1);
-  if (dayKey(at) === dayKey(now)) return t('community.today');
-  if (dayKey(at) === dayKey(yesterday.getTime())) return t('community.yesterday');
-  return new Intl.DateTimeFormat(locale, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }).format(
-    at,
-  );
 }
 
 /** Date and time with seconds in the locale's form. */
