@@ -36,7 +36,8 @@ next call to the hub failed (point 3 there). Everything else of its path with th
    A mail account whose `webmail_autologin` the list does not name (`Y` or `N`) is `unchanged` (`autologin_unknown`):
    the provider switches it to `Y` when a password is set without it, and no other setting may change.
    When a subscription or mailbox record does not open here, its mailbox is unknown, so no mail account is known to be
-   free: every match is then `unchanged` (`records_unverifiable`) and the answer names those records (`unverifiable`);
+   free: every match is then `unchanged` (`records_unverifiable`) and the answer names those records (`unverifiable`,
+   and the subscriptions among them with their `provider` in `unverifiable_subscriptions`);
    the records are repaired or removed first. Nothing of an unmatched mail account is ever sent back to the provider.
 3. `--dry-run` stops here: each match is `planned` with the mail account's login and the IMAP host, nothing changes.
 4. Otherwise a device that checks mailboxes is chosen first (none: `no_device` before anything changed). On the
@@ -319,6 +320,17 @@ def _in_use(account: Account, entries: list[dict[str, Any]]) -> tuple[set[str], 
         else:
             unknown.append(box["id"])
     return found, unknown
+
+
+def _closed(entries: list[dict[str, Any]], unknown: list[str]) -> dict[str, Any]:
+    """What an answer names of the records that do not open here (`_in_use`), nothing without one: their IDs
+    (`unverifiable`) and the subscriptions among them with their provider (`unverifiable_subscriptions`,
+    SUB-PROVIDER), as with `--id` one may have no row in the answer."""
+    found: dict[str, Any] = {"unverifiable": unknown} if unknown else {}
+    closed = [entry for entry in entries if entry["status"] == "unverifiable"]
+    if closed:
+        found["unverifiable_subscriptions"] = [{"id": one["id"], "provider": one["provider"]} for one in closed]
+    return found
 
 
 def _skip(entry: dict[str, Any]) -> str | None:
@@ -604,7 +616,7 @@ def _plan(
             work.append((entry, row, mail))
         else:
             row.update(result="unchanged", reason=reason)
-    extra: dict[str, Any] = {"unverifiable": unknown} if unknown else {}
+    extra = _closed(every, unknown)
     if org is not None:
         # the organization's path only: the own KAS login from before that is still to be moved (`orgkas.own_hint`)
         extra.update(org_id=org, **orgkas.own_hint(account, org, me))

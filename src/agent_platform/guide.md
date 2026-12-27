@@ -2922,7 +2922,7 @@ mail account, or two, stays `unchanged`, and so does one whose mail account alre
 (`in_use`), is matched by another named subscription too (`shared`; name one of them with `--id`) or does not name
 its webmail autologin switch (`autologin_unknown`).
 While a subscription or mailbox record does not open, nothing
-changes (`records_unverifiable`; `unverifiable` names the records to repair or remove).
+changes (`records_unverifiable`; `unverifiable` names the records to repair or remove, `unverifiable_subscriptions` the subscriptions among them with their `provider`).
 **Warning: without
 `--dry-run` it replaces the password of every matched mail account at the provider** - a mail program or person still
 using the old password is locked out.

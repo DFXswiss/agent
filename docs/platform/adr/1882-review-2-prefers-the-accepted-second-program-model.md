@@ -852,6 +852,7 @@ A list that holds subscriptions of both programs must say which entry is which; 
    The plans that list subscriptions before anything changes name it per entry too: `subscriptions transfer --dry-run` and `subscriptions mailbox --from-kas`.
    So do the subscriptions of `subscriptions summary` and those of `held` in `subscriptions history --preview`, by the hub's item of each.
    So do the results of `subscriptions addresses`, by the `kind` of the record, and those of `subscriptions add-many`, which adds the first program's only.
+   `subscriptions mailbox --from-kas` names the subscriptions that do not open here with it in `unverifiable_subscriptions`; the bare IDs of `unverifiable` stay for earlier readers.
 4. **The web** names the provider in the line of every subscription of the full list; the count per provider stands in its line of the overview ([ADR-796](796-calm-pages.md) section 13).
    So do the rows of "Who used how much" per subscription and of the counted subscriptions of the AI value overview.
    So does the section "Model access of the organization" per subscription of the operator.

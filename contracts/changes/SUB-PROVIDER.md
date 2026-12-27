@@ -21,7 +21,8 @@ A subscription has one of two: `claude` for a `claude_subscription` record, `ope
 
 The agent tool's own answers name it as well, without a further field of the hub:
 
-- `subscriptions summary`: every subscription of `accounts`, of `not_recovering` and of `owner_requests`, and of `held` of `subscriptions history --preview`, by the `provider` of its item of the hub's summary.
+- `subscriptions summary`: every subscription of `accounts`, of `not_recovering` and of `owner_requests`, and of `held` of `subscriptions history --preview`, by the `provider` of its item of the hub's summary, else of its entry in `subscriptions list`.
+- `subscriptions mailbox --from-kas`: new `unverifiable_subscriptions` (`{id, provider}`), the subscriptions among the record IDs of `unverifiable`, which stays as it is.
 - `subscriptions addresses`: every entry of `written` and `skipped`, by the `kind` the hub names for the record, null for a kind the tool does not know.
 - `subscriptions add-many`: every result, always `claude`: it adds subscriptions of the first program only.
 
