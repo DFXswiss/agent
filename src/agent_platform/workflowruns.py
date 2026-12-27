@@ -12,7 +12,8 @@ calls no GitHub and judges nothing; it prints what the hub answered.
   `current` false says that the hub's copy may miss runs now.
 - The organization is `--org`, else the first one of the user whose hub keeps the repository (`show`: that holds the
   request).
-- A refusal of the hub comes with its `reason`; with `run_active` also the run or the request that is in the way.
+- A refusal of the hub comes with its `reason`; with `run_active` also the run or the request that is in the way, with
+  `led_by_other` the orchestrator that leads the pull request (`holder`) and `until` when.
 """
 
 from __future__ import annotations
@@ -62,8 +63,8 @@ def refusal(error: PlatformError) -> PlatformError:
     code, reason = error.fields.get("hub_error"), error.detail.get("reason")
     if code not in ("conflict", "forbidden") or not isinstance(reason, str):
         return error
-    holder = {name: error.detail[name] for name in ("run_id", "request") if name in error.detail}
-    return PlatformError("hub_refused", hub_error=code, status=error.fields.get("status"), reason=reason, **holder)
+    named = {name: error.detail[name] for name in ("run_id", "request", "holder", "until") if name in error.detail}
+    return PlatformError("hub_refused", hub_error=code, status=error.fields.get("status"), reason=reason, **named)
 
 
 def line(request: dict[str, Any]) -> str:

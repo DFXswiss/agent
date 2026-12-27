@@ -906,6 +906,11 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "on; nothing was started. Ask again later: `current` of `agent-platform workflow-run list --repo "
         "<owner>/<name>` turns true once it can."
     ),
+    ("hub_refused", "inputs_unknown"): (
+        "A re-run keeps the inputs its run was started with, and the hub cannot tell that they are the permitted ones; "
+        "nothing was started. Start the workflow anew with `agent-platform workflow-run start`, which gives it the "
+        "inputs of the hub's reviewed list."
+    ),
     ("hub_refused", "not_permitted"): (
         "The hub's reviewed list does not permit this workflow on this branch; nothing was started. `agent-platform "
         "workflow-run list --repo <owner>/<name>` shows what it permits where."

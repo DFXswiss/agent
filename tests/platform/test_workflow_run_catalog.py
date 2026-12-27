@@ -98,6 +98,17 @@ def test_every_entry_of_this_repository_is_started_by_hand_with_its_own_inputs(e
     assert needed <= set(entry.inputs), entry.file
 
 
+@pytest.mark.parametrize("entry", catalog.of_repo(AGENT), ids=lambda entry: entry.file)
+def test_only_a_workflow_whose_manual_start_takes_no_input_is_plain(entry: catalog.Workflow) -> None:
+    """A re-run keeps the inputs of its run, which the hub does not see, so an input of any entry counts."""
+    assert entry.plain == (not dispatch_inputs(entry.file)), entry.file
+
+
+def test_no_workflow_of_another_repository_is_plain() -> None:
+    """Their files are not here to be read."""
+    assert not any(entry.plain for repo, found in catalog.WORKFLOWS.items() if repo != AGENT for entry in found)
+
+
 def test_the_hub_measures_the_branch_it_names() -> None:
     """`platform-hub-volume.yml` checks out develop unless its input names another branch."""
     assert dispatch_inputs("platform-hub-volume.yml")["ref"]["default"] == "develop"

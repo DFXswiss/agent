@@ -12,7 +12,9 @@ changed only by a pull request, and the hard deny, an assertion of its own that 
   of them that a push to develop, staging or main started may be re-run, not started.
 
 A re-run follows the same list, because the deny reads a file name only: `agent-core-dev.yaml` deploys and carries none
-of its words, so a run of a workflow that is no entry is never re-run. The inputs of a start are the hub's (`inputs`),
+of its words, so a run of a workflow that is no entry is never re-run. A re-run keeps the inputs of its run, which the
+hub's copy of the runs does not hold: a run a person or a session dispatched is run again only where the workflow takes
+none (`plain`), a run the hub started or a push made everywhere. The inputs of a start are the hub's (`inputs`),
 never the caller's: `platform-runner.yml` takes an input that changes what it does, and `platform-hub-volume.yml` checks
 out develop unless its input names the branch.
 """
@@ -38,13 +40,15 @@ DENY = re.compile(r"deploy|release|prd|prod|production|publish", re.IGNORECASE)
 @dataclass(frozen=True)
 class Workflow:
     """One entry: the file below `.github/workflows/`, its kind, where it may be started and re-run (`LEADS`, `PULL`)
-    and the inputs of a start, each a text with `{branch}`, `{head}`, `{number}` and `{base}` of the target."""
+    and the inputs of a start, each a text with `{branch}`, `{head}`, `{number}` and `{base}` of the target; `plain`: a
+    dispatch of it takes no input."""
 
     file: str
     kind: str
     start: tuple[str, ...]
     rerun: tuple[str, ...]
     inputs: Mapping[str, str] = field(default_factory=dict)
+    plain: bool = False
 
     @property
     def heavy(self) -> bool:
@@ -55,8 +59,8 @@ class Workflow:
         return place in (self.start if action == START else self.rerun)
 
 
-def _suite(file: str, inputs: Mapping[str, str] | None = None) -> Workflow:
-    return Workflow(file, HEAVY, LEADS, LEADS, inputs or {})
+def _suite(file: str, inputs: Mapping[str, str] | None = None, *, plain: bool = False) -> Workflow:
+    return Workflow(file, HEAVY, LEADS, LEADS, inputs or {}, plain)
 
 
 def _light(file: str, inputs: Mapping[str, str] | None = None) -> Workflow:
@@ -66,12 +70,12 @@ def _light(file: str, inputs: Mapping[str, str] | None = None) -> Workflow:
 WORKFLOWS: Mapping[str, tuple[Workflow, ...]] = MappingProxyType(
     {
         "dfxswiss/agent": (
-            _suite("test.yml"),
+            _suite("test.yml", plain=True),
             _suite("platform-runner.yml"),
-            _suite("platform-guest-linux.yml"),
+            _suite("platform-guest-linux.yml", plain=True),
             _suite("platform-hub-volume.yml", {"ref": "{branch}"}),
-            _suite("platform-web.yml"),
-            _suite("platform-web-e2e.yml"),
+            _suite("platform-web.yml", plain=True),
+            _suite("platform-web-e2e.yml", plain=True),
             Workflow("heavy-results.yml", HEAVY, ("develop",), ("develop",)),
             _light("platform-pr-check.yml"),
             _light("platform-static.yml"),

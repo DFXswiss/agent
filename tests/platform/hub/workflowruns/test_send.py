@@ -14,7 +14,7 @@ import pytest
 
 from agent_hub.dfx_app.provider import DfxAppError
 from agent_hub.workflowruns import catalog, jobs, store
-from agent_hub.workflowruns.sender import Order, Sender
+from agent_hub.workflowruns.sender import Order, Outcome, Sender, made_of
 from agent_hub.workflowruns.target import Repository, Target
 from tests.platform.hub.merging.support import HEAD, hosted_client
 
@@ -30,7 +30,7 @@ def test_a_start_is_dispatched_once_on_its_branch(estate: Estate) -> None:
     seen: list[str] = []
     assert estate.sweep(sender(estate, provider)) == {"sent": 1}
     assert seen == ["claimed"]  # the claim was committed before the call
-    body = {"ref": "refs/heads/develop", "inputs": {}}
+    body = {"ref": "refs/heads/develop", "inputs": {}, "return_run_details": True}
     assert provider.calls == [("POST", f"{ACTIONS}/workflows/{SUITE}/dispatches", body)]
     assert provider.clients == [("coordinator", "actions.dispatch", AGENT)]
     assert estate.sweep(sender(estate, provider)) == {}
@@ -65,7 +65,14 @@ def test_a_light_check_carries_the_head_the_number_and_the_base(estate: Estate) 
     assert estate.start(estate.scene.writer, "platform-static.yml", "feature")[0] == 200
     provider = Provider()
     assert estate.sweep(sender(estate, provider)) == {"sent": 1}
-    assert provider.calls[0][2] == {"ref": "refs/heads/feature", "inputs": {"head": HEAD, "pr": "7"}}
+    inputs = {"head": HEAD, "pr": "7"}
+    assert provider.calls[0][2] == {"ref": "refs/heads/feature", "inputs": inputs, "return_run_details": True}
+
+
+def test_only_a_run_id_in_its_form_binds_a_start() -> None:
+    assert made_of({"workflow_run_id": 5}) == 5
+    for data in (None, [], {}, *({"workflow_run_id": value} for value in ("5", 0, -1, True, 2**63))):
+        assert made_of(data) is None
 
 
 def test_the_request_waits_while_the_hub_cannot_write_and_expires(estate: Estate) -> None:
@@ -108,6 +115,18 @@ def test_a_start_whose_review_1_is_gone_is_not_sent(estate: Estate) -> None:
         estate.facts(7, head, result)
         assert estate.sweep(sender(estate, provider)) == {"refused": 1}
         assert estate.stored()[-1] == ("refused", "review1_missing")
+    assert provider.calls == []
+
+
+def test_a_request_never_acts_on_another_pull_request_of_its_branch(estate: Estate) -> None:
+    """Pull request 7 was closed and 8, reviewed as well, opened from the same branch: the request named 7."""
+    provider = Provider()
+    estate.pull(7)
+    assert estate.start(estate.scene.writer, "visual-update.yml", "feature", repo=APP)[0] == 200
+    estate.desk.execute("UPDATE hub.core_pull SET state = 'closed' WHERE number = 7")
+    estate.pull(8)
+    assert estate.sweep(sender(estate, provider)) == {"refused": 1}
+    assert estate.stored() == [("refused", "no_open_pull")]
     assert provider.calls == []
 
 
@@ -206,7 +225,7 @@ def test_the_hard_deny_holds_right_before_the_call() -> None:
     """A list entry that slipped in with a denied name is refused by the writer itself."""
     entry = catalog.Workflow("deploy-prod.yml", catalog.HEAVY, catalog.LEADS, catalog.LEADS)
     order = Order(UUID(int=1), entry, Target(Repository(UUID(int=2), AGENT, 1), "main", LEAD))
-    assert Sender(None, lambda: None).send(order) == ("refused", "not_permitted")
+    assert Sender(None, lambda: None).send(order) == Outcome("refused", "not_permitted")
 
 
 def test_a_claim_a_stopped_hub_left_is_settled_and_never_sent(estate: Estate) -> None:

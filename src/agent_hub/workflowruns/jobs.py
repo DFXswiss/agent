@@ -6,11 +6,14 @@ oldest first, each at most once.
 2. Each of at most `LIMIT` queued requests (`QUEUED`) is held by its primary key without waiting (`HELD`) and judged
    once more as at the request (`store.judge`), because the branch, the review, the user's right and the slot may have
    changed meanwhile: `refused` with the reason (`rights_lost` for a lost right, `run_changed` for a run with a newer
-   attempt, `expired` after `store.OPEN_FOR`). While the hub cannot write for the organization (`sender.Sender.held`)
-   the request waits. Otherwise the claim is committed before the call.
+   attempt, `no_open_pull` when the branch belongs to another pull request than the one the request names,
+   `led_by_other` when another orchestrator leads that one by now, `expired` after `store.OPEN_FOR`). While the hub
+   cannot write for the organization (`sender.Sender.held`) the request waits. Otherwise the claim is committed before
+   the call.
 3. Outside every transaction the write (`sender.Sender.send`). It asks once more, right before the call to GitHub,
-   whether the pull request of the target still stands at the claimed head (`target.moved`): the calls of the requests
-   before it and a token may have taken their time. A second transaction records its end on the claimed row.
+   whether the pull request of the target still stands at the claimed head (`target.moved`) and nobody else leads it:
+   the calls of the requests before it and a token may have taken their time. A second transaction records its end on
+   the claimed row.
 
 Every end is audited with the user and the agent that asked.
 """
@@ -27,9 +30,12 @@ from uuid import UUID
 from agent_hub.db.pool import transaction
 from agent_hub.errors import HubError
 from agent_hub.jobs import Job
+from agent_hub.orchestration import gate
+from agent_hub.orchestration.holder import Holder
+from agent_hub.orchestration.store import Target as Led
 
 from . import catalog, routes, store, target
-from .sender import REFUSED, UNSETTLED, Order, Sender
+from .sender import REFUSED, UNSETTLED, Order, Outcome, Sender
 
 LOG = logging.getLogger("agent_hub.workflowruns")
 INTERVAL_SECONDS = 5.0
@@ -44,7 +50,8 @@ HELD = (
 )
 CLAIM = "UPDATE hub.workflow_run_request SET state = 'claimed', claimed_at = %s, head_sha = %s WHERE id = %s"
 END = (
-    "UPDATE hub.workflow_run_request SET state = %s, reason = %s, ended_at = %s WHERE id = %s AND state = %s"
+    "UPDATE hub.workflow_run_request SET state = %s, reason = %s, made_run_id = %s, ended_at = %s"
+    " WHERE id = %s AND state = %s"
     " RETURNING id"
 )
 SETTLE = (
@@ -57,9 +64,10 @@ SENDER: list[Any] = [Sender()]
 """The writer of the passes (tests set a double)."""
 
 
-def _end(connection: Any, row: Any, state: str, reason: str | None, now: datetime, *, before: str) -> str:
-    """End the request in `state` when it is still `before`, with its audit row; the state."""
-    ended = connection.execute(END, (state, reason, now, row[0], before)).fetchone()
+def _end(connection: Any, row: Any, outcome: Outcome, now: datetime, *, before: str) -> str:
+    """End the request with `outcome` when it is still `before`, with its audit row; its state."""
+    state, reason, made = outcome
+    ended = connection.execute(END, (state, reason, made, now, row[0], before)).fetchone()
     if ended is not None:
         store.audit(
             connection,
@@ -73,6 +81,15 @@ def _end(connection: Any, row: Any, state: str, reason: str | None, now: datetim
             now=now,
         )
     return state
+
+
+def _led(connection: Any, row: Any, number: int | None, now: datetime) -> bool:
+    """Whether another orchestrator of the user leads the pull request than the one that asked, as `gate.check` judges
+    the request; a request of no orchestrator is held by nobody."""
+    if row[22] is None or number is None:
+        return False
+    lead = gate.lead_of_pull(connection, row[12], Led.pull(row[2], number), now)
+    return lead is not None and lead.holder != Holder(row[21], row[22])
 
 
 def _judged(connection: Any, row: Any, now: datetime, switches: store.Switches) -> Order | str:
@@ -101,6 +118,10 @@ def _judged(connection: Any, row: Any, now: datetime, switches: store.Switches) 
         return "rights_lost"
     if run is not None and run.attempt != row[10]:
         return "run_changed"
+    if aim.number != row[6]:
+        return "no_open_pull"
+    if _led(connection, row, aim.number, now):
+        return "led_by_other"
     return Order(row[1], entry, aim, row[9], bool(row[11]))
 
 
@@ -113,7 +134,7 @@ def _claim(connection: Any, ident: UUID, now: datetime, switches: store.Switches
         return "waiting", None, None
     order = _judged(connection, row, now, switches)
     if isinstance(order, str):
-        return _end(connection, row, REFUSED, order, now, before="queued"), None, None
+        return _end(connection, row, Outcome(REFUSED, order), now, before="queued"), None, None
     connection.execute(CLAIM, (now, order.target.head_sha, ident))
     return "claimed", row, order
 
@@ -124,7 +145,9 @@ def _one(pool: Any, ident: UUID, clock: Callable[[], datetime], switches: store.
 
     def still() -> str | None:
         with transaction(pool) as connection:
-            return target.moved(connection, order.target, records=switches.records, now=clock())
+            at = clock()
+            gone = target.moved(connection, order.target, records=switches.records, now=at)
+            return "led_by_other" if gone is None and _led(connection, row, order.target.number, at) else gone
 
     try:
         with transaction(pool) as connection:
@@ -132,12 +155,12 @@ def _one(pool: Any, ident: UUID, clock: Callable[[], datetime], switches: store.
         if row is None:
             return name
         try:
-            state, reason = sender.send(order, still)
+            outcome = sender.send(order, still)
         except Exception:  # an error the writer did not name may have come after the call: never sent again
             LOG.exception("workflowruns.send request=%s: the write failed", ident)
-            state, reason = UNSETTLED, "failed"
+            outcome = Outcome(UNSETTLED, "failed")
         with transaction(pool) as connection:
-            return _end(connection, row, state, reason, clock(), before="claimed")
+            return _end(connection, row, outcome, clock(), before="claimed")
     except Exception:  # one request's failure never stops the others; a claim is never sent again
         LOG.exception("workflowruns.send request=%s failed", ident)
         return "error"

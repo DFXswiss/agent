@@ -17,7 +17,7 @@ import re
 from typing import Annotated, Any, cast
 from uuid import UUID
 
-from fastapi import Query
+from fastapi import Query, Request
 
 from agent_hub.auth.keys import Principal
 from agent_hub.errors import HubError
@@ -26,6 +26,7 @@ from agent_hub.ghmirror import ci
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import HubRouter
 from agent_hub.modes.choice import session_agent
+from agent_hub.orchestration.holder import Holder, holder_of
 from agent_hub.pulls.routes import NAME_RE, OWNER_RE
 from agent_hub.workgroups.routes import path_id
 
@@ -44,7 +45,9 @@ def switches(features: Any) -> store.Switches:
     return store.Switches(records=bool(features.enabled(RECORDS_DECIDE)), mirror=ci.enabled_in(features))
 
 
-def _create(context: HubContext, principal: Principal, org: UUID, body: RunRequest) -> dict[str, Any]:
+def _create(
+    context: HubContext, principal: Principal, org: UUID, body: RunRequest, holder: Holder | None
+) -> dict[str, Any]:
     now = context.clock()
     with context.pool.connection() as connection:
         try:
@@ -57,6 +60,7 @@ def _create(context: HubContext, principal: Principal, org: UUID, body: RunReque
                     now=now,
                     session=session_agent(connection, principal),
                     switches=switches(context.config.features),
+                    holder=holder,
                 )
         except store.Refused as refused:
             with connection.transaction():  # the refusal's row outlives the rolled-back transaction of the request
@@ -66,9 +70,10 @@ def _create(context: HubContext, principal: Principal, org: UUID, body: RunReque
 
 @router.post(REQUESTS, auth="browser", right="org:member")
 async def post_workflow_run_request(
-    context: Context, principal: CurrentPrincipal, org: str, body: RunRequest
+    context: Context, principal: CurrentPrincipal, org: str, body: RunRequest, request: Request
 ) -> dict[str, Any]:
-    return await asyncio.to_thread(_create, context, principal, path_id(org), body)
+    holder = holder_of(principal, request.scope["headers"])
+    return await asyncio.to_thread(_create, context, principal, path_id(org), body, holder)
 
 
 def _show(context: HubContext, user: UUID, org: UUID, request: UUID) -> dict[str, Any]:

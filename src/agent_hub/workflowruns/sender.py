@@ -6,15 +6,17 @@ with DFX Agent's App through the shared provider's role `coordinator` and its ex
 `held` answers from memory why the hub cannot write for an organization now; the request then waits. `send` writes once
 and answers the end of the request: `sent` for GitHub's `2xx`; `refused` when nothing was sent or GitHub refused, with
 the provider's code or `http_<status>`; `unsettled` when the sent request got no usable answer (`writes.SENT`, a `5xx`),
-which is never sent again. The hard deny (`catalog.denied`) is asked here once more, and `still` (the job's read of the
-target, `target.moved`) after the scoped client was made: nothing but GitHub's own call follows it.
+which is never sent again. A start asks GitHub for the run it made (`return_run_details`, as the device does, ADR-1259
+section 4), so the request is bound to that run (`Outcome.run_id`). The hard deny (`catalog.denied`) is asked here once
+more, and `still` (the job's read of the target, `target.moved`) after the scoped client was made: nothing but GitHub's
+own call follows it.
 """
 
 from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, NamedTuple
 from uuid import UUID
 
 from agent_hub.coordinator.writes import RATE_LIMITED, SENT, Coordination
@@ -41,6 +43,20 @@ class Order:
     failed_only: bool = True
 
 
+class Outcome(NamedTuple):
+    """How a write ended: the state of its request, the reason and, of a start, the run GitHub named."""
+
+    state: str
+    reason: str | None = None
+    run_id: int | None = None
+
+
+def made_of(data: Any) -> int | None:
+    """The ID of the run in GitHub's answer to a dispatch, None when it names none in its form."""
+    found = data.get("workflow_run_id") if isinstance(data, dict) else None
+    return found if isinstance(found, int) and not isinstance(found, bool) and 0 < found < 2**63 else None
+
+
 def request_of(order: Order) -> tuple[str, str, dict[str, Any] | None]:
     """The provider's operation, the path and the body of the write. A start names the branch in full
     (`refs/heads/...`), so no tag of the same name is taken, and the inputs of the reviewed list."""
@@ -51,7 +67,7 @@ def request_of(order: Order) -> tuple[str, str, dict[str, Any] | None]:
     aim = order.target
     values = {"branch": aim.branch, "head": aim.head_sha, "number": aim.number, "base": aim.base}
     inputs = {name: text.format(**values) for name, text in order.workflow.inputs.items()}
-    body = {"ref": f"refs/heads/{aim.branch}", "inputs": inputs}
+    body = {"ref": f"refs/heads/{aim.branch}", "inputs": inputs, "return_run_details": True}
     return DISPATCH, f"{actions}/workflows/{order.workflow.file}/dispatches", body
 
 
@@ -83,22 +99,23 @@ class Sender:
         except DfxAppError as error:
             return _code(error.code)
 
-    def send(self, order: Order, still: Callable[[], str | None] = lambda: None) -> tuple[str, str | None]:
+    def send(self, order: Order, still: Callable[[], str | None] = lambda: None) -> Outcome:
         """The write of `order` (module docstring): the state the request ends in and its reason; `still` answers why
         the order no longer applies, None while it does."""
         operation, path, body = request_of(order)
         client = self._client(order, operation)
         if isinstance(client, str):
-            return REFUSED, client
+            return Outcome(REFUSED, client)
         gone = still()
         if gone is not None:
-            return REFUSED, gone
+            return Outcome(REFUSED, gone)
         try:
-            status = int(client.request("POST", path, json=body).status)
+            answer = client.request("POST", path, json=body)
         except DfxAppError as error:
             if error.code == RATE_LIMITED and error.status is not None:
-                return REFUSED, f"http_{error.status}"  # GitHub's own answer that it did nothing
-            return UNSETTLED if error.code in SENT else REFUSED, _code(error.code)
+                return Outcome(REFUSED, f"http_{error.status}")  # GitHub's own answer that it did nothing
+            return Outcome(UNSETTLED if error.code in SENT else REFUSED, _code(error.code))
+        status = int(answer.status)
         if 200 <= status < 300:
-            return SENT_STATE, None
-        return UNSETTLED if status >= 500 else REFUSED, f"http_{status}"
+            return Outcome(SENT_STATE, None, made_of(answer.data) if order.run_id is None else None)
+        return Outcome(UNSETTLED if status >= 500 else REFUSED, f"http_{status}")

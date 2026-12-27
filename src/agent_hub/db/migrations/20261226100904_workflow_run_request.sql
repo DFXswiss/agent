@@ -29,9 +29,14 @@ CREATE TABLE hub.workflow_run_request (
   run_id           bigint      CHECK (run_id > 0),
   run_attempt      integer     CHECK (run_attempt > 0),
   failed_only      boolean,
+  -- of a start: the run GitHub's answer named; NULL when it named none
+  made_run_id      bigint      CHECK (made_run_id > 0),
   actor_id         uuid        NOT NULL,
   -- the user's agent that asked; NULL for the user in person
   agent_id         uuid,
+  -- the orchestrator that asked, as `orchestrator_lead` names a holder; both NULL for every other caller
+  lead_agent       uuid,
+  lead_name        text        CHECK (lead_name ~ '^[a-z][a-z0-9-]{{0,31}}$'),
   idempotency_key  text        NOT NULL CHECK (idempotency_key ~ '^[A-Za-z0-9_-]{{8,64}}$'),
   state            text        NOT NULL CHECK (state IN ('queued', 'claimed', 'sent', 'refused', 'unsettled')),
   reason           text        CHECK (reason ~ '^[a-z0-9_]{{1,40}}$'),
@@ -42,6 +47,8 @@ CREATE TABLE hub.workflow_run_request (
   CHECK ((action = 'rerun') = (run_id IS NOT NULL)),
   CHECK ((run_id IS NULL) = (run_attempt IS NULL)),
   CHECK ((run_id IS NULL) = (failed_only IS NULL)),
+  CHECK (made_run_id IS NULL OR (action = 'start' AND state = 'sent')),
+  CHECK (lead_agent IS NULL OR lead_name IS NOT NULL),
   CHECK ((state IN ('queued', 'claimed')) = (ended_at IS NULL)),
   CHECK (state = 'queued' OR state = 'refused' OR claimed_at IS NOT NULL),
   CHECK ((state IN ('refused', 'unsettled')) = (reason IS NOT NULL))
@@ -52,6 +59,8 @@ CREATE INDEX workflow_run_request_claimed ON hub.workflow_run_request (claimed_a
 -- the requests of a branch that may hold its slot, newest first
 CREATE INDEX workflow_run_request_branch ON hub.workflow_run_request (org_id, repo, branch, created_at DESC)
   WHERE state <> 'refused';
+-- whether the hub started a run, with the inputs of its reviewed list
+CREATE INDEX workflow_run_request_made ON hub.workflow_run_request (made_run_id) WHERE made_run_id IS NOT NULL;
 
 CREATE TRIGGER workflow_run_request_history AFTER UPDATE OR DELETE ON hub.workflow_run_request
   FOR EACH ROW EXECUTE FUNCTION hub.keep_row('org', 'org_id', 'id', '', '', '');

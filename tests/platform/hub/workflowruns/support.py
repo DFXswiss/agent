@@ -144,14 +144,17 @@ class Estate:
         status: str = "completed",
         conclusion: str | None = None,
         ago: timedelta = timedelta(minutes=5),
+        event: str | None = None,
     ) -> int:
         """A run the mirror keeps, created and last named by GitHub `ago` before the hub's clock, its branch in
-        `head_repository` (0: the repository itself; None: the mirror does not know it); its ID."""
+        `head_repository` (0: the repository itself; None: the mirror does not know it), made by `event` (None: the
+        mirror does not know it); its ID."""
         run, at = next(_runs) if ident is None else ident, self.hub.clock() - ago
         self.desk.execute(
             "INSERT INTO hub.gh_workflow_run (id, owner, repository_id, head_sha, attempt, workflow_file, status,"
             " conclusion, linked_numbers, created_at, head_branch, head_repository_id, fact_digest, as_of, written_at,"
-            " source) VALUES (%s, 'dfxswiss', %s, %s, %s, %s, %s, %s, '{}', %s, %s, %s, sha256('a'), %s, %s, 'read')",
+            " source, event) VALUES (%s, 'dfxswiss', %s, %s, %s, %s, %s, %s, '{}', %s, %s, %s, sha256('a'), %s, %s,"
+            " 'read', %s)",
             run,
             GITHUB[name],
             head,
@@ -164,6 +167,7 @@ class Estate:
             GITHUB[name] if head_repository == 0 else head_repository,
             at,
             at,
+            event,
         )
         return run
 
@@ -214,15 +218,17 @@ def refusal(reason: str, **found: Any) -> tuple[int, dict[str, Any]]:
 
 class Provider:
     """The shared provider of DFX Agent's App: records each scoped client and request; `answer` is GitHub's status or
-    the error the request raises, `refuse` an error of the client itself, `during` runs in the middle of the call."""
+    the error the request raises, `data` its body, `refuse` an error of the client itself, `during` runs in the middle
+    of the call."""
 
     def __init__(
         self,
         answer: int | Exception = 204,
         refuse: DfxAppError | None = None,
         during: Callable[[], None] = lambda: None,
+        data: Any = None,
     ) -> None:
-        self.answer, self.refuse, self.during = answer, refuse, during
+        self.answer, self.refuse, self.during, self.data = answer, refuse, during, data
         self.clients: list[tuple[str, str, str]] = []
         self.calls: list[tuple[str, str, Any]] = []
 
@@ -240,7 +246,7 @@ class Provider:
         self.during()
         if isinstance(self.answer, Exception):
             raise self.answer
-        return SimpleNamespace(status=self.answer, data=None)
+        return SimpleNamespace(status=self.answer, data=self.data)
 
 
 class Coordinating:

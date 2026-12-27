@@ -16,7 +16,7 @@ from agent_hub.http.writelog import WRITE_METHODS
 from agent_hub.orchestration.gate import EXEMPT, GUARDED
 from tests.platform.hub.merging.support import HEAD, pull, repo_id
 from tests.platform.hub.orchestration.support import Caller, Crew, refusal
-from tests.platform.hub.workflowruns.support import AGENT, FORK, Estate
+from tests.platform.hub.workflowruns.support import AGENT, FORK, Estate, Provider, sender
 
 TAG = "A" * 43
 NUMBER = 7
@@ -220,7 +220,7 @@ def test_a_start_and_a_rerun_of_a_workflow_are_held_by_the_lead_of_the_branchs_p
     estate.pull(NUMBER, name=AGENT)
     estate.pull(NUMBER + 1, name=AGENT, branch="forked", head_repository=FORK)
     light = {"workflow": "platform-static.yml"}
-    run = estate.run(file=light["workflow"], branch="feature", head=HEAD)
+    run = estate.run(file=light["workflow"], branch="feature", head=HEAD, event="push")
     for number in (NUMBER, NUMBER + 1):
         led = {"repo": "DFXswiss/agent", "number": number}
         assert crew.release.lead("set", led, until=crew.later(hours=1))[0] == 200
@@ -239,6 +239,42 @@ def test_a_start_and_a_rerun_of_a_workflow_are_held_by_the_lead_of_the_branchs_p
     assert ask(crew.main, {**start, "branch": "forked"}) == (409, "fork_head", None)
     assert ask(crew.main, {"action": "rerun", "run_id": run + 1}) == (409, "run_unknown", None)
     assert ask(crew.release, start, "key-of-the-start") == (200, None, None)
+
+
+@pytest.mark.parametrize("late", [False, True])
+def test_a_stored_start_is_not_sent_once_another_orchestrator_leads_its_pull_request(crew: Crew, late: bool) -> None:
+    """The lead set after the request holds it at the claim, and (`late`) right before the call to GitHub; the lead of
+    the orchestrator that asked holds nothing."""
+    estate = Estate(crew.checkpoints)
+    estate.pull(NUMBER, name=AGENT)
+
+    def lead(holder: Caller) -> None:
+        crew.hub.clock.advance(1)  # no two signed requests carry the same time
+        led = {"repo": "DFXswiss/agent", "number": NUMBER}
+        assert holder.lead("set", led, until=crew.later(hours=1), force=True)[0] == 200
+
+    class Leading(Provider):
+        def role(self, role: str) -> Any:
+            if late:
+                lead(crew.release)
+            return super().role(role)
+
+    def ask(key: str) -> None:
+        crew.hub.clock.advance(1)
+        body = {"repo": "DFXswiss/agent", "action": "start", "workflow": "platform-static.yml", "branch": "feature"}
+        assert crew.main.send("POST", estate.requests, {**body, "idempotency_key": key})[0] == 200
+
+    provider = Leading()
+    lead(crew.main)
+    ask("key-of-the-first")
+    if not late:
+        lead(crew.release)
+    assert estate.sweep(sender(estate, provider)) == {"refused": 1}
+    assert estate.stored() == [("refused", "led_by_other")]
+    assert provider.calls == []
+    lead(crew.main)
+    ask("key-of-the-second")
+    assert estate.sweep(sender(estate, Provider())) == {"sent": 1}
 
 
 def test_a_link_without_a_core_pull_request_is_held_by_its_task(crew: Crew) -> None:

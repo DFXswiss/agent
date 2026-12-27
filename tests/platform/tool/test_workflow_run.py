@@ -116,6 +116,16 @@ def test_an_argument_out_of_form_is_refused_before_anything_is_sent(
         (409, "conflict", {"reason": "run_active", "request": "0193002d-0000-7000-8000-000000000001"}),
         (409, "conflict", {"reason": "runs_unknown"}),
         (409, "conflict", {"reason": "not_permitted"}),
+        (409, "conflict", {"reason": "inputs_unknown"}),
+        (
+            409,
+            "conflict",
+            {
+                "reason": "led_by_other",
+                "holder": {"agent_id": "0193002d-0000-7000-8000-000000000002", "name": "release-lead"},
+                "until": TIME,
+            },
+        ),
         (403, "forbidden", {"reason": "org_admin"}),
     ],
 )

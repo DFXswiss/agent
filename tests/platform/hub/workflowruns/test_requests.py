@@ -26,7 +26,7 @@ from tests.platform.hub.merging.support import (
 from tests.platform.hub.orgs.support import new_id
 from tests.platform.hub.tasks.support import audit_rows
 
-from .support import AGENT, APP, FORK, GITHUB, LEAD, SUITE, Estate, refusal
+from .support import AGENT, APP, FORK, GITHUB, LEAD, SUITE, Estate, Provider, refusal, sender
 
 # --- who ---
 
@@ -241,7 +241,7 @@ def test_a_rerun_on_a_pull_request_needs_the_clean_review_1_of_the_head(
     estate: Estate, name: str, workflow: str
 ) -> None:
     estate.pull(7, name=name, reviewed=False)
-    run = estate.run(name=name, file=workflow, branch="feature", head=HEAD)
+    run = estate.run(name=name, file=workflow, branch="feature", head=HEAD, event="push")
     assert estate.rerun(estate.scene.admin, run, repo=name) == refusal("review1_missing")
     estate.review(7, name=name)
     assert estate.rerun(estate.scene.admin, run, repo=name)[0] == 200
@@ -270,7 +270,7 @@ def test_a_reviewed_head_counts_only_while_both_witnesses_name_it(estate: Estate
     """Red before: the review of the reader's older row started the branch, whatever the mirror already held of it."""
     change, reason = DOUBTS[name]
     estate.pull(7)
-    run = estate.run(name=APP, file="visual-update.yml", branch="feature", head=HEAD)
+    run = estate.run(name=APP, file="visual-update.yml", branch="feature", head=HEAD, event="push")
     estate.desk.execute(change)
     assert estate.start(estate.scene.writer, "visual-update.yml", "feature", repo=APP) == refusal(reason)
     assert estate.rerun(estate.scene.writer, run, repo=APP) == refusal(reason)
@@ -342,8 +342,33 @@ def test_a_run_of_a_pull_request_runs_again_only_at_the_current_head(estate: Est
     estate.pull(7, name=AGENT)
     old = estate.run(file="platform-static.yml", branch="feature", head="e" * 40)
     assert estate.rerun(estate.scene.writer, old) == refusal("not_the_head")
-    new = estate.run(file="platform-static.yml", branch="feature", head=HEAD)
+    new = estate.run(file="platform-static.yml", branch="feature", head=HEAD, event="push")
     assert estate.rerun(estate.scene.writer, new)[0] == 200
+
+
+VOLUME = "platform-hub-volume.yml"
+"""Checks out what its input `ref` names, whatever branch it was started on."""
+
+
+def test_a_rerun_never_repeats_inputs_the_hub_does_not_know(estate: Estate) -> None:
+    """Red before: a run somebody dispatched with `ref` of an unreviewed branch ran again on develop's slot."""
+    admin = estate.scene.admin
+    for event in ("workflow_dispatch", None):
+        assert estate.rerun(admin, estate.run(file=VOLUME, event=event)) == refusal("inputs_unknown")
+        assert estate.rerun(admin, estate.run(file="platform-runner.yml", event=event)) == refusal("inputs_unknown")
+    pushed = estate.run(file="platform-static.yml", event="push")
+    assert estate.rerun(admin, pushed)[0] == 200  # no dispatch, no input
+    plain = estate.run(file="test.yml", branch="staging", event="workflow_dispatch")
+    assert estate.rerun(admin, plain)[0] == 200  # its dispatch takes none
+
+
+def test_a_run_the_hub_started_itself_runs_again_with_its_inputs(estate: Estate) -> None:
+    admin, provider = estate.scene.admin, Provider(200, data={"workflow_run_id": 77})
+    assert estate.start(admin, VOLUME)[0] == 200
+    assert estate.sweep(sender(estate, provider)) == {"sent": 1}
+    assert provider.calls[0][2]["inputs"] == {"ref": "develop"}
+    estate.run(ident=77, file=VOLUME, event="workflow_dispatch", ago=timedelta(0))
+    assert estate.rerun(admin, 77)[0] == 200
 
 
 # --- one heavy run at a time ---
@@ -439,6 +464,34 @@ def test_a_sent_request_holds_its_branch_until_its_run_is_seen_and_ended(estate:
     assert estate.start(admin, "test.yml")[0] == 200
 
 
+def test_a_start_is_bound_to_the_run_github_named(estate: Estate) -> None:
+    """Red before: the first run of the workflow after the claim was taken, so a person's own ended run freed the slot
+    of a start whose run the hub had not seen yet."""
+    admin = estate.scene.admin
+    made = estate.start(admin)[1]["id"]
+    assert estate.sweep(sender(estate, Provider(200, data={"workflow_run_id": 88}))) == {"sent": 1}
+    estate.run(conclusion="success", event="workflow_dispatch", ago=timedelta(0))
+    assert estate.show(admin, made)[1]["run"] is None
+    assert estate.start(admin, "test.yml") == refusal("run_active", request=made)
+    estate.run(ident=88, conclusion="success", event="workflow_dispatch", ago=timedelta(0))
+    assert estate.show(admin, made)[1]["run"]["id"] == 88
+    assert estate.start(admin, "test.yml")[0] == 200
+
+
+def test_a_start_github_named_no_run_for_takes_only_the_one_it_can_be(estate: Estate) -> None:
+    admin = estate.scene.admin
+    made = estate.start(admin)[1]["id"]
+    assert estate.sweep(sender(estate, Provider(204))) == {"sent": 1}
+    estate.run(conclusion="success", event="push", ago=timedelta(0))  # no dispatch
+    estate.run(conclusion="success", event="workflow_dispatch", ago=-slots.UNSEEN - timedelta(minutes=1))  # too late
+    assert estate.show(admin, made)[1]["run"] is None
+    first = estate.run(conclusion="success", event="workflow_dispatch", ago=timedelta(0))
+    assert estate.show(admin, made)[1]["run"]["id"] == first
+    estate.run(conclusion="success", event="workflow_dispatch", ago=timedelta(0))
+    assert estate.show(admin, made)[1]["run"] is None  # either may be its run
+    assert estate.start(admin, "test.yml") == refusal("run_active", request=made)
+
+
 def test_a_sent_request_without_a_run_frees_its_branch_after_a_while(estate: Estate) -> None:
     admin, run = estate.scene.admin, estate.run()
     made = estate.rerun(admin, run)[1]["id"]
@@ -468,6 +521,47 @@ def test_nothing_starts_while_the_hub_may_not_know_every_run(estate: Estate) -> 
         found = target.repository(connection, UUID(estate.org), AGENT)
         assert slots.known(connection, found, estate.hub.clock(), enabled=True) is True
         assert slots.known(connection, found, estate.hub.clock(), enabled=False) is False
+
+
+REASON = (
+    "INSERT INTO hub.gh_sync_reason (id, kind, object_id, repository_id, owner, cause, seq, opened_at, closed_at,"
+    " closed_seq, head_sha) VALUES (gen_random_uuid(), %s, %s, 4711, 'dfxswiss', %s, 1, %s, %s, %s, repeat('e', 40))"
+)
+
+
+def test_nothing_starts_while_a_delivery_of_a_run_of_the_branch_is_unsettled(estate: Estate) -> None:
+    """Red before: a run whose delivery the projector could not apply was missing, and its branch counted as free."""
+    admin, desk, now = estate.scene.admin, estate.desk, estate.hub.clock()
+
+    def unsettled(kind: str, ident: int | None, cause: str, ago: timedelta = timedelta(0)) -> None:
+        desk.execute("DELETE FROM hub.gh_sync_reason")
+        closed = (now, 1) if kind == "delivery" else (None, None)
+        desk.execute(REASON, kind, ident, cause, now - ago, *closed)
+
+    def answers(branch: str) -> Any:
+        status, body = estate.start(admin, branch=branch)
+        desk.execute("DELETE FROM hub.workflow_run_request")
+        return status if status == 200 else body["detail"]["reason"]
+
+    elsewhere = estate.run(branch="main")
+    unsettled("workflow_run", 5, "failed")  # the mirror holds no row of it: it may be any branch's
+    assert (answers("develop"), answers("main")) == ("runs_unknown", "runs_unknown")
+    assert estate.overview(admin)[1]["current"] is False
+    unsettled("workflow_run", elsewhere, "failed")
+    assert (answers("develop"), answers("main")) == (200, "runs_unknown")
+    unsettled("workflow_run", 5, "tie")
+    assert answers("develop") == 200
+    unsettled("workflow_run", 5, "failed", slots.ENDED_AFTER)
+    assert answers("develop") == 200
+    unsettled("repository", 4711, "moved")
+    assert answers("develop") == "runs_unknown"
+    for event, answer in (("check_run", 200), ("workflow_run", "runs_unknown")):  # delivery 1, then 2
+        estate.delivery(event, name=AGENT)
+        desk.execute("DELETE FROM hub.gh_sync_reason")
+        seq = desk.rows("SELECT max(seq) FROM hub.github_delivery_raw")[0][0]
+        desk.execute(REASON, "delivery", None, "unreadable", now, now, 1)
+        desk.execute("UPDATE hub.gh_sync_reason SET seq = %s, closed_seq = %s", seq, seq)
+        assert answers("develop") == answer
 
 
 # --- what the hub shows ---

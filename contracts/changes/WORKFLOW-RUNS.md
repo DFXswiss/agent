@@ -22,7 +22,8 @@ Every refusal uses an existing code; a `409 conflict` names its `detail.reason`,
 - On the branch of a pull request every start and re-run also needs the clean Review 1 of its current head (`review1_missing`), at the request and again right before the hub sends it: GitHub runs the workflow file of the branch, which the branch may have changed.
   The review counts only while the hub's pull reader and its mirror name the same open pull request at the same head and both are current: else `not_the_head`, `no_open_pull` or `head_unknown`.
   A push the hub does not know yet at the last check is not covered (ADR-1259).
-- An orchestrator's start or re-run on the branch of a pull request that another orchestrator of the user leads is `409 conflict` `led_by_other` ([ORCHESTRATOR-CLAIM](ORCHESTRATOR-CLAIM.md)); develop, staging and main have no lead.
+- A re-run keeps the inputs of its run: of a workflow that takes inputs only a run no dispatch made, or one the hub itself started, runs again (else `inputs_unknown`).
+- An orchestrator's start or re-run on the branch of a pull request that another orchestrator of the user leads is `409 conflict` `led_by_other` ([ORCHESTRATOR-CLAIM](ORCHESTRATOR-CLAIM.md)), and a stored request ends `refused` with it when the lead changed before it is sent; develop, staging and main have no lead.
 - `api/org-workflow-run-requests-post.request.json` / `.response.json`: `{action: "start", repo, workflow, branch, idempotency_key}` or `{action: "rerun", repo, run_id, all?, idempotency_key}` → the request.
 - `api/org-workflow-run-request.request.json` / `.response.json`: → the request with its state, reason and the run it made.
 - `api/org-workflow-runs.request.json` / `.response.json`: query `repo`, `branch` → `{repo, workflows, runs, current, cut}`, the permitted workflows and at most 30 kept runs, newest first.

@@ -6,7 +6,9 @@ started the run.
 sees the first. The slot is held by
 
 - a request of the hub that waits or is being sent (`REQUESTS`: `queued`, `claimed`), and one that was sent, or may have
-  been, whose run the hub does not see yet, for `UNSEEN` after its claim;
+  been, whose run the hub does not see yet, for `UNSEEN` after its claim. The run of a start is the one GitHub's answer
+  named (`MADE`); without such an answer it is the only dispatched run of the workflow on the branch in that time
+  (`STARTED`), and with more than one the request stays without a run and holds its slot;
 - a kept run of a heavy workflow of the list, or of one that only a person starts (`catalog.BY_HAND`), on that branch
   that has not ended at its newest attempt (`RUNS`), whoever started it. A fork's run holds none (`head_repository_id`).
   A kept run whose branch or its repository the hub does not know (NULL, as in a row written before it kept them) holds
@@ -16,7 +18,8 @@ sees the first. The slot is held by
 A light check has no slot, but the same light workflow twice on one branch only cancels itself, so its own unfinished
 run or request is in the way in the same way.
 
-The kept runs count only while the mirror is whole and current (`known`): otherwise the request is refused
+The kept runs count only while the mirror is whole and current (`known`) and no delivery of a run that may be the
+branch's is unsettled (`UNSETTLED`): otherwise the request is refused
 (`runs_unknown`), never decided on runs the hub may not have seen (KONZEPT E-93). The mirror is up to
 `agent_hub.ghmirror.ci.LAG_SECONDS` behind GitHub, so a run a person started on GitHub within these seconds is not seen;
 the workflows' own concurrency group `heavy-runner-<branch>` then still lets one job run at a time.
@@ -46,20 +49,27 @@ SKEW = timedelta(seconds=5)
 """How far GitHub's creation time of a run (whole seconds, its own clock) may lie before the hub's claim."""
 PATH = ".github/workflows/"
 LOCK = "SELECT pg_catalog.pg_advisory_xact_lock(hashtextextended(%s::text, 1259))"
+MADE = (
+    "SELECT w.id, w.attempt, w.status, w.conclusion FROM hub.gh_workflow_run w WHERE w.id = %(made)s"
+    " AND w.owner = %(owner)s AND w.repository_id = %(github)s ORDER BY w.attempt DESC LIMIT 1"
+)
+"""The run GitHub named for a start, at its newest attempt."""
 STARTED = (
     "SELECT w.id, w.attempt, w.status, w.conclusion FROM hub.gh_workflow_run w WHERE w.repository_id = %(github)s"
     " AND w.owner = %(owner)s AND w.head_repository_id = %(github)s AND w.head_branch = %(branch)s"
-    " AND w.created_at >= %(since)s AND w.workflow_file = %(file)s ORDER BY w.created_at, w.id, w.attempt DESC LIMIT 1"
+    " AND w.created_at >= %(since)s AND w.created_at < %(until)s AND w.workflow_file = %(file)s"
+    " AND (w.event = 'workflow_dispatch' OR w.event IS NULL) AND NOT EXISTS (SELECT 1 FROM hub.gh_workflow_run n"
+    " WHERE n.id = w.id AND n.owner = w.owner AND n.attempt > w.attempt) ORDER BY w.created_at, w.id LIMIT 2"
 )
-"""The run a start made: the first one of its workflow on its branch created after it was sent, at its newest
-attempt."""
+"""The runs a start GitHub named no run for may have made: the dispatched ones of its workflow on its branch created
+within `UNSEEN` after it was sent, each at its newest attempt. Only a single one is taken for its run."""
 RERUN = (
     "SELECT w.id, w.attempt, w.status, w.conclusion FROM hub.gh_workflow_run w WHERE w.id = %(run)s"
     " AND w.owner = %(owner)s AND w.repository_id = %(github)s AND w.attempt > %(attempt)s ORDER BY w.attempt LIMIT 1"
 )
 """The attempt a re-run made: the first one after the attempt it was asked for."""
 REQUESTS = (
-    "SELECT id, state, action, workflow, run_id, run_attempt, claimed_at FROM hub.workflow_run_request"
+    "SELECT id, state, action, workflow, run_id, run_attempt, claimed_at, made_run_id FROM hub.workflow_run_request"
     " WHERE org_id = %(org)s AND repo = %(repo)s AND branch = %(branch)s AND state <> 'refused'"
     " AND created_at > %(since)s AND id <> %(without)s AND heavy = %(heavy)s AND (heavy OR workflow = %(file)s)"
     " ORDER BY created_at DESC LIMIT %(limit)s"
@@ -79,6 +89,23 @@ RUNS = (
 )
 """An unfinished run that holds the slot, the one GitHub named longest ago. In the order of the partial index of the
 unfinished runs (`gh_workflow_run_open`): by the ID alone, `LIMIT 1` made the planner walk the whole primary key."""
+UNSETTLED = (
+    "SELECT EXISTS (SELECT 1 FROM hub.gh_sync_reason s WHERE s.kind = 'repository' AND s.object_id = %(github)s"
+    " AND (s.owner = %(owner)s OR s.owner IS NULL) AND s.closed_at IS NULL)"
+    " OR EXISTS (SELECT 1 FROM hub.gh_sync_reason s WHERE s.repository_id = %(github)s AND s.head_sha IS NOT NULL"
+    " AND (s.closed_at IS NULL OR s.kind = 'delivery') AND (s.owner = %(owner)s OR s.owner IS NULL)"
+    " AND s.opened_at > %(since)s AND CASE s.kind WHEN 'workflow_run' THEN s.cause <> 'tie' AND COALESCE((SELECT"
+    " w.head_branch FROM hub.gh_workflow_run w WHERE w.id = s.object_id AND w.owner = %(owner)s"
+    " ORDER BY w.attempt DESC LIMIT 1) = %(branch)s::text, true)"
+    " WHEN 'delivery' THEN (SELECT d.event FROM hub.github_delivery_raw d WHERE d.seq = s.seq) = 'workflow_run'"
+    " ELSE false END)"
+)
+"""Whether a delivery the projector could not apply may hide a run of the branch: an open reason of the repository, or
+within `ENDED_AFTER` one of a workflow run not known to be of another branch, or the record of a run's delivery whose
+ID could not be read (`ci.UNHELD` reads the same rows for one commit). A tie hides nothing: the run is held, and an
+ended attempt never goes on. The run and the delivery are looked up by their keys as values: as an `EXISTS` the planner
+hashes the whole table instead. A failed delivery that names no commit or repository is not seen
+(`agent_hub.ghmirror.ci`, "What is not covered")."""
 NOBODY = UUID(int=0)
 
 
@@ -87,17 +114,24 @@ def lock(connection: Connection, org: UUID, repo: str, branch: str) -> None:
     connection.execute(LOCK, (f"{org}:{repo}:{branch}",))
 
 
-def known(connection: Connection, found: Repository, now: datetime, *, enabled: bool) -> bool:
+def known(
+    connection: Connection, found: Repository, now: datetime, *, enabled: bool, branch: str | None = None
+) -> bool:
     """Whether the kept runs of the repository are whole and current now, by the projector's position as
     `agent_hub.ghmirror.ci.head_checks` reads it: every delivery projected since the first, no rebuild, and no stored
-    delivery waiting longer than `ci.LAG_SECONDS`. Read after the runs, so a rebuild that cleared them shows."""
+    delivery waiting longer than `ci.LAG_SECONDS`; and no unsettled delivery of a run of `branch`, or of any without
+    one (`UNSETTLED`). Read after the runs, so a rebuild that cleared them shows."""
     if not enabled or found.github_id is None:
         return False
     row = connection.execute(ci.POSITION).fetchone()
     assert row is not None  # the projector's row is seeded by the migration
     rebuilding, since, waiting = row[0], row[1], row[2]
     behind = waiting is not None and now - waiting > timedelta(seconds=ci.LAG_SECONDS)
-    return since == 0 and not rebuilding and not behind
+    if since != 0 or rebuilding or behind:
+        return False
+    values = {"github": found.github_id, "owner": found.owner, "since": now - ENDED_AFTER, "branch": branch}
+    unsettled = connection.execute(UNSETTLED, values).fetchone()
+    return unsettled is not None and not unsettled[0]
 
 
 def run_of(
@@ -110,24 +144,33 @@ def run_of(
     run_id: int | None,
     run_attempt: int | None,
     claimed_at: datetime,
+    made: int | None,
 ) -> tuple[Any, ...] | None:
-    """The kept run a sent request made (`id`, `attempt`, `status`, `conclusion`), None while the hub sees none."""
+    """The kept run a sent request made (`id`, `attempt`, `status`, `conclusion`), None while the hub sees none or
+    cannot tell which it is."""
     values = {
         "github": found.github_id,
         "owner": found.owner,
         "branch": branch,
         "since": claimed_at - SKEW,
+        "until": claimed_at + UNSEEN,
+        "made": made,
         "file": PATH + workflow,
         "run": run_id,
         "attempt": run_attempt,
     }
-    return connection.execute(STARTED if action == catalog.START else RERUN, values).fetchone()
+    if action != catalog.START:
+        return connection.execute(RERUN, values).fetchone()
+    if made is not None:
+        return connection.execute(MADE, values).fetchone()
+    rows = connection.execute(STARTED, values).fetchall()
+    return rows[0] if len(rows) == 1 else None
 
 
 def _request(connection: Connection, found: Repository, branch: str, rows: Sequence[Any], now: datetime) -> UUID | None:
     """The first of `rows` (`REQUESTS`) that holds the slot by itself: it waits, is being sent, or was sent and the hub
     sees no run of it yet; a run it sees holds the slot itself (`RUNS`) while it goes on."""
-    for ident, state, action, workflow, run_id, attempt, claimed in rows:
+    for ident, state, action, workflow, run_id, attempt, claimed, made in rows:
         if state in ("queued", "claimed"):
             return UUID(str(ident))
         if claimed > now - UNSEEN and (
@@ -140,6 +183,7 @@ def _request(connection: Connection, found: Repository, branch: str, rows: Seque
                 run_id=run_id,
                 run_attempt=attempt,
                 claimed_at=claimed,
+                made=made,
             )
             is None
         ):
@@ -191,5 +235,5 @@ def take(
     ).fetchone()
     if running is not None:
         raise Refused("run_active", run_id=int(running[0]))
-    if not known(connection, found, now, enabled=enabled):
+    if not known(connection, found, now, enabled=enabled, branch=branch):
         raise Refused("runs_unknown")

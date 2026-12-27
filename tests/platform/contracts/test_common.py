@@ -418,6 +418,7 @@ def test_the_refusals_of_the_todo_and_subscription_routes(
                 "run_unknown",
                 "run_held",
                 "nothing_failed",
+                "inputs_unknown",
                 "not_the_head",
                 "runs_unknown",
                 "idempotency_mismatch",
