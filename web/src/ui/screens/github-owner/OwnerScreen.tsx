@@ -258,7 +258,7 @@ function IgnoredTable({ page, now }: { readonly page: OwnerPage; readonly now: n
       title={title}
       info={
         <Info topic={title} testId="github-owner.by-repo.info">
-          {t('github-owner.by-repo.info')}
+          {t('github-owner.by-repo.table.info')}
         </Info>
       }
       testId="github-owner.by-repo"

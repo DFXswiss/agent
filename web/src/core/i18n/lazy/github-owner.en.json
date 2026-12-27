@@ -174,7 +174,7 @@
   "entry.ignored-until": "Ignored until",
   "entry.due-at": "Due",
   "by-repo.title": "Ignored per repository",
-  "by-repo.info": "Ignored measurements are response times. Ignored tests are test runs of the list and tests the code itself skips; a skipped group counts once, a test skipped only under a condition does not count. The hub counts in the background on develop, or on main where there is no develop.",
+  "by-repo.table.info": "Ignored measurements are response times. Ignored tests are test runs of the list and tests the code itself skips; a skipped group counts once, a test skipped only under a condition does not count. The hub counts in the background on develop, or on main where there is no develop.",
   "by-repo.measurements": "Ignored measurements",
   "by-repo.tests": "Ignored tests",
   "by-repo.measurements.link": "{count} ignored measurements of {repo}",
