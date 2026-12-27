@@ -11,6 +11,10 @@ parses its files.
   exist: a kind of `KINDS` and the number of the pull request that adds it (`M-PR2142`; a further entry of the same
   kind of that pull request `M-PR2142-b`, `-c`, ...), so two pull requests never add the same file. The entries
   numbered before that rule (`V23`, `M3`, ...) keep their IDs (`NUMBERED`); a new numbered ID is refused.
+- What a later pull request adds to an entry is a file of its own beside it, `<ID>.PR<pull request>.md`
+  (`V7.PR3427.md`), with the line `# <ID>.PR<pull request>`, a blank line and the added text (ADR-3427). `load` appends
+  it to the text of the entry, in the order of the numbers. So two pull requests that add to one entry never meet
+  either.
 - A route file is the table header, the separator and the route's one row (`ROW`), named by `route_file` of its method
   and path; its state names an entry as a link to the entry's file (`../V22.md`, `../M-PR2142.md`).
 - The index holds no entry heading and no table row (`index_problems`): those belong in their files.
@@ -45,6 +49,8 @@ ID = r"[VMPFAC](?:[1-9]\d*|-PR[1-9]\d*(?:-[b-z])?)"
 """An entry's ID: its kind and either a number of the entries before the rule (`V23`) or its pull request's number
 (`M-PR2142`), with `-b`, `-c`, ... for a further entry of the same kind of the same pull request."""
 ENTRY_FILE = re.compile(rf"^({ID})\.md$")
+ADDITION_FILE = re.compile(rf"^({ID})\.PR([1-9]\d*)\.md$")
+"""What a pull request adds to an entry that exists: the entry's ID and the pull request's number."""
 NUMBERED = {
     "V": frozenset({*range(1, 13), 14, *range(16, 68)}),
     "M": frozenset({4, 5, 9, 10, 23, 34, 37, 40, 42, 46, 47, 48, 49, *range(52, 56), *range(57, 74)}),
@@ -94,7 +100,7 @@ class InventoryError(ValueError):
 @dataclass(frozen=True)
 class Inventory:
     entries: dict[str, str]
-    """Entry ID -> its text (the file after its heading and the blank line)."""
+    """Entry ID -> its text (the file after its heading and the blank line, then its additions)."""
     routes: dict[RouteKey, str]
     """(method, path, auth, kind) -> state."""
 
@@ -124,7 +130,8 @@ def read_entry(path: Path) -> tuple[str, str]:
     if not ENTRY_FILE.match(path.name):
         raise InventoryError(
             f"{path.name}: no entry file name (<kind>-PR<pull request>.md or <kind>-PR<pull request>-b.md, kinds"
-            f" {''.join(KINDS)}, no 0 first; or an entry numbered before that rule)"
+            f" {''.join(KINDS)}, no 0 first; or an entry numbered before that rule; an addition to an entry is"
+            " <ID>.PR<pull request>.md)"
         )
     ident = path.name.removesuffix(".md")
     if "-" not in ident and int(ident[1:]) not in NUMBERED[ident[0]]:
@@ -132,13 +139,19 @@ def read_entry(path: Path) -> tuple[str, str]:
             f"{path.name}: a new entry is named after its pull request ({ident[0]}-PR<number>.md), not by the next"
             " number"
         )
+    return ident, _text(path)
+
+
+def _text(path: Path) -> str:
+    """The text of an entry or an addition below its heading, which is the file's name."""
+    heading = path.name.removesuffix(".md")
     lines = path.read_text(encoding="utf-8").split("\n")
-    if lines[:2] != [f"# {ident}", ""]:
-        raise InventoryError(f"{path.name}: does not open with the line '# {ident}' and a blank line")
+    if lines[:2] != [f"# {heading}", ""]:
+        raise InventoryError(f"{path.name}: does not open with the line '# {heading}' and a blank line")
     text = "\n".join(lines[2:]).strip("\n")
     if not any(line.startswith("- ") for line in text.splitlines()):
         raise InventoryError(f"{path.name}: no list item")
-    return ident, text
+    return text
 
 
 def read_route(path: Path) -> tuple[RouteKey, str]:
@@ -159,13 +172,22 @@ def read_route(path: Path) -> tuple[RouteKey, str]:
 def load(directory: Path = DIRECTORY) -> Inventory:
     """Every entry and route of the inventory in `directory`; a file out of its form fails (`InventoryError`)."""
     entries: dict[str, str] = {}
+    additions: list[tuple[int, str, str]] = []
     for path in sorted(directory.iterdir()):
         if path.name in (README, HISTORY) or (path.name == ROUTES and path.is_dir()):
             continue
         if not path.is_file():
             raise InventoryError(f"{path.name}: neither an entry file nor {ROUTES}/")
+        addition = ADDITION_FILE.match(path.name)
+        if addition is not None:
+            additions.append((int(addition[2]), addition[1], _text(path)))
+            continue
         ident, text = read_entry(path)
         entries[ident] = text
+    for number, ident, text in sorted(additions):
+        if ident not in entries:
+            raise InventoryError(f"{ident}.PR{number}.md: adds to {ident}, which has no file")
+        entries[ident] += f"\n{text}"
     routes: dict[RouteKey, str] = {}
     listed: set[tuple[str, str]] = set()
     for path in sorted((directory / ROUTES).iterdir()):

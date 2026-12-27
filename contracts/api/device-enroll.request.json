@@ -32,7 +32,7 @@
           "pattern": "^[a-z0-9_]{1,32}$"
         },
         "capacity": {
-          "$ref": "../common.json#/$defs/capacity"
+          "$ref": "../common.json#/$defs/capacity_signed"
         },
         "entry": {
           "type": "object",
@@ -97,7 +97,7 @@
           "pattern": "^[a-z0-9_]{1,32}$"
         },
         "capacity": {
-          "$ref": "../common.json#/$defs/capacity"
+          "$ref": "../common.json#/$defs/capacity_signed"
         },
         "enroll_sig": {
           "$ref": "../common.json#/$defs/b64u_64"

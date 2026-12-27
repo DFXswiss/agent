@@ -222,13 +222,14 @@ async def remote_key(db: Any, workvm_id: str) -> bytes | None:
     return bytes(rows[0]["remote_key"]) if rows and rows[0]["remote_key"] is not None else None
 
 
-async def forget_placed(db: Any, workvm_id: str) -> None:
+async def forget_placed(db: Any, workvm_id: str, state: str = "starting") -> None:
     """Remove the row of a placed VM that never started: the hub gave its placement up and grants the start to this
-    device, whose VM takes the ID (`placed_source.PlacedSource.moved_here`)."""
+    device, whose VM takes the ID (`placed_source.PlacedSource.moved_here`). `state` `deleted`: the start ended there
+    first, and its caller asks for this device under the same ID (`manager.WorkVms.obtain`)."""
     await _rows(
         db,
-        "DELETE FROM runner.workvm WHERE id = %s AND state = 'starting' AND remote_placement IS NOT NULL RETURNING id",
-        (workvm_id,),
+        "DELETE FROM runner.workvm WHERE id = %s AND state = %s AND remote_placement IS NOT NULL RETURNING id",
+        (workvm_id, state),
     )
 
 

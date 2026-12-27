@@ -91,6 +91,29 @@ describe('workgroup screen', () => {
     ).toEqual([w.world.defaultWg]);
   });
 
+  it('orders the workgroups by name, access and devices', async () => {
+    const { w, one, old } = await wgWorld({ as: 'bob' });
+    const main = w.world.defaultWg;
+    names(w, {}, { [main]: 'Main', [one]: 'Beta', [old]: 'Alpha' });
+    mount(w, at, `/o/${w.org}/workgroups`);
+    const order = () => screen.getAllByTestId('workgroups.item').map((item) => item.dataset.wg);
+    const sortBy = (column: string) =>
+      fireEvent.click(screen.getAllByTestId('workgroups.list.sort').find((head) => head.dataset.column === column)!);
+    expect(order()).toEqual([main, one, old]);
+    sortBy('name');
+    expect(order()).toEqual([old, one, main]);
+    sortBy('name');
+    expect(order()).toEqual([main, one, old]);
+    // the words of the access: "No access", "Read", "Write"
+    sortBy('access');
+    expect(order()).toEqual([old, one, main]);
+    // the most devices first; workgroups with the same number keep the order of the list
+    sortBy('devices');
+    expect(order()).toEqual([one, main, old]);
+    sortBy('devices');
+    expect(order()).toEqual([main, old, one]);
+  });
+
   it('shows "Automatic" for a workgroup and saves no device (E-78, ADR-075)', async () => {
     const { w, one } = await wgWorld();
     const { dev1 } = w.others;
@@ -586,12 +609,11 @@ describe('workgroup screen', () => {
       online: false,
       last_seen_at: null,
       agent_version: '0.1.0',
-      capacity: { vm_memory_budget_mib: 1, vm_memory_used_mib: 0, vm_slots_total: 1, vm_slots_free: 1, pool_ready: 0 },
+      capacity: { vm_memory_budget_mib: 1, vm_memory_used_mib: 0, pool_ready: 0 },
       capacity_low: false,
       capacity_reasons: [],
       memory_use: { used_mib: 0, budget_mib: 1, share: 0, short: false, low_below_mib: 0.1 },
       load: null,
-      session_limit: null,
       assigned_wgs: [],
       retired: mark,
     });
@@ -657,6 +679,26 @@ describe('workgroup screen', () => {
     // everyone again: the first ones, and how many more there are
     expect(screen.queryByTestId('workgroups.create.members.none')).toBeNull();
     expect(screen.getByTestId('workgroups.create.members.more')).toBeInTheDocument();
+  });
+
+  it('searches the device choices of the create dialog likewise, and names the chosen one', async () => {
+    const { w } = await wgWorld();
+    const { dev1 } = w.others;
+    const log = w.world.log!;
+    let principals = log.state.principals;
+    for (let i = 0; i < PICKER_LIMIT; i += 1) {
+      const id = `0190f000-0000-7000-8000-0000000004${String(i).padStart(2, '0')}`;
+      principals = withEntry(principals, id, { ...log.state.principals.get(dev1.id)!, id });
+    }
+    const crowded = log.state.with({ principals });
+    setLog(w.store, w.org, new VerifiedLog(log.entries, [...log.states.slice(0, -1), crowded]));
+    mount(w, at, `/o/${w.org}/workgroups`);
+    fireEvent.click(screen.getByTestId('workgroups.create.open'));
+    expect(screen.queryByTestId('workgroups.create.devices.chosen')).toBeNull();
+    fireEvent.click(screen.getAllByTestId(/^workgroups\.create\.device\./)[0]!);
+    fireEvent.change(screen.getByTestId('workgroups.create.devices.search'), { target: { value: 'no such name' } });
+    expect(screen.getByTestId('workgroups.create.devices.none')).toBeInTheDocument();
+    expect(screen.getByTestId('workgroups.create.devices.chosen')).toHaveTextContent(/^Chosen \(1\): Device/);
   });
 
   it('offers no member or device lists when there are none, and a rename keeps the known name', async () => {

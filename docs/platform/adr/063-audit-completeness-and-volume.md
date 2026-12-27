@@ -92,9 +92,17 @@ Status: Accepted (2026-11-24)
     A checkpoint and an attachment with one ID have windows of their own, and each commit writes only those of its route.
   - A stop of the hub loses nothing: the window is committed, and the next sweep of any hub process writes it.
     Before, a killed process lost the repeat counts of these requests.
+  - A window that is over and not written yet, for example because every sweep fails, is counted in `reads_waiting` of `GET /v1/orgs/{org}/audit/verify` as one waiting row (#3468).
+    The verification therefore never says that nothing waits while the row of such a window is missing; an open window is not over and is not counted.
   - The row of a refused piece takes the way of the read log's rows of section 3 while the lock is held (`agent_hub.audit.readwait.PIECE_ROUTES`, migration `20261225094600_audit_wait_pieces`), so neither an accepted nor such a refused piece waits for a writer of the chain.
     A refusal for a quota writes its own row and still waits, as the commit does.
   - Reads are unchanged: the position stays in the key of a `GET`, because reading many pages is many rows (section 3).
+- **Amendment of 2026-12-27** (#3301, ADR-1191 V17), for `POST /v1/device/pr-watch` alone: a report that audits nothing records the first `request.write` of its key in its own transaction, at its end (`agent_hub.http.writelog.append_first`).
+  - Before, the pipeline wrote that row in a second transaction, so the answer waited for two durable commits, once per device and window.
+  - The row, its window and the counting of repeats are the same, and the row is committed before the answer leaves.
+    Only two first reports of a device at the same moment can leave two rows, where one row and a count stood before.
+  - While another transaction holds the audit lock, the row takes the way of the read log's rows of section 3: the report's transaction stores it in `hub.audit_read_wait` (`agent_hub.audit.readwait.PR_WATCH_ROUTE`, migration `20261227153000_audit_wait_pr_watch`), and the read log's sweep appends it.
+    The first row of a refused report waits there the same way, in a transaction of its own.
 - Not audited per request: requests that fail before a principal is known (no or a broken signature, the source's
   rate limit, a body over the limit, an unknown route) – they name no verified actor (a claimed key ID is attacker
   data) and are bounded by the failed-signature limit of the source – and `429 rate_limited` answers, so a flood

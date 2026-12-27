@@ -363,6 +363,17 @@ describe('the orders of the list', () => {
     expect(keys('state-desc')).toEqual(['a-own', 'none', 'b-own', 'c-own', ...others]);
   });
 
+  it('put one the hub ranks nowhere last by its rank, and behind every ranked one the other way round', () => {
+    const { found, orders } = list();
+    const unranked = { ...orders, leastFree: new Map([...orders.leastFree].filter(([key]) => key !== 'a-own')) };
+    const own = (order: (typeof LIST_ORDERS)[number]) =>
+      inOrder([...found.values()], order, unranked, () => '', 'en')
+        .map((entry) => entry.row.key)
+        .slice(0, 4);
+    expect(own('least-free')).toEqual(['c-own', 'b-own', 'none', 'a-own']);
+    expect(own('most-free')).toEqual(['b-own', 'c-own', 'a-own', 'none']);
+  });
+
   it('offer the same choices for the waiting ones, "least free" first', () => {
     expect(new Set(WAITING_ORDERS)).toEqual(new Set(LIST_ORDERS));
     expect(LIST_ORDERS[0]).toBe('name');

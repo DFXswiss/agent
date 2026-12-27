@@ -51,8 +51,6 @@ def mini(**changes: Any) -> Capacity:
         {
             "vm_memory_budget_mib": 28672,
             "vm_memory_used_mib": 20000,
-            "vm_slots_total": 3,
-            "vm_slots_free": 0,
             "pool_ready": 0,
             "memory_free_mib": 8672,
             "memory_measured_free_mib": 8672,
@@ -66,14 +64,12 @@ def mini(**changes: Any) -> Capacity:
     )
 
 
-def studio(free: int = 10, **changes: Any) -> Capacity:
-    """A large device with free slots, free RAM and an empty queue."""
+def studio(**changes: Any) -> Capacity:
+    """A large device with free RAM and an empty queue."""
     return Capacity.of(
         {
             "vm_memory_budget_mib": 229376,
             "vm_memory_used_mib": 120000,
-            "vm_slots_total": 28,
-            "vm_slots_free": free,
             "pool_ready": 0,
             "memory_free_mib": 100000,
             "memory_measured_free_mib": 100000,
@@ -115,10 +111,9 @@ def test_the_small_device_of_the_finding_is_strained_by_its_queue_and_its_ram() 
         ({"memory_measured_free_mib": 1000, "memory_free_mib": 1000}, (STRAIN_MEMORY,)),  # the RAM itself
         # no count and no promise strains (ADR-2928)
         ({"vms_queued": 5}, ()),
-        ({"vm_slots_free": 0}, ()),
         ({"memory_free_mib": 1000}, ()),
         (
-            {"memory_queued_mib": 4096, "vm_slots_free": 0, "memory_measured_free_mib": 0, "memory_free_mib": 0},
+            {"memory_queued_mib": 4096, "memory_measured_free_mib": 0, "memory_free_mib": 0},
             (STRAIN_QUEUE, STRAIN_MEMORY),
         ),
     ],
@@ -127,18 +122,16 @@ def test_each_strain_from_the_reported_counters(changes: dict[str, int], expecte
     assert studio(**changes).strain() == expected
 
 
-def test_an_older_runner_that_reports_no_ram_is_never_strained_by_its_slots() -> None:
-    """A runner before DEVICE-CPU reports no free memory: its warning `slots` is shown and decides nothing."""
-    older = Capacity.of({"vm_memory_budget_mib": 65536, "vm_slots_total": 20, "vm_slots_free": 1})
-    assert older.reasons == ("slots",)
+def test_an_older_runner_that_reports_no_ram_is_not_strained_by_that() -> None:
+    """A runner before DEVICE-CPU reports no free memory: its warning `unreported` is shown and decides nothing."""
+    older = Capacity.of({"vm_memory_budget_mib": 65536})
+    assert older.reasons == ("unreported",)
     assert older.strain() == ()
 
 
 def test_a_runner_before_capacity_state_is_strained_by_its_memory_figure() -> None:
     """Before CAPACITY-STATE the runner reports one figure, the room less its queue: short means `memory`."""
-    before = Capacity.of(
-        {"vm_memory_budget_mib": 65536, "vm_slots_total": 8, "vm_slots_free": 4, "memory_free_mib": 10}
-    )
+    before = Capacity.of({"vm_memory_budget_mib": 65536, "memory_free_mib": 10})
     assert before.reasons == ("memory",)
     assert before.strain() == (STRAIN_MEMORY,)
 
@@ -179,11 +172,9 @@ def test_every_device_strained_the_least_strained_takes_the_session() -> None:
 
 
 def m6_mini(**changes: Any) -> Capacity:
-    """The Mac mini M6 of 2026-12-15: capacity warning on, 0 of 3 VM slots free, 10 VMs queued."""
+    """The Mac mini M6 of 2026-12-15: capacity warning on, 1 GiB free, 10 VMs queued."""
     return mini(
         **{
-            "vm_slots_total": 3,
-            "vm_slots_free": 0,
             "memory_free_mib": 1024,
             "memory_measured_free_mib": 1024,
             "memory_queued_mib": 81920,
@@ -194,13 +185,11 @@ def m6_mini(**changes: Any) -> Capacity:
 
 
 def m5_ultra(**changes: Any) -> Capacity:
-    """The Mac Studio M5 Ultra of 2026-12-15: 36 of 59 slots and about 300 GiB free, one VM in its queue."""
+    """The Mac Studio M5 Ultra of 2026-12-15: about 300 GiB free, one VM in its queue."""
     return Capacity.of(
         {
             "vm_memory_budget_mib": 487424,
             "vm_memory_used_mib": 180000,
-            "vm_slots_total": 59,
-            "vm_slots_free": 36,
             "pool_ready": 0,
             "memory_free_mib": 307200,
             "memory_measured_free_mib": 307200,
@@ -212,8 +201,8 @@ def m5_ultra(**changes: Any) -> Capacity:
 
 
 def test_the_finding_of_2026_12_15_a_full_m6_takes_no_session_while_the_m5_has_room() -> None:
-    """The finding: the Mac mini M6 (capacity warning on, no free slot, 10 queued VMs) kept receiving new sessions while
-    the Mac Studio M5 Ultra had 36 of 59 slots and about 300 GiB free. One VM in the Studio's queue made it strained as
+    """The finding: the Mac mini M6 (capacity warning on, 10 queued VMs) kept receiving new sessions while
+    the Mac Studio M5 Ultra had about 300 GiB free. One VM in the Studio's queue made it strained as
     well, and with every device strained the lower score of the mini decided. The least strained device comes first now,
     whatever the scores; with the Studio's queue empty the mini is not even eligible."""
     mac_mini = device(MINI, m6_mini(), 15, vm=True)
@@ -235,7 +224,7 @@ def test_the_finding_of_2026_12_15_a_full_m6_takes_no_session_while_the_m5_has_r
 @pytest.mark.parametrize(
     ("better", "worse"),
     [
-        (studio(free=0, memory_queued_mib=9000), mini()),  # RAM that is not short before short RAM, slots or not
+        (studio(memory_queued_mib=9000), mini()),  # RAM that is not short before short RAM
         (studio(memory_queued_mib=2048), studio(memory_queued_mib=2048, disk_container_free_mib=0)),  # then the disk
         (studio(memory_queued_mib=2048, vms_queued=9), studio(memory_queued_mib=8192, vms_queued=1)),  # then the queue
     ],
@@ -254,7 +243,7 @@ def test_the_key_of_a_strained_device_is_never_the_unstrained_one() -> None:
     assert strain_key(studio(memory_queued_mib=95000)) == (1, 0, 95000)
     assert strain_key(studio(memory_measured_free_mib=0)) == (1, 0, 0)
     assert strain_key(studio(disk_container_free_mib=0)) == (0, 1, 0)
-    assert strain_key(studio()) == strain_key(studio(vms_queued=3, vm_slots_free=0)) == NOT_STRAINED
+    assert strain_key(studio()) == strain_key(studio(vms_queued=3)) == NOT_STRAINED
 
 
 def test_the_targets_of_a_move_or_a_child_keep_the_order_of_the_scores() -> None:
@@ -305,7 +294,7 @@ def test_a_strained_device_is_judged_only_after_the_points_before() -> None:
     small = device(MINI, mini(), 20, vm=True)
     offline = Candidate(device_id=STUDIO, online=False, capacity=studio(), load=Load(10, NOW))
     stale = Candidate(device_id=ULTRA, online=True, capacity=studio(), load=Load(10, NOW - timedelta(seconds=31)))
-    full = device(FULL, studio(free=0, disk_free_mib=0), 10)
+    full = device(FULL, studio(disk_free_mib=0), 10)
     assert full.fit().level == 0  # no room for a session: the free disk is gone
     assert full.capacity.strain() == ()  # and no strain: this figure names no work storage
     refused = device(REFUSED, studio(), 10, refused=True)

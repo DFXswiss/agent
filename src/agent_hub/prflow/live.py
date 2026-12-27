@@ -41,7 +41,8 @@ beyond its first request, which the next ones wait for. A write that finds no ro
 
 **Time.** Each intent is judged and recorded at its own time (`run_pass`, `clock`), never at the start of a slow pass.
 One that is within `MARGIN` of the end of `LIVE_WINDOW` is left alone: the planner may count it as lost
-(`plan.Done.lost`) and plan its next attempt.
+(`plan.Done.lost`) and plan its next attempt. The time is read once more right before the claim is written (`_claim`),
+since the checks before it can take long.
 
 Each intent is carried out at most once:
 
@@ -147,7 +148,7 @@ from agent_hub.ghmirror import ci as mirror_ci
 from agent_hub.ghmirror import runs as mirror_runs
 from agent_hub.jobs import Job
 
-from . import measured, runs, store
+from . import measured, runs, store, unled
 from .assessors import Assessor
 from .facts import FactsAssessor
 from .plan import CARRIED, CONTEXT, RECORDS, TIME_LIMIT, Assessment, IntentKind
@@ -635,8 +636,13 @@ def _allowed(connection: Any, pull: store.Pull, row: Sequence[Any], assessor: As
         return None
     if assessment is None or assessment.head_sha != pull.view.head_sha:
         return None
-    # as the plan it was recorded from (`jobs.decide`): the results of a measuring run need no review
-    return check(measured.assessed(assessment) if pull.measured else assessment)
+    # as the plan it was recorded from (`jobs.decide`): the results of a measuring run need no review, and the light
+    # checks of a pull request no task leads wait for none
+    if pull.measured:
+        assessment = measured.assessed(assessment)
+    elif pull.unled:
+        assessment = unled.assessed(pull.view, assessment)
+    return check(assessment)
 
 
 def _light_files(connection: Any, write: Write, repo_id: UUID) -> tuple[str, ...]:
@@ -795,12 +801,14 @@ def _claim(
     *,
     mirror: bool = False,
     undecided: Callable[[UUID | None, str], bool] | None = None,
+    clock: Callable[[], datetime] | None = None,
 ) -> tuple[str | None, Write | None]:
     """Step 1 of the module docstring: (`stale`, None) for an intent recorded stale, (`FOREIGN`, None) for one recorded
     refused because its repository belongs to another organization, (`DEFERRED` or `HELD` with a reason, None) for one
     left for the next pass without a record, (`claimed`, its write) for one claimed, (None, None) when another process
     holds its lock or claimed it first. `undecided` (`OrgWriters.undecided`) holds a write to a repository on which
-    GitHub's answer does not decide yet."""
+    GitHub's answer does not decide yet. An intent whose window came within `MARGIN` of its end by `clock` while it was
+    checked is `DEFERRED` as well: no later pass reads it, and the planner records the next attempt."""
     org, key = cast(UUID, row[0]), str(row[5])
     locked = connection.execute("SELECT pg_try_advisory_xact_lock(%s, hashtext(%s))", (LOCK, key)).fetchone()
     if not locked or not locked[0]:
@@ -814,6 +822,8 @@ def _claim(
     write = found if isinstance(found, Write) else None
     if write is not None and undecided is not None and undecided(write.org, write.repo):
         return f"{HELD}{SCOPE_UNKNOWN}", None
+    if clock is not None and clock() - row[7] >= LIVE_WINDOW - MARGIN:
+        return DEFERRED, None
     outcome = found if isinstance(found, str) else CLAIMED
     connection.execute(_RUN, (uuid7(), org, key, outcome, now))
     return outcome, write
@@ -849,14 +859,15 @@ def _one(
     clock: Callable[[], datetime] | None = None,
 ) -> str:
     """Steps 1 to 3 of the module docstring for one pending intent, whose requests `pace` counts; the name it is counted
-    by. `clock` gives the time of its outcome (None: `now`)."""
+    by. `clock` gives the times of the claim's last check (`_claim`; None: no such check) and of its outcome (None:
+    `now`)."""
     orgs = writer if isinstance(writer, OrgWriters) else None
     if orgs is not None and orgs.waits(cast(UUID, row[0])):
         return DEFERRED  # registered but not ready, or held by a rate limit: the write waits without a record
     undecided = None if orgs is None else orgs.undecided
     try:
         with transaction(pool) as connection:
-            outcome, write = _claim(connection, row, now, assessor, mirror=mirror, undecided=undecided)
+            outcome, write = _claim(connection, row, now, assessor, mirror=mirror, undecided=undecided, clock=clock)
         if write is not None:
             if pace is not None:
                 pace.spend(requests_of(write))

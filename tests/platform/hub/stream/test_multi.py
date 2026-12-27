@@ -30,7 +30,6 @@ def _sample(device: uuid.UUID) -> dict[str, object]:
         "uptime_seconds": 3600,
         "reachable": True,
         "state": "running",
-        "free_vm_slots": 3,
         "free_mem_bytes": 1 << 33,
         "net_rx_rate": 1000.0,
         "net_tx_rate": None,

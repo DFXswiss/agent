@@ -24,8 +24,9 @@ import psycopg
 import pytest
 
 from agent_hub.analysis import figures
+from agent_hub.analysis.reads import tasks_statement
 from agent_hub.crypto.encoding import format_time
-from tests.platform.hub.analysis.support import Reads
+from tests.platform.hub.analysis.support import Reads, pages_read
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.device.support import Fleet
 from tests.platform.hub.orgs.support import World
@@ -46,6 +47,11 @@ INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, created_at, state_at, 
 SELECT {_ID.format(kind="task", number="i")}, %(org)s, %(wg)s, %(owner)s, 'working', x.at, x.at, x.at
 FROM (SELECT i, %(now)s - i * %(span)s / %(tasks)s AS at FROM generate_series(1, %(tasks)s) i) x
 """
+_OTHER_TASKS = _TASKS.replace("'task-'", "'other-'")
+"""As many tasks of another workgroup and the same owner: a page of this workgroup reads none of them."""
+PAGES = {"newest": 300, "60 days back": 2_000}
+"""The pages of tables and indexes the choice of 51 tasks may touch: a few for each task on the page and, for a period
+that ends in the past, for the tasks of the one day after it (`tasks_statement`)."""
 _SESSIONS = f"""
 INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, device_id, depth, state, created_at, ended_at)
 SELECT {_ID.format(kind="session", number="i")}, {_ID.format(kind="task", number="(i + 1) / 2")}, %(org)s, %(wg)s,
@@ -107,6 +113,10 @@ FROM hub.session WHERE id = %s
 """
 
 
+def _page(connection: Any, params: dict[str, Any]) -> None:
+    assert len(connection.execute(tasks_statement(""), params, prepare=False).fetchall()) == params["limit"]
+
+
 def _ms(call: Callable[[], Any]) -> float:
     started = time.perf_counter()
     call()
@@ -160,6 +170,7 @@ def test_every_usage_request_stays_within_100_ms_at_volume(
     with migrated_db.admin() as admin:
         for statement in (_TASKS, _SESSIONS, _USAGE, _OPERATIONS):
             admin.execute(statement, params)
+        admin.execute(_OTHER_TASKS, {**params, "wg": reads.other_wg})
     quiet(migrated_db, "hub.task", "hub.session", "hub.operation", "hub.session_figure_delta")
     slowest: dict[str, float] = {}
     with reads.hub.pool.connection() as connection:
@@ -169,10 +180,19 @@ def test_every_usage_request_stays_within_100_ms_at_volume(
     quiet(migrated_db, "hub.task", "hub.session", "hub.session_figure", "hub.session_figure_delta")
     since = format_time(reads.ago(days=92))
     timed = reads.timed(monkeypatch)
+    # the first request before anything else: it alone meets the database as the seed left it
     slowest["the first request"], first = timed("usage", since=since)
     assert (first["total"]["sessions"], first["total"]["tasks"]) == (SESSIONS, TASKS)
     assert (first["total"]["requests"], first["total"]["runtime_ms"]) == (3 * SESSIONS, SESSIONS * 1_200_000)
     assert (first["total"]["operations"], first["total"]["failed_operations"]) == (OPERATIONS, OPERATIONS // 10)
+    page = {"wg": reads.wg, "since": reads.ago(days=92), "limit": 51}
+    with reads.hub.pool.connection() as connection:
+        touched = {
+            label: pages_read(connection, partial(_page, params={**page, "until": reads.ago(days=back)}))
+            for label, back in {"newest": 0, "60 days back": 60}.items()
+        }
+    print(f"\npages of a page of tasks: {touched}")
+    assert {label: count for label, count in touched.items() if count > PAGES[label]} == {}
     calls = {
         "tasks": {},
         "tasks, 200": {"limit": "200"},

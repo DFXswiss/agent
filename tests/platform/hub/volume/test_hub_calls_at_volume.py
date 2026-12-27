@@ -170,6 +170,7 @@ from tests.platform.hub.device.support import Fleet, org_device_scene
 from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.orgs.support import Actor, World
 from tests.platform.hub.outbox.support import Outbox
+from tests.platform.hub.quiet import quiet
 from tests.platform.hub.tasks.support import Desk
 from tests.platform.hub.volume import scene
 
@@ -937,6 +938,9 @@ def test_every_call_holds_100_ms_at_production_volume(
         # the starts of the prompt routing as production's history got them (scene module docstring)
         copied = scene.starts(admin)
         backfilled = admin.execute(scene.BACKFILL).rowcount
+        # the hub's own statements run from here on, each under the bound: the seed is written back before them
+        # (CONTRIBUTING). Only the table the backfill filled is vacuumed: the tail of `scene.clone` stays as it is
+        quiet(migrated_db, "hub.prompt_route_start")
         recorded = scene.route_starts(hub_pool, clock())
         routed = scene.starts(admin)
         assert routed == (tasks, tasks, 1), (

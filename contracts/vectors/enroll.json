@@ -136,5 +136,27 @@
   ],
   "invite_code": "YhP71dizHNzhoiL1QviJvw",
   "pk_inv": "DAsjTxQCM0Fq2XYBkEynd1CB8ZCIAWSKV8iMGvw9ksI",
-  "text": "agent.dfx.swiss/v1/enroll\u0000{\"agent_version\":\"0.1.0\",\"arch\":\"arm64\",\"capacity\":{\"pool_ready\":2,\"vm_memory_budget_mib\":131072,\"vm_memory_used_mib\":0,\"vm_slots_free\":8,\"vm_slots_total\":8},\"device_id\":\"01a1ee56-5e00-7390-8018-c0145a37621b\",\"invite_id\":\"wlySWz5qcEy2cAuoOEk51w\",\"kind\":\"platform\",\"os\":\"macos\",\"pub\":{\"kem\":\"wAz1CQhxUyntlAN3sTZbOKwuz5d9_mxNJO2OGE4ZyiA\",\"sig\":\"XEHI7t-P0giGfcW9NNFNiSTSbJaTxrj6Rc7uckHOJFI\"}}"
+  "text": "agent.dfx.swiss/v1/enroll\u0000{\"agent_version\":\"0.1.0\",\"arch\":\"arm64\",\"capacity\":{\"pool_ready\":2,\"vm_memory_budget_mib\":131072,\"vm_memory_used_mib\":0,\"vm_slots_free\":8,\"vm_slots_total\":8},\"device_id\":\"01a1ee56-5e00-7390-8018-c0145a37621b\",\"invite_id\":\"wlySWz5qcEy2cAuoOEk51w\",\"kind\":\"platform\",\"os\":\"macos\",\"pub\":{\"kem\":\"wAz1CQhxUyntlAN3sTZbOKwuz5d9_mxNJO2OGE4ZyiA\",\"sig\":\"XEHI7t-P0giGfcW9NNFNiSTSbJaTxrj6Rc7uckHOJFI\"}}",
+  "three_counters": {
+    "body": {
+      "agent_version": "0.1.0",
+      "arch": "arm64",
+      "capacity": {
+        "pool_ready": 2,
+        "vm_memory_budget_mib": 131072,
+        "vm_memory_used_mib": 0
+      },
+      "device_id": "01a1ee56-5e00-7390-8018-c0145a37621b",
+      "enroll_sig": "9h8kFKqJt3qpYFjRc2u9wq5m6W4lLD9s7zgeiaMc3-V59ke0SvbAApP407PANhsrG0We3D_u2vMALl2H49goCg",
+      "inv_sig": "eyPAvitSGvygdmmnxu3_l6OkvO7zefYNJtLN7ybSFdfao7puzbdT314RUXPfG_WsxLlGIrrREtjnZ_DA5NeSAQ",
+      "invite_id": "wlySWz5qcEy2cAuoOEk51w",
+      "kind": "platform",
+      "os": "macos",
+      "pub": {
+        "kem": "wAz1CQhxUyntlAN3sTZbOKwuz5d9_mxNJO2OGE4ZyiA",
+        "sig": "XEHI7t-P0giGfcW9NNFNiSTSbJaTxrj6Rc7uckHOJFI"
+      }
+    },
+    "text": "agent.dfx.swiss/v1/enroll\u0000{\"agent_version\":\"0.1.0\",\"arch\":\"arm64\",\"capacity\":{\"pool_ready\":2,\"vm_memory_budget_mib\":131072,\"vm_memory_used_mib\":0},\"device_id\":\"01a1ee56-5e00-7390-8018-c0145a37621b\",\"invite_id\":\"wlySWz5qcEy2cAuoOEk51w\",\"kind\":\"platform\",\"os\":\"macos\",\"pub\":{\"kem\":\"wAz1CQhxUyntlAN3sTZbOKwuz5d9_mxNJO2OGE4ZyiA\",\"sig\":\"XEHI7t-P0giGfcW9NNFNiSTSbJaTxrj6Rc7uckHOJFI\"}}"
+  }
 }

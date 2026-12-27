@@ -1283,9 +1283,8 @@ operator's machines become pool devices at which time is D-25:
 
 ### 11.1 Capacity model
 - The model for both workloads is §6.6.
-  Today the runner capacity counts RAM only: `vm_slots_total =
-  floor(budget_mib / decisions.vm_size.memory_mib)` ([05 §3.4](05-runner.md#34-capacity)); the capacity report may carry `cpus`
-  (optional, same section).
+  The capacity is the device's RAM, CPU and disk ([05 §3.4](05-runner.md#34-capacity)); no number of VMs is counted, and the
+  report may carry `cpus` (optional, same section).
   The report needs CPU, disk, the macOS counter and the use per workload kind.
 - Admission needs a CPU budget: vCPU per workload kind, class and device, no overcommit or a measured quota (D-10).
 - The operator's acceptance invariant "at most 20 % runtime deviation under load" [OPS] is the acceptance criterion;
@@ -2278,7 +2277,7 @@ No GitHub Actions, no GitHub runner, no webhook, nothing under
    same poll (`superseded`, step 6).
 5. **Run** (`area.py`, op `check`).
    A task in the working mode `coordinator` is no exception to the hold that follows ([ADR-1478](../adr/1478-coordinator-light-checks-on-push.md) as amended on 2026-12-24).
-   A check, light or heavy, starts only once the defect-free Review 1 comment of its head exists ([ADR-902](../adr/902-no-ci-before-review-1.md), "No CI before Review 1": the label `ci` does not lift that, a new head needs its own comment; a release rule's head is not held;
+   A check, light or heavy, starts only once the defect-free Review 1 comment of its head exists ([ADR-902](../adr/902-no-ci-before-review-1.md), "No CI before Review 1": the label `ci` does not lift that, a new head needs its own comment, or a Review 1 record the hub carried over to it (`docs/a38.md`, section "Review records"); a release rule's head is not held;
    this replaces "a light check needs none" of ADR-889 and the queuing of step 4a only decides which checks wait) ([E-59](../KONZEPT.md#e-59), [ADR-655](../adr/655-full-suite-after-review-1.md);
    target of [ADR-538](../adr/538-a-runner-is-only-hardware.md) §4a, rule [E-62](../KONZEPT.md#e-62), last steps of P7: the central executor, which runs `github.comment` from P4, gives the controller the `review` answer): the controller asks the runner's `review` (repository, head SHA;
    a succeeded `github.comment` of this device whose result names the first run on that head and whose machine block names exactly that head) once per tick while a check of the head is queued and the answer was no, and then, at most once per `poll_seconds`, the pull request's comments at GitHub: a comment counts only when its author's numeric user ID is the pull request author's,

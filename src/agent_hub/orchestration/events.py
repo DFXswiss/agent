@@ -80,12 +80,19 @@ def in_reach(task: str, user: str) -> str:
     return f"EXISTS (SELECT 1 FROM hub.task r WHERE r.id = {task} AND r.wg_id = ANY({workgroups(user)}) OFFSET 0)"
 
 
+_READS = (
+    "EXISTS (SELECT 1 FROM hub.task r JOIN hub.wg_access x ON x.wg_id = r.wg_id AND x.user_id = w.user_id"
+    " AND x.revoked_seq IS NULL JOIN hub.wg g ON g.id = r.wg_id JOIN hub.org_member m ON m.org_id = g.org_id"
+    " AND m.principal_id = w.user_id AND m.removed_seq IS NULL WHERE r.id = w.task_id OFFSET 0)"
+)
+"""`in_reach` of a watch `w` by lookups of the task's own workgroup alone: the watches of one statement belong to many
+users, and the array of `workgroups` would be read again for each of them."""
 _RECORD = (
     "UPDATE hub.orchestrator_watch w SET event = k.event, event_at = %s"
     " FROM unnest(%b::uuid[], %b::text[]) AS k(task_id, event)"
     " WHERE w.task_id = k.task_id AND w.ended_at IS NULL"
     f" AND EXISTS (SELECT 1 FROM {ROWS} h WHERE h.user_id = w.user_id AND h.task_id <> w.task_id)"
-    f" AND {in_reach('w.task_id', 'w.user_id')}"
+    f" AND {_READS}"
 )
 
 
