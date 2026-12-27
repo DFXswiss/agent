@@ -1155,6 +1155,12 @@ describe("My subscriptions: the second agent program's own subscription", () => 
     expect(within(own).getByTestId('subscriptions.account.when')).toHaveTextContent(/\(in 2 hr\)$/);
     // nothing to do: no login
     expect(within(own).queryByTestId('subscriptions.row.actions.more')).toBeNull();
+    // it serves the own sessions and is changed where it lives
+    fireEvent.click(within(own).getByTestId('subscriptions.account.toggle'));
+    expect(within(own).getByTestId('subscriptions.account.fact.use')).toHaveTextContent(/^own sessions$/);
+    const manage = within(own).getByTestId('subscriptions.account.manage');
+    expect(manage).toHaveAttribute('href', '/subscriptions/access#settings-credentials');
+    expect(manage).toHaveTextContent('Your login: under “Model access”');
     cleanup();
     mount(t, PAGES, '/subscriptions');
     expect(await screen.findByTestId('subscriptions.section.usable')).toHaveTextContent('usable now: 2 of 2');

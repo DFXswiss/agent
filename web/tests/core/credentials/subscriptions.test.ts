@@ -10,13 +10,16 @@ import {
   isSubscriptionRecord,
   isUse,
   loadSubscriptions,
+  loginIsPlain,
   logoutSubscription,
   newSubscriptionId,
   noteSubscription,
   openSubscription,
+  OWN_RECORDS,
   readingOf,
   removeSubscription,
   renameSubscription,
+  servesOwn,
   setSubscriptionUse,
   startSubscriptionLogin,
   subscriptionDevices,
@@ -32,6 +35,7 @@ describe('bodies', () => {
   it('accepts the bodies of further subscriptions and their uses', () => {
     expect(isSubscriptionRecord(body({ name: 'Team', note: 'n', use: { pool: true, orgs: [ORG] } }))).toBe(true);
     expect(isSubscriptionRecord({ email: null, kind: 'setup_token' })).toBe(true);
+    for (const own of [true, false]) expect(isSubscriptionRecord(body({ own_sessions: own }))).toBe(true);
     expect(isSubscriptionRecord({ ...body(), expires_at: TS, kind: 'login_token' })).toBe(true);
     const full = {
       ...body(),
@@ -67,6 +71,7 @@ describe('bodies', () => {
       { ...body(), name: '' },
       { ...body(), note: 'n'.repeat(501) },
       { ...body(), use: { pool: true } },
+      { ...body(), own_sessions: 'yes' },
     ])
       expect(isSubscriptionRecord(bad)).toBe(false);
     expect(isUse({ pool: false, orgs: [ORG, ORG] })).toBe(false);
@@ -79,6 +84,19 @@ describe('bodies', () => {
     expect(validRequestBody('claude.login', { mode: 'automatic', email: 'a@example.com' }, false)).toBe(true);
     expect(validRequestBody('claude.login', { mode: 'manual', name: '' }, false)).toBe(false);
     expect(validRequestBody('claude.login', { mode: 'manual', note: '' }, false)).toBe(false);
+  });
+
+  it('reads whether a record serves the own sessions, and whether an older device may log it in without its ID', () => {
+    expect([servesOwn({ own_use: true, primary: false }), servesOwn({ own_use: false, primary: true })]).toEqual([
+      true,
+      false,
+    ]);
+    // an older hub names no `own_use`: there the record it marks serves them
+    expect([servesOwn({ primary: true }), servesOwn({ primary: false }), servesOwn({})]).toEqual([true, false, false]);
+    expect([loginIsPlain(true, body()), loginIsPlain(false, body())]).toEqual([true, false]);
+    // what a login without the ID would lose
+    for (const held of [{ name: 'N' }, { note: 'n' }, { use: {} }, { mailbox: {} }, { own_sessions: true }])
+      expect(loginIsPlain(true, body(held))).toBe(false);
   });
 
   it('reads the weekly and the five-hour window of a reading', () => {
@@ -115,10 +133,22 @@ describe('loadSubscriptions', () => {
     const gone = '0190f000-0000-7000-8000-0000000000c9';
     const found = await loadSubscriptions(t.context);
     expect(found.map((item) => [item.id, item.status, item.name, item.use])).toEqual([
-      [B, 'logged_in', null, null],
+      [B, 'logged_in', null, { pool: false, orgs: [] }],
       [A, 'logged_in', 'Team', { pool: false, orgs: [ORG] }],
       [C, 'not_logged_in', 'Out', { pool: false, orgs: [] }],
       [unread, 'logged_in', null, { pool: false, orgs: [] }],
+    ]);
+    // the own sessions are a use beside the others, never a record of another kind
+    expect(found.map((item) => [item.ownSessions, item.plainLogin])).toEqual([
+      [true, true],
+      [false, false],
+      [false, false],
+      [false, false],
+    ]);
+    hub.rows.get(A)!.own = true;
+    expect((await loadSubscriptions(t.context)).filter((item) => item.ownSessions).map((item) => item.id)).toEqual([
+      B,
+      A,
     ]);
     expect(found[1]!.note).toBe('reviews');
     expect(found[1]!.reading?.weekPercent).toBe(40);
@@ -260,6 +290,46 @@ describe('the login', () => {
       { mode: 'automatic', subscription_id: id, email: 'a@example.com' },
     ]);
   });
+
+  it('names no ID to an older device for a record that holds nothing such a login would lose', async () => {
+    const { t } = await world();
+    const features = (found: string[] | undefined, device = t.device.id) =>
+      t.client.on('GET /v1/me/devices', () => ({
+        devices: [
+          {
+            device_id: device,
+            kind: 'platform',
+            org_id: t.org,
+            wg_ids: [t.wg],
+            online: true,
+            last_seen_at: null,
+            ...(found !== undefined && { features: found }),
+          },
+        ],
+      }));
+    t.client.on('POST /v1/device-requests', (sent) => ({
+      request_id: (sent as { envelope: { header: { id: string } } }).envelope.header.id,
+      state: 'pending',
+    }));
+    const login = async (plain: boolean) => {
+      await startSubscriptionLogin(t.context, t.device.id, { subscriptionId: A, mode: 'manual', plain });
+      const { envelope } = t.client.of('POST /v1/device-requests').at(-1)!.body as { envelope: never };
+      const sig = b64uDecode(t.me.identity.public().sig);
+      return JSON.parse(fromUtf8(await openRequest(t.device.identity.kem, envelope, sig))) as unknown;
+    };
+    const byId = { mode: 'manual', subscription_id: A };
+    features(['subscriptions']);
+    expect(await login(true)).toEqual({ mode: 'manual' });
+    // every other record, and every record on a device that keeps them all, by its ID
+    expect(await login(false)).toEqual(byId);
+    features(['subscriptions', OWN_RECORDS]);
+    expect(await login(true)).toEqual(byId);
+    // what another device or none announces says nothing of the asked one
+    features(undefined);
+    expect(await login(true)).toEqual({ mode: 'manual' });
+    features(['subscriptions', OWN_RECORDS], ORG);
+    expect(await login(true)).toEqual({ mode: 'manual' });
+  });
 });
 
 describe('changes', () => {
@@ -296,17 +366,43 @@ describe('changes', () => {
     expect(after.scopes).toEqual(['user:profile']);
   });
 
-  it('refuses bad input, the primary record and gone records, and retries one concurrent write', async () => {
+  it('sets and keeps whether the record serves the own sessions', async () => {
+    const { t, hub } = await world();
+    const none = { pool: false, orgs: [] };
+    const mirror = () => hub.puts.at(-1)!.body.use;
+    // a body from before the field consents by holding no name, note or use: an edit that adds one says so
+    await hub.add(A, body(), { primary: true });
+    await logoutSubscription(t.context, A);
+    expect(await hub.opened(A)).not.toHaveProperty('own_sessions');
+    await renameSubscription(t.context, A, 'Mine');
+    expect(await hub.opened(A)).toMatchObject({ name: 'Mine', own_sessions: true });
+    // the mirror names it only when it is set
+    expect(mirror()).toEqual(none);
+    await setSubscriptionUse(t.context, A, { pool: false, orgs: [ORG] }, false);
+    expect(await hub.opened(A)).toMatchObject({ own_sessions: false, use: { pool: false, orgs: [ORG] } });
+    expect([mirror(), hub.rows.get(A)!.own]).toEqual([{ pool: false, orgs: [ORG], own: false }, false]);
+    await setSubscriptionUse(t.context, A, null, true);
+    expect(await hub.opened(A)).toMatchObject({ own_sessions: true });
+    expect([mirror(), hub.rows.get(A)!.own]).toEqual([{ ...none, own: true }, true]);
+    // another edit leaves the sealed word as it is
+    await noteSubscription(t.context, A, 'docs');
+    expect(await hub.opened(A)).toMatchObject({ note: 'docs', own_sessions: true });
+    // one with a name never consented, so nothing is written for it
+    await hub.add(B, body({ name: 'Team' }));
+    await noteSubscription(t.context, B, 'docs');
+    expect(await hub.opened(B)).not.toHaveProperty('own_sessions');
+  });
+
+  it('refuses bad input and gone records, and retries one concurrent write', async () => {
     const { t, hub } = await world();
     await hub.add(A, body());
     await hub.add(B, body(), { primary: true });
     expect(() => renameSubscription(t.context, A, '')).toThrow();
     expect(() => noteSubscription(t.context, A, 'n'.repeat(501))).toThrow();
     expect(() => setSubscriptionUse(t.context, A, { pool: false, orgs: ['x'] })).toThrow();
-    await expect(renameSubscription(t.context, B, 'x')).rejects.toMatchObject({ code: 'invalid_argument' });
-    hub.rows.get(A)!.primary = undefined as never; // an answer without the mark is refused like the primary record
-    await expect(renameSubscription(t.context, A, 'x')).rejects.toMatchObject({ code: 'invalid_argument' });
-    hub.rows.get(A)!.primary = false;
+    // the one of the own sessions is changed like every other
+    await renameSubscription(t.context, B, 'x');
+    expect((await hub.opened(B)).name).toBe('x');
     await expect(renameSubscription(t.context, C, 'x')).rejects.toMatchObject({ code: 'not_found' });
     hub.failPut = [new HubError('version_conflict', 409)];
     await renameSubscription(t.context, A, 'Again');

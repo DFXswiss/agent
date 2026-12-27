@@ -1,6 +1,6 @@
 // U-WEB-credentials (ADR-1892, ADR-1882 as amended on 2026-12-25): an active admin manages the organization's
 // subscriptions of both agent programs in the browser. One request brings every record; each is opened here and listed
-// like an own one, the primary one of the second program first; a second login of one account names the first one. The
+// like an own one, the second program first; a second login of one account names the first one. The
 // name, the note and the login of either program's subscription change under the organization's key, the second
 // program's without a use; a concurrent write is read again once. Every address and token is invented.
 import { describe, expect, it } from 'vitest';
@@ -40,15 +40,15 @@ import { actor, T0 } from '../log/world';
 const list = (org: string) => `GET /v1/orgs/${org}/subscriptions`;
 
 describe("the organization's subscriptions of both programs", () => {
-  it('lists every one from one request, the primary one of the second program first', async () => {
+  it('lists every one from one request, the second program first', async () => {
     const w = await manageWorld();
     await fill(w);
     const found = await loadOrgManaged(w.t.context, w.t.org);
     expect(w.t.client.of(list(w.t.org)).map((call) => call.target)).toEqual([
       `/v1/orgs/${w.t.org}/subscriptions?records=sealed`,
     ]);
-    expect(found).toMatchObject({ org: w.t.org, primaryHeld: true, rotationDue: false });
-    expect(found.items.map((item) => [item.id, item.owned!.program, item.primary, item.name, item.email])).toEqual([
+    expect(found).toMatchObject({ org: w.t.org, programHeld: true, rotationDue: false });
+    expect(found.items.map((item) => [item.id, item.owned!.program, item.plainLogin, item.name, item.email])).toEqual([
       [P1, 'openai', true, null, 'first@example.com'],
       [P2, 'openai', false, 'Second', 'second@example.com'],
       [P3, 'openai', false, null, 'First@example.com'],
@@ -60,6 +60,7 @@ describe("the organization's subscriptions of both programs", () => {
       ['logged_in', null, null, null],
       ['logged_in', null, null, null],
     ]);
+    expect(found.items.some((item) => item.ownSessions)).toBe(false);
     // the third login is of the first one's account: both share one quota
     expect(found.items.map((item) => item.owned!.sameAs)).toEqual([null, null, 'first@example.com', null]);
     for (const secret of [PROGRAM_TOKEN, TOKEN]) expect(JSON.stringify(found)).not.toContain(secret);
@@ -146,7 +147,7 @@ describe("the organization's subscriptions of both programs", () => {
     const { record } = w.hub.rows.get(P1)!;
     const base = { subscriptions: [], rotation_due: true };
     const on = (answer: unknown) => w.t.client.on(list(w.t.org), () => answer);
-    // a hub from before the further ones names no `primary`; a KAS login, a record without its header and a row whose
+    // a hub that keeps one alone names no `primary`; a KAS login, a record without its header and a row whose
     // record was removed meanwhile are no subscriptions
     on({
       ...base,
@@ -160,7 +161,7 @@ describe("the organization's subscriptions of both programs", () => {
       ],
     });
     const older = await loadOrgManaged(w.t.context, w.t.org);
-    expect([older.items.map((item) => [item.id, item.primary]), older.primaryHeld, older.rotationDue]).toEqual([
+    expect([older.items.map((item) => [item.id, item.plainLogin]), older.programHeld, older.rotationDue]).toEqual([
       [[P1, true]],
       true,
       true,
@@ -168,7 +169,7 @@ describe("the organization's subscriptions of both programs", () => {
     // nothing to open: no key is read
     on(base);
     const wraps = w.t.client.of('GET /v1/wraps').length;
-    expect(await loadOrgManaged(w.t.context, w.t.org)).toMatchObject({ items: [], primaryHeld: false });
+    expect(await loadOrgManaged(w.t.context, w.t.org)).toMatchObject({ items: [], programHeld: false });
     expect(w.t.client.of('GET /v1/wraps')).toHaveLength(wraps);
     for (const wrong of [null, { subscriptions: 'x', rotation_due: true }, { subscriptions: [] }]) {
       on(wrong);
@@ -210,7 +211,7 @@ describe('changing a managed subscription', () => {
     // logged out: the owner's words and the address stay, nothing a device could use or renew
     await logoutManaged(w.t.context, second);
     expect(await w.opened(P2)).toEqual({ name: 'Renamed', email: 'second@example.com', relogin: 'logged_out' });
-    // the primary one is managed alike; one that names no address keeps none
+    // the one the forms without an ID mean is managed alike; one that names no address keeps none
     await w.put(P1, programBody(), { program: true, primary: true });
     await logoutManaged(w.t.context, { id: P1, owned: { ...org, program: 'openai' } });
     expect(await w.opened(P1)).toEqual({ relogin: 'logged_out' });

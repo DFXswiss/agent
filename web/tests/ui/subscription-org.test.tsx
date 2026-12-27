@@ -92,7 +92,7 @@ describe('the list of the organization', () => {
     expect(second.getByTestId('subcard.program')).toHaveAttribute('data-program', 'openai');
     expect(second.getByTestId('subcard.state')).toHaveTextContent(/^Login needed$/);
     expect(second.queryByTestId('subcard.use-kind')).toBeNull();
-    // the primary one is nobody's "own sessions" and is managed like the others
+    // the one the forms without an ID mean is nobody's "own sessions" and is managed like the others
     const first = within(await card(P1));
     expect(first.queryByTestId('subcard.detail')).toBeNull();
     expect(first.queryByTestId('subcard.same-account')).toBeNull();
@@ -537,7 +537,7 @@ describe('adding a subscription to the organization', () => {
 });
 
 describe("the actions of the organization's subscriptions", () => {
-  it('compares the login of the primary one without a name, which names no subscription', async () => {
+  it('compares a login that names no subscription', async () => {
     const { t, d } = await page();
     await act(P1, 'login');
     await waitFor(() => expect(d.sent).toHaveLength(1));
@@ -547,7 +547,7 @@ describe("the actions of the organization's subscriptions", () => {
     await waitFor(() => expect(screen.queryByTestId('orgprogram')).toBeNull());
   });
 
-  it('logs the primary one in plainly while it has no name, every other one by its ID', async () => {
+  it('logs the one the forms without an ID mean in plainly while it has no name, every other one by its ID', async () => {
     const { t, d, put } = await page();
     for (const [index, id] of [P1, P2].entries()) {
       const found = await act(id, 'login');
@@ -666,7 +666,8 @@ describe('moving a subscription', () => {
     let changed = 0;
     const item = {
       id: SEAT,
-      primary: false,
+      ownSessions: false,
+      plainLogin: false,
       status: 'logged_in',
       code: null,
       name: 'My seat',

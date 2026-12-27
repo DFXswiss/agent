@@ -13,8 +13,6 @@ import {
   needStatus,
   ownerAsks,
   ownerRequests,
-  RENEW_PARAM,
-  startLoginPath,
   type SubscriptionRow,
 } from '../../../src/core/subscriptions/subscriptions';
 import { notificationMessage, notificationTarget } from '../../../src/core/notifications/text';
@@ -126,7 +124,7 @@ describe('the need of a subscription', () => {
       ({
         key,
         source: 'record',
-        primary: false,
+        ownSessions: false,
         status,
         need: { cause: 'token_expired', blocker: 'manual', since },
         ...extra,
@@ -144,20 +142,10 @@ describe('the need of a subscription', () => {
     // else exactly the rows the hub names (`owner_requests`), whatever their status, the longest waiting first
     expect(ownerRequests(rows, ['b', 'c', 'gone']).map((found) => found.key)).toEqual(['c', 'b']);
     expect(rows.filter(ownerAsks([])).map((found) => found.key)).toEqual([]);
-    expect(loginPath({ key: 'a b', source: 'record', primary: false })).toBe('/subscriptions/all?login=a%20b');
-    expect(loginPath({ key: 'own', source: 'record', primary: true })).toBe(
-      '/subscriptions/access#settings-credentials',
-    );
-    expect(loginPath({ key: 'operator:x', source: 'operator', primary: false })).toBe('/subscriptions/all');
-    // a click that starts a login opens the own subscription's login at once ("Log in again"); every other way is
-    // `loginPath`
-    expect(startLoginPath({ key: 'own', source: 'record', primary: true })).toBe(
-      `/subscriptions/access?${RENEW_PARAM}=1#settings-credentials`,
-    );
-    expect(startLoginPath({ key: 'a b', source: 'record', primary: false })).toBe('/subscriptions/all?login=a%20b');
-    expect(startLoginPath({ key: 'p', source: 'program', primary: false })).toBe(
-      '/subscriptions/access#settings-credentials',
-    );
+    // every record's login by its ID on the list, whatever it is used for
+    expect(loginPath({ key: 'a b', source: 'record' })).toBe('/subscriptions/all?login=a%20b');
+    expect(loginPath({ key: 'operator:x', source: 'operator' })).toBe('/subscriptions/all');
+    expect(loginPath({ key: 'p', source: 'program' })).toBe('/subscriptions/access#settings-credentials');
   });
 });
 

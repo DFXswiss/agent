@@ -73,9 +73,9 @@ const RECORDS = ANSWER.general.subscriptions.filter((found) => found.source === 
 
 const a = (n: number) => `0193002d-0000-7000-8000-0000000000a${n}`;
 /** The records of the hub's fixture (`test_subscription_summary.py`) with the names of the tool's test
- *  (`tests/platform/tool/test_subsummary.py`): a1 the primary one "Main", a2 "Zeta" for the pool, a3 "seat-a" for an
+ *  (`tests/platform/tool/test_subsummary.py`): a1 "Main" for the own sessions, a2 "Zeta" for the pool, a3 "seat-a" for an
  *  organization (the token file "Seat-A" is that record), a4 "Look" measure only. */
-const PRIMARY = a(1);
+const MAIN = a(1);
 const SEAT_A = a(3);
 /** The record the hub verifies but the browser cannot load now: its figures are the hub's all the same. */
 const UNOPENED = a(6);
@@ -99,7 +99,7 @@ async function world(): Promise<CredWorld> {
     subscriptions: RECORDS.map((found) => ({
       id: found.key,
       owner_id: t.me.id,
-      primary: found.key === PRIMARY,
+      primary: found.key === MAIN,
       version: 1,
       epoch: 1,
       created_at: ANSWER.at,
@@ -129,11 +129,11 @@ async function world(): Promise<CredWorld> {
       { ...SUBSCRIPTION, name: NAMES[found.key] ?? 'never shown', use },
       {
         id: found.key,
-        ...(found.key === PRIMARY && { author: t.device }),
+        ...(found.key === MAIN && { author: t.device }),
         ...(found.verdict === 'unverifiable' && { author: stranger }),
       },
     );
-    t.client.on(route, () => ({ owner_id: t.me.id, primary: found.key === PRIMARY, record }));
+    t.client.on(route, () => ({ owner_id: t.me.id, primary: found.key === MAIN, record }));
   }
   t.client.on(SUMMARY, () => ANSWER);
   // the real hub's answer and the list beside it are a pair the hub sends

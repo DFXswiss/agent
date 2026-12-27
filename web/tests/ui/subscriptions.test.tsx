@@ -1410,6 +1410,27 @@ describe('the page', () => {
     expect(title(id(7))).toHaveTextContent('Address cannot be read');
   });
 
+  it('names every use of a subscription, the own sessions beside the pool and the organizations', async () => {
+    const t = await world();
+    const orgs = [t.org, id(90)];
+    t.client.on(LIST, () => ({ subscriptions: [item(1, { primary: true, own_use: true }), item(2), item(3)] }));
+    await serveRecord(t, 1, { ...SUBSCRIPTION, name: 'All', use: { pool: true, orgs } });
+    await serveRecord(t, 2, { ...SUBSCRIPTION, name: 'None' });
+    t.client.on(`GET /v1/subscriptions/${id(3)}`, () => {
+      throw new HubError('forbidden', 403);
+    });
+    const subs = [sub(id(1)), sub(id(2)), sub(id(3))];
+    summary(t, asked(NOW, [], variant(NOW, subs)));
+    mount(t, ALL, '/subscriptions/all');
+    await openedRows();
+    for (const found of screen.getAllByTestId('subscriptions.account.details')) toggle(found, true);
+    const use = (key: string) => within(account(key)).getByTestId('subscriptions.account.fact.use');
+    expect(use(id(1))).toHaveTextContent(/^own sessions, pool, 2 organizations$/);
+    expect(use(id(2))).toHaveTextContent(/^measure only$/);
+    // one that could not be loaded says nothing of its use
+    expect(use(id(3))).toHaveTextContent(/^—$/);
+  });
+
   it('shows in its opened rows everything the removed table showed, and "Log in now"', async () => {
     const t = await fullWorld();
     mount(t, ALL, '/subscriptions/all');
@@ -1436,13 +1457,10 @@ describe('the page', () => {
         .getAllByRole('term')
         .map((term) => term.textContent),
     ).toEqual(['Status', 'Note', 'Use', 'Listed', 'Plan', 'Changed']);
-    // the own subscription is changed in the credentials section, a further one on "Manage subscriptions" (ADR-642)
-    expect(own.getByTestId('subscriptions.account.manage')).toHaveAttribute(
-      'href',
-      '/subscriptions/access#settings-credentials',
-    );
+    // every record is changed on "Manage subscriptions" (ADR-642), the one of the own sessions too
+    expect(own.getByTestId('subscriptions.account.manage')).toHaveAttribute('href', '/subscriptions/manage');
     expect(own.getByTestId('subscriptions.account.manage')).toHaveTextContent(
-      'Your own subscription: under “Model access”',
+      'Name, note, use, log out and remove: under “Manage subscriptions”',
     );
     expect(facts(id(1))).toEqual([
       ['status', 'logged in'],
@@ -1456,7 +1474,7 @@ describe('the page', () => {
       'href',
       '/subscriptions/manage',
     );
-    // the refusals and limits of an own record, the further and the own one alike, have their own page (SUB-LIMITS)
+    // the refusals and limits of every own record have their own page (SUB-LIMITS)
     expect(within(account(id(1))).getByTestId('subscriptions.account.limits')).toHaveAttribute(
       'href',
       `/subscriptions/limits/${id(1)}`,
@@ -1826,7 +1844,7 @@ describe('a subscription that needs its owner (2026-12-01: never "not readable")
   };
 
   /** Night: its own mailbox, the provider's check for humans stopped the platform's login 13 hours ago; Spare: no
-   *  mailbox, its login ends soon; Own: the primary record, its owner logs it in; Auto: the platform is at work; a token
+   *  mailbox, its login ends soon; Own: the one of the own sessions, its owner logs it in; Auto: the platform is at work; a token
    *  file the operator logs in again. */
   async function needWorld(): Promise<CredWorld> {
     const t = await world();
@@ -1916,8 +1934,9 @@ describe('a subscription that needs its owner (2026-12-01: never "not readable")
     expect(await screen.findByTestId('subscriptions.login')).toHaveAttribute('data-mode', 'manual');
     openRowMenu(account(id(3)));
     fireEvent.click(row(id(3)).getByTestId('subscriptions.row.login'));
-    expect(await screen.findByTestId('settings')).toBeVisible();
-    expect(router.state.location.hash).toBe('#settings-credentials');
+    // the one of the own sessions on the same page, by its ID
+    await waitFor(() => expect(screen.getByTestId('subscriptions.login')).toHaveAttribute('data-key', id(3)));
+    expect(router.state.location.pathname).toBe('/subscriptions/all');
   });
 
   it('keeps a running login and the switch while the variant switched to is read (SUB-VARIANT)', async () => {
@@ -1961,9 +1980,8 @@ describe('a subscription that needs its owner (2026-12-01: never "not readable")
     fireEvent.click(within(account(id(2))).getByTestId('subscriptions.need.action'));
     expect(await screen.findByTestId('subscriptions.login')).toHaveAttribute('data-mode', 'manual');
     fireEvent.click(within(account(id(3))).getByTestId('subscriptions.need.action'));
-    expect(await screen.findByTestId('settings')).toBeVisible();
-    expect(router.state.location.hash).toBe('#settings-credentials');
-    expect(router.state.location.search).toBe('?renew=1');
+    await waitFor(() => expect(screen.getByTestId('subscriptions.login')).toHaveAttribute('data-key', id(3)));
+    expect(router.state.location.pathname).toBe('/subscriptions/all');
   });
 
   it('a click after a check for humans ran out starts a new login with a new check', async () => {
@@ -1990,7 +2008,7 @@ describe('a subscription that needs its owner (2026-12-01: never "not readable")
     expect(screen.getAllByTestId('sublogin.flow')).toHaveLength(1);
   });
 
-  it('a link to the own subscription (its notification) opens its login in the settings', async () => {
+  it('a link to the one of the own sessions (its notification) opens its login on the list', async () => {
     const t = await needWorld();
     const { router } = mount(
       t,
@@ -2001,11 +2019,10 @@ describe('a subscription that needs its owner (2026-12-01: never "not readable")
         target: { kind: 'subscriptions', subscription: id(3) },
       } as never),
     );
-    expect(await screen.findByTestId('settings')).toBeVisible();
-    expect(router.state.location.pathname).toBe('/subscriptions/access');
-    expect(router.state.location.hash).toBe('#settings-credentials');
-    // the mark that opens the own subscription's login there at once ("Log in again")
-    expect(router.state.location.search).toBe('?renew=1');
+    expect(await screen.findByTestId('subscriptions.login')).toHaveAttribute('data-key', id(3));
+    expect(router.state.location.pathname).toBe('/subscriptions/all');
+    await waitFor(() => expect(router.state.location.search).toBe(''));
+    expect(screen.queryByTestId('settings')).toBeNull();
   });
 
   it('a link to a subscription that is not there opens nothing', async () => {
@@ -2397,7 +2414,7 @@ describe('a subscription that needs its owner (2026-12-01: never "not readable")
     // the one that needs nothing asks for nothing
     expect(within(account(id(3))).queryByTestId('subscriptions.need')).toBeNull();
     expect(within(account(id(3))).queryByTestId('subscriptions.row.actions.more')).toBeNull();
-    // its login opens on the page; the own one's in its credentials
+    // its login opens on the page, that of the own sessions like every other
     openRowMenu(refused);
     fireEvent.click(within(refused).getByTestId('subscriptions.row.login'));
     const flow = await screen.findByTestId('subscriptions.login');
@@ -2409,8 +2426,8 @@ describe('a subscription that needs its owner (2026-12-01: never "not readable")
     );
     openRowMenu(own);
     fireEvent.click(within(own).getByTestId('subscriptions.row.login'));
-    expect(await screen.findByTestId('settings')).toBeVisible();
-    expect(router.state.location.hash).toBe('#settings-credentials');
+    await waitFor(() => expect(screen.getByTestId('subscriptions.login')).toHaveAttribute('data-key', id(2)));
+    expect(router.state.location.pathname).toBe('/subscriptions/all');
   });
 
   it.each([

@@ -169,7 +169,6 @@ describe('parseUsage', () => {
     expect(first).toMatchObject({
       subscriptionId: SUB,
       ownerId: ME,
-      primary: false,
       own: true,
       since: Date.parse('2026-11-26T10:00:00.000Z'),
       measured: { usedPercent: 40, resetsAt: Date.parse('2026-11-26T15:00:00.000Z') },
@@ -240,7 +239,7 @@ describe('parseUsage', () => {
     expect(first!.measured).toBeNull();
     expect(first!.total).toBeNull();
     // another owner's subscription never carries a total
-    expect([second!.own, second!.total, second!.primary]).toEqual([false, null, true]);
+    expect([second!.own, second!.total]).toEqual([false, null]);
   });
 
   it('refuses a malformed answer', () => {

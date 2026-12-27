@@ -23,7 +23,7 @@ async function filled(options: Parameters<typeof manageWorld>[0] = {}) {
 }
 
 describe('a move to an organization', () => {
-  it('moves a further subscription of the first program with everything its record holds', async () => {
+  it('moves a subscription of the first program with everything its record holds', async () => {
     const w = await filled();
     const before = await w.opened(SEAT);
     expect(await moveToOrg(w.t.context, w.t.org, { program: 'claude', id: SEAT })).toEqual([]);
@@ -36,7 +36,23 @@ describe('a move to an organization', () => {
     expect(JSON.stringify(w.t.client.calls.map((call) => call.body))).not.toContain('seat@example.com');
   });
 
-  it('moves the own login of the second program, which becomes a further one beside the primary one', async () => {
+  it('ends the use for the own sessions: the sealed word goes, and a body without any words says no', async () => {
+    const w = await manageWorld();
+    const content = body({ name: 'Seat' });
+    for (const [before, after] of [
+      [{ ...content, own_sessions: true }, content],
+      // without a name, a note and a use a body from before the field would say yes
+      [body(), body({ own_sessions: false })],
+      [body({ own_sessions: true }), body({ own_sessions: false })],
+    ]) {
+      await w.put(SEAT, before, { own: true });
+      await moveToOrg(w.t.context, w.t.org, { program: 'claude', id: SEAT });
+      expect([w.owner(SEAT), await w.opened(SEAT)]).toEqual(['org', after]);
+      w.hub.rows.delete(SEAT);
+    }
+  });
+
+  it('moves the own login of the second program, which the organization holds beside its others', async () => {
     const w = await filled();
     const content = programBody({ email: 'mine@example.com', expires_at: w.at(RENEW_BEFORE_MS + MOVE_MARGIN_MS + 1) });
     await w.put(MINE, content, { program: true, own: true, primary: true });

@@ -32,7 +32,10 @@ const isUnreadable = (value: unknown): boolean =>
   typeof value === 'object' && value !== null && (value as { unreadable?: unknown }).unreadable === true;
 
 export interface Row {
+  /** The record the forms without an ID mean. */
   primary: boolean;
+  /** Whether it serves its owner's own sessions (`own_use` of the list); left out, it follows `primary`. */
+  own?: boolean;
   record: unknown;
   version: number;
   reading: unknown;
@@ -85,6 +88,7 @@ export class SubHub {
         id,
         owner_id: this.t.me.id,
         primary: row.primary,
+        own_use: row.own ?? row.primary,
         version: row.version,
         epoch: 1,
         created_at: TS,
@@ -133,7 +137,11 @@ export class SubHub {
     const failure = this.failPut.shift();
     if (failure !== undefined) throw failure;
     const header = (body.record as Sealed).header as Record<string, unknown>;
-    this.rows.set(id, { primary: false, record: body.record, version: header.version as number, reading: null });
+    // `use.own` sets whether it serves the own sessions, left out it stays; the forms without an ID mean one of those
+    const own = (body.use as { own?: boolean } | undefined)?.own ?? row?.own ?? row?.primary ?? false;
+    const others = [...this.rows.entries()].some(([key, item]) => key !== id && item.primary);
+    const primary = own && (row?.primary === true || !others);
+    this.rows.set(id, { primary, own, record: body.record, version: header.version as number, reading: null });
     return { version: header.version };
   }
 

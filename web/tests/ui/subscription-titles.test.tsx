@@ -28,7 +28,8 @@ const OTHER_ORG = '0190f000-0000-7000-8000-000000000bf0';
 
 const base = {
   provider: 'claude',
-  primary: false,
+  ownSessions: false,
+  plainLogin: false,
   name: null,
   note: null,
   email: null,
@@ -51,7 +52,15 @@ const item = (id: string, owner: string | null, orgs: readonly string[], address
 });
 
 const program = (address: RowAddress | undefined): SubscriptionRow =>
-  ({ ...base, key: PROGRAM, provider: 'openai', source: 'program', use: 'own', program: address }) as SubscriptionRow;
+  ({
+    ...base,
+    key: PROGRAM,
+    provider: 'openai',
+    source: 'program',
+    ownSessions: true,
+    use: null,
+    program: address,
+  }) as SubscriptionRow;
 
 function Titles({ rows }: { readonly rows: readonly SubscriptionRow[] }) {
   const { title, detail } = useTexts();
@@ -93,7 +102,14 @@ describe('the one name of every subscription', () => {
     const shared = await openSharedAddresses(t.store.getState(), sharedRows(body));
     const rows = [
       ...shared,
-      { ...base, key: OWN, source: 'record', primary: true, email: 'mine@example.com', use: 'own' } as SubscriptionRow,
+      {
+        ...base,
+        key: OWN,
+        source: 'record',
+        ownSessions: true,
+        email: 'mine@example.com',
+        use: { pool: false, orgs: [] },
+      } as SubscriptionRow,
       program({ status: 'found', email: 'my-gpt@example.com' }),
       { ...base, key: 'operator:seat-file', source: 'operator', name: 'seat-file', use: { pool: true, orgs: [] } } as SubscriptionRow, // prettier-ignore
     ];
@@ -233,7 +249,7 @@ describe('the one name of every subscription', () => {
     const t = await credWorld({ member: true });
     setPhase(t.store, 'unlocked');
     const row = (key: string, extra: Partial<SubscriptionRow>) =>
-      ({ ...base, key, source: 'record', use: 'own', ...extra }) as SubscriptionRow;
+      ({ ...base, key, source: 'record', ownSessions: true, use: null, ...extra }) as SubscriptionRow;
     const rows = [
       row(ORG_OWNED, { source: 'shared' }),
       row('operator:seat-file', { source: 'operator' }),
