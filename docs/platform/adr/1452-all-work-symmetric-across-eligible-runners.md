@@ -3,6 +3,7 @@
 Status: Accepted (2026-12-16; the owner's change of the automatic placement objective, through the task owner's agent).
 Amends [ADR-819](819-one-load-score-per-device.md) sections 4, 7 and 11 and its open decision 3, [ADR-1284](1284-the-least-strained-device-first.md) decision 2 and 3 (the order after the strain), [ADR-631](631-a-task-moves-off-a-device-short-of-room.md) section 7 (the child's device) and [ADR-538](538-a-runner-is-only-hardware.md) section 4c point 4 (the device of a central build).
 Changes the rule [E-71](../KONZEPT.md#e-71) as recorded there on 2026-12-16.
+Amended by [ADR-3028](3028-a-new-session-joins-a-running-session-vm-of-its-program.md) (2026-12-26): a new session joins a running session VM of its workgroup and program first; the order below decides among the devices that offer the same.
 Since rule [E-92](../KONZEPT.md#e-92) (2026-12-19, [ADR-1774](1774-every-vm-is-self-contained-and-placed-independently.md)) the "required affinity" of a session's work VMs, browser VMs, test runs and CI VMs below and the binding of a child to its parent are implementation gaps (ADR-1774 section 5), not decisions; the text below records the built state.
 The owner's sharpening of [E-78](../KONZEPT.md#e-78) point 6 of 2026-12-22 (ADR-2020 D-2020-14) makes every such binding an open deviation, never a rule, also the preference of a child for its parent's device; packages ML-17 to ML-20 of [runner-host-inventory.md](../runner-host-inventory.md) end them.
 

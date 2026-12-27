@@ -31,6 +31,7 @@ from tests.platform.hub.credentials.support import database_dump
 from tests.platform.hub.credentials.test_device import program_device
 from tests.platform.hub.github.support import Studio
 from tests.platform.hub.orgs.support import Actor
+from tests.platform.hub.seeding import storing
 from tests.platform.hub.subscriptions.test_org_owned import _first_key, _key_epoch, _opened
 from tests.platform.hub.subscriptions.test_org_program_subscription import _demotion
 from tests.platform.hub.subscriptions.test_org_program_subscription import _login as _program_login
@@ -665,7 +666,7 @@ def _while_held(studio: Studio, hold: Callable[[Any], None], request: Callable[[
     and the request's answer is returned."""
     answers: list[httpx.Response] = []
     worker = threading.Thread(target=lambda: answers.append(request()))
-    with studio.hub.pool.connection() as connection, connection.transaction():
+    with storing(studio.hub.pool) as connection:
         hold(connection)
         mine = connection.info.backend_pid
         worker.start()
@@ -764,7 +765,7 @@ def _demoted_and_replaced(studio: Studio, person: Actor, record_id: str) -> Call
         assert failures == []
         assert _log_head(studio) > head  # the organization's row was updated after the read's snapshot began
         replacement = _org_record(studio, record_id, 2, studio.scene.admin)
-        with studio.hub.pool.connection() as other, other.transaction():
+        with storing(studio.hub.pool) as other:
             other.execute(
                 "UPDATE hub.credential SET version = 2, header_text = %s, ct = %s, sig = %s WHERE id = %s",
                 (
