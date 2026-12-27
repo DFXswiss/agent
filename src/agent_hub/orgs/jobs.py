@@ -25,6 +25,14 @@ the pass as before. Once `done` and nothing is pending, a pass reads the one row
 The cursor row is written by the first pass (no row: the fill has not started). It is hub-wide state that names other
 orgs, so no org's export carries it (`agent_hub.backup.tables.EXCLUDED`): a restore starts on an empty target, and the
 hub's first start fills again, which writes the span rows the restore already holds.
+
+**No wait for the disk.** Every transaction of a pass that writes commits with `synchronous_commit` off, for itself
+only, set in the statement that enters or locks the cursor (`ENTER`, `NEXT`, `PENDING`), as the back-fills of
+`agent_hub.subscriptions.usagehours` and `agent_hub.subscriptions.steps` do (ADR-1191, ADR-2721): a COMMIT that waited
+for the flush of the write-ahead log took over 100 ms while others wrote, also for the one row of the cursor. The span
+rows of an org and the cursor change in one transaction, so a crash of the database before the next flush forgets the
+step as a whole, and the next pass folds the same org again from its log, which writes the same rows. An append to the
+org takes the org row's lock after the step and commits with a wait for the disk, which flushes the step with it.
 """
 
 from __future__ import annotations
@@ -41,6 +49,23 @@ from agent_hub.orgs.logs import StoredLogInvalid
 FILL_INTERVAL_SECONDS = 3600.0
 """How often a pass retries the orgs still pending (the sweep over every org ends with the first pass at start)."""
 LOG = logging.getLogger("agent_hub.orgs")
+ENTER = (
+    "INSERT INTO hub.org_member_span_fill (id)"
+    " SELECT 1 FROM (SELECT pg_catalog.set_config('synchronous_commit', 'off', true) OFFSET 0) s"
+    " ON CONFLICT (id) DO NOTHING"
+)
+"""Writes the cursor row when it is missing; its transaction commits without waiting for the disk (module
+docstring)."""
+NEXT = (
+    "SELECT after_org, done, pg_catalog.set_config('synchronous_commit', 'off', true)"
+    " FROM hub.org_member_span_fill WHERE id = 1 FOR UPDATE"
+)
+"""Locks the cursor for a step of the sweep and lets the step's transaction commit without waiting for the disk."""
+PENDING = (
+    "SELECT pending, pg_catalog.set_config('synchronous_commit', 'off', true)"
+    " FROM hub.org_member_span_fill WHERE id = 1 FOR UPDATE"
+)
+"""Locks the cursor for a retry of a recorded org and lets its transaction commit without waiting for the disk."""
 
 
 def fill_org(connection: Any, org: UUID, root_key: bytes) -> bool:
@@ -58,9 +83,7 @@ def fill_org(connection: Any, org: UUID, root_key: bytes) -> bool:
 def fill_next(connection: Any, root_key: bytes) -> tuple[UUID, bool] | None:
     """Fill the next org after the cursor and move the cursor to it - recorded in `pending` when its log does not
     verify -, or mark the sweep done when no org is left: `(org, filled)`, None when nothing is left."""
-    found = connection.execute(
-        "SELECT after_org, done FROM hub.org_member_span_fill WHERE id = 1 FOR UPDATE"
-    ).fetchone()
+    found = connection.execute(NEXT).fetchone()
     if found is None or found[1]:
         return None
     after: UUID | None = found[0]
@@ -84,7 +107,7 @@ def fill_next(connection: Any, root_key: bytes) -> tuple[UUID, bool] | None:
 def retry_next(connection: Any, root_key: bytes, tried: set[UUID]) -> tuple[UUID, bool] | None:
     """Retry the first pending org not in `tried`, dropped from `pending` once filled and kept otherwise:
     `(org, filled)`, None when none is left to try."""
-    found = connection.execute("SELECT pending FROM hub.org_member_span_fill WHERE id = 1 FOR UPDATE").fetchone()
+    found = connection.execute(PENDING).fetchone()
     waiting = [org for org in (found[0] if found is not None else []) if org not in tried]
     if not waiting:
         return None
@@ -105,7 +128,7 @@ def fill_member_spans(context: Any) -> int:
         state = connection.execute("SELECT done, cardinality(pending) FROM hub.org_member_span_fill").fetchone()
         if state is None:
             # the first pass after the migration (or after a restore into an empty hub): the fill starts
-            connection.execute("INSERT INTO hub.org_member_span_fill (id) VALUES (1) ON CONFLICT (id) DO NOTHING")
+            connection.execute(ENTER)
     if state is not None and state[0] and state[1] == 0:
         return 0
     # the orgs this pass reached already: swept (a recorded one is retried by the next pass), or retried once

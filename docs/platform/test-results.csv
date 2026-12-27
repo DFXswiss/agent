@@ -173,13 +173,13 @@ hub/operations: register and dispatch,2026-12-26T22:39:19Z,217.846,2,pass,
 
 hub/orchestration,2026-12-26T17:19:13Z,73.306,2,pass,
 
-hub/organizations,2026-12-26T16:53:23Z,171.568,2,pass,
+hub/organizations,2026-12-27T03:05:50Z,188.158,4,fail,
 
 hub/outbox,2026-12-26T18:13:52Z,347.415,4,pass,
 
 hub/placement,2026-12-26T22:12:52Z,149.244,4,fail,2027-01-10T00:00:00Z
 
-hub/platform,2026-12-27T01:13:31Z,161.677,4,fail,2027-01-10T00:00:00Z
+hub/platform,2026-12-27T03:07:37Z,77.243,4,fail,2027-01-10T00:00:00Z
 
 hub/profiles and reports,2026-12-26T20:20:24Z,169.956,2,pass,
 

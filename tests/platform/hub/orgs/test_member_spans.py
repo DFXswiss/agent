@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import threading
+from collections.abc import Callable
 from types import SimpleNamespace
 from typing import Any
 from uuid import UUID
@@ -250,6 +251,50 @@ def test_a_stop_after_a_recorded_org_restarts_after_it(world: World) -> None:
     assert jobs.fill_member_spans(context(world)) == 1
     assert spans_of(world, last.id) == expected
     assert world.rows("SELECT done, pending::text[] FROM hub.org_member_span_fill") == [(True, [damaged.id])]
+
+
+def test_the_fill_commits_without_waiting_for_the_disk_and_only_itself(world: World) -> None:
+    """`synchronous_commit` is off for the transaction that writes the cursor row, for each step of the sweep and for
+    each retry of a recorded org (ADR-1191, module docstring of `agent_hub.orgs.jobs`); the connection has it on again
+    afterwards."""
+    (damaged,) = orgs_with_a_rejoin(world, 1)
+    as_migrated(world)
+    (head,) = world.rows("SELECT log_head_hash FROM hub.org WHERE id = %s", damaged.id)
+    with world.hub.pool.connection() as connection, connection.transaction():
+        connection.execute("UPDATE hub.org SET log_head_hash = %s WHERE id = %s", ("0" * len(head[0]), damaged.id))
+    found = world.rows("SELECT id::text FROM hub.org WHERE id < %s ORDER BY id DESC LIMIT 1", damaged.id)
+    key = world.hub.config.platform_root_key
+    org = UUID(damaged.id)
+    show = "SHOW synchronous_commit"
+
+    def enter(connection: Any) -> bool:
+        return bool(connection.execute(jobs.ENTER).rowcount == 1)
+
+    def sweep(connection: Any) -> bool:
+        # the cursor stands right before the damaged org, so the step reaches it and records it
+        connection.execute(
+            "UPDATE hub.org_member_span_fill SET after_org = %s WHERE id = 1", (found[0][0] if found else None,)
+        )
+        return jobs.fill_next(connection, key) == (org, False)
+
+    def retry(connection: Any) -> bool:
+        return jobs.retry_next(connection, key, set()) == (org, False)
+
+    steps: tuple[Callable[[Any], bool], ...] = (enter, sweep, retry)
+    with world.hub.pool.connection() as connection:
+        for step in steps:
+            with connection.transaction():
+                assert step(connection)
+                assert connection.execute(show).fetchone() == ("off",)
+            with connection.transaction():
+                assert connection.execute(show).fetchone() == ("on",)
+    # the steps stored what a pass stores: the recorded org, filled by the next pass once its log verifies again
+    assert world.rows("SELECT pending::text[] FROM hub.org_member_span_fill") == [([damaged.id],)]
+    with world.hub.pool.connection() as connection, connection.transaction():
+        connection.execute("UPDATE hub.org SET log_head_hash = %s WHERE id = %s", (head[0], damaged.id))
+    assert jobs.fill_member_spans(context(world)) >= 1
+    assert world.rows("SELECT done, pending::text[] FROM hub.org_member_span_fill") == [(True, [])]
+    assert world.rows(SPANS) == rebuilt(world)
 
 
 def test_the_fill_is_a_job_at_start() -> None:
