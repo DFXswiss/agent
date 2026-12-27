@@ -32,8 +32,9 @@ decides each next row in one transaction (`decide`, the job `centralbuilds.loop`
    minimum runner version and has room for a VM of the rule's cores: its CPU, its RAM and its disk fit, by what the
    device measured less what the hub promised since (`agent_hub.capacity.single.short`, ADR-2928). A build already
    there counts beside it from its placement until the device measured after its first sample of the build's VM
-   (`_sampled`). Without a device the build waits `placing`. A build a device gave back with `refused` (`loop.on_refused`, ADR-1774 section 1.4: the
-   device refused its VM before it existed) waits `placing` with the reason `refused` and that device in its row,
+   (`_sampled`). Without a device the build waits `placing`. A build a device gave back with `refused`
+   (`loop.on_refused`, ADR-1774 section 1.4: the device refused its VM before it existed) waits
+   `placing` with the reason `refused` and that device in its row,
    and every placement of its head leaves out each device that refused it within the hold (`refusing`, `refusal_hold`:
    `AGENT_HUB_REFUSAL_HOLD_SECONDS`, at least two intervals of the loop): just that VM goes to another
    eligible device, nothing else moves, and while no device can take it, it shows `refused` and is placed as soon as
@@ -852,8 +853,8 @@ def _place(
 ) -> None:
     """Step 4 of the module docstring, last in the pass: a placing build to a device with room. The pass took the
     placement's lock, the audit lock, right before its claims (`_audit_lock`), so it is held only for the pass's end
-    (module docstring, **Locks**); each placed build is claimed and appended at once (`Changes.place`). A build counts on
-    its device while it builds; one that uploads has no VM any more (`agent_runner.ci.area.Area.build_head`)."""
+    (module docstring, **Locks**); each placed build is claimed and appended at once (`Changes.place`). A build counts
+    on its device while it builds; one that uploads has no VM any more (`agent_runner.ci.area.Area.build_head`)."""
     placing = [build for build in builds.values() if build.state == loop.PLACING and build.id not in changes.busy]
     if not placing:
         return

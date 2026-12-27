@@ -945,8 +945,9 @@ def test_the_second_build_of_a_pass_counts_the_disk_of_the_first_without_reading
 
 def test_a_placed_image_counts_only_on_a_device_already_read(placing: Placing, monkeypatch: pytest.MonkeyPatch) -> None:
     """`Reads.placed_image` while the hub counts the image builds: on a device the call read, the build's disk counts
-    in its work and image disk, its RAM in its image RAM and its cores in its image cores; on a device the call has not read it changes nothing, and
-    that device's later read is the one of the database (`diskroom.reservations`), never a figure made up here."""
+    in its work and image disk, its RAM in its image RAM and its cores in its image cores; on a device the call has not
+    read it changes nothing, and that device's later read is the one of the database
+    (`diskroom.reservations`), never a figure made up here."""
     monkeypatch.setitem(occupancy._bound, "central_images", True)
     first, second = (str(device.id) for device in placing.devices)
     now = placing.hub.clock()

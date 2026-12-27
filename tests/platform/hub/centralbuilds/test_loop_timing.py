@@ -154,7 +154,7 @@ INSERT INTO hub.metric_latest (entity_kind, entity_id, ts, device_id, session_id
 SELECT 'workvm', vm_id, recorded_at, device_id, session_id, 'active' FROM hub.test_vm
 """,
 )
-SAMPLED_TABLES = ("hub.test_vm", "hub.workvm_assignment", "hub.metric_latest", "hub.session")
+SAMPLED_TABLES = ("hub.test_vm", "hub.workvm_assignment", "hub.metric_latest")
 
 
 MAIN_SESSION = """
@@ -182,22 +182,25 @@ def _refused(desk: Desk, executor: Actor, rules: list[str]) -> str:
     return device.id
 
 
-def _working(desk: Desk, executor: Actor, rules: list[str]) -> str:
-    """The newest build of each of `rules` running on one online device since the passes' own time, with the test VMs of
-    the module docstring; the device."""
-    device: Actor = desk.fleet.platform_device()[0]
-    features(desk, device, store.DEVICE_FEATURE)
-    online(desk, device)
-    at = desk.hub.clock()
-    with statement_budget.fixture_setup("samples"), desk.hub.pool.connection() as connection:
+def _samples(desk: Desk, device: Actor) -> None:
+    """The test VMs of the module docstring on `device`, sampled at the passes' own time."""
+    values = {"session": SESSION, "device": device.id, "at": desk.hub.clock(), "recent": RECENT}
+    with desk.hub.pool.connection() as connection:
         connection.autocommit = True
-        for rule in rules:
-            connection.execute(WORKING_ROW, {"executor": executor.id, "device": device.id, "rule": rule, "at": at})
-        values = {"session": SESSION, "device": device.id, "at": at, "recent": RECENT, "count": SAMPLES + RECENT}
-        connection.execute(SEED_SAMPLES[0], values)
+        connection.execute(SEED_SAMPLES[0], {**values, "count": SAMPLES + RECENT})
         for statement in SEED_SAMPLES[1:]:
             connection.execute(statement)
-    return device.id
+
+
+def _working(desk: Desk, executor: Actor, device: Actor, rules: list[str]) -> None:
+    """The newest build of each of `rules` running on `device`, online, since the passes' own time."""
+    features(desk, device, store.DEVICE_FEATURE)
+    online(desk, device)
+    with desk.hub.pool.connection() as connection:
+        connection.autocommit = True
+        for rule in rules:
+            values = {"executor": executor.id, "device": device.id, "rule": rule, "at": desk.hub.clock()}
+            connection.execute(WORKING_ROW, values)
 
 
 def _seen(desk: Desk, device: str) -> int:
@@ -225,25 +228,25 @@ def _figures(name: str, seconds: list[float], rows: int) -> None:
 
 
 @pytest.fixture
-def seeded(desk: Desk, migrated_db: HubDatabase) -> tuple[Actor, list[str]]:
-    """The executor and the seeded rules, before the test's call; `_seed` runs as marked fixture setup
-    (`tests/platform/hub/statement_budget.py`): its bulk inserts are the test's own SQL, reported with the test, not
-    hub work."""
+def seeded(desk: Desk, migrated_db: HubDatabase) -> tuple[Actor, Actor, list[str]]:
+    """The executor, the device with the sampled test VMs and the seeded rules, before the test's call; `_seed` and
+    `_samples` run as marked fixture setup (`tests/platform/hub/statement_budget.py`): their bulk inserts are the test's
+    own SQL, reported with the test, not hub work."""
     executor: Actor = desk.fleet.platform_device()[0]
     post(desk, certificate(desk, executor))
     features(desk, executor, store.FEATURE, store.SOCKET_FEATURE)
     online(desk, executor)
+    sampled: Actor = desk.fleet.platform_device()[0]
     with statement_budget.fixture_setup("seeded"):
         rules = _seed(desk, executor)
-    quiet(migrated_db, *SEEDED)  # the seed's checkpoint and autovacuum before the first timed pass
-    return executor, rules
+        _samples(desk, sampled)
+    quiet(migrated_db, *SEEDED, *SAMPLED_TABLES)  # the seed's checkpoint and autovacuum before the first timed pass
+    return executor, sampled, rules
 
 
 @pytest.mark.timing
-def test_every_pass_of_the_build_loop_holds_the_bound(
-    desk: Desk, seeded: tuple[Actor, list[str]], migrated_db: HubDatabase
-) -> None:
-    executor, rules = seeded
+def test_every_pass_of_the_build_loop_holds_the_bound(desk: Desk, seeded: tuple[Actor, Actor, list[str]]) -> None:
+    executor, sampled, rules = seeded
     assert len(rules) == RULES
     heads = {rule: store.Read(f"{0:040x}") for rule in rules}
     _pass(desk, heads)  # warm: every rule's read recorded once; the zero head is every rule's newest build already
@@ -257,9 +260,8 @@ def test_every_pass_of_the_build_loop_holds_the_bound(
         written += rows
     steady = [_pass(desk, heads)[0] for _ in range(RUNS)]
     device = _refused(desk, executor, rules[:CHANGED])
-    working = _working(desk, executor, rules[CHANGED : 2 * CHANGED])
-    quiet(migrated_db, *SAMPLED_TABLES)
-    assert _seen(desk, working) == CHANGED
+    _working(desk, executor, sampled, rules[CHANGED : 2 * CHANGED])
+    assert _seen(desk, sampled.id) == CHANGED
     refused = []  # every pass after the refusals is measured, the first one too
     for _ in range(RUNS):
         seconds, rows = _pass(desk, heads)

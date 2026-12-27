@@ -112,12 +112,12 @@ def test_the_cores_of_unmeasured_image_builds_count_against_the_free_cpu() -> No
     held = replace(device(used=0), reserved=diskroom.Reserved(image_cpus=7))
     assert short(held, "M6", 1) == ""  # eight cores free: the seven promised and the new one
     held = replace(device(used=0), reserved=diskroom.Reserved(image_cpus=8))
-    assert short(held, "M6", 1) == "cpu need=9 free=8"
+    assert short(held, "M6", 1) == "cpu need=9 free=8.00"
 
 
 def test_the_legacy_disk_room_is_spent_by_each_promise_since_the_report() -> None:
-    """A runner before DISK-MEASURED.md reports only the disk it may still promise: every VM placed since takes its whole
-    disk from it, so successive placements never spend the same room twice."""
+    """A runner before DISK-MEASURED.md reports only the disk it may still promise: every VM placed since takes its
+    whole disk from it, so successive placements never spend the same room twice."""
     older = {"cpus": 8, "memory_free_mib": 65536, diskroom.ROOM: 2 * ONE}
     assert short(device(older), "M6", 1) == ""
     assert short(device(older), "M6", 1, held=[1]) == ""

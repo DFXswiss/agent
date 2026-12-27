@@ -710,7 +710,8 @@ def _sample(
     head: str | None = None,
     state: str = "active",
 ) -> None:
-    """The records of a CI VM's samples, as the outbox writes them: `first` is the device's time, `recorded` the hub's."""
+    """The records of a CI VM's samples, as the outbox writes them: `first` by the device's clock, `recorded` by the
+    hub's."""
     connection.execute(
         "INSERT INTO hub.test_vm (vm_id, session_id, purpose, device_id, cpus, first_seen_at, recorded_at)"
         " VALUES (%s, %s, 'ci', %s, %s, %s, %s)",

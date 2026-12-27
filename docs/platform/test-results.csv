@@ -49,7 +49,7 @@ hub/backup: restore,2026-12-26T14:45:19Z,782.718,2,pass,
 
 hub/backup: split and memory,2026-12-26T10:23:28Z,275.665,4,pass,
 
-hub/basics,2026-12-26T18:24:46Z,256.010,2,pass,
+hub/basics,2026-12-27T00:59:21Z,216.015,4,pass,
 
 hub/billing and costs,2026-12-26T16:24:58Z,244.523,2,fail,2027-01-09T00:00:00Z
 
@@ -59,13 +59,13 @@ hub/boards: room and unseen,2026-12-25T00:45:21Z,106.364,4,pass,
 
 hub/calls,2026-12-25T09:15:04Z,58.436,2,pass,
 
-hub/capacity,2026-12-26T20:32:39Z,129.006,4,pass,
+hub/capacity,2026-12-27T01:01:47Z,171.001,4,pass,
 
 hub/capacity: rebalance and run placement,2026-12-26T20:17:34Z,209.081,4,fail,2027-01-10T00:00:00Z
 
 hub/capacity: work start,2026-12-26T18:21:53Z,958.534,4,fail,2027-01-24T00:00:00Z
 
-hub/central,2026-12-26T20:38:14Z,149.413,2,pass,
+hub/central,2026-12-27T01:03:39Z,152.345,4,pass,
 
 hub/ci start,2026-12-26T20:40:23Z,175.660,2,pass,
 
@@ -193,7 +193,7 @@ hub/records,2026-12-26T18:14:37Z,86.393,2,pass,
 
 hub/requests,2026-12-25T08:04:42Z,84.630,2,pass,
 
-hub/scheduler,2026-12-26T21:22:34Z,199.570,2,pass,
+hub/scheduler,2026-12-27T01:05:49Z,202.156,4,pass,
 
 hub/scheduler: occupancy,2026-12-26T16:53:44Z,110.222,2,fail,2027-01-10T00:00:00Z
 
@@ -233,7 +233,7 @@ hub/watchers and whiteboards,2026-12-26T19:12:51Z,92.997,2,pass,
 
 hub/work items,2026-12-26T20:30:22Z,90.666,4,pass,
 
-hub/workflows,2026-12-26T20:28:54Z,134.514,4,pass,
+hub/workflows,2026-12-27T01:08:58Z,158.402,4,pass,
 
 hub/worklogs,2026-12-26T18:13:33Z,93.563,2,pass,
 
@@ -363,7 +363,7 @@ runner/telegram,2026-12-26T12:30:36Z,331.078,4,pass,
 
 runner/terminal and vnc,2026-12-26T13:14:29Z,6.236,2,pass,
 
-runner/vm,2026-12-26T20:07:11Z,69.299,2,pass,
+runner/vm,2026-12-27T01:10:43Z,65.412,4,pass,
 
 runner/vm: golden image,2026-12-26T10:38:01Z,162.296,4,pass,
 

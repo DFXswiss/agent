@@ -80,9 +80,10 @@ LOCKED` with the state and placements read; a build a report holds or changed me
    not yet measured (the hub's reservations, the live image builds not started yet or started since the measurement
    among them, this pass's own included, judged against the same disk figures; a device without measured disk figures
    takes none), its RAM by the class table beside the live builds' RAM, and its free CPU beside the cores of the live
-   builds its report does not show yet (`agent_hub.centralbuilds.store.ranked_device` with `sized`), and beside every start the hub promised there that
-   its report does not show yet: no other open grant unless the device may hold several (`starts._offering`, "Several
-   grants per device"), and its reported RAM covers the VM beside everything booked on it, the open grants included
+   builds its report does not show yet (`agent_hub.centralbuilds.store.ranked_device` with `sized`), and beside every
+   start the hub promised there that its report does not show yet: no other open grant unless the device may hold
+   several (`starts._offering`, "Several grants per device"), and its reported RAM covers the VM
+   beside everything booked on it, the open grants included
    (`_booking`, `agent_hub.capacity.room.has_room`); the placed build records the disk and the RAM it was admitted
    on (`disk_mib`, `memory_mib`), which every admission of RAM counts until its report shows the build VM -, and only
    with an executor among
@@ -461,9 +462,10 @@ report's evidence: no queued order of the device names the image - a delete, or 
 one the launcher began and has not reported (`launcher_order_queued`, at most `QUEUE_MAX` per device) -, no delete and
 no start of it ended at or after the evidence (`launcher_order_image_delete`, `launcher_order_image_start`, one range
 probe each: a start the hub expired may have run on), and no live build on the device has its digest (a build of the
-same bytes whose `stored` report has not resolved the duplicate yet; `vm_image_build_device`). So an unchanged report gives one delete and no more, whether it succeeded, failed or expired, and
-only a report evidenced after it ended - fresh evidence that the device still holds the image - gives another. Within
-a device the images never tried come first, then those whose last delete ended longest ago (one probe of
+same bytes whose `stored` report has not resolved the duplicate yet; `vm_image_build_device`). So an unchanged report
+gives one delete and no more, whether it succeeded, failed or expired, and only a report evidenced after it ended -
+fresh evidence that the device still holds the image - gives another. Within a device the images never tried
+come first, then those whose last delete ended longest ago (one probe of
 `launcher_order_image_delete` each), so the deletes of a device that keep failing never hold back its others."""
 _NEEDED = (
     "SELECT EXISTS (SELECT 1 FROM hub.launcher_order o WHERE o.device_id = %(device)s AND o.state = 'queued'"
