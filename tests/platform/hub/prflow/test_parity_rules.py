@@ -343,20 +343,19 @@ def _views(repo: str, step: str) -> Iterator[tuple[View, Assessment]]:
         view = View(
             repo, 7, A, base, ref, "open", draft=draft, fork=False, labels=(), at=AT, previous_head=B, conflict=conflict
         )
-        yield (
-            view,
-            Assessment(
-                *(A, first, second, light),
-                ready_allowed=allowed,
-                merge_allowed=allowed,
-                holds=("label",) if held else (),
-                explanation=why,
-                light_timed_out=True,
-                review2_after=after,
-                waits=wait,
-                summary_both=both,
-            ),
+        assessment = Assessment(
+            *(A, first, second, light),
+            ready_allowed=allowed,
+            merge_allowed=allowed,
+            holds=("label",) if held else (),
+            explanation=why,
+            light_timed_out=True,
+            review2_after=after,
+            waits=wait,
+            summary_both=both,
         )
+        yield view, assessment
+        yield view, replace(assessment, heavy_rows_open=True)
 
 
 CHAIN = routes.Chain.of(("develop", "staging", "main"))

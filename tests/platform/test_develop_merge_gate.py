@@ -170,6 +170,15 @@ def test_no_rule_file_holds_a_merge_into_develop_or_staging_on_a_check() -> None
     assert (CI_RULES / "main.json").is_file()
 
 
+def test_the_check_of_the_heavy_rows_is_in_no_list_of_the_light_checks() -> None:
+    """A heavy run starts only after fully green light checks, so nothing that says "light" may wait for its row. No
+    rule file names it either: GitHub holds nobody's merge by hand on it (ADR-3478)."""
+    lists = [ROOT / ".github" / "pr-guard.json", WORKFLOWS / REVIEW_GATE, WORKFLOWS / RELEASE_GATE]
+    lists += sorted(CI_RULES.glob("*.json"))
+    assert [path.name for path in lists if dispatch_status.ROWS_CONTEXT in path.read_text(encoding="utf-8")] == []
+    assert dispatch_status.ROWS_CONTEXT not in dispatch_status.all_contexts()
+
+
 def test_the_rule_file_check_sees_a_rule_that_would_block(tmp_path: Path) -> None:
     """The check is no tautology: a file of develop or staging with a required check or a queue is found; main is
     not, nor is a file whose exclude takes the branch back."""

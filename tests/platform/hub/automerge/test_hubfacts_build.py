@@ -888,6 +888,43 @@ def test_the_triage_of_a_coordinated_head(rules: Rules) -> None:
     assert build(world()).facts == EXPECTED  # without the mode: no triage, no annotation read
 
 
+def _with_rows(state: str, *, check: str = "success") -> Answers:
+    read = world()
+    base = f"/repos/{REPO}"
+    read.answers[f"{base}/commits/{HEAD}/check-runs"] = {"check_runs": [run_("check", check, ident=22)]}
+    read.answers[f"{base}/check-runs/22/annotations"] = []
+    read.answers[f"{base}/commits/{HEAD}/status"] = {"statuses": [{"context": checks.HEAVY_ROWS, "state": state}]}
+    return read
+
+
+def _built(read: Answers) -> dict[str, Any]:
+    return asyncio.run(hubfacts.build(read, REPO, NUMBER, protected=(), now=NOW, triage=True)).facts
+
+
+def test_the_rows_of_the_heavy_runs_hold_the_head_and_are_no_light_check(rules: Rules) -> None:
+    """ADR-3478: the red status holds Ready and the merge like every other one, and `light_alone` and the triage say
+    how the light checks stand without it. The gate is red for the rows as well, so it changes neither."""
+    rules.gate = False
+    found = _built(_with_rows("failure"))
+    assert (found["checks"], found["red_checks"]) == ("failure", True)
+    assert found[checks.LIGHT_ALONE] == {"red": False, "checks": "success"}
+    assert (found["triage"]["red"], found["triage"]["checks"]) == (False, "success")
+    assert _built(_with_rows("failure", check="failure"))[checks.LIGHT_ALONE] == {"red": True, "checks": "failure"}
+    rules.light = False
+    found = _built(_with_rows("failure"))
+    assert (found[checks.LIGHT_ALONE]["checks"], found["triage"]["checks"]) == ("failure", "failure")
+    rules.gate = rules.light = True
+    found = _built(_with_rows("success"))
+    assert checks.LIGHT_ALONE not in found
+    assert (found["checks"], found["red_checks"]) == ("success", False)
+
+
+def test_the_light_checks_alone_fail_closed_on_an_unread_list() -> None:
+    rows = [{"context": checks.HEAVY_ROWS, "state": "failure"}]
+    found = checks.light_alone([], rows, frozenset(), None, "success", leave_out=frozenset())
+    assert found == {checks.LIGHT_ALONE: {"red": False, "checks": "failure"}}
+
+
 def test_a_repository_the_hub_gates_runs_agent_ci_s_merge_gate(rules: Rules, monkeypatch: pytest.MonkeyPatch) -> None:
     """Review 2 of #1938 at ab9f92d: no device merges an auto-merge attempt since WP-29a, so the device's own gate
     right before its merge call is gone; the build runs agent CI's merge gate with the declared account for a
