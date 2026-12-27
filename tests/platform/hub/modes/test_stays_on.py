@@ -38,6 +38,13 @@ _LINKS = (
     " FROM generate_series(%s::int, %s::int) n"
 )
 """The links of the task given, or of a task of its own each."""
+_EACH_ROW = (
+    ("core_pull", "core_pull_claimed"),
+    ("core_pull_task", "core_pull_task_claims"),
+    ("core_pull_task", "core_pull_task_link_pull"),
+)
+"""The triggers that read other tables once per row: off while the crowd is seeded, as in
+`tests/platform/hub/automerge/test_opt_out_timing.py` (its 200,000 rows took longer than the test may)."""
 
 
 def _state(ops: Ops, task: str) -> str:
@@ -106,9 +113,12 @@ def test_switching_off_stays_below_100_ms(
     first, crowd = NUMBER + 1, NUMBER + 1 + CLOSED
     owner.execute(_PULLS, (ops.desk.org, repo, "merged", "d" * 40, first, crowd - 1))
     owner.execute(_LINKS, (ops.desk.org, repo, finished, first, crowd - 1))
+    for table, trigger in _EACH_ROW:
+        owner.execute(f"ALTER TABLE hub.{table} DISABLE TRIGGER {trigger}")
     owner.execute(_PULLS, (ops.desk.org, repo, "open", "d" * 40, crowd, crowd + OTHERS - 1))
-    # a task of its own per link: the claims of one task's links are read again with each of its links
     owner.execute(_LINKS, (ops.desk.org, repo, None, crowd, crowd + OTHERS - 1))
+    for table, trigger in _EACH_ROW:
+        owner.execute(f"ALTER TABLE hub.{table} ENABLE TRIGGER {trigger}")
     quiet(migrated_db, "hub.core_pull", "hub.core_pull_task")
     agent = _session_agent(ops, session).client(ops.hub)
     operation = _register(ops, session, ops.scene.writer.id)
