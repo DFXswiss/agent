@@ -46,6 +46,7 @@ An entry with `after` applies only once the session requested an operation of th
 
 Every command runs with `test.run` from the root of a checkout, after `pip install -e '.[platform,platform-test,login]'` in a virtual environment.
 `run` needs root and an arm64 test VM, because the pinned agent program exists only for that.
+Root builds the isolation of each command with a fixed environment of the runner; the variables a session gives a command reach only the command, after it lost root's rights.
 
 - `python scripts/harness_eval.py check-cases`: every reference passes, every unchanged start fails and every scripted result fits the contract of its operation; needs no model.
 - `python scripts/harness_eval.py run --model <model> --judge-model <other model> --shard I/N --commit <sha> --out <dir>`: the trials of one part; `--cases <id>` runs single cases, `--repetitions` sets the runs per case (3 for a comparison).

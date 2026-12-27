@@ -46,6 +46,8 @@ Status: Accepted (2026-12-26), on the owner's orders of 2026-12-25.
     Each count of a repository's card links to exactly the rows of this repository and this list it counts, the ignored ones as every other.
 12. The page shows seven figures and one card per maintained repository, as the owner approved the design on 2026-12-25; this is an exception to the six figures and, with several repositories, to the height of a landing page (criteria C14 and C2).
 13. The lists behind the figures bring their next rows while scrolling, without a control, as every new list page does.
+    They have no search and no order to choose, an exception to criterion C4: the approved design names the filters by repository and state, and the hub orders the rows, the worst first and the ignored ones by their expiry.
+14. A read that fails, or frames in quick succession, never take away what the page shows: the last figures and rows stay, with the reason and "Read again" beside them.
 
 ## Consequences
 

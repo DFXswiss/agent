@@ -66,6 +66,7 @@ from uuid import UUID
 
 from psycopg.types.json import Jsonb
 
+from agent_hub import collector
 from agent_hub.errors import HubError
 from agent_hub.http import timing
 from agent_hub.platform import fleet
@@ -114,7 +115,7 @@ while the row does not exist."""
 WANTED_SQL = "SELECT wanted FROM hub.fleet_answer WHERE id = 1"
 """Whether a reader asked since the newest build began (no row: none ever asked)."""
 STORE_SQL = (
-    "UPDATE hub.fleet_answer SET seq = seq + 1, built_at = %s, overview = %s, checks = %s, marks = %s::jsonb"
+    "UPDATE hub.fleet_answer SET seq = seq + 1, built_at = %s, overview = %b, checks = %s, marks = %s::jsonb"
     " FROM (SELECT pg_catalog.set_config('synchronous_commit', 'off', true) OFFSET 0) s"
     " WHERE id = 1"
 )
@@ -123,7 +124,10 @@ STORE_SQL = (
 `agent_hub.http.nonces.INSERT` does: the commit does not wait for the flush of the write-ahead log, which a stall of the
 disk put at 100.9 ms beside a test's `COMMIT` of 215.6 ms in the same second (run `tr-ba251e0d1578`). It is visible to
 every reader at once; a crash of the database before the next flush loses only this answer, which the next build
-writes again, and until then readers get the one before."""
+writes again, and until then readers get the one before. The answer goes as a binary parameter (`%b`): its bytes as
+they are, not the hex text of twice their size that the database would parse back. The database stores it compressed
+where it can (migration `20261226202027_fleet_answer_lz4`): written whole, the answer of a large fleet filled the
+write-ahead log's buffers with every store, and the statement wrote the log itself (213.9 ms in a heavy run)."""
 READ_SQL = (
     "SELECT r.admin, r.orgs, f.seq, f.built_at, CASE WHEN f.seq IS DISTINCT FROM %s::bigint THEN f.overview END,"
     " CASE WHEN f.seq IS DISTINCT FROM %s::bigint THEN f.checks END, m.changed,"
@@ -388,15 +392,20 @@ class Builds:
                     connection.autocommit = False
 
     def _built(self, connection: Any) -> None:
-        """Build the answer in one snapshot that begins now (`REPEATABLE READ`, read only) and store it."""
+        """Build the answer in one snapshot that begins now (`REPEATABLE READ`, read only) and store it, with the
+        collector of cycles paused until it is stored (`agent_hub.collector.PAUSE`): a build of a large fleet makes
+        hundreds of thousands of objects without a cycle every second, which promoted into the oldest generation
+        started full collections of up to 103.4 ms beside the requests (run `tr-054389ad15bc`, task 01a2a672)."""
         began = time.monotonic()
         self.began = began
         now = self._clock()
-        with connection.transaction():
-            connection.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
-            body, pulls = self._build(connection, now)
-            marks = fleet.raw_marks(connection, body["devices"])
-        store(connection, now, body, pulls, marks)
+        with collector.PAUSE:
+            with connection.transaction():
+                connection.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+                body, pulls = self._build(connection, now)
+                marks = fleet.raw_marks(connection, body["devices"])
+            store(connection, now, body, pulls, marks)
+            del body, pulls  # freed by their counts before the collector runs again
         self.stored = began
 
 
