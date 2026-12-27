@@ -857,7 +857,7 @@ GET /v1/orgs/{org}/costs/value/settings,1.7,2026-12-26T09:25:35.016Z,
 
 PUT /v1/orgs/{org}/costs/value/settings,2.6,2026-12-26T09:25:35.012Z,
 
-POST /v1/orgs/{org}/credentials/rotate,23.2,2026-12-25T03:15:33.021Z,
+POST /v1/orgs/{org}/credentials/rotate,42.6,2026-12-27T06:44:45.687Z,
 
 POST /v1/orgs/{org}/credentials/rotations/{id}/finish,4.8,2026-12-25T02:13:51.118Z,
 

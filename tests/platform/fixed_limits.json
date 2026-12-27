@@ -94,6 +94,7 @@
    "MAX_JOBS": "page",
    "MAX_PART": "answer",
    "MAX_ROTATED": "answer",
+   "MAX_ROTATED_CHARS": "size",
    "MAX_UPLOAD_BYTES": "size"
   },
   "src/agent_hub/autofix/detect.py": {
