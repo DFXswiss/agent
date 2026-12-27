@@ -24,6 +24,8 @@ A missing one is `400 request_invalid` with the pointer `/address` or `/addresse
 Both are refused for every other kind of credential (`params_invalid`).
 A write without a request (a renewal, a re-seal) may name `address` and `addresses`; without them the stored ones stay.
 
+No client writes a record before its login completed: `claude.login` takes the subscription's own `mailbox` in its first request (mode `automatic` with `subscription_id`), and the device stores it with the login.
+
 ## Reads
 
 - `own_subscription_address` gains `address` (`owner_subscription_address`, null only for a record from before that has none) and `owner_due` (true for that record, and while the address is sealed under an older epoch than the record).
