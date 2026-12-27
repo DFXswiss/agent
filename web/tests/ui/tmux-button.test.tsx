@@ -91,6 +91,31 @@ describe('the sessions tab', () => {
     expect(within(node(ENDED)).queryByTestId('sessions.tmux')).toBeNull();
     expect(within(node(ENDED)).getByTestId('sessions.details')).toBeInTheDocument();
   });
+
+  it('names the install command below the session whose link no handler took, and below no other', async () => {
+    const t = await taskWorld();
+    const task = taskRow(t) as TaskRow;
+    putTasks(t.store, [task]);
+    t.client.on(`GET /v1/tasks/${TASK}`, () => ({ task, sessions: [] }));
+    t.client.on(`GET /v1/scopes/${t.wg}/events`, () => ({ events: [], next_after: null, head: 0 }));
+    putSession(t.store, sessionRow(t, { state: 'working' }) as never, [], 0);
+    putSession(
+      t.store,
+      sessionRow(t, { session_id: CHILD, parent_session_id: MAIN, depth: 1, state: 'idle' }) as never,
+      [],
+      0,
+    );
+    mount(t, [{ path: '/o/:org/t/:task', element: <TaskScreen /> }], `/o/${t.org}/t/${TASK}?tab=sessions`);
+    await screen.findByTestId('sessions.tree');
+    const node = (session: string) =>
+      screen.getAllByTestId('sessions.node').find((item) => item.dataset.session === session)!;
+    vi.useFakeTimers();
+    fireEvent.click(within(node(CHILD)).getByTestId('sessions.menu.more'));
+    fireEvent.click(within(node(CHILD)).getByTestId('sessions.tmux'));
+    act(() => vi.advanceTimersByTime(HANDLER_WAIT_MS));
+    expect(within(node(CHILD)).getByTestId('sessions.tmux.missing')).toHaveTextContent(INSTALL_COMMAND);
+    expect(within(node(MAIN)).queryByTestId('sessions.tmux.missing')).toBeNull();
+  });
 });
 
 describe('useTmux', () => {
