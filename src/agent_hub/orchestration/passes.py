@@ -181,15 +181,19 @@ def read(connection: Connection, user: UUID, now: datetime, *, lock: bool = Fals
     session = None if named is None else UUID(named["session_id"])
     state = None if named is None else named["state"]
     ended = status["phase"] == "ended" and session is not None
+    active = agent is not None and agent["state"] == "active"
+    connected = active and session is not None and hosted.connected(connection, session, user)
+    # the status of a suspended session names its pause, not that its VM lost the claim: `delivery` hands it no pass
+    lost = hosted.CLAIM_MISSING if active and not connected else None
     return Facts(
         row,
         claim,
         phase=status["phase"],
-        reason=status["step"] or status["reason"],
+        reason=lost or status["step"] or status["reason"],
         session=session,
         session_state=state,
         device=None if named is None or named["device_id"] is None else UUID(named["device_id"]),
-        connected=agent is not None and agent["state"] == "active" and status["reason"] != hosted.CLAIM_MISSING,
+        connected=connected,
         prompt_waiting=status["prompt_waiting"],
         stopped_by_person=ended and failover.held(connection, cast(UUID, session))[0],
         held_up=None if session is None else _held_up(connection, session, cast(str, state), now),

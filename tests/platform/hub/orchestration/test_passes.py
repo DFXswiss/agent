@@ -296,6 +296,22 @@ def test_a_task_another_orchestrator_leads_wakes_nobody_and_is_only_reported(hos
     assert (own in before, led in before, f"- task {led}: idle" in after) == (True, False, True)
 
 
+def test_older_events_of_led_tasks_do_not_delay_an_own_one(hosted: Hosted, monkeypatch: pytest.MonkeyPatch) -> None:
+    led, own = [hosted.watched() for _ in range(3)], hosted.watched()
+    hosted.sweep()
+    hosted.passed()
+    for task in led:
+        hosted.lead(task, hours=2)
+        hosted.turn(task, "idle")
+    hosted.hub.clock.advance(1)
+    hosted.turn(own, "idle")
+    monkeypatch.setattr(events, "EVENTS_MAX", 2)  # more older events of led tasks than one pass names
+    assert hosted.sweep() == 1
+    text = hosted.passed()["text"]
+    assert (f"- task {own}: idle" in text, sum(task in text for task in led)) == (True, 1)
+    assert hosted.seen()["events"] == 2  # they wait for the next pass
+
+
 def test_a_led_task_wakes_again_after_the_expiry_or_the_handover(hosted: Hosted) -> None:
     expiring, handed = hosted.watched(), hosted.watched()
     hosted.sweep()
@@ -368,6 +384,20 @@ def test_an_open_pass_whose_claim_expired_leaves_room_for_another_orchestrator(h
     assert hosted.sweep(9.9) == 0
     assert hosted.crew.main.claim("take", seconds=600)[0] == 200  # nothing held it back
     assert hosted.sweep(0.1) == 0
+
+
+def test_a_suspended_session_whose_vm_lost_the_claim_gets_no_pass(hosted: Hosted) -> None:
+    """Nobody could hand it over, so none is ordered, the claim stays free and the user sees the reason."""
+    hosted.state("suspended")
+    hosted.lose_claim()
+    assert hosted.sweep() == 0
+    seen = hosted.seen()
+    assert (seen["state"], seen["reason"], seen["holder"], seen["open"]) == ("waiting", "claim_missing", None, None)
+    assert hosted.crew.main.claim("take", seconds=600)[0] == 200
+    assert hosted.crew.main.claim("release")[0] == 200
+    hosted.lose_claim("claimed")
+    assert hosted.sweep() == 1  # a suspended session that serves its tools takes one
+    assert hosted.listed()
 
 
 def test_a_session_that_works_renews_its_claim_and_one_that_rests_does_not(hosted: Hosted) -> None:

@@ -117,10 +117,11 @@ class Event:
 
 
 _OPEN = (
-    f"SELECT w.task_id, w.event, w.event_at, t.wg_id, {led_by_other('w.task_id', '%(user)s')}"
-    " FROM (SELECT task_id, event, event_at FROM hub.orchestrator_watch"
+    "SELECT w.task_id, w.event, w.event_at, t.wg_id, w.led FROM (SELECT e.task_id, e.event, e.event_at,"
+    f" {led_by_other('e.task_id', '%(user)s')} AS led FROM (SELECT task_id, event, event_at FROM hub.orchestrator_watch"
     " WHERE user_id = %(user)s AND ended_at IS NULL AND event_at IS NOT NULL ORDER BY event_at, task_id"
-    " LIMIT %(limit)s) w LEFT JOIN hub.task t ON t.id = w.task_id ORDER BY w.event_at, w.task_id"
+    f" LIMIT {SCAN_MAX}) e ORDER BY led, e.event_at, e.task_id LIMIT %(limit)s) w"
+    " LEFT JOIN hub.task t ON t.id = w.task_id ORDER BY w.event_at, w.task_id"
 )
 _COUNT = (
     "SELECT count(*) FROM (SELECT 1 FROM hub.orchestrator_watch WHERE user_id = %s AND ended_at IS NULL"
@@ -138,7 +139,8 @@ _RESTORE = (
 
 
 def opened(connection: Connection, user: UUID, now: datetime) -> list[Event]:
-    """The user's open events, the oldest first, at most `EVENTS_MAX`."""
+    """The user's open events, the oldest first, at most `EVENTS_MAX`; when there are more, those of tasks another
+    orchestrator leads are left for later, so they never delay the event that wakes (`waking` reads the same ones)."""
     rows = connection.execute(_OPEN, {"user": user, "now": now, "limit": EVENTS_MAX}).fetchall()
     return [Event(*row) for row in rows]
 
