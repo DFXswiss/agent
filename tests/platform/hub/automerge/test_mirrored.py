@@ -527,6 +527,23 @@ def test_a_lost_workflow_run_still_reaches_the_facts(
     assert (f"/repos/{REPO}/actions/runs" in counted) is (closed_by is not None)
 
 
+def test_a_check_that_runs_again_is_not_read_as_its_old_green_result(
+    stored: Desk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The second attempt began and its check runs are not delivered yet: the workflow run alone keeps the head from
+    being green, as with GitHub's own answers."""
+    scene = Scene(stored, monkeypatch, State())
+    assert scene.built(scene.held())[0].facts["checks"] == "success"
+    again = flow(2, "in_progress", 5, suite=500)
+    stored.deliver(("workflow_run", again))
+    scene.state = State(flows=[again])
+    held = scene.held()
+    assert held.whole
+    asked, told = scene.built(None)[0].facts, scene.built(held)[0].facts
+    assert json.dumps(told, sort_keys=True) == json.dumps(asked, sort_keys=True)
+    assert told["checks"] == "failure"
+
+
 @pytest.mark.parametrize("event", ["check_run", "status", "workflow_run"])
 def test_a_check_the_ledger_has_not_reached_leaves_the_workflow_runs_to_github(
     stored: Desk, monkeypatch: pytest.MonkeyPatch, event: str

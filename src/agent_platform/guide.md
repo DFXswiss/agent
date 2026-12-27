@@ -1839,12 +1839,11 @@ agent-platform device unassign --wg <wg_id> --device <device_id> # changes the k
 ```
 
 Each device's `hub` part carries the hub's figures of its capacity, the same the web shows: `capacity_low` with
-`capacity_reasons` (`memory`, `promised`, `queued`, or `slots` for an older runner judged by its VM slots),
-`memory_use` (used of the RAM above the reserve, its share, `short` - the really free memory or the slots short -, and `low_below_mib`, the free RAM under which it is short), `load`
+`capacity_reasons` (`memory`, `promised`, `queued`, or `unreported` for a device that reports no free memory),
+`memory_use` (used of the RAM above the reserve, its share, `short` - the really free memory is short -, and `low_below_mib`, the free RAM under which it is short) and `load`
 (the device's load score: `score_pct`, the larger of `cpu_pct` and `memory_pct` - the CPU use and the RAM use of the
 whole device in percent -, `measured_at` and `fresh`; null for a device that never reported a measurement; a score
-that is not `fresh` is older than 30 seconds, and the hub places no new session on such a device) and
-`session_limit` (sessions per VM of an older runner, null without a limit).
+that is not `fresh` is older than 30 seconds, and the hub places no new session on such a device).
 Read them; do not work them out from
 `capacity`.
 A new session goes to the eligible device with the fewest active and reserved work units, counted across every
