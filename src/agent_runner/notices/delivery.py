@@ -611,6 +611,8 @@ async def _listed(context: Any, kept: Memory, notice: Notice, binding: Notice | 
     when its platform prompt is bound (`binding`), else handed; a `REGISTERED` hand-over is reported only once
     settled."""
     if notice.key in kept.delivered:
+        # as it was handed: an older note that arrived late may stand in `covers` by now, and the session has not got it
+        notice = kept.unreported.get(notice.key, notice)
         outcome: str | None = DELIVERED
     elif binding is not None:
         outcome = await settled(context, notice)

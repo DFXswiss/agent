@@ -685,15 +685,16 @@ def test_a_lost_delivery_of_a_moved_target_answer_reaches_the_hub_after_its_list
     assert (kept.reported, kept.delivered, kept.unreported, kept.not_before) == ({}, set(), {}, {})
 
 
+@pytest.mark.parametrize("second", ["0193000c-0000-7000-8000-0000000000f9", OLDER], ids=["newer-id", "older-id"])
 def test_a_note_whose_delivery_was_lost_is_not_handed_again_with_a_further_note(
-    monkeypatch: pytest.MonkeyPatch, handed: list[Any]
+    monkeypatch: pytest.MonkeyPatch, handed: list[Any], second: str
 ) -> None:
     """ADR-2925: the report of a handed note is lost, then another task writes a second note: the hub lists a notice
-    that covers both. It waits until the hub took the lost report; the next listing covers the second note alone."""
-    second = "0193000c-0000-7000-8000-0000000000f9"
+    that covers both, under the ID of the newer one. It waits until the hub took the lost report, which names the
+    handed note alone; the next listing covers the second note, which is handed then, also when its ID is the older."""
     first = {**ITEM, "kind": "note", "covers": [KEY]}
     further = {**first, "id": second, "prompt_id": OLDER}
-    both = {**further, "covers": [KEY, second]}
+    both = {**(further if second > KEY else first), "covers": sorted([KEY, second])}
     listed = [[first], [both], [further | {"covers": [second]}]]
     lost: list[Exception] = [HubTransportError("unreachable")]
     posts: list[tuple[str, Any]] = []
