@@ -99,8 +99,8 @@ def facts(run: Run, rows: Sequence[Sequence[Any]], earlier: int) -> text.Facts:
     worse, unfinished, kept = [], [], []
     for name, entry, verdict, milliseconds, was, becomes, entered, held in rows:
         if was is None:
-            faster = name == lists.TIMES and verdict == "pass" and held is not None and held > BOUND_MS
-            if entered and faster:
+            slow = name == lists.TIMES and held is not None and held > BOUND_MS
+            if entered and slow and (verdict == "pass" or (milliseconds is not None and milliseconds <= held)):
                 kept.append(text.Row(entry, f"production {_ms(held)}, test VM {_ms(milliseconds) or 'faster'}"))
             else:
                 unfinished.append(text.Row(entry))

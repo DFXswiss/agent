@@ -67,6 +67,15 @@ def test_whatever_somebody_put_on_the_branch_never_reaches_the_pull_request() ->
     assert github.branch().files == {**FILES, TESTS: "test,result\na,pass\nb,pass\n"}
 
 
+def test_the_same_files_in_a_commit_github_did_not_verify_get_a_commit_of_the_run() -> None:
+    github = GitHub(FILES)
+    first = write(github, A).commit
+    github.unverified.add(first)
+    second = write(github, A).commit
+    assert github.branch().parents == (first, github.refs["develop"])
+    assert write(github, A).commit == second
+
+
 @pytest.mark.parametrize("step", ["POST git/trees", "POST git/commits", "POST git/refs", "POST pulls"])
 def test_a_pass_that_broke_off_is_taken_up_without_a_second_commit_or_pull_request(step: str) -> None:
     github = GitHub(FILES)

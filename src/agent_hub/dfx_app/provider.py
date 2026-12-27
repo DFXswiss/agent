@@ -36,7 +36,7 @@ the merge writer, the coordination writes and the approval check - takes its tok
 - **No raw token leaves the provider**: a caller gets a `ScopedClient`, which sends requests with the token but has no
   attribute, repr or error that holds it. The client sends only below `/repos/<owner>/<name>/` of its repository
   (`cross_repo` otherwise), sends a write only to the paths of its operation (`WRITES`; a ref update through
-  `/git/refs` only by `measuring.results`, to its one branch and with the bodies of `results.allowed`), refuses a
+  `/git/refs` only by `measuring.results`, to its one branch and with the bodies of `results.Seen`), refuses a
   commit status named like the approval check outside the role `approval` (`approval_forgery`) or like the result of a
   review of a release outside the operation `status.release` (`release_forgery`), which in turn writes only
   those (`RELEASE_CONTEXTS`, `body_refused` otherwise), sends the text write of `pull.text` with exactly the field
@@ -174,7 +174,7 @@ WRITES: Mapping[str, tuple[tuple[str, re.Pattern[str]], ...]] = {
     # field `body` (`TEXT_ONLY`), never its title, state, base or anything else of the pull request
     "pull.text": (("PATCH", re.compile(r"pulls/[0-9]{1,10}")),),
     # the commit and the pull request with the results of a measuring run (ADR-2852), only in the bodies of
-    # `results.allowed`
+    # `results.Seen.allowed`
     "measuring.results": results.WRITES,
 }
 """The only write paths (below `/repos/<owner>/<name>/`) each operation may send; an operation not named writes
@@ -1435,6 +1435,7 @@ class ScopedClient:
         self.repo = repo
         self._key = key
         self._authorization = authorization
+        self._results = results.Seen(repo)
 
     def __repr__(self) -> str:
         return f"ScopedClient(operation={self.operation.name!r}, repo={self.repo!r})"
@@ -1478,7 +1479,7 @@ class ScopedClient:
                 raise DfxAppError("authorization_mismatch")
         if name == "status.release" and not _release_status(body):
             raise DfxAppError("body_refused")
-        if name == "measuring.results" and not results.allowed(self.repo, method, rest, body):
+        if name == "measuring.results" and not self._results.allowed(method, rest, body):
             raise DfxAppError("body_refused")
         if name == "status.hub" and isinstance(body, dict):
             context = str(body.get("context", "")).strip().lower()
@@ -1505,7 +1506,10 @@ class ScopedClient:
         if method != "GET":
             self._check_write(method, rest, json)
             etag = None
-        return self._sent(method, path, json=json, params=params, etag=etag)
+        answer = self._sent(method, path, json=json, params=params, etag=etag)
+        if self.operation.name == "measuring.results":
+            self._results.took(method, rest, answer.status, answer.data)
+        return answer
 
     def graphql(self, query: str, variables: Mapping[str, Any] | None = None) -> Answer:
         """One GraphQL request, only for an operation that allows it, and a mutation only from `MUTATIONS` of its

@@ -58,6 +58,7 @@ Built in steps: the state of a run, its start and stop by hand, the placement of
     The device stays open to the work of people, so the VM checks itself for a disturbance and reports a disturbed row as not finished.
 15. The hub writes the commit and the pull request itself, with DFX Agent's App and the operation `measuring.results` ([ADR-1759](1759-one-github-app-for-dfx-agent.md) section 3).
     The operation can write only the two list files, only to the branch of point 7 and only a pull request from there into develop.
+    Every ID it sends is one GitHub gave the same client: the head of develop, the tree and the verified commit it made, and the open pull request of that branch (`agent_hub.dfx_app.results.Seen`).
     The commit names no author, so GitHub makes it the App's and signs it; one GitHub did not verify never reaches the branch.
     A pass that fails is repeated; six hours after its last VM the run fails with the reason.
 16. A person merges the pull request.
@@ -65,6 +66,7 @@ Built in steps: the state of a run, its start and stop by hand, the placement of
     It knows the pull request by its own row of the finished run alone: repository, number and head.
     No title, label, branch or author makes another pull request one, and a commit somebody adds ends the exemption.
 17. The light checks of such a head start without a review, by the hub's own dispatch, so they can turn green while every model provider is down.
+    That holds for checks that are workflows on GitHub; the platform's own CI checks of a repository (`.agent/ci.json`) still wait for a Review 1 record, so a repository that has them needs an exemption there before it joins.
 18. A value of production over 100 ms stays when the VM was faster, together with its ignore: the repository's script leaves the row as it was, and the text names it under "Production value kept" with both values.
 
 ## Consequences

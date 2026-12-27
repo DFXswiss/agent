@@ -126,6 +126,8 @@ def duration(name: str, was: str, now: str, verdict: str) -> tuple[store.Report,
 
 
 KEPT = (store.Report(TIME, "GET /p", "a line", "pass", 12.0), None, None)
+SLOW = (store.Report(TIME, "GET /p", "a line", "fail", 150.0), None, None)
+SLOWER = (store.Report(TIME, "GET /p", "a line", "fail", 170.0), None, None)
 
 
 def test_a_run_ends_with_its_pull_request(scene: Scene) -> None:
@@ -158,6 +160,18 @@ def test_a_run_ends_with_its_pull_request(scene: Scene) -> None:
     ):
         assert line in body
     assert scene.publish() == 0  # it has ended
+
+
+def test_a_value_over_the_bound_that_is_faster_than_production_is_named_as_kept(scene: Scene) -> None:
+    scene.run(result("red", "fail", "pass"), SLOW)
+    assert scene.publish() == 1
+    assert "| `GET /p` | production 164.0 ms, test VM 150.0 ms |" in scene.body()
+
+
+def test_a_value_slower_than_production_that_was_not_entered_is_not_finished(scene: Scene) -> None:
+    scene.run(result("red", "fail", "pass"), SLOWER)
+    assert scene.publish() == 1
+    assert "**Not finished: 1**" in scene.body()
 
 
 def test_the_next_run_updates_the_same_pull_request_and_keeps_what_it_did_not_finish(scene: Scene) -> None:

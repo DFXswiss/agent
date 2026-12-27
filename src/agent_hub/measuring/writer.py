@@ -10,7 +10,7 @@ request, whatever the branch held.
 
 The commit names no author, so GitHub makes it the App's and signs it; one GitHub did not verify never reaches the
 branch. Every step reads before it writes, so a pass that broke off is taken up by the next one: a commit without its
-branch is unreachable, a branch that has the wanted files already gets no second commit, and a branch without its pull
+branch is unreachable, a branch whose verified head has the wanted files already gets no second commit, and a branch without its pull
 request gets it.
 """
 
@@ -71,6 +71,10 @@ Text = Callable[[Mapping[str, tuple[str, ...]]], tuple[str, str]]
 """Makes the title and the text of the pull request from the rows of each file that are newer on develop."""
 
 
+def _verified(commit: Mapping[str, Any]) -> bool:
+    return (commit.get("verification") or {}).get("verified") is True
+
+
 @dataclass(frozen=True)
 class Repository:
     client: Client
@@ -89,8 +93,10 @@ class Repository:
         found = self._ask("head", "GET", f"git/ref/heads/{branch}", missing=True)
         return None if found is None else str(found["object"]["sha"])
 
-    def _tree(self, commit: str) -> str:
-        return str(self._ask("commit", "GET", f"git/commits/{commit}")["tree"]["sha"])
+    def _holds(self, commit: str, tree: str) -> bool:
+        """Whether the commit has these files and GitHub verified it."""
+        found = self._ask("commit", "GET", f"git/commits/{commit}")
+        return found["tree"]["sha"] == tree and _verified(found)
 
     def _text(self, path: str, ref: str) -> str:
         blob = self._ask("list", "GET", f"contents/{path}", params={"ref": ref})["sha"]
@@ -129,12 +135,12 @@ class Repository:
 
     def _commit(self, standing: Standing, tree: str, message: str) -> str:
         """The commit with these files at the head of the branch, written unless it stands there."""
-        if standing.branch is not None and self._tree(standing.branch) == tree:
+        if standing.branch is not None and self._holds(standing.branch, tree):
             return standing.branch
         parents = [standing.base] if standing.branch is None else [standing.branch, standing.base]
         body = {"message": message, "tree": tree, "parents": parents}
         made = self._ask("commit", "POST", "git/commits", json=body)
-        if made.get("verification", {}).get("verified") is not True:
+        if not _verified(made):
             raise NotWritten("commit_unverified")
         commit = str(made["sha"])
         if standing.branch is None:
