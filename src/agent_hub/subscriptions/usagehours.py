@@ -28,6 +28,8 @@ from typing import Any
 
 import psycopg
 
+from agent_hub.subscriptions.shared import SERVING_KIND
+
 Connection = psycopg.Connection[Any]
 
 HOUR = timedelta(hours=1)
@@ -72,12 +74,12 @@ SUM = (
     " FROM hub.credential c CROSS JOIN LATERAL (SELECT r.user_id, r.session_id, max(r.slot) AS last_slot, "
     + ", ".join(f"sum(r.{name})::bigint AS {name}" for name in COUNTS)
     + " FROM hub.subscription_usage r WHERE r.credential_id = c.id AND r.slot >= %(hour)s AND r.slot < %(next)s"
-    " GROUP BY r.user_id, r.session_id) u WHERE c.kind = 'claude_subscription'"
+    f" GROUP BY r.user_id, r.session_id) u WHERE {SERVING_KIND}"
     " ON CONFLICT (credential_id, hour, user_id, session_id) DO UPDATE SET last_slot = EXCLUDED.last_slot, "
     + ", ".join(f"{name} = EXCLUDED.{name}" for name in COUNTS)
 )
 """The sums of one hour from its five-minute rows, a range of their primary key per subscription. Only a
-record of the kind `claude_subscription` has such rows (`agent_hub.subscriptions.outbox` writes no other), so the other
+subscription that serves sessions has such rows (`shared.SERVING_KIND`, `agent_hub.subscriptions.outbox`), so the other
 credentials - the most of the table - are not looked up. A sum the trigger began for a late row is replaced: the
 five-minute rows hold that row too."""
 MOVE = "UPDATE hub.subscription_usage_hour_fill SET filled_from = %(hour)s WHERE id = 1"

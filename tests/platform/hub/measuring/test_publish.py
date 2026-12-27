@@ -275,12 +275,36 @@ def test_a_line_the_hub_cannot_read_is_never_called_worse() -> None:
     assert publish.parsed(TEST, '"open') is None
     run = publish.Run(UUID(uuid7()), ORG, ORG, CORE, "a" * 40, False, NOW, NOW)
     rows = [
-        (TEST, "x", "fail", None, '"open', '"open', True, None),
-        (TIME, "y", "fail", 130.0, '"open', '"open', True, None),
+        (TEST, "x", "fail", None, '"open', '"open', True, None, None, None, None),
+        (TIME, "y", "fail", 130.0, '"open', '"open', True, None, None, None, None),
     ]
     said = publish.facts(run, rows, 0)
     assert ([row.entry for row in said.red], [row.value for row in said.slow]) == (["x"], ["130.0 ms"])
     assert not said.worse
+
+
+def test_a_row_was_before_the_run_what_the_list_said_with_its_entries() -> None:
+    """An entry may be newer than the line of the file (ADR-3245)."""
+    run = publish.Run(UUID(uuid7()), ORG, ORG, CORE, "a" * 40, False, NOW, NOW)
+    earlier, later = NOW - timedelta(days=1), NOW + timedelta(days=1)
+
+    def test(name: str, line: str, held: str, at: datetime | None) -> tuple[Any, ...]:
+        return TEST, name, "fail", None, ran(name, OLD, line), ran(name, AT, "fail"), True, 1.5, "run", at, held
+
+    def time(name: str, line: str, held: float) -> tuple[Any, ...]:
+        lines = took(name, OLD, line), took(name, AT, "130.0")
+        return TIME, name, "fail", 130.0, *lines, True, held, "run", earlier, None
+
+    rows = [
+        test("passed in an entry", "fail", "pass", earlier),
+        test("failed in an entry", "pass", "fail", earlier),
+        test("the list has this run", "pass", "fail", NOW),
+        test("the list has a newer run", "fail", "pass", later),
+        time("GET /fast", "150.0", 20.0),
+        time("GET /slow", "20.0", 150.0),
+    ]
+    worse = [row.entry for row in publish.facts(run, rows, 0).worse]
+    assert worse == ["passed in an entry", "the list has this run", "GET /fast"]
 
 
 def test_the_largest_night_is_written_within_the_bound_of_a_statement(scene: Scene) -> None:

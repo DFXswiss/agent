@@ -2,6 +2,7 @@
 
 Status: Accepted (2026-12-26), on the owner's order of 2026-12-25.
 It extends [ADR-1137](1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md) sections 3 and 4.
+Amended by [ADR-3245](3245-two-branches-never-conflict-in-a-result-list.md) (2026-12-27): a list may have a folder of entries, which the same two queries read, and one ID stands for the file with its folder.
 
 - [KONZEPT](../KONZEPT.md): [E-54](../KONZEPT.md#e-54), [E-59](../KONZEPT.md#e-59), [E-66](../KONZEPT.md#e-66), [E-67](../KONZEPT.md#e-67)
 - Deviates from DESIGN.md: no

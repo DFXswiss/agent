@@ -482,6 +482,13 @@ organization is withheld (`withheld`): it gets only its own accesses, as while t
 of one request (the decision's cost grows with its candidates) and bounds nothing a person creates: releases stay as
 many as their owners make, and every one keeps serving the organization it names."""
 PROGRAM_KINDS = sorted(ORG_PROGRAM_FAMILIES)
+FIRST_KIND = "c.kind = 'claude_subscription'"
+PROGRAM_KIND = f"c.kind IN ({', '.join(repr(kind) for kind in PROGRAM_KINDS)})"
+SERVING_KIND = f"({FIRST_KIND} OR {PROGRAM_KIND})"
+"""SQL over a record `c`: a subscription of the first program, of a further one, of any that serves sessions - the
+records whose use `hub.subscription_usage` keeps (`agent_hub.subscriptions.outbox`)."""
+OWN_RECORD = f"(c.owner_id = {{owner}} AND ({PROGRAM_KIND} OR (c.is_primary AND {FIRST_KIND})))"
+"""SQL over a record `c`: it serves the sessions of its owner `{owner}` as that person's own subscription."""
 FURTHER = (
     "(SELECT f.owner_id FROM hub.credential f WHERE f.id = u.credential_id AND f.kind = 'claude_subscription'"
     " AND NOT f.is_primary LIMIT 1)"
