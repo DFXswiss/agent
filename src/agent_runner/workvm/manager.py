@@ -1592,6 +1592,9 @@ class WorkVms:
         """The placed VMs (`PLACED_SCOPE`) in which a job runs as far as this device knows (`executing_placed`): the
         session's device keeps the jobs' records, so a VM enters with the call that started a job (`placed_target`) and
         enters or leaves with the job list of every answered ask of the health pass (`_note_jobs`)."""
+        self.placed_processes: Counter[str] = Counter()
+        """Per placed VM the long-lived processes of its session that run in it or start for it (`placed_target._held`):
+        they are no call in progress and stand in no job list, and while one lives the VM is not unused (`_unused`)."""
         self.own_scope: set[str] = set()
         """The main sessions whose own session VM was replaced (ADR-390): they work in their own scope, also when its
         replacement failed, and never fall back to the task VM; forgotten when the session ends, requests the task VM
@@ -4382,7 +4385,10 @@ class WorkVms:
     async def _unused(self, vm: WorkVm) -> bool:
         """No use for `decisions.idle.workvm_s`, or no working session (not final, not suspended) that may use the VM:
         its own session for a session VM, any session of the task for a task VM. A placed VM (`PLACED_SCOPE`) is unused
-        by the time alone: whether its session works is not known here."""
+        by the time alone, because whether its session works is not known here, and never while a long-lived process of
+        its session lives (`placed_processes`), however long ago the last use was noted."""
+        if self.placed_processes[vm.id]:
+            return False
         if self.deps.now() - self._last_use(vm) >= timedelta(seconds=self.deps.settings.idle_seconds):
             return True
         if vm.scope == PLACED_SCOPE:
@@ -4395,7 +4401,7 @@ class WorkVms:
         `unless_busy` also while a job runs or the VM is no longer `_unused` (a working session used it since the look
         of `give_way`) - checked under the VM's lock, so nothing started in between is ended. A placed VM is looked at
         for a new use at every stop for `idle`: a long-lived process of its session leaves no call in progress and
-        stands in no job list (`placed_target`). Before the stop, once no
+        stands in no job list (`placed_processes`). Before the stop, once no
         call can begin in it, a task or session VM is looked through for unsaved work (`_unsaved`): only one without
         any is given back while its session is suspended (`give_back_pass`). When Lima fails to stop it, a VM that may
         hold unsaved work is ended by force (`_halted`) and stays stopped with its disk; one that still runs then is
@@ -4933,6 +4939,8 @@ class WorkVms:
             changed.append(vm.id)
 
     async def _idle_one(self, vm: WorkVm, changed: list[str]) -> None:
+        if self.placed_processes[vm.id]:
+            return  # in use: its jobs need no look (`stop` looks again under the VM's lock)
         await self._settle_runs(vm, ended=None)
         last = max(vm.last_used_at, self.last_call.get(vm.id, vm.last_used_at))
         if self.deps.now() - last < timedelta(seconds=self.deps.settings.idle_seconds):

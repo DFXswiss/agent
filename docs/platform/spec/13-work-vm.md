@@ -1423,7 +1423,7 @@ machine-id at first boot (cloud-init new instance-id).
   So do they for a command whose start got no answer: the runner follows it from before the start is sent, until the VM names the job, does not know it when asked 180 s after the start or later, or ends.
   Its device refuses a start whose VM was not ready within 60 s after the call reached it.
   The live picture of a browser, the SSH agent connection of a job and the connection of a person to the browser's screen reach a placed VM over the same stream as the calls (`PlacedShell.spawn`), and so do the files of `browser_upload`.
-  While one of them runs, the target counts the VM as in use; it ends with its stream or its placement and is not started again by itself.
+  While one of them runs or starts, the target counts the VM as in use, looked up again under the VM's lock before an idle stop, and the idle time counts from its end; it ends with its stream or its placement and is not started again by itself.
   One that does not start is answered like one that does not start on one device.
   The session's device gives a start up after 30 s, also while a stopped VM still starts for it: then no process is started, but the VM goes on starting, and the next call or process uses it.
 - **Not written any more** ([ADR-3022](../adr/3022-what-the-hub-stops-keeping.md)): a work VM is not logged.

@@ -205,6 +205,7 @@ class _Placed:
     shell: jobs.Shell
     scratch: Path
     spawn: remote.Spawn | None = None
+    hold: remote.Hold = contextlib.nullcontext
     server: remote.RemoteServer | None = None
     task: asyncio.Task[None] | None = None
     again: bool = False
@@ -242,14 +243,15 @@ class Calls:
         shell: jobs.Shell,
         scratch: Path,
         spawn: remote.Spawn | None = None,
+        hold: remote.Hold = contextlib.nullcontext,
     ) -> None:
         """The target holds the VM of `placement` and serves its calls from now on (once; a repetition changes
         nothing). `spawn` starts its long-lived processes (`remote.PROCESSES`: `browser_live.spawn_process` of the same
-        shell); without it each of them is refused."""
+        shell); without it each of them is refused. `hold` surrounds each while it lives."""
         found = _checked(placement)
         name = str(found["placement_id"])
         if name not in self.placed:
-            self.placed[name] = _Placed(found, org, shell, scratch, spawn)
+            self.placed[name] = _Placed(found, org, shell, scratch, spawn, hold)
 
     def server(self, placement: str) -> remote.RemoteServer | None:
         """The placement's server once a stream brought its key (its `served` is the time of the last call)."""
@@ -304,7 +306,12 @@ class Calls:
                 if found.server is None:
                     seal = remote.RecordSeal(key, placement)
                     found.server = remote.RemoteServer(
-                        found.shell, seal, scratch=found.scratch, clock=self.clock, spawn=found.spawn
+                        found.shell,
+                        seal,
+                        scratch=found.scratch,
+                        clock=self.clock,
+                        spawn=found.spawn,
+                        hold=found.hold,
                     )
                 elif not hmac.compare_digest(found.server.seal.key, key):
                     raise stream.StreamBroken("key_changed")

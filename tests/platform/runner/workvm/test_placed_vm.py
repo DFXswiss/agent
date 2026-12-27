@@ -164,6 +164,7 @@ async def nothing_left(world: World, target: PlacedTarget, vm: records.WorkVm) -
     assert vm.id not in vms.last_call
     assert vm.id not in vms.calls
     assert vm.id not in vms.placed_jobs
+    assert vm.id not in vms.placed_processes
 
 
 @pytest.mark.parametrize("same", [False, True], ids=["two-devices", "one-device"])
@@ -596,7 +597,6 @@ def test_a_long_lived_process_keeps_its_vm_in_use_and_ends_with_its_placement(wo
         assert vm.id not in vms.calls
         await echoed(relay)
         world.now += idle
-        await until(lambda: vms.last_call[vm.id] == world.now)
         assert await vms.idle() == []
         assert await vms.idle_pass() == []
 
@@ -615,6 +615,56 @@ def test_a_long_lived_process_keeps_its_vm_in_use_and_ends_with_its_placement(wo
         await over(target)
         assert server.processes == 0
         assert await asyncio.wait_for(last.wait(), 10.0) == remote.LOST
+        await shell.close()
+        await nothing_left(world, target, vm)
+
+    world.run(body)
+
+
+def test_a_vm_with_a_live_process_stays_while_the_look_at_its_row_is_delayed(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The store answers the target's look at the VM only long after the idle time of its last call: whether the VM is
+    in use never depends on that look. The end of the process is its last use."""
+
+    async def body(vms: WorkVms) -> None:
+        link, reports = Hub(), Reports()
+        target = carrier(vms, reports, link)
+        vm = await started(target, reports)
+        plain = vms.deps.shell_for
+        vms.deps.shell_for = lambda found: Machine(plain(found), [])
+        shell = source_shell(link)
+        relay = await shell.spawn(AGENT)
+        looking, answer = asyncio.Event(), asyncio.Event()
+
+        async def delayed(*args: Any) -> records.WorkVm | None:
+            looking.set()
+            await answer.wait()
+            return await records.get(*args)
+
+        with monkeypatch.context() as patched:
+            patched.setattr(placed_target, "records", SimpleNamespace(**{**vars(records), "get": delayed}))
+            await asyncio.wait_for(looking.wait(), 10.0)
+            world.now += timedelta(seconds=world.settings.idle_seconds + 1)
+            assert await vms.idle() == []
+            assert await vms.idle_pass() == []
+            assert not await vms.stop(vm, reason="idle")  # the look under the VM's lock
+            await echoed(relay)
+
+            ended = world.now
+            relay.kill()
+            await asyncio.wait_for(relay.wait(), 10.0)
+            await until(lambda: vm.id not in vms.placed_processes)
+            row = await records.get(vms.deps.db, vm.id)
+            assert row is not None
+            assert row.last_used_at == vms.last_call[vm.id] == ended
+            world.now += timedelta(seconds=world.settings.idle_seconds - 1)
+            assert await vms.idle_pass() == []
+            world.now += timedelta(seconds=1)
+            assert await vms.idle_pass() == [vm.id]
+            answer.set()
+        target.follow([])
+        await over(target)
         await shell.close()
         await nothing_left(world, target, vm)
 

@@ -1074,6 +1074,9 @@ Spawn = Callable[[Sequence[str]], Awaitable[Any]]
 """Starts a long-lived process in the VM on the target: `browser_live.spawn_process` of the VM's own shell, a process of
 `agent_runner.spawner` with stdin and stdout pipes."""
 
+Hold = Callable[[], contextlib.AbstractAsyncContextManager[None]]
+"""Entered before a long-lived process starts on the target and left once it ended: the VM is in use meanwhile."""
+
 
 Input = asyncio.Queue[tuple[bytes, bool] | None]
 """The input of a call as it comes, `(piece, more)`; None: the source gave the call up."""
@@ -1172,7 +1175,8 @@ class _Served:
             self.server.ran.add(self.call)
             self.server.processes += 1
             try:
-                code = await self._process()
+                async with self.server.hold():
+                    code = await self._process()
             finally:
                 self.server.processes -= 1
                 self._drop_input()
@@ -1379,7 +1383,7 @@ class RemoteServer:
     leaves it running - the repetition under the same ID waits for it and gets its kept answer.
 
     A long-lived process (`PROCESSES`) is started through `spawn` (None: each is refused) and belongs to its stream
-    (`_Served`): it ends with it.
+    (`_Served`): it ends with it. `hold` surrounds each of them from before its start to its end.
 
     `scratch` is a directory bound to the placement's task (`bulkio.make_scratch`); bound to none, no call runs
     (module docstring, "The target's scratch files")."""
@@ -1392,12 +1396,14 @@ class RemoteServer:
         scratch: Path,
         clock: Callable[[], float] = time.monotonic,
         spawn: Spawn | None = None,
+        hold: Hold = contextlib.nullcontext,
     ) -> None:
         self.shell = shell
         self.seal = seal
         self.scratch = scratch
         self.clock = clock
         self.spawn = spawn
+        self.hold = hold
         self.processes = 0
         """The long-lived processes that run now (`OPEN_PROCESSES`)."""
         self._served_tasks: set[asyncio.Task[None]] = set()
