@@ -738,13 +738,16 @@ The platform never writes an allowed-signers list: the line of a retired approva
     A change counts with the hub's next decision and sends the frame `pulls`; audit `org.merge_rule {repository, base, before_merge_after, before_pulls, merge_after, pulls}`, which waits for no audit lock like that of `PUT /v1/orgs/{org}/pull-overview`; read audit `read.org.merge_rules`
 - Endpoint: `GET /v1/workgroups/{wg}/merge-grants` / `POST …/merge-grants` / `POST …/merge-grants/{grant}/revoke` **(ADR-1660, only while the switch `merge_requests` is on)**
   - Right: wg:read / org:member and a live merge manager / org:member and a live merge manager
-  - Request → Response: → `{grants:[merge_grant], cut, can_manage}` / `{person_id, repo, base, release?, until?}` → `merge_grant` / → `merge_grant`: merge grants are deny by default, each names one person, one repository (`owner/name`) and one base (`hub.merge_grant`); a request uses it only within the organization's authorized scope.
+  - Request → Response: `?before=&limit=&state=&person=` (each optional) → `{grants:[merge_grant], cut, can_manage, next_before?, total?}` / `{person_id, repo, base, release?, until?}` → `merge_grant` / → `merge_grant`.
+    Merge grants are deny by default, each names one person, one repository (`owner/name`) and one base (`hub.merge_grant`); a request uses it only within the organization's authorized scope.
+    Without a parameter every open grant and the newest 100 revoked ones, `cut` when older ones were left out; with one of them a page, newest first (§1 Pagination), `state` `open` (also those whose end passed) or `revoked`, `person` (only with `state` `open`) the open grants of one person, `cut` false, and on the first page `total`, bounded: 10001 means more than 10000.
     `release` is true exactly for a release base (`staging`, `main`; `400 request_invalid` at `/release` otherwise); `repo` of another form than `owner/name` is `400` at `/repo`, a past `until` at `/until`, a person who is no active member at `/person_id`; at most 200 grants are open.
     Only a live merge manager of the organization sets and revokes one (owner decision of 2026-12-18; anyone else, an admin too, `403 forbidden` reason `not_merge_manager`; `can_manage` says whether the caller is one).
     Never a session (`403 mode_needs_instruction`) but the manager's hosted orchestrator (ADR-1528); the same open grant again and revoking a revoked one change nothing; audit `workgroup.merge_grant` and `workgroup.merge_grant_revoke {person_id, release, until}`; read audit `read.workgroup.merge_grants`
 - Endpoint: `GET /v1/workgroups/{wg}/merge-requests` / `POST …/merge-requests` / `POST …/merge-requests/{request}/cancel` **(ADR-1660, only while the switch `merge_requests` is on)**
   - Right: wg:read / wg:write / wg:write
-  - Request → Response: → `{requests:[merge_request], cut}` / `{repo, number, base, head_sha, idempotency_key}` → `merge_request` / → `merge_request`: one pinned merge the hub's single executor carries out (`hub.merge_request`).
+  - Request → Response: `?before=&limit=&state=&repo=&number=` (each optional) → `{requests:[merge_request], cut, next_before?, total?}` / `{repo, number, base, head_sha, idempotency_key}` → `merge_request` / → `merge_request`: one pinned merge the hub's single executor carries out (`hub.merge_request`).
+    Without a parameter the list holds the newest 500 live requests and the newest 100 ended ones, `cut` when older ones were left out; with one of them a page, newest first (§1 Pagination), `state` `live` (queued or running) or `ended`, `repo` and `number` (only together) the requests of one pull request, `cut` false, and on the first page `total`, bounded: 10001 means more than 10000.
     Refusals: `403 forbidden` reason `no_grant`; `404 not_found` for a pull request the organization does not hold or no task of the workgroup is linked to; `409 conflict` reason `not_open`, `base_mismatch`, `stale_head`, `frozen`, `duplicate` or `idempotency_mismatch`; a session `403 mode_needs_instruction`.
     The same key with the same fields answers the first request unchanged; the requesting person or an admin cancels (a queued request ends at once; a running one, and a queued one that waits in its base's merge queue, is marked `cancel_requested`); audit `pr.merge_request {event, origin, state, reason, attempts}`; read audit `read.workgroup.merge_requests`.
     A refused request names every blocker in `blockers`, `[{code, text}]` in the order of the assessment, null otherwise ([ADR-1822](../adr/1822-an-authorized-agent-tells-the-hub-to-merge-now.md); the agent tool's `pr merge` asks and follows in one step)
@@ -813,7 +816,7 @@ The platform never writes an allowed-signers list: the line of a retired approva
     Facts that did not come in that time refuse it with `review_facts_missing`, and a rule of `main` whose type the hub does not know with `rule_` and the type.
     The first approval that counts creates in the same transaction the one merge request of origin `release` (`ordered`), and an approval again after such a refusal the next one; audit `pr.release_approval {event, pull, state, reason, count}`; read audit `read.workgroup.release_approvals`.
     `GET` also answers `canary: {model_access, created}`: whether a canary task of the caller would have a model access to run on, and the answered requests that have their canary (ADR-1821 section 13; the task itself is `release_request` of `POST /v1/tasks`, §4.6)
-- Endpoint: `GET /v1/workgroups/{wg}/release-overview?repo=&number=` **(ADR-1821 section 12, only while the switch `merge_requests` is on)**
+- Endpoint: `GET /v1/workgroups/{wg}/release-overview?repo=&number=&part=&before=&limit=` **(ADR-1821 section 12, only while the switch `merge_requests` is on)**
   - Right: wg:read
   - Request → Response: → `{pull, head, base, read_at, pulls, pulls_total, migrations, switches, checks, checks_state, open, exception, lock}`: what the release pull request `staging` -> `main` of `dfxswiss/agent` brings, from the hub's own tables only (another `repo` is `400 request_invalid` at `/repo`, a pull request that is not it `404 not_found`).
     `head` is its current head, `base` the head of `main`; `read_at`, `pulls` (`{number, title}`, the newest 200, `title` null for one the hub does not keep), `pulls_total`, `migrations` (`{series, names}`) and `switches` belong to exactly this pair and are all null while the job `release.overview` has not read it.
@@ -826,12 +829,18 @@ The platform never writes an allowed-signers list: the line of a retired approva
     `github_behind`, `github_blocked` (a rule of GitHub the hub cannot name),
     `release_reviews` (the approval policy asks for clean reviews of the head), `release_head` (the policy names another head of `main`), `fork`, `merge_method` (GitHub allows no merge method the hub orders), `release_blocked` (another rule), one of the workgroup's own merge constraints as the merge executor judges them
     (`merge_criteria`, `branch_protected`, `merge_verdicts_unread`, `separate_duties_unread`, `facts_unread`, `checks_not_green`; ADR-1316 D-7), `checks_running`, `checks_missing`, `checks_unclear` or `checks_red`; a missing approving review is none, since the approval gives it; read audit `read.workgroup.release_overview`
+    With `limit` (1 to 200) alone (contracts/changes/LISTS-RELEASE.md) `pulls`, `migrations` (both series together), `switches`, `checks`, `open` and the names in `exception` hold at most that many entries, and the totals are `pulls_total`, `total` of each series, `switches_total`, `checks_total`, `open_total` and `checks_total` in `exception`.
+    `checks` then begins with the ones that did not pass, followed by those `open` names, by the release gate and the ones GitHub requires on `main` and by the others; `checks_not_passed` counts the failed, missing and running ones.
+    What the hub refuses is decided over every check, never over a shortened list.
+    With `part` (`pulls`, `migrations`, `switches` or `checks`) one page of that list instead: `{pull, head, base, read_at, part, <part>, total, next_before}`, at most `limit` (default 50) entries behind `before`; the list and `total` are null while the pair is not read, and `pulls` ends after the newest 1000.
+    Every page of `checks` also carries `checks_state`, `open`, `exception` and `lock`, whole whatever `limit` says: the approval and its exception are confirmed there.
 - Endpoint: `GET /v1/orgs/{org}/merge-freeze` / `PUT /v1/orgs/{org}/merge-freeze` **(ADR-1660, only while the switch `merge_requests` is on)**
   - Right: org:member / org:member and a live merge manager
   - Request → Response: → `{frozen, set_by, set_at, can_manage}` / `{frozen}` → `merge_freeze`: the emergency stop of every merge of the organization (`hub.merge_freeze`), set only by a live merge manager (anyone else `403 forbidden` reason `not_merge_manager`), never by a session; it holds no text; audit `org.merge_freeze {frozen}`; read audit `read.org.merge_freeze`
 - Endpoint: `GET /v1/orgs/{org}/merge-managers` / `POST …/merge-managers` / `POST …/merge-managers/{manager}/end` **(ADR-1660 amendment of 2026-12-18, only while the switch `merge_requests` is on)**
   - Right: org:member / org:admin / org:admin
-  - Request → Response: → `{managers:[merge_manager], cut, can_manage}` / `{person_id}` → `merge_manager` / → `merge_manager`: the dedicated right to set merge grants and freeze merges (`hub.merge_manager`); every live manager (at most 100) and the newest 100 ended ones, newest first.
+  - Request → Response: `?before=&limit=&state=` (each optional) → `{managers:[merge_manager], cut, can_manage, next_before?, total?}` / `{person_id}` → `merge_manager` / → `merge_manager`: the dedicated right to set merge grants and freeze merges (`hub.merge_manager`); every live manager (at most 100) and the newest 100 ended ones, newest first.
+    With one of the parameters a page instead (§1 Pagination), `state` `live` or `ended`, `cut` false, and on the first page `total`, bounded: 10001 means more than 10000.
     Only an admin appoints and ends one, never a session (`403 mode_needs_instruction`); the person is an active member (`400 request_invalid` at `/person_id`); the same live manager again and ending an ended one change nothing.
     Ending one takes the right at once and ends no grant the manager set; audit `org.merge_manager` and `org.merge_manager_end {person_id}`; read audit `read.org.merge_managers`
 - Endpoint: `GET /v1/workgroups/{wg}/pulls/{owner}/{name}/{number}/merge-conditions` **(contracts/changes/HUB-MERGE-REQUESTS.md, only while the switch `merge_requests` is on)**
@@ -5281,18 +5290,25 @@ Each read's duration goes into the histogram `agent_hub_pulls_read_seconds` (lab
 A malformed query value is `400 request_invalid` with its pointer; a malformed path value, an unknown organization, a non-member or an unknown pull request is `404 not_found`.
 Every read is the caller's (ADR-1035 amendment 1): the pull requests the caller ignores (`/pulls/ignores` below) are left out of the summary's counts, of the list and of the feed (`ignored=0`, the default), and `ignored=1` lists only them; each pull request says whether the caller ignores it (`ignored`).
 
-- Method and path: `GET /v1/orgs/{org}/pulls/summary`
+- Method and path: `GET /v1/orgs/{org}/pulls/summary?show&repo&sort&limit`
   - Auth, right: browser, `org:member`
   - Answer: `{repos:[{id, repo, alias, github_id, private, default_branch, listed_at, read_at, read_error, reader:{state, reconcile_seconds, reset_at}, branches:[{name, head_sha, ci, ci_counts, read_at}], blocked, counts:{open, draft, conflict, red, merge_ready, superseded, release, open_issues}, ignored}], totals, blocked, ignored}` (read resource `org.pulls_summary`)
   - The listed core repositories in the order they were listed; `open` counts the counted open pull requests, `draft`, `conflict`, `red`, `superseded` the counted ones of that class, `merge_ready` the counted ones ready to merge, `release` the open release pull requests; `blocked` a red `develop` or `staging`.
   - Every count leaves out the open pull requests the caller ignores; `ignored` names how many open ones it left out, per repository and in total **(ADR-1035 amendment 1)**.
-- Method and path: `GET /v1/orgs/{org}/pulls?repo&state&class&mergeable&merge_ready&release&author&task&ignored&counted_as&after`
+  - The query picks the repositories of `repos` (contracts/changes/LISTS-REPOSITORIES.md); `totals`, `blocked` and `ignored` stay those of every listed one.
+    `show` is `blocked` or `superseded` (with superseded pull requests), `repo` one repository (`owner/name` or an alias).
+    `sort` is `name`, `open`, `merge_ready`, `red`, `conflict`, `draft` or `open_issues`, each with `_asc` or `_desc`; equal ones keep the order they were listed in, and a repository without the figure stands last.
+    `limit` (1–50) answers at most so many and adds `repos_total` (the repositories of the query), `reader` (the state of the first repository whose reader does not read, else null) and `blocked_repos` (the names of the first 10 blocked ones).
+    A malformed value is `400 request_invalid` at its name.
+- Method and path: `GET /v1/orgs/{org}/pulls?repo&state&class&mergeable&merge_ready&release&author&task&ignored&counted_as&after&limit&total`
   - Auth, right: browser, `org:member`
   - Answer: `{pulls:[pull], more, next}` (read resource `org.pulls`)
   - A `pull` is `{id, repo, alias, number, title, author, draft, labels, state, base, head, head_sha, merged_by, created_at, updated_at, merged_at, closed_at, review_decision}`;
     with `{mergeable, mergeable_for, mergeable_current, mergeable_pending_since, ci, ci_counts, review1, review2, comments, comment}`;
     and `{class, counted, merge_ready, release, read_at, written_by, delivery_seq, task, ignored}`.
+  - `limit` (1–50, without it 1000) makes a page shorter, and with it `total=true` adds `total` to the first page: the pull requests of the filter, at most 1,001, which says more than 1,000 (contracts/changes/LISTS-REPOSITORIES.md).
   - At most 1000 per page, newest repository row and number first; `more` true: the next page with `after` the ID `next`; an `after` that names no pull request of the organization is `400 request_invalid`.
+    No pull request is on two pages; one that enters or leaves the filter between two pages can be on none of them.
   - `repo` an `owner/name` or an alias, `state` default `open`, `task=none` only those without a task; `task` is the responsible task of ADR-1137 §6 (`agent_hub.pulls.tasks.responsible_join`, in the route's one statement), `{id, number, state, last_activity_at, living, via, source, role}` (`via` `created`, `working`, `created_closed` or `title`), or null.
   - The release pull requests are listed only when asked for: `release=1` or `class=release` lists only them, without either none of them, and `release=0` leaves them out also with `class=release`.
   - `ignored=0` (the default) leaves out the pull requests the caller ignores, `ignored=1` lists only them - release or not, unless `release` or `class` says otherwise; each says `ignored` accordingly **(ADR-1035 amendment 1)**.
@@ -5443,9 +5459,10 @@ A `target` is `{id, wg, device_sig, device_kem, reader_kem, ask, version, record
   - Auth, right: browser, `wg:write` (an agent paired to a session is refused, ADR-1750 G1)
   - Request → Response: `{record, device_sig, device_kem, reader_kem, ask}` → `{id}`; `record.header` is `{v:1, alg:"A256GCM-HKDF", id, wg, epoch, author, ts, salt, nonce}`, its `id` the target's ID, its `wg` the path's, its `author` the caller (or the caller's own-identity agent) whose identity key verifies `sig`, its `epoch` the workgroup key's current one (`400 epoch_stale`)
   - The same request again answers the same `{id}`; another target with that ID is `409 id_conflict`; a malformed key or a person who does not read the workgroup is `400 request_invalid` with its pointer
-- Endpoint: `GET /v1/workgroups/{wg}/deploy-targets?before&limit`
+- Endpoint: `GET /v1/workgroups/{wg}/deploy-targets?before&limit&total`
   - Auth, right: browser, `wg:read` (read resource `workgroup.deploy_targets`)
-  - Request → Response: → `{targets:[target], more}`, newest first, retired ones included; `limit` 1 to 50 (default 20), `before` the ID of the last target of the previous page
+  - Request → Response: → `{targets:[target], more, total?}`, newest first, retired ones included; `limit` 1 to 50 (default 20), `before` the ID of the last target of the previous page
+  - `total` `true`: the first page also names how many targets the workgroup has, retired ones included; 201 means more than 200
 - Endpoint: `GET /v1/deploy-targets/{id}`
   - Auth, right: browser, `wg:read` of the target's workgroup (read resource `deploy_target`)
   - Request → Response: → `{target}`, also a retired one

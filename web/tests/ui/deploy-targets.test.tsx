@@ -120,6 +120,38 @@ describe('the deploy targets section', () => {
     expect(screen.getAllByTestId('release.targets.retire.actions.more')).toHaveLength(1);
   });
 
+  it('shows the newest ten targets and ten people to ask, each with one link to all of them', async () => {
+    const { t, hub, one } = await setup();
+    show(t);
+    await waitFor(() => expect(screen.getByTestId('release.targets.empty')).toBeVisible());
+    fill(one);
+    fireEvent.click(screen.getByTestId('release.targets.check'));
+    await waitFor(() => expect(screen.getByTestId('release.targets.store')).toBeVisible());
+    fireEvent.click(screen.getByTestId('release.targets.store'));
+    await waitFor(() => expect(screen.getByTestId('release.targets.item')).toBeVisible());
+    expect(screen.queryByTestId('release.targets.first.show-all')).toBeNull();
+    cleanup();
+    const [row] = hub.rows;
+    const people = Array.from({ length: 12 }, (_, n) => uuid7(Date.UTC(2026, 11, 1) + n));
+    const retired_at = '2026-12-19T10:00:00.000Z';
+    for (let index = 0; index < 11; index += 1) {
+      hub.rows.push({ ...row!, id: uuid7(Date.UTC(2026, 10, 1) + index), retired_at });
+    }
+    row!.ask = people;
+    show(t);
+    const all = await screen.findByTestId('release.targets.first.show-all');
+    expect(all).toHaveAttribute('data-total', '12');
+    expect(all).toHaveAttribute('href', `/o/${t.org}/w/${t.wg}/settings/deploy-targets`);
+    expect(screen.getAllByTestId('release.targets.item')).toHaveLength(10);
+    const asked = t.client.of(`GET /v1/workgroups/${t.wg}/deploy-targets`).map((call) => call.target.split('?')[1]);
+    expect(new Set(asked)).toEqual(new Set(['limit=10&total=true']));
+    const first = within(screen.getAllByTestId('release.targets.item')[0]!);
+    expect(first.getAllByTestId('release.targets.person')).toHaveLength(10);
+    const link = first.getByTestId('release.targets.ask.first.show-all');
+    expect(link).toHaveAttribute('data-total', '12');
+    expect(link).toHaveAttribute('href', `/o/${t.org}/w/${t.wg}/settings/deploy-targets/${row!.id}/people`);
+  });
+
   it('says a failed store, and stores while the list could not be read', async () => {
     const { t, hub, one } = await setup();
     t.client.on(`GET /v1/workgroups/${t.wg}/deploy-targets`, () => {
@@ -157,7 +189,7 @@ describe('the deploy targets section', () => {
     expect(new Set(bodies).size).toBe(1);
     expect(hub.rows).toHaveLength(1);
     // the list still says its failure; read again
-    t.client.on(`GET /v1/workgroups/${t.wg}/deploy-targets`, () => ({ targets: hub.rows, more: false }));
+    t.client.on(`GET /v1/workgroups/${t.wg}/deploy-targets`, () => ({ targets: hub.rows, more: false, total: 1 }));
     fireEvent.click(screen.getByTestId('release.targets.retry'));
     await waitFor(() => expect(section()).toHaveAttribute('data-status', 'ready'));
     expect(screen.getAllByTestId('release.targets.item')).toHaveLength(1);

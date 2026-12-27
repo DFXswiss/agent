@@ -61,9 +61,10 @@ function serve(t: TaskWorld, values: Partial<Hub> = {}): Hub {
   on(`/v1/orgs/${t.org}/pulls/open-counts`, (query) =>
     gate(hub.counts, () => {
       const open = hub.open(query);
-      return { repos: [{ repo: 'example-org/app', open }], total: open, uncounted: hub.uncounted };
+      return { repos: [{ repo: 'example-org/app', open }], repos_total: 1, total: open, uncounted: hub.uncounted };
     }),
   );
+  on(`/v1/orgs/${t.org}/pull-overview`, () => ({ repos: ['example-org/app'], set_at: null }));
   on(`/v1/orgs/${t.org}/pulls/open-all`, (query) => ({
     total: hub.open(query),
     uncounted: 0,
@@ -93,14 +94,17 @@ function serve(t: TaskWorld, values: Partial<Hub> = {}): Hub {
   }));
   const links = (query: URLSearchParams) =>
     gate(hub.links, () => {
-      if (query.get('state') === 'obligation') return { items: [], next_cursor: hub.owed === 'more' ? 'c1' : null };
+      if (query.get('state') === 'obligation')
+        return { items: [], next_cursor: null, total: hub.owed === 'more' ? 1 : 0 };
       const open = hub.open(query);
       return {
         items: [],
         next_cursor: null,
+        total: open,
         counts: { open, conflict: 0, untold: 0, waiting: 0, stale: 0 },
         stale_people: [],
         open_people: open === 0 ? [] : [{ person_id: OTHER, count: open }],
+        open_people_total: open === 0 ? 0 : 1,
       };
     });
   on(`/v1/workgroups/${t.wg}/pr-links`, links);
@@ -450,7 +454,7 @@ describe('nothing matches the filters', () => {
     ['the workgroup is read', { links: 'wait' }, ''],
     ['the read of the workgroup failed', { links: 'fail' }, ''],
     ['a repository has no current count', { uncounted: 1 }, ''],
-    ['a merged one may still be read', { owed: 'more' }, ''],
+    ['a merged one matches', { owed: 'more' }, ''],
     ['something matches', { open: () => 1 }, ''],
     ['both filters are on "All" already', { open: () => 0 }, '?person=all&age=all'],
   ])('says nothing while %s', async (_name, values, search) => {
@@ -516,25 +520,42 @@ describe('the links of the page', () => {
     expect(searchOf(await screen.findByTestId('pulls.one.person'))).toEqual({ person: OTHER, age: '24h' });
   });
 
-  it('fill the former addresses that promise everything with all, and the former landing pages with nothing', async () => {
+  it('name nothing where a former landing page leads, and keep the query of a list page', async () => {
     const t = await taskWorld();
     serve(t);
     switches(t);
     const cases: [string, string, string][] = [
-      [`/o/${t.org}/w/${t.wg}/pulls`, `?wg=${t.wg}`, ''],
-      [`/o/${t.org}/open-pulls`, '', ''],
-      [`/o/${t.org}/w/${t.wg}/pulls/all`, `?person=all&age=all&wg=${t.wg}`, '#list'],
-      [`/o/${t.org}/w/${t.wg}/pulls/people`, `?person=all&age=all&wg=${t.wg}`, '#people'],
-      [`/o/${t.org}/w/${t.wg}/pulls/obligations?age=3d`, `?age=3d&person=all&wg=${t.wg}`, '#obligations'],
-      [`/o/${t.org}/pulls/all?person=mine`, `?person=mine&age=all&wg=${t.wg}`, '#list'],
-      [`/o/${t.org}/pulls/repos`, '?person=all&age=all', '#repos'],
-      [`/o/${t.org}/open-pulls/all`, '?person=all&age=all', '#repos'],
+      [`/o/${t.org}/w/${t.wg}/pulls`, '/pulls', `?wg=${t.wg}`],
+      [`/o/${t.org}/open-pulls`, '/pulls', ''],
+      [`/o/${t.org}/open-pulls/all`, '/pulls/repos', ''],
+      [`/o/${t.org}/pulls/all?person=mine`, `/w/${t.wg}/pulls/all`, '?person=mine'],
+      [`/o/${t.org}/w/${t.wg}/pulls/obligations?age=3d`, `/w/${t.wg}/pulls/obligations`, '?age=3d'],
     ];
-    for (const [from, search, hash] of cases) {
+    for (const [from, path, search] of cases) {
       const { router } = mount(t, ROUTES, from);
-      await waitFor(() => expect(router.state.location.pathname).toBe(`/o/${t.org}/pulls`));
-      expect([router.state.location.search, router.state.location.hash], from).toEqual([search, hash]);
+      await waitFor(() => expect(router.state.location.pathname).toBe(`/o/${t.org}${path}`));
+      expect(router.state.location.search, from).toBe(search);
       cleanup();
     }
+  });
+
+  it.each([
+    ['all', 'pulls.all'],
+    ['obligations', 'pulls.obligations'],
+    ['people', 'pulls.people'],
+  ])('lead back from the list page /pulls/%s, which has no default, with both named', async (page, list) => {
+    const t = await taskWorld();
+    serve(t);
+    switches(t);
+    const from = t.client.calls.length;
+    mount(t, ROUTES, `/o/${t.org}/w/${t.wg}/pulls/${page}`);
+    const back = await screen.findByTestId(`${list}.back`);
+    expect(back.getAttribute('href')!.split('?')[0]).toBe(`/o/${t.org}/pulls`);
+    expect(searchOf(back)).toEqual({ person: 'all', age: 'all', wg: expect.stringContaining(t.wg) as string });
+    await waitFor(() =>
+      expect(t.client.calls.slice(from).some((call) => call.target.includes('/pr-links?'))).toBe(true),
+    );
+    // without a choice in the address it shows all: no read names a person or an age
+    expect(t.client.calls.slice(from).every((call) => !/[?&](person|age)=/.test(call.target))).toBe(true);
   });
 });

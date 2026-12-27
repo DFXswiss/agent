@@ -56,8 +56,6 @@
   "reason.expired": "er ist abgelaufen",
   "count.both": "Du kannst beide Signaturen selbst geben, mit zwei verschiedenen Schlüsseln.",
   "keys": "Deine Freigabeschlüssel",
-  "keys.rest": "{n} weitere Freigabeschlüssel – anzeigen",
-  "keys.more.label": "Deine weiteren Freigabeschlüssel",
   "keys.all.title": "Deine Freigabeschlüssel",
   "keys.all.back": "Zurück zum Deploy-Antrag",
   "keys.all.search": "Freigabeschlüssel suchen",

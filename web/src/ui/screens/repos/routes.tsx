@@ -1,14 +1,16 @@
 // The repository overview of an organization (ADR-1035 section 7 as ADR-1137 section 9 keeps it): `/o/:org/repos`
-// (the landing page), `/o/:org/repos/all` (every core repository) and `/o/:org/repos/:owner/:name` (one repository's
-// pull requests); loaded lazily. No feature switch: the hub's routes of ADR-1137 section 7 have none. The addresses of
-// before with one segment - the watched repository `/o/:org/repos/:watch` and the retired manage page
-// `/o/:org/repos/manage` (ADR-1137 section 9) - lead to the landing page (REVIEW.md "Every view in one place").
+// (the landing page), `/o/:org/repos/all` (every core repository), `/o/:org/repos/:owner/:name` (one repository with
+// its first pull requests) and `/o/:org/repos/:owner/:name/pulls` (all of them); loaded lazily. No feature switch:
+// the hub's routes of ADR-1137 section 7 have none. The addresses of before with one segment - the watched
+// repository `/o/:org/repos/:watch` and the retired manage page `/o/:org/repos/manage` (ADR-1137 section 9) - lead
+// to the landing page (REVIEW.md "Every view in one place").
 import { Navigate, useParams, type RouteObject } from 'react-router-dom';
 import { lazyScreen } from '../../lazy/screen';
 
 const ReposScreen = lazyScreen(() => import('./ReposScreen'), 'ReposScreen');
 const AllReposScreen = lazyScreen(() => import('./ReposScreen'), 'AllReposScreen');
 const RepoScreen = lazyScreen(() => import('./RepoScreen'), 'RepoScreen');
+const RepoListScreen = lazyScreen(() => import('./RepoListScreen'), 'RepoListScreen');
 
 /** An address of before with one segment below `/repos`: replaced by the landing page. */
 function FormerRepos() {
@@ -20,5 +22,6 @@ export const routes: RouteObject[] = [
   { path: '/o/:org/repos', element: <ReposScreen /> },
   { path: '/o/:org/repos/all', element: <AllReposScreen /> },
   { path: '/o/:org/repos/:owner/:name', element: <RepoScreen /> },
+  { path: '/o/:org/repos/:owner/:name/pulls', element: <RepoListScreen /> },
   { path: '/o/:org/repos/:former', element: <FormerRepos /> },
 ];

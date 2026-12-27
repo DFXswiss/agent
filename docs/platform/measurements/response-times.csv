@@ -35,6 +35,11 @@ GET /github/{owner}/{repo}/pull/{number}/ci-starts/{wg},0.7,2026-12-26T09:30:36.
 
 GET /github/{owner}/{repo}/pull/{number}/notes/{org},1.2,2026-12-26T15:51:49.410Z,
 
+GET /github/{owner}/{repo}/pull/{number}/merge-history/{org}/{wg},0,0,
+GET /github/{owner}/{repo}/pull/{number}/release/{org}/{wg},0,0,
+GET /github/{owner}/{repo}/pull/{number}/release-steps/{org}/{wg},0,0,
+GET /github/{owner}/{repo}/pull/{number}/release-sign/{org}/{wg},0,0,
+
 GET /icons/{name},0.4,2026-12-26T10:15:19.631Z,
 
 GET /invite,0.6,2026-12-26T09:30:36.487Z,
@@ -123,11 +128,15 @@ GET /o/{org}/open-pulls/all,0.6,2026-12-26T09:30:36.550Z,
 
 GET /o/{org}/people,0.5,2026-12-26T09:30:36.493Z,
 
+GET /o/{org}/people/{person},0,0,
+
 GET /o/{org}/pulls,0.5,2026-12-26T09:30:36.536Z,
 
 GET /o/{org}/pulls/all,0.6,2026-12-26T09:30:36.539Z,
 
 GET /o/{org}/pulls/obligations,0.5,2026-12-26T09:30:36.540Z,
+
+GET /o/{org}/pulls/open,0,0,
 
 GET /o/{org}/pulls/people,0.5,2026-12-26T09:30:36.539Z,
 
@@ -142,6 +151,8 @@ GET /o/{org}/repos/all,0.5,2026-12-26T09:30:36.546Z,
 GET /o/{org}/repos/{former},0.6,2026-12-26T09:30:36.548Z,
 
 GET /o/{org}/repos/{owner}/{name},0.5,2026-12-26T09:30:36.547Z,
+
+GET /o/{org}/repos/{owner}/{name}/pulls,0,0,
 
 GET /o/{org}/s/{session},0.6,2026-12-26T09:30:36.527Z,
 
@@ -170,6 +181,8 @@ GET /o/{org}/settings/resolutions/all,0.5,2026-12-26T09:30:36.520Z,
 GET /o/{org}/settings/task-handling,0.7,2026-12-26T09:30:36.573Z,
 
 GET /o/{org}/situation,0.6,2026-12-26T09:30:36.492Z,
+
+GET /o/{org}/situation/organizations,0,0,
 
 GET /o/{org}/skills,0.6,2026-12-26T09:30:36.572Z,
 
@@ -238,6 +251,12 @@ GET /o/{org}/w/{wg}/pulls/people,0.6,2026-12-26T09:30:36.543Z,
 GET /o/{org}/w/{wg}/pulls/release-keys,1.9,2026-12-26T18:09:48.160Z,
 
 GET /o/{org}/w/{wg}/settings,0.5,2026-12-26T09:30:36.552Z,
+
+GET /o/{org}/w/{wg}/settings/deploy-targets,0,0,
+GET /o/{org}/w/{wg}/settings/deploy-targets/{target}/people,0,0,
+GET /o/{org}/w/{wg}/settings/merge-grants,0,0,
+
+GET /o/{org}/w/{wg}/settings/merge-managers,0,0,
 
 GET /o/{org}/w/{wg}/whiteboard,0.6,2026-12-26T09:30:36.529Z,
 

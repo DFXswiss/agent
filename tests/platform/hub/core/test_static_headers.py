@@ -36,6 +36,13 @@ EXPECTED_HEADERS = {
     "cross-origin-opener-policy": "same-origin",
     "permissions-policy": "publickey-credentials-get=(self), publickey-credentials-create=(self)",
 }
+MERGE_HISTORY = (
+    "/github/DFXswiss/agent/pull/1526/merge-history/0193002d-0000-7000-8000-000000000001"
+    "/0193002d-0000-7000-8000-000000000002"
+)
+RELEASE = MERGE_HISTORY.replace("merge-history", "release")
+RELEASE_STEPS = MERGE_HISTORY.replace("merge-history", "release-steps")
+RELEASE_SIGN = MERGE_HISTORY.replace("merge-history", "release-sign")
 INDEX_HTML = b'<!doctype html><html><head><script type="module" src="/assets/app-1a2b.js"></script></head></html>'
 
 router = HubRouter()
@@ -318,7 +325,7 @@ def test_spa_routes_are_the_routes_of_the_web_spec() -> None:
     # owner with the three lists behind its figures (ADR-2895); and the full list of the person's approval keys below a
     # workgroup's pull requests page (ADR-1821); and the organization's setting of when the hub merges with its full
     # list (ADR-1153, amendment of 2026-12-26)
-    assert len(SPA_ROUTES) == 144
+    assert len(SPA_ROUTES) == 156
     assert "/o/{org}/w/{wg}/pulls/release-keys" in SPA_ROUTES
     assert {"/o/{org}/t/{task}/todos", "/subscriptions/access/kas"} <= set(SPA_ROUTES)
     assert {
@@ -351,10 +358,18 @@ def test_spa_routes_are_the_routes_of_the_web_spec() -> None:
         "/o/{org}/settings/resolutions/all",
     } <= set(SPA_ROUTES)
     assert {"/o/{org}/pulls/repos", "/o/{org}/pulls/repos/{owner}/{name}"} <= set(SPA_ROUTES)
+    assert "/o/{org}/pulls/open" in SPA_ROUTES
     assert {"/deploy/{target}/{request}", "/deploy/{target}/{request}/keys"} <= set(SPA_ROUTES)
     assert "/o/{org}/t/{task}/children" in SPA_ROUTES
     pull = "/github/{owner}/{repo}/pull/{number}"
     assert {pull, f"{pull}/all", f"{pull}/ci-starts/{{wg}}", f"{pull}/notes/{{org}}"} <= set(SPA_ROUTES)
+    # the full lists of the merge section of a workgroup's settings and of a pull request's merge (ADR-1660)
+    settings = "/o/{org}/w/{wg}/settings"
+    assert {settings, f"{settings}/merge-grants", f"{settings}/merge-managers"} <= set(SPA_ROUTES)
+    assert f"{pull}/merge-history/{{org}}/{{wg}}" in SPA_ROUTES
+    # the deploy targets there, the people to ask of one, and what a release brings with its rollout (ADR-849, ADR-1821)
+    assert {f"{settings}/deploy-targets", f"{settings}/deploy-targets/{{target}}/people"} <= set(SPA_ROUTES)
+    assert {f"{pull}/{name}/{{org}}/{{wg}}" for name in ("release", "release-steps", "release-sign")} <= set(SPA_ROUTES)
     owner = "/github/{owner}"
     assert {owner, f"{owner}/tests", f"{owner}/endpoints", f"{owner}/ignored"} <= set(SPA_ROUTES)
     assert {
@@ -365,6 +380,7 @@ def test_spa_routes_are_the_routes_of_the_web_spec() -> None:
         "/o/{org}/settings/merge-rules/all",
     } <= set(SPA_ROUTES)
     assert {"/o/{org}/repos/{owner}/{name}", "/o/{org}/repos/{former}", "/o/{org}/t/{task}/pulls"} <= set(SPA_ROUTES)
+    assert "/o/{org}/repos/{owner}/{name}/pulls" in SPA_ROUTES
     assert {"/o/{org}/pulls/obligations", "/o/{org}/w/{wg}/pulls/obligations"} <= set(SPA_ROUTES)
     assert {"/subscriptions/limits/{subscription}", "/offers"} <= set(SPA_ROUTES)
     assert {"/monitors", "/monitors/all"} <= set(SPA_ROUTES)
@@ -386,6 +402,8 @@ def test_spa_routes_are_the_routes_of_the_web_spec() -> None:
     # the sub-pages of the task pages (calm pages WP-1, ADR-796): every task of one situation, every person of the
     # start page by person, every task of every readable workgroup and of one workgroup
     assert {"/o/{org}/situation", "/o/{org}/people", "/o/{org}/tasks/all", "/o/{org}/w/{wg}/all"} <= set(SPA_ROUTES)
+    # below them the other organizations with tasks of a situation and every open main agent of one person
+    assert {"/o/{org}/situation/organizations", "/o/{org}/people/{person}"} <= set(SPA_ROUTES)
     # the full lists of the pull requests of a workgroup (calm pages WP-6)
     assert {"/o/{org}/pulls/all", "/o/{org}/w/{wg}/pulls/all"} <= set(SPA_ROUTES)
     # and every responsible person of their pull requests older than 24 hours (PR-STALE-BY-PERSON)
@@ -489,6 +507,12 @@ def test_spa_routes_are_the_routes_of_the_web_client() -> None:
         "/github/DFXswiss/agent/pull/1526/ci-starts/0193002d-0000-7000-8000-000000000002",
         # the list page of the notes of tasks in one organization (ADR-2925)
         "/github/DFXswiss/agent/pull/1526/notes/0193002d-0000-7000-8000-000000000002",
+        # the sub-page of every transition of its newest merge in one workgroup (its route of `SPA_ROUTES`)
+        MERGE_HISTORY,
+        # the sub-pages of its release section: everything it brings, every step of its rollout and its approval
+        RELEASE,
+        RELEASE_STEPS,
+        RELEASE_SIGN,
     ],
 )
 def test_the_deep_link_of_a_pull_request_serves_the_page(web: HubHarness, path: str) -> None:
@@ -549,6 +573,10 @@ DEEP_LINK_PATHS = (
     "/github/DFXswiss/agent/pull/1526/all",
     "/github/DFXswiss/agent/pull/1526/ci-starts/0193002d-0000-7000-8000-000000000002",
     "/github/DFXswiss/agent/pull/1526/notes/0193002d-0000-7000-8000-000000000002",
+    MERGE_HISTORY,
+    RELEASE,
+    RELEASE_STEPS,
+    RELEASE_SIGN,
     "/GitHub/DFXswiss/agent/PULL/1526/",
     "/github/DFXswiss/agent/issues/1526",
 )
@@ -579,13 +607,14 @@ def test_the_pages_of_the_deep_link_answer_within_100_ms(web: HubHarness, monkey
 
 
 PULL_REPO_PAGES = (
+    "/o/0193002d-0000-7000-8000-000000000001/pulls/open",
     "/o/0193002d-0000-7000-8000-000000000001/pulls/repos",
     "/o/0193002d-0000-7000-8000-000000000001/pulls/repos/DFXswiss/agent",
     "/o/0193002d-0000-7000-8000-000000000001/w/0193002d-0000-7000-8000-000000000002/pulls/release-keys",
 )
 """The pages of the one entry "Pull Requests" that #1828 added to `SPA_ROUTES` (ADR-1516 section 5): every repository
-of the overview and one repository's open pull requests; and the page of the person's approval keys that #2849 added
-below a workgroup's pull requests (ADR-1821 section 2)."""
+of the overview and one repository's open pull requests; the list page of every open pull request (section 12); and the
+page of the person's approval keys that #2849 added below a workgroup's pull requests (ADR-1821 section 2)."""
 
 
 @pytest.mark.timing

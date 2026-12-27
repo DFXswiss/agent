@@ -1,7 +1,8 @@
 // The deploy targets of a workgroup in its settings (ADR-849 section 4; `core/deploy/targets.ts`), for every reader of
-// the workgroup (the hub serves them without a switch). A calm card (ADR-796): the targets one under the other, each with its label, repository, target
-// string, its state, the three fingerprints of section 3.1, the reader's line for `reader.pub` and the people to ask;
-// a writer of the workgroup retires a target (kept, never deleted, E-66) behind the confirmation of destructive changes.
+// the workgroup (the hub serves them without a switch). A calm card (ADR-796): the newest ten targets one under the
+// other, which is all the card reads, and one link with the hub's total to their list page (`DeployTargetsAll.tsx`);
+// each with its label, repository, target string, its state, the three fingerprints of section 3.1, the reader's line
+// for `reader.pub` and the people to ask, the first ten with a link to all of them (`DeployTargetPeople.tsx`); a writer of the workgroup retires a target (kept, never deleted, E-66) behind the confirmation of destructive changes.
 //
 // A writer creates a target in two steps: the form (label, repository, the gate's target string, the device's
 // `ssh-ed25519` line and X25519 receive key as the gate's installer printed them, the people to ask), then "Check",
@@ -20,20 +21,21 @@ import { approvalPath, loadOpenRequest, type OpenState } from '../../core/deploy
 import {
   changeAsk,
   type DeployTarget,
-  listTargets,
-  MAX_ASK,
   type PreparedTarget,
   prepareTarget,
   readerLine,
   retireTarget,
   sealTarget,
   storeTarget,
+  type TargetPage,
   type TargetRequest,
+  targetsPage,
 } from '../../core/deploy/targets';
+import { type OrgState, USER, WG } from '../../core/log/state';
 import { requestErrorCode } from '../../core/requests/client';
 import { CARD_FORM, CARD_SECTION, CARD_TITLE, FORM_FIELD, FORM_LABEL } from '../calm/Card';
 import { Info, InfoRow } from '../calm/Info';
-import { OverviewList } from '../calm/Overview';
+import { OVERVIEW_LIMIT, Overview, OverviewList } from '../calm/Overview';
 import { StateLabel } from '../calm/StateLabel';
 import { TimeLabel } from '../calm/TimeLabel';
 import { useI18n } from '../i18n';
@@ -63,7 +65,18 @@ interface SectionProps {
 type Load =
   | { readonly kind: 'loading' }
   | { readonly kind: 'failed'; readonly code: string }
-  | { readonly kind: 'ready'; readonly targets: readonly DeployTarget[] };
+  | ({ readonly kind: 'ready' } & Pick<TargetPage, 'targets' | 'next' | 'total'>);
+
+/** The address of the list page of the workgroup's deploy targets. */
+export const targetsPath = (org: string, wg: string): string =>
+  `/o/${encodeURIComponent(org)}/w/${encodeURIComponent(wg)}/settings/deploy-targets`;
+
+/** The people a target of the workgroup may ask: the members who read it. */
+export const readersOf = (state: OrgState, wg: string): readonly string[] =>
+  [...state.principals.values()]
+    .filter(({ id, kind }) => kind === USER && state.member(id) !== null && state.canRead(id, WG, wg))
+    .map(({ id }) => id)
+    .sort();
 
 /** The section for every reader of the workgroup: the hub serves the deploy targets without a switch (#1827). */
 export function DeployTargetsSection(props: SectionProps) {
@@ -247,14 +260,14 @@ function MemberPicker({
 }
 
 /** One person to ask of a target. */
-interface AskPerson {
+export interface AskPerson {
   readonly org: string;
   readonly id: string;
 }
 
-const askKey = (item: AskPerson): string => item.id;
+export const askKey = (item: AskPerson): string => item.id;
 
-function AskRow({ item }: RowProps<AskPerson>) {
+export function AskRow({ item }: RowProps<AskPerson>) {
   return <PersonName org={item.org} id={item.id} testId="release.targets.person" />;
 }
 
@@ -420,15 +433,20 @@ function TargetItem({
         {target.ask.length === 0 ? (
           <span>{t('release.targets.ask.none')}</span>
         ) : (
-          <OverviewList
-            items={asked}
-            getKey={askKey}
-            Row={AskRow}
-            label={t('release.targets.ask')}
-            limit={MAX_ASK}
-            framed={false}
-            testId="release.targets.ask.list"
-          />
+          <Overview
+            total={target.ask.length}
+            allTo={`${targetsPath(org, target.wg)}/${target.id}/people`}
+            testId="release.targets.ask.first"
+          >
+            <OverviewList
+              items={asked}
+              getKey={askKey}
+              Row={AskRow}
+              label={t('release.targets.ask')}
+              framed={false}
+              testId="release.targets.ask.list"
+            />
+          </Overview>
         )}
       </div>
       {writer && target.retiredAt === null && members.length > 0 && (
@@ -449,7 +467,7 @@ function TargetItem({
 }
 
 /** One target of the list with what its row needs. */
-interface TargetEntry {
+export interface TargetEntry {
   readonly org: string;
   readonly target: DeployTarget;
   readonly writer: boolean;
@@ -457,9 +475,9 @@ interface TargetEntry {
   readonly onRetired: (target: DeployTarget) => void;
 }
 
-const targetKey = (item: TargetEntry): string => item.target.id;
+export const targetKey = (item: TargetEntry): string => item.target.id;
 
-function TargetRow({ item }: RowProps<TargetEntry>) {
+export function TargetRow({ item }: RowProps<TargetEntry>) {
   return <TargetItem {...item} />;
 }
 
@@ -614,8 +632,8 @@ function Section({ org, wg, writer, members }: SectionProps) {
   const [created, setCreated] = useState<DeployTarget | null>(null);
   useEffect(() => {
     let live = true;
-    listTargets(app.tasks, org, wg).then(
-      (targets) => live && setLoad({ kind: 'ready', targets }),
+    targetsPage(app.tasks, org, wg, { limit: OVERVIEW_LIMIT, total: true }).then(
+      (page) => live && setLoad({ kind: 'ready', ...page }),
       (caught: unknown) => live && setLoad({ kind: 'failed', code: requestErrorCode(caught) }),
     );
     return () => {
@@ -627,14 +645,14 @@ function Section({ org, wg, writer, members }: SectionProps) {
       value.kind !== 'ready'
         ? value
         : {
-            kind: 'ready',
+            ...value,
             targets: value.targets.some((item) => item.id === target.id)
               ? value.targets.map((item) => (item.id === target.id ? target : item))
               : [target, ...value.targets],
           },
     );
   }, []);
-  // every target of the workgroup the read followed (at most `MAX_PAGES` pages): one row each of the shared list
+  // the newest ten targets of the workgroup: one row each of the shared list
   const entries = useMemo(
     () =>
       load.kind !== 'ready'
@@ -682,14 +700,20 @@ function Section({ org, wg, writer, members }: SectionProps) {
         </p>
       )}
       {load.kind === 'ready' && load.targets.length > 0 && (
-        <OverviewList
-          items={entries}
-          getKey={targetKey}
-          Row={TargetRow}
-          label={t('release.targets.title')}
-          limit={entries.length}
-          testId="release.targets.list"
-        />
+        <Overview
+          total={load.total}
+          more={load.next !== null}
+          allTo={targetsPath(org, wg)}
+          testId="release.targets.first"
+        >
+          <OverviewList
+            items={entries}
+            getKey={targetKey}
+            Row={TargetRow}
+            label={t('release.targets.title')}
+            testId="release.targets.list"
+          />
+        </Overview>
       )}
       {created !== null && (
         <div role="status" className="flex min-w-0 flex-col gap-2" data-testid="release.targets.created_notice">
@@ -704,7 +728,9 @@ function Section({ org, wg, writer, members }: SectionProps) {
           members={members}
           onCreated={(target) => {
             setCreated(target);
+            // the new target stands first at once; the read after it brings the hub's total
             replace(target);
+            setAttempt((value) => value + 1);
           }}
         />
       ) : (

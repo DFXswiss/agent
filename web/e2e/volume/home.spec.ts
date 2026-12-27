@@ -9,12 +9,16 @@ import { openView } from './views.ts';
 export const COVERS = [
   'route:/o/:org',
   'route:/o/:org/situation',
+  'route:/o/:org/situation/organizations',
   'route:/o/:org/people',
+  'route:/o/:org/people/:person',
   // the same route with the switch of the start page of net free on: checked as a calm page as well
   'route:/o/:org (start_net_free)',
   'list:attention.list',
   'route:/o/:org/deploys',
   'list:home.people',
+  'list:home.people.agents',
+  'list:home.situation.organizations',
   'list:home.deploys',
 ];
 
@@ -64,6 +68,27 @@ test('route:/o/:org/people', async ({ volume }, info) => {
     primary: (page) => page.getByTestId('calm.filter.search'),
     // every person is a row of the shared windowed list
     also: ['list:home.people'],
+  });
+});
+
+test('route:/o/:org/people/:person', async ({ volume }, info) => {
+  await openView(volume, info, {
+    id: 'route:/o/:org/people/:person',
+    path: orgPath(volume.data, `/people/${volume.data.founder}`),
+    ready: (page) => page.getByTestId('agents.item').first(),
+    primary: (page) => page.getByTestId('home.person.back'),
+    // every open main agent of the person is a row of the shared windowed list
+    also: ['list:home.people.agents'],
+  });
+});
+
+test('route:/o/:org/situation/organizations', async ({ volume }, info) => {
+  await openView(volume, info, {
+    id: 'route:/o/:org/situation/organizations',
+    path: orgPath(volume.data, '/situation/organizations?show=todo'),
+    ready: (page) => page.getByTestId('home.elsewhere.of'),
+    primary: (page) => page.getByTestId('home.elsewhere.back'),
+    also: ['list:home.situation.organizations'],
   });
 });
 

@@ -34,9 +34,18 @@ const item = (index: number) => {
   };
 };
 
+const asked: string[] = [];
+
+/** The list of a hub with `count` requests, which answers as many as it is asked for. */
 function show(count: number, answer?: () => Promise<unknown>) {
-  const items = Array.from({ length: count }, (_, index) => item(index));
-  const client = { request: answer ?? (() => Promise.resolve({ items, next_before: null })) };
+  asked.length = 0;
+  const hub = (_method: string, target: string) => {
+    asked.push(target);
+    const limit = Number(new URLSearchParams(target.split('?')[1]).get('limit'));
+    const items = Array.from({ length: Math.min(count, limit) }, (_, index) => item(index));
+    return Promise.resolve({ items, next_before: count > limit ? 'c1' : null, total: count });
+  };
+  const client = { request: answer ?? hub };
   const store = createStore();
   // a notice of a deploy request among other notices: the list reads its requests again on each new one
   putPage(store, [notification('n1'), notification('n2', { kind: 'deploy.attention' })], null);
@@ -62,6 +71,8 @@ describe('the open deploy requests of the user', () => {
     const all = screen.getByTestId('home.deploys.show-all');
     expect(all).toHaveAttribute('href', `/o/${ORG}/deploys`);
     expect(all).toHaveAttribute('data-total', '12');
+    // ten are shown, so ten are read
+    expect(asked).toEqual([`/v1/orgs/${ORG}/deploy-attention?limit=10`]);
   });
 
   it('needs no way to all of them while they fit', async () => {
@@ -82,7 +93,7 @@ describe('the open deploy requests of the user', () => {
     let answer: (value: unknown) => void = () => undefined;
     const { unmount } = show(0, () => new Promise((resolve) => (answer = resolve)));
     unmount();
-    answer({ items: [item(0)], next_before: null });
+    answer({ items: [item(0)], next_before: null, total: 1 });
     let late: (value: unknown) => void = () => undefined;
     const second = show(0, () => new Promise((_resolve, reject) => (late = reject)));
     second.unmount();

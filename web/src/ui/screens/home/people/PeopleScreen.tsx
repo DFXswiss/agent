@@ -23,7 +23,8 @@ import type { RowProps } from '../../../lists/WindowedList';
 import { useAppEnv } from '../../../shell/context';
 import { useDirectory, useOrgView } from '../../tasks/hooks';
 import { useSituationBack } from '../hooks';
-import { ElsewhereList, useAcross } from '../Overview';
+import { ElsewhereList } from '../Elsewhere';
+import { useAcross } from '../Overview';
 import { PeopleError, PeopleWaiting, PersonRow, type PersonRowProps, usePeople } from './PeopleView';
 import '../../../../core/i18n/lazy/mainagent';
 
@@ -47,14 +48,7 @@ const byAgents = (a: Entry, b: Entry): number => b.person.agents - a.person.agen
  *  person named them: `ElsewhereList` with the same counters, `useAcross`), each a link to this sub-page there. */
 function PeopleElsewhere({ org }: { readonly org: string }) {
   const across = useAcross();
-  return (
-    <ElsewhereList
-      org={org}
-      across={across}
-      count={(summary) => summary.open_total}
-      to={(other) => `/o/${encodeURIComponent(other)}/people`}
-    />
-  );
+  return <ElsewhereList org={org} across={across} of="person" />;
 }
 
 function People(props: {

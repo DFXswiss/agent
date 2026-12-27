@@ -570,14 +570,23 @@ describe('the organization card of the start page', () => {
     const t = await world();
     start(t);
     const listed = (query: string) =>
-      t.client.calls.some((call) => call.target.startsWith(`/v1/workgroups/${t.wg}/tasks?${query}`));
+      t.client.calls.some((call) => call.target.startsWith(`/v1/orgs/${t.org}/tasks?${query}`));
     fireEvent.click(await screen.findByTestId('home.org-card.tile.waiting'));
     expect(screen.getByTestId('home.org-card.tile.waiting')).toHaveAttribute('aria-pressed', 'true');
     await waitFor(() => expect(listed('work_state=waiting')).toBe(true));
+    expect(screen.getByTestId('home.org-card.all')).toHaveAttribute('href', `/o/${t.org}/tasks?work_state=waiting`);
     // the counters are read without `tz`: the list of "Finished today" takes the hub's UTC day, as `done_today` counts
     fireEvent.click(screen.getByTestId('home.org-card.tile.done'));
     await waitFor(() => expect(listed('done_today=UTC')).toBe(true));
+    // the first ten rows of the organization in one read are all the card asks for, no list of a workgroup
+    expect(t.client.calls.some((call) => /^\/v1\/workgroups\/[^/]+\/tasks\?/.test(call.target))).toBe(false);
+    const asked = t.client.calls
+      .map((call) => call.target)
+      .filter((target) => /\/tasks\?(?:work_state=waiting|done_today=UTC)/.test(target));
+    expect(asked.length).toBeGreaterThanOrEqual(2);
+    for (const target of asked) expect(new URLSearchParams(target.split('?')[1]).get('limit')).toBe('10');
     expect(screen.getByTestId('home.org-card.result')).toBeInTheDocument();
+    expect(screen.getByTestId('home.org-card.all')).toHaveAttribute('href', `/o/${t.org}/tasks?done_today=1`);
     expect(t.client.calls.some((call) => call.target.includes('situation=closed'))).toBe(false);
     fireEvent.click(screen.getByTestId('home.org-card.clear'));
     expect(screen.queryByTestId('home.org-card.result')).toBeNull();
@@ -616,7 +625,7 @@ describe('the card "My tasks" of the start page', () => {
     const asked: string[] = [];
     t.client.on(`GET /v1/orgs/${t.org}/tasks/counts`, (_body, target) => {
       asked.push(target);
-      return counts(target.includes('mine=1') ? 3 : 7);
+      return counts(target.includes('mine=1') ? (target.includes('overview=waiting') ? 12 : 3) : 7);
     });
     start(t);
     const count = await screen.findByTestId('home.card.mine.count');
@@ -627,11 +636,15 @@ describe('the card "My tasks" of the start page', () => {
     await waitFor(() =>
       expect(
         t.client.calls.some(
-          (call) => call.target.startsWith(`/v1/workgroups/${t.wg}/tasks?`) && /mine=1.*query=/.test(call.target),
+          (call) => call.target.startsWith(`/v1/orgs/${t.org}/tasks?`) && /mine=1.*query=/.test(call.target),
         ),
       ).toBe(true),
     );
-    expect(screen.getByTestId('home.card.mine.all')).toHaveAttribute('href', `/o/${t.org}/tasks?mine=1&open=1`);
+    const all = screen.getByTestId('home.card.mine.all');
+    expect(all).toHaveAttribute('href', `/o/${t.org}/tasks?mine=1&open=1`);
+    // three fit on the card; with more than its ten the way to all of them names the hub's number
+    expect(all).toHaveTextContent(/^All tasks$/);
+    await waitFor(() => expect(screen.getByTestId('home.card.waiting.all')).toHaveTextContent(/^Show all 12$/));
   });
 
   it('shows in "Waiting for you" the reader\'s tasks that wait or wait for the merge, with "Since"', async () => {
@@ -651,7 +664,7 @@ describe('the card "My tasks" of the start page', () => {
       expect(
         t.client.calls.some(
           (call) =>
-            call.target.startsWith(`/v1/workgroups/${t.wg}/tasks?`) &&
+            call.target.startsWith(`/v1/orgs/${t.org}/tasks?`) &&
             call.target.includes('mine=1') &&
             call.target.includes('overview=waiting'),
         ),
@@ -682,8 +695,8 @@ describe('the card "My tasks" of the start page', () => {
 
   // KEPT-COUNTS: while the hub counts the tasks again it answers `counting` and no figure; neither a failure nor zero.
   // The counters ask again after `COUNTING_RETRY_MS` (5 s), on real timers here, as the page's other timers run.
-  /** Every alert of the page but the cards' own task lists (`tasks.error`): this world serves no list of a workgroup,
-   *  so those fail with figures as well; a failure of the counters would be any other alert. */
+  /** Every alert of the page but the cards' own task lists (`tasks.error`): this world serves no task list, so those
+   *  fail with figures as well; a failure of the counters would be any other alert. */
   const otherAlerts = () =>
     screen
       .queryAllByRole('alert')
@@ -1120,6 +1133,7 @@ describe('the switch of the start page', () => {
       t.client.on(`GET /v1/orgs/${t.org}/deploy-attention`, () => ({
         items: [{ ...item, wg: t.wg }],
         next_before: null,
+        total: 1,
       }));
       start(t);
       expect(await screen.findByTestId(on ? 'home.netfree' : 'home.screen')).toBeInTheDocument();

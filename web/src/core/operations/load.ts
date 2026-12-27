@@ -17,8 +17,8 @@ import {
   setTaskPage,
 } from '../store/slices/operations';
 import type { TasksContext } from '../tasks/pull';
+import { OPERATION_KINDS } from './kinds';
 
-export const OPERATION_KINDS = ['operation.params', 'operation.result'] as const;
 export const PAGE_LIMIT = 50;
 
 /** One page of the task's operations (after `before`); stores rows and the paging position. */

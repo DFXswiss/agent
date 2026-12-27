@@ -19,7 +19,7 @@ const UNCOUNTED: readonly (readonly [file: string, marker: string, why: string])
   ['src/ui/task-tabs/operations/OperationsTab.tsx', 'testId="operations"', 'the operations are read in pages'],
   ['src/ui/screens/devices/DeviceTable.tsx', 'testId="devices.card"', 'the devices are read in pages'],
   ['src/ui/screens/devices/DevicesScreen.tsx', "title={t('devices.retired.title')}", 'of the loaded device pages'],
-  ['src/ui/screens/repos/ReposScreen.tsx', 'testId="repos.list"', 'narrowed by the tile and the search'],
+  ['src/ui/screens/repos/ReposScreen.tsx', 'testId="repos.list"', 'narrowed by the tile'],
   [
     'src/ui/screens/open-pulls/OpenPullsScreen.tsx',
     'testId="open-pulls.repos"',

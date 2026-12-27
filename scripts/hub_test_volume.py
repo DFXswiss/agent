@@ -164,10 +164,13 @@ COUNTS: dict[str, int] = {
     "core_list_rows": 700,
     "ci_starts": 120,
     "pull_notes": 120,
+    "merges": 120,
     "pull_overview": 50,
     "merge_rules": 100,
     "children": 500,
     "deploy_signatures": 20,
+    "deploy_retired": 60,
+    "release_entries": 60,
     "approval_keys": 20,
     "watchers": 200,
     "worklogs": 250,
@@ -217,6 +220,10 @@ most it may hold (`agent_hub.automerge.mergerules.RULES_MAX`), so `/o/:org/setti
 so the tab "Details" shows ten of them and the full list `/o/:org/t/:task/children` all, in more than one page.
 `deploy_signatures`: the signature entries of the one open request of the volume deploy target (ADR-849 section 7), each
 verified by the approval page, below the hub's 30 signatures per person and hour.
+`deploy_retired`: the retired deploy targets of the volume workgroup, older than the one with the open request, more
+than one page of their list `/o/:org/w/:wg/settings/deploy-targets` (50).
+`release_entries`: the checks of the open release pull request `staging` -> `main` of `core_pulls`, and as many pull
+requests and migrations it brings, all in the one list of `/github/:owner/:repo/pull/:number/release/:org/:wg`.
 `approval_keys`: the active approval passkeys of the joined user (ADR-849 section 5), the hub's `PER_USER`, so the
 approval page lists the first ten (C3), two at rest (`KEYS_SHOWN`) and eight in place behind its disclosure with "Show
 all {n}", and its sub-page `.../keys` all of them; public keys only, written when the user has joined (`joined`).
@@ -662,6 +669,10 @@ class Seeder:
         lap("core pulls")
         self.pull_settings(org, founder, counts)
         lap("pull overview and merge rules")
+        self.merges(org, founder, [member.id for member in members], counts["merges"])
+        lap("merges")
+        self.release(org, counts["core_pulls"], counts["release_entries"])
+        lap("release")
         topic = self.work_management(founder, org, tasks, [founder.id, *(member.id for member in members)], counts)
         rule = self.rules_and_todos(founder, org, topic, tasks, counts)
         lap("children, watchers, work logs, topics, automation rules and to-dos")
@@ -683,7 +694,7 @@ class Seeder:
             "deep_session": tree,
             "whiteboard_entry": boards["history"],
             # the deploy target and its open request (`deploy_target`, `deploy_request`)
-            **self.deploy(founder, org, counts["deploy_signatures"]),
+            **self.deploy(founder, org, counts["deploy_signatures"], counts["deploy_retired"]),
             "topic": topic,
             "rule": rule,
             "members": len(members),
@@ -1520,12 +1531,14 @@ class Seeder:
                 ],
             )
 
-    def deploy(self, founder: Actor, org: Org, count: int) -> Json:
+    def deploy(self, founder: Actor, org: Org, count: int, retired: int = 0) -> Json:
         """A deploy target of the volume workgroup with one open request (ADR-849 sections 3 and 4; the approval page
         `/deploy/:target/:request`): the target's record sealed under the workgroup key by the founder and stored
         through the hub's `targets.create`; the device's proposal and status signed as `ssh-keygen -Y sign` signs them
         and `count` signatures of two Ed25519 keys over the request, every entry sealed as section 3.4 says and stored
-        through the hub's `entries.append` with every check. The request is valid for 23 hours from the seed."""
+        through the hub's `entries.append` with every check. The request is valid for 23 hours from the seed. Before
+        it `retired` targets that were created and retired, for their list (`retired_targets`)."""
+        self.retired_targets(founder, org, retired)
         device_sig = Ed25519PrivateKey.generate()
         device_kem = X25519PrivateKey.generate()
         reader = X25519PrivateKey.generate()
@@ -1594,6 +1607,39 @@ class Seeder:
         status_sig = deploy_sshsig.sign_ed25519(device_sig, status.encode("ascii"), deploy_sshsig.NS_STATUS)
         store("status", {"deployed": ""}, {"sig": status_sig, "text": status, "v": 1}, recipients, None)
         return {"deploy_target": target, "deploy_request": request}
+
+    def retired_targets(self, founder: Actor, org: Org, count: int) -> None:
+        """`count` deploy targets of the volume workgroup, created and retired through the hub (ADR-849 section 4), each
+        with a record sealed under the workgroup key and keys of its own."""
+        author = credential_records.Author(UUID(founder.id), "user", founder.identity.sig_public())
+        for index in range(count):
+            target, at = str(uuid7()), now().replace(microsecond=0)
+            reader = X25519PrivateKey.generate()
+            body = {
+                "branch": "main",
+                "environment": "prd",
+                "label": f"Retired target {index}",
+                "reader_sk": b64u_encode(x25519_private_raw(reader)),
+                "repository": "volume-org/service",
+                "target": f"host-{index}/api/service",
+            }
+            header = deploy_record.new_header(id=target, wg=org.wg, epoch=1, author=founder.id, ts=format_time(at))
+            new = deploy_targets.NewTarget(
+                record=deploy_record.seal_target(
+                    org.keys["wg", org.wg, 1], header, body_json(body), founder.identity.sig
+                ),
+                device_sig=deploy_sshsig.ed25519_key_line(ed25519_public_raw(Ed25519PrivateKey.generate())),
+                device_kem=b64u_encode(x25519_public_raw(X25519PrivateKey.generate())),
+                reader_kem=b64u_encode(x25519_public_raw(reader)),
+                ask=[UUID(founder.id)],
+            )
+            with self.pool.connection() as connection, connection.transaction():
+                deploy_targets.create(
+                    connection, wg=UUID(org.wg), new=new, author=author, user=UUID(founder.id), now=at
+                )
+                deploy_targets.retire(
+                    connection, target_id=UUID(target), author=author, user=UUID(founder.id), now=at
+                )
 
     def work_management(
         self, founder: Actor, org: Org, tasks: Sequence[str], people: Sequence[str], counts: dict[str, int]
@@ -2074,6 +2120,78 @@ class Seeder:
                 " at) SELECT %s, %s, %s, id, 1, %s, %s, %s, %s, %s FROM hub.core_repo"
                 " WHERE full_name = 'dfxswiss/agent' AND unlisted_at IS NULL",
                 rows,
+            )
+
+    def merges(self, org: Org, founder: Actor, people: Sequence[str], count: int) -> None:
+        """`count` merge grants of the volume workgroup and as many merge managers of its organization (ADR-1660; the
+        lists `merge.grants` and `merge.managers`, more than one page of the hub), every fourth grant open and every
+        tenth manager live, and one ended merge of the first pull request of `core_pulls` - rows without content,
+        inserted directly like the core pull requests themselves. Its audit has no transition of that merge."""
+        if count <= 0:
+            return
+        start = now() - timedelta(days=1)
+        names = [founder.id, *people]
+        grants: list[tuple[Any, ...]] = []
+        managers: list[tuple[Any, ...]] = []
+        for index in range(count):
+            at = start + timedelta(minutes=index)
+            person = names[index % len(names)]
+            ended = (None, None) if index % 4 == 0 else (founder.id, at)
+            grants.append(
+                (str(uuid7()), org.id, org.wg, person, f"volume-org/volume-repo-{index}", founder.id, at, *ended)
+            )
+            # a person holds the right at most once at a time
+            ended = (None, None) if index % 10 == 0 and index < len(names) else (founder.id, at)
+            managers.append((str(uuid7()), org.id, person, founder.id, at, *ended))
+        with self.pool.connection() as connection, connection.transaction(), connection.cursor() as cursor:
+            cursor.executemany(
+                "INSERT INTO hub.merge_grant (id, org_id, wg_id, person_id, repo, base, release, set_by, set_at,"
+                " revoked_by, revoked_at) VALUES (%s, %s, %s, %s, %s, 'develop', false, %s, %s, %s, %s)",
+                grants,
+            )
+            cursor.executemany(
+                "INSERT INTO hub.merge_manager (id, org_id, person_id, set_by, set_at, ended_by, ended_at)"
+                " VALUES (%s, %s, %s, %s, %s, %s, %s)",
+                managers,
+            )
+            cursor.execute(
+                "INSERT INTO hub.merge_request (id, org_id, wg_id, repo, number, base, head_sha, actor_kind, origin,"
+                " idempotency_key, state, created_at, updated_at, ended_at) VALUES (%s, %s, %s, 'dfxswiss/agent', 1,"
+                " 'develop', %s, 'hub', 'coordinator', 'volume-merge-1', 'cancelled', %s, %s, %s)",
+                (str(uuid7()), org.id, org.wg, "a" * 40, start, start, start),
+            )
+
+    def release(self, org: Org, pulls: int, count: int) -> None:
+        """What the open release pull request `staging` -> `main` of `core_pulls` (its last one, `pulls` + 2) brings, as
+        the hub's background reads keep it (ADR-1821 section 12): `count` checks of its head, `count` pull requests, as
+        many migrations and one switch, read of exactly its head and the head of `main`."""
+        if count <= 0:
+            return
+        # a head of its own: the checks belong to it, and every other pull request of the data set shares one head
+        number, head, main, at = pulls + 2, "c" * 40, "b" * 40, now()
+        migrations = {"hub": [f"20261224{index:06}_volume" for index in range(count)], "runner": []}
+        with self.pool.connection() as connection, connection.transaction():
+            connection.execute(
+                "UPDATE hub.core_pull SET head_sha = %s WHERE org_id = %s AND number = %s", (head, org.id, number)
+            )
+            connection.execute(
+                "INSERT INTO hub.release_fact (org_id, number, head_sha, main_sha, read_at)"
+                " VALUES (%s, %s, %s, %s, %s)",
+                (org.id, number, head, main, at),
+            )
+            connection.execute(
+                "INSERT INTO hub.release_overview (org_id, number, head_sha, base_sha, contained, contained_total,"
+                " migrations, switches, read_at, required, rules_read_at) VALUES (%s, %s, %s, %s, %s, %s, %s,"
+                " ARRAY['volume_switch'], %s, ARRAY[]::text[], %s)",
+                (org.id, number, head, main, list(range(count, 0, -1)), count, Jsonb(migrations), at, at),
+            )
+            connection.execute(
+                "INSERT INTO hub.core_check (id, org_id, repo_id, head_sha, kind, workflow, name, status, conclusion,"
+                " github_id, read_at) SELECT gen_random_uuid(), r.org_id, r.id, %s, 'check_run', 'volume',"
+                " 'check ' || n, 'completed', CASE WHEN n %% 5 = 0 THEN 'failure' ELSE 'success' END, n, %s"
+                " FROM hub.core_repo r, generate_series(1, %s::int) n"
+                " WHERE r.org_id = %s AND r.full_name = 'dfxswiss/agent'",
+                (head, at, count, org.id),
             )
 
     def pull_overview(self, org: Org, founder: Actor, count: int) -> None:

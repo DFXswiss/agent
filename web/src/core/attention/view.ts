@@ -14,7 +14,7 @@
 //   same), then a blank line and the comment when one was given;
 // - the agent's question of a `question` / `approval` record: the `params.question` of the verified
 //   `operation.params` event of the record's operation, and only for the two asking operation types;
-// - the window of a group (`groupWindow`): at most `WINDOW` entries in the DOM, moved by `STEP` (HOT-05).
+// - the window of a list: at most `WINDOW` entries in the DOM, moved by `STEP` (HOT-05).
 import { selectOperationParts } from '../operations/parts';
 import { type AttentionRow, type Category, type NextAction, PULL_LACKS } from '../store/slices/attention';
 import type { TaskRow } from '../store/slices/tasks';
@@ -153,48 +153,10 @@ export function selectQuestion(wg: string, row: Pick<AttentionRow, 'task_id' | '
   };
 }
 
-/** Agents of an opened entry shown at most (the rest are counted, ADR-076 section 4). */
-export const TREE_MAX = 100;
-
 /** Entries of a group in the DOM at most (HOT-05: the window keeps the DOM small however long the group is). */
 export const WINDOW = 50;
 /** The window moves by this many entries. */
 export const STEP = 25;
-
-export interface GroupWindow {
-  /** Index of the first rendered entry. */
-  readonly from: number;
-  /** Index after the last rendered entry. */
-  readonly to: number;
-}
-
-/**
- * The window of a group: from the entry `start` (null: the top, so new entries at the top show) for `WINDOW`
- * entries. An entry that left the group keeps the window near its old place (`fallback`, the index it had).
- */
-export function groupWindow(ids: readonly string[], start: string | null, fallback = 0): GroupWindow {
-  const found = start === null ? 0 : ids.indexOf(start);
-  const from = Math.max(0, Math.min(found < 0 ? fallback : found, ids.length - WINDOW));
-  return { from, to: Math.min(ids.length, from + WINDOW) };
-}
-
-/** The first index after "Show later entries": `STEP` further, never beyond the last full window. */
-export function laterFrom(ids: readonly string[], from: number): number {
-  return Math.max(0, Math.min(from + STEP, ids.length - WINDOW));
-}
-
-/** The first index after "Show earlier entries": `STEP` back, at least the top. */
-export function earlierFrom(from: number): number {
-  return Math.max(0, from - STEP);
-}
-
-/** The window state that starts at index `from`: its first entry (null at the top, so new entries there show). */
-export function windowAt(
-  ids: readonly string[],
-  from: number,
-): { readonly start: string | null; readonly from: number } {
-  return { start: from === 0 ? null : ids[from]!, from };
-}
 
 /**
  * A selector of the task rows of `ids` that are known (the shown entries, for their titles and owners); the same array

@@ -41,7 +41,7 @@ import { Link, useParams } from 'react-router-dom';
 import { QUERY_TEXT_KEY, SEARCH_KEY, SORT_KEY } from '../../../core/calm/query';
 import { isSituation, SITUATIONS, situationList } from '../../../core/attention/situation';
 import { countsScope } from '../../../core/tasks/counts';
-import { isWorkState, withWorkState } from '../../../core/tasks/workStates';
+import { isWorkState, withDoneToday, withWorkState } from '../../../core/tasks/workStates';
 import { NONE, ORDERS, type Order, parseFilter, withOpen, withQuery } from '../../../core/tasks/filters';
 import { groupingFor, toggleCollapsed } from '../../../core/tasks/grouping';
 import { HANDLING_COLUMN, taskHandlingOn, viewColumns } from '../../../core/tasks/handling';
@@ -174,11 +174,25 @@ const VIEW_KEYS = [
 ] as const;
 /** The task state (`?work_state=`, one of the five states of the DFX Work design, `core/tasks/workStates.ts`). */
 const WORK_STATE = 'work_state';
+/** "Finished today" (`?done_today=1`): the tasks the tile of the organization's card counts, in the hub's UTC day
+ *  (`withDoneToday`). It has no field of its own: the page names it in words with what clears it (`active`). */
+const DONE_TODAY = 'done_today';
 /** The text of a query of the query language (`#query=`, ADR-906 section 6, WM-11): in the fragment, like the search
  *  text, because it names sealed names and title words (`FRAGMENT_KEYS`); only while the hub has work management on; a
  *  saved view keeps none (the saved filter keeps a query, `QueryBar`). */
 const QUERY = QUERY_TEXT_KEY;
-const KEYS: readonly string[] = [...VIEW_KEYS, SITUATION, OPEN, CAPTURE, VIEW, GROUP, KEPT, WORK_STATE, QUERY];
+const KEYS: readonly string[] = [
+  ...VIEW_KEYS,
+  SITUATION,
+  OPEN,
+  CAPTURE,
+  VIEW,
+  GROUP,
+  KEPT,
+  WORK_STATE,
+  DONE_TODAY,
+  QUERY,
+];
 /** A button among the tools of the page's head (the design's quiet button). */
 const HEAD_BUTTON =
   'inline-flex min-h-11 items-center rounded border border-gray-300 bg-white px-4 text-sm font-medium text-gray-900 ' +
@@ -384,6 +398,8 @@ export function OverviewScreen() {
   // the task state of the filter bar (`?work_state=`): the hub's filter of the list key, so the list and the counters
   // hold exactly the tasks of that state (`withWorkState`)
   const workState = isWorkState(address[WORK_STATE]) ? address[WORK_STATE] : null;
+  // "Finished today" is a filter of the list alone: the counters leave it out (`countsTarget`)
+  const doneToday = address[DONE_TODAY] === YES;
   // the query of the query language (ADR-906 section 6, WM-11): its hub part joins the list key, its browser part
   // narrows the loaded rows (`useQuery`); a text that is no query applies nothing and says why
   const queryText = personOn ? address[QUERY]! : '';
@@ -393,8 +409,9 @@ export function OverviewScreen() {
   // the browser's own (`useRangeMode`), else it stays the browser's and the counters count without it, as before;
   // joined beyond the bounds of a hub tree they stay the browser's (`hubRangesFit`)
   const rangeMode = useRangeMode();
+  const states = withWorkState(withOpen(hubKey(filter, activeTickets, listOrder, mine), openOnly), workState);
   const key = withQuery(
-    withWorkState(withOpen(hubKey(filter, activeTickets, listOrder, mine), openOnly), workState),
+    withDoneToday(states, doneToday ? null : false),
     withTableQuery(query.hub, table.filters, rangeMode, openOnly),
   );
   // the fit counts what the list and the counters send: the open clause the key adds is part of the hub's tree
@@ -539,6 +556,7 @@ export function OverviewScreen() {
     labels.length > 0 ||
     table.filters.length > 0 ||
     table.notUnique ||
+    doneToday ||
     ticketFiltered(activeTickets);
   const filtered =
     others || mine || workState !== null || situation !== null || search.trim() !== '' || queryText.trim() !== '';
@@ -554,6 +572,7 @@ export function OverviewScreen() {
     [MINE]: null,
     [SITUATION]: null,
     [WORK_STATE]: null,
+    [DONE_TODAY]: null,
     [SORT_KEY]: null,
     [QUERY]: null,
     ...ticketChanges(NO_FILTERS),
@@ -634,10 +653,20 @@ export function OverviewScreen() {
     if (field === null) return t(`ticketing.column.${column}`);
     return fieldNames.get(field) ?? t('ticketing.field.unknown');
   };
-  // the filters without a field of their own on the page - of a column the table does not show (a saved view's, or of
-  // a column taken out of the table), and "Only not unique" without its column: each named in words with what clears
-  // it, below "More filters and counts" (no chips: the design has none)
+  // the filters without a field of their own on the page - "Finished today", a filter of a column the table does not
+  // show (a saved view's, or of a column taken out of the table), and "Only not unique" without its column: each named
+  // in words with what clears it, above "More filters and counts" (no chips: the design has none)
   const active: readonly ActiveFilter[] = [
+    ...(doneToday
+      ? [
+          {
+            key: DONE_TODAY,
+            label: t('attention.overview.done'),
+            value: t('ticketing.bool.yes'),
+            onRemove: () => write({ [DONE_TODAY]: null }),
+          },
+        ]
+      : []),
     ...table.filters
       .filter((item) => !HUB_COLUMNS.has(item.column) && !headerColumns.has(item.column))
       .map((item) => ({

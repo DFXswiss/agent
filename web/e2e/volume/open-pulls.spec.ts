@@ -8,10 +8,10 @@
 // first repository (the core repository, whose read the seed keeps current: its open pull requests in two pages), the
 // former addresses that lead there and the setting page with the long list, beside the org's membership, workgroups and
 // devices at volume.
-// The hubs of the end-to-end suites run with every feature on, so `/o/:org/pulls` is the one complete page of ADR-1516
-// section 9 (the feature `pulls_one_page`): the page that shows everything, its table holding every repository of the
-// setting (`list:open-pulls.all`) and every open pull request of them (`list:open-pulls.every`,
-// `list:open-pulls.every.release`); `/o/:org/pulls/repos` and `/o/:org/open-pulls/all` lead to that table (`#repos`).
+// The hubs of the end-to-end suites run with every feature on, so `/o/:org/pulls` is the one page of ADR-1516 section 12
+// (the feature `pulls_one_page`): each of its lists shows the first ten entries and leads to its list page, every
+// repository of the setting at `/o/:org/pulls/repos` (`list:open-pulls.all`) and every open pull request of them at
+// `/o/:org/pulls/open` (`list:open-pulls.every`, `list:open-pulls.every.release`).
 // The tests run in this order in the project's one worker.
 import { expect } from '@playwright/test';
 import { orgPath, test } from './fixtures.ts';
@@ -19,6 +19,7 @@ import { openView, type ViewSpec } from './views.ts';
 
 export const COVERS = [
   'route:/o/:org/pulls',
+  'route:/o/:org/pulls/open',
   'route:/o/:org/pulls/repos',
   'list:open-pulls.all',
   'route:/o/:org/pulls/repos/:owner/:name',
@@ -34,8 +35,8 @@ export const COVERS = [
 ];
 
 /** Both filters of the one page on "All": without them the page starts with the reader's own pull requests older than 24
- *  hours (ADR-1516 section 9), and the gate would measure a part of the volume. The addresses that end in `/repos` or
- *  `/all` name both on their way there. */
+ *  hours (ADR-1516 section 9), and the gate would measure a part of the volume. The list pages have no
+ *  defaults. */
 const EVERYTHING = '?person=all&age=all';
 
 const landing: Pick<ViewSpec, 'primary' | 'ready'> = {
@@ -44,22 +45,41 @@ const landing: Pick<ViewSpec, 'primary' | 'ready'> = {
 };
 
 const all: Pick<ViewSpec, 'primary' | 'ready'> = {
-  primary: (page) => page.getByTestId('open-pulls.title'),
-  ready: (page) => page.getByTestId('open-pulls.empty').or(page.getByTestId('open-pulls.table.row').first()),
+  primary: (page) => page.getByTestId('open-pulls.all.back'),
+  ready: (page) => page.getByTestId('open-pulls.all.row').first(),
 };
 
 test('route:/o/:org/pulls', async ({ volume }, info) => {
-  // the one page holds every open pull request of the setting's repositories, the feature and the release pull
-  // requests in two lists (ADR-1516 section 10): the core repository's open pull requests, whose read the seed keeps
-  // current
+  // the first ten open pull requests of the setting's repositories, the feature and the release ones in two lists
+  // (ADR-1516 section 10): the core repository's, whose read the seed keeps current
   await openView(volume, info, {
     id: 'route:/o/:org/pulls',
     path: orgPath(volume.data, `/pulls${EVERYTHING}`),
     ...landing,
-    also: ['list:open-pulls.every', 'list:open-pulls.every.release'],
   });
-  await expect(volume.page.getByTestId('pulls.every.feature.rows').first()).toBeVisible();
+  await expect(volume.page.getByTestId('pulls.every.feature').getByTestId('pulls.every.row')).toHaveCount(10);
+  await expect(volume.page.getByTestId('pulls.every.feature.overview.show-all')).toBeVisible();
   await expect(volume.page.getByTestId('pulls.every.release')).toBeVisible();
+});
+
+test('route:/o/:org/pulls/open', async ({ volume }, info) => {
+  await openView(volume, info, {
+    id: 'route:/o/:org/pulls/open',
+    path: orgPath(volume.data, '/pulls/open'),
+    primary: (page) => page.getByTestId('pulls.open.back'),
+    ready: (page) => page.getByTestId('pulls.every.row').first(),
+    also: ['list:open-pulls.every'],
+  });
+});
+
+// the release pull requests are the same page with `?kind=release`: the seed's two
+test('list:open-pulls.every.release', async ({ volume }, info) => {
+  await openView(volume, info, {
+    id: 'list:open-pulls.every.release',
+    path: orgPath(volume.data, '/pulls/open?kind=release'),
+    primary: (page) => page.getByTestId('pulls.open.back'),
+    ready: (page) => page.getByTestId('pulls.every.row').first(),
+  });
 });
 
 test('route:/o/:org/pulls/repos', async ({ volume }, info) => {

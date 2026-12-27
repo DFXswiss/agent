@@ -25,7 +25,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { taskNumber } from '../../../core/agents/name';
 import { modelName } from '../../../core/chat/claude';
-import { OPERATION_KINDS } from '../../../core/operations/load';
+import { OPERATION_KINDS } from '../../../core/operations/kinds';
 import { pullOnce } from '../../../core/tasks/pull';
 import { formatMoney, formatNumber, type I18n } from '../../../core/i18n';
 import { parseTime } from '../../../core/encoding/time';

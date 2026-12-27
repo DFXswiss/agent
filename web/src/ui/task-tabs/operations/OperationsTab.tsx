@@ -23,12 +23,12 @@ import { useLocation, useNavigate } from 'react-router-dom';
 import type { I18n } from '../../../core/i18n';
 import { prettyJson } from '../../../core/lists/text';
 import {
-  OPERATION_KINDS,
   ensureOperations,
   loadOperation,
   loadOperations,
   pullOperationEvents,
 } from '../../../core/operations/load';
+import { OPERATION_KINDS } from '../../../core/operations/kinds';
 import {
   type OperationView,
   operationView,

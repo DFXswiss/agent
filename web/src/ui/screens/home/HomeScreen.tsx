@@ -27,7 +27,7 @@
 import '../../../core/i18n/lazy/home';
 import { useId, useMemo, useState } from 'react';
 import { Link, Navigate, useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import { FIRST_TILE, isTile, type Tile, tileList } from '../../../core/attention/tiles';
+import { FIRST_TILE, shownTile, type Tile, tileList } from '../../../core/attention/tiles';
 import { selectNoTask } from '../../../core/attention/view';
 import { formatNumber } from '../../../core/i18n';
 import { ownerRequests } from '../../../core/subscriptions/subscriptions';
@@ -60,13 +60,6 @@ import '../../../core/i18n/lazy/tickets';
 
 /** The most subscriptions that need their owner the list of "Needs a decision" shows above its tasks. */
 export const REQUESTS_LIMIT = 3;
-
-/** The tiles of before HOT-53 that an old address or bookmark may name, and the tile that holds their tasks now. */
-const FORMER_TILES: Readonly<Record<string, Tile>> = { no_agent: 'stuck', waiting: 'answer' };
-
-/** The situation an address names (`?show=`; anything else: the first one). */
-export const shownTile = (value: string | null): Tile =>
-  isTile(value) ? value : (FORMER_TILES[value ?? ''] ?? FIRST_TILE);
 
 /** The quiet link of a page line (06-web.md section 12.3a). */
 const QUIET_LINK = 'flex min-h-11 items-center text-sm text-blue-800 hover:underline';

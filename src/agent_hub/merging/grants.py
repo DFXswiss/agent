@@ -22,7 +22,7 @@ from agent_hub.audit.recorder import unchanged
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.errors import HubError
-from agent_hub.merging import ENDED_SHOWN, is_release, managers
+from agent_hub.merging import ENDED_SHOWN, is_release, managers, pages
 from agent_hub.orgs import rights
 
 Connection = psycopg.Connection[Any]
@@ -35,6 +35,11 @@ _LIST = (
     f" UNION ALL (SELECT {_COLUMNS} FROM hub.merge_grant WHERE wg_id = %(wg)s AND revoked_at IS NOT NULL"
     " ORDER BY set_at DESC, id DESC LIMIT %(ended)s) ORDER BY set_at DESC, id DESC"
 )
+STATES = ("open", "revoked")
+"""The values of `state`: the open grants, also those whose end passed, and the revoked ones."""
+KIND = pages.Kind("hub.merge_grant", _COLUMNS, "wg_id", "set_at", "revoked_at IS NULL")
+_ONLY_PERSON = " AND person_id = %(person)s"
+"""Only the grants of one person; the open ones by the index `merge_grant_open`."""
 _ONE = f"SELECT {_COLUMNS} FROM hub.merge_grant WHERE id = %s AND wg_id = %s"
 """One grant of a workgroup; `revoke` reads it, then locks it `FOR UPDATE` (a module constant, so the row-lock scan of
 `tests/platform/hub/contexts/test_row_locks.py` sees the table it locks)."""
@@ -65,16 +70,24 @@ def _view(row: tuple[Any, ...]) -> dict[str, Any]:
     }
 
 
-def list_grants(connection: Connection, user: UUID, wg: UUID) -> dict[str, Any]:
-    """`GET /v1/workgroups/{wg}/merge-grants` (`wg:read`): every open grant and the newest revoked ones; `can_manage`
-    says whether the caller is a live merge manager of the workgroup's organization (`managers.is_manager`)."""
+def only_person(person: UUID) -> tuple[str, dict[str, Any]]:
+    """The condition of `pages.Asked.only` for the grants of one person, and its parameters."""
+    return _ONLY_PERSON, {"person": person}
+
+
+def list_grants(connection: Connection, user: UUID, wg: UUID, page: pages.Asked | None = None) -> dict[str, Any]:
+    """`GET /v1/workgroups/{wg}/merge-grants` (`wg:read`): every open grant and the newest revoked ones, or with `page`
+    one page of the grants it asks for (`pages`); `can_manage` says whether the caller is a live merge manager of the
+    workgroup's organization (`managers.manages`)."""
     rights.require(connection, user, rights.WG_READ, wg_id=wg)
+    can_manage = managers.manages(connection, wg, user)
+    if page is not None:
+        found, extra = pages.read(connection, KIND, wg, page)
+        return {"grants": [_view(row) for row in found], "can_manage": can_manage, **extra}
     rows = connection.execute(_LIST, {"wg": wg, "ended": ENDED_SHOWN + 1}).fetchall()
     ended = [row for row in rows if row[-1] is not None]
     cut = len(ended) > ENDED_SHOWN
     dropped = ended[-1] if cut else None
-    org = cast(UUID, rights.wg_org(connection, wg))  # the workgroup exists: `wg:read` passed, and none is deleted
-    can_manage = managers.is_manager(connection, org, user)
     return {"grants": [_view(row) for row in rows if row is not dropped], "cut": cut, "can_manage": can_manage}
 
 

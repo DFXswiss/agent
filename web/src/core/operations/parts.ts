@@ -8,7 +8,7 @@ import { isRecord } from '../registry';
 import type { EventEntry } from '../store/slices/events';
 import type { OperationRow } from '../store/slices/operations';
 import type { StoreState } from '../store/store';
-import { OPERATION_KINDS } from './load';
+import { OPERATION_KINDS } from './kinds';
 
 export type Part<T> =
   | { readonly status: 'verified'; readonly value: T; readonly at: string }

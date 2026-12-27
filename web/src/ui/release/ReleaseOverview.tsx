@@ -5,27 +5,26 @@
 // nothing older.
 //
 // - `useReleaseOverview` reads it on mount, every `EVERY_MS` while the page is visible and on every reconnect.
-// - The checks that did not pass are listed once: a plain list, or, for a person who may except them (`Confirm`), the
-//   same list with the confirmation beside it (`OpenChecks`), the one box that releases in spite of them. It names each
-//   with its state (failed, missing, running); the approval then carries exactly these names and states, and the hub
-//   logs them. Skipped checks, which GitHub takes as passed, are folded away like the passed ones.
+// - Each part shows its first ten entries, which is all the page reads of it, and one link with the hub's total to the
+//   list page of everything the release brings (`ReleaseListAll.tsx`), filtered to that part.
+// - Of the checks the list names the ones that hold the release (failed, missing, running); a person who may except them
+//   confirms them as a whole on a step of their own (`ReleaseSign.tsx`), never here. The link names every check of the
+//   commit, also the skipped ones, which GitHub takes as passed, and the passed ones.
 // - `RequiredChecks`: the checks GitHub itself requires and that did not pass, for which no exception is possible.
 // - `LockedApproval`: the locked button, beside the sentence that names its one reason.
-import { type ComponentType, useCallback, useEffect, useId, useRef, useState } from 'react';
+import { type ComponentType, useCallback, useEffect, useRef, useState } from 'react';
+import { type AddressChanges, addressWith } from '../../core/calm/query';
 import {
   checkUrl,
-  covers,
-  type Exception,
   loadOverview,
   type Migration,
-  openChecks,
+  type Part as ReleasePart,
   type ReleaseCheck,
-  type ReleaseOverview as Overview,
   type ReleasePullItem,
+  type ShownOverview,
 } from '../../core/release/overview';
 import { RELEASE_REPOSITORY } from '../../core/release/releaseText';
-import { Disclosure } from '../calm/Disclosure';
-import { OVERVIEW_LIMIT, OverviewList } from '../calm/Overview';
+import { OVERVIEW_LIMIT, Overview, OverviewList } from '../calm/Overview';
 import { StateLabel } from '../calm/StateLabel';
 import { TimeLabel } from '../calm/TimeLabel';
 import { useFreshReload } from '../hooks/useFreshReload';
@@ -39,10 +38,12 @@ import '../../core/i18n/lazy/release';
 export const EVERY_MS = 30_000;
 const LINK = 'text-blue-800 underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-700';
 const TERM = 'text-xs font-medium text-gray-600';
+/** The filter of the list page: the part of the release it shows. */
+export const PART_KEY = 'part';
 
 export interface OverviewState {
   /** The newest answer, null before the first one and after a failed read: nothing old is offered for a click. */
-  readonly overview: Overview | null;
+  readonly overview: ShownOverview | null;
   readonly failed: boolean;
   readonly reload: () => void;
 }
@@ -55,7 +56,7 @@ export function useReleaseOverview(wg: string, number: number): OverviewState {
   const reload = useCallback(() => {
     newest.current += 1;
     const mine = newest.current;
-    loadOverview(app.tasks, wg, number).then(
+    loadOverview(app.tasks, wg, number, OVERVIEW_LIMIT).then(
       (overview) => mine === newest.current && setState({ overview, failed: false }),
       () => mine === newest.current && setState({ overview: null, failed: true }),
     );
@@ -70,46 +71,33 @@ export function useReleaseOverview(wg: string, number: number): OverviewState {
   return { ...state, reload };
 }
 
-/** A list with its count: the first rows, the others behind one line. */
+/** A list with its count: the first rows as the hub gives them, and the link to all of them. */
 function Part<T>({
   name,
   items,
-  total = items.length,
+  total,
+  allTo,
   getKey,
   Row,
 }: {
-  readonly name: 'pulls' | 'checks' | 'migrations' | 'switches';
+  readonly name: Exclude<ReleasePart, 'checks'>;
   readonly items: readonly T[];
-  readonly total?: number;
+  /** How many there are, as the hub counts them. */
+  readonly total: number;
+  readonly allTo: string;
   readonly getKey: (item: T) => string;
   readonly Row: ComponentType<RowProps<T>>;
 }) {
   const { t } = useI18n();
-  const rest = items.slice(OVERVIEW_LIMIT);
   const label = t(`release.overview.${name}`, { count: String(total) });
   const testId = `release.overview.${name}`;
   return (
     <div className="flex min-w-0 flex-col gap-1" data-testid={testId} data-count={total}>
       <span className={TERM}>{label}</span>
       {items.length > 0 && (
-        <OverviewList items={items} getKey={getKey} Row={Row} label={label} testId={`${testId}.list`} />
-      )}
-      {rest.length > 0 && (
-        <Disclosure summary={t('release.overview.more', { count: String(rest.length) })} testId={`${testId}.more`}>
-          <OverviewList
-            items={rest}
-            getKey={getKey}
-            Row={Row}
-            label={label}
-            limit={rest.length}
-            testId={`${testId}.rest`}
-          />
-        </Disclosure>
-      )}
-      {total > items.length && (
-        <p className="m-0 text-xs text-gray-600" data-testid={`${testId}.cut`}>
-          {t('release.overview.cut', { count: String(items.length) })}
-        </p>
+        <Overview total={total} allTo={allTo} filters={{ [PART_KEY]: name }} testId={`${testId}.first`}>
+          <OverviewList items={items} getKey={getKey} Row={Row} label={label} testId={`${testId}.list`} />
+        </Overview>
       )}
     </div>
   );
@@ -117,7 +105,7 @@ function Part<T>({
 
 const pullKey = (item: ReleasePullItem): string => String(item.number);
 
-function PullRow({ item }: RowProps<ReleasePullItem>) {
+export function PullRow({ item }: RowProps<ReleasePullItem>) {
   return (
     <span className="flex min-w-0 flex-wrap gap-x-2 text-sm" data-testid="release.overview.pull">
       <a
@@ -134,9 +122,9 @@ function PullRow({ item }: RowProps<ReleasePullItem>) {
 }
 
 const RING = { failed: 'bad', missing: 'wait', running: 'work', skipped: 'cancel', passed: 'ok' } as const;
-const checkKey = (item: ReleaseCheck): string => item.name;
+export const checkKey = (item: ReleaseCheck): string => item.name;
 
-function CheckRow({ item }: RowProps<ReleaseCheck>) {
+export function CheckRow({ item }: RowProps<ReleaseCheck>) {
   const { t } = useI18n();
   return (
     <span className="flex min-w-0 flex-wrap items-baseline gap-x-4 text-sm" data-testid="release.overview.check">
@@ -159,7 +147,7 @@ function CheckRow({ item }: RowProps<ReleaseCheck>) {
 
 const migrationKey = (item: Migration): string => `${item.series} ${item.name}`;
 
-function MigrationRow({ item }: RowProps<Migration>) {
+export function MigrationRow({ item }: RowProps<Migration>) {
   return (
     <span className="flex min-w-0 flex-wrap gap-x-2 font-mono text-xs" data-testid="release.overview.migration">
       <span className="text-gray-600">{item.series}</span>
@@ -168,45 +156,56 @@ function MigrationRow({ item }: RowProps<Migration>) {
   );
 }
 
-const nameKey = (item: string): string => item;
+export const nameKey = (item: string): string => item;
 
-function NameRow({ item }: RowProps<string>) {
+export function NameRow({ item }: RowProps<string>) {
   return <span className="font-mono text-xs [overflow-wrap:anywhere]">{item}</span>;
 }
 
-/** The checks that hold nothing, behind one line with their count; nothing without any. */
-function Folded({ name, items }: { readonly name: 'skipped' | 'passed'; readonly items: readonly ReleaseCheck[] }) {
+/** The checks that hold the release, the first of them, and one link with the number of all checks to their list. */
+function ChecksPart({ overview, allTo }: { readonly overview: ShownOverview; readonly allTo: string }) {
   const { t } = useI18n();
-  if (items.length === 0) return null;
-  const label = t(`release.overview.${name}`, { count: String(items.length) });
+  const { checks, open, totals } = overview;
+  // where every check passed or was skipped, the skipped ones an exception must name hold it
+  const held = totals.notPassed > 0 ? totals.notPassed : totals.open;
+  const holding = checks.filter(
+    (check) => (check.state !== 'skipped' && check.state !== 'passed') || open.includes(check.name),
+  );
+  const label = t('release.overview.checks', { count: String(held) });
   return (
-    <Disclosure summary={label} testId={`release.overview.${name}.all`}>
-      <OverviewList
-        items={items}
-        getKey={checkKey}
-        Row={CheckRow}
-        label={label}
-        limit={items.length}
-        testId={`release.overview.${name}.list`}
-      />
-    </Disclosure>
+    <div className="flex min-w-0 flex-col gap-1" data-testid="release.overview.checks" data-count={held}>
+      <span className={TERM}>{label}</span>
+      {totals.checks > 0 && (
+        <Overview
+          remainder={{
+            label: t('release.overview.checks.all', { count: String(totals.checks) }),
+            to: addressWith(allTo, { [PART_KEY]: 'checks' }),
+          }}
+          testId="release.overview.checks.first"
+        >
+          {holding.length > 0 && (
+            <OverviewList
+              items={holding}
+              getKey={checkKey}
+              Row={CheckRow}
+              label={label}
+              testId="release.overview.checks.list"
+            />
+          )}
+        </Overview>
+      )}
+    </div>
   );
 }
 
-/** The exception a person may give for the open checks now: what they confirmed so far, and the box's own state. */
-export interface Confirm {
-  readonly exception: Exception | null;
-  readonly disabled: boolean;
-  readonly onTick: (exception: Exception | null) => void;
-}
-
-/** The overview of the release (module comment); `confirm` null: this person excepts nothing now. */
+/** The overview of the release (module comment). */
 export function ReleaseOverview({
   state,
-  confirm,
+  allTo,
 }: {
   readonly state: OverviewState;
-  readonly confirm: Confirm | null;
+  /** The list page of everything the release brings. */
+  readonly allTo: string;
 }) {
   const { t } = useI18n();
   const { overview, failed } = state;
@@ -222,10 +221,7 @@ export function ReleaseOverview({
       </p>
     );
   }
-  const { brings, checks, head } = overview;
-  const passed = checks.filter((item) => item.state === 'passed');
-  const skipped = checks.filter((item) => item.state === 'skipped' && !overview.open.includes(item.name));
-  const open = checks.filter((item) => item.state !== 'passed' && !skipped.includes(item));
+  const { brings, head, totals } = overview;
   return (
     <div className="flex min-w-0 flex-col gap-4" data-testid="release.overview" data-head={head}>
       <div className="flex min-w-0 flex-wrap items-baseline gap-x-4 gap-y-1 text-sm">
@@ -249,75 +245,68 @@ export function ReleaseOverview({
           </span>
         )}
       </div>
-      {confirm === null ? (
-        <Part name="checks" items={open} getKey={checkKey} Row={CheckRow} />
-      ) : (
-        <OpenChecks overview={overview} confirm={confirm} />
-      )}
-      <Folded name="skipped" items={skipped} />
-      <Folded name="passed" items={passed} />
+      <ChecksPart overview={overview} allTo={allTo} />
       {brings === null ? (
         <p className="m-0 text-sm text-gray-700" data-testid="release.overview.missing">
           {t('release.overview.missing')}
         </p>
       ) : (
         <>
-          <Part name="pulls" items={brings.pulls} total={brings.pullsTotal} getKey={pullKey} Row={PullRow} />
-          <Part name="migrations" items={brings.migrations} getKey={migrationKey} Row={MigrationRow} />
-          <Part name="switches" items={brings.switches} getKey={nameKey} Row={NameRow} />
+          <Part
+            name="pulls"
+            items={brings.pulls}
+            total={brings.pullsTotal}
+            allTo={allTo}
+            getKey={pullKey}
+            Row={PullRow}
+          />
+          <Part
+            name="migrations"
+            items={brings.migrations}
+            total={totals.migrations}
+            allTo={allTo}
+            getKey={migrationKey}
+            Row={MigrationRow}
+          />
+          <Part
+            name="switches"
+            items={brings.switches}
+            total={totals.switches}
+            allTo={allTo}
+            getKey={nameKey}
+            Row={NameRow}
+          />
         </>
       )}
     </div>
   );
 }
 
-/** The box that releases in spite of the open checks it names, and the one list of them (module comment). */
-function OpenChecks({ overview, confirm }: { readonly overview: Overview; readonly confirm: Confirm }) {
-  const { t } = useI18n();
-  const id = useId();
-  const { exception, disabled, onTick } = confirm;
-  const ticked = covers(exception, overview);
-  const items = overview.checks.filter((item) => overview.open.includes(item.name));
-  return (
-    <div className="flex min-w-0 flex-col gap-2" data-testid="release.exception" data-ticked={String(ticked)}>
-      <label htmlFor={id} className="flex min-h-11 min-w-0 items-start gap-2 text-sm text-red-800">
-        <input
-          id={id}
-          type="checkbox"
-          className="mt-1 h-4 w-4 shrink-0"
-          checked={ticked}
-          disabled={disabled}
-          onChange={(event) =>
-            onTick(event.target.checked ? { head: overview.head, checks: openChecks(overview) } : null)
-          }
-          data-testid="release.exception.tick"
-        />
-        <span className="min-w-0">{t('release.exception.tick', { count: String(overview.open.length) })}</span>
-      </label>
-      <OverviewList
-        items={items}
-        getKey={checkKey}
-        Row={CheckRow}
-        label={t('release.exception.names')}
-        limit={items.length}
-        testId="release.exception.names"
-      />
-    </div>
-  );
-}
-
 /** The checks GitHub itself requires and that did not pass (module comment). */
-export function RequiredChecks({ names }: { readonly names: readonly string[] }) {
+export function RequiredChecks({
+  names,
+  total,
+  allTo,
+  filters,
+}: {
+  /** The first of them, at most as many as the page reads. */
+  readonly names: readonly string[];
+  /** How many there are, as the hub counts them. */
+  readonly total: number;
+  readonly allTo: string;
+  readonly filters: AddressChanges;
+}) {
   const { t } = useI18n();
   return (
-    <OverviewList
-      items={names}
-      getKey={nameKey}
-      Row={NameRow}
-      label={t('release.exception.required')}
-      limit={names.length}
-      testId="release.exception.required"
-    />
+    <Overview total={total} allTo={allTo} filters={filters} testId="release.exception.required.first">
+      <OverviewList
+        items={names}
+        getKey={nameKey}
+        Row={NameRow}
+        label={t('release.exception.required')}
+        testId="release.exception.required"
+      />
+    </Overview>
   );
 }
 

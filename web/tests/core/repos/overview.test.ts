@@ -4,13 +4,17 @@
 // form refused, and the live counter of the slice on the frame `pulls`.
 import { describe, expect, it } from 'vitest';
 import summaryFixture from '../../../../contracts/fixtures/api/pulls-summary.response/valid/basic.json';
+import previewFixture from '../../../../contracts/fixtures/api/pulls-summary.response/valid/preview.json';
 import pullsFixture from '../../../../contracts/fixtures/api/pulls.response/valid/basic.json';
+import aboveFixture from '../../../../contracts/fixtures/api/pulls.response/valid/total-above-the-bound.json';
 import {
   ignorePull,
   loadPulls,
   loadSummary,
   OverviewError,
+  PULLS_COUNTED,
   pullParams,
+  summaryParams,
   unignorePull,
 } from '../../../src/core/repos/overview';
 import { countChange, frames } from '../../../src/core/store/slices/repos';
@@ -37,6 +41,9 @@ describe('the summary', () => {
     const found = await loadSummary(t.context, t.org);
     expect(found.blocked).toBe(1);
     expect(found.ignored).toBe(2);
+    expect(found.total).toBeNull();
+    expect(found.blockedNames).toEqual([]);
+    expect(found.reader).toEqual({ state: 'throttled', resetAt: AT });
     expect(found.totals).toEqual(COUNTS);
     expect(found.repos[0]).toEqual({
       id: REPO,
@@ -85,6 +92,42 @@ describe('the summary', () => {
       answer = bad;
       await expect(loadSummary(t.context, t.org)).rejects.toBeInstanceOf(OverviewError);
     }
+  });
+});
+
+describe('the repositories a page asks for', () => {
+  it('sends the filter, the repository, the order and the limit, and nothing it does not name', async () => {
+    expect(summaryParams({}).toString()).toBe('');
+    const view = { show: 'blocked', repo: 'a/b', sort: 'open_desc', limit: 10 } as const;
+    expect(summaryParams(view).toString()).toBe('show=blocked&repo=a%2Fb&sort=open_desc&limit=10');
+  });
+
+  it('takes the number, the blocked names and the reader of all of them from the hub', async () => {
+    const t = await taskWorld();
+    let extra: Record<string, unknown> = {
+      repos_total: 12,
+      blocked_repos: ['dfxswiss/web'],
+      reader: { state: 'throttled', reconcile_seconds: null, reset_at: AT },
+    };
+    t.client.on(`GET /v1/orgs/${t.org}/pulls/summary`, () => summary([summaryRepo()], extra));
+    expect(await loadSummary(t.context, t.org, { limit: 10 })).toMatchObject({
+      total: 12,
+      blockedNames: ['dfxswiss/web'],
+      reader: { state: 'throttled', resetAt: AT },
+    });
+    expect(t.client.of(`GET /v1/orgs/${t.org}/pulls/summary`)[0]!.target).toMatch(/\/summary\?limit=10$/);
+    extra = {};
+    expect((await loadSummary(t.context, t.org, { limit: 10 })).reader).toBeNull();
+    for (const bad of [{ repos_total: undefined }, { blocked_repos: [7] }, { reader: { state: 'asleep' } }]) {
+      extra = bad;
+      await expect(loadSummary(t.context, t.org, { limit: 10 })).rejects.toBeInstanceOf(OverviewError);
+    }
+  });
+
+  it('takes the contract fixture of a read with a limit', async () => {
+    const t = await taskWorld();
+    t.client.on(`GET /v1/orgs/${t.org}/pulls/summary`, () => previewFixture);
+    expect((await loadSummary(t.context, t.org, { limit: 10 })).total).toBe(previewFixture.repos_total);
   });
 });
 
@@ -138,7 +181,7 @@ describe('the pull requests of a repository', () => {
       task: { id: TASK, number: null },
     });
     const second = await loadPulls(t.context, t.org, { repo: 'DFXswiss/Backend', after: next });
-    expect(second).toEqual({ pulls: [expect.objectContaining({ number: 3, task: null })], next: null });
+    expect(second).toEqual({ pulls: [expect.objectContaining({ number: 3, task: null })], next: null, total: null });
     expect(t.client.of(`GET /v1/orgs/${t.org}/pulls`).map((call) => call.target.split('?')[1])).toEqual([
       'repo=DFXswiss%2FBackend',
       `repo=DFXswiss%2FBackend&after=${next}`,
@@ -161,9 +204,10 @@ describe('the pull requests of a repository', () => {
     expect(pullParams({ repo: 'a/b', countedAs: 'red', release: true, ignored: true }).toString()).toBe(
       'repo=a%2Fb&counted_as=red',
     );
+    expect(pullParams({ repo: 'a/b', limit: 10, total: true }).toString()).toBe('repo=a%2Fb&limit=10&total=true');
   });
 
-  it('takes the contract fixture, a pull request without a task field, and refuses answers outside the form', async () => {
+  it('takes the contract fixture and a pull request without a task field, and refuses other answers', async () => {
     const t = await taskWorld();
     const { task: _task, ...older } = pullRow(1);
     let answer: unknown = pullsFixture;
@@ -171,6 +215,10 @@ describe('the pull requests of a repository', () => {
     await expect(loadPulls(t.context, t.org, { repo: 'a/b' })).resolves.toBeDefined();
     answer = { pulls: [older], more: false, next: null };
     expect((await loadPulls(t.context, t.org, { repo: 'a/b' })).pulls[0]!.task).toBeNull();
+    expect((await loadPulls(t.context, t.org, { repo: 'a/b' })).total).toBeNull();
+    // the hub counts up to its bound and says with one more that there are more
+    answer = aboveFixture;
+    expect((await loadPulls(t.context, t.org, { repo: 'a/b', limit: 10, total: true })).total).toBe(PULLS_COUNTED + 1);
     // `more` without `next` ends the paging
     answer = { pulls: [], more: true, next: null };
     expect((await loadPulls(t.context, t.org, { repo: 'a/b' })).next).toBeNull();
@@ -179,6 +227,7 @@ describe('the pull requests of a repository', () => {
       { pulls: null, more: false, next: null },
       { pulls: [], next: null },
       { pulls: ['x'], more: false, next: null },
+      { pulls: [], more: false, next: null, total: -1 },
       { pulls: [pullRow(1, { id: 'nope' })], more: false, next: null },
       { pulls: [pullRow(1, { class: 'ready' })], more: false, next: null },
       { pulls: [pullRow(1, { ci: 'blue' })], more: false, next: null },

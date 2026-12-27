@@ -94,6 +94,6 @@ describe('the shared fixture of the hub, the web client and the tool', () => {
     expect(pullStatus(pulls, row.wg_id, pullKey({ repo: REPO, number: 21 }))).toBeNull();
     expect(pullStatus(pulls, row.wg_id, pullKey({ repo: REPO, number: 22 }))).toBeNull();
     expect(pullStatus(pulls, row.wg_id, pullKey({ repo: REPO, number: 23 }))).toMatchObject({ status: 'failed' });
-    expect(screen.getByTestId('attention.pulls.more')).toHaveAttribute('data-count', String(row.pr_links! - LINE_MAX));
+    expect(screen.getByTestId('attention.pulls.more')).toHaveAttribute('data-count', String(row.pr_links));
   });
 });

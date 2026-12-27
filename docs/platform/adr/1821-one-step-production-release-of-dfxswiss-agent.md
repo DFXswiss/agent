@@ -340,6 +340,10 @@ A person may release with checks that did not pass where a GitHub admin could me
   - the migrations `main` does not have yet, by series, and the feature switches whose production value goes on.
 - The job `release.overview` reads the pull requests, migrations and switches from GitHub once per such pair and keeps numbers and names only (`hub.release_overview`), never a file's text; titles are those the hub keeps of its pull requests.
 - `GET /v1/workgroups/{wg}/release-overview` answers from the hub's own tables with the head the facts belong to and the time they were read; facts of another head or base are never answered.
+- Since 2026-12-26 the hub also answers these lists in short, at most `limit` entries each with their totals (a page asks for 10), and page by page.
+  The short list of the checks begins with those that did not pass and names how many there are and how many an exception has to name.
+  The page of the complete list of the checks names every open check, the exception and the lock, so an approval with an exception can be confirmed there with nothing hidden.
+  The hub decides over every check, never over a short list.
 - One function of the hub decides whether the release takes an approval and names exactly one reason (`agent_hub.release.overview`); the page shows it in one sentence and locks the button.
 - `POST .../release-approvals` asks the same function before it verifies the signature, so the page is never the only guard.
 - What the page alone knows comes on top of it there: no approval key, no target, no proposal, an expired or another commit's proposal.
@@ -349,9 +353,9 @@ A person may release with checks that did not pass where a GitHub admin could me
   Its criterion on approvals at GitHub holds no approval, since the approval gives one; the merge waits for it as for the review `main` asks for (section 7).
   A workgroup without valid kept constraints releases nothing (`merge_criteria`), as it merges nothing.
 - An exception for checks that did not pass: when nothing but checks that failed, are missing or still run holds the release, an admin may release anyway.
-  - The page names each of these checks with its state; the admin ticks one box, and the approval carries the names and the states the page showed.
+  - The page names each of these checks with its state; the admin confirms them with one button on a page that shows every one of them and no other list, and the approval carries the names and the states that page showed.
   - An admin is a person with the active role `admin` of the organization the release's workgroup belongs to, which another admin sets explicitly in the signed membership log.
-    No role on GitHub, no release grant, no merge manager and no role of the platform's operators stands for it; everyone else sees no box, and the hub refuses with `exception_not_admin`.
+    No role on GitHub, no release grant, no merge manager and no role of the platform's operators stands for it; everyone else gets no such button, and the hub refuses with `exception_not_admin`.
   - The hub accepts the exception only with the verified approval of section 4 in the same transaction, and only when the list names every check it holds as failed, missing or running for exactly this head; every approval of one release must except the same checks.
     A named check that passed meanwhile needs no exception and is not stored.
     A skipped check is named only where no other check is open, because GitHub takes it as passed.

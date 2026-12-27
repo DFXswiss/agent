@@ -4,7 +4,8 @@
 // user's own row first ("You"), the others of the loaded pages by name. Every person stands on the sub-page
 // `/o/:org/people` (`PeopleScreen.tsx`, opened by "By person" of the situations), which takes the rows and the reading
 // of the people from this file. A row opens the person's
-// agents (`AgentList.tsx`). Works on a phone: one column, controls at least 44 px.
+// first ten agents (`AgentList.tsx`), whose link leads to all of them. Works on a phone: one column,
+// controls at least 44 px.
 import { memo, useEffect, useMemo } from 'react';
 import { loadPeople, orderPeople } from '../../../../core/agents/people';
 import { formatNumber } from '../../../../core/i18n';
@@ -80,6 +81,7 @@ function Row({ org, person, name, state, userId, directory, now }: PersonRowProp
           org={org}
           owner={person.owner_id}
           person={name}
+          total={person.agents}
           state={state}
           userId={userId}
           directory={directory}

@@ -1,0 +1,59 @@
+// Every pull request of one core repository (06-web.md section 12.3c, C3 and C4): `/o/:org/repos/:owner/:name/pulls`,
+// the list page of the page of that repository (`RepoScreen`), which leads here with its filters. It reads the hub's
+// pages of 50 after `next` while the reader scrolls; the filters stand in the address and are the hub's, the search
+// (`#q=`) looks through the rows read and reads on where none of them matches. A live frame `pulls` of the org reads
+// the pages the list holds again (`usePulls`).
+import '../../../core/i18n/lazy/repos';
+import { useParams } from 'react-router-dom';
+import { addressWith } from '../../../core/calm/query';
+import { FullListPage } from '../../calm/FullListPage';
+import { useI18n } from '../../i18n';
+import { usePulls } from './hooks';
+import { repoPath, Status } from './parts';
+import { type Item, PullLine, Switches, useRepoFilters } from './repoPulls';
+
+function Every({ org, repo }: { readonly org: string; readonly repo: string }) {
+  const { t } = useI18n();
+  const { values, query, filters, custom, set } = useRepoFilters(repo);
+  const { status, loadMore } = usePulls(org, query);
+  const ready = status.kind === 'ready';
+  const items: readonly Item[] = ready ? status.pulls.map((item) => ({ ...item, org })) : [];
+  return (
+    <FullListPage<Item>
+      title={t('repos.repo.list', { repo })}
+      back={{ to: addressWith(repoPath(org, repo), values), label: repo }}
+      listId="repos.pulls"
+      items={items}
+      getKey={(item) => item.id}
+      Row={PullLine}
+      text={(item) => `#${item.number} ${item.title} ${item.author} ${item.head}`}
+      searchLabel={t('repos.repo.search')}
+      filters={filters}
+      custom={custom}
+      ready={ready}
+      hasMore={ready && status.next !== null}
+      loading={ready && status.more}
+      failed={ready && status.failed}
+      onLoadMore={loadMore}
+      intro={
+        <>
+          <Switches query={query} set={set} />
+          {status.kind === 'error' && <Status status={status} />}
+        </>
+      }
+      empty={
+        status.kind === 'error' ? null : (
+          <p className="text-sm text-gray-600" data-testid="repos.repo.all.empty">
+            {status.kind === 'loading' ? t('repos.repo.loading') : t('repos.repo.empty')}
+          </p>
+        )
+      }
+      testId="repos.repo.all"
+    />
+  );
+}
+
+export function RepoListScreen() {
+  const { org, owner, name } = useParams() as { readonly org: string; readonly owner: string; readonly name: string };
+  return <Every org={org} repo={`${owner}/${name}`} />;
+}

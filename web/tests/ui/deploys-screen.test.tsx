@@ -19,6 +19,7 @@ import { AppEnvProvider } from '../../src/ui/shell/context';
 import { notification } from '../core/notifications/rows';
 import { taskWorld } from '../core/tasks/world';
 import { appStandIn } from './app-stand-in';
+import { readOn, toEnd } from './reach';
 
 afterEach(() => cleanup());
 
@@ -43,7 +44,8 @@ function mount(
   items: readonly unknown[],
   element: ReactNode,
   path: string,
-  request: () => Promise<unknown> = () => Promise.resolve({ items, next_before: null }),
+  request: (method: string, target: string) => Promise<unknown> = () =>
+    Promise.resolve({ items, next_before: null, total: items.length }),
 ) {
   const client = { request };
   const app = appStandIn({ store, tasks: { store, client, now: () => 0 }, userId: 'me', config: {} });
@@ -76,7 +78,7 @@ describe('the sub-page of the open deploy requests', () => {
   it('says that a failed first read failed with its reason, never that none waits, and reads again on "Reload"', async () => {
     let fail = true;
     const request = () =>
-      fail ? Promise.reject(new Error('offline')) : Promise.resolve({ items: [ITEM], next_before: null });
+      fail ? Promise.reject(new Error('offline')) : Promise.resolve({ items: [ITEM], next_before: null, total: 1 });
     mount(createStore(), '0190f000-0000-7000-8000-00000000000a', [], <DeploysScreen />, '/o/:org/deploys', request);
     expect(await screen.findByTestId('home.deploys.failed')).toHaveTextContent(
       /^The deploy requests could not be read: \S/,
@@ -99,7 +101,7 @@ describe('the sub-page of the open deploy requests', () => {
     const store = createStore();
     let fail = false;
     const request = () =>
-      fail ? Promise.reject(new Error('offline')) : Promise.resolve({ items: [ITEM], next_before: null });
+      fail ? Promise.reject(new Error('offline')) : Promise.resolve({ items: [ITEM], next_before: null, total: 1 });
     mount(store, '0190f000-0000-7000-8000-00000000000a', [], <DeploysScreen />, '/o/:org/deploys', request);
     await waitFor(() => expect(screen.getByTestId('home.deploys.open')).toHaveAttribute('href', ITEM.link));
     fail = true;
@@ -117,7 +119,7 @@ describe('the sub-page of the open deploy requests', () => {
     const client = {
       request: (_method: string, target: string) =>
         target.includes(A)
-          ? Promise.resolve({ items: [ITEM], next_before: null })
+          ? Promise.resolve({ items: [ITEM], next_before: null, total: 1 })
           : new Promise((resolve, reject) => (answerB = { resolve, reject })),
     };
     const store = createStore();
@@ -144,7 +146,33 @@ describe('the sub-page of the open deploy requests', () => {
     expect(screen.queryByText('No production deploy waits for your approval.')).toBeNull();
   });
 
-  it('tells a list it leads how many requests it read', async () => {
+  it('reads the next page as the list is scrolled, and again to where it stands after a new notice', async () => {
+    const at = (n: number) => {
+      const target = T1.slice(0, -2) + n.toString(16).padStart(2, '0');
+      return { ...ITEM, target, ref: `deploy:${target}:${R1}`, link: `/deploy/${target}/${R1}` };
+    };
+    const asked: string[] = [];
+    const request = (_method: string, target: string) => {
+      asked.push(target.split('?')[1]!);
+      const second = target.includes('before=');
+      const items = Array.from({ length: second ? 2 : 50 }, (_, index) => at(index + (second ? 50 : 0)));
+      return Promise.resolve({ items, next_before: second ? null : 'c1', total: 52 });
+    };
+    const store = createStore();
+    mount(store, '0190f000-0000-7000-8000-00000000000a', [], <DeploysScreen />, '/o/:org/deploys', request);
+    await waitFor(() => expect(screen.getAllByTestId('home.deploys.open').length).toBeGreaterThan(0));
+    expect(asked).toEqual(['limit=50']);
+    toEnd('home.deploys.page.rows');
+    readOn('home.deploys.page.rows');
+    await waitFor(() => expect(asked).toEqual(['limit=50', 'limit=50&before=c1']));
+    await waitFor(() => expect(screen.getByTestId('home.deploys.page.rows')).toHaveAttribute('data-total', '52'));
+    act(() => putPage(store, [notification('n1', { kind: 'deploy.attention' })], null));
+    await waitFor(() => expect(asked).toHaveLength(4));
+    expect(asked.slice(2)).toEqual(['limit=50', 'limit=50&before=c1']);
+    await waitFor(() => expect(screen.getByTestId('home.deploys.page.rows')).toHaveAttribute('data-total', '52'));
+  });
+
+  it("tells a list it leads the hub's number of the requests", async () => {
     const counted = vi.fn();
     mount(
       createStore(),

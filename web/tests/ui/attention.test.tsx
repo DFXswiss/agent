@@ -12,7 +12,7 @@ import { join } from 'node:path';
 import type { ReactNode } from 'react';
 import { createMemoryRouter, MemoryRouter, RouterProvider } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { TILE_FIELD, TILES } from '../../src/core/attention/tiles';
+import { shownTile, TILE_FIELD, TILES } from '../../src/core/attention/tiles';
 import { b64uDecode } from '../../src/core/encoding/b64u';
 import { fromUtf8 } from '../../src/core/encoding/bytes';
 import { openEvent } from '../../src/core/crypto/event';
@@ -41,7 +41,8 @@ import { arrange } from '../../src/ui/screens/home/AttentionGroup';
 import { AttentionItem } from '../../src/ui/screens/home/AttentionItem';
 import { AttentionBadge } from '../../src/ui/screens/home/Badge';
 import { RETRY_MS } from '../../src/ui/screens/home/WaitingBadge';
-import { HomeScreen, HomeSituationScreen, REQUESTS_LIMIT, shownTile } from '../../src/ui/screens/home/HomeScreen';
+import { HomeElsewhereScreen } from '../../src/ui/screens/home/ElsewhereScreen';
+import { HomeScreen, HomeSituationScreen, REQUESTS_LIMIT } from '../../src/ui/screens/home/HomeScreen';
 import { nav } from '../../src/ui/screens/home/nav';
 import { OTHER_ORGS_MS } from '../../src/ui/screens/home/Overview';
 import { NotificationText } from '../../src/ui/screens/notifications/text';
@@ -140,6 +141,7 @@ function mount(t: TaskWorld, path = `/o/${t.org}/situation`) {
     [
       { path: '/o/:org', element: <HomeScreen /> },
       { path: '/o/:org/situation', element: <HomeSituationScreen /> },
+      { path: '/o/:org/situation/organizations', element: <HomeElsewhereScreen /> },
       { path: '*', element: <p data-testid="elsewhere">elsewhere</p> },
     ],
     { initialEntries: [path] },
@@ -1315,29 +1317,34 @@ describe('model quota (ADR-081)', () => {
 });
 
 describe('agent tree', () => {
-  it('loads the agents when opened: main agent, subagents indented below their parent, the rest counted', async () => {
+  it('loads the newest agents when opened, subagents indented below their parent, and links all of them', async () => {
     const t = await world((w) => ({
       working: [item(w, 'w', { category: 'working', reason: 'subagents', subagents_total: 150, subagents_active: 1 })],
     }));
-    const session = (id: string, parent: string | null, depth: number, state: string, minute: number) => ({
+    const session = (id: string, parent: string | null, path: string, state: string, minute: number) => ({
       session: sessionRow(t, {
         session_id: id,
         task_id: 'w',
         parent_session_id: parent,
-        depth,
+        depth: path === '' ? 0 : path.split('.').length,
+        agent_path: path === '' ? null : path,
         state,
         created_at: at(minute),
       }),
-      transitions: [],
+      usage: null,
+      children: 0,
     });
-    t.client.on('GET /v1/tasks/w', () => ({
-      task: taskRow(t, { task_id: 'w', main_session_id: 'm' }),
+    // the hub's list: newest first, the ten asked for with the number of all; one parent is not among them
+    t.client.on('GET /v1/tasks/w/sessions', () => ({
       sessions: [
-        session('m', null, 0, 'working', 0),
-        session('s1', 'm', 1, 'working', 1),
-        session('s2', 'm', 1, 'stopped', 2),
-        session('s11', 's1', 2, 'idle', 3),
+        session('s911', 's91', '9.1.1', 'idle', 4),
+        session('s11', 's1', '1.1', 'idle', 3),
+        session('s2', 'm', '2', 'stopped', 2),
+        session('s1', 'm', '1', 'working', 1),
+        session('m', null, '', 'working', 0),
       ],
+      next_before: 'c1',
+      total: 151,
     }));
     mount(t, `/o/${t.org}?show=working`);
     // the agent tree is part of the entry's detail
@@ -1347,14 +1354,21 @@ describe('agent tree', () => {
     expect(toggle).toHaveTextContent('Show agents');
     fireEvent.click(toggle);
     expect(screen.getByTestId('attention.tree')).toHaveTextContent('Loading the agents…');
-    await waitFor(() => expect(screen.getAllByTestId('attention.tree.node')).toHaveLength(4));
+    await waitFor(() => expect(screen.getAllByTestId('attention.tree.node')).toHaveLength(5));
     expect(screen.getAllByTestId('attention.tree.node').map((node) => [node.textContent, node.dataset.depth])).toEqual([
       ['Main agentRunning', '0'],
       ['Subagent 1Running', '1'],
       ['Subagent 1.1Waiting', '2'],
       ['Subagent 2Finished', '1'],
+      ['Subagent 9.1.1Waiting', '3'],
     ]);
-    expect(screen.getByTestId('attention.tree.more')).toHaveTextContent('147 more');
+    // ten are shown, so ten are read; the rest stands on the task's page
+    expect(t.client.of('GET /v1/tasks/w/sessions').map((call) => call.target)).toEqual([
+      '/v1/tasks/w/sessions?limit=10',
+    ]);
+    const all = screen.getByTestId('attention.tree.all.show-all');
+    expect(all).toHaveTextContent('Show all 151');
+    expect(all).toHaveAttribute('href', `/o/${t.org}/t/w?tab=sessions`);
     fireEvent.click(toggle);
     expect(screen.queryByTestId('attention.tree')).toBeNull();
   });
@@ -1372,7 +1386,7 @@ describe('agent tree', () => {
         item(w, 'x', { category: 'done', reason: 'closed', since: today }),
       ],
     }));
-    t.client.on('GET /v1/tasks/d', () => ({ task: taskRow(t, { task_id: 'd', main_session_id: null }), sessions: [] }));
+    t.client.on('GET /v1/tasks/d/sessions', () => ({ sessions: [], next_before: null, total: 0 }));
     mount(t, `/o/${t.org}?show=done`);
     await waitFor(() => expect(screen.getAllByTestId('attention.item.detail.toggle')).toHaveLength(2));
     for (const task of ['d', 'x']) opened(task);
@@ -1659,6 +1673,45 @@ describe('the one overview of all tasks', () => {
     // what the situation means
     expect(infoTexts('home.situation.info')).toEqual(['A question or an approval of the agent']);
     expect(screen.getByTestId('home.situation.scope')).toHaveTextContent(/0 here, 2 in other organizations/);
+  });
+
+  it('shows ten of the other organizations and leads to the page of all, by situation or by person', async () => {
+    const t = await world(() => ({}));
+    const others = Array.from({ length: 12 }, (_, index) => `0190f000-0000-7000-8000-0000000001${index + 10}`);
+    const summary = { ...SUMMARY, open_working: 3 };
+    let known = false;
+    t.client.on('GET /v1/me/attention/summary', () => {
+      if (!known) throw new HubError('unavailable', 503);
+      return { total: summary, orgs: [t.org, ...others].map((org_id) => ({ org_id, summary })) };
+    });
+    for (const org of others)
+      t.client.on(`GET /v1/scopes/${org}/events`, () => ({ events: [], next_after: null, head: 0 }));
+    // before the numbers are known the page never says that there is none
+    mount(t, `/o/${t.org}/situation/organizations?show=working`);
+    expect(await screen.findByTestId('home.elsewhere.empty')).toHaveTextContent(/^Loading/);
+    cleanupAll();
+    known = true;
+    const router = mount(t, `/o/${t.org}/situation?show=working`);
+    const toggle = await screen.findByTestId('overview.elsewhere.toggle', {}, { timeout: 4000 });
+    expect(toggle).toHaveTextContent(/^In other organizations \(12\)$/);
+    fireEvent.click(toggle);
+    expect(screen.getAllByTestId('overview.elsewhere.org')).toHaveLength(10);
+    const all = screen.getByTestId('overview.elsewhere.all.show-all');
+    expect(all).toHaveTextContent('Show all 12');
+    expect(all).toHaveAttribute('href', `/o/${t.org}/situation/organizations?show=working`);
+    fireEvent.click(all);
+    expect(await screen.findByTestId('home.elsewhere')).toHaveAttribute('data-calm-page', 'full-list');
+    expect(screen.getByTestId('home.elsewhere.of')).toHaveAttribute('data-of', 'working');
+    expect(screen.getByTestId('home.elsewhere.back')).toHaveAttribute('href', `/o/${t.org}/situation?show=working`);
+    expect(screen.getAllByTestId('overview.elsewhere.org').map((node) => node.dataset.org)).toEqual(others);
+    expect(screen.getByTestId('home.elsewhere.count')).toHaveTextContent(/^12 entries$/);
+    // the open tasks of the view by person: its own numbers, its own rows and its own way back
+    await act(() => router.navigate(`/o/${t.org}/situation/organizations?by=person`));
+    expect(screen.getByTestId('home.elsewhere.of')).toHaveAttribute('data-of', 'person');
+    expect(screen.getByTestId('home.elsewhere.back')).toHaveAttribute('href', `/o/${t.org}/people`);
+    // no other organization has a task of the situation
+    await act(() => router.navigate(`/o/${t.org}/situation/organizations?show=paused`));
+    expect(screen.getByTestId('home.elsewhere.empty')).toHaveTextContent('No other organization has such a task.');
   });
 
   it('loads the counters again every half minute and after a reconnect', async () => {
@@ -2237,7 +2290,11 @@ const deployItem = (wg: string) => ({
 describe('the open deploy requests at the head of "Needs a decision" (ADR-849 section 7)', () => {
   it('lists them first and counts them as entries, so the list does not say nothing waits', async () => {
     const t = await world();
-    t.client.on(`GET /v1/orgs/${t.org}/deploy-attention`, () => ({ items: [deployItem(t.wg)], next_before: null }));
+    t.client.on(`GET /v1/orgs/${t.org}/deploy-attention`, () => ({
+      items: [deployItem(t.wg)],
+      next_before: null,
+      total: 1,
+    }));
     mount(t, `/o/${t.org}/situation?show=decision`);
     const group = screen.getByTestId('attention.group.situation:decision');
     const row = await within(group).findByTestId('home.situation.deploys.list.item');

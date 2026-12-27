@@ -4,10 +4,10 @@
 // task overview of the organization (the situation view shares the row's columns, `TaskEntry`, KOR-39).
 //
 // Volume (ADR-086 section 1): list rows and board cards use the same `WindowedList` window, which brings further rows
-// by itself while the reader scrolls; only the grouped list, and a page that shows something below the list (`byHand`),
-// still have controls for them (`tests/scripts/ten-entries/`). Titles, owners and attention records come from one
-// selector each for the list (`useRowInfo` plus the attention map); rows are memoized on their content. The title
-// search loads at most `SCAN_PAGES` further pages per request and then says how many tasks were searched (`scan.ts`);
+// by itself while the reader scrolls; only the grouped list still has controls for them (`tests/scripts/ten-entries/`).
+// Titles, owners and attention records come from one selector each for the list (`useRowInfo` plus the attention map);
+// rows are memoized on their content. The title search loads at most `SCAN_PAGES` further pages per request and then
+// says how many tasks were searched (`scan.ts`);
 // "My tasks" is a hub filter of the list key (`core/tasks/filters.ts`), complete without a scan.
 import '../../../core/i18n/lazy/home';
 import { type ReactNode, type RefObject, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
@@ -62,7 +62,7 @@ import {
   taskRowAttributes,
 } from './TaskItem';
 import type { AppSession } from '../../../core/account/session';
-import type { TaskRow } from '../../../core/store/slices/tasks';
+import { orgScope, type TaskRow } from '../../../core/store/slices/tasks';
 import type { StoreState } from '../../../core/store/store';
 import { type DragState, isPending, placeOf } from '../../../core/work/dnd';
 import { taskWords } from '../../../core/work/label';
@@ -132,6 +132,9 @@ export interface TaskTableProps {
   /** A landing page (ADR-796 C3): only the first `limit` rows, in the overview list of the calm building blocks, with
    *  no window, no "Load more" and no search status; the full list is the sub-page's. */
   readonly limit?: number;
+  /** The first `limit` tasks of the whole organization `org` in one read of the hub (`orgScope`), not `limit` of every
+   *  workgroup; `wgs` are then all its readable workgroups. */
+  readonly whole?: boolean;
   /** The card's frame around the table of the layout `list` (default); without it the table stands in a card of the
    *  caller (the tiles of Home). */
   readonly card?: boolean;
@@ -141,8 +144,6 @@ export interface TaskTableProps {
   readonly preview?: boolean;
   /** The card table's time column as "Since" (Home's "Waiting for you", `TaskCardTable`). */
   readonly since?: boolean;
-  /** The page shows something below the list: rows come on request only (`WindowedList`, an open place). */
-  readonly byHand?: boolean;
   /** The task's key before its title (`#n`, work management on); Home's cards leave it out, as the prototype. */
   readonly taskKeys?: boolean;
 }
@@ -439,12 +440,12 @@ export function TaskTable({
   layout = 'compact',
   boardCounts,
   limit,
+  whole = false,
   card = true,
   owner = false,
   preview = false,
   since = false,
   taskKeys = true,
-  byHand = false,
 }: TaskTableProps) {
   const { app } = useAppEnv();
   const { t, error } = useI18n();
@@ -454,7 +455,8 @@ export function TaskTable({
   const several = orgList.length > 1;
   // the same array while the workgroups are the same (the lists load again only when they or the state change)
   const wgsKey = JSON.stringify(wgs);
-  const lists = useMemo(() => JSON.parse(wgsKey) as string[], [wgsKey]);
+  const readable = useMemo(() => JSON.parse(wgsKey) as string[], [wgsKey]);
+  const lists = useMemo(() => (whole && readable.length > 0 ? [orgScope(org)] : readable), [whole, org, readable]);
   const query = useMemo(
     () => ({ org, wgs: lists, state, search, githubOrg, githubRepo, columns, query: queryPart }),
     [org, lists, state, search, githubOrg, githubRepo, columns, queryPart],
@@ -490,8 +492,8 @@ export function TaskTable({
   // its state, status, urgency or person (a row does not carry its attention record, and whose task it is the hub
   // decides for the reader, so the store cannot move it between such lists itself; ADR-108, `hubDecides`)
   const selectSignature = useMemo(
-    () => selectCountsSignature(hubDecides(state) ? lists.join(',') : ''),
-    [state, lists],
+    () => selectCountsSignature(hubDecides(state) ? readable.join(',') : ''),
+    [state, readable],
   );
   const signature = useStore(selectSignature, app.store);
   const seen = useRef(signature);
@@ -703,7 +705,6 @@ export function TaskTable({
             newest="start"
             page={PAGE_SIZE}
             maxRows={LIST_MAX_ROWS}
-            byHand={byHand}
             testId="tasks.list"
             hasMore={hasMore}
             loading={view.busy}
@@ -736,7 +737,6 @@ export function TaskTable({
           newest="start"
           page={PAGE_SIZE}
           maxRows={LIST_MAX_ROWS}
-          byHand={byHand}
           testId="tasks.list"
           rowAttributes={taskRowAttributes}
           hasMore={hasMore}

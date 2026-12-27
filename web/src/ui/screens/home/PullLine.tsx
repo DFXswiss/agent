@@ -10,8 +10,9 @@
 // read it, and since when - the reason the task's attention text `blocked/conflict_untold` points to. A merged link
 // whose reviews or fixes are still owed shows "merged, review pending" or "merged, fix pending" (ADR-1153,
 // `pulls/Obligation`). At most
-// `LINE_MAX` links are named (ADR-086 section 1), the rest of the
-// hub's number are counted with a link to the task's "Pull requests" tab (the windowed list of all of them).
+// `LINE_MAX` links are named (ADR-086 section 1); with more of them one link with the
+// hub's number leads to the task's "Pull requests" tab (the windowed list of all of them).
+import '../../../core/i18n/lazy/calm';
 import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { formatNumber } from '../../../core/i18n';
@@ -163,7 +164,6 @@ export function PullLine({
     if (load) void loadLinks(app.tasks, org, task.wg_id, task.task_id);
   }, [app, org, task.wg_id, task.task_id, load, count, open]);
   if (!load || links.length === 0) return null;
-  const more = count - LINE_MAX;
   return (
     <div className="flex flex-col gap-1 px-2 pb-2 text-sm">
       <ul className="flex flex-col gap-1" aria-label={t('pulls.tab')} data-testid="attention.pulls">
@@ -171,14 +171,14 @@ export function PullLine({
           <PullEntry key={`${link.epoch} ${link.tag}`} org={org} link={link} writer={writer} />
         ))}
       </ul>
-      {more > 0 && (
+      {count > LINE_MAX && (
         <Link
           className="inline-flex min-h-11 items-center self-start text-blue-800 underline"
           to={`/o/${encodeURIComponent(org)}/t/${encodeURIComponent(task.task_id)}?tab=pulls`}
           data-testid="attention.pulls.more"
-          data-count={more}
+          data-count={count}
         >
-          {t('pulls.line.more', { count: formatNumber(more, locale) })}
+          {t('calm.overview.show-all', { count: formatNumber(count, locale) })}
         </Link>
       )}
     </div>
