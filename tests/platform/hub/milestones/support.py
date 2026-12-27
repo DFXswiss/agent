@@ -137,15 +137,15 @@ class Board:
         owner.execute(
             "INSERT INTO hub.milestone (id, org_id, wg_id, responsible_id, target_day, target_zone, due_at,"
             " cancelled_at, cancelled_by, created_at, created_by, updated_at, updated_by)"
-            " SELECT gen_random_uuid(), %(org)s, CASE WHEN n %% 2 = 0 THEN %(wg)s::uuid END, %(user)s, '2026-12-01',"
+            " SELECT id, %(org)s, CASE WHEN n %% 2 = 0 THEN %(wg)s::uuid END, %(user)s, '2026-12-01',"
             " 'UTC', '2026-12-02', %(at)s, %(user)s, %(at)s, %(user)s, %(at)s - n * interval '1 minute', %(user)s"
-            " FROM generate_series(1, %(count)s::integer) AS n",
+            " FROM unnest(%(ids)s::uuid[]) WITH ORDINALITY AS given(id, n)",
             {
+                "ids": [new_id() for _ in range(count)],
                 "org": self.org,
                 "wg": self.wg,
                 "user": self.scene.admin.id,
                 "at": self.now() - timedelta(days=1),
-                "count": count,
             },
         )
 

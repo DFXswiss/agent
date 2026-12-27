@@ -143,7 +143,9 @@ def test_the_list_at_its_upper_limit_answers_every_call_within_100_ms(
     assert first["counts"] == {**each, "live": live, "ended": ended, "all": live + ended}
     preview = call(QUERIES["preview"])
     assert [item["state"] for item in preview["items"]] == ["at_risk"] * 10
-    assert preview["counts"] == first["counts"]  # the filtered list's total is `counts.at_risk`
+    # the filtered list's total is `counts.at_risk`; every second milestone of `ended_before` is the workgroup's
+    in_wg = ENDED + OLDER // 2
+    assert preview["counts"] == {**each, "live": live, "ended": in_wg, "all": live + in_wg}
     shown = first["items"][0]["figures"]
     half = service.PRS_MAX // 2
     assert shown["prs"] == {"total": 2 * half, "merged": half, "closed": 0, "missing": 0, "open": half}
