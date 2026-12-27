@@ -104,6 +104,7 @@ The community tables (`community_*`, migration 0014) are specified in `14-commun
   - Notes: a confirmed or active row holds `bundle_ct` or `user_ct`; an own-identity row has `cert` and `gen` and no `bundle_ct`; `gen` counts per user (`max+1`), so an own-identity row is revoked (`unclaimed`), never deleted
   - Partial index `agent_revoked_device` (`device_id`, `revoked_at`) WHERE `state` = 'revoked' AND `session_id` IS NOT NULL: the withdrawn session orchestrators of a device, by their revocation.
     It serves `orchestrators` of the device state (`agent_hub.agents.orchestrator.pending`), which names the newest of them so the device deletes the state it keeps of them (ADR-940 §7); built concurrently, hub migration `20261224160720_agent_revoked_device`.
+  - Partial index `agent_user_live` (`user_id`, `created_at` DESC, `id` DESC) WHERE `state` in (`confirmed`,`active`): the live agents of a user, for the page and the total of `GET /v1/me/agents?state=live`; built concurrently, hub migration `20261226103100_agent_user_live`.
 - Table: `request_nonce`
   - Columns: (`key_id`,`nonce`) PK, `seen_at`
   - Notes: rows older than 600 s leave the table by the job `request_nonce.purge` (a reuse past the window replaces its row); from E-66 until decision B they moved to `request_nonce_removed` (§2.10); the replay check reads only this live table; columns `owner_kind` text NULL CHECK in (`device`,`user`,`session`,`hub`,`none`) and `owner_id` uuid NULL (`20261210092541_removed_archives`, backfilled;
@@ -1627,7 +1628,8 @@ The backup exports none of them: a restored hub projects its audit again.
   - Keys: UNIQUE (`repo_id`) WHERE `ended_at` IS NULL; UNIQUE (`repo_id`, `night`) WHERE `night` IS NOT NULL; index (`org_id`, `created_at` DESC, `id` DESC); index (`repo_id`, `number`) WHERE `number` IS NOT NULL (since `20261227030000_measuring_changes`)
   - Notes: one measuring run of a core repository at one commit of develop, by the hub's clock or by hand (`agent_hub.measuring`); `commit_sha` and `number` are the commit and the pull request it ended with, by which the hub knows that pull request (`agent_hub.prflow.measured`).
     `head` is the head of develop at the start as `core_branch.lists_sha` holds it, and `lists` the blob IDs of its two lists there: the VMs are planned from exactly these.
-    Never deleted (E-66); every overwrite of the four tables is kept by `hub.keep_row()`.
+    `beside` uuid[] are the core repositories its VMs need next to the measured one, `beside_heads` text[] the head of develop of each at the start, as many (since `20261227073000_measuring_sources`).
+    Never deleted (E-66); every overwrite of the five tables is kept by `hub.keep_row()`, that of `measuring_source` without its links.
 - Table: `measuring_job` (same migration; `kind` since `20261226132000_measuring_job_kinds`, the placement since `20261226190000_measuring_placements`)
   - Columns: `id` PK, `org_id`, `run_id` → `measuring_run`, `kind` (`test`, `time`, `enter`), `state` (`waiting`, `placed`, `done`, `unfinished`), `attempts`, `losses` (0-2), `cores`, `seconds`, `device_id` NULL, `reason` NULL, `placed_at` NULL, `claim` uuid and `started_at` (both or none), `session_id` uuid NULL, `refused` uuid[], `refused_at` NULL, `waits_since`, `ended_at` NULL
   - Keys: index (`run_id`); index (`seconds` DESC, `id`) WHERE `state` = 'waiting'; index (`device_id`) WHERE `state` = 'placed'
@@ -1635,6 +1637,11 @@ The backup exports none of them: a restored hub projects its audit again.
     A device that refuses the VM before it exists costs no loss; `refused` keeps it out for a while.
     `claim` is the ID the device gave its start: another one is a runner that restarted, so its VM is lost.
     `session_id` is the session the newest placement was made for, whose workgroup the device serves and to which the VM is billed.
+- Table: `measuring_source` (migration `20261227073000_measuring_sources`)
+  - Columns: (`job_id` → `measuring_job`, `placement`) PK, `org_id`, `wanted`, `asked_at`, `links` jsonb NULL, `fetched_at` NULL
+  - Keys: index (`asked_at`) WHERE `wanted`; index (`fetched_at`) WHERE `links` IS NOT NULL
+  - Notes: the source a VM of a run waits for: `wanted` until the job `measuring.source` has fetched GitHub's short-lived `links`, one per repository (`agent_hub.measuring.sources`).
+    The job empties the links after two minutes; they are in no history row and not in the export.
 - Table: `measuring_setting` (migration `20261226190000_measuring_placements`)
   - Columns: `org_id` PK, `task_id` → `task`, `free_percent` (0-90), `set_by`, `set_at`
   - Notes: the fixed task the VMs of the organization's runs belong to and are billed to, and the share of every device's VM memory they leave free; without a row no run starts.
@@ -2413,7 +2420,8 @@ The backup exports none of them: a restored hub projects its audit again.
     `policy_tasks` jsonb array NULL, `policy_tools` jsonb array NULL, `policy_set_at`, `policy_set_by`, `created_at`, `created_by`, `updated_at`, `updated_by`, `revoked_at` NULL, `revoked_by` NULL (both or neither);
     `vm_task_id` NULL, `vm_until` NULL, `vm_set_at` NULL, `vm_set_by` NULL - the owner's release of the item into the work and test VMs of one task (ADR-904 decision 3, hub migration `20261211035859_vault_vm_release`; CHECK `vault_item_vm_release`: `vm_task_id`, `vm_until` and `vm_set_by` all set or all NULL; `vm_set_at` the last change);
     `vm_confirm` boolean NOT NULL DEFAULT false, `vm_sessions` uuid[] NOT NULL DEFAULT empty - the owner's optional confirmation per session of SSH forwarding with the release and the sessions confirmed since, at most 16, the newest kept (ADR-904 decision 9, hub migration `20261211055448_vault_ssh_confirm`; CHECK `vault_item_vm_confirm`: both empty or false without a release;
-    a new release or its end empties them); `send_confirm_by` uuid NULL - the user every `telegram.send` with the item waits for while the owner's confirmation per message is on (ADR-904 decision 8, hub migration `20261211193612_vault_telegram`; NULL: off); index (`scope`, `scope_id`, `created_at` DESC, `id` DESC) for the keyset pages of `GET /v1/vault/items`, GIN (`policy_wgs`)
+    a new release or its end empties them); `send_confirm_by` uuid NULL - the user every `telegram.send` with the item waits for while the owner's confirmation per message is on (ADR-904 decision 8, hub migration `20261211193612_vault_telegram`; NULL: off);
+    index (`scope`, `scope_id`, `created_at` DESC, `id` DESC) for the keyset pages of `GET /v1/vault/items`, index `vault_item_counted` (`scope`, `scope_id`, `revoked_at`) for the exact figures of a collection on each of them (built concurrently, hub migration `20261227070100_vault_item_counted`), GIN (`policy_wgs`)
   - Notes: an item of the agent vault (ADR-101, hub migration `20261210225037_vault_items`): the sealed record of `04-crypto.md` §4.4a as sent and the routing metadata only - its collection (`cred` and the owner: a personal collection under the owner's `CK`, ADR-904 decision 2;
     `wg`/`org` and that scope under its `WK`/`OK`), kind, version, key epoch, expiry, policy (`NULL`: every task or tool) and revocation; name, purpose, tags and fields stay in `ct`.
     The writer may select, insert and update, never delete: a revocation is a mark (E-66); every update keeps the old values without `ct` in `row_history`, selected by the collection (`cred`: its owner).
