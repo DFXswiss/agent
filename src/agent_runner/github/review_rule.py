@@ -433,7 +433,7 @@ async def facts(
             read_sync, api, repo, number, head, model=need.model, fallback=need.fallback, **named
         )
     except Transient as transient:
-        raise transient.error from None
+        raise transient.taken() from None
 
 
 async def refusal(

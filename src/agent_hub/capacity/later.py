@@ -64,7 +64,9 @@ its `close`, so it needs to ask for nothing; should this process stop before the
 of its placement ends them, as when no `close` came at all.
 
 Every wait keeps its end (`starts.BACKSTOP`): a ticket past it whose polls meet a held lock all the time is ended by
-`left` itself once the worker had `GRACE` to judge it.
+`left` itself once the worker had `GRACE` to judge it. While a rollout holds the caller's device closed `left` marks the
+ticket and names `rollout` as a judgement does (`starts._rollout`), so neither the hub nor the runner ends the start for
+the time of the rollout.
 """
 
 from __future__ import annotations
@@ -284,13 +286,14 @@ def _left_open(  # noqa: PLR0911 - placed, refused, ended and waiting tickets an
     if judged is not None and judged.final and now - judged.at <= starts.RETRY:
         db.execute(VOID_SQL, (seq,))
         return starts._end(db, seq, reason, judged.answer, now)
-    if reason in starts.BOUNDED and now - since >= starts.BACKSTOP + GRACE:
+    rollout, counted_from = starts._rollout(db, seq, since, now)
+    if reason in starts.BOUNDED and now - counted_from >= starts.BACKSTOP + GRACE:
         most = None if req.kind == "run" or placed else starts.source_max(db, device)
         answer = starts.waited(most, disk_need, req.cpus, now - since, reason)
         return starts._end(db, seq, reason, answer, now)
     db.execute(KEEP_SQL, (lease, seq))
     held_back = None if judged is None else judged.answer.get(HELD_BACK)
-    return waits(req, reason, held_back, poll_ms=_poll_ms(now, created, retry))
+    return {**waits(req, reason, held_back, poll_ms=_poll_ms(now, created, retry)), **rollout}
 
 
 def _poll_ms(now: datetime, created: datetime, retry: datetime) -> int:

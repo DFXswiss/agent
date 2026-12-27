@@ -9,6 +9,7 @@ Spec: `docs/platform/spec/03-api.md` section 6.1, `docs/platform/spec/13-work-vm
 - A `close` that meets its ticket's held row gets the same answer: the hub ends the ticket and its placement right after that transaction, and the runner, which reads no answer to its `close`, asks nothing more.
 - With the switch `work_vm_anywhere` off, the `poll` of a closed ticket whose VM started on a placement gets `waiting` with `poll_after_ms` 250 while another transaction holds the ticket's row, and the hub's worker or the next poll settles the placement.
 - The answer `waiting` with `poll_after_ms` is no judgement: it carries the `held_back` (ML-16) of the ticket's last judgement when the hub made that one after an answer, so no answer gave it yet; else it carries none and the runner keeps the last one it got.
+- While a release request holds the caller's device closed, this answer to an open ticket whose row is free carries `rollout` as a judgement does (`PR-3021-WORK-START-ROLLOUT.md`), so a start whose polls meet a held lock is not ended for the rollout either.
 - A final answer the hub found after an answer (`impossible`) comes with one of the next polls, in its form of before.
 - The hub decides the time (rule E-76): today 250 ms for a new ticket, then as long again as the ticket is old, and 2,000 ms from that age on and for every ticket that was judged and waits for room.
   The runner asks the same ticket again after that time, never later than after its usual interval of 2 s and never sooner than after 50 ms.

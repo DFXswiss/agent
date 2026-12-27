@@ -45,7 +45,7 @@ from tests.platform.hub.capacity.test_moves import ROOM, Moves
 from tests.platform.hub.capacity.test_run_placement import operation, run
 from tests.platform.hub.capacity.test_run_placement import placed as run_placed
 from tests.platform.hub.capacity.test_work_start import PATH, waits
-from tests.platform.hub.capacity.test_work_start_disk import sized
+from tests.platform.hub.capacity.test_work_start_disk import rollout, sized
 from tests.platform.hub.capacity.test_work_start_placed import announced
 from tests.platform.hub.capacity.test_work_start_room_elsewhere import started_run
 from tests.platform.hub.conftest import HubDatabase
@@ -521,6 +521,36 @@ def test_a_wait_ends_although_every_poll_meets_the_held_lock(scene: Moves, kind:
         assert (answer["state"], answer["reason"]) == (starts.IMPOSSIBLE, starts.WAIT)
     later.wait()
     assert found.row("closed_at IS NOT NULL") == (True,)
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_a_wait_during_a_rollout_is_not_ended_although_every_poll_meets_the_held_lock(scene: Moves, kind: str) -> None:
+    """PR 3021 holds without a judgement as well: the answer names the rollout, so the runner keeps waiting, and the
+    backstop counts from the last answer of the rollout."""
+    found = start(scene, kind)
+    with held(scene):
+        found.post()
+    later.wait()
+    scene.desk.execute("UPDATE hub.run_placement SET state = 'cancelled', reason = 'lost', ended_at = created_at")
+    scene.desk.execute("UPDATE hub.work_placement SET state = 'cancelled', reason = 'lost', ended_at = created_at")
+    waiting = "UPDATE hub.work_start SET target = NULL, granted_at = NULL, reason = 'disk', retry_at = %s"
+    scene.desk.execute(waiting, scene.now())
+    rollout(scene, scene.short, scene.room)
+    end = int((starts.BACKSTOP + later.GRACE).total_seconds())
+    with held(scene):
+        for _ in range(3):
+            scene.desk.hub.clock.advance(end + 1)
+            answer = found.post().json()
+            assert (later.POLL_AFTER in answer, answer.get("rollout")) == (True, True)
+        rollout(scene, scene.short, scene.room, closed=False)
+        scene.desk.hub.clock.advance(end - 1)
+        answer = found.post().json()
+        assert later.POLL_AFTER in answer
+        assert "rollout" not in answer
+        scene.desk.hub.clock.advance(1)
+        answer = found.post().json()
+        assert (answer["state"], answer["reason"]) == (starts.IMPOSSIBLE, starts.WAIT)
+    later.wait()
 
 
 # --- a close beside a judgement --------------------------------------------------------------------------------------

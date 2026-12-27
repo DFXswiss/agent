@@ -84,7 +84,18 @@ from agent_runner.vm.capacity import (
 )
 from agent_runner.vm.lima import Lima, LimaError, blocking, settled
 from agent_runner.vm.pool import warm_pool_named, warm_pool_unreadable
-from agent_runner.workvm import accounts, firewall, image, lifetime, records, resultfiles, test_rule, volume, work_cap
+from agent_runner.workvm import (
+    accounts,
+    firewall,
+    image,
+    lifetime,
+    records,
+    resultfiles,
+    runkeep,
+    test_rule,
+    volume,
+    work_cap,
+)
 from agent_runner.workvm.browser import Browsers, BrowserSettings
 from agent_runner.workvm.browser_live import Link, LiveStreams, spawn_process
 from agent_runner.workvm.image import base_suffix
@@ -163,6 +174,7 @@ def runs_of(context: Any, workvms: WorkVms) -> TestRuns:
             log=deps.log,
             policy=deps.run_files,
         ),
+        keep=runkeep.Folder(directory=resultfiles.directory(context.config.tmp_dir), log=deps.log),
     )
     setattr(context, RUNS_ATTRIBUTE, runs)
     return runs
@@ -394,10 +406,11 @@ class HubLink:
         (contracts/changes/WORK-DISK.md) ends the start at once with the hub's message: for good with the reason `disk`
         (no device the session may use can ever hold the VM's disk), retryable with `wait` (the hub's backstop ended
         this ticket's wait). The state `grant_yield` (`manager.GRANT_YIELD`) is a grant with the hub's order to give the
-        ready agent pool's disk to the start. An answer that names why the start waits (`held_back`, ML-16) or how
-        soon to ask again (`poll_after_ms`, ML-19) is handed on with its state and these fields alone
-        (`manager._hub_held`, `manager.poll_after`), and the answer `placed` with its placement (ML-18,
-        `placed_source`); every other answer as its state."""
+        ready agent pool's disk to the start. An answer that names why the start waits (`held_back`, ML-16), how soon
+        to ask again (`poll_after_ms`, ML-19) or that a rollout holds the device closed (`rollout`, PR 3021) is handed
+        on with its state and these fields alone (`manager._hub_held`, `manager.poll_after`,
+        `WorkVms._central_start`), and the answer `placed` with its placement (ML-18, `placed_source`); every other
+        answer as its state."""
         try:
             result = await self.post("/v1/device/work-start", body)
         except HubTransportError:
@@ -424,11 +437,12 @@ class HubLink:
             )
         if state == PLACED:  # the VM is on the device the hub chose: the answer goes on with its placement (ML-18)
             return {name: result.get(name) for name in ("state", *PLACEMENT_FIELDS)}
-        named: dict[str, Any] = {}
-        if isinstance(result.get("held_back"), Mapping):
-            named["held_back"] = result["held_back"]
+        held = result.get("held_back")
+        named: dict[str, Any] = {"held_back": held} if isinstance(held, Mapping) else {}
         if POLL_AFTER in result:
             named[POLL_AFTER] = result[POLL_AFTER]
+        if result.get("rollout") is True:
+            named["rollout"] = True
         return {"state": state, **named} if named else state
 
     async def guest_link(self, vm: WorkVm) -> GuestGrant | None:
