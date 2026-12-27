@@ -9,6 +9,7 @@ Red on the old state: no route and no record; the comment `/agent-ci run` was th
 from __future__ import annotations
 
 from datetime import timedelta
+from typing import Any
 
 import pytest
 
@@ -339,6 +340,40 @@ def test_a_page_of_the_starts_holds_the_named_limit_and_the_total(
     for value in ("0", "51", "x", "", "9" * 5000):
         status, body = listed(checkpoints, writer, 57, limit=value, checked=False)
         assert (status, body["detail"]["pointers"]) == (400, ["/limit"]), value[:9]
+
+
+def test_a_page_of_the_starts_and_its_total_are_one_snapshot(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A start that commits on another connection between the page and the count is in neither of them; the next read
+    has it in both."""
+    writer = checkpoints.scene.writer
+    reviewed(checkpoints, 57)
+    status, made = ask(checkpoints, writer, 57)
+    assert status == 200, made
+    original = store.list_starts
+    meanwhile: list[str] = []
+
+    def written_between(connection: Any, *args: Any, **kwargs: Any) -> dict[str, Any]:
+        execute = connection.execute
+
+        def then_write(query: Any, *more: Any, **named: Any) -> Any:
+            found = execute(query, *more, **named)
+            if query == store.OF_PULL:
+                meanwhile.extend(copies(checkpoints, made["id"], 1))
+            return found
+
+        with monkeypatch.context() as patch:
+            patch.setattr(connection, "execute", then_write)
+            return original(connection, *args, **kwargs)
+
+    with monkeypatch.context() as patched:
+        patched.setattr(store, "list_starts", written_between)
+        page = listed(checkpoints, writer, 57)[1]
+    assert len(meanwhile) == 1
+    assert ([item["id"] for item in page["starts"]], page["total"]) == ([made["id"]], 1)
+    after = listed(checkpoints, writer, 57)[1]
+    assert ([item["id"] for item in after["starts"]], after["total"]) == ([made["id"], *meanwhile], 2)
 
 
 def test_the_query_of_the_list_is_checked(checkpoints: Checkpoints) -> None:

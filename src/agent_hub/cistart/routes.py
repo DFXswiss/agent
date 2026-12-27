@@ -5,7 +5,7 @@
   once; a refusal of the hub's own facts is audited in a transaction of its own (`store.Refused`).
 - `GET /v1/workgroups/{wg}/ci-starts?repo=<owner>/<name>&number=<n>[&before=<start>][&limit=<n>]` (`wg:read`): one
   page of the starts of a pull request, newest first, `store.SHOWN` without `limit`, at most `store.SHOWN_MAX`, with
-  the total of its starts.
+  the total of its starts, both from one snapshot.
 - `GET /v1/device/ci-starts` and `POST /v1/device/ci-starts/{start}` (`device:wg`): the open starts of the workgroups
   the device is assigned to and the one end of each by its CI controller (`agent_runner.ci.starts`).
 
@@ -76,7 +76,9 @@ def _limit(limit: str | None) -> int:
 def _starts(
     context: HubContext, user: UUID, wg: UUID, pull: tuple[str, int], *, before: UUID | None, limit: int
 ) -> dict[str, Any]:
-    with context.pool.connection() as connection:
+    # one snapshot for the page and its total
+    with context.pool.connection() as connection, connection.transaction():
+        connection.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
         now = context.clock()
         return store.list_starts(
             connection, user, wg, repo=pull[0], number=pull[1], now=now, before=before, limit=limit
