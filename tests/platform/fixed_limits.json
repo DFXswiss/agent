@@ -155,7 +155,6 @@
    "limits": "external"
   },
   "src/agent_hub/github_budgets/quota.py": {
-   "MAX_IDENTITIES": "answer",
    "MAX_STEPS": "answer",
    "limit": "external"
   },

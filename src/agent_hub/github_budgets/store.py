@@ -135,11 +135,12 @@ _SHARE_LEFT = "GREATEST(LEAST(h.remaining_min::float8 / h.rate_limit, 1), 0)"
 HOUR_UPSERT = (
     "INSERT INTO hub.github_budget_hour AS h (identity, resource, hour, rate_limit, remaining_min,"
     " counted_write, counted_read, counted_background, held_write, held_read, held_background,"
-    " longest_write, longest_read, longest_background, limit_live, share_min)"
-    " SELECT i, r, t, l, m, cw, cr, cb, hw, hr, hb, lw, lr, lb, v, s FROM"
+    " longest_write, longest_read, longest_background, limit_live, share_min, hub_share_min)"
+    " SELECT i, r, t, l, m, cw, cr, cb, hw, hr, hb, lw, lr, lb, v, s, o FROM"
     " unnest(%s::text[], %s::text[], %s::timestamptz[], %s::integer[], %s::integer[], %s::bigint[], %s::bigint[],"
     " %s::bigint[], %s::bigint[], %s::bigint[], %s::bigint[], %s::integer[], %s::integer[], %s::integer[],"
-    " %s::boolean[], %s::float8[]) AS u(i, r, t, l, m, cw, cr, cb, hw, hr, hb, lw, lr, lb, v, s)"
+    " %s::boolean[], %s::float8[], %s::float8[])"
+    " AS u(i, r, t, l, m, cw, cr, cb, hw, hr, hb, lw, lr, lb, v, s, o)"
     " ON CONFLICT (identity, resource, hour) DO UPDATE SET"
     # the limit and remaining of one word, the one that named the highest consumption (`_PEAK`); a limit and
     # remaining only an older word set (`limit_live` false) are replaced, never kept or compared; a row of an older
@@ -149,6 +150,7 @@ HOUR_UPSERT = (
     " limit_live = h.limit_live OR EXCLUDED.limit_live,"
     # LEAST passes over NULL: a row from before the column counts with the word it kept
     " share_min = LEAST(h.share_min, CASE WHEN h.limit_live THEN " + _SHARE_LEFT + " END, EXCLUDED.share_min),"
+    " hub_share_min = LEAST(h.hub_share_min, EXCLUDED.hub_share_min),"
     " counted_write = h.counted_write + EXCLUDED.counted_write,"
     " counted_read = h.counted_read + EXCLUDED.counted_read,"
     " counted_background = h.counted_background + EXCLUDED.counted_background,"
@@ -168,7 +170,9 @@ or lowered the limit within the hour (`capacity.Hour`). A row of an older word o
 counts and holds; as a new row it takes the old word's limit as both limit and remaining, so it names no consumption
 it did not see, and the first word whose window touches the hour replaces them. `share_min` is the lowest share left of
 every word whose window touches the hour (migration `20261227150750_github_quota_shares`): when the limit rises within
-the hour, the word with the highest consumption can have requests left although an earlier one had none."""
+the hour, the word with the highest consumption can have requests left although an earlier one had none.
+`hub_share_min` is the same of the words of the hub's own clients alone whose window had not ended when they came (same
+migration): the hub writes no minutes, so only this tells its hour from one an idle executor's word touches."""
 
 
 LIMIT_CHANGE = (
@@ -318,6 +322,7 @@ class _Pass:
 
     def __init__(self) -> None:
         self.hours: dict[_Key, tuple[int, int, tuple[int, ...], bool, float | None]] = {}
+        self.hub_shares: dict[_Key, float] = {}
         self.limits: dict[_Key, int] = {}
         self.calls: dict[tuple[str, str, datetime, str, str, str], int] = {}
         self.sessions: list[tuple[str, str, datetime, str, int]] = []
@@ -352,6 +357,18 @@ class _Pass:
                     self.hours[key] = (found[0], found[1], figures, found[3], lowest)
             if word.limit_word and word.reset is not None and word.reset > now.timestamp():
                 self.limits.setdefault((word.identity, word.resource, now), word.limit)
+
+    def hub_words(self, words: Sequence[_Word], now: datetime) -> None:
+        """The words of a pass of the hub's own meter: as `words`, and beside it the lowest share of those that are an
+        observation of this hour (`hub_share_min`): the window is live, or an answer since the last pass named it."""
+        self.words(words, now)
+        hour = now.replace(minute=0, second=0, microsecond=0)
+        for word in words:
+            if word.reset is not None and (
+                word.reset > now.timestamp() or (word.limit_word and touches(word.reset, now))
+            ):
+                key, left = (word.identity, word.resource, hour), _share_left(word.limit, word.remaining)
+                self.hub_shares[key] = min(self.hub_shares.get(key, left), left)
 
     def breakdown(self, items: Sequence[Item], hour: datetime) -> None:
         """The breakdown of one report into the hour of its receipt (ADR-1914 addendum)."""
@@ -388,6 +405,7 @@ class _Pass:
                     *([row[2][index] for row in rows] for index in range(9)),
                     [row[3] for row in rows],
                     [row[4] for row in rows],
+                    [self.hub_shares.get(key) for key in keys],
                 ),
             )
         self._limits(connection)
@@ -715,7 +733,7 @@ def record_hub(connection: Any, taken: Sequence[hub_meter.Taken], now: datetime)
         held.extend(defects.held_of(item.identity, item.resource, item.held, item.longest))
     _hub_words(connection, words, now)
     gathered = _Pass()
-    gathered.words(words, now)
+    gathered.hub_words(words, now)
     gathered.told([(item.identity, item.resource, item.calls) for item in taken], now)
     gathered.holds(held, None, now)
     gathered.write(connection)

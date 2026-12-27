@@ -99,11 +99,10 @@ export function quotaName(t: ReturnType<typeof useTexts>['t'], { identity, kind,
   return t('subscriptions.github.name.key', { id: id.slice(0, 6) });
 }
 
-/** The row above the lines: the scarcest identity now, the requests held back in the period and how many identities
- *  the hub leaves out. */
+/** The row above the lines: the scarcest identity now and the requests held back in the period. */
 function Figures({ quota }: { readonly quota: GitHubQuota }) {
   const { t, locale, percent } = useTexts();
-  const { scarcest, held, leftOut } = quota;
+  const { scarcest, held } = quota;
   const now = scarcest?.now ?? null;
   const clock = useNow(true, REFRESH_MS);
   return (
@@ -129,11 +128,6 @@ function Figures({ quota }: { readonly quota: GitHubQuota }) {
       <span data-testid="subscriptions.github.held">
         {t('subscriptions.github.held', { n: formatNumber(held, locale) })}
       </span>
-      {leftOut > 0 && (
-        <span data-testid="subscriptions.github.left-out">
-          {t('subscriptions.github.left-out', { n: formatNumber(leftOut, locale) })}
-        </span>
-      )}
     </p>
   );
 }

@@ -37,8 +37,8 @@ def _at(watch: Watch, minute: int, hours: int = 0) -> datetime:
     return watch.now()
 
 
-def _read(watch: Watch, range_id: str | None = None) -> dict[str, Any]:
-    params = {} if range_id is None else {"range": range_id}
+def _read(watch: Watch, range_id: str | None = None, *, after: str | None = None) -> dict[str, Any]:
+    params = {name: value for name, value in (("range", range_id), ("after", after)) if value is not None}
     answer = admin(watch).browser.get(QUOTA, params=params)
     assert answer.status_code == 200, answer.text
     return dict(answer.json())
@@ -87,7 +87,7 @@ def test_an_empty_period_has_its_steps_and_no_line(watch: Watch, range_id: str) 
     assert (found["range"], found["step"], len(found["times"])) == (range_id, step, count)
     assert found["times"][1] - found["times"][0] == step
     assert found["times"][-1] <= now.timestamp() < found["times"][-1] + step  # the last step holds the hub's clock
-    assert (found["lines"], found["held"], found["scarcest"], found["left_out"]) == ([], 0, None, 0)
+    assert (found["lines"], found["held"], found["scarcest"], found["next_after"]) == ([], 0, None, None)
     assert count <= quota.MAX_STEPS
 
 
@@ -193,21 +193,34 @@ def test_an_hour_from_before_the_share_counts_with_its_kept_word(watch: Watch) -
     ]
 
 
-def test_of_too_many_identities_the_ones_with_the_least_left_are_listed(watch: Watch) -> None:
-    """The one at zero has the last place by its name, and identities without a word or a hold take no place."""
-    now = _at(watch, 20)
-    for number in range(100, 100 + quota.MAX_IDENTITIES + 2):
-        _hour(watch, f"account:{number}", now, 5000 - number)
-    for number in range(10, 10 + quota.MAX_IDENTITIES):
-        _hour(watch, f"account:{number}", now, 5000, live=False)
-    _hour(watch, "account:998", now, 5000, live=False, held=7)  # held back without a word: nothing left
-    _hour(watch, "account:999", now, 0, held=5)
+def test_every_identity_is_on_a_page(watch: Watch) -> None:
+    """However many others are at zero, a line and its holds are on the next page (Review 2 of 833161d6)."""
+    now = _at(watch, 30)
+    for number in range(10, 10 + quota.PAGE):
+        _hour(watch, f"account:{number}", now, 0)
+    _hour(watch, "account:9", now, 5000, live=False)  # neither a word nor a hold: no place on a page
+    report(watch, watch.shared, item(watch, 675, held={"read": 5}))
     for range_id in STEPS:
-        found = _read(watch, range_id)
-        listed = [line["identity"] for line in found["lines"]]
-        assert (len(listed), found["left_out"], found["held"]) == (quota.MAX_IDENTITIES, 4, 12), range_id
-        assert _line(found, "account:999")["values"][-1] == 0
-        assert "account:100" not in listed  # the one with the most left
+        first = _read(watch, range_id)
+        assert (len(first["lines"]), first["held"], first["next_after"]) == (quota.PAGE, 0, f"account:{9 + quota.PAGE}")
+        second = _read(watch, range_id, after=first["next_after"])
+        assert [line["identity"] for line in second["lines"]] == ["installation:31"], range_id
+        assert (second["held"], second["scarcest"], second["next_after"]) == (5, "installation:31", None)
+        assert second["lines"][0]["values"][-1] == 10
+    refused = admin(watch).browser.get(QUOTA, params={"after": "Bob"}, extensions={"contract": False})
+    assert (refused.status_code, refused.json()["error"]) == (400, "request_invalid")
+
+
+def test_identities_whose_figures_lie_before_the_window_push_none_out(watch: Watch) -> None:
+    _at(watch, 5)
+    gone = [item(watch, 0, identity=f"account:{number}", reset_in=600) for number in range(10, 10 + quota.PAGE)]
+    report(watch, watch.shared, *gone)
+    _at(watch, 30, hours=1)
+    report(watch, watch.shared, item(watch, 0))
+    first = _read(watch, "1h")  # begins in the hour whose only minute is before it
+    second = _read(watch, "1h", after=first["next_after"])
+    assert (first["lines"], [line["identity"] for line in second["lines"]]) == ([], ["installation:31"])
+    assert second["lines"][0]["values"][-1] == 0
 
 
 def test_the_scarcest_identity_is_the_one_with_less_left_before_rounding(watch: Watch) -> None:
@@ -287,6 +300,29 @@ def test_an_idle_executor_never_hides_the_word_of_the_hub(watch: Watch, left: in
         assert line["values"][-steps:] == [0] * steps, range_id
         assert line["values"][-steps - 1] is None, range_id
         assert (line["held"], line["now"]["percent"], found["scarcest"]) == (7, 0, "installation:31"), range_id
+
+
+def test_a_zero_only_an_ended_window_names_is_not_spread_over_the_hour(watch: Watch) -> None:
+    """The window ends five minutes into the hour and the executor reports next after that: the hub saw nothing."""
+    _at(watch, 50)
+    old = item(watch, 0, reset_in=900)
+    _at(watch, 10, hours=1)
+    report(watch, watch.shared, {**old, "held": {**old["held"], "read": 2}})
+    line = _line(_read(watch, "1h"))
+    assert (set(line["values"]), line["held"]) == ({None}, 2)
+    _hub(watch, 3375)  # the hub's word of the new window tells the hour, not the zero of the old one
+    assert _line(_read(watch, "1h"))["values"][-11:] == [50] * 11
+    assert _line(_read(watch, "7d"))["values"][-1] == 0  # the hour as a whole had it
+
+
+def test_a_zero_the_hub_saw_right_before_the_reset_is_kept(watch: Watch) -> None:
+    """The pass of the hub's meter comes seconds after the window of an answer it read since the last pass ended."""
+    _at(watch, 50)
+    old = item(watch, 0, reset_in=600)
+    _at(watch, 10, hours=1)
+    report(watch, watch.shared, {**old, "held": {**old["held"], "read": 2}})
+    _hub(watch, 0, reset_in=-10)
+    assert _line(_read(watch, "1h"))["values"][-11:] == [0] * 11
 
 
 def test_the_hub_s_word_moves_as_github_s_word_does(watch: Watch) -> None:

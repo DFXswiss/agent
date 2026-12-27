@@ -3,7 +3,7 @@ of 100 ms at a volume above production's.
 
 `hub.github_budget_hour` holds a year of hours of `BUDGETS` identities and `hub.github_budget_count` 30 days of minutes
 of `COUNT_BUDGETS` of them (`github_capacity_volume`), the last day of all of them, both also of a second resource,
-which the read must leave aside: more identities than an answer lists, each full. The mirror holds `PULLS` pull
+which the read must leave aside: more identities than a page lists, each full. The mirror holds `PULLS` pull
 requests of other authors, among which the hub looks for the logins. The rows reach up to the hub's clock
 (`NEWEST_MINUTES`, `NEWEST_HOUR`), so each range is read full. Each request is measured at the hub as ADR-1191 section
 2 says, from the request handed to the application to the last byte; the suite's guard holds every statement to the
@@ -27,7 +27,7 @@ from tests.platform.hub.quiet import quiet
 
 QUOTA = "/v1/platform/github-quota"
 PULLS = 20_000
-LISTED = quota.MAX_IDENTITIES
+LISTED = quota.PAGE
 RUNS = 30
 """The requests of each period."""
 
@@ -109,10 +109,12 @@ def test_every_request_of_every_period_holds_the_bound(
             answer = reader.get(QUOTA, params={"range": range_id}, extensions=extensions)
             assert answer.status_code == 200, answer.text
             found = answer.json()
-            # as many lines as an answer has at most, each full: a day of minutes, 90 days of hours
-            assert (len(found["lines"]), found["left_out"]) == (LISTED, volume.BUDGETS - LISTED)
+            # as many lines as a page has at most, each full: a day of minutes, 90 days of hours
+            assert (len(found["lines"]), found["next_after"] is None) == (LISTED, False)
             assert any(value is not None for value in found["lines"][0]["values"])
+        rest = reader.get(QUOTA, params={"range": range_id, "after": found["next_after"]}).json()
+        assert (len(rest["lines"]), rest["next_after"]) == (volume.BUDGETS - LISTED, None)
         volume.figures(f"GET {QUOTA}?range={range_id}", hub_time.seconds)
-        assert len(hub_time.seconds) == RUNS
+        assert len(hub_time.seconds) == RUNS + 1
         over = volume.over(hub_time.seconds)
         assert not over, f"GET {QUOTA}?range={range_id}: {len(over)} requests over 100 ms: {over}"

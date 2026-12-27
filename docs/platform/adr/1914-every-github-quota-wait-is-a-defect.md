@@ -39,7 +39,7 @@ A defect is repaired by giving the credential enough margin (spreading the load,
 - A report's word (limit, remaining) counts for an hour only while its window touches the hour (its reset lies after the hour's start, `store.touches`): an executor reports every budget it ever saw, also one whose window ended long ago, and that word must not read as consumption of every later hour.
   An older word adds only its counts and holds, and without any it writes no hour row.
   An hour row an older word created keeps its limit only until a word whose window touches the hour arrives (`limit_live`), which replaces it, so the hour shows the limit GitHub lowered within it and that word's remaining.
-  Beside that one word an hour and a minute keep the lowest share left of any live word (`share_min`, migration `20261227150750_github_quota_shares`), for `GET /v1/platform/github-quota`.
+  Beside that one word an hour and a minute keep the lowest share left of any live word (`share_min`, and in the hour `hub_share_min` of the hub's own clients alone, migration `20261227150750_github_quota_shares`), for `GET /v1/platform/github-quota`.
 - The table starts empty: the minute rows kept since 2026-12-12 keep no reset, so they cannot tell an ended window's word from a live one and are not copied.
 - `GET /v1/platform/github-capacity?hours=<1-168>` (platform admins, default 168) answers per identity and resource every hour and a summary (`agent_hub.github_budgets.capacity`).
 - An hour's `used` is the highest consumption GitHub itself named in a window that touched the hour: the limit minus the remaining of that one word, so a limit GitHub raised or lowered within the hour is never set against the remaining of another window.

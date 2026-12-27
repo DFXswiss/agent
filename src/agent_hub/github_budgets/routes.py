@@ -437,13 +437,15 @@ async def get_quota(
     context: Context,
     principal: CurrentPrincipal,
     range_id: Annotated[Literal["1h", "5h", "24h", "7d", "30d", "90d"], Query(alias="range")] = "24h",
+    after: Annotated[str | None, Query(pattern=IDENTITY_PATTERN)] = None,
 ) -> dict[str, Any]:
-    """The share of the hourly `core` quota left over time, one line per GitHub identity (`quota` module docstring)."""
+    """The share of the hourly `core` quota left over time, one line per GitHub identity, a page of them after `after`
+    (`quota` module docstring)."""
     user, now = cast(UUID, principal.principal_id), context.clock()
 
     def work(connection: Any) -> dict[str, Any]:
         require_admin(connection, user)
-        found = quota.read(connection, range_id, now)
+        found = quota.read(connection, range_id, now, after or "")
         return {
             "range": range_id,
             "from": format_time(found.start),
@@ -454,7 +456,7 @@ async def get_quota(
             "scarcest": found.scarcest,
             "times": found.times,
             "lines": [line_shown(line) for line in found.lines],
-            "left_out": found.left_out,
+            "next_after": found.next_after,
         }
 
     return await _in_transaction(context, work)

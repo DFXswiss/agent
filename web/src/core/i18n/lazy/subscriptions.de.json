@@ -61,7 +61,6 @@
   "github.scarcest": "{name}, jetzt am knappsten; wieder voll um {time}",
   "github.none": "Zurzeit meldet GitHub kein laufendes Kontingent.",
   "github.held": "Im Zeitraum zurückgehaltene Anfragen: {n}",
-  "github.left-out": "Weitere Zugänge, hier nicht gezeigt: {n}",
   "github.name.installation": "{account} (App {app})",
   "github.name.installation.app": "App {app}, Installation {id}",
   "github.name.installation.unknown": "App-Installation {id}",

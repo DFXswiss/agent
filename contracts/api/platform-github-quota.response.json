@@ -31,12 +31,12 @@
       "const": "core"
     },
     "held": {
-      "description": "The sum of `held` of the lines.",
+      "description": "The sum of `held` of the lines of this page.",
       "type": "integer",
       "minimum": 0
     },
     "scarcest": {
-      "description": "The identity with the smallest current share; null while none has a live window.",
+      "description": "The identity of this page with the smallest current share; null while none has a live window.",
       "anyOf": [
         {
           "type": "null"
@@ -57,17 +57,24 @@
       }
     },
     "lines": {
-      "description": "Installations, Apps, accounts, tokens, each by name; with more identities than these the ones with the least left in their newest hour.",
+      "description": "A page of at most 16 identities: installations, Apps, accounts, tokens, each by name.",
       "type": "array",
       "maxItems": 16,
       "items": {
         "$ref": "#/$defs/line"
       }
     },
-    "left_out": {
-      "description": "The identities with a report in the window that `lines` and `held` leave out.",
-      "type": "integer",
-      "minimum": 0
+    "next_after": {
+      "description": "The `after` of the next page; null on the last one.",
+      "anyOf": [
+        {
+          "type": "null"
+        },
+        {
+          "type": "string",
+          "pattern": "^((account|installation|app):[0-9]{1,20}|key:[0-9a-f]{32})$"
+        }
+      ]
     }
   },
   "required": [
@@ -80,7 +87,7 @@
     "scarcest",
     "times",
     "lines",
-    "left_out"
+    "next_after"
   ],
   "additionalProperties": false,
   "$defs": {

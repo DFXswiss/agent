@@ -61,7 +61,6 @@
   "github.scarcest": "{name}, the scarcest now; full again at {time}",
   "github.none": "GitHub reports no running quota at the moment.",
   "github.held": "Requests held back in this period: {n}",
-  "github.left-out": "Further credentials, not shown here: {n}",
   "github.name.installation": "{account} (App {app})",
   "github.name.installation.app": "App {app}, installation {id}",
   "github.name.installation.unknown": "App installation {id}",

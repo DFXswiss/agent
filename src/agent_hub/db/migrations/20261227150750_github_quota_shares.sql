@@ -1,13 +1,15 @@
 -- 20261227150750_github_quota_shares: the lowest share of a GitHub quota left per hour and minute, and the hub's own newest word (ADR-1914)
 -- requires: 20261221151506_github_capacity
 --
--- For `GET /v1/platform/github-quota` (`agent_hub.github_budgets.quota`), whose kept figures left out three facts:
+-- For `GET /v1/platform/github-quota` (`agent_hub.github_budgets.quota`), whose kept figures left out these facts:
 --
 -- `hub.github_budget_hour.share_min` is the lowest share left (remaining by limit, 0 to 1) that any word named whose
 -- window touches the hour (`store.HOUR_UPSERT`). The row keeps the limit and remaining of the one word with the highest
 -- consumption; when GitHub raises the limit within the hour, that is a later word with requests left, and the hour no
 -- longer says that the quota was used up: 0 of 5,000 left, then 900 of 6,000. NULL: a row from before this migration,
--- or one no such word reached.
+-- or one no such word reached. `hub_share_min` is the same of the words of the hub's own clients alone, whose window had
+-- not ended when they came (`store.record_hub`): the hub writes no minutes, so nothing else tells an hour it saw used up
+-- from one an idle executor's word of an ended window touches. NULL: no such word, or a row from before.
 --
 -- `hub.github_budget_count` gains `share_min`, the same per minute, of the words whose window had not ended when they
 -- came, and `limit_live`, whether there was one (`store.MINUTE_UPSERT`). An idle executor repeats the word of a window
@@ -21,7 +23,8 @@
 -- on this schema.
 
 ALTER TABLE hub.github_budget_hour
-  ADD COLUMN share_min double precision NULL CHECK (share_min >= 0 AND share_min <= 1);
+  ADD COLUMN share_min     double precision NULL CHECK (share_min >= 0 AND share_min <= 1),
+  ADD COLUMN hub_share_min double precision NULL CHECK (hub_share_min >= 0 AND hub_share_min <= 1);
 ALTER TABLE hub.github_budget_count
   ADD COLUMN share_min  double precision NULL CHECK (share_min >= 0 AND share_min <= 1),
   ADD COLUMN limit_live boolean NULL;

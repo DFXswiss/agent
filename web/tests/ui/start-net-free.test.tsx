@@ -1175,12 +1175,12 @@ const EMPTY_INSTALLATION = quotaLine('installation:31', [40, 0], {
   held: 1234,
 });
 const HALF_ACCOUNT = quotaLine('account:7', [null, 50], { account: 'Example-User' });
-const quotaOf = (lines: readonly unknown[], scarcest: string | null, held = 1234, leftOut = 0) => ({
+const quotaOf = (lines: readonly unknown[], scarcest: string | null, held = 1234) => ({
   times: [NOW / 1000 - 300, NOW / 1000],
   lines,
   scarcest,
   held,
-  left_out: leftOut,
+  next_after: null,
 });
 
 describe('the chart "GitHub quota" of "Model availability" (the owner\'s order of 2026-12-27)', () => {
@@ -1277,12 +1277,10 @@ describe('the chart "GitHub quota" of "Model availability" (the owner\'s order o
     let denied = false;
     t.client.on(QUOTA, () => {
       if (denied) throw new HubError('forbidden', 403);
-      return quotaOf([EMPTY_INSTALLATION], 'installation:31', 1234, 3);
+      return quotaOf([EMPTY_INSTALLATION], 'installation:31');
     });
     start(t);
-    expect(await screen.findByTestId('subscriptions.github.left-out')).toHaveTextContent(
-      'Further credentials, not shown here: 3',
-    );
+    expect(await screen.findByTestId('subscriptions.github.now')).toHaveTextContent(/^0% free$/);
     denied = true;
     const refreshes = intervals.mock.calls.filter(([, delay]) => delay === REFRESH_MS);
     intervals.mockRestore();

@@ -16,7 +16,7 @@ const LINE = {
   values: [null, 0],
 };
 const OTHER = { ...LINE, identity: 'account:7', kind: 'account', app: null, now: null, held: 0, values: [100, 0.1] };
-const ANSWER = { times: [60, 120], lines: [LINE, OTHER], held: 12, scarcest: 'installation:31', left_out: 2 };
+const ANSWER = { times: [60, 120], lines: [LINE, OTHER], held: 12, scarcest: 'installation:31', next_after: null };
 
 describe('the GitHub quota over time', () => {
   it('keeps the figures of the hub: a zero stays a zero and a gap a gap', () => {
@@ -25,8 +25,8 @@ describe('the GitHub quota over time', () => {
       [null, 0],
       [100, 0.1],
     ]);
-    expect(found.scarcest?.now).toEqual({ percent: 0, resetAt: Date.parse('2026-12-27T11:00:00.000Z') });
-    expect([found.held, found.leftOut]).toEqual([12, 2]);
+    expect(found.scarcest?.now).toEqual({ percent: 0, share: 0, resetAt: Date.parse('2026-12-27T11:00:00.000Z') });
+    expect([found.held, found.after]).toEqual([12, null]);
     expect(quotaChart(found)).toEqual({
       x: [60, 120],
       series: [
@@ -52,13 +52,58 @@ describe('the GitHub quota over time', () => {
     expect(asked).toEqual(['GET /v1/platform/github-quota?range=90d']);
   });
 
+  /** A hub that answers page by page, by the `after` of the request. */
+  const paged = (pages: Record<string, unknown>) => {
+    const asked: string[] = [];
+    const client = {
+      request: (_method: string, target: string) => {
+        const after = new URL(target, 'https://hub.test').searchParams.get('after') ?? '';
+        asked.push(after);
+        return Promise.resolve(pages[after]);
+      },
+    };
+    return { asked, load: () => loadGitHubQuota({ client } as unknown as RequestsContext, '1h') };
+  };
+
+  it('puts every page of the hub together, each value at its own time', async () => {
+    const live = (remaining: number) => ({ ...LINE.now, remaining, percent: 0.1 });
+    const { asked, load } = paged({
+      '': { ...ANSWER, lines: [{ ...OTHER, now: live(3) }], held: 1, scarcest: 'account:7', next_after: 'account:7' },
+      // a step began between the two pages
+      'account:7': {
+        ...ANSWER,
+        times: [120, 180],
+        lines: [
+          { ...LINE, now: live(2), values: [30, 0] },
+          { ...LINE, identity: 'installation:32', now: null, values: [20, 10] },
+        ],
+        next_after: 'installation:32',
+      },
+      'installation:32': { ...ANSWER, lines: [], held: 0, scarcest: null, next_after: null },
+    });
+    const found = await load();
+    expect(asked).toEqual(['', 'account:7', 'installation:32']);
+    expect(found.times).toEqual([60, 120]);
+    expect(found.lines.map((line) => [line.identity, line.values])).toEqual([
+      ['installation:31', [null, 30]],
+      ['installation:32', [null, 20]],
+      ['account:7', [100, 0.1]],
+    ]);
+    expect([found.held, found.scarcest?.identity]).toEqual([13, 'installation:31']);
+  });
+
+  it('refuses a page that leads back to itself', async () => {
+    const page = { ...ANSWER, next_after: 'account:7' };
+    await expect(paged({ '': page, 'account:7': page }).load()).rejects.toThrow(HubError);
+  });
+
   it.each([
     ['no object', null],
     ['no times', { ...ANSWER, times: 'x' }],
     ['a time that is no count', { ...ANSWER, times: [60, -1] }],
     ['no lines', { ...ANSWER, lines: null }],
     ['no count of held requests', { ...ANSWER, held: 1.5 }],
-    ['no count of the identities left out', { ...ANSWER, left_out: undefined }],
+    ['a next page that is no text', { ...ANSWER, next_after: undefined }],
     ['a scarcest identity that is no text', { ...ANSWER, scarcest: 7 }],
     ['a line that is no object', { ...ANSWER, lines: [1] }],
     ['a line without an identity', { ...ANSWER, lines: [{ ...LINE, identity: 1 }] }],
@@ -70,6 +115,8 @@ describe('the GitHub quota over time', () => {
     ['a value above 100', { ...ANSWER, lines: [{ ...LINE, values: [0, 101] }] }],
     ['a current figure that is no object', { ...ANSWER, lines: [{ ...LINE, now: 1 }] }],
     ['a current share below 0', { ...ANSWER, lines: [{ ...LINE, now: { ...LINE.now, percent: -1 } }] }],
+    ['a limit of 0', { ...ANSWER, lines: [{ ...LINE, now: { ...LINE.now, limit: 0 } }] }],
+    ['a remaining that is no count', { ...ANSWER, lines: [{ ...LINE, now: { ...LINE.now, remaining: -1 } }] }],
     ['a reset that is no text', { ...ANSWER, lines: [{ ...LINE, now: { ...LINE.now, reset_at: 1 } }] }],
     ['a reset that is no time', { ...ANSWER, lines: [{ ...LINE, now: { ...LINE.now, reset_at: 'x' } }] }],
   ])('refuses %s', (_name, body) => {
