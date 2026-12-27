@@ -15,11 +15,12 @@ from agent_hub.crypto.encoding import format_time
 from agent_hub.device.features import CENTRAL_HOST
 from agent_hub.monitoring import capacity
 from agent_hub.monitoring import jobs as monitoring_jobs
-from agent_hub.monitoring.rollup import ROLLUP_RETENTION
+from agent_hub.monitoring.rollup import LATE_COMMIT_SECONDS, ROLLUP_RETENTION, roll_up
 from agent_hub.platform import fleet_series, fleet_steps
 from agent_hub.platform.fleet_steps import LONGEST, ceil_to, floor_to
 from agent_hub.registry import JOBS, concat_sequences
-from tests.platform.hub.monitoring.support import Watch
+from agent_hub.scheduler.load import use_pct
+from tests.platform.hub.monitoring.support import Watch, insert_sample
 from tests.platform.hub.monitoring.test_fleet import admin
 
 ROUTE = "/v1/platform/fleet/series"
@@ -363,6 +364,167 @@ def test_only_platform_admins_read_the_series(watch: Watch) -> None:
         )
     }
     assert actions == {"read.platform.fleet_series", "read.platform.fleet_device_series"}
+
+
+def test_the_chart_rounds_each_measurement_as_the_table_does(watch: Watch) -> None:
+    """Review 2 of #3035, point 5: a measurement with the free figure 399 thousandths is 61 % in the device table
+    (`use_pct`, rounded up) and 61 % in the chart's step, not 60.1 %; a step averages the rounded figures precisely."""
+    now = watch.now()
+    end = floor_to(now, 300)
+    own = watch.world.device("platform").id
+    _cores(watch, own, 4)
+    measure(watch, own, end - timedelta(seconds=290), 40, 61, free=399, binding="memory", disk=700)
+    measure(watch, own, end - timedelta(seconds=280), 40, 61, free=399, binding="memory", disk=700)
+    # the step before: 61 and 60 averaged precisely
+    measure(watch, own, end - timedelta(seconds=590), 40, 61, free=399, binding="memory", disk=700)
+    measure(watch, own, end - timedelta(seconds=580), 40, 60, free=400, binding="memory", disk=700)
+    run(watch, now)
+    assert use_pct(399) == 61
+    assert rows(
+        watch,
+        "SELECT use_milli_sum FROM hub.fleet_device_step WHERE device_id = %s AND step = 300 AND ts = %s",
+        own,
+        end - timedelta(seconds=300),
+    ) == [(1220,)]
+    reader = admin(watch)
+    points = {point["ts"]: point for point in answer(reader, f"/v1/platform/fleet/{own}/series", "1h")["points"]}
+    assert points[format_time(end - timedelta(seconds=300))]["load_pct"] == 61.0
+    assert points[format_time(end - timedelta(seconds=600))]["load_pct"] == 60.5
+    # the device's weight in the platform's step: 61 % of its 4 cores
+    assert rows(
+        watch,
+        "SELECT use_core_milli FROM hub.fleet_device_step s JOIN hub.fleet_platform_step p USING (step, ts)"
+        " WHERE s.device_id = %s AND s.step = 300 AND s.ts = %s",
+        own,
+        end - timedelta(seconds=300),
+    )[0][0] >= 610 * 4
+
+
+def test_the_redo_recomputes_the_stored_steps_backwards_and_stops(watch: Watch) -> None:
+    """Point 5: migration `20261227221157_fleet_step_late_and_redo` sets `redo_before` to `computed_through`; the pass
+    then recomputes one longest step per pass backwards down to `backfill_before` and replaces a step stored with the
+    unrounded figure, without deleting a row and without a step becoming uncomputed meanwhile."""
+    now = floor_to(watch.now(), LONGEST) + timedelta(hours=3, seconds=150)
+    own = watch.own.id
+    _cores(watch, own, 4)
+    old = floor_to(now, LONGEST) - timedelta(seconds=2 * LONGEST) + timedelta(seconds=60)
+    measure(watch, own, old, 40, 61, free=399, binding="memory", disk=700)
+    while not rows(watch, "SELECT backfill_done FROM hub.fleet_step_cursor")[0][0]:
+        run(watch, now)
+    step = floor_to(old, 300)
+    stored = "SELECT use_milli_sum FROM hub.fleet_device_step WHERE device_id = %s AND step = %s AND ts = %s"
+    assert rows(watch, stored, own, 300, step) == [(610,)]
+    # as the release before stored it: 1000 - 399, unrounded, in the 300-s step and every longer one
+    watch.desk.execute("UPDATE hub.fleet_device_step SET use_milli_sum = 601 WHERE device_id = %s", own)
+    watch.desk.execute("UPDATE hub.fleet_step_cursor SET redo_before = computed_through WHERE id = 1")
+    through, before = rows(watch, "SELECT computed_through, backfill_before FROM hub.fleet_step_cursor")[0]
+    total = rows(watch, "SELECT count(*) FROM hub.fleet_device_step")[0][0]
+    passes = redone = 0
+    while rows(watch, "SELECT redo_before FROM hub.fleet_step_cursor")[0][0] is not None:
+        redone += run(watch, now).redone
+        assert rows(watch, "SELECT backfill_before FROM hub.fleet_step_cursor")[0][0] == before
+        passes += 1
+        assert passes <= (through - before) / timedelta(seconds=LONGEST) + 1
+    assert redone > 0
+    for length in fleet_steps.STEPS:
+        assert rows(watch, stored, own, length, floor_to(step, length)) == [(610,)], length
+    assert rows(watch, "SELECT count(*) FROM hub.fleet_device_step")[0][0] >= total
+    assert run(watch, now).redone == 0
+
+
+def test_late_work_across_a_six_hour_boundary_reaches_its_steps(watch: Watch) -> None:
+    """Review 2 of #3035, point 4: work that a rollup took in after its steps were computed and `RECENT` passed them -
+    here a session's samples on both sides of a six-hour boundary, delivered at once - reaches the platform steps of
+    every length on both sides, read through `received_at`'s index from the pass's own cursor."""
+    now = floor_to(watch.now(), LONGEST) + timedelta(hours=3, seconds=150)
+    boundary = floor_to(now, LONGEST) - timedelta(seconds=LONGEST)
+    own = watch.own.id
+    _cores(watch, own, 4)
+    # the oldest measurement: the back-fill covers both longest steps around the boundary
+    measure(watch, own, boundary - timedelta(seconds=LONGEST - 60), 40, 40, free=600, binding="cpu", disk=800)
+    clock = rows(watch, "SELECT now()")[0][0]
+    watch.desk.execute(
+        "INSERT INTO hub.metric_rollup_cursor (id, received_through) VALUES (1, %s)"
+        " ON CONFLICT (id) DO UPDATE SET received_through = EXCLUDED.received_through",
+        clock - timedelta(hours=1),
+    )
+    while not rows(watch, "SELECT backfill_done FROM hub.fleet_step_cursor")[0][0]:
+        run(watch, now)
+    received, before = rows(watch, "SELECT received_through, backfill_before FROM hub.fleet_step_cursor")[0]
+    assert received == clock - timedelta(hours=1, seconds=LATE_COMMIT_SECONDS)
+    assert before <= boundary - timedelta(seconds=LONGEST)
+    buckets = (boundary - timedelta(seconds=600), boundary + timedelta(seconds=300))
+    work_of = "SELECT core_seconds::float8 FROM hub.fleet_platform_step WHERE step = %s AND ts = %s"
+    for bucket in buckets:
+        assert rows(watch, work_of, 300, bucket) in ([], [(None,)])
+    _, session = watch.session(watch.own, watch.mine.default_wg)
+    for bucket in buckets:
+        for index in range(2):
+            insert_sample(
+                watch.hub,
+                "session",
+                session,
+                bucket + timedelta(seconds=15 * index),
+                own,
+                received_at=clock - timedelta(minutes=30),
+                cpu_ratio=2.0,
+            )
+    with watch.hub.pool.connection() as connection:
+        roll_up(connection, watch.now())
+    found = run(watch, now)
+    assert found.late > 0
+    # 2 samples of 15 s at 2.0 cores in each bucket, in its step of every length
+    for bucket in buckets:
+        for length in fleet_steps.STEPS:
+            work = rows(watch, work_of, length, floor_to(bucket, length))
+            assert len(work) == 1 and work[0][0] == pytest.approx(60.0), (bucket, length, work)
+    assert rows(watch, "SELECT received_through > %s FROM hub.fleet_step_cursor", received) == [(True,)]
+    assert run(watch, now).late == 0  # read once
+
+
+def test_the_late_work_reads_in_bounded_slices(watch: Watch, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Point 4: a pass reads at most `LATE_SLICES` slices and leaves a slice that would bring it past `LATE_WINDOWS`
+    longest steps to the next pass; the cursor stops where the reading stopped."""
+    monkeypatch.setattr(fleet_steps, "SLICE_ROWS", 1)
+    monkeypatch.setattr(fleet_steps, "LATE_WINDOWS", 2)
+    clock = rows(watch, "SELECT now()")[0][0]
+    start = floor_to(watch.now(), LONGEST) - timedelta(days=5)
+    for index in range(4):  # one sample in each of four longest steps, each received alone
+        insert_sample(
+            watch.hub,
+            "session",
+            f"session-late-{index}",
+            start + timedelta(seconds=LONGEST * index + 60),
+            watch.own.id,
+            received_at=clock - timedelta(minutes=40 - index),
+            cpu_ratio=1.0,
+        )
+    # around the four only: the scene's own samples were received a moment before `clock`
+    low, high = clock - timedelta(minutes=45), clock - timedelta(minutes=35)
+    with watch.hub.pool.connection() as connection:
+        steps, reached = fleet_steps.late_steps(connection, low, high)
+    assert steps == {start, start + timedelta(seconds=LONGEST)}
+    assert reached == clock - timedelta(minutes=39)
+    monkeypatch.setattr(fleet_steps, "LATE_WINDOWS", 8)
+    monkeypatch.setattr(fleet_steps, "LATE_SLICES", 3)
+    with watch.hub.pool.connection() as connection:
+        steps, reached = fleet_steps.late_steps(connection, low, high)
+    assert len(steps) == 3
+    assert reached == clock - timedelta(minutes=38)
+
+
+def test_a_missing_cursor_row_reads_as_nothing_computed(watch: Watch) -> None:
+    """Review 2 of #3035, point 7: the migration seeds the cursor's row and no writer may delete it, but the reader
+    keeps its guard as its neighbours do (`agent_hub.monitoring.capacity.progress`, `runner_hours`): without the row
+    every step reads as not computed, through the real read of both routes."""
+    run(watch, watch.now())
+    watch.desk.execute("DELETE FROM hub.fleet_step_cursor")
+    reader = admin(watch)
+    for path in (ROUTE, f"/v1/platform/fleet/{watch.own.id}/series"):
+        found = answer(reader, path, "1h")
+        assert found["computed_through"] is None
+        assert not any(point["computed"] for point in found["points"])
+    watch.desk.execute("INSERT INTO hub.fleet_step_cursor (id) VALUES (1)")
 
 
 def test_the_computed_flag_follows_the_cursor() -> None:

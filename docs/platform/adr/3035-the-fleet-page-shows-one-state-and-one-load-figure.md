@@ -81,6 +81,9 @@ It builds on [ADR-2928](2928-a-device-takes-work-by-what-its-disk-really-holds.m
 6. **Background work.**
    A background job (`monitoring.fleet_steps`, every 300 seconds) writes the steps of 300, 1800, 7200 and 21600 seconds into `hub.fleet_device_step` and `hub.fleet_platform_step` from the load history and the rollups.
    A bounded back-fill reaches back one longest step per pass, at most 90 days, and never before the oldest measurement.
+   A step adds up each measurement's load figure rounded up to a whole percent, as the device table rounds it, and averages those exactly; a steady 39.9 % free reads 61 % in the table and in the chart (Review 2 of #3035, point 5).
+   Work that a 5-minute rollup takes in after its steps were computed reaches them: each pass reads the samples of sessions and work VMs the rollup pass took in since its own cursor (`received_through`), by `received_at`'s index in at most six slices of 10,000 samples, and recomputes the platform steps of every longest step they fall in, at most eight per pass (point 4).
+   Migration `20261227221157_fleet_step_late_and_redo` sets `redo_before`, so the pass recomputes the steps stored before with the rounded figure, one longest step per pass backwards; every step stays computed meanwhile and no row is deleted.
    The requests only read stored steps; a step not yet computed is marked `computed: false` and is never computed in the request path.
    The steps are only inserted and updated, never deleted (E-66); the cursor `hub.fleet_step_cursor` is one row.
 7. **Rights.**
