@@ -24,7 +24,7 @@ from agent_hub.orgs import logs
 from agent_hub.orgs.append import AppendResult, append_batch, hub_error
 from agent_hub.orgs.projections import REBUILDERS, rebuild_org
 from agent_hub.registry import PROJECTION_REBUILDERS, merge_mappings
-from tests.platform.hub.conftest import start_hub
+from tests.platform.hub.conftest import HubDatabase, start_hub
 from tests.platform.hub.orgs.support import OrgDraft, PlatformLog, World, insert_platform_entries, new_id
 
 
@@ -151,6 +151,14 @@ def test_the_start_gives_a_log_over_the_bound_of_the_memory_up(world: World, mon
         assert row is not None
         size = logs._verified_within(connection, row, None, 2**30, float("inf"))
         assert logs._verified_within(connection, row, None, 0, 0.0) == 0  # kept already
+        logs.ORG_LOGS.clear()
+        texts = connection.execute(logs._TEXTS_TO, (row.id, row.head_seq)).fetchone()
+        assert texts is not None
+        room = int(texts[0]) * logs.WARM_PER_TEXT - 1
+        with monkeypatch.context() as patched:
+            patched.setattr(logs, "_ENTRIES_TO", "no statement")  # refused by its texts, none of them read
+            with pytest.raises(logs._LeftOut):
+                logs._verified_within(connection, row, None, room, float("inf"))
     logs.ORG_LOGS.clear()
     monkeypatch.setattr(logs, "WARM_BYTES", size - 1)
     logs.warm_org_logs(world.hub.pool, world.hub.config.platform_root_key)
@@ -202,12 +210,26 @@ def test_the_counted_memory_of_a_log_covers_what_it_takes(log: vectors.LogBuilde
     assert held <= counted <= 3 * held
 
 
-def test_a_log_that_does_not_verify_holds_no_other_back(world: World, caplog: pytest.LogCaptureFixture) -> None:
+@pytest.mark.parametrize(
+    "change",
+    [
+        "UPDATE hub.user_identity SET sig_pub = decode(repeat('01', 32), 'hex') WHERE user_id = %(founder)s",
+        "DELETE FROM hub.user_identity WHERE user_id = %(founder)s",
+        "DELETE FROM hub.membership_entry WHERE org_id = %(org)s",
+        "UPDATE hub.org SET log_head_hash = repeat('x', 43) WHERE id = %(org)s",
+        "UPDATE hub.membership_entry SET entry_text = 'no JSON' WHERE org_id = %(org)s",
+    ],
+    ids=["other founder", "no founder", "no entries", "other head", "no JSON"],
+)
+def test_a_log_that_does_not_verify_holds_no_other_back(
+    world: World, migrated_db: HubDatabase, caplog: pytest.LogCaptureFixture, change: str
+) -> None:
     long, broken, short = three_orgs(world)
-    with world.hub.pool.connection() as connection:  # the founder's identity no longer fits its log
-        connection.execute(
-            "UPDATE hub.user_identity SET sig_pub = %s WHERE user_id = %s", (b"\x01" * 32, broken.founder.id)
-        )
+    with migrated_db.admin() as admin:
+        # tables changed by hand: no foreign key and not the trigger of the append-only table refuse it
+        admin.execute("SET session_replication_role = replica")
+        admin.execute("ALTER TABLE hub.membership_entry DISABLE TRIGGER USER")
+        admin.execute(change, {"founder": broken.founder.id, "org": broken.id})
     ids = [row[0] for row in world.rows("SELECT id::text FROM hub.org ORDER BY log_head_seq DESC, id")]
     assert ids == [long.id, broken.id, short.id]
     logs.warm_org_logs(world.hub.pool, world.hub.config.platform_root_key)
@@ -245,7 +267,8 @@ def test_a_start_that_cannot_verify_the_membership_logs_still_starts(
     foreign = PlatformLog()
     foreign.add("root", pub="A" * 43)
     insert_platform_entries(world.hub.pool, foreign.entries, world.hub.clock())
-    logs.warm_org_logs(world.hub.pool, world.hub.config.platform_root_key)  # the platform log does not verify
+    logs.warm_org_logs(world.hub.pool, world.hub.config.platform_root_key)  # the platform log is not verified
+    assert "as the platform log is not" in caplog.text
     assert not kept(world, draft.id)
 
 

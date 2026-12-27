@@ -11,7 +11,8 @@ Status: Accepted (2026-12-15); the repair of two existing violations of [ADR-119
 Amended 2026-12-27 by #3155: the lifespan of the hub verifies the stored membership logs of the organizations as well (`warm_org_logs`), right after the platform log and before the hub serves.
 The longest logs come first, the step ends after 5 seconds, also within a log, and at most 5,000 organizations are read.
 Its statements wait at most 10 ms for a lock and run at most 90 ms each.
-Its memory is counted entry by entry, and a log that takes it over 200 MiB (`WARM_BYTES`) is given up.
+Its memory is counted, the texts of a log before one is read and its states entry by entry, and a log that takes it over 200 MiB (`WARM_BYTES`) is given up.
+It does not run when the platform log was not verified.
 A log the step did not verify is left to the requests, whose first one can then still take over 100 ms; no failure stops the start.
 
 (Numbered after its pull request, `adr/README.md`.)

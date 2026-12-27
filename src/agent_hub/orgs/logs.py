@@ -204,8 +204,12 @@ class OrgRow:
 _ORG_COLUMNS = (
     "id, private, platform_access, default_wg, created_by, created_at, log_head_seq, log_head_hash, rotation_pending"
 )
-_LONGEST_FIRST = f"SELECT {_ORG_COLUMNS} FROM hub.org ORDER BY log_head_seq DESC, id LIMIT %s"
-"""The organizations with the longest logs (`warm_org_logs`)."""
+_LONGEST_FIRST = (
+    "SELECT "
+    + _ORG_COLUMNS.replace("rotation_pending", "'[]'::jsonb")
+    + " FROM hub.org ORDER BY log_head_seq DESC, id LIMIT %s"
+)
+"""The organizations with the longest logs (`warm_org_logs`), without their owed rotations, which it does not need."""
 
 
 def _org(record: Sequence[Any]) -> OrgRow:
@@ -357,10 +361,14 @@ def warm_org_logs(pool: Pool, root_key: bytes, *, limit: float = WARM_SECONDS) -
     start: it is logged."""
     end = monotonic() + limit
     try:
-        with pool.connection() as connection:
+        with pool.connection(timeout=limit) as connection:
             with connection.transaction():
                 connection.execute(WARM_LIMITS)
-                platform = platform_state(connection, root_key)
+                head = platform_head(connection)
+                platform = None if head is None else PLATFORM_LOGS.get(b64u_encode(root_key), *head)
+                if head is not None and platform is None:  # not verified again here: that has no limit of time
+                    LOG.warning("membership logs: not verified before the hub serves, as the platform log is not")
+                    return
                 orgs = [_org(record) for record in connection.execute(_LONGEST_FIRST, (WARM_ORGS,))]
             done = used = 0
             for org in orgs:
@@ -372,8 +380,6 @@ def warm_org_logs(pool: Pool, root_key: bytes, *, limit: float = WARM_SECONDS) -
                     done += 1
         if done < len(orgs):
             LOG.warning("membership logs: %d of %d verified before the hub serves", done, len(orgs))
-    except StoredLogInvalid:  # the platform log
-        return
     except Exception:
         LOG.warning("membership logs: not verified before the hub serves; the requests verify them", exc_info=True)
 
@@ -402,6 +408,10 @@ def _verified_within(connection: Connection, org: OrgRow, platform: PlatformStat
     founder = identity_keys(connection, org.created_by)
     if founder is None:
         raise StoredLogInvalid(NO_FOUNDER)
+    # the texts are measured before one is read, so that no single entry takes more than the room either
+    texts = connection.execute(_TEXTS_TO, (org.id, org.head_seq)).fetchone()
+    if texts is None or int(texts[0]) * WARM_PER_TEXT > room:
+        raise _LeftOut
     bodies: list[dict[str, Any]] = []
     states: list[OrgState] = []
     used = 0
@@ -433,6 +443,10 @@ def _grown(before: OrgState | None, after: OrgState) -> int:
 
 _ENTRIES_TO = "SELECT entry_text FROM hub.membership_entry WHERE org_id = %s AND seq <= %s ORDER BY seq"
 """The entries of one organization up to a head (`_verified_within`)."""
+_TEXTS_TO = (
+    "SELECT coalesce(sum(octet_length(entry_text)), 0) FROM hub.membership_entry WHERE org_id = %s AND seq <= %s"
+)
+"""The bytes of the texts of those entries."""
 
 
 def entries(connection: Connection, org_id: UUID, after: int = -1, limit: int | None = None) -> list[dict[str, Any]]:
