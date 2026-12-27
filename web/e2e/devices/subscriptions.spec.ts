@@ -896,10 +896,9 @@ test('an organization-owned subscription: its ID sentence, then its admin-stored
   newContext,
 }) => {
   // ADR-1892 section 6c: a subscription the organization owns has a title for a member who may only use it. The member
-  // first sees exactly that its address is not
-  // stored yet, with its ID and the admins' step; after an admin's visit of `/subscriptions/orgs` (which opens the record
-  // with the organization's key and seals its address for the members) it is titled with its address, a long one
-  // wrapping on every viewport of the run; a person of another organization sees neither the row nor the address. The
+  // first sees exactly that its address is not stored yet, with its ID and the admins' step; after an admin's visit of
+  // `/subscriptions/orgs` (which opens the record with the organization's key and seals its address for the members) it
+  // is titled with its address, a long one wrapping on every viewport of the run; a person of another organization sees neither the row nor the address. The
   // move to the organization goes through the Agent API the agent tool uses (`helpers/orgsubs.ts`).
   test.setTimeout(300_000); // three users with passkeys, a login finished, a move to the organization
   const origin = baseURL!;
