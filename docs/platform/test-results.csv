@@ -23,7 +23,7 @@ hub volume/tasks and topics,2026-12-27T04:38:03Z,964.603,4,fail,2027-01-24T00:00
 
 hub/agents,2026-12-27T09:50:28Z,165.979,4,pass,
 
-hub/analysis and attachments,2026-12-27T10:23:00Z,370.413,4,fail,2027-01-10T00:00:00Z
+hub/analysis and attachments,2026-12-27T11:01:59Z,372.552,4,pass,
 
 hub/attention,2026-12-27T07:48:11Z,179.541,4,pass,
 
@@ -43,9 +43,9 @@ hub/automerge: decisions of the hub,2026-12-27T09:12:04Z,304.805,2,pass,
 
 hub/automerge: read reasons,2026-12-26T18:23:51Z,233.771,2,pass,
 
-hub/backup,2026-12-27T10:30:27Z,131.864,4,pass,
+hub/backup,2026-12-27T11:09:51Z,151.846,4,pass,
 
-hub/backup: restore,2026-12-27T10:32:04Z,829.769,4,fail,2027-01-10T00:00:00Z
+hub/backup: restore,2026-12-27T11:11:38Z,894.180,4,fail,2027-01-10T00:00:00Z
 
 hub/backup: split and memory,2026-12-27T00:14:46Z,460.051,4,pass,
 
@@ -97,7 +97,7 @@ hub/credentials: own login occupancy,2026-12-24T20:52:10Z,181.125,4,pass,
 
 hub/credentials: program login,2026-12-25T02:30:06Z,248.329,4,pass,
 
-hub/crypto and db,2026-12-27T10:45:20Z,209.109,4,pass,
+hub/crypto and db,2026-12-27T11:06:54Z,213.349,4,pass,
 
 hub/dates and events,2026-12-27T09:01:57Z,248.453,4,pass,
 
