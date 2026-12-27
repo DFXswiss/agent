@@ -5,6 +5,8 @@
 | the boundary holds, a work VM starts and answers, the boundary still holds | proven, the VM is gone |
 | the boundary does not hold, before the start or beside the running VM | `boundary` |
 | no slots, no image, no volume, no room, a VM that does not start, a daemon that still reconciles | that cause |
+| test runs that outlived the restart hold the missing RAM, disk or slot, the boundary holds | `test_runs`, no fault |
+| the CPU refuses the VM, their VMs hold too little or an unknown part, the shortage is over or not theirs | `no_room` |
 | warm reserve VMs are ready, but no new VM starts | `start` |
 | the VM cannot be deleted | `delete`; proven once the sweep deleted it |
 | the device settles meanwhile | asked again, then proven |
@@ -16,7 +18,7 @@ from __future__ import annotations
 
 import asyncio
 import dataclasses
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
@@ -29,12 +31,15 @@ from psycopg.rows import dict_row
 from agent_runner.cli import run_cli
 from agent_runner.store.cluster import ClusterTools
 from agent_runner.store.migrate import migrate
-from agent_runner.workvm import cli, firewall, proof, service
+from agent_runner.vm import diskfit
+from agent_runner.workvm import cli, firewall, proof, records, service
 from agent_runner.workvm.manager import WorkVms
 
-from .kit import World
+from .kit import SESSION, World
+from .test_records import ROW
 
 REQUEST = "0193000a-0000-7000-8000-0000000000a1"
+FAILED_START = "runner.workvm proof_start_failed"
 
 
 @pytest.fixture
@@ -113,6 +118,101 @@ def test_each_other_cause_is_named(world: World, cause: str) -> None:
         world.free_mib = 0
     assert prove(world, change) == cause
     assert all(row["state"] == "deleted" for row in rows(world))
+
+
+@pytest.mark.parametrize(
+    ("case", "answer"),
+    [
+        ("memory", proof.OCCUPIED),
+        ("standalone", proof.OCCUPIED),
+        ("disk", proof.OCCUPIED),
+        ("slot", proof.OCCUPIED),
+        ("boundary", "boundary"),
+        ("cpu", "no_room"),
+        ("untouched", "no_room"),
+        ("unknown", "no_room"),
+        ("freed", "no_room"),
+        ("unwritten", "no_room"),
+        ("unmeasured", "no_room"),
+        ("emptied", "no_room"),
+        ("port", "no_room"),
+        ("gone", "no_room"),
+    ],
+)
+def test_only_test_runs_that_hold_the_missing_room_are_no_fault_of_the_device(
+    world: World, case: str, answer: str
+) -> None:
+    """Test runs outlive the restart (ADR-3021). A device that lacks more room than the host measures for their VMs -
+    never their configured size, never a figure of a guest, which is not even asked - has a fault, and so has one whose
+    CPU refuses the VM (`cpu`: a free slot, enough RAM and disk, an idle kept VM) or whose boundary does not hold at
+    the last look. A shortage that is over at that look (`freed`, `emptied`), a disk no longer measured (`unmeasured`)
+    and a free slot whose port is taken (`port`) are no evidence either."""
+    vm = dataclasses.replace(ROW, scope="run", session_id=SESSION, memory_mib=65536, disk_gib=200)
+    short_disk = ("disk", "unwritten", "unmeasured", "emptied")
+    refusal = dict.fromkeys(("standalone", "boundary", "untouched", "unknown", "freed", "gone"), "memory")
+    refusal |= dict.fromkeys(short_disk, "disk") | {"port": "slot"}
+    settled: list[str | None] = []
+
+    async def look() -> bool:
+        return case != "boundary" or not settled
+
+    async def connected(_request: Any) -> str:
+        raise AssertionError("a login VM asks the hub for no ticket")
+
+    async def busy() -> float:
+        return 1.0
+
+    def no_guest(_vm: Any) -> Any:
+        raise AssertionError("a guest has no say in a rollout")
+
+    async def footprints(slots: Sequence[int]) -> dict[int, int]:
+        assert list(slots) == [vm.slot]
+        return {} if case == "unknown" else {vm.slot: 1024 if case == "untouched" else 32 * 1024}
+
+    async def disk_measured(_pool_gib: int) -> diskfit.Figures | None:
+        """At the reserve while the disk is short, else with room; the VM wrote 30 GiB or 1 GiB beside its base."""
+        if case == "unmeasured" and settled:
+            return None
+        short = case in short_disk and not (case == "emptied" and settled)
+        free = diskfit.RESERVE_MIN_MIB * diskfit.MIB + (0 if short else 100 * diskfit.GIB)
+        wrote = (1 if case == "unwritten" else 30) * diskfit.GIB
+        disk = diskfit.Disk(200 * diskfit.GIB, 5 * diskfit.GIB + wrote, True, 5 * diskfit.GIB, vm.lima_name)
+        return diskfit.figures(free, None, [disk]) or pytest.fail("no figures")
+
+    async def body(vms: WorkVms) -> str | None:
+        vms.reconciled = True
+        vms.deps.boundary_look = look
+        vms.deps.shell_for = no_guest
+        vms.deps.footprints_mib = footprints
+        vms.deps.disk_measured = disk_measured
+        if case == "port":  # the other slot is free, but something else holds its port
+            vms.deps.port_free = lambda port: port == vms.deps.settings.ssh_port_base + vm.slot
+        if case != "standalone":
+            vms.deps.start_request = connected
+        if case == "cpu":
+            vms.deps.admission.cpu_load = busy
+            vms.deps.admission.cpu_load_max = 0.85
+        elif case not in (*short_disk, "slot", "port"):
+            world.free_mib = 0
+        if case != "gone":
+            await records.insert(vms.deps.db, vm)
+        vms.kept_runs.add(vm.id)
+        judge = vms.held_by_runs
+
+        async def held(cpus: int, reason: str | None) -> bool:
+            settled.append(reason)
+            world.free_mib = 1_000_000 if case == "freed" else world.free_mib
+            return await judge(cpus, reason)
+
+        vms.held_by_runs = held  # type: ignore[method-assign]
+        return await proof.prove(vms, REQUEST)
+
+    if case == "slot":
+        world.settings = dataclasses.replace(world.settings, slots=1)
+    assert world.run(body) == answer
+    assert settled == [refusal.get(case, case)]
+    assert sum(world.sleeps) >= proof.SETTLE_S
+    assert world.logs[-1] == f"{FAILED_START} error=timeout held_back={settled[0]}"
 
 
 def test_a_ready_reserve_vm_is_no_proof_that_one_starts(world: World) -> None:
@@ -194,6 +294,7 @@ def test_a_request_nobody_waits_for_starts_no_vm(world: World, old: bool) -> Non
     [
         ("-", 0, "state=proven cause=-"),
         ("boundary", 1, "state=failed cause=boundary"),
+        (proof.OCCUPIED, 0, "state=occupied cause=test_runs"),
         (None, 1, "state=failed cause=silent"),
     ],
 )

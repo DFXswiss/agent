@@ -7,7 +7,7 @@ guest/basics,2026-12-27T06:30:39Z,87.752,4,pass,
 
 guest/gateway and capture,2026-12-26T18:32:34Z,60.019,4,pass,
 
-guest/hooks and tools,2026-12-27T04:24:19Z,136.960,2,pass,
+guest/hooks and tools,2026-12-27T05:38:45Z,140.446,4,pass,
 
 guest/sessions,2026-12-27T06:31:54Z,36.761,4,pass,
 
@@ -59,13 +59,13 @@ hub/boards: room and unseen,2026-12-27T00:14:23Z,110.984,2,pass,
 
 hub/calls,2026-12-25T09:15:04Z,58.436,2,pass,
 
-hub/capacity,2026-12-27T05:59:59Z,353.030,4,fail,2027-01-10T00:00:00Z
+hub/capacity,2026-12-27T07:08:12Z,183.366,4,pass,
 
 hub/capacity: rebalance and run placement,2026-12-26T22:06:31Z,263.596,2,fail,2027-01-10T00:00:00Z
 
 hub/capacity: work start,2026-12-27T04:30:20Z,515.300,4,fail,2027-01-24T00:00:00Z
 
-hub/central,2026-12-27T05:40:58Z,326.032,4,pass,
+hub/central,2026-12-27T07:01:29Z,171.841,4,fail,2027-01-10T00:00:00Z
 
 hub/ci start,2026-12-27T03:57:11Z,194.936,2,pass,
 
@@ -185,7 +185,7 @@ hub/profiles and reports,2026-12-27T07:14:52Z,141.903,4,fail,2027-01-10T00:00:00
 
 hub/pull request flow,2026-12-27T05:03:47Z,126.899,4,pass,
 
-hub/pulls,2026-12-27T04:39:13Z,247.293,4,fail,2027-01-10T00:00:00Z
+hub/pulls,2026-12-27T05:01:17Z,246.499,4,pass,
 
 hub/pulls: open counts and age filter,2026-12-25T03:38:03Z,135.444,4,pass,
 
@@ -195,7 +195,7 @@ hub/records,2026-12-27T03:15:57Z,82.704,2,pass,
 
 hub/requests,2026-12-27T03:52:05Z,136.852,2,pass,
 
-hub/scheduler,2026-12-27T04:55:20Z,232.616,4,pass,
+hub/scheduler,2026-12-27T07:04:30Z,248.377,4,fail,2027-01-10T00:00:00Z
 
 hub/scheduler: occupancy,2026-12-26T16:53:44Z,110.222,2,fail,2027-01-10T00:00:00Z
 
@@ -285,7 +285,7 @@ repository/attacks,2026-12-26T18:33:25Z,14.782,4,pass,
 
 repository/basics,2026-12-27T06:07:14Z,95.915,4,fail,2027-01-10T00:00:00Z
 
-repository/ci rules,2026-12-26T19:56:20Z,341.634,2,pass,
+repository/ci rules,2026-12-27T03:42:03Z,326.752,4,pass,
 
 repository/contracts,2026-12-27T03:15:08Z,52.075,4,fail,2027-01-10T00:00:00Z
 
@@ -365,21 +365,21 @@ runner/telegram,2026-12-26T23:56:04Z,141.663,2,pass,
 
 runner/terminal and vnc,2026-12-27T01:48:24Z,6.244,4,pass,
 
-runner/vm,2026-12-27T03:42:13Z,244.447,4,pass,
+runner/vm,2026-12-27T05:47:46Z,176.165,4,pass,
 
 runner/vm: golden image,2026-12-26T10:38:01Z,162.296,4,pass,
 
 runner/vm: pool and placement,2026-12-26T20:07:51Z,58.645,2,pass,
 
-runner/workvm,2026-12-27T04:56:08Z,107.883,2,fail,2027-01-10T00:00:00Z
+runner/workvm,2026-12-27T06:57:33Z,166.258,4,fail,2027-01-10T00:00:00Z
 
 runner/workvm: browser,2026-12-26T21:03:29Z,50.772,4,pass,
 
-runner/workvm: manager and remote shell,2026-12-27T04:55:11Z,74.758,2,pass,
+runner/workvm: manager and remote shell,2026-12-27T06:56:23Z,98.511,4,pass,
 
 "runner/workvm: slots, sizing and start",2026-12-27T05:58:45Z,132.922,4,pass,
 
-runner/workvm: test runs and results,2026-12-27T00:22:06Z,51.075,2,pass,
+runner/workvm: test runs and results,2026-12-27T03:28:05Z,296.365,2,pass,
 
 tool/agents and models,2026-12-27T05:36:14Z,125.982,4,pass,
 

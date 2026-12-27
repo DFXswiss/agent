@@ -87,8 +87,8 @@ is left to the next pass):
    "Several grants per device"), and its reported RAM covers the VM beside everything booked on it, the open grants
    included (`_booking`, `agent_hub.capacity.room.has_room`); the placed build records the disk and the RAM it was
    admitted on (`disk_mib`, `memory_mib`), which every admission of RAM counts until its report shows the build VM -,
-   and only with an executor among
-   `serving` that keeps fewer than `LISTED_BUILDS`, the one with the fewest first; otherwise it waits and is marked
+   and only with an executor among `serving`, the one with the fewest live builds first, while fewer than
+   `LISTED_BUILDS` builds live in the whole hub; otherwise it waits and is marked
    tried, with the reason `UNMEASURED_DISK` and a log line while devices that would take it report no measured disk
    figures (`_waits`). A pass
    that finds the lock held for a build marks it tried and does not place it; a later pass tries it again, the next
@@ -233,10 +233,10 @@ RETIRED_LISTED = 16
 """Retired images a device is told to delete (`device_view`), newest first: a device that holds older ones gets the
 launcher's delete of each by the launcher's report of what it holds (`_deletes`)."""
 LISTED_BUILDS = 256
-"""Live builds `device_view` names at most, for a device and for an executor: the bound of one answer, no capacity. A
-device takes builds as long as its CPU, RAM and disk hold them (module docstring, **The job**), and it holds at most 250
-work VMs at once (`agent_runner.workvm.accounts.MAX_SLOTS`), so its read names every build it has. The placement
-gives an executor, which keeps the builds of many devices, no more than its read names."""
+"""Live builds of the whole hub at most (`_Load.executor`), and so the entries of each list of `device_view`: the bound
+of one answer and of one order, no capacity of a device. A device takes builds as long as its CPU, RAM and disk hold
+them (module docstring, **The job**); as no more builds than this live at all, the read of a device and of an executor
+names every build it has, and one order supersedes every waiting build of its kind (`SUPERSEDE_LIMIT`)."""
 LOCK = 2020_0005
 """The transaction lock of the job's passes: one pass at a time, taken only when free."""
 ORDER_LOCK = 2020_0006
@@ -259,8 +259,9 @@ EXECUTORS_MAX = 32
 the verification keeps the first by ID and logs a cut once per pass (`images.executors cut`), never in silence."""
 SUPERSEDE_LIMIT = 257
 """Waiting builds of a kind one order supersedes at most (`order`, `_FREE_WAITING`): the waiting builds of a kind are
-the newest order and the builds the job sent back from live (`lost`, `executor_lost`, `refused`); should more wait, the
-next order supersedes the rest."""
+the newest order and the builds the job sent back from live (`lost`, `executor_lost`, `refused`) - no more than live at
+all (`LISTED_BUILDS`) and that one, since a build waits only by its order, which superseded every other, or after it
+lived: so this names all of them."""
 ADDRESS = "{channel}/archive/v1/images/{sha256}"
 """Where a device fetches an image: the archive channel of the executor that keeps it (ADR-538 section 4b point 3),
 with a request the device signs; the device checks the SHA-256 before it uses the image (D-2020-8)."""
@@ -1174,10 +1175,12 @@ class _Load:
         return cls(devices, {executor: kept.get(executor, 0) for executor in executors})
 
     def executor(self) -> UUID | None:
-        """The serving executor with the fewest live builds below `LISTED_BUILDS` (then by ID), None while the read of
-        none could name one more (module docstring, **The job**)."""
-        free = [(count, str(executor), executor) for executor, count in self.executors.items() if count < LISTED_BUILDS]
-        return min(free)[2] if free else None
+        """The serving executor with the fewest live builds (then by ID); None while none serves or `LISTED_BUILDS`
+        builds live in the whole hub, on whatever device and executor (module docstring, **The job**)."""
+        if sum(len(builds) for builds in self.devices.values()) >= LISTED_BUILDS:
+            return None
+        found = [(count, str(executor), executor) for executor, count in self.executors.items()]
+        return min(found)[2] if found else None
 
 
 def _waits(connection: Connection, build: Build, unmeasured: set[str]) -> None:
@@ -1293,17 +1296,17 @@ def _place(
 
 def place_pass(connection: Connection, *, now: datetime, online_seconds: int, tried: set[UUID]) -> int | None:
     """One step of the placement of a pass (module docstring, **The job**, point 2), in a transaction of its own: the
-    waiting build tried longest ago that is not in `tried` to a device with room and an executor below
-    `LISTED_BUILDS`; the number placed (0 or 1), None while another pass runs. The build it read joins `tried`, so the
-    caller's next step takes the one behind it (`agent_hub.images.jobs.place`, at most `PLACE_LIMIT` steps); none
-    joins when no other build waits. A step reads again what the live builds hold, so it counts the build the step
-    before it placed.
+    waiting build tried longest ago that is not in `tried` to a device with room and an executor while fewer than
+    `LISTED_BUILDS` builds live; the number placed (0 or 1), None while another pass runs. The build it read
+    joins `tried`, so the caller's next step takes the one behind it (`agent_hub.images.jobs.place`, at most
+    `PLACE_LIMIT` steps); none joins when no other build waits. A step reads again what the live builds hold, so it
+    counts the build the step before it placed.
 
     Phase A, under the pass lock `LOCK` and without the placement's lock: the waiting build, its end when its task is
     gone, the serving executors, what the live builds hold (`_Load.read`: only a placement pass makes a build live and
     `LOCK` is held for the whole transaction; a report or an order only lowers it) and its workgroup's candidates of
     `now`, the plan (`load.candidates` as the placement of a test run reads them, `run`, without their reservations,
-    which the ranking under the lock reads; none while every serving executor keeps `LISTED_BUILDS`). Phase B: the
+    which the ranking under the lock reads; none while `LISTED_BUILDS` builds live). Phase B: the
     placement's lock (`agent_hub.scheduler.occupancy.LOCK`, the audit lock) is only tried, never waited for, and held
     from there through the ranking of the plan on what is promised now (`ranked_device` with `found`), the claim and
     the write to the commit (`_place`); a plan without a candidate takes no lock. The step takes no task or session
