@@ -267,7 +267,7 @@ def test_a_further_login_is_a_row_with_the_limit_of_its_own_record(keys: Keys) -
     _limit(keys, FURTHER, "blocked", clock - timedelta(minutes=3))
     rows = _rows(_answer(writer))
     assert (rows[FURTHER]["state"], rows[PROGRAM]["state"], rows[PRIMARY]["state"]) == ("exhausted", "usable", "usable")
-    keys.execute("DELETE FROM hub.access_limit")
+    keys.execute("UPDATE hub.access_limit SET ended_at = %s WHERE access_key = %s", clock, FURTHER)
     _limit(keys, limits.own_key(writer.id, FAMILY), "blocked", clock - timedelta(minutes=3))
     rows = _rows(_answer(writer))
     assert (rows[FURTHER]["state"], rows[PROGRAM]["state"]) == ("usable", "exhausted")
@@ -412,8 +412,8 @@ def test_the_contract_bounds_the_rows_with_every_own_record_of_each_program(cont
     assert bound == usage.MAX_ANSWER
     found = [int(value) for value in re.findall(r'"maxItems": (\d+)', text)]
     # every list of subscriptions, parts and ranks; the windows, points and lines have bounds of their own, all
-    # below 5000
-    assert [value for value in found if value > 5000] == [bound] * lists
+    # below 5000, and the lists of people hold 10000 (the members of an organization)
+    assert [value for value in found if 5000 < value < 10_000] == [bound] * lists
 
 
 def test_with_multi_agent_off_nothing_of_the_second_program_shows(keys: Keys, monkeypatch: pytest.MonkeyPatch) -> None:

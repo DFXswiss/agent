@@ -664,7 +664,7 @@ def test_a_new_first_program_subscription_is_sealed_for_the_organization_and_its
 
     [write] = writes
     assert write["org_id"] == found.org
-    assert write["use"] == {"pool": False, "orgs": []}
+    assert "use" not in write  # a new record without a use serves its organization
     assert found.hub.owners == {rid: found.org}
     record = found.hub.records[rid]
     assert (record["header"]["kind"], record["header"]["epoch"]) == ("claude_subscription", 1)

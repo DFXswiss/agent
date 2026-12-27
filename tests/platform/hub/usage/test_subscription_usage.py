@@ -362,7 +362,7 @@ def test_an_answer_above_its_bound_is_logged_never_cut(
     meter: Meter, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     """The workspace may hold more subscriptions than the contract's bound (`MAX_ANSWER`): logged, never cut."""
-    assert usage.MAX_ANSWER == 200 + 5000 + 1000
+    assert usage.MAX_ANSWER == 2 * 200 + 5000 + 1000  # the own ones of both programs, the shared ones, the used ones
     writer = meter.scene.writer
     _record(meter, writer, primary=True)
     _record(meter, writer, primary=False)

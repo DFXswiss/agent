@@ -210,7 +210,12 @@ def _org_records(monkeypatch: pytest.MonkeyPatch, held: dict[str, str]) -> list[
             raise cache.CredentialUnavailable("key_missing")
         yield {"id": held[owner]}, LOGIN
 
+    @asynccontextmanager
+    async def no_store(_pool: Any) -> AsyncIterator[Any]:
+        yield None
+
     monkeypatch.setattr(cache, "opened_header", opened_header)
+    monkeypatch.setattr(resolver, "store_session", no_store)
     without_program_records(monkeypatch)
     return asked
 
