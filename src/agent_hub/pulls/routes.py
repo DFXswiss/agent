@@ -608,9 +608,11 @@ async def get_github_entries(
         list=_choice("list", list_name, lists.LISTS),
         repo=None if repo is None else cast(str, _match("repo", repo, NAME_RE)).lower(),
         branch=_choice("branch", branch, lists.BRANCHES) or "develop",
-        state=_choice("state", state, owner_page.FILTERS),
+        state=_choice("state", state, (*owner_page.FILTERS, owner_page.SKIPPED)),
         after=int(_match("after", after, POSITION_RE) or 0),
     )
+    if wanted.state == owner_page.SKIPPED and (wanted.list == lists.TIMES or wanted.branch != "develop"):
+        raise _invalid("state")
     found, now = _owner(owner), context.clock()
     decides = context.config.features.enabled(features.RECORDS_DECIDE)
     return await _read(

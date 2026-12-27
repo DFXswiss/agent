@@ -307,14 +307,14 @@ def test_a_full_vm_makes_the_starts_share_one_new_vm(harness: Harness) -> None:
 
 
 def test_a_device_without_a_golden_reports_no_free_memory(harness: Harness) -> None:
-    """ADR-2928: the hub judges by the free RAM and no more by slots, so a device that can start no VM reports none."""
+    """ADR-2928: the hub judges by the free RAM, so a device that can start no VM reports none."""
     harness.measured = 1024
 
     async def body(manager: VmManager) -> list[Any]:
         found = await manager.report()
-        return [found[name] for name in ("vm_slots_free", "memory_free_mib", "memory_measured_free_mib")]
+        return [found[name] for name in ("memory_free_mib", "memory_measured_free_mib")]
 
-    assert harness.run(body) == [0, 0, 0]
+    assert harness.run(body) == [0, 0]
     harness.add_golden()
     assert min(harness.run(body)) > 0
 

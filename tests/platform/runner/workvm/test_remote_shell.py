@@ -34,10 +34,13 @@ from typing import Any, BinaryIO
 
 import pytest
 
+from agent_runner import sealfile
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.workvm import browser_helper, jobs, remote
 from agent_runner.workvm.jobs import ShellResult
 
+TASK = "0193002d-0000-7000-8000-0000000000b7"
+"""The task of the placement, whose key seals the target's scratch files."""
 JOBS = ("j-000000000001", "j-000000000002", "j-000000000003")
 PUSHED = {
     "a.txt": (0o644, b"hello\n"),
@@ -83,12 +86,13 @@ class SimVm:
         out: Path | BinaryIO | None = None,
     ) -> ShellResult:
         self.calls.append(tuple(argv))
-        data = stdin.read_bytes() if isinstance(stdin, Path) else stdin
+        # by the path's seal, as the real shell (`bulkio.read_chunks`, `bulkio.FileSink`)
+        data = sealfile.read_bytes(stdin) if isinstance(stdin, Path) else stdin
         code, body = await self._run(list(argv), data)
         truncated = len(body) > limit
         body = body[:limit]
         if isinstance(out, Path):
-            out.write_bytes(body)
+            sealfile.write_bytes(out, body)
             return ShellResult(code, b"", truncated)
         if out is not None:
             out.write(body)
@@ -318,6 +322,13 @@ def seal() -> remote.RecordSeal:
     return remote.RecordSeal(remote.new_key(), "0193002d-0000-7000-8000-0000000000d1")
 
 
+def sealed_scratch(path: Path) -> Path:
+    """The scratch directory of a placement at `path`, bound to its task as `bulkio.make_scratch` binds it."""
+    path.mkdir(parents=True, exist_ok=True)
+    sealfile.bind(path, sealfile.task_seal(TASK))
+    return path
+
+
 def placed(
     vm: SimVm,
     scratch: Path,
@@ -327,7 +338,7 @@ def placed(
     tamper: Tamper | None = None,
 ) -> tuple[remote.RemoteShell, Hub]:
     keys = seal()
-    server = remote.RemoteServer(vm, keys, scratch=scratch / "kept")
+    server = remote.RemoteServer(vm, keys, scratch=sealed_scratch(scratch / "kept"))
     hub = Hub(server, break_at=break_at, source_break_at=source_break_at, tamper=tamper)
     return remote.RemoteShell(hub.opener, keys), hub
 

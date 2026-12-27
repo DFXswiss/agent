@@ -166,6 +166,9 @@ The contracts change additively (`contracts/changes/KOR-40.md`).
   rows a day).
   The row of a feed read never named its position (the query is in the key as a fingerprint only), so no reader of
   the audit loses a fact it could see: the row still says that this reader read this feed in that window.
+- Addendum of 2026-12-27 (pull request #3069, ADR-2032): the six session reads of the GitHub mirror (`GET /v1/device/github-mirror/...`) leave `right_age` out of the read key.
+  It is the number of seconds since GitHub last answered the read to the operation's identity, so it differs in every call and names no other content.
+  Every other parameter stays part of the key, also `after` and `page`: reading many pages is many rows, as section 3 asks.
 - `GET /v1/stream` gets read rows: `read.stream` per opened stream (the organization) and `read.stream.terminal` per
   watched session (its terminal output).
   The route declaration allows `read_resource` on streaming `GET` routes; the

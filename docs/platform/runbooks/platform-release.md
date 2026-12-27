@@ -846,17 +846,18 @@ The daily backup and the organization exports
   - Meaning: the native package `images/versions.json` pins could not be downloaded, is not the pinned one, or holds no program; the program that was there stays
   - Action: the new runner runs; check the host's way to the package's address, or the pin of the release, then release again
 - Line: `reason=update_python` (phase `images`, exit 4)
-  - Meaning: root does not start the update service's own Python (§2.4): the directory `/Library/Application Support/DFXAgentRunner/update`, one above it or the Python in it belongs to someone else than root or the signed-in administrator, or others can write there; or the Python was installed and does not have what the service needs.
+  - Meaning: root does not start the update service's own Python (§2.4): the directory `/Library/Application Support/DFXAgentRunner/update`, one above it or the Python in it belongs to someone else than root or the signed-in administrator, or others can write there; or the new Python does not start or lacks what the service needs, and was removed again.
+    The line before it says which: `release.host update_python_output not_trusted` for owner and mode, else the last line the Python wrote, or `exit=<code>` when it wrote none.
     The runner's own Python is never the reason; a release from before #3362 ends so when that one belongs to the runner account
-  - Action: the new runner runs, the update service stays as it was; `ls -lde` of that directory and each one above it shows whose it is.
+  - Action: the new runner runs; for `not_trusted`, `ls -lde` of that directory and each one above it shows whose it is.
     Find out who changed it, give it back to root with mode 0755, then release again, which installs the Python anew.
-    When owner and mode are right, start `<directory>/python-<sha12>/bin/python3 -I -c 'import ssl, plistlib'` as an administrator for the error
+    For any other line the update service stays as it was: the pinned build does not fit this Mac, so report the line and leave the Mac as it is until a release repairs it
 - Line: `reason=update_python_download` / `update_python_digest` (phase `images`, exit 4)
   - Meaning: the pinned build of the service's Python did not come from its publisher's server, or what came is not that build; nothing of it was unpacked
   - Action: the new runner runs, the update service stays as it was; check the device's way to `releases.astral.sh`, then release again.
     For `update_python_digest` find out what changed the download, and never put a Python there by hand
 - Line: `reason=update_bootout` (phase `images`, exit 4)
-  - Meaning: launchd did not say within 30 s that the update service the release command stopped is gone: it is still loaded, or `launchctl` gave no clear answer; its files and its Python were not changed, so the older service goes on
+  - Meaning: launchd did not say within 30 s that the update service the release command stopped is gone: it is still loaded, or `launchctl` gave no clear answer; its files and its Python were not changed
   - Action: the new runner runs; `sudo launchctl print system/swiss.dfx.agent-runner.update` shows what holds it, then release again
 - Line: `reason=update_install` (phase `images`, exit 4)
   - Meaning: the files of the update service or its Python could not be written or unpacked (§2.4); a service that was loaded may be stopped until the next release command
