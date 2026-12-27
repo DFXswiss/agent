@@ -120,7 +120,8 @@ measure only). The token is created on the device and never printed here.
 - `session_served` (ADR-103 section 5, for `session show` and `task usage`): the subscriptions that served a session,
   each named as the user may read it (`OwnNames`: an own record as `list` names it; `foreign_label`: another owner's
   further one by its `label`, without `owner_id`, ADR-703, another person's primary one by `owner_id`),
-  `now` the one in use now or `none` beside the session's `access`, and `unattributed_tokens`.
+  `now` the one in use now or `none` beside the session's `access`, and `unattributed_tokens`; each with its
+  `provider` as the hub names it (null from an older hub).
 
 Side by side, with an own mailbox and registration (KOR-73, ADR-100; rule E-33), only with a device that announced
 `subscriptions.parallel` (the purpose `subscription_parallel`; `no_device` as above); every `claude.login` to such a
@@ -1796,6 +1797,7 @@ def _served_entry_valid(item: object) -> bool:
         isinstance(item, dict)
         and all(isinstance(item.get(k), str) for k in SERVED_TEXTS)
         and isinstance(item.get("primary"), bool)
+        and isinstance(item.get("provider", FIRST_PROVIDER), str)
         and _figures_valid(item)
         and isinstance(share, (int, float))
         and not isinstance(share, bool)
@@ -1812,6 +1814,7 @@ def _served_valid(block: dict[str, Any]) -> bool:
         and (current is None or (isinstance(current, dict) and isinstance(current.get("subscription_id"), str)))
         and (current is None or isinstance(current.get("owner_id"), str))
         and (current is None or isinstance(current.get("primary"), bool))
+        and (current is None or isinstance(current.get("provider", FIRST_PROVIDER), str))
         and (block.get("access") is None or isinstance(block.get("access"), str))
         and is_count(block.get("unattributed_tokens"))
     )
@@ -1820,8 +1823,8 @@ def _served_valid(block: dict[str, Any]) -> bool:
 def session_served(block: object, names: OwnNames) -> dict[str, Any] | None:
     """The hub's `subscriptions` of a session (ADR-103 section 5) as the tool shows it: every subscription that served
     it named (`OwnNames.named`), `now` the one in use now or `none` beside the session's `access` (an API key, the
-    platform), and the tokens no subscription holds. None from an older hub that sends none; a malformed one is
-    `response_invalid`."""
+    platform), and the tokens no subscription holds; each with its `provider`, null from a hub that names none. None
+    from an older hub that sends none; a malformed one is `response_invalid`."""
     if block is None:
         return None
     if not isinstance(block, dict) or not _served_valid(block):
@@ -1833,8 +1836,8 @@ def session_served(block: object, names: OwnNames) -> dict[str, Any] | None:
         current = {**current, "address": carried[str(current["subscription_id"])]}
     shown = {
         "access": block.get("access"),
-        "now": "none" if current is None else names.named(current),
-        "served": [names.named(item) for item in block["served"]],
+        "now": "none" if current is None else names.named({"provider": None, **current}),
+        "served": [names.named({"provider": None, **item}) for item in block["served"]],
         "unattributed_tokens": block.get("unattributed_tokens"),
     }
     if "decision" in block:
