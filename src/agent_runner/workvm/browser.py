@@ -4,7 +4,7 @@
 of scope `browser` (`WorkVms.obtain`: warm pool, FIFO queue, slot, RAM, disk, boundary, billing as a run VM):
 
 - **open** (`browser.open` executor) and **implicit open** (a browser tool of a session without an open browser
-  session): the formal checks (`WorkVms.check_new`), `browser.state` `starting`, a VM of `BROWSER_CPUS` cores, the
+  session): the formal checks (`WorkVms.check_start`), `browser.state` `starting`, a VM of `BROWSER_CPUS` cores, the
   helper's `selftest`, the row and `browser.state` `open` (`ready_ms`: request to a browser that answers). One open
   browser session per session: `browser.open` returns the open one (`created: false`) and opens its `url`. The operation
   fails only when no browser came up; the tool answers `unavailable` with the reason.
@@ -70,6 +70,7 @@ from agent_runner.workvm.browser_helper import (
     parse_answer,
     selftest_argv,
     selftest_ok,
+    upload_argv,
 )
 from agent_runner.workvm.browser_records import BrowserRow, new_browser_id
 from agent_runner.workvm.jobs import WorkVmError
@@ -113,7 +114,6 @@ START_PROBE_TIMEOUT = 45.0
 ACTION_LIMIT = 64
 EVENT_TEXT_LIMIT = 1024
 UPLOAD_BYTES = 100 * 1024 * 1024
-UPLOAD_SCRIPT = 'umask 022 && mkdir -p "$1" && exec tar -x --no-same-owner -f - -C "$1"'
 FILE_TOOLS = frozenset({"browser_download", "browser_screenshot"})
 SECRET_PARAMETERS = frozenset({"code", "state"})
 """Query parameters whose values are one-time secrets of a redirect (OAuth, GitHub's app manifest flow)."""
@@ -574,8 +574,7 @@ class Browsers:
                         raise _Failed("The files are larger than the browser accepts (100 MiB).")
                     _copy(exported, out, wanted)
             shell = self.workvms.deps.shell_for(vm)
-            argv = ["sudo", "-n", "/bin/sh", "-c", UPLOAD_SCRIPT, "sh", destination]
-            copied = await shell(argv, stdin=packed, timeout=SYNC_TIMEOUT, limit=4096)
+            copied = await shell(upload_argv(destination), stdin=packed, timeout=SYNC_TIMEOUT, limit=4096)
         if copied.returncode != 0:
             raise _Failed("The files could not be copied into the browser VM.")
         return files
@@ -623,7 +622,7 @@ class Browsers:
         call (no `operation_id`), it does not wait for the volume of the slot homes: the guest waits less than that."""
         begun = self.clock()
         wait = operation_id is not None
-        await self.workvms.check_new(session, cpus=self.workvms.cores_for(BROWSER_SCOPE, BROWSER_CPUS), wait=wait)
+        await self.workvms.check_start(session, cpus=self.workvms.cores_for(BROWSER_SCOPE, BROWSER_CPUS), wait=wait)
         opened = self.now()
         draft = BrowserRow(
             browser_id=new_browser_id(),

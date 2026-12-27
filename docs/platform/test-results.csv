@@ -97,7 +97,7 @@ hub/credentials: own login occupancy,2026-12-24T20:52:10Z,181.125,4,pass,
 
 hub/credentials: program login,2026-12-25T02:30:06Z,248.329,4,pass,
 
-hub/crypto and db,2026-12-27T12:59:35Z,141.170,4,pass,
+hub/crypto and db,2026-12-27T15:22:04Z,153.833,2,pass,
 
 hub/dates and events,2026-12-27T13:01:31Z,232.573,4,pass,
 
@@ -151,11 +151,11 @@ hub/models: subscriptions,2026-12-27T09:30:07Z,381.176,4,fail,2027-01-10T00:00:0
 
 hub/monitor operations,2026-12-27T05:41:55Z,177.031,4,pass,
 
-hub/monitoring,2026-12-27T05:45:57Z,235.707,2,fail,2027-01-10T00:00:00Z
+hub/monitoring,2026-12-27T09:10:25Z,300.933,4,pass,
 
 hub/monitoring: capacity and delivery,2026-12-27T06:17:16Z,423.862,4,fail,2027-01-24T00:00:00Z
 
-hub/monitoring: fleet and devices,2026-12-27T06:22:04Z,324.315,4,fail,2027-01-10T00:00:00Z
+hub/monitoring: fleet and devices,2026-12-27T08:43:05Z,383.307,4,pass,
 
 hub/monitoring: github,2026-12-26T12:03:42Z,233.589,2,pass,
 
@@ -195,7 +195,7 @@ hub/records,2026-12-27T08:50:15Z,134.278,4,pass,
 
 hub/requests,2026-12-27T09:31:32Z,76.261,4,pass,
 
-hub/scheduler,2026-12-27T11:07:14Z,350.651,2,pass,
+hub/scheduler,2026-12-27T12:18:06Z,400.551,2,pass,
 
 hub/scheduler: occupancy,2026-12-27T12:51:16Z,81.471,2,pass,
 
@@ -209,7 +209,7 @@ hub/sessions: routing,2026-12-26T19:35:27Z,201.767,2,pass,
 
 hub/sprints,2026-12-26T11:59:55Z,128.254,4,pass,
 
-hub/storage,2026-12-27T09:01:06Z,295.125,4,pass,
+hub/storage,2026-12-27T12:47:01Z,239.958,2,pass,
 
 hub/stream,2026-12-27T13:48:07Z,255.205,4,pass,
 
@@ -219,11 +219,11 @@ hub/subscriptions,2026-12-27T12:42:22Z,341.484,8,pass,
 
 hub/supervision,2026-12-26T16:49:43Z,160.712,2,pass,
 
-hub/tasks,2026-12-27T07:37:56Z,264.408,4,fail,2027-01-03T00:00:00Z
+hub/tasks,2026-12-27T15:15:27Z,339.112,2,pass,
 
 hub/tasks: creation and prompts,2026-12-27T07:40:35Z,166.743,4,pass,
 
-hub/tasks: query,2026-12-27T11:16:43Z,174.788,4,pass,
+hub/tasks: query,2026-12-27T15:19:19Z,184.259,2,pass,
 
 hub/telegram and telemetry,2026-12-27T07:57:34Z,123.854,4,pass,
 
@@ -397,7 +397,7 @@ tool/devices,2026-12-27T06:59:33Z,176.743,4,pass,
 
 tool/github,2026-12-27T08:49:59Z,182.739,8,pass,
 
-tool/identity and keys,2026-12-27T11:26:43Z,113.140,4,pass,
+tool/identity and keys,2026-12-27T12:35:57Z,113.966,4,pass,
 
 tool/pull requests,2026-12-27T05:23:51Z,154.378,4,pass,
 
@@ -441,7 +441,7 @@ web e2e devices/attention,2026-12-26T18:35:05Z,129.511,4,pass,
 
 web e2e devices/attention at volume,2026-12-27T02:22:50Z,385.074,4,pass,
 
-web e2e devices/basics,2026-12-27T09:03:45Z,186.695,4,pass,
+web e2e devices/basics,2026-12-27T12:44:41Z,169.386,4,pass,
 
 web e2e devices/chat and sessions,2026-12-27T05:55:33Z,207.103,4,pass,
 
@@ -463,7 +463,7 @@ web e2e volume/basics,2026-12-25T00:20:08Z,266.475,4,pass,
 
 web e2e volume/costs and subscriptions,2026-12-27T12:56:32Z,602.563,8,fail,2027-01-10T00:00:00Z
 
-web e2e volume/devices and monitoring,2026-12-27T07:22:11Z,354.457,4,pass,
+web e2e volume/devices and monitoring,2026-12-27T15:02:21Z,369.870,4,fail,2027-01-10T00:00:00Z
 
 web e2e volume/github and pulls,2026-12-27T11:55:51Z,796.847,4,fail,2027-01-10T00:00:00Z
 
@@ -491,7 +491,7 @@ web e2e/pages of visitors,2026-12-27T00:01:27Z,169.278,4,pass,
 
 web e2e/query and tables,2026-12-26T10:34:23Z,105.524,4,pass,
 
-web e2e/release and devices,2026-12-27T09:39:04Z,252.543,4,pass,
+web e2e/release and devices,2026-12-27T14:58:44Z,207.383,4,pass,
 
 web e2e/subscriptions costs and support,2026-12-27T12:54:14Z,147.590,8,pass,
 
@@ -503,13 +503,13 @@ web e2e/work management,2026-12-27T00:17:29Z,427.978,4,pass,
 
 web ui/agents and chat,2026-12-27T11:18:02Z,12.052,4,pass,
 
-web ui/basics,2026-12-27T12:38:38Z,84.751,4,pass,
+web ui/basics,2026-12-27T14:57:30Z,76.801,4,pass,
 
-web ui/calm pages and shell,2026-12-27T08:53:24Z,4.578,8,pass,
+web ui/calm pages and shell,2026-12-27T12:35:41Z,3.715,4,pass,
 
 web ui/costs and subscriptions,2026-12-27T12:53:30Z,58.163,8,pass,
 
-web ui/monitoring and devices,2026-12-27T09:07:34Z,11.264,4,pass,
+web ui/monitoring and devices,2026-12-27T15:14:00Z,12.186,4,pass,
 
 web ui/organization and members,2026-12-27T07:13:25Z,26.300,4,pass,
 

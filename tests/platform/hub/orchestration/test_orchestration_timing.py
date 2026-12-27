@@ -8,7 +8,8 @@ Calls: every route with its largest answer, and three writes of a named orchestr
 check (`POST /v1/tasks/{task}/prompts` by its task, `POST /v1/workgroups/{wg}/merge-requests` by its pull request,
 `POST /v1/events` with the largest batch, the led task last).
 The check alone, for each write it guards: called by the leading orchestrator itself, so every statement runs and
-nothing is refused. This is what the check adds to a write that goes on; its bound covers each of its statements.
+nothing is refused. This is what the check adds to a write that goes on; its bound covers each of its statements. The
+second check of the same write is measured apart, in a transaction that holds the audit lock.
 """
 
 from __future__ import annotations
@@ -23,6 +24,7 @@ from uuid import UUID
 import psycopg
 import pytest
 
+from agent_hub.audit.chain import AUDIT_LOCK, WAIT_AUDIT_LOCK, Check
 from agent_hub.boards.ranks import MOVE_MAX
 from agent_hub.crypto.ids import uuid7
 from agent_hub.events.routes import MAX_EVENTS
@@ -70,18 +72,31 @@ def largest_events(task: str) -> dict[str, Any]:
     return {"events": [{"event": {"header": {"kind": "task.meta", "task": item}, "body": text}} for item in tasks]}
 
 
-def checked(crew: Crew, scene: Scene, route: tuple[str, str], calls: int = 100, warm: int = 10) -> list[float]:
-    """The seconds of each check of a write by the orchestrator that leads its target (module docstring)."""
+def checked(crew: Crew, scene: Scene, route: tuple[str, str], calls: int = 100, warm: int = 10) -> list[list[float]]:
+    """The seconds of the first and of the second check of each write by the orchestrator that leads its target (module
+    docstring)."""
     holder, user = Holder(UUID(str(crew.release.agent)), "release-lead"), UUID(crew.user)
     context, body = crew.hub.app.state.hub, json.dumps(scene.bodies.get(route[1], {})).encode()
-    found = []
+    first, second = [], []
     for number in range(warm + calls):
         if number == warm:
             gc.collect()
         started = time.perf_counter()
-        check(context, user, holder, route, scene.values, body)
-        found.append(time.perf_counter() - started)
-    return found[warm:]
+        again = check(context, user, holder, route, scene.values, body)
+        first.append(time.perf_counter() - started)
+        assert again is not None, route
+        second.append(under_the_lock(crew, again))
+    return [first[warm:], second[warm:]]
+
+
+def under_the_lock(crew: Crew, again: Check) -> float:
+    """The seconds of the second check of a write in a transaction that holds the audit lock, without the wait for
+    it."""
+    with crew.hub.pool.connection() as connection, connection.transaction(force_rollback=True):
+        connection.execute(WAIT_AUDIT_LOCK, (AUDIT_LOCK,))
+        started = time.perf_counter()
+        again(connection)
+        return time.perf_counter() - started
 
 
 @pytest.mark.timing
@@ -103,7 +118,11 @@ def test_the_orchestrators_calls_stay_below_100_ms(
         path.removesuffix(part) for path, part in zip(ADDRESSES, ("", "/claim", "/leads", "/watched"), strict=True)
     } == {PATH}
     assert crew.release.lead("set", {"task_id": task}, until=crew.later(days=1))[0] == 200
-    alone = {f"check alone: {' '.join(route)}": checked(crew, scene, route) for route in GUARDED}
+    alone = {
+        f"{name} alone: {' '.join(route)}": durations
+        for route in GUARDED
+        for name, durations in zip(("check", "second check"), checked(crew, scene, route), strict=True)
+    }
     timer = Timer(crew.hub.app.middleware_stack)
     monkeypatch.setattr(crew.hub.app, "middleware_stack", timer)
     bench = Bench(crew.checkpoints, timer)

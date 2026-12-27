@@ -4,12 +4,14 @@ route of the hub and nothing else: its route files hold exactly the rows `script
 routes the app is built from, each with a state of the inventory's forms, and every entry a state names exists. So a
 new route, a removed one, or a changed auth class or kind fails here until the inventory names it. Every entry file
 has the name of its ID and the lines its kind requires, the coverage counts are computed from the files, and every
-link into the inventory resolves."""
+link into the inventory resolves. What a pull request adds to an existing entry is a file of its own
+(`scripts/inventory_additions.py`, ADR-3427)."""
 
 from __future__ import annotations
 
 import importlib.util
 import re
+import subprocess
 import sys
 from pathlib import Path
 from types import ModuleType
@@ -165,8 +167,8 @@ SNAPSHOT_OPEN = frozenset(
 )
 
 
-def _script() -> ModuleType:
-    spec = importlib.util.spec_from_file_location("scripts_hub_routes", SCRIPT)
+def _script(file: Path = SCRIPT) -> ModuleType:
+    spec = importlib.util.spec_from_file_location(f"scripts_{file.stem}", file)
     assert spec is not None
     assert spec.loader is not None
     module = sys.modules.get(spec.name)
@@ -175,6 +177,9 @@ def _script() -> ModuleType:
         sys.modules[spec.name] = module  # its dataclass looks its module up while the module runs
         spec.loader.exec_module(module)
     return module
+
+
+additions = _script(ROOT / "scripts" / "inventory_additions.py")
 
 
 def _listed() -> dict[inventory.RouteKey, str]:
@@ -355,6 +360,148 @@ def test_a_new_entry_is_named_after_its_pull_request(tmp_path: Path) -> None:
     numbered = {ident for ident in inventory.load().entries if "-" not in ident}
     assert numbered <= {f"{kind}{number}" for kind, numbers in inventory.NUMBERED.items() for number in numbers}
     assert inventory.INDEX_ENTRY.match("### M-PR2142-b")
+
+
+def test_an_addition_is_a_file_of_its_own_and_part_of_its_entry(tmp_path: Path) -> None:
+    """What later pull requests add to an entry (ADR-3427): read after the entry's own text in the order of the numbers,
+    so `V7.PR998.md` stands before `V7.PR3427.md`; one without its entry or with another heading fails."""
+    good = {
+        "M9.md": "# M9\n\n- Call: x.\n",
+        "M9.PR3427.md": "# M9.PR3427\n\n- Measured: 2 ms.\n",
+        "M9.PR998.md": "# M9.PR998\n\n- Measured: 1 ms.\n",
+        "M-PR2142-b.md": "# M-PR2142-b\n\n- Call: y.\n",
+        "M-PR2142-b.PR3427.md": "# M-PR2142-b.PR3427\n\n- Measured: 3 ms.\n",
+        "routes/GET_x_task.md": ROUTE_FILE,
+    }
+    assert inventory.load(_write(tmp_path / "good", good)).entries == {
+        "M9": "- Call: x.\n- Measured: 1 ms.\n- Measured: 2 ms.",
+        "M-PR2142-b": "- Call: y.\n- Measured: 3 ms.",
+    }
+    cases = {
+        ("M10.PR3427.md", "# M10.PR3427\n\n- x\n"): "M10.PR3427.md: adds to M10, which has no file",
+        ("M9.PR3427.md", "# M9\n\n- x\n"): "does not open with the line '# M9.PR3427'",
+        ("M9.PR3427.md", "# M9.PR3427\n\nx\n"): "M9.PR3427.md: no list item",
+        ("M9.PR03427.md", "# M9.PR03427\n\n- x\n"): "no entry file name",
+    }
+    for index, ((name, text), reason) in enumerate(cases.items()):
+        with pytest.raises(inventory.InventoryError, match=re.escape(reason)):
+            inventory.load(_write(tmp_path / f"case{index}", {**good, name: text}))
+
+
+def _git(root: Path, *args: str) -> None:
+    identity = ("-c", "user.name=t", "-c", "user.email=t@example.org", "-c", "commit.gpgsign=false")
+    subprocess.run(["git", "-C", str(root), *identity, *args], check=True, capture_output=True)
+
+
+def _commit(root: Path, files: dict[str, str | None]) -> None:
+    for name, text in files.items():
+        path = root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        if text is None:
+            path.unlink()
+        else:
+            path.write_text(text, encoding="utf-8")
+    _git(root, "add", "-A")
+    _git(root, "commit", "-q", "--allow-empty", "-m", "x")
+
+
+V7 = f"{additions.DIRECTORY}/V7.md"
+V7_OLD = f"{additions.DIRECTORY}/V7.PR1.md"
+V7_OWN = f"{additions.DIRECTORY}/V7.PR2.md"
+NO_ENTRIES = (f"{additions.DIRECTORY}/README.md", f"{additions.DIRECTORY}/{inventory.ROUTES}/GET_x.md")
+"""Files of the inventory on `develop` that are no entry and may get longer."""
+
+
+@pytest.fixture
+def base(tmp_path: Path) -> Path:
+    """`develop` before the rule (its tag `before`) and with it, and the branch `own` from there."""
+    _git(tmp_path, "init", "-q", "-b", "develop")
+    _commit(tmp_path, {V7: "# V7\n\n- a\n- b\n", V7_OLD: "# V7.PR1\n\n- c\n", **dict.fromkeys(NO_ENTRIES, "- a\n")})
+    _git(tmp_path, "tag", "before")
+    _commit(tmp_path, {additions.SCRIPT: "x\n"})
+    _git(tmp_path, "update-ref", "refs/remotes/origin/develop", "HEAD")
+    _git(tmp_path, "checkout", "-q", "-b", "own")
+    return tmp_path
+
+
+@pytest.mark.parametrize(
+    ("files", "more"),
+    [
+        ({V7: "# V7\n\n- a\n- b\n- d\n"}, 1),
+        ({V7_OLD: "# V7.PR1\n\n- c\n- d\n- e\n"}, 2),  # an addition of another pull request stays as it is too
+        ({V7_OWN: "# V7.PR2\n\n- d\n"}, 0),
+        ({V7: "# V7\n\n- a\n- repaired\n"}, 0),
+        ({V7: "# V7\n\n- a\n"}, 0),
+        ({V7: "# V7\n\n- a\n- b\n- c\n", V7_OLD: None}, 0),  # folded into the entry
+        ({f"{additions.DIRECTORY}/V8.md": "# V8\n\n- a\n"}, 0),
+        *(({name: "- a\n- b\n"}, 0) for name in NO_ENTRIES),
+    ],
+)
+def test_an_existing_entry_does_not_get_longer(
+    base: Path, capsys: pytest.CaptureFixture[str], files: dict[str, str | None], more: int
+) -> None:
+    _commit(base, files)
+    assert additions.main(base) == int(more > 0)
+    out = capsys.readouterr().out
+    assert out.startswith(f"Inventory entries: {int(more > 0)} made longer\n")
+    assert (f"V7.md: {more} more lines than on develop; put what you add into V7.PR<your pull request>.md" in out) == (
+        more > 0
+    )
+
+
+def test_two_branches_that_add_to_one_entry_merge(base: Path) -> None:
+    """The case of the order: git merges both without a conflict, while two that make the entry longer conflict."""
+    _commit(base, {V7_OWN: "# V7.PR2\n\n- d\n"})
+    _git(base, "checkout", "-q", "-b", "other", "develop")
+    _commit(base, {f"{additions.DIRECTORY}/V7.PR3.md": "# V7.PR3\n\n- e\n"})
+    _git(base, "merge", "-q", "-m", "x", "own")
+    for name, line in (("left", "- d"), ("right", "- e")):
+        _git(base, "checkout", "-q", "-b", name, "develop")
+        _commit(base, {V7: f"# V7\n\n- a\n- b\n{line}\n"})
+    with pytest.raises(subprocess.CalledProcessError):
+        _git(base, "merge", "-q", "-m", "x", "left")
+
+
+def test_a_branch_from_before_the_rule_is_exempt(base: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """Also after it took `develop` in; the same change of a branch that began later is refused, and so is one that
+    took `develop` in meanwhile."""
+    longer: dict[str, str | None] = {V7: "# V7\n\n- a\n- b\n- d\n"}
+    _git(base, "checkout", "-q", "-b", "old", "before")
+    _commit(base, longer)
+    assert additions.main(base) == 0
+    _git(base, "merge", "-q", "-m", "x", "develop")
+    assert additions.main(base) == 0
+    _git(base, "checkout", "-q", "develop")
+    _commit(base, {"other": "x\n"})
+    _git(base, "update-ref", "refs/remotes/origin/develop", "HEAD")
+    assert additions.main(base) == 0  # develop itself
+    _git(base, "checkout", "-q", "own")
+    _commit(base, longer)
+    _git(base, "merge", "-q", "-m", "x", "develop")
+    assert additions.main(base) == 1
+    _git(base, "update-ref", "-d", "refs/remotes/origin/develop")
+    assert additions.main(base) == 2
+    assert "Inventory entries: not judged: " in capsys.readouterr().err
+
+
+def test_a_branch_without_a_common_commit_is_exempt(base: Path) -> None:
+    """Its first commit has no parent, so there is no commit it began at and no merge base to count from."""
+    _git(base, "checkout", "-q", "--orphan", "alone")
+    _commit(base, {V7: "# V7\n\n- a\n- b\n- d\n"})
+    assert additions.main(base) == 0
+
+
+def test_the_guard_reads_the_files_of_the_inventory() -> None:
+    """The guard has its own copy of the directory and the names, since it runs without the tests' packages."""
+    assert inventory.ROOT / additions.DIRECTORY == inventory.DIRECTORY
+    assert (inventory.ROOT / additions.SCRIPT).is_file()
+    for ident in inventory.load().entries:
+        for name in (f"{ident}.md", f"{ident}.PR3427.md"):
+            found = additions.ENTRY.match(f"{additions.DIRECTORY}/{name}")
+            assert found is not None
+            assert found[1] == ident
+    assert not additions.ENTRY.match(f"{additions.DIRECTORY}/{inventory.README}")
+    assert not additions.ENTRY.match(f"{additions.DIRECTORY}/{inventory.HISTORY}")
 
 
 def test_the_index_holds_no_entry_and_no_route_row() -> None:

@@ -193,9 +193,12 @@ export async function saveSetting(context: TasksContext, org: string, chosen: Se
   });
 }
 
-/** The ID of a task from its address, also of a page below it, or from the ID itself, null when the text holds none. */
+/** The ID of a task from its address, also of a page below it, or from the ID itself, null when the text holds none.
+ * The browser reads the address, so it is the task a click on it would open. */
 export function taskIn(text: string): string | null {
   const said = text.trim();
-  const id = (/\/t\/([^/?#]+)/.exec(said)?.[1] ?? said).toLowerCase();
-  return isUuid7(id) ? id : null;
+  const address = URL.canParse(said) ? new URL(said) : null;
+  if (address !== null && !/^https?:$/.test(address.protocol)) return null;
+  const id = address === null ? said : (/^\/o\/[^/]+\/t\/([^/]+)/.exec(address.pathname)?.[1] ?? '');
+  return isUuid7(id.toLowerCase()) ? id.toLowerCase() : null;
 }

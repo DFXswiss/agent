@@ -239,6 +239,11 @@ metric_rollup_cursor: metrics | id:number received_through:time folded_through:t
   steps_before:time usage_before:time hours_before:time
 device_capacity_step: metrics | device_id:uuid step:number ts:time cpu_ratio:number mem_used_bytes:number
   mem_limit_bytes:number
+fleet_device_step: metrics | device_id:uuid step:number ts:time measurements:number figures:number
+  cpu_use_sum:number memory_use_sum:number disk_use_milli_sum:number use_milli_sum:number cores:number
+fleet_platform_step: metrics | step:number ts:time devices:number measured:number cores:number
+  use_core_milli:number core_seconds:number
+fleet_step_cursor: metrics | id:number computed_through:time backfill_before:time backfill_done:flag
 runner_usage_entity: metrics | entity_kind:code entity_id:code session_id:uuid owner_id:uuid wg_id:uuid first_at:time
   last_at:time
 runner_usage_last: metrics | wg_id:uuid day:time owner_id:uuid entity_kind:code entities:number
@@ -357,7 +362,7 @@ session: tasks | id:uuid task_id:uuid org_id:uuid wg_id:uuid owner_id:uuid devic
 session_ping: notifications | id:uuid session_id:uuid kind:code level:code ref:code created_at:time
   delivered_at:time
 session_transition: tasks | session_id:uuid seq:number state:code reason:code at:time received_at:time
-  reported_by:uuid
+  reported_by:uuid ready_since:time
 session_release: tasks | session_id:uuid seq:number kind:code at:time requested_at:time target:uuid cut:flag
   event_id:uuid need_mib:number@metrics outcome:code closed_at:time
 session_access: tasks | session_id:uuid seq:number kind:code source:code key:code wait:json cause:json applied:flag
@@ -433,7 +438,7 @@ market_price: billing | id:number resource:code unit:code price_pico_usd:number 
   region:operator price_page:operator read_on:time valid_from:time created_at:time
 reservation_counter: metrics | session_id:uuid vm_id:code vm_kind:code resource:code price_id:number quantity:number
 fx_rate: billing | n:number day:time chf_per_usd_e8:number source:code set_at:time actor:code reason:operator
-credit_account: billing | org_id:uuid balance_micro_usd:number booked_micro_usd:number updated_at:time
+credit_account: billing | org_id:uuid balance_micro_usd:number booked_micro_usd:number updated_at:time refilled_at:time
 credit_entry: billing | org_id:uuid n:number at:time kind:code amount_micro_usd:number balance_micro_usd:number
   reason:operator actor:code fx_n:number fx_day:time
   chf_per_usd_e8:number amount_micro_chf:number

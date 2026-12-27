@@ -29,6 +29,7 @@ from unittest.mock import patch
 
 import psycopg
 import pytest
+from psycopg_pool import ConnectionPool
 
 from agent_hub.http import timing
 from agent_hub.platform import invites
@@ -535,6 +536,25 @@ def test_the_line_of_an_executemany_says_so(
     slow_statements.take(_is("SELECT single"))
 
 
+def test_every_slow_statement_names_what_it_waited_for(
+    slow_statements: statement_budget.SlowStatements, hub_pool: ConnectionPool[Any]
+) -> None:
+    """A statement of the hub's pool that the server kept waiting (`pg_sleep`): the line and its short form name the
+    cause. The execute and the wait of a pipeline both find their connection. It decides nothing (both fail)."""
+    with patch.object(timing, "TIMINGS"), hub_pool.connection() as connection:
+        connection.execute("SELECT pg_sleep(0.3)")
+        with connection.pipeline():
+            connection.execute("SELECT pg_sleep(0.3), 2")
+    lines = statement_budget.failing(slow_statements)
+    slow_statements.take(lambda text: "pg_sleep" in text or "PIPELINE WAIT" in text, len(lines))
+    assert len(lines) >= 2
+    for line in lines:
+        assert re.search(r"; process gc=\S+ ended=\S+; waits cause=sleep \d+ms of \d+ms \[Timeout/PgSleep=", line), line
+        assert re.search(r"; wal \d+kB syncs=\d+/(\d+\.\dms|n/a); stalls ", line), line
+        assert " cause=sleep: " in statement_budget.brief(line)
+    assert statement_budget.waited(_record("x"), None, 0.0) is None
+
+
 def test_only_the_part_of_a_collection_inside_the_statement_counts(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(statement_budget, "COLLECTION_SECONDS", 60.0)  # no collection of this process joins the list
     monkeypatch.setattr(
@@ -963,7 +983,7 @@ def test_the_failure_lists_every_slow_statement_the_slowest_first_each_line_boun
         _timed("SELECT 1", 101.2, "live.leases"),
         _timed(LEASE_SWEEP, 247.5, "live.leases"),
         "2 statement(s) the hub counted over the budget wrote no record",
-        _timed("SELECT 2", 130.0, "scheduler") + " " + "y" * 700,
+        _timed("SELECT 2", 130.0, "scheduler") + " " + "y" * statement_budget.SHOWN_CHARS,
         _timed("COMMIT", 180.0, "live.leases"),
     ]
     text = statement_budget.report(lines)

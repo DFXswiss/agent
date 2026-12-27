@@ -14,22 +14,37 @@ and answers `run.paired` and `run.closed`; `agent_runner.runplace.stream` is the
   names (`source` or `target`). The hub checks it once against the attempt's recorded row (`admitted`: the device holds
   that role, the phase is open, the lease lives), in a worker thread, and refuses it with `run.closed {reason:
   not_found}` otherwise; a second end of a role is refused (`role_taken`). Once both ends joined, both get `run.paired`.
-  An end that waits longer than `PAIR_SECONDS` gets `run.closed {reason: unpaired}`; a socket holds at most
-  `ENDS_PER_SOCKET` ends (`busy` beyond).
+  An end that waits longer than `PAIR_SECONDS` gets `run.closed {reason: unpaired}`; beyond the places below an end is
+  refused `busy`.
 - `run.credit {placement, phase, role, n}`: the receiving end grants the other end `n` more fragments. An end holds at
-  most `WINDOW` fragments of credit; the hub counts it, and a grant beyond that ends the transfer (`flow`), so at most
-  `WINDOW` credit frames of one end wait in the sender's socket queue.
+  most `WINDOW` fragments of credit; the hub counts it together with the fragments that still wait for the receiver,
+  and a grant beyond that ends the transfer (`flow`).
 - `run.data {placement, phase, role, data, more}`: one fragment of a record (`data` base64url, at most
   `FRAGMENT_BYTES` raw bytes; `more` true while the record goes on). It costs the sender one credit: a fragment without
   credit ends the transfer (`flow`), so a sender can never put more than the receiver granted into the hub, and a slow
-  or absent receiver only stops its own sender. The hub hands the frame to the receiver's socket at once (its data
-  queue, behind the socket's hints, `agent_hub.stream.ws.DeviceSocket.offer_data`) and keeps nothing else.
+  or absent receiver only stops its own sender. The hub hands the frame to the receiver's socket at once (the end's
+  own lane, below, behind the socket's hints) and keeps nothing else.
 - `run.close {placement, phase, role}`: the end leaves; the other end gets `run.closed {reason: source_left |
   target_left}`, the end that left hears nothing and may open the phase again at once. A device socket that ends closes
   every transfer it has an end in the same way.
 
 A transfer lasts at most `STREAM_SECONDS` (`run.closed {reason: expired}`), one of the phase `calls` as long as its
 placement runs (below); the hub, not a device, bounds it.
+
+**Lanes.** The frames for one end wait in its own lane (`End.lane`), and the socket sends one frame of each lane in turn
+(`agent_hub.stream.ws.DeviceSocket.send_loop`): the frames of one end keep their order, and a frame waits for at most
+one frame of every other lane, however much waits there. A lane holds at most `LANE_FRAMES` frames, of them at most
+`WINDOW` fragments; what would go beyond ends this transfer alone (`flow`), never another one of the socket.
+
+**Places.** An end takes a place of its socket from its opening until it left and its lane is empty: `ENDS_PER_SOCKET`
+for the phases of a run, `CALL_ENDS_PER_SOCKET` of their own for the phase `calls`, of them at most `CALL_ENDS_OF_ROLE`
+in one role, and at most `CALLS_PER_HUB` streams of calls in the whole hub process. A further end is refused `busy`.
+A refusal waits in a lane of the socket's own; a device that leaves too many of them unread
+(`agent_hub.stream.ws.REFUSAL_BUFFER`) loses its socket, so no refusal is dropped silently.
+
+**Memory, at worst.** A lane holds 16 fragments of 54.8 KB (40 KiB in base64url) and 18 small frames, 0.88 MB. A socket
+holds 4 + 16 lanes, 17.6 MB; the streams of calls of the process 2 x 128 lanes, 225 MB; the runs at most 3.5 MB for each
+connected device, as before there were calls.
 
 The same frames serve every placement, also one whose target is the session's own device: one socket then holds both
 roles, and the frames go back on it with the other role (rule E-92: one device or two makes no difference).
@@ -65,6 +80,7 @@ import json
 import logging
 import re
 import time
+from collections import deque
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -88,9 +104,19 @@ WINDOW = 16
 """The most fragments one end may hold of credit, so at most this many of one transfer's direction are on their way
 through the hub at a time (16 x 40 KiB)."""
 ENDS_PER_SOCKET = 4
-"""The most ends one device socket holds at a time (both roles of a placement on the session's own device count as
-two): a further end is refused `busy` and opened again later, so the socket's queue holds every frame its ends may be
-handed (`agent_hub.stream.ws.DATA_BUFFER`) and a slow receiver slows its own transfers, never ends another one."""
+"""The most ends of placed runs (`workspace`, `result`) one device socket holds at a time (both roles of a placement on
+the session's own device count as two): a further end is refused `busy` and opened again later."""
+CALL_ENDS_PER_SOCKET = 16
+"""The most ends of the phase `calls` one device socket holds beside those of its runs: a stream of calls stays open as
+long as a screencast or an SSH agent relay runs, so it never takes the place of a run."""
+CALL_ENDS_OF_ROLE = 12
+"""The most of them in one role: a device whose own sources all wait for their targets still joins as a target, so two
+devices never wait for each other's places."""
+CALLS_PER_HUB = 128
+"""The most streams of calls of this hub process, which bounds its memory (module docstring). Only the end that would
+begin a stream is refused, never the one that joins it."""
+LANE_FRAMES = 2 * WINDOW + 2
+"""The most frames that wait for one end: a window of fragments, a window of credit, its pairing and its closing."""
 PAIR_SECONDS = 60.0
 """How long one end waits for the other (the source polls the attempt's state every few seconds and joins at once)."""
 STREAM_SECONDS = 3600.0
@@ -109,7 +135,11 @@ class Sink(Protocol):
     close_code: int | None
     """Set once the socket ended (`agent_hub.stream.ws.DeviceSocket`): an end that joins after that is not kept."""
 
-    def offer_data(self, text: str) -> bool: ...
+    def offer_data(self, text: str, lane: deque[str] | None = None) -> bool:
+        """Send `text` after what waits in `lane` (None: the socket's lane of refusals); False once it cannot."""
+
+    def drop_refusals(self, start: str) -> None:
+        """Drop the waiting refusals that begin with `start`."""
 
 
 Admit = Callable[[UUID, UUID, str, str], Awaitable[bool]]
@@ -154,6 +184,10 @@ def parse(frame: Mapping[str, Any], *, calls: bool = False) -> tuple[str, UUID, 
     return str(kind), UUID(placement), str(phase), str(role)
 
 
+DATA_FRAME = '{"type":"run.data",'
+"""The start of a fragment's frame as `text` writes it."""
+
+
 def text(kind: str, placement: UUID, phase: str, role: str, **extra: Any) -> str:
     return json.dumps(
         {"type": kind, "placement": str(placement), "phase": phase, "role": role, **extra}, separators=(",", ":")
@@ -163,9 +197,19 @@ def text(kind: str, placement: UUID, phase: str, role: str, **extra: Any) -> str
 @dataclass(eq=False)
 class End:
     sink: Sink
+    placement: UUID
+    phase: str
     role: str
     credit: int = 0
     """Fragments this end may still send (granted by the other end, at most `WINDOW`)."""
+    lane: deque[str] = field(default_factory=deque)
+    """The frames that wait for this end (module docstring, "Lanes")."""
+    joined: bool = True
+    """False once its transfer ended; what waits in `lane`, its `run.closed` last, is still sent."""
+
+    def unread(self) -> int:
+        """The fragments that wait for this end."""
+        return sum(1 for item in self.lane if item.startswith(DATA_FRAME))
 
 
 @dataclass(eq=False)
@@ -173,6 +217,8 @@ class Transfer:
     placement: UUID
     phase: str
     started: float
+    ended: float = 0.0
+    """When it ended (`Channels._end`), taken before any audit row is written."""
     ends: dict[str, End] = field(default_factory=dict)
     paired: bool = False
     bytes: int = 0
@@ -187,6 +233,8 @@ class Channels:
     def __init__(self, *, clock: Callable[[], float] = time.monotonic) -> None:
         self.clock = clock
         self.transfers: dict[tuple[UUID, str], Transfer] = {}
+        self.ends: list[End] = []
+        """Every end that holds a place: joined, or with frames that still wait (`_full` drops the others)."""
 
     async def frame(
         self, sink: Sink, frame: Mapping[str, Any], *, admit: Admit, audit: Audit, calls: bool = False
@@ -197,6 +245,8 @@ class Channels:
         if kind == "run.open":
             await self._open(sink, placement, phase, role, admit=admit, audit=audit)
             return
+        if kind == "run.close":
+            self._forget(sink, placement, phase, role)
         found = self.transfers.get((placement, phase))
         end = None if found is None else found.ends.get(role)
         if found is None or end is None or end.sink is not sink:
@@ -209,9 +259,9 @@ class Channels:
             await self._close(found, "flow", audit=audit)
             return
         if kind == "run.credit":
-            if peer.credit + int(frame["n"]) > WINDOW:
-                # a grant beyond the window would put more credit frames into the sender's socket queue than it holds
-                # room for (`agent_hub.stream.ws.DATA_BUFFER`) and could end another transfer of that socket
+            if peer.credit + end.unread() + int(frame["n"]) > WINDOW:
+                # a receiver grants again only what it took: with what still waits for it, a grant beyond the window
+                # would let more fragments into its lane than the hub's memory bound counts
                 await self._close(found, "flow", audit=audit)
                 return
             peer.credit += int(frame["n"])
@@ -223,22 +273,25 @@ class Channels:
             end.credit -= 1
             found.bytes += len(frame["data"]) * 3 // 4
             forwarded = text("run.data", placement, phase, PEER[role], data=frame["data"], more=frame["more"])
-        if not peer.sink.offer_data(forwarded):
+        if len(peer.lane) >= LANE_FRAMES - 1:  # the last room is kept for `run.closed`
+            await self._close(found, "flow", audit=audit)
+        elif not peer.sink.offer_data(forwarded, peer.lane):
             await self._close(found, f"{PEER[role]}_left", audit=audit)
 
     async def _open(  # noqa: PLR0911 - each refusal of an end answers apart
         self, sink: Sink, placement: UUID, phase: str, role: str, *, admit: Admit, audit: Audit
     ) -> None:
         key = (placement, phase)
+        self._forget(sink, placement, phase, role)
         found = self.transfers.get(key)
         if found is not None and role in found.ends:
-            sink.offer_data(text("run.closed", placement, phase, role, reason="role_taken"))
+            self._refuse(sink, placement, phase, role, "role_taken")
             return
-        if self._ends_of(sink) >= ENDS_PER_SOCKET:
-            sink.offer_data(text("run.closed", placement, phase, role, reason="busy"))
+        if self._full(sink, phase, role, found):
+            self._refuse(sink, placement, phase, role, "busy")
             return
         if not await admit(sink.device_id, placement, phase, role):
-            sink.offer_data(text("run.closed", placement, phase, role, reason="not_found"))
+            self._refuse(sink, placement, phase, role, "not_found")
             return
         if sink.close_code is not None:  # the socket ended while the check ran: `left` has already passed it
             return
@@ -249,14 +302,15 @@ class Channels:
                 PAIR_SECONDS, lambda: asyncio.ensure_future(self._expire(found, "unpaired", audit))
             )
         elif role in found.ends:
-            sink.offer_data(text("run.closed", placement, phase, role, reason="role_taken"))
+            self._refuse(sink, placement, phase, role, "role_taken")
             return
-        if self._ends_of(sink) >= ENDS_PER_SOCKET:  # another end of the socket joined while the check ran
+        if self._full(sink, phase, role, found):  # another end joined while the check ran
             if not found.ends:
                 await self._close(found, "busy", audit=audit)
-            sink.offer_data(text("run.closed", placement, phase, role, reason="busy"))
+            self._refuse(sink, placement, phase, role, "busy")
             return
-        found.ends[role] = End(sink, role)
+        end = found.ends[role] = End(sink, placement, phase, role)
+        self.ends.append(end)
         if len(found.ends) < 2:
             return
         found.paired = True
@@ -264,11 +318,40 @@ class Channels:
             found.timer.cancel()
         self._bound(found, admit=admit, audit=audit)
         for item in found.ends.values():
-            item.sink.offer_data(text("run.paired", placement, phase, item.role))
+            item.sink.offer_data(text("run.paired", placement, phase, item.role), item.lane)
         await audit("run_stream.connect", sink.device_id, placement, {"phase": phase})
 
-    def _ends_of(self, sink: Sink) -> int:
-        return sum(1 for item in self.transfers.values() for end in item.ends.values() if end.sink is sink)
+    def _full(self, sink: Sink, phase: str, role: str, found: Transfer | None) -> bool:
+        """Whether an end of `phase` in `role` finds no place on `sink`, or begins a stream of calls (`found` has no end
+        yet) beyond `CALLS_PER_HUB` (module docstring, "Places")."""
+        self.ends = [end for end in self.ends if end.joined or end.lane]
+        calls = phase == CALLS
+        here = [end for end in self.ends if end.sink is sink and (end.phase == CALLS) == calls]
+        if not calls:
+            return len(here) >= ENDS_PER_SOCKET
+        if len(here) >= CALL_ENDS_PER_SOCKET or sum(end.role == role for end in here) >= CALL_ENDS_OF_ROLE:
+            return True
+        if found is not None and found.ends:
+            return False
+        open_streams = sum(1 for item in self.transfers.values() if item.phase == CALLS and item.ends)
+        ended = sum(1 for end in self.ends if end.phase == CALLS and not end.joined)
+        return 2 * open_streams + ended + 2 > 2 * CALLS_PER_HUB  # the new stream takes two lanes
+
+    def _refuse(self, sink: Sink, placement: UUID, phase: str, role: str, reason: str) -> None:
+        """Tell the device that its end does not join. One that leaves `agent_hub.stream.ws.REFUSAL_BUFFER` refusals
+        unread and still opens ends loses its socket, as for a frame that breaks the form."""
+        told = sink.offer_data(text("run.closed", placement, phase, role, reason=reason))
+        if not told and sink.close_code is None:
+            raise FrameInvalid("refusals")
+
+    def _forget(self, sink: Sink, placement: UUID, phase: str, role: str) -> None:
+        """The device left the end it had in an ended transfer of this key, or opens the phase again: it ignores what
+        still waits for the old end, which gives its place back. A refusal of an earlier attempt goes as well: under the
+        same key the device would take it for the answer to its new end."""
+        sink.drop_refusals(text("run.closed", placement, phase, role, reason="").removesuffix('"}'))
+        for end in self.ends:
+            if not end.joined and end.sink is sink and (end.placement, end.phase, end.role) == (placement, phase, role):
+                end.lane.clear()
 
     async def _expire(self, found: Transfer, reason: str, audit: Audit) -> None:
         """The timer's end of a transfer. The callback only schedules this coroutine, so the second end may pair the
@@ -310,16 +393,28 @@ class Channels:
         """End `found` once and tell its ends. The end that left hears nothing: it waits for no answer, and it may have
         opened the same phase again meanwhile, whose new end would take this frame as its own. A transfer that ended
         already ends nothing: the one opened again under its key stays (a late answer of `_check`)."""
+        if self._end(found, reason):
+            await self._record_close(found, reason, audit=audit)
+
+    def _end(self, found: Transfer, reason: str) -> bool:
+        """The part of `_close` before its audit row, without a wait; False when `found` ended already."""
         key = (found.placement, found.phase)
         if self.transfers.get(key) is not found:
-            return
+            return False
         del self.transfers[key]
+        found.ended = self.clock()
         if found.timer is not None:
             found.timer.cancel()
         for item in found.ends.values():
+            item.joined = False
             if reason == f"{item.role}_left":
+                item.lane.clear()
                 continue
-            item.sink.offer_data(text("run.closed", found.placement, found.phase, item.role, reason=reason))
+            closed = text("run.closed", found.placement, found.phase, item.role, reason=reason)
+            item.sink.offer_data(closed, item.lane)
+        return True
+
+    async def _record_close(self, found: Transfer, reason: str, *, audit: Audit) -> None:
         if found.paired:
             device = next(iter(found.ends.values())).sink.device_id
             await audit(
@@ -329,16 +424,26 @@ class Channels:
                 {
                     "phase": found.phase,
                     "reason": reason,
-                    "seconds": int(self.clock() - found.started),
+                    "seconds": int(found.ended - found.started),
                     "bytes": found.bytes,
                 },
             )
 
     async def left(self, sink: Sink, *, audit: Audit) -> None:
-        """`sink`'s socket ended: every transfer it has an end in closes (the other end gets `<role>_left`)."""
+        """`sink`'s socket ended: every transfer it has an end in closes (the other end gets `<role>_left`), all of them
+        before the first audit row is written, so no other end waits for the database; what waited for the socket goes
+        with it."""
+        ended: list[tuple[Transfer, str]] = []
         for found in [item for item in self.transfers.values() if any(end.sink is sink for end in item.ends.values())]:
             role = next(end.role for end in found.ends.values() if end.sink is sink)
-            await self._close(found, f"{role}_left", audit=audit)
+            self._end(found, f"{role}_left")
+            ended.append((found, f"{role}_left"))
+        for end in self.ends:
+            if end.sink is sink:
+                end.lane.clear()
+        self.ends = [end for end in self.ends if end.sink is not sink]
+        for found, reason in ended:
+            await self._record_close(found, reason, audit=audit)
 
 
 CHANNELS = Channels()

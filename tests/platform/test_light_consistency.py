@@ -127,6 +127,7 @@ LISTED = {
         "tests/platform/test_ci_budget.py",
         "tests/platform/test_ci_plan.py::test_the_committed_tables_name_every_test_file_of_the_plan",
         "tests/platform/test_ci_plan.py::test_the_timing_table_names_only_files_with_a_test_marked_timing",
+        "tests/platform/test_ci_small_writeback.py",
         "tests/platform/test_ci_workflows.py",
         "tests/platform/test_contracts_version.py",
         "tests/platform/test_coverage_config.py",
@@ -149,6 +150,7 @@ LISTED = {
         "tests/platform/test_konzept.py",
         "tests/platform/test_konzept_part_d.py",
         "tests/platform/test_light_consistency.py",
+        "tests/platform/test_list_checks.py",
         "tests/platform/test_list_entries.py",
         "tests/platform/test_migration_files.py",
         "tests/platform/test_modes_no_default.py",
@@ -1000,7 +1002,7 @@ def test_the_light_job_stays_light() -> None:
         for step in job["steps"]
         for found in re.findall(r"scripts/[\w./-]+", str(step.get("run") or ""))
     }
-    assert scripts == {"scripts/check_markdown.py", "scripts/light_consistency.py"}
+    assert scripts == {"scripts/check_markdown.py", "scripts/light_consistency.py", "scripts/list_checks.py"}
 
 
 def test_the_script_runs_exactly_the_listed_tests() -> None:
@@ -1119,7 +1121,7 @@ def test_the_platform_run_takes_the_raise_guard(
         ("true", 1, 4, 4),
     ],
 )
-@pytest.mark.parametrize("what", ["endpoints", "heavy test runs"])
+@pytest.mark.parametrize("what", ["endpoints", "heavy test runs", "inventory entries"])
 def test_the_platform_run_takes_the_guards_of_what_the_change_touches(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], what: str, case: tuple[str, int, int, int]
 ) -> None:
@@ -1138,10 +1140,11 @@ def test_the_platform_run_takes_the_guards_of_what_the_change_touches(
 
 
 def test_the_merge_queue_leaves_the_rows_of_the_branch_to_its_head(monkeypatch: pytest.MonkeyPatch) -> None:
-    """A squashed commit does not show which rows the branch entered; the endpoints are judged there as well."""
+    """A squashed commit does not show which rows the branch entered nor where it began; the endpoints are judged there
+    as well."""
     monkeypatch.setenv("GITHUB_EVENT_NAME", "merge_group")
     monkeypatch.setattr(TOOL.subprocess, "run", lambda command, **_: subprocess.CompletedProcess(command, 1))
-    assert [TOOL.touched_guard(what) for what in TOOL.TOUCHED_GUARDS] == [1, 0]
+    assert [TOOL.touched_guard(what) for what in TOOL.TOUCHED_GUARDS] == [1, 0, 0]
 
 
 @pytest.mark.parametrize(

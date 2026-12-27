@@ -32,8 +32,11 @@ applies its answer (KONZEPT E-76):
   named by the hub from its setting and only while its switch `hub_self_merge` is on; ADR-1153, amendments of
   2026-12-24, 2026-12-26 and 2026-12-27): the approval gate then holds no merge for a missing Review 2, only for one
   with a merge blocker (`approval_gate.record_reasons`). `Reviews.follows` says the same of the read pull request alone,
-  for a setting that holds for some of them: a hub of `limits.api` `FOLLOWS_API` is asked with `follows=1` and answers
-  `review2_follows`; an older hub is not asked, and Review 2 holds the merge as before.
+  as the setting is at the read: a hub of `limits.api` `FOLLOWS_API` is asked with `follows=1` and answers
+  `review2_follows`, and its answer wins over the pairs, which are as old as the last device state. A hub of
+  `BASE_API` is also told the base GitHub names (`base=<base>`), and answers true only when it keeps the pull request
+  with that base: one retargeted since the hub's last read is never judged by the rule of its old base. An older hub
+  is not asked (None), and the pairs alone say it.
 - `Reviews.review1_at()`: the time of the clean, counting Review 1 record of the head (`at` of `review1`), '' without
   one; the approval gate gives it the guard for the order of the local CI report to Review 1 while the records decide
   (`approval_gate.read_facts`), in the place of the first defect-free Review 1 comment's time.
@@ -54,6 +57,8 @@ TARGET = "/v1/device/core-reviews/{owner}/{name}/{head}"
 NUMBERED = "?number={number}"
 FOLLOWS_API = 16
 """The `limits.api` from which the hub takes the query `follows` (`agent_hub.operations.device_state.API`)."""
+BASE_API = 18
+"""The `limits.api` from which the hub also takes the query `base` beside `follows` (the same)."""
 FOLLOWS_KEY = "review2_follows"
 REASONS = frozenset({"switch", "not_core"})
 """The reasons of `records` false (`contracts/api/device-core-reviews.response.json`)."""
@@ -91,6 +96,10 @@ ASKS: list[bool] = [False]
 """Whether the hub of the last device state takes the query `follows` (`publish`, `FOLLOWS_API`)."""
 
 
+NAMES_BASE: list[bool] = [False]
+"""Whether the hub of the last device state takes the query `base` (`publish`, `BASE_API`)."""
+
+
 def _pairs(value: object) -> frozenset[tuple[str, str]]:
     """The pairs of `limits.review2_after` (`contracts/api/device-state.response.json`); an entry outside the contract
     is left out, and anything but a list names none."""
@@ -112,6 +121,7 @@ def publish(desired: Mapping[str, Any] | None) -> None:
     AFTER[0] = _pairs(found.get("review2_after")) if isinstance(found, Mapping) else frozenset()
     api = found.get("api") if isinstance(found, Mapping) else None
     ASKS[0] = type(api) is int and api >= FOLLOWS_API
+    NAMES_BASE[0] = type(api) is int and api >= BASE_API
 
 
 def published() -> bool | None:
@@ -151,8 +161,9 @@ class Reviews:
     review2: Run | None = None
     unread: str | None = None
     """Why the hub's answer could not be read while the records may decide: nothing counts, the place holds."""
-    follows: bool = False
-    """Review 2 of the read pull request follows the hub's merge (`review2_follows`, module docstring)."""
+    follows: bool | None = None
+    """Whether Review 2 of the read pull request follows the hub's merge (`review2_follows`, module docstring); None
+    when the hub was not asked or its answer could not be read."""
 
     def clean(self, run: int) -> bool:
         """Whether the hub counts a review of run `run` of the head without a merge blocker."""
@@ -253,21 +264,35 @@ def _parsed(answer: object, head: str, number: int | None, *, asked: bool = Fals
     records = _exactly(answer, RECORDS_KEYS | {FOLLOWS_KEY} if asked else RECORDS_KEYS)
     if records is None or records["records"] is not True or records["head_sha"] != head:
         return None
-    runs, after = _runs(records), records[FOLLOWS_KEY] if asked else False
-    if runs is None or type(after) is not bool:
+    runs, after = _runs(records), records[FOLLOWS_KEY] if asked else None
+    if runs is None or (asked and type(after) is not bool):
         return None
     if records["pull"] is None:  # the hub keeps no such pull request: it counts no review (a run would contradict it)
-        return Reviews(records=True, head=head) if runs == (None, None) and not after else None
+        return Reviews(records=True, head=head, follows=after) if runs == (None, None) and not after else None
     pull = _pull(records["pull"], head, number)
     if pull is None:
         return None
     return Reviews(True, head, *pull, review1=runs[0], review2=runs[1], follows=after)
 
 
-async def read(context: Any, repo: str, head: str, number: int | None = None) -> Reviews:
+def _query(number: int | None, base: str | None, *, asks: bool) -> str:
+    """The query of the read: the pull request, whether its Review 2 follows its merge, and the base it is judged for
+    where the hub takes one (module docstring)."""
+    if number is None:
+        return ""
+    query = NUMBERED.format(number=number)
+    if asks:
+        query += "&follows=1"
+        if base is not None and NAMES_BASE[0]:
+            query += f"&base={quote(base, safe='')}"
+    return query
+
+
+async def read(context: Any, repo: str, head: str, number: int | None = None, base: str | None = None) -> Reviews:
     """The hub's review facts of `head` of the pull request `number` of `repo` (without `number`: the pull request
-    whose current head it is), as the module docstring says; never raises. A device that is not enrolled has no hub
-    that could have the switch on for it: before its first device state the comments decide there."""
+    whose current head it is), as the module docstring says; never raises. `base`: the base GitHub names for the pull
+    request, for a place that asks whether Review 2 follows its merge. A device that is not enrolled has no hub that
+    could have the switch on for it: before its first device state the comments decide there."""
     switch = published()
     if switch is False:
         return COMMENTS
@@ -277,12 +302,8 @@ async def read(context: Any, repo: str, head: str, number: int | None = None) ->
         return COMMENTS if switch is None else _unread(NO_HUB)
     if not owner or not name or not SHA_RE.fullmatch(head) or (number is not None and _count(number, 1) is None):
         return _unread(BROKEN)
-    target = TARGET.format(owner=quote(owner), name=quote(name), head=head)
-    if number is not None:
-        target += NUMBERED.format(number=number)
     asks = ASKS[0] and number is not None
-    if asks:
-        target += "&follows=1"
+    target = TARGET.format(owner=quote(owner), name=quote(name), head=head) + _query(number, base, asks=asks)
     try:
         answer = await sync.client.request("GET", target)
     except HubTransportError:

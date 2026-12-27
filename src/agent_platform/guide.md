@@ -1043,7 +1043,7 @@ agent-platform task overview --order equivalent                 # most expensive
 agent-platform market-prices --org <org_id>                     # the market prices of the USD equivalent and their sources (admins)
 agent-platform task queue --task <task_id>                      # instructions waiting for the session, withdrawals
 agent-platform task prompt --task <task_id> --cancel <event_id>  # withdraw your user's own waiting instruction
-agent-platform session show --session <session_id>             # also which Claude subscriptions served it (subscriptions) and why it runs on its subscription (subscriptions.decision: quote its text and figures, never compute one)
+agent-platform session show --session <session_id>             # also which subscriptions served it, each with its provider (subscriptions) and why it runs on its subscription (subscriptions.decision: quote its text and figures, never compute one)
 agent-platform session interrupt --session <session_id>        # stop the current turn
 agent-platform session stop --session <session_id>
 agent-platform session workvm --session <session_id>          # its work VMs as measured: start, runtime, CPU, memory (runtime.partial: at least)
@@ -1481,7 +1481,7 @@ First an org admin names the task its VMs belong to and are billed to, and the s
 agent-platform measure setting --org <org_id> --task <task_id> [--free 30]   # org admins; the task needs a main session
 agent-platform measure start --org <org_id> [--repo <owner/name>]     # org admins; without --repo every measured repository
 agent-platform measure list --org <org_id> [--before <run_id>]        # the newest runs with state and counts, and what can be measured
-agent-platform measure stop --org <org_id> <run_id>                   # org admins; the results it has stay
+agent-platform measure stop --org <org_id> <run_id>                   # org admins; the results it has stay; 409 while it writes its pull request
 ```
 
 **Auto-merge** (ADR-695): the platform, never a session, merges a pull request into an allowed base such as `develop`
@@ -2668,6 +2668,8 @@ agent-platform confirmations decline --id <confirmation_id>      # decline one; 
 agent-platform platform invite [--expires-hours 72]              # a platform invitation (inviters; anybody when open); the hub sets expires_at
 agent-platform platform settings                                 # switches, organizations using the shared pool of DFX, your roles
 agent-platform platform fleet                                    # every device and VM (platform admins), no names
+agent-platform platform fleet-series --range 24h                 # the platform's load and work per step (platform admins)
+agent-platform platform fleet-series --range 7d --device <id>    # one device's CPU, memory, disk and load per step
 agent-platform platform list
 agent-platform platform revoke --id=<invite_id>                  # "=": an ID may start with "-"
 agent-platform security                                          # checks the web build against its manifest
@@ -2728,6 +2730,10 @@ window) have null figures.
 since when, which operator or production release and why it is closed for new sessions: `device pause`), and a `summary` of the whole
 platform counted before the lists are cut.
 Each device's `active` and the summary's `active_sessions` and `active_vms` count only the work its VMs carry now (a fresh sample, an agent VM with an occupying session or a running work VM); pool, stopped, set-aside and stale VMs count in `group_counts` and `vms` only, and `paused` counts the paused devices.
+Each device has one `status` (ADR-3035): its `state` is `offline`, `paused`, `restricted` or `online`, in that precedence, and `reasons` names every reason that applies; `summary.states` counts the devices per state and always adds up to `summary.devices`.
+Each device's `load_use` is its one load figure: `pct` is 100 less the hub's free figure of its newest measurement, with the resource that binds it (`binding`), or null while the device reports no disk figures.
+`platform fleet-series --range` (`1h`, `5h`, `24h`, `7d`, `30d`, `90d`) gives per step the platform's load weighted by CPU cores, the devices measured and the CPU core-hours of the sessions and work VMs; with `--device` one device's CPU, memory and disk use and its load figure.
+A step the hub's background pass has not computed, also one before the oldest measurement where its back-fill stops, says `computed: false`.
 It also names the hub time the answer was built for (`built_at`) and whether it is `outdated` (built more than 5 s before the read, as after a pause in reading); while it is outdated, or the hub has not stored an answer yet (`unavailable` with `retry_after`), the command reads again after a second, at most five times, and then prints the last answer with its `outdated` (or the refusal).
 
 Subscriptions (rule E-31): each subscription has its own login on a platform device, is measured and renewed
@@ -2945,8 +2951,8 @@ VM - requests and tokens (`tokens` = input + output + cache read + cache write; 
 (`model_id` null: not reported), `charged_micro_usd` (real charges, 0 on a subscription) beside `value_micro_usd` (a
 comparison value with its `value_bases`, never money spent), `runtime_ms` of the sessions, `cpu` (core seconds, mean
 and peak cores) and `memory` (mean and peak bytes, GiB-hours), null when never measured - and the breakdown in
-`sessions` and `workvms`; every session names in `subscriptions` the Claude subscriptions that served it (`served`:
-each with `name` where you may read it, `own`, ID, first and last use, requests, tokens and `token_share`; `now` the
+`sessions` and `workvms`; every session names in `subscriptions` the subscriptions that served it (`served`:
+each with `name` where you may read it, `provider`, `own`, ID, first and last use, requests, tokens and `token_share`; `now` the
 one in use or `none` beside `access`; `unattributed_tokens`), as `session show` does (ADR-103 section 5).
 `subscriptions
 usage --subscription <subscription_id>` lists per person every session of that subscription (`by_session`: session, task,
@@ -3050,13 +3056,13 @@ The answer has `totals` (`tokens`, `spread_tokens`, `tasks`, `people`), `api` an
 `tiers` lists per tier its subscriptions, active days, the monthly price in force at the end of the period and its cost; `unassigned` counts the subscriptions without a tier, left out of the cost.
 A subscription whose tier had no price at any time it was active is left out of the cost too (`tiers_without_price`); a price cleared within the period still counts for the days before.
 Then come `series`, `tasks`, `people` (each with the `name` of the member list), `models`, `limits` (the caps the lists were cut at) and `assumptions` (codes of what the figures assume or leave out).
-`subscriptions` (each counted subscription with its `label`, tier, cost, `owner_id` with the member's `owner_name`, null when the owner is no active member, and `pool`) is in the answer of an admin only.
+`subscriptions` (each counted subscription with its `label`, `provider`, tier, cost, `owner_id` with the member's `owner_name`, null when the owner is no active member, and `pool`) is in the answer of an admin only.
 A subscription counts when the rule of the shared subscriptions releases it for the organization (a further record whose use names the organization while its owner is an active member of it, or one the operator's pool reaches the organization through), or when it served one of the organization's sessions in the period (`counted_by` `use`, `served` or `both`).
 A use that names the organization while its owner is no active member of it adds nothing: such a record counts only for a period in which it served one of the organization's sessions, and only then can an admin give it a tier.
 A subscription a member may only look at (not released for the organization, never serving one of its sessions) is not counted (`view_only_not_counted`).
 The period options are those of `costs overview`; `--tasks-sort`, `--people-sort` and `--models-sort` take `api`, `subscription` or `tokens` (tasks also `number`, people also `tasks`), each `_desc` or `_asc`, default `api_desc`.
 The sums over all tasks of an organization come from `costs value` and `costs overview`, not from `task list`, which reads per workgroup and stays bound to the workgroups you read; a task you cannot read is listed with `readable: false` and its figures only.
-`costs value-settings` (admins) without options shows the stored settings: the newest price of every tier that has one and the newest tier of every subscription that has one (with `owner_name`).
+`costs value-settings` (admins) without options shows the stored settings: the newest price of every tier that has one and the newest tier of every subscription that has one (with `provider`, null when its record is gone, and `owner_name`).
 With options it sets the monthly price of a tier (`--price TIER=USD`, at most six decimals, `none` for no price from now on) and the tier of a subscription (`--tier SUBSCRIPTION=TIER` or `none`), each repeatable; the tiers are `pro`, `max_5x`, `max_20x`, `team_standard`, `team_premium` and `enterprise`.
 Every change is kept with its time and applies from then on; only a tier's first price also values the days before it, so it counts for the whole period.
 An entry out of form is `invalid_argument`, `reason` `ai_value_setting_invalid`; one the hub refuses is `hub_refused`, `reason` `ai_value_setting_refused`, with the `options` it names; a member who is no admin gets `not_admin` (a write also anyone else of a known organization); reading the settings of an organization you are no member of gets `not_found`.
