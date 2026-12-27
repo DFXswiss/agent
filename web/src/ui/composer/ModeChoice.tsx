@@ -1,6 +1,6 @@
 // The working modes of a new task (ADR-098 sections 2 and 3): the field "Working modes" – empty, never taken over from
-// an earlier task (E-32), and preselected only with `coordinator` while the hub has `coordinator_default` on (ADR-1417
-// addendum "The chosen default", `Composer.defaultModes`), which the person sees and may untick – lists the hub's
+// an earlier task (E-32), and preselected only with `coordinator` while the organization's setting names it (ADR-1417
+// addendum "The default is a setting", `Composer.defaultModes`), which the person sees and may untick – lists the hub's
 // catalogue with the titles in the user's language and
 // the summaries behind the one (i) of the field. A mode whose needed modes are not chosen says so and offers to choose them together in one
 // click (E-05); nothing is added without that click. Shown only when the hub offers modes.

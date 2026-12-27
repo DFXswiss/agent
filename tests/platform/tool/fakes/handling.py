@@ -16,7 +16,7 @@
   for a task that already had a main session (`Handling.started`: created with its prompt or prompted, or a
   `main_session_id` on the row) `409 conflict` with `detail.reason: "started"`; answers `{task}`;
 - `GET /v1/orgs/{org}/task-handling` (members, else `404`; a feature route) and `PUT` (admins, else `403 forbidden`;
-  the four values exactly, else `400 request_invalid`; a model outside `hubfake.CATALOG_MODELS` `400 params_invalid`
+  the four values, and `default_modes` or the stored ones stay, else `400 request_invalid`; a model outside `hubfake.CATALOG_MODELS` `400 params_invalid`
   at the field, an unknown handling `400 request_invalid` at `/default_handling`): `{settings, defaults, stored,
   set_at}`, the defaults DFX's.
 
@@ -52,6 +52,7 @@ DEFAULTS: Json = {
     "executor_model": "claude-opus-5-6",
     "session_model": "claude-opus-5-6",
     "default_handling": "session",
+    "default_modes": [],
 }
 
 
@@ -194,7 +195,7 @@ def install(hub: HubFake) -> None:  # noqa: PLR0915
             return 404, {"error": "not_found"}
         if not member.log.state.is_admin(cast(str, request.user)):
             return 403, {"error": "forbidden"}
-        if not isinstance(body, dict) or set(body) != set(DEFAULTS):
+        if not isinstance(body, dict) or set(body) | {"default_modes"} != set(DEFAULTS):
             return 400, {"error": "request_invalid"}
         contracts().validate(ORG_PUT_REQUEST, body)
         for name in ("orchestrator_model", "executor_model", "session_model"):
@@ -202,8 +203,9 @@ def install(hub: HubFake) -> None:  # noqa: PLR0915
                 return _refused(f"/{name}", "params_invalid")
         if body["default_handling"] not in VALUES:
             return _refused("/default_handling")
-        if body != setting(org):
-            found.settings[org] = (dict(body), now_ms_text())
+        wanted = {**setting(org), **body}  # without `default_modes` the stored ones stay
+        if wanted != setting(org):
+            found.settings[org] = (wanted, now_ms_text())
         return 200, answer(org, ORG_PUT_RESPONSE)
 
     hub.override("r_task_create", task_create)

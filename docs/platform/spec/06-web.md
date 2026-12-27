@@ -3656,7 +3656,7 @@ Until the setting names a task no run can start, and the page says so.
   (E-58); the agent tool's `pr auto-merge` and `pr show` set and show the same.
   The working mode itself is chosen in
   the task form's field "Working modes" like every mode of the catalogue (never preselected).
-  The field's one preselection is `coordinator`, while the hub has `coordinator_default` on ([ADR-1417](../adr/1417-coordinator-mode-the-pull-request-process-on-the-hub.md), addendum "The chosen default"): ticked, the person may untick it.
+  The field's one preselection is `coordinator`, while the organization's setting `default_modes` names it (§8.6, [ADR-1417](../adr/1417-coordinator-mode-the-pull-request-process-on-the-hub.md), addendum "The default is a setting"): ticked, the person may untick it.
 - **Conflict auto-fix** (ADR-1088 §§7, 8, 10 and 13, `ui/pulls/AutoFix.tsx`, `core/pulls/autoFix.ts`): shown only while
   the hub publishes the feature `auto_fix_conflicts` (`GET /v1/config`).
   The link rows carry nothing of it: after the list opens its links, every load of the list (and a pull request a
@@ -5231,6 +5231,7 @@ the client shows nothing of this section and sends no `handling`.
   the capture dialog captures a plain to-do (only `task.meta`, no `handling`) while no option is chosen, so no agent
   starts.
   A failed read is said below the options with "Try again", which reads it again.
+  The same read names the preselected working modes (`default_modes`): "New task" ticks `coordinator` where it is named; before the read and after a failed one none is ticked, and the failure says so.
   A choice of the person
   always wins and is sent.
   "To-do only" (once chosen or preselected) sends the captured task (only `task.meta`), the
@@ -5252,13 +5253,13 @@ the client shows nothing of this section and sends no `handling`.
   filters by it (one filter with the three values; the filter is applied to the hub's rows like the other ticket
   filters).
 - **The settings page "Task handling"** (`/o/:org/settings/task-handling`, linked from the organization's settings):
-  four fields - orchestrator model, executor model, single-session model (selects from `GET /v1/orgs/{org}/models`)
-  and preselected handling (the three options) -, each with where it applies behind the i symbol beside it (C15; ADR-1012 §4 and §7: a role
+  five fields - orchestrator model, executor model, single-session model (selects from `GET /v1/orgs/{org}/models`),
+  preselected handling (the three options) and preselected working modes (none or the coordinator, by the title of `GET /v1/modes`; not shown for a hub that does not answer them) -, each with where it applies behind the i symbol beside it (C15; ADR-1012 §4 and §7: a role
   model only when nobody chose a model and the workgroup's default agent names none, and only where the task's agent
   runs that model; an orchestrator session always runs Claude Code) and the default next to it, a model by its label from the hub's model list ("Default: Claude Fable 5.2"; the model
   ID only while that list cannot name it); "Save" for an admin (`PUT`), read-only for a member; "Back to the
   defaults" fills the defaults the hub answered.
-  A calm page (§12.3c): four fields, no list.
+  A calm page (§12.3c): five fields, no list.
 
 ## 9. Monitoring and audit
 

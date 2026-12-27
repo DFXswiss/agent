@@ -577,8 +577,9 @@ agent-platform task create --wg <wg_id> --text - --handling orchestrator  < prom
 agent-platform task capture --wg <wg_id> --title "…" --handling todo    # a captured task is always a to-do
 agent-platform task start --task <task_id> --handling orchestrator      # changed before the first prompt
 agent-platform task handling --task <task_id> --handling orchestrator   # change it while no main session runs
-agent-platform org task-handling [--org <org_id>]   # the role models and the preselected handling, one line each
+agent-platform org task-handling [--org <org_id>]   # the role models, the preselected handling and working modes
 agent-platform org task-handling --set orchestrator_model=<model_id> --set default_handling=session   # admins
+agent-platform org task-handling --set default_modes=coordinator   # or none: the modes a new task starts with
 ```
 
 `task show`, `task list` and `task overview` name each task's `handling`.
@@ -596,7 +597,7 @@ that way prefers when none is chosen and its workgroup's default agent names non
 it and your user's access fallback applies, unlike a model chosen with `--model`; `executor_model`: the model a
 subagent of a task handled by an orchestrator session prefers when its request names no model, at any depth; a
 subagent below one that named its own model follows that one, unless a person chose the task's model, which it then
-runs on; each only where the task's agent combination runs that model; `default_handling`: the preselection).
+runs on; each only where the task's agent combination runs that model; `default_handling`: the preselection; `default_modes`: the working modes a new task starts with).
 An
 orchestrator session always runs the first agent program, Claude Code: `task create --handling orchestrator` with
 another agent program is refused (`/agent_program`), and `task handling --handling orchestrator` for a task pinned to
@@ -1120,7 +1121,8 @@ and says what it ended.
 **Working modes** (the field "Arbeitsweisen" of the task form and the chips of the task page, ADR-098): a mode adds a
 way of working to a task (for example `a38`).
 None is ever on by itself; choose one only when your user asks for it.
-The one exception is `coordinator`: while the hub has the switch `coordinator_default` on (`src/agent_hub/features.json`), `task create` names it with the task unless you give `--no-coordinator`, as the task form shows it ticked (ADR-1417, addendum "The chosen default").
+The one exception is `coordinator`: while the organization's setting names it (`default_modes` of `org task-handling`, none until an admin sets it), `task create` names it with the task unless you give `--no-coordinator`, as the task form shows it ticked (ADR-1417, addendum "The default is a setting").
+When the setting cannot be read, the task is created without it, and the answer carries the `warning` `default_modes_unread`.
 As a main orchestrator made from a session you may not choose a mode: there the hub refuses it, and `task create` then creates the task without the default's `coordinator`, so the default never makes it fail.
 
 ```sh

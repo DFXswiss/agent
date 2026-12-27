@@ -295,7 +295,7 @@ Size limits from `04-crypto.md` E8.
     NULL for a task captured by `person.request` or `task.capture`, for one without such an event and for an older one until the job `costs.openers` has entered it (`agent_hub.costs.openers`, 200 tasks per step); the reads of the costs then look the event up.
     Exported with the task.
 - Table: `org_task_handling`
-  - Columns: `org_id` PK (no FK), `orchestrator_model`, `executor_model`, `session_model` (model IDs, 1-128 characters), `default_handling` CHECK in (`todo`,`session`,`orchestrator`), `set_by`, `set_at`; writer grants SELECT, INSERT, UPDATE; history trigger `org_task_handling_history` (hub migration `20261212092241_task_handling`, ADR-1012 §4)
+  - Columns: `org_id` PK (no FK), `orchestrator_model`, `executor_model`, `session_model` (model IDs, 1-128 characters), `default_handling` CHECK in (`todo`,`session`,`orchestrator`), `default_modes` text array, default empty, CHECK at most `coordinator` (hub migration `20261227204500_org_default_modes`), `set_by`, `set_at`; writer grants SELECT, INSERT, UPDATE; history trigger `org_task_handling_history` (hub migration `20261212092241_task_handling`, ADR-1012 §4)
   - Notes: the organization's role models and preselected handling; no row = DFX's defaults; written only by `agent_hub.handling.settings`; exported with the org
 - Table: `task_transition` [AO]
   - Columns: (`task_id`,`seq`) PK, `state`, `reason`, `at`, `by_id`

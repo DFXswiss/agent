@@ -4787,10 +4787,12 @@ The task row always carries it (`task_row.handling`).
     Since the ADR-1012 amendment of 2026-12-23 these `defaults` are `claude-fable-5-2`, `claude-opus-5-6`, `claude-opus-5-6`, `session`.
     The release that brings that amendment ships with the former `defaults` `claude-fable-5-2`, `claude-opus-5-5`, `claude-opus-5-5`, `session`; the 5.6 values follow with a later change, once every runner device is updated (ADR-1012, rollout amendment of 2026-12-23).
     Since the rollout was carried out on 2026-12-24 (#2367) these `defaults` are `claude-fable-5-2`, `claude-opus-5-6`, `claude-opus-5-6`, `session`.
+    Since the ADR-1012 amendment of 2026-12-27 `settings` and `defaults` also carry `default_modes`, the working modes the clients preselect for a new task: `[]` (DFX's default) or `["coordinator"]`.
     Feature route
 - Method and path: `PUT /v1/orgs/{org}/task-handling`
   - Auth, right: browser, `org:admin`
   - Answer: body with all four values → the answer of `GET`; a model the catalog allows for no access kind `400 params_invalid` at the field (the rule of ADR-641 §1); an unknown handling `400 request_invalid`; an unchanged setting writes nothing; audit `org.task_handling` with the changed values.
+    Optional `default_modes` (at most `coordinator`, else `400 request_invalid`); without it the stored one stays.
     Feature route
 
 The first prompt (or `start_agent`) of a `todo` task makes it `session` in the same transaction (audit

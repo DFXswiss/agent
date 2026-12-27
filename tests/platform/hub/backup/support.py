@@ -1300,8 +1300,8 @@ class Estate:
             (
                 # the organization's role models and preselected handling (ADR-1012 section 4)
                 "INSERT INTO hub.org_task_handling (org_id, orchestrator_model, executor_model, session_model,"
-                " default_handling, set_by, set_at) VALUES (%s, 'claude-fable-5-2', 'claude-opus-5-5',"
-                " 'claude-opus-5-5', 'orchestrator', %s, %s)",
+                " default_handling, default_modes, set_by, set_at) VALUES (%s, 'claude-fable-5-2', 'claude-opus-5-5',"
+                " 'claude-opus-5-5', 'orchestrator', ARRAY['coordinator'], %s, %s)",
                 (org, writer.id, now),
             ),
             # the organization's unique name and a former one (ADR-2813)

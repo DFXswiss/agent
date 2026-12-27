@@ -630,6 +630,18 @@
         },
         "default_handling": {
           "$ref": "#/$defs/task_handling"
+        },
+        "default_modes": {
+          "type": "array",
+          "maxItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "enum": [
+              "coordinator"
+            ]
+          },
+          "description": "ADR-1417 addendum The default is a setting: the working modes the clients preselect for a new task, empty for none; only coordinator may be preselected (E-32); absent from the answer of a hub older than the field, which a client reads as none; a request without it keeps the stored value"
         }
       },
       "required": [
@@ -639,7 +651,7 @@
         "default_handling"
       ],
       "additionalProperties": false,
-      "description": "ADR-1012 section 4: the organization's role models and the handling the clients preselect"
+      "description": "ADR-1012 section 4: the organization's role models, the handling and the working modes the clients preselect"
     },
     "model_family": {
       "type": "string",
