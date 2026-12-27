@@ -1348,14 +1348,24 @@ class TestRuns:
         return tail, log_reference(max(outcome.output_bytes, mirrored), NOWHERE)
 
     async def _remember(
-        self, vm: WorkVm, run: Run, job_id: str, started: datetime | None, ended: datetime, *, silent: bool
+        self,
+        vm: WorkVm,
+        run: Run,
+        job_id: str,
+        started: datetime | None,
+        ended: datetime,
+        *,
+        silent: bool,
+        until: float | None = None,
+        beside: list[asyncio.Task[bool]] | None = None,
     ) -> None:
         """The memory timeline of the run's job to the hub before its VM goes (JOB-TIMELINE, `jobmemory`). The
         runner's window is the job's own start (when the helper started it; else the run's request, after a restart)
         and `ended`, taken before the tail is read - neither the VM's start nor that read moves the timeline. A VM
         whose alarm is raised, or that did not answer the last call for the job (`silent`, `Outcome.unanswered`: a
         poll, the kill or `_keep`'s read of the job's end), is not asked (HOT-45, like
-        `WorkVms._remember`): the run has no timeline, and the log line says why."""
+        `WorkVms._remember`): the run has no timeline, and the log line says why. With `beside` the step with the disk
+        record (JOB-DISK) becomes a task in it, which ends before `until`: it takes no time from the result files."""
         if silent or vm.id in self.workvms.alerted:
             self.store.log(f"runner.workvm job_memory_missing job_id={job_id} reason=unresponsive")
             return
@@ -1369,16 +1379,38 @@ class TestRuns:
             session_id=run.identity.session_id,
             started_at=min(started or run.started_at, ended),
             ended_at=ended,
+            with_disk=self.workvms.deps.reports_job_disk(),
+            left=lambda: None if until is None else until - self.clock(),
+            aside=None if beside is None else lambda step: beside.append(asyncio.ensure_future(step)),
         )
 
     async def _collect(
-        self, vm: WorkVm, run: Run, outcome: Outcome, ended: datetime
+        self,
+        vm: WorkVm,
+        run: Run,
+        outcome: Outcome,
+        ended: datetime,
+        *,
+        beside: list[asyncio.Task[bool]],
+        until: float | None = None,
     ) -> tuple[str, dict[str, Any] | None]:
         """The tail and log reference of the run's job, then its memory timeline (module docstring step 5)."""
         assert outcome.job_id is not None
         kept = await self._keep(vm, run, outcome, outcome.job_id)
-        await self._remember(vm, run, outcome.job_id, outcome.job_started_at, ended, silent=outcome.unanswered)
+        started, silent = outcome.job_started_at, outcome.unanswered
+        await self._remember(vm, run, outcome.job_id, started, ended, silent=silent, until=until, beside=beside)
         return kept
+
+    async def _handed_over(self, run: Run, beside: list[asyncio.Task[bool]], until: float | None) -> None:
+        """Wait for the timeline with its disk record, started beside the result files, with a lifetime at most
+        `until`. One that ended meanwhile was not cut, also when the result files used up the window."""
+        if all(step.done() for step in beside):
+            return
+        waiting = asyncio.wait(beside)
+        if until is None:
+            await waiting
+        elif not (await lifetime.bounded(waiting, until, self.clock, self.tick))[0]:
+            self.store.log(f"runner.testrun finalize_cut run_id={run.run_id} done=0")
 
     def _mirrored(self, outcome: Outcome) -> tuple[str, dict[str, Any] | None]:
         """The tail and log reference from the host's mirror alone, without asking the VM (ADR-1849: a finalization
@@ -1505,20 +1537,23 @@ class TestRuns:
         ended = self.store.now()  # the job's end, before the tail is read
         until: float | None = None
         none_taken: str | None = None
+        beside: list[asyncio.Task[bool]] = []
         try:
             if outcome.job_id is not None and life is None:
-                tail, log = await self._collect(vm, run, outcome, ended)
+                tail, log = await self._collect(vm, run, outcome, ended, beside=beside)
             elif outcome.job_id is not None and life is not None:
                 until = life.finalize_until(self.clock())
-                done, kept = await lifetime.bounded(
-                    self._collect(vm, run, outcome, ended), until, self.clock, self.tick
-                )
+                work = self._collect(vm, run, outcome, ended, beside=beside, until=until)
+                done, kept = await lifetime.bounded(work, until, self.clock, self.tick)
                 if kept is None:
                     self.store.log(f"runner.testrun finalize_cut run_id={run.run_id} done={int(done)}")
                 tail, log = kept if kept is not None else self._mirrored(outcome)
             if run.files.ask is not None:  # after the tail, within the same window (ADR-2488)
                 none_taken = await self._gather(vm, run, outcome, until)
+            await self._handed_over(run, beside, until)
         finally:
+            for step in beside:
+                step.cancel()  # no effect on one that ended
             deleted = await self.workvms.delete(vm, reason=reason or "run_ended")
         if run.files.ask is not None:
             await self._archive(run, outcome, none_taken)

@@ -78,6 +78,16 @@
         }
       ]
     },
+    "disk": {
+      "anyOf": [
+        {
+          "$ref": "../outbox/objects.json#/$defs/job_disk"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
     "samples": {
       "type": "array",
       "items": {
