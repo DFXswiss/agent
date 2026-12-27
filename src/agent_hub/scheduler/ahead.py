@@ -1,7 +1,7 @@
 """What the scheduler's worker reads for a waiting session before it takes any lock (ADR-3361, ADR-1191 section 4).
 
 The worker places a waiting session (`agent_hub.scheduler.reschedule`) under the placement lock, held to the commit:
-every other placement waits that long in one statement, and with it a writer of the audit chain that places work as well,
+every other placement waits that long in one statement, and with it a writer of the audit chain that places work too,
 which holds the global audit lock meanwhile (`occupancy`, "Lock order", ADR-2964). At 1,000 candidates of one
 organization the hold took up to 145 ms, and most of it read what no other placement changes: which devices open a
 subscription of the session, and the organization's subscriptions with their verdicts and readings.
