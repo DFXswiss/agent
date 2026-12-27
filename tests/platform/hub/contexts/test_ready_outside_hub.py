@@ -380,6 +380,61 @@ def test_a_refusal_of_the_writer_is_its_outcome(ops: Ops) -> None:
     assert marks(ops) == [(HEAD, OWN, "refused:not_found", True)]
 
 
+UNDECIDED = live.WriteRefused(live.SCOPE_UNKNOWN, unsent=True)
+"""The writer's refusal while GitHub's answer does not decide on the repository (ADR-2842): nothing was sent."""
+
+
+def test_a_ready_whose_repository_became_undecided_after_the_claim_waits_again(ops: Ops) -> None:
+    """Before, the row ended `refused:scope_unknown` and nobody marked the pull request ready."""
+    accepted(ops)
+    assert carried(ops, Lifecycle(error=UNDECIDED)) == {"deferred": 1}
+    assert marks(ops) == [(HEAD, OWN, None, True)]
+    assert carried(ops, Lifecycle()) == {"done": 1}
+
+
+WAITING = 21
+"""One more waiting row than a page of the jobs (`outside_write.LIMIT`, `outside_light.LIMIT`)."""
+
+
+def others(ops: Ops, column: str) -> None:
+    """`WAITING` rows like the one of `REPO#544`, a second older in `column`, of another account."""
+    ops.desk.execute(
+        "INSERT INTO hub.pull_record_pull SELECT (jsonb_populate_record(p, to_jsonb(p) || jsonb_build_object("
+        "'id', overlay(gen_random_uuid()::text placing '7' from 15 for 1), 'repo', 'second-org/app', 'number', n,"
+        f" '{column}', p.{column} - interval '1 second'))).* FROM hub.pull_record_pull p, generate_series(1, %s) n",
+        WAITING,
+    )
+
+
+@pytest.mark.parametrize("outcome", [None, outside_write.COMPARE])
+def test_rows_of_an_undecided_account_hold_back_no_ready_behind_them(
+    ops: Ops, monkeypatch: pytest.MonkeyPatch, outcome: str | None
+) -> None:
+    """ADR-2842; before, a pass read only the oldest page, which such rows filled."""
+    accepted(ops)
+    others(ops, "ready_at")
+    ops.desk.execute("UPDATE hub.pull_record_pull SET ready_outcome = %s", outcome)
+    scope = installed(ops.desk.org)
+    scope._publish(scope._number(), 0.0, (frozenset({REPO.lower()}), True))
+    monkeypatch.setattr(github_access, "process_scope", lambda: scope)
+    settled = "done" if outcome is None else outside_write.UNWRITTEN
+    assert carried(ops, Lifecycle()) == {"deferred": WAITING, settled: 1}
+    waiting = "SELECT count(*) FROM hub.pull_record_pull WHERE ready_outcome IS NOT DISTINCT FROM %s"
+    assert ops.desk.rows(waiting, outcome) == [(WAITING,)]
+
+
+def test_a_way_back_to_draft_that_was_not_sent_is_compared_with_the_next_read(ops: Ops) -> None:
+    class Halfway(Lifecycle):
+        def write(self, write: live.Write) -> str | None:
+            if write.kind != "ready":
+                raise UNDECIDED
+            return super().write(write)
+
+    accepted(ops)
+    assert carried(ops, Halfway(answered=NEWER)) == {outside_write.UNCONFIRMED: 1}
+    assert marks(ops) == [(HEAD, OWN, outside_write.UNCONFIRMED, True)]
+
+
 def test_the_writer_waits_for_a_fresh_read_and_a_writer_and_drops_what_changed(ops: Ops) -> None:
     accepted(ops)
     read(ops, age=outside_ready.FRESH.total_seconds())
@@ -431,6 +486,12 @@ class Installation:
     def __init__(self, org: Any, *, reached: bool = True, listed: bool = False) -> None:
         self.org_id, self.known = org, True
         self.reached, self.listed = reached, listed
+
+    def seen(self) -> Installation:
+        return self
+
+    def decides(self, _repo: str) -> bool:
+        return self.known
 
     def reaches(self, repo: str) -> bool:
         return self.reached and repo.lower() == REPO.lower()
