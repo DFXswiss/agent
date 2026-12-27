@@ -322,6 +322,11 @@ class RateGuard:
             return "throttled"
         return "slow" if self._below(SLOW_BELOW, now) else "ok"
 
+    def left_below(self, share: float, now: float) -> bool:
+        """Whether less than `share` of the window's quota (`limit`) is left in the reading; False while no answer
+        named the quota or the reading's window is over."""
+        return self.limit is not None and self._below(int(self.limit * share), now)
+
     def reconcile_seconds(self, now: float) -> int | None:
         """The period of the reconciliation: 60 seconds, 300 below 1,000 remaining points, None while paused."""
         return {"ok": RECONCILE_SECONDS, "slow": SLOW_RECONCILE_SECONDS, "throttled": None}[self.state(now)]
@@ -549,6 +554,11 @@ class GitHubApp:
         anything is sent (`scope`, ADR-1778); a client without a scope passes every call."""
         if self._scope is not None and (repo is None or not self._scope(repo)):
             raise GitHubAppError(NOT_FOUND, 404)
+
+    def guard_on(self, repo: str) -> RateGuard:
+        """The rate guard of the installation that reads `repo` (`owner/name`): this client has one installation and one
+        guard; `dfx_app.reader_app.ReaderApp` answers a further installation's own (ADR-2842)."""
+        return self.guard
 
     def status(self) -> dict[str, Any]:
         """The reader's state for every answer: `ok` with the reconciliation's period, or `throttled` with

@@ -117,7 +117,7 @@ sudo AGENT_RUNNER=<path>/agent-runner images/workvm/host-rehearsal.sh \
    - the APFS volume of the slot homes, without a quota (#1855: it shares the container's free space, the hub
      allocates by what the device measures), and its `/etc/fstab` entry by volume UUID, so it hangs at
      `/var/agent-workvm` after every restart (a volume that hangs elsewhere is mounted back, never added twice);
-   - the slot accounts `<prefix>wvm00 …` and their group: as many work VMs of 4 cores as the device's admission could
+   - the slot accounts `<prefix>wvm00 …` and their group: as many work VMs of 1 core as the device's admission could
      admit - the RAM above `MEMORY_RESERVE_MIB` times the overcommit, at most 250 (ADR-059 addendum 4, amended
      2026-12-03);
    - the `limactl` wrapper and the sudoers rule;
@@ -156,6 +156,9 @@ sudo AGENT_RUNNER=<path>/agent-runner images/workvm/host-rehearsal.sh \
    Check its exit code: since HOT-57 it ends with `result=ok` only after
    the reloaded watcher runs and the loaded anchor matches (`step=watcher state=ok egress=…`); otherwise exit 1 and
    `runner.error code=workvm_firewall_install name=<reason>` - new work VMs wait until the boundary holds again.
+   After every installation by hand restart the runner when the number of slots changed, then prove it as the runner account: `agent-runner workvm prove` starts one work VM and deletes it, `state=proven`.
+   The release command does both by itself ([platform-release.md §2.5](platform-release.md#25-the-slots-and-the-proof-of-the-work-vms)): it installs before the new runner starts.
+   With **more** slots than before the runner that runs on does not know the new rules either (`anchor_mismatch`): it starts no work VM until its restart (2026-12-26, every device).
    With
    fewer slots than before (`step=retired count=<n>`) the processes of the accounts beyond the new number were ended
    and the anchor blocks them; restart the runner right afterwards.
@@ -317,7 +320,7 @@ its content moves to a volume without one, with supported commands only (`agent_
   - when it restarts (no resume);
   - and always on a boundary failure (a watcher that is only missing: after 3 minutes, HOT-57).
 
-  Every run is a `workvm.run` event of the session (the command's program name with its size, SHA-256 and line count, exit code, duration, the output's size; no output since the owner decision of 2026-12-12: the session reads it with `workvm_output`).
+  No run is logged since [ADR-3022](../adr/3022-what-the-hub-stops-keeping.md); the session reads its output with `workvm_output`, and the runner's log names every deletion of a work VM with its reason (`runner.workvm deleted`).
 - Monitoring: device → VM → session → work VM (CPU, RAM, disk, network, runtime).
   With slot accounts, the host
   values may be empty without root (decision MON-3); size, state and runtime are always there.

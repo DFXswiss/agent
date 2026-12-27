@@ -88,6 +88,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey,
 
 from agent_cli.keys import request_text, response_text
 from agent_runner.encoding import b64u_decode, b64u_encode
+from agent_runner.httpshare import AsyncClient
 from agent_runner.sync.codes import HUB_ERROR_CODES
 
 TIME_WINDOW_S = 120
@@ -475,6 +476,8 @@ class HubClient:
         on_event: Callable[[HubEvent], Awaitable[None]] | None = None,
     ) -> None:
         self.origin = hub_origin(hub_url)
+        self.unsigned_headers: dict[str, str] = {}
+        """Headers every request carries beside its signed ones: facts for the hub that prove nothing."""
         self.contact = wall()
         """Wall-clock time of the last verified answer (module docstring)."""
         self.signer = Signer(key_id=key_id, signing_key=signing_key, host=self.origin.host, wall=wall)
@@ -495,7 +498,7 @@ class HubClient:
 
     def _new_client(self, lane: str) -> httpx.AsyncClient:
         """A pool of its own for `lane` (`control`, `bulk`, or the probe's one connection)."""
-        return httpx.AsyncClient(
+        return AsyncClient(
             transport=None if self._transport is None else _Borrowed(self._transport),
             follow_redirects=False,
             timeout=self._timeout,
@@ -572,7 +575,7 @@ class HubClient:
         """One attempt on the request's lane within the lane's deadline: sign, send and read;
         `HubTransportError("hub_unreachable")` with `reused` and `cause`."""
         signed = self.signer.sign(method, target, raw)
-        headers = {**signed.headers, "Accept-Encoding": "identity"}
+        headers = {**self.unsigned_headers, **signed.headers, "Accept-Encoding": "identity"}
         if json_body:
             headers["Content-Type"] = "application/json"
         lane = self._lanes[lane_of(target, raw)]

@@ -1,0 +1,17 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/me-open-steps.request.json",
+  "title": "GET /v1/me/open-steps request",
+  "description": "query parameters (03-api.md section 4.6, ADR-2911)",
+  "type": "object",
+  "properties": {
+    "before": {
+      "$ref": "../common.json#/$defs/q_before"
+    },
+    "limit": {
+      "$ref": "../common.json#/$defs/q_limit_attention",
+      "description": "default 50, max 100"
+    }
+  },
+  "additionalProperties": false
+}

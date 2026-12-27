@@ -28,10 +28,10 @@ Pre-check (after the identity resolution of ADR-078; no dedupe slot - every call
    `workspace_dirty`, push first); anything else is `workspace_dirty` naming up to 20 paths. Where the directory holds
    git's modes (`checkout.modes_kept`, HOT-62), a `chmod` not committed yet is a change as well: against the head a
    file whose mode differs from the head's, against the remembered state its digest, which then names the execute bits
-   (`merge_prep.digest`). The message tells the session to commit and push, and to discard only after the person
-   agreed (`human.approval` with the reason `reserved_approval`, ADR-084, KOR-48: deleting uncommitted work is a
-   person's decision, ADR-2194). The data notes whether the guest keeps file modes (`modes`, as for
-   `github.checkout`).
+   (`merge_prep.digest`). The message tells the session to commit and push, and to discard only after the
+   person of an open step for it (`person.request` with the reason `reserved_approval`) approved it on the step's
+   whiteboard (ADR-084, KOR-48: deleting uncommitted work is a person's decision, ADR-2911). The data notes
+   whether the guest keeps file modes (`modes`, as for `github.checkout`).
 
 A failure of one of the four requests of steps 1 and 2 (the repository, the pull request, the base tip, the compare),
 including the checks of the shape of its answer, names that request and GitHub's answer instead of the general
@@ -58,7 +58,8 @@ archive at most 512 MiB, read as untrusted through `tarsafe`), **each member che
 is read with `GET /git/blobs/{sha}`, up to `BLOB_PARALLEL` at once, and checked as well (at most `MAX_BLOB_READS`,
 else `size_exceeded`). Contents are stored once per blob SHA in the scratch
 directory; a content GitHub sent once is never asked again (`quota.ResponseCache`). Files changed
-on both sides: `merge3.merge_text` for text (clean -> the merged version; conflict -> the version with markers,
+on both sides: `merge_lists.merge_text` for text (clean, or a generated list whose rows decide the conflict of its
+lines, ADR-3037 -> the merged version; conflict -> the version with markers,
 `content`, or for a protected name the head's version, `protected`), the head's version for anything else (`binary`,
 `protected` for a protected name). The merged regular files without protected names are written as one plain tar
 (files `0600`, `0700` for a merged mode `100755` - HOT-62 -, directories `0700`) and imported into
@@ -102,6 +103,7 @@ from agent_runner.github import (
     gitsend,
     identity,
     merge3,
+    merge_lists,
     merge_prep,
     objects,
     ops,
@@ -159,8 +161,10 @@ TREE_TOO_LARGE = "A tree of the merge is too large to list."
 LISTING_QUERY = gitdata.LISTING_QUERY
 """The query of GitHub's recursive listing of a commit's tree (`commit_listing`)."""
 WHAT_TO_DO = (
-    " Commit and push them first, then call github.merge_base again. Call it with discard: true only after the person"
-    " agreed to drop them: ask with human.approval and the reason reserved_approval (ADR-084, ADR-2194)."
+    " Commit and push them first, then call github.merge_base again. Call it with discard: true, which drops them for"
+    " good, only after the person of an open step for it (person.request, reason reserved_approval) approved it on the"
+    " step's whiteboard in an entry never edited (updated_at equals created_at); a closed step alone is no approval"
+    " (ADR-2911)."
 )
 UNPUSHED = "The workspace holds a commit that is not pushed yet: push it first."
 Files = dict[str, tuple[str, str]]
@@ -681,8 +685,14 @@ def _entry(value: tuple[str, str] | None) -> list[str] | None:
     return None if value is None else [value[0], value[1]]
 
 
-def _mode(o: tuple[str, str] | None, a: tuple[str, str], b: tuple[str, str]) -> str:
+def mode_of(o: tuple[str, str] | None, a: tuple[str, str], b: tuple[str, str]) -> str:
+    """The mode of a file merged line by line: the one of the side that changed it, else the head's."""
     return b[0] if o is not None and a[0] == o[0] else a[0]
+
+
+def one_mode(o: tuple[str, str] | None, a: tuple[str, str], b: tuple[str, str]) -> bool:
+    """Whether the modes of the sides decide `mode_of`: they are equal, or only one side changed it."""
+    return a[0] == b[0] or (o is not None and o[0] in (a[0], b[0]))
 
 
 def resolve(plan: merge3.Plan, o: Files, a: Files, b: Files, *, store: Store, labels: merge3.Labels) -> Outcome:
@@ -693,14 +703,18 @@ def resolve(plan: merge3.Plan, o: Files, a: Files, b: Files, *, store: Store, la
         hidden = tarsafe.protected(path)
         texts = [sha for sha in (ours[1], theirs[1], None if base is None else base[1]) if sha is not None]
         if all(store.size(sha) <= merge3.TEXT_LIMIT and merge3.is_text(store.read(sha)) for sha in texts):
-            merged, conflicted = merge3.merge_text(
-                None if base is None else store.read(base[1]), store.read(ours[1]), store.read(theirs[1]), labels
+            merged, conflicted = merge_lists.merge_text(
+                None if base is None else store.read(base[1]),
+                store.read(ours[1]),
+                store.read(theirs[1]),
+                labels,
+                rows=one_mode(base, ours, theirs),
             )
             if not conflicted:
-                out.result[path] = (_mode(base, ours, theirs), store.put(merged))
+                out.result[path] = (mode_of(base, ours, theirs), store.put(merged))
                 continue
             if not hidden:
-                out.result[path] = (_mode(base, ours, theirs), store.put(merged))
+                out.result[path] = (mode_of(base, ours, theirs), store.put(merged))
                 out.conflicts[path] = "content"
                 known = merge3.marker_lines(store.read(ours[1])) | merge3.marker_lines(store.read(theirs[1]))
                 out.markers[path] = sorted(line.decode("latin-1") for line in known)

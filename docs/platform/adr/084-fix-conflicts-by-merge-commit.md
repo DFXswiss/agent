@@ -8,6 +8,7 @@ Amended by [ADR-1088](1088-the-hub-orders-the-fix-of-a-conflict-as-priority-1.md
 Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): `github.pull_status` and the merge commit's GitHub calls run in the central executor for sessions on platform devices, never on the device assigned to the workgroup; the workspace transfers are sealed between the guest and the central executor (§4, P4);
 devices of an organization keep this decision until D-538-1 (§6).
 Amended 2026-12-15 by rule E-88 ([ADR-1316](1316-hub-work-runs-only-on-the-hub.md) P2; ADR-538 §2, pull request #1320): `github.pull_status` leaves the central executor too - the hub answers from its own state; the merge commit's GitHub calls of `github.merge_base` stay with the central executor.
+Amended by [ADR-3037](3037-the-platform-merges-the-generated-lists-by-their-rows.md) (2026-12-26): a conflict of section 4 in a generated list is merged by its rows.
 
 - [KONZEPT](../KONZEPT.md): [Idee 40](../KONZEPT.md#k-idee-40), [Idee 41](../KONZEPT.md#k-idee-41), [A2](../KONZEPT.md#a-2), [E-04](../KONZEPT.md#e-04), [E-19](../KONZEPT.md#e-19)
 - Deviates from DESIGN.md: no
@@ -136,6 +137,8 @@ instruction (web `core/pulls/instruction.ts`, the same text in `agent_platform/p
 
 Amended by [ADR-1088](1088-the-hub-orders-the-fix-of-a-conflict-as-priority-1.md) section 9 (2026-12-14): the text above is version 1; version 2 replaces it for every sender, and it lives in three places that `tests/platform/test_fix_instruction_twins.py` keeps equal.
 Changed by [ADR-2194](2194-sessions-work-their-task-through-to-the-end.md) (2026-12-23): a resolution the session is unsure of it decides consistent with both sides and the repository and records in the pull request; it asks with `human.question` only with the reason `order_conflict`, when the resolution would change the core the person decided (step 8 of version 2).
+Changed by [ADR-2911](2911-sessions-ask-nothing-open-steps-for-a-person.md) (2026-12-26): that case, and the agreement before `discard: true`, is an open step of the person (`person.request`), no question.
+`discard: true` needs the person's written approval on the whiteboard of that step, in an entry that was never edited; a closed step alone is no approval.
 
 Because every follow-up continues the original conversation (ADR-072), the AI that wrote the pull request resolves
 its conflicts with its full context; when the context cannot be restored, the new AI starts with ADR-072's reported
