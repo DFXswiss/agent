@@ -7,6 +7,9 @@
 
 /** The key of the chosen workgroup in the address of the one page. */
 export const WG_KEY = 'wg';
+/** The key of the filter "No task" of every open pull request (`EveryOpenPull`), which stands on the page only while no
+ *  person is chosen; `filters.ts` reads it as well. */
+export const TASK_KEY = 'otask';
 
 /** The most rows each heavy list of the one page renders at once: two of its windows' pages of 25. The page stacks
  *  lists of heavy rows - every open pull request (`EveryOpenPull`, its feature and its release list, about 38 elements
