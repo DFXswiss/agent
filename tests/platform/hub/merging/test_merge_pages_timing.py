@@ -10,8 +10,9 @@ of others. Every total but those of the live rows, of one pull request and of on
 `pages.TOTAL_MAX`, the most a count reads.
 
 Each call is measured as ADR-1191 section 2 says, by the auto-fix timing test's timer around the hub app's whole ASGI
-stack (`Timer`, `Bench`), every one of its calls below 100 ms, and so is every statement of the three reads by the
-hub's own figures (`agent_hub.http.timing.TIMINGS`)."""
+stack (`Timer`, `Bench`), every one of its calls below 100 ms - from the first one of the process on, none before the
+measurement that does not count -, and so is every statement of the three reads by the hub's own figures
+(`agent_hub.http.timing.TIMINGS`)."""
 
 from __future__ import annotations
 
@@ -30,9 +31,8 @@ from tests.platform.hub.merging.support import grants_path, managers_path, reque
 from tests.platform.hub.pulls.routes.test_pulls_read_timing import V7
 from tests.platform.hub.quiet import quiet
 
-CALLS, WARM, DEEP = 40, 5, 8
-"""The timed calls of each page, the calls before them that do not count, and the pages of 200 rows passed before the
-deep one."""
+CALLS, DEEP = 40, 8
+"""The calls of each page, and the pages of 200 rows passed before the deep one."""
 _REQUEST = (
     "INSERT INTO hub.merge_request (id, org_id, wg_id, repo, number, base, head_sha, actor_kind, actor_id, origin,"
     " grant_id, policy_version, idempotency_key, state, merge_sha, reason, blockers, created_at, updated_at, ended_at)"
@@ -81,7 +81,10 @@ TOTALS = {
 """Per list the name of its rows and the total of each `state` (empty: without one)."""
 
 
-def _prepare(checkpoints: Checkpoints, owner: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch) -> Bench:
+def _prepare(
+    checkpoints: Checkpoints, owner: psycopg.Connection[Any], database: HubDatabase, monkeypatch: pytest.MonkeyPatch
+) -> Bench:
+    """Seed the volume, then start the figures and read what the deep pages need: these calls count as well."""
     for kind in limits.PER_MINUTE:  # the test measures the routes, not the rate limits of one client
         monkeypatch.setitem(limits.PER_MINUTE, kind, 10_000_000)
     hub, scene_ = checkpoints.outbox.hub, checkpoints.scene
@@ -89,6 +92,8 @@ def _prepare(checkpoints: Checkpoints, owner: psycopg.Connection[Any], monkeypat
     values["person"] = scene_.reader.id
     for statement in VOLUME.split(";"):
         owner.execute(statement, values)
+    quiet(database, *SEEDED)
+    monkeypatch.setattr(timing, "TIMINGS", timing.Timings())
     reader = scene_.reader.browser
 
     def read(path: str, params: dict[str, str]) -> Callable[[], Any]:
@@ -146,11 +151,10 @@ def _prepare(checkpoints: Checkpoints, owner: psycopg.Connection[Any], monkeypat
 def test_every_page_of_the_merge_lists_stays_below_100_ms(
     checkpoints: Checkpoints, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    bench = _prepare(checkpoints, owner, monkeypatch)
-    quiet(migrated_db, *SEEDED)
-    timing.TIMINGS.snapshot(interval=True)  # the hub's slowest statements count from here on
-    timing.TIMINGS.written()
-    measured = {name: bench.measure(name, CALLS, WARM) for name in bench.routes}
+    bench = _prepare(checkpoints, owner, migrated_db, monkeypatch)
+    first = list(bench.timer.seen)
+    measured = {"the calls before, from the first one on": first}
+    measured |= {name: bench.measure(name, CALLS, warm=0) for name in bench.routes}
     for name, durations in measured.items():
         print("ms max/p99/median", name, [round(value, 1) for value in figures(durations)])
     over = {
