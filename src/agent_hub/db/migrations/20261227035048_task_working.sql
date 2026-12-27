@@ -4,7 +4,7 @@
 -- A user's passes come sooner while one of the user's watched tasks works (`agent_hub.orchestration.events.working`).
 -- The job looks at 50 users per statement; without an index on the tasks that work it read every watched task of them:
 -- 10,000 rows for 200 each, 66 ms with all of them in memory and up to 146 ms. This partial index holds only the tasks
--- that work or are about to, as many as the devices run at once, and the look starts from them.
+-- that work or are about to, and the look starts from them.
 --
 -- Every change of `state` into or out of these states writes the index. `state` is part of the predicates of
 -- `task_open_owner` and `task_wg_open` already, so no update of `state` could stay within its page before either.

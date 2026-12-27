@@ -397,7 +397,7 @@ _CANDIDATES = (
     " AND NOT EXISTS (SELECT 1 FROM hub.orchestrator_claim c WHERE c.user_id = h.user_id AND c.ended_at IS NULL"
     " AND c.expires_at > %(now)s AND c.holder_name <> 'hosted')"
     " AND (p.last_at IS NULL OR p.last_at <= %(quiet)s"
-    f" OR (p.last_at <= %(busy)s AND {events.working('h.user_id')}) OR {events.waking('h.user_id')}))"
+    f" OR (p.last_at <= %(busy)s AND {events.among_working('h.user_id')}) OR {events.waking('h.user_id')}))"
     f" FROM (SELECT DISTINCT o.user_id FROM {ROWS} o WHERE o.user_id > %(after)s ORDER BY o.user_id LIMIT %(limit)s) h"
     " LEFT JOIN hub.orchestrator_passes p ON p.user_id = h.user_id ORDER BY h.user_id"
 )

@@ -61,10 +61,11 @@ def record(connection: Connection, found: Sequence[tuple[UUID, str]], now: datet
 
 
 def led_by_other(task: str, user: str) -> str:
-    """The SQL whether another orchestrator than the hosted one leads the task (`task`, `user`: SQL)."""
+    """The SQL whether another orchestrator than the hosted one leads the task (`task`, `user`: SQL). `OFFSET 0`
+    keeps it one lookup by the primary key per task: as a join it compared each task with every lead of the user."""
     return (
         f"EXISTS (SELECT 1 FROM hub.orchestrator_lead l WHERE l.user_id = {user} AND l.target = {task}::text"
-        " AND l.ended_at IS NULL AND l.until > %(now)s AND l.holder_name <> 'hosted')"
+        " AND l.ended_at IS NULL AND l.until > %(now)s AND l.holder_name <> 'hosted' OFFSET 0)"
     )
 
 
@@ -82,13 +83,24 @@ def waking(user: str) -> str:
     )
 
 
+_WORKS = "t.state IN ('scheduling', 'starting', 'working')"
+
+
 def working(user: str) -> str:
-    """The SQL whether one of the user's watched tasks works or is about to. It starts from the tasks that work (index
-    `task_working`), which the devices bound, and reads them once per statement: to read every watched task of a page of
-    users took 66 ms with all of them in memory and up to 146 ms."""
+    """The SQL whether one of the user's watched tasks works or is about to, for one user."""
     return (
-        f"{user} IN (SELECT w.user_id FROM hub.task t JOIN hub.orchestrator_watch w ON w.task_id = t.id"
-        " WHERE w.ended_at IS NULL AND t.state IN ('scheduling', 'starting', 'working'))"
+        "EXISTS (SELECT 1 FROM hub.task t JOIN hub.orchestrator_watch w ON w.task_id = t.id"
+        f" WHERE w.ended_at IS NULL AND {_WORKS} AND w.user_id = {user})"
+    )
+
+
+def among_working(user: str) -> str:
+    """The same for each of a page of users. It reads the tasks that work (index `task_working`) once per statement and
+    looks up who watches each (`OFFSET 0` keeps that a lookup by the index `orchestrator_watch_task`): as a join the
+    planner read every watched task of every user, and to read those of the page took 66 ms with all in memory."""
+    return (
+        f"{user} IN (SELECT w.user_id FROM hub.task t CROSS JOIN LATERAL (SELECT o.user_id FROM hub.orchestrator_watch"
+        f" o WHERE o.task_id = t.id AND o.ended_at IS NULL OFFSET 0) w WHERE {_WORKS})"
     )
 
 

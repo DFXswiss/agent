@@ -37,7 +37,7 @@ def test_the_prompt_names_ids_and_kinds_only() -> None:
     )
 
 
-def test_the_prompt_and_the_rules_name_only_commands_of_the_agent_tool() -> None:
+def test_the_prompt_names_only_commands_of_the_agent_tool() -> None:
     parser = cli.build_parser()
     named = [json.loads(found) for found in re.findall(r"`(\[[^`]*\])`", delivery.DUTIES)]
     assert named == [["mission", "lead", "list"], ["mission", "watch", "list"]]
