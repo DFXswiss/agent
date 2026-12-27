@@ -1770,7 +1770,7 @@ The backup exports none of them: a restored hub projects its audit again.
     An admin of the organization sets and ends it, never a session but the admin's hosted orchestrator for the admin (ADR-1528); at most 50 open per workgroup; ended, never deleted (rule E-66), every update kept in `row_history`
 - Table: `merge_grant`
   - Columns: `id` PK, `org_id`, `wg_id`, `person_id`, `repo` text (`owner/name` in lower case; used only within the organization's scope), `base` text (1-255 of `[A-Za-z0-9._/-]`, as typed), `release` boolean (true exactly when `lower(base)` is `staging` or `main`), `until` timestamptz NULL, `set_by`, `set_at`, `revoked_by` uuid NULL, `revoked_at` timestamptz NULL (both or neither);
-    indexes (`wg_id`, `set_at` DESC, `id` DESC) and the open grants (`wg_id`, `person_id`, `repo`, `base`)
+    indexes (`wg_id`, `set_at` DESC, `id` DESC), the revoked ones of it (hub migration `20261227134100_merge_list_ended`) and the open grants (`wg_id`, `person_id`, `repo`, `base`)
   - Notes: a merge grant (ADR-1660 section 1, hub migration `20261218170000_merge_requests`): deny by default, `person_id` may request merges of pull requests of `repo` into exactly `base` until `until` (`agent_hub.merging.grants`).
     A live merge manager of the organization (`merge_manager`, appointed and ended by an admin of the organization) sets and revokes it, never a session but the manager's hosted orchestrator (ADR-1528, owner decision of 2026-12-18).
     At most 200 are open per workgroup; a grant stays valid when its setter stops being a manager; revoked, never deleted (rule E-66), every update kept in `row_history`
@@ -1782,7 +1782,7 @@ The backup exports none of them: a restored hub projects its audit again.
     `enqueued_at` timestamptz NULL (while it waits in its base's merge queue, ADR-1660 section 4), `looked_at` timestamptz NULL (the executor's last look at it there; a bump column of its row history), `blockers` text[] NULL (exactly when `refused` and kept: 1-20 codes of `[a-z0-9_]`, every rule that blocked the head in the order of the assessment, else the one reason; ADR-1822);
     `actor_kind` is `user` exactly when `actor_id` is set, a person's request has a `grant_id` and the origin `api`, a request of the hub never the origin `api`;
     unique indexes of one live request per (`org_id`, `repo`, `number`), one running request per (`org_id`, `repo`, `base`) and one key per (`wg_id`, `actor_id`, `idempotency_key`) of a person and (`wg_id`, `origin`, `idempotency_key`) of the hub;
-    indexes (`wg_id`, `created_at` DESC, `id` DESC), the live ones of it, the queued ones per (`org_id`, `repo`, `base`, `created_at`, `id`) and per (`org_id`, `repo`, `base`, whether enqueued, `created_at` or for an enqueued one `looked_at`, `id`), and (`lease_until`) of the running ones
+    indexes (`wg_id`, `created_at` DESC, `id` DESC), the live ones of it, the ended ones of it (hub migration `20261227134100_merge_list_ended`), the queued ones per (`org_id`, `repo`, `base`, `created_at`, `id`) and per (`org_id`, `repo`, `base`, whether enqueued, `created_at` or for an enqueued one `looked_at`, `id`), and (`lease_until`) of the running ones
   - Notes: one pinned merge (ADR-1660 sections 2 to 4, `agent_hub.merging.requests`, `agent_hub.merging.executor`): asked by a person under a grant or by the hub's own paths, carried out by the hub's single executor, which claims it under `claim_id` (its fencing token) and a lease; ended, never deleted (rule E-66), every update kept in `row_history`
 - Table: `merge_freeze`
   - Columns: `org_id` PK, `frozen` boolean, `set_by`, `set_at`
@@ -1851,7 +1851,7 @@ The backup exports none of them: a restored hub projects its audit again.
     One row per request and device, never deleted (rule E-66), every update kept in `row_history`
 - Table: `merge_manager`
   - Columns: `id` PK, `org_id`, `person_id`, `set_by`, `set_at`, `ended_by` uuid NULL, `ended_at` timestamptz NULL (both or neither);
-    unique index of one live manager per (`org_id`, `person_id`) WHERE `ended_at` IS NULL, index (`org_id`, `set_at` DESC, `id` DESC)
+    unique index of one live manager per (`org_id`, `person_id`) WHERE `ended_at` IS NULL, indexes (`org_id`, `set_at` DESC, `id` DESC) and the ended ones of it (hub migration `20261227134100_merge_list_ended`)
   - Notes: a merge manager of an organization (ADR-1660 amendment of 2026-12-18, hub migration `20261218190121_merge_managers`, `agent_hub.merging.managers`): the dedicated right to set and revoke merge grants and to freeze and thaw merges.
     An admin of the organization appoints and ends one, never a session; the person is an active member, and only a live manager who is still an active member holds the right; at most 100 live per organization.
     Ending a manager ends no grant the manager set; ended, never deleted (rule E-66), every update kept in `row_history`
@@ -2158,6 +2158,7 @@ The backup exports none of them: a restored hub projects its audit again.
     `asked_at` NULL (when the hub last asked GitHub for the content of lists of the repository, the same on all of its files)
   - Keys: PK (`repo_id`, `branch`, `list`)
   - Notes: one list of a core repository on one branch (hub migration `20261226090000_core_lists`), written by the job `pulls.read` (`agent_hub.pulls.lists`) only when something changed; when GitHub was asked last is `core_repo.read_at`.
+    For a list with a folder of entries one ID stands for the file and the folder in `seen_sha`, `blob_sha` and `refused_sha` (ADR-3245).
     The rows are current exactly while `blob_sha` = `seen_sha` and `failed_at` is NULL, and only of a repository and a branch that are still listed; every overwrite is kept by `hub.keep_row()` (bump column `asked_at`).
 - Table: `core_list_row` **(new, ADR-2784)**
   - Columns: `org_id`, `repo_id`, `branch`, `list`, `entry` (the name of the test run or endpoint, at most 1,024 bytes), `state` (`run`, `never`, `unreadable`),
@@ -2686,14 +2687,15 @@ The backup exports none of them: a restored hub projects its audit again.
   - Columns: (`credential_id` → `credential` ON DELETE CASCADE, `slot`, `user_id`, `session_id`) PK, `owner_id`, `org_id`, `requests`, `input_tokens`, `output_tokens`, `cache_read_tokens`, `cache_write_tokens` (bigint ≥ 0); indexes (`user_id`, `slot`), (`owner_id`), (`session_id`) (hub migration `0078_subscription_usage_session`)
     A further index (`org_id`, `slot`, `credential_id`) served the AI value overview (hub migration `20261214135959_ai_value_settings`).
     The index (`org_id`, `credential_id`, `slot`) replaces it (hub migration `20261215104012_subscription_usage_org_credential`): the AI value overview finds the subscriptions that served an organization in a span, and its settings write whether a named one ever served it, by probes per subscription instead of reading the usage rows.
-  - Notes: the tokens of each person on each Claude subscription per five-minute slot and session (KOR-75, hub migration 0042, ADR-103 §1): added from `usage` items with `subscription_id`, kept only when the record may serve the session; the person is `triggered_by` (a prompt author of the task) or the session's owner; counts only, no content.
+  - Notes: the tokens of each person on each subscription per five-minute slot and session (KOR-75, hub migration 0042, ADR-103 §1): added from `usage` items with `subscription_id`, kept only when the record may serve the session; the person is `triggered_by` (a prompt author of the task) or the session's owner; counts only, no content.
     Read per session as well (ADR-103 §5): `GET /v1/sessions/{session}`, the session rows of `GET /v1/tasks/{task}/consumption` and `by_session` of `GET /v1/me/subscriptions/usage` sum the rows of a session per record;
     the runner names the record of a pool session also after its binding was dropped (the stored `model_label`/`model_key`, runner migration `0068_session_model_label`), so its last requests are kept too
+    A record of the second program may serve the sessions of its owner, a person or an organization, without a row of `subscription_use` (ADR-1882 amendment of 2026-12-27).
     For a session of an admin's private organization, while the switch `admin_private_accesses` is on, a use of a record released to an organization its owner is an active admin of is kept as well, with `org_id` the session's own organization (ADR-1907).
 - Table: `subscription_usage_hour`
   - Columns: (`credential_id` → `credential` ON DELETE CASCADE, `hour`, `user_id`, `session_id`) PK, `last_slot`, `requests`, `input_tokens`, `output_tokens`, `cache_read_tokens`, `cache_write_tokens` (bigint ≥ 0); index (`user_id`, `credential_id`, `hour`)
   - Notes: the sums of `subscription_usage` per UTC hour (ADR-103 §6, hub migration `20261225031248_subscription_usage_hour`), added by a trigger of that table with every insert and update;
-    read for the running windows of `shared` of `GET /v1/me/subscriptions`.
+    read for the running windows of `shared` of `GET /v1/me/subscriptions` and for the spans of `GET /v1/me/subscriptions/usage`.
 - Table: `subscription_usage_hour_fill`
   - Columns: `id` PK (1), `filled_from`, `filled_to`
   - Notes: one row, from which hour on the sums are complete, moved by the job `subscriptions.fill_usage_hours`; no row: it has not started, and every hour is read from the five-minute rows.
@@ -2741,7 +2743,7 @@ The backup exports none of them: a restored hub projects its audit again.
 - Table: `subscription_quota`
   - Columns: `credential_id` PK → `credential` ON DELETE CASCADE, `owner_id`, `windows` jsonb NULL, `unreadable` bool (= `windows IS NULL`), `fetched_at`, `device_id`
   - Notes: the newest reading of each further Claude subscription (KOR-69, hub migration 0033, ADR-090 §4; the primary record keeps `quota_snapshot`)
-  - Notes: also the newest reading of an owner's own subscription login of the second agent program (`quota.family`, 05-runner.md §10.6)
+  - Notes: also the newest reading of each subscription of the second agent program (`quota.family`, 05-runner.md §10.6; each by its record ID since the amendment of 2026-12-27 of ADR-1882)
     and of an organization's (ADR-1882 as amended on 2026-12-21: the central executor elected to measure the organization reports it with the organization as `owner_id`, [KONZEPT E-95](../KONZEPT.md#e-95))
 - Table: `subscription_need`
   - Columns: `credential_id` PK → `credential` ON DELETE CASCADE, `owner_id`, `cause` CHECK in (`token_expiring`,`token_expired`,`token_refused`,`renewal_failed`), `blocker` NULL CHECK in (`mailbox_missing`,`human_check`,`login_failed`,`manual`), `since`, `fetched_at` (`since <= fetched_at`), `device_id`
@@ -2788,7 +2790,8 @@ The backup exports none of them: a restored hub projects its audit again.
   - Columns: (`credential_id` → `credential` ON DELETE CASCADE, `bucket`) PK, `owner_id`, `at` (`bucket <= at`), `reading` jsonb, `state` jsonb, `fable_state` jsonb; indexes (`owner_id`, `bucket`), (`bucket`)
   - Notes: the course of the readings of every Claude subscription record, primary and further (SUB-HISTORY, hub migration 0062_subscription_history, ADR-091 §3c): per 5-minute bucket of the measurement time the newest measurement – the reading and the states as `GET /v1/me/subscriptions` gives them at its time;
     read for 90 days (job `subscriptions.prune_history`, which since E-66 keeps the older samples in `row_history`, §2.10; the newest sample of each record stays whatever its age); the hub writes the prepared rows of the chart "net free" of `GET /v1/me/subscriptions/summary` from it, in the same transaction (`subscription_course`, `subscription_newest`; ADR-091 §3e, ADR-2721, ADR-3046)
-  - Notes: also the samples of an owner's own `openai_subscription` login and of an organization's (ADR-1882 as amended on 2026-12-21; its owner the organization), under that record, written after each `quota.family` (`history.record_family_reading`, 05-runner.md §10.6) with the states of a further subscription and the limit of `own:<family>:<owner>`
+  - Notes: also the samples of an owner's own `openai_subscription` login and of an organization's (ADR-1882 as amended on 2026-12-21; its owner the organization), under that record, written after each `quota.family` (`history.record_family_reading`, for a named record `history.record_program_reading`, 05-runner.md §10.6)
+    with the states of a further subscription and the limits of the record's own access keys
 - Table: `operator_sample`
   - Columns: (`device_id`, `label`, `bucket`) PK, `at` (`bucket <= at`), `entry` jsonb; index (`bucket`)
   - Notes: the same per token file of a platform device: its snapshot entry with its windows at its read,
@@ -2949,6 +2952,8 @@ may only read and insert; 08-monitoring.md section 4.1).
     Migration `20261226220601_audit_account_total` builds them concurrently and drops `audit_agent_at` of migration `0084_audit_time_window`.
     The partial index `audit_account_credential` (`actor_id`, `target_id`, `(- seq)`) WHERE `org_id IS NULL` and `action = 'credential.put'` serves the filter `credential` of `GET /v1/me/audit`: the versions of one own credential record, newest first; migration `20261226100841_audit_account_credential` builds it concurrently.
     The creation of a document of the shared mission reads it once, so the ID of a deleted record is never used again (`agent_hub.credentials.records.written_before`).
+    The action `pr.parity` (ADR-1661 section 6 step 3, `agent_hub.prflow.parity_store`) holds the daily comparison of a core repository's recorded pull request intents with what happened.
+    Its target is the row of `core_repo`, its workgroup the organization's default one; the last row of a day (`event` `compared`) names the totals, and the job finds the next day through `audit_org_target_action_newest`.
     `seq` is gapless as written; after `agent-hub audit prune-reads --apply` (ADR-063 §6) the rows up to the anchor of `audit_anchor` have gaps where the legacy read rows went, and from the anchor on `seq` is gapless again.
     The partial index `audit_wg_action` (`wg_id`, `action`, `seq` DESC) WHERE `wg_id` is set, which also carries `at` and `org_id`, holds the rows of a workgroup by action (V54, built concurrently, migration `20261226113001_audit_wg_action`).
     The partial indexes `audit_task` (`task_id`, `seq` DESC) and `audit_session` (`session_id`, `seq` DESC) also carry `action`, `result`, `at`, `wg_id`, `org_id` and the other scope's ID (V54, migration `20261226174500_audit_scope_indexes`), so the counts of a task or session read no row of the table.
@@ -3430,6 +3435,7 @@ wipe never changes the identity (legacy rule).
   - Notes: `held_access` text NULL (runner migration `20261223201504_session_held_access`, ADR-1882 amendment): the access kind of the credential `held_holder` names, written in the same statement (`model.access.keep_held`).
   - Notes: the runner migration `20261224013500_session_held_holder_backfill` (#2371) fills both only where `held_holder` is NULL and the session is in no final state: `entry:<file name>` and `subscription` for a session in `runner.operator_binding`, else `owner:<credential_owner>` and its `model_access` for a session of the first program with an owner and a known kind.
   - Notes: `held_backfilled` boolean NOT NULL default false (same migration): true for a holder that migration filled, a guess, since a NULL row may be one whose change of the holder was cut off; a delivery the guest took or a withdrawal it took clears it (`model.access.keep_held`), and a failed delivery of a holder still marked withdraws the access (`credential_undelivered`).
+  - Notes: `served_record` text NULL (runner migration `20261227103522_session_served_record`, ADR-1882 amendment): the ID of the subscription record the last carried out access order names or was opened from, which the session's `usage` items name (`model.served`).
   - Notes: `held_access` is NULL while the kind is not known: before a subagent's in-place switch of the kind of the same holder is confirmed, for an unknown or empty holder, and for a session provisioned before the migration.
 - Table: `session_question_rule` (ADR-2194, runner migration `20261223111312_session_question_rule`)
   - Columns: `session_id` uuid PK, `reasons` jsonb NULL (CHECK an array), `pending` jsonb NULL (CHECK an object `{reasons}`), `updated_at` timestamptz default `now()`

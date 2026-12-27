@@ -182,12 +182,14 @@ describe('every open pull request on the one page', () => {
     const release = within(section).getByTestId('pulls.every.release');
     await waitFor(() => expect(within(release).getAllByTestId('pulls.every.row')).toHaveLength(1));
     expect(within(release).getByTestId('pulls.every.release.total')).toHaveTextContent('1 open');
-    expect(within(release).getByTestId('pulls.every.next')).toHaveTextContent('A person merges');
+    expect(within(release).getByTestId('pulls.every.next')).toHaveTextContent(
+      'Into staging an agent, into main a person',
+    );
     expect(release).toHaveTextContent('Release into staging');
     // each way the hub takes for a release (`RELEASE_HEADS` of src/agent_hub/pulls/derive.py), also past staging
     expect(explained('pulls.every.release.info', release)).toBe(
       'A release pull request carries develop to staging, staging to main, or develop directly to main. ' +
-        'A person merges it.',
+        'An agent merges the one into staging, only a person one into main.',
     );
     expect(screen.queryByTestId('pulls.every.feature.info')).toBeNull();
     expect(feature.compareDocumentPosition(release) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();

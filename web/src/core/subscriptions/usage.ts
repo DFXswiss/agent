@@ -13,8 +13,9 @@
 // another owner's the caller's sessions may use through the caller's organizations) every person of those
 // organizations' use and the total; any other subscription of another owner the caller used lists the caller's own row
 // only (`total` null). Numbers only, no content. A malformed answer is `unavailable`; a malformed
-// subscription, person or session row is left out (nothing is shown twice). Per person the hub lists every session
-// that used the subscription in the span (`bySession`, ADR-103 section 5): session and task, whether the caller reads
+// subscription, person or session row is left out (nothing is shown twice). Asked for one subscription
+// (`&subscription=`, ADR-103 section 8), the hub lists per person every session that used it in the span (`bySession`,
+// ADR-103 section 5; without that parameter none): session and task, whether the caller reads
 // the task's workgroup (then its title may be opened), the first and the last use and the person's tokens in it.
 //
 // Per person across every subscription (`people`, `peopleTotal`; the owner's decision of 2026-12-11) the hub computes
@@ -64,7 +65,7 @@ export interface PersonUsage extends UsageFigures {
   readonly tokenShare: number;
   /** The estimated share of the quota in percent, null without a measured window. */
   readonly estimatedPercent: number | null;
-  /** The person's sessions on the subscription, the latest use first (none from an older hub). */
+  /** The person's sessions on the subscription, the latest use first (only when asked for one subscription). */
   readonly bySession: readonly SessionUse[];
   /** More sessions than the hub lists (500): the oldest uses were cut. */
   readonly bySessionTruncated: boolean;
@@ -331,9 +332,14 @@ export function rangeOf(from: string, to: string): { readonly since: number; rea
   return until > since && until - since <= MAX_DAYS * DAY_MS ? { since, until } : null;
 }
 
-/** The request target of a period (`range` needs the span). */
-export function usageTarget(period: UsagePeriod, span?: { readonly since: number; readonly until: number }): string {
+/** The request target of a period (`range` needs the span), of one subscription with the sessions of its people. */
+export function usageTarget(
+  period: UsagePeriod,
+  span?: { readonly since: number; readonly until: number },
+  subscription?: string,
+): string {
   const params = new URLSearchParams({ period });
+  if (subscription !== undefined) params.set('subscription', subscription);
   if (period === 'range' && span !== undefined) {
     params.set('since', new Date(span.since).toISOString());
     params.set('until', new Date(span.until).toISOString());
@@ -341,12 +347,23 @@ export function usageTarget(period: UsagePeriod, span?: { readonly since: number
   return `/v1/me/subscriptions/usage?${params.toString()}`;
 }
 
+/** The hub's answer of a period, of one `subscription` alone with the sessions of its people. A hub before
+ *  SUB-USAGE-SESSIONS refuses that parameter (`400 request_invalid`) and lists the sessions of every subscription: it
+ *  is asked once more without it, and the page finds its subscription in the full answer. */
 export async function loadUsage(
   context: RequestsContext,
   period: UsagePeriod,
   span?: { readonly since: number; readonly until: number },
+  subscription?: string,
 ): Promise<UsageAnswer> {
-  return parseUsage(await context.client.request('GET', usageTarget(period, span)));
+  let body: unknown;
+  try {
+    body = await context.client.request('GET', usageTarget(period, span, subscription));
+  } catch (error) {
+    if (subscription === undefined || !(error instanceof HubError && error.code === 'request_invalid')) throw error;
+    body = await context.client.request('GET', usageTarget(period, span));
+  }
+  return parseUsage(body);
 }
 
 /** A token count as a short number of the locale (`12.3K`, `4.1M`), grouped like the chart axis (German "2.500"),

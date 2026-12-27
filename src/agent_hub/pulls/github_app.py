@@ -305,11 +305,25 @@ SAME_WINDOW_SECONDS = 5.0
 same window a second apart (measured on 2026-12-27: 10:00:56 and 10:00:57)."""
 WINDOWS_KEPT = 4
 """The windows of one resource the guard keeps at most; `core` has two budgets, each with one live window (ADR-1914).
-Beyond it the loosest goes, so no number of windows an answer names drops the one that binds."""
+Beyond it the loosest goes, but never the one that pauses longest (`_kept`), so no number of windows the answers name
+ends a pause early."""
 
 
 def _left(reading: Reading) -> float:
     return float("inf") if reading.remaining is None else reading.remaining
+
+
+def _kept(live: list[Reading], now: float) -> tuple[Reading, ...]:
+    """At most `WINDOWS_KEPT` of the live windows of one resource, the tightest first. Of more than that the one below
+    `PAUSE_BELOW` with the latest reset stays whatever others have left: it alone decides until when the guard pauses
+    (`RateGuard.paused_until`), and every other one it holds over ends before it."""
+    ordered = sorted(live, key=_left)
+    kept = ordered[:WINDOWS_KEPT]
+    pausing = [reading for reading in ordered if reading.below(PAUSE_BELOW, now)]
+    longest = max(pausing, key=lambda reading: reading.reset_at or 0.0, default=None)
+    if longest is not None and longest not in kept:
+        kept[-1] = longest
+    return tuple(kept)
 
 
 @dataclass
@@ -359,9 +373,9 @@ class RateGuard:
                 next((value for value in limits if value), None),
             )
             kept = [merged, *(item for item in found if item not in same)]
-            live = sorted((reading for reading in kept if reading.live(now)), key=_left)
+            live = [reading for reading in kept if reading.live(now)]
             last = max(kept, key=lambda reading: reading.reset_at or 0.0)
-            self.windows[resource] = tuple(live[:WINDOWS_KEPT]) or (last,)
+            self.windows[resource] = _kept(live, now) or (last,)
 
     def reading(self, resource: str, now: float) -> Reading:
         """The tightest live window of one resource, the one with the least left; without a live one the one that ended

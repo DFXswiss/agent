@@ -280,6 +280,10 @@ class HeadReaderApp(ReaderApp):
         """Whether the verified head read installation reaches `repo`, from memory (no request)."""
         return self._provider.head_read_covers(repo)
 
+    def guard_on(self, repo: str) -> RateGuard:
+        """The guard of the head read installation, which makes every read of this client."""
+        return self._provider.head_guard()
+
     def installation(self) -> tuple[int, int] | None:
         """The verified head read installation and its account's ID, from memory (no request)."""
         return self._provider.head_read_installation()
