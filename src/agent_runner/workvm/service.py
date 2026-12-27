@@ -1572,6 +1572,7 @@ def workvms_for(context: Any) -> WorkVms | None:
         work_max_cpus=lambda: work_cap.of(service.env.desired),
         reports_purpose=lambda: work_cap.reports_purpose(service.env.desired),
         reports_assignment=lambda: work_cap.reports_assignment(service.env.desired),
+        reports_job_disk=lambda: work_cap.reports_job_disk(service.env.desired),
         run_lifetime=lambda: lifetime.of(service.env.desired),
         run_files=lambda: resultfiles.of(service.env.desired),
         volume_ok=volume_check,

@@ -187,7 +187,7 @@ def _admit(
 
 def _withheld(context: HubContext, device: UUID, request: service.Request) -> Refused | None:
     with context.pool.connection() as connection:
-        return service.withheld(connection, device, request, context.clock())
+        return service.withheld(connection, device, request)
 
 
 def _finish(context: HubContext, admission: Admission, outcome: str, entries: int) -> None:

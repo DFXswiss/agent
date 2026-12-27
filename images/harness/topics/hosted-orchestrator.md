@@ -47,7 +47,7 @@ The commands of this topic run through `run` of the MCP server `orchestrator`; i
 
 - Your own GitHub writes are `github.comment`, `github.create_issue`, `github.update_issue` and
   `github.update_pull_request`; a change of code, documentation or tests and every review is a task's work.
-- A merge blocker is a comment in the pull request that names the blocker, the head SHA and what resolves it.
+- A merge blocker is a note of `pull.note` that names the blocker, the head SHA and what resolves it.
   Write a new one only when one of the three changed.
 - Set the label `ci` on a draft only after Review 1 stands at the current head.
 - Set the draft state only as the entry of `github.update_pull_request` allows, title or text only on your user's order.
