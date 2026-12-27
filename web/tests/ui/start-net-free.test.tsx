@@ -267,6 +267,8 @@ async function world(options: { headline?: boolean; on?: boolean } = {}): Promis
   const t = await credWorld();
   setPhase(t.store, 'unlocked');
   switchTo(t, options.on ?? true);
+  // no open step waits (ADR-2911)
+  t.client.on('GET /v1/me/open-steps', () => ({ items: [], next_before: null, total: 0 }));
   const withHeadline = options.headline ?? true;
   const state = withHeadline ? USABLE : null;
   t.client.on(LIST, () => ({

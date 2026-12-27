@@ -187,7 +187,7 @@ SECTIONS = {
     "orchestrator": "\n## You coordinate this task and write no code\n",
 }
 """The sections of the rules that hold for one role only; what else a role reads stands in its topic."""
-EVERYONE = frozenset({"reference"})
+EVERYONE = frozenset({"reduced-review", "reference"})
 MODES = frozenset({"working-modes", "mode-coordinator", "mode-monitor"})
 VM = frozenset({"browser", "mac", "work-vm"})
 TOPICS: dict[tuple[int, str], frozenset[str]] = {
