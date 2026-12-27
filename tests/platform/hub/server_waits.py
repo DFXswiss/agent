@@ -1,0 +1,351 @@
+"""What the test server and the machine did during one slow hub statement: the cause a red run names.
+
+The statement guard (`tests/platform/hub/statement_budget.py`) fails a test on every hub statement over 100 ms. The
+statement's own time does not say what it waited for, and the shares of the last 10 s the guard adds do not either. So
+every test process with a test server keeps one connection of its own that looks at the server and at the machine every
+`BEAT_SECONDS` and keeps the last samples (`Sampler`):
+
+- each process of the server at work, with its wait event and, for a lock, the processes that hold it;
+- how much WAL the server wrote so far, and how many WAL syncs it counted with their time;
+- the machine's stall times (`/proc/pressure`, the running totals and not the averages), the time the host took its CPUs
+  away (`steal`), and per disk the finished writes and flushes with their time (`/proc/diskstats`).
+
+For a slow statement `Sampler.waits` reads what lay between its start and its end. The line names
+
+- `cause=` the largest part of the statement's time, and every wait event with its milliseconds. `disk`: its process, or
+  the one it waited behind, was in a read, write or sync of a file. `lock`: it waited for a lock whose holder was not in
+  such a wait. `cpu`: it was at work and waited for nothing, so it ran or waited for a CPU, which `cpu_some` and `steal`
+  tell apart. `client`: the server had nothing to do for it, so the time was spent in the test's process. `sleep`: a
+  sleep on purpose. `unsampled`: no sample was taken, because the machine or the test's process stood still;
+- `wal`: what the whole server wrote into its log in that time and the syncs it counted until a second after the end (a
+  process adds its counters at most once per second). A long sync of a few kB is the disk's, not the statement's;
+- `stalls` and `disk`: the same span as the machine saw it, below the server.
+
+A wait event is a sample: a wait shorter than a beat can be missed, and a part is exact to about one beat. It decides
+nothing and exempts nothing: the statement fails its test whatever the line says, and a server the sampler cannot reach
+reads as `unsampled`. It reads the functions below the server's statistics views, so a lock a test takes on such a view
+does not hold it.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import os
+import threading
+from collections import defaultdict, deque
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass
+from pathlib import Path
+from time import perf_counter
+from typing import Any, NamedTuple
+
+import psycopg
+
+from tests.platform.hub.io_figures import TEST_POSTGRES
+
+BEAT_SECONDS = 0.02
+GAP_SECONDS = 3 * BEAT_SECONDS
+"""A sample speaks for at most this much time before it; more between two samples is `unsampled`."""
+KEPT = 1_500
+"""Samples kept, about 30 seconds."""
+LATE_SECONDS = 1.0
+"""How long after a statement's end a process may add the counters of its WAL syncs (`PGSTAT_MIN_INTERVAL`)."""
+RETRY_SECONDS = 1.0
+CAUSES = {"IO": "disk", "Lock": "lock", "LWLock": "lock", "Client": "client", "Timeout": "sleep"}
+"""The cause a kind of wait event stands for; any other kind stands for itself."""
+PROC = Path("/proc")
+SECTOR_KB = 0.5
+LOOK = (
+    "SELECT pg_catalog.pg_wal_lsn_diff(pg_catalog.pg_current_wal_insert_lsn(), '0/0')::bigint,"
+    " w.wal_sync, w.wal_sync_time, coalesce((SELECT pg_catalog.json_agg(pg_catalog.json_build_array("
+    "a.pid, a.wait_event_type || '/' || a.wait_event,"
+    " CASE WHEN a.wait_event_type = 'Lock' THEN pg_catalog.pg_blocking_pids(a.pid) END))"
+    " FROM pg_catalog.pg_stat_get_activity(NULL) a WHERE a.pid <> pg_catalog.pg_backend_pid()"
+    " AND a.state IS DISTINCT FROM 'idle' AND a.wait_event_type IS DISTINCT FROM 'Activity'), '[]'::json)"
+    " FROM pg_catalog.pg_stat_get_wal() w"
+)
+"""One look at the server: the WAL position in bytes, the counted WAL syncs with their ms, and each process at work."""
+
+
+class Disk(NamedTuple):
+    """The running figures of one disk: finished writes, their kB and ms, finished flushes and their ms; and the
+    requests in flight now."""
+
+    writes: int
+    written_kb: float
+    write_ms: int
+    flushes: int
+    flush_ms: int
+    in_flight: int
+
+
+class Machine(NamedTuple):
+    """The running totals of the machine in ms (`stalls`, by name) and of its disks."""
+
+    stalls: Mapping[str, float]
+    disks: Mapping[str, Disk]
+
+
+class Process(NamedTuple):
+    """A process of the server at work: its wait event as `<type>/<event>` (None: it waits for nothing) and, for a
+    lock, the processes in front of it."""
+
+    wait: str | None
+    behind: tuple[int, ...] = ()
+
+
+class Sample(NamedTuple):
+    at: float
+    processes: Mapping[int, Process]
+    wal_bytes: int
+    machine: Machine
+
+
+class Syncs(NamedTuple):
+    """The WAL syncs the server had counted at `at`, and their ms."""
+
+    at: float
+    number: int
+    ms: float
+
+
+def _total(path: Path, kind: str) -> float | None:
+    """The ms of the running total of the line `kind` of a pressure file."""
+    with contextlib.suppress(OSError, ValueError):
+        for line in path.read_text(encoding="ascii").splitlines():
+            fields = line.split()
+            if fields and fields[0] == kind and fields[-1].startswith("total="):
+                return int(fields[-1].removeprefix("total=")) / 1000
+    return None
+
+
+def _steal(path: Path) -> float | None:
+    """The ms the host took the CPUs of this machine away, all of them together."""
+    with contextlib.suppress(OSError, ValueError, IndexError), path.open(encoding="ascii") as file:
+        return int(file.readline().split()[8]) * 1000 / os.sysconf("SC_CLK_TCK")
+    return None
+
+
+def _disks(path: Path) -> dict[str, Disk]:
+    """The disks of the machine; a partition, a loop or memory device and a mapped one, whose requests its disk counts
+    as well, is none."""
+    found: dict[str, Disk] = {}
+    with contextlib.suppress(OSError, ValueError, IndexError):
+        for line in path.read_text(encoding="ascii").splitlines():
+            field = line.split()
+            name = field[2]
+            if name.startswith(("loop", "ram", "zram", "dm-", "sr", "md")) or any(
+                name.startswith(disk) for disk in found
+            ):
+                continue
+            found[name] = Disk(
+                writes=int(field[7]),
+                written_kb=int(field[9]) * SECTOR_KB,
+                write_ms=int(field[10]),
+                flushes=int(field[18]),
+                flush_ms=int(field[19]),
+                in_flight=int(field[11]),
+            )
+    return found
+
+
+def machine(root: Path = PROC) -> Machine:
+    """The machine now; what cannot be read is left out."""
+    stalls = {
+        "io_some": _total(root / "pressure" / "io", "some"),
+        "io_full": _total(root / "pressure" / "io", "full"),
+        "cpu_some": _total(root / "pressure" / "cpu", "some"),
+        "steal": _steal(root / "stat"),
+    }
+    return Machine({name: ms for name, ms in stalls.items() if ms is not None}, _disks(root / "diskstats"))
+
+
+def cause_of(processes: Mapping[int, Process], pid: int, seen: frozenset[int] = frozenset()) -> tuple[str, str]:
+    """What the process `pid` waited for in a sample, with what it waited behind (`<`), and the cause that is (module
+    docstring)."""
+    found = processes.get(pid)
+    if found is None:
+        return "idle", "client"
+    if found.wait is None:
+        return "none", "cpu"
+    front = _in_front(processes, found, seen | {pid})
+    if front is not None:
+        return f"{found.wait}<{front[0]}", "disk" if front[1] == "disk" else "lock"
+    kind = found.wait.partition("/")[0]
+    return found.wait, CAUSES.get(kind, kind.lower())
+
+
+def _in_front(processes: Mapping[int, Process], found: Process, seen: frozenset[int]) -> tuple[str, str] | None:
+    """`cause_of` the process that holds the lock `found` waits for; None when it is known of none. The server names
+    the holders of a lock (`behind`), but not the one of the lock on the write of the log: that is whoever writes it."""
+    holders = [holder for holder in found.behind if holder not in seen]
+    if found.wait == "LWLock/WALWrite":
+        holders = [other for other, process in processes.items() if (process.wait or "").startswith("IO/WAL")]
+    return cause_of(processes, holders[0], seen) if holders else None
+
+
+def parts(
+    samples: Iterable[Sample], pid: int, begun: float, ended: float
+) -> tuple[dict[str, float], dict[str, float], int, float]:
+    """The seconds of the span by cause and by wait event, the number of samples in it, and the longest time between
+    two of them. Each sample speaks for the time since the one before it, the last one also for the rest."""
+    causes: defaultdict[str, float] = defaultdict(float)
+    waits: defaultdict[str, float] = defaultdict(float)
+    inside = [sample for sample in samples if begun < sample.at <= ended]
+    if not inside:
+        return {"unsampled": ended - begun}, {}, 0, ended - begun
+    longest = 0.0
+    edge = begun
+    for at, sample in [*((sample.at, sample) for sample in inside), (ended, inside[-1])]:
+        span = at - edge
+        longest = max(longest, span)
+        known = min(span, GAP_SECONDS)
+        wait, cause = cause_of(sample.processes, pid)
+        causes[cause] += known
+        waits[wait] += known
+        if span > known:
+            causes["unsampled"] += span - known
+        edge = at
+    return dict(causes), dict(waits), len(inside), longest
+
+
+def _ms(seconds: float) -> str:
+    return f"{seconds * 1000:.0f}ms"
+
+
+def _largest(spent: Mapping[str, float]) -> list[tuple[str, float]]:
+    return sorted(spent.items(), key=lambda item: item[1], reverse=True)
+
+
+def _machine_text(before: Machine, after: Machine) -> str:
+    stalls = [f"{name}={ms - before.stalls[name]:.0f}ms" for name, ms in after.stalls.items() if name in before.stalls]
+    text = f"stalls {' '.join(stalls) or 'n/a'}"
+    for name, now in after.disks.items():
+        then = before.disks.get(name)
+        if then is None or (now[:5] == then[:5] and not now.in_flight):
+            continue
+        text += (
+            f"; disk {name} writes={now.writes - then.writes}/{now.written_kb - then.written_kb:.0f}kB"
+            f"/{now.write_ms - then.write_ms}ms flushes={now.flushes - then.flushes}/{now.flush_ms - then.flush_ms}ms"
+            f" in_flight={now.in_flight}"
+        )
+    return text
+
+
+@dataclass(frozen=True)
+class Waits:
+    """What `Sampler.waits` found for one statement, put into words when the line is read: only then has the server
+    counted the syncs of the statement's last second."""
+
+    sampler: Sampler
+    pid: int
+    begun: float
+    ended: float
+    samples: tuple[Sample, ...]
+    """From the last sample before the start to the last one before the end."""
+    after: Machine
+    """The machine right after the end."""
+
+    def text(self) -> str:
+        causes, waits, count, longest = parts(self.samples, self.pid, self.begun, self.ended)
+        (cause, seconds), *_ = _largest(causes)
+        named = " ".join(f"{wait}={_ms(spent)}" for wait, spent in _largest(waits))
+        text = (
+            f"cause={cause} {_ms(seconds)} of {_ms(self.ended - self.begun)}"
+            f" [{named or 'none seen'}; {count} samples, longest gap {_ms(longest)}]"
+        )
+        if not self.samples:
+            return text
+        first, last = self.samples[0], self.samples[-1]
+        return (
+            f"{text}; wal {(last.wal_bytes - first.wal_bytes) / 1024:.0f}kB"
+            f" {self.sampler.synced(self.begun, self.ended)}; {_machine_text(first.machine, self.after)}"
+        )
+
+
+class Sampler:
+    """The connection and the thread of the module docstring, for the life of the test process. A connection that broke
+    is opened again."""
+
+    def __init__(self, url: str) -> None:
+        self.samples: deque[Sample] = deque(maxlen=KEPT)
+        self.syncs: deque[Syncs] = deque(maxlen=KEPT)
+        """One entry per change of the server's count."""
+        self.server: tuple[str, int] | None = None
+        """The host and the port of the server it looks at: a statement of another server is not explained."""
+        self._url = url
+        self._stop = threading.Event()
+        self.thread = threading.Thread(target=self._run, name="server-waits", daemon=True)
+        self.thread.start()
+
+    def stop(self) -> None:
+        self._stop.set()
+        self.thread.join(timeout=5)
+
+    def _run(self) -> None:
+        while not self._stop.is_set():
+            with (
+                contextlib.suppress(psycopg.Error, OSError),
+                psycopg.connect(
+                    self._url, autocommit=True, connect_timeout=3, options="-c statement_timeout=2000"
+                ) as connection,
+            ):
+                self.server = (connection.info.host, connection.info.port)
+                while not self._stop.wait(BEAT_SECONDS):
+                    self.look(connection)
+            self._stop.wait(RETRY_SECONDS)
+
+    def look(self, connection: psycopg.Connection[Any]) -> None:
+        """Take one sample."""
+        row = connection.execute(LOOK).fetchone()
+        assert row is not None
+        at, (wal_bytes, number, ms, processes) = perf_counter(), row
+        found = {pid: Process(wait, tuple(behind or ())) for pid, wait, behind in processes}
+        self.samples.append(Sample(at, found, wal_bytes, machine()))
+        if not self.syncs or self.syncs[-1].number != number:
+            self.syncs.append(Syncs(at, number, ms))
+
+    def synced(self, begun: float, ended: float) -> str:
+        """The WAL syncs the server counted from the start of a statement until `LATE_SECONDS` after its end."""
+        counted = list(self.syncs)
+        before = [entry for entry in counted if entry.at <= begun][-1:]
+        until = [entry for entry in counted if entry.at <= ended + LATE_SECONDS][-1:]
+        if not before or not until:
+            return "syncs=n/a"
+        return f"syncs={until[0].number - before[0].number}/{until[0].ms - before[0].ms:.1f}ms"
+
+    def waits(self, connection: psycopg.Connection[Any], seconds: float, ended: float) -> Waits | None:
+        """What the statement of `connection` that took `seconds` until `ended` (`time.perf_counter`) waited for; None
+        for one of another server or of a connection that is gone."""
+        try:
+            pid = connection.info.backend_pid
+            if not pid or (connection.info.host, connection.info.port) != self.server:
+                return None
+        except psycopg.Error:
+            return None
+        begun = ended - seconds
+        kept = [sample for sample in list(self.samples) if sample.at <= ended]
+        start = max((index for index, sample in enumerate(kept) if sample.at <= begun), default=0)
+        return Waits(self, pid, begun, ended, tuple(kept[start:]), machine())
+
+
+_RUNNING: list[Sampler] = []
+
+
+def start() -> threading.Thread | None:
+    """The thread of this process's sampler, started once where there is a test server; None where there is none."""
+    url = os.environ.get(TEST_POSTGRES)
+    if not _RUNNING and url:
+        _RUNNING.append(Sampler(url))
+    return _RUNNING[0].thread if _RUNNING else None
+
+
+def stop() -> None:
+    """End the sampler of this process at the end of the run."""
+    while _RUNNING:
+        _RUNNING.pop().stop()
+
+
+def of(connection: psycopg.Connection[Any], seconds: float, ended: float) -> Waits | None:
+    """`Sampler.waits` of this process's sampler; None without one."""
+    return _RUNNING[0].waits(connection, seconds, ended) if _RUNNING else None
