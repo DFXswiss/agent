@@ -1,7 +1,7 @@
 // The page "Task handling" of an organization (ADR-1012 section 4, 06-web.md section 8.6), route
 // `/o/:org/settings/task-handling`: the four values of the organization's setting – the orchestrator model, the
-// executor model, the single-session model and the preselected handling of a new task – each with the sentence where it
-// applies and its default, a model by the label the hub's model list gives it (`label` of `GET /v1/orgs/{org}/models`;
+// executor model, the single-session model and the preselected handling of a new task – each with its default and,
+// behind the (i) beside it, where it applies, a model by the label the hub's model list gives it (`label` of `GET /v1/orgs/{org}/models`;
 // its ID only while that list cannot name it), as the hub answers them (`GET /v1/orgs/{org}/task-handling`, read
 // with every visit and after every save, never kept). The model selects list the organization's models of the hub
 // (`GET /v1/orgs/{org}/models`, their labels; a stored model the list does not name stays shown as it is). An admin of
@@ -20,6 +20,7 @@ import {
   type SettingField,
 } from '../../../core/tasks/handling';
 import { modelLabel, type OrgModels } from '../../../core/tasks/models';
+import { Info, InfoRow } from '../../calm/Info';
 import { TimeLabel } from '../../calm/TimeLabel';
 import { HandlingChoice } from '../../composer/HandlingChoice';
 import { useOrgModels } from '../../composer/ModelChoice';
@@ -65,7 +66,7 @@ function useOrgHandling(
   return { ...(read?.org === org ? read.value : { status: 'loading' as const }), reload, put };
 }
 
-/** One field: its label, the control, where it applies and its default. */
+/** One field: its label with where it applies behind the (i), the control and its default. */
 function Field({
   id,
   label,
@@ -86,13 +87,18 @@ function Field({
   const { t } = useI18n();
   return (
     <div className="flex min-w-0 flex-col gap-1" data-testid={testId}>
-      <label htmlFor={id} className="text-xs text-gray-500">
-        {label}
-      </label>
+      <InfoRow
+        info={
+          <Info topic={label} testId={`${testId}.info`}>
+            {where}
+          </Info>
+        }
+      >
+        <label htmlFor={id} className="text-xs text-gray-500">
+          {label}
+        </label>
+      </InfoRow>
       {children}
-      <p className="max-w-[560px] text-xs text-gray-500" data-testid={`${testId}.where`}>
-        {where}
-      </p>
       <p className="text-xs text-gray-500" data-testid={`${testId}.default`}>
         {t('handling.settings.default', { value: fallback })}
       </p>
@@ -263,11 +269,13 @@ export function TaskHandlingScreen() {
           onChange={(defaultHandling) => set({ defaultHandling })}
           disabled={off}
           label={t('handling.settings.field.defaultHandling')}
+          info={
+            <Info topic={t('handling.settings.field.defaultHandling')} testId="task-handling.defaultHandling.info">
+              {t('handling.settings.where.defaultHandling')}
+            </Info>
+          }
           testId="task-handling.defaultHandling.choice"
         />
-        <p className="text-xs text-gray-500" data-testid="task-handling.defaultHandling.where">
-          {t('handling.settings.where.defaultHandling')}
-        </p>
         <p className="text-xs text-gray-500" data-testid="task-handling.defaultHandling.default">
           {t('handling.settings.default', { value: t(`handling.value.${defaults.defaultHandling}`) })}
         </p>
