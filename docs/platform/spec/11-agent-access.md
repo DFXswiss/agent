@@ -1712,7 +1712,7 @@ The guest offers it `Read`, `Grep` and `Glob` in its workspace, web search where
 It offers no file tool that writes, no `AskUserQuestion`, no browser tool that acts in a page, no work VM tool and no `dfx_debug`, and its hook refuses every withheld tool; the profile is sent with every start of the agent, also a resume.
 The operation types its profile refuses are a session's own work that no local agent has as a platform action, or reach both sides through the same agent tool command (ADR-1750 section 5, gap G3).
 `tests/platform/hub/agents/test_local_hosted_parity.py` fails on every new difference between the two sides (gap G6).
-The harness block "Hosted orchestrator" names the fixed instructions.
+The rules of the role `hosted` (`05-runner.md` §8) and the topic `hosted-orchestrator` hold the fixed instructions.
 
 **Telegram** (ADR-706).
 The conversation of the user's hosted orchestrator (ADR-763, `GET /v1/me/orchestrator`
