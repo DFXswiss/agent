@@ -3177,6 +3177,10 @@ registry of what a move closes is `agent_runner.sessions.moving`.
     `agent_guest.harness.Audience` derives them from the start request alone and names no profile of the hub (rule [E-76](../KONZEPT.md#e-76)).
     The working modes `monitor` and `coordinator` are terms that hide nothing: they reach the guest as text and change while a session runs.
   - A malformed mark, a file without its `when` line, a term of a type without an entry or a missing directory makes no rules, so no session starts with half of them (`sandbox_failed`).
+  - The process of a pull request stands in eight topics: `pull-requests`, `tests`, `ci`, `reviews`, `reviews-by-comment`, `merge`, `finish` and `subagents`.
+    The core keeps the sentences a session needs before it looks one up; a topic is readable only for a session whose profile allows what it describes.
+    Rules of DFXswiss/agent alone stand in its `CONTRIBUTING.md`, and `tests/platform/images/test_harness_switch_states.py` holds that no topic states the rule of a switch that is off.
+    `tests/platform/images/test_harness_roles.py` holds that every role reads the bans it needs on a stacked pull request and on a merge, and that no text gives a subagent an open step to record.
   - Size: `tests/platform/images/test_harness_reference.py` holds the most lines and bytes the platform puts into a session of each role, in every combination of the switches; the numbers only go down.
 - Generated context block (`agent_guest.harness.render`): org/workgroup/task/session names and IDs, task owner
   display name, rights, parent session (subagents), limits, the MCP tool list with one example each, and – for
@@ -3637,12 +3641,19 @@ Each request of a run is checked against what the last pass resolved, with a ref
 - the wire is the one of the first agent program (`anthropic-messages`), for the families `claude` and `openrouter`.
 
 At the start of a pass a run the hub no longer lists, or lists with another key, leaves the relay, and one whose access changed is answered `503` until the new access is resolved.
-Nothing that fails later in the pass brings either back.
+Nothing that fails later in the pass brings either back, and the executor does this before it asks the hub for its secrets; a desired state that arrives while it waits for them is applied with the next round.
+Right after that, and also before that request, it ends in its store every grant whose attempt the list does not name with its key, so a run that is listed again after a failed pass or a restart gets no access back.
+When the store takes no write it keeps the withdrawal in memory and tries again; only an executor that ends before the store took it forgets it.
 The tokens of an answer - input, output and both kinds of cache tokens - count against the limit.
-A request that was sent counts in every case, and one whose usage stays unknown uses up the rest: no answer, one that broke off or cannot be read, or a successful one that does not name its output tokens.
+A request that was sent counts in every case, and one whose usage stays unknown uses up the rest: no answer, one that broke off or cannot be read, a counter that is no count or too large, or a successful one that does not name its input tokens, or not its output tokens at its end.
+The counters of the cache may be missing or null.
+For a stream the end is its last `message_delta`, and its `message_stop` has to follow.
 An error answer uses none, and neither does the route that counts tokens (`/v1/messages/count_tokens`).
 A grant ends once the hub no longer lists its attempt, and 90 minutes after its issue in any case.
-Every 2 seconds the executor writes the new usage of its runs as outbox items `run_usage` in one transaction with the count of the grant.
+Every 2 seconds the executor writes the new usage of its runs as outbox items `run_usage`.
+Before it serves a grant it books the whole limit as used in its store (`run_grant.used_tokens`), so no request waits for a write.
+When it stops in order it refuses new requests of runs (`429`), writes the usage and puts the real count in the place of the booking for each run without a request under way.
+After a crash, or for a request that still ran, the limit stays used up (`403`).
 A failure of this part leaves the sessions of the relay as they are.
 
 ### 10.2b The direct path of the second agent program (owner decision of 2026-12-14)

@@ -203,13 +203,17 @@ class Executor:
         return self.current and self.heartbeat is not None and self.heartbeat > now - timedelta(seconds=online_seconds)
 
 
+FACTS_READ = kept.Read(EXECUTOR_FACTS, ())
+"""The read of `executor_facts`."""
+
+
 def executor_facts(connection: Connection, root_key: bytes) -> dict[UUID, Executor]:
     """The valid central executors by ID (the devices of `executors`), read once per snapshot of the device state
     (`agent_hub.db.kept`): its sections asked for them about twenty times, and twice more per certificate (ADR-1191,
     V1)."""
 
     def read() -> dict[UUID, Executor]:
-        rows = connection.execute(EXECUTOR_FACTS).fetchall()
+        rows = kept.rows(connection, FACTS_READ)
         since = certified_seqs(connection, [(row[0], row[3]) for row in rows], root_key)
         return {
             row[0]: Executor(

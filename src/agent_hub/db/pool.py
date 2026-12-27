@@ -112,6 +112,13 @@ class HubPool(ConnectionPool[psycopg.Connection[Any]]):
             for connection in lent:
                 self.putconn(connection)
 
+    def prepare_later(self, work: Callable[[psycopg.Connection[Any]], None]) -> None:
+        """From now on `work` runs on every connection of this pool's own lane that replaces one that reached its age,
+        in the opener's thread and before the connection is lent (`agent_hub.db.opener.Lane.prepare`)."""
+        for lane in self.opener.lanes if self.opener is not None else []:
+            if lane.pool is self:
+                lane.prepare = work
+
     def close(self, timeout: float = 5.0) -> None:
         general, self.general = self.general, None
         if self.opener is not None:  # first: the pool's workers wait for it
@@ -391,7 +398,8 @@ def open_served_pool(
     the first connection is lent (`Rehearsed`). One thread opens the connections of both lanes, here and as long as the
     hub serves (`agent_hub.db.opener`): after a restart of the database it finds the broken ones itself and opens new
     ones without the warm-up. The statements of the device state are prepared on the device lane afterwards, before
-    the hub serves (`agent_hub.device.rehearsal.prepare`); on a connection without them the next read of the state
+    the hub serves (`agent_hub.device.rehearsal.prepare`), and later on each connection that replaces one that reached
+    its age, before it is lent (`HubPool.prepare_later`); on a connection without them the next read of the state
     prepares them (`agent_hub.device.routes`)."""
     opener = Opener(warm=configure_warm if rehearse is None else Rehearsed(rehearse), cold=configure)
     opener.start()
