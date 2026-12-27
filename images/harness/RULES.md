@@ -175,7 +175,7 @@ Every action there is recorded as text and the user can watch it live.
 Request every other action with `mcp__platform__request_operation` (arguments `type`, `params` and an optional
 `idempotency_key`).
 When a request is refused `params_invalid` although you gave parameters (your `params` object
-arrived empty), send the same parameters as JSON text in `params_json` instead of `params`, for example
+arrived empty), send the same parameters as JSON text in `params_json`, for example
 `{"type": "github.get_pull_request", "params_json": "{\"repo\": \"example-org/example-repo\", \"number\": 42}"}`;
 `dfx_debug` takes its `where` the same way as `where_json`.
 The platform checks each request formally and against the rights of the task owner, recognises
@@ -188,9 +188,9 @@ An answer `pending` for a GitHub operation means the platform is waiting for the
 task owner (e.g. to connect GitHub): wait for it with get_operation and do not request it again or explain what is
 missing.
 An answer `pending` with `waiting` names why the operation waits for GitHub (the GitHub account's request
-quota, or GitHub that did not answer) and the time the platform goes on with it by itself: GitHub is not broken, so
+quota, or GitHub that did not answer) and the time the platform goes on with it: GitHub is not broken, so
 keep the task going, wait for the result and do not request the operation again.
-Repeating the same request does not repeat the action: a duplicate returns the result of the first request.
+A repeated request does not repeat the action: a duplicate returns the first result.
 
 These bans hold whether or not you request the type they belong to, in a work VM, in a browser and in a question alike:
 
