@@ -12,6 +12,7 @@ import asyncio
 import json
 import os
 import shutil
+import signal
 import struct
 import subprocess
 import time
@@ -198,6 +199,28 @@ def test_the_helper_starts_the_server_for_one_password_and_stops_it(tmp_path: Pa
     ends = helper(tmp_path, "start", "Ab3dEf7h\n", LOGIN_VNC_SERVER="/bin/false")
     assert (ends.returncode, ends.stdout) == (1, '{"ok":false}\n')
     assert helper(tmp_path, "other").returncode == 2
+
+
+def test_the_helper_kills_a_server_that_ignores_its_end(tmp_path: Path) -> None:
+    server = tmp_path / "server"
+    ignores = "import signal\nsignal.signal(signal.SIGTERM, signal.SIG_IGN)\nargs ="
+    source = FAKE_SERVER.format(seen=str(tmp_path / "seen")).replace("args =", ignores, 1)
+    server.write_text(source, encoding="utf-8")
+    server.chmod(0o755)
+    env = {"LOGIN_VNC_SERVER": str(server)}
+    started = helper(tmp_path, "start", "Ab3dEf7h\n", **env)
+    assert (started.returncode, started.stdout) == (0, '{"ok":true}\n')
+    pid = int((tmp_path / "vnc" / "server.pid").read_text(encoding="utf-8"))
+    try:
+        os.kill(pid, signal.SIGTERM)
+        time.sleep(0.3)
+        assert running(pid)  # its end alone is not enough
+        assert helper(tmp_path, "stop", **env).returncode == 0
+        assert not running(pid)
+        assert list((tmp_path / "vnc").iterdir()) == []
+    finally:
+        if running(pid):
+            os.kill(pid, signal.SIGKILL)
 
 
 def running(pid: int) -> bool:
