@@ -28,6 +28,8 @@ from agent_hub.events.routes import parse_count
 
 LIST_DEFAULT = 50
 LIST_MAX = 200
+CURSOR_MAX = 256
+"""The most characters of a cursor of `page` (`q_before` of contracts/common.json)."""
 CAP_LARGE = 10000
 """The cap of the device lists, the whiteboard history and the embedded platform log."""
 EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
@@ -74,6 +76,18 @@ def window(before: str | None, limit: str | None, cap: int, parse_key: Callable[
         return Window(paged=False, limit=cap)
     count = parse_count(limit, LIST_DEFAULT, 1, LIST_MAX)
     return Window(paged=True, limit=count, before=None if before is None else decode_cursor(before, parse_key))
+
+
+def page(before: str | None, limit: str | None, parse_key: Callable[[str], Any] = str) -> Window:
+    """The window of a request that is always paged: `limit` 1 to `LIST_MAX` (default `LIST_DEFAULT`), `before` the
+    cursor of the previous page (`400 request_invalid` for a malformed one). A `limit` longer than the largest one is
+    refused before its conversion, which does not convert a text of thousands of digits, and so is a cursor longer than
+    the contract allows before it is decoded: a deeply nested text would end the decoder with a RecursionError."""
+    if limit is not None and len(limit) > len(str(LIST_MAX)):
+        raise HubError("request_invalid")
+    if before is not None and len(before) > CURSOR_MAX:
+        raise HubError("request_invalid", detail={"pointers": ["/before"]})
+    return window(before, str(LIST_DEFAULT) if limit is None else limit, LIST_MAX, parse_key)
 
 
 def cut(rows: Sequence[Any], limit: int) -> tuple[list[Any], bool]:

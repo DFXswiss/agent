@@ -14,13 +14,16 @@ commit are recorded, never sent directly: frames, hints and signals in `item.eff
 work that needs a connection of its own after the commit - a write, or reads kept out of the push's locks - in
 `item.later`. A refused item's recorded effects are dropped with its savepoint.
 
-Lock order inside the push (`agent_hub.events.store`, `agent_hub.sessions.taskstate`): the events of the push are
-stored first (org rows, scope heads, audit lock), then the handlers run in `origin_seq` order; a handler locks task
-rows before session rows and writes its audit rows last. The rows the items leave with `item.together` are written after
-everything else, so a push holds them only for its commit and never waits for another lock while it does. A handler
+A push runs in consecutive parts, each in one transaction (`agent_hub.outbox.process`, rule 2); what is said of a push
+here holds for each part, a `PushContext` is one part's. Lock order inside it (`agent_hub.events.store`,
+`agent_hub.sessions.taskstate`): a handler that may wait for a lock never shares its part with an event, so none waits
+while the push holds a scope head; the handlers run in `origin_seq` order; a handler locks task rows before session rows
+and writes its audit rows last. The rows
+the items leave with `item.together` are written after everything else, so a push holds them only for its
+commit and never waits for another lock while it does. A handler
 whose effect locks the task rows of other sessions and then takes the lock of the audit chain again - a decision of the
 model access made again (`agent_hub.models.outbox`) - does not do it in the push: the push may hold the lock
-of the audit chain already (its events, an earlier item), and every other writer of a session takes the task row first.
+of the audit chain already (an earlier item), and every other writer of a session takes the task row first.
 It keeps an open row of `hub.access_pending` instead, which the notification worker decides right after the answer
 (`agent_hub.models.pending`). `item.later`, which the route runs after the commit
 (`agent_hub.outbox.process.Outcome.follow`), carries the log counts of `agent_hub.outbox.handlers_audit`. The
@@ -58,10 +61,10 @@ PLATFORM_KIND = "platform"
 """The `kind` of a platform device in `hub.device`."""
 
 
-class HeadsFirst(Exception):
-    """A push that meant to take its scope heads last (`agent_hub.outbox.process`, rule 2a) cannot: an item wrote a row
-    shared with other pushes, an event is refused, or another call stored one of its events meanwhile. The caller rolls
-    the push back and runs it again with its events before its items."""
+class EventsFirst(Exception):
+    """A part of a push cannot store its events beside its items (`agent_hub.outbox.process`, rule 2a): an item wrote a
+    row other pushes write, an event is refused, or another call stored one of its events meanwhile. The caller rolls
+    the part back and runs it again shorter, its events and its other items apart (`process(..., apart=True)`)."""
 
 
 @dataclass
@@ -103,16 +106,16 @@ class PushContext:
     batches: dict[Write, list[Any]] = field(default_factory=dict)
     """The rows of the stored items to write at the end of the push, by their writer (`ItemContext.together`)."""
     heads_last: bool = False
-    """Whether the push takes its scope heads after its items (`agent_hub.outbox.process`, rule 2a)."""
+    """Whether the part holds events and takes its scope heads after its items (`agent_hub.outbox.process`, rule 2a)."""
     _device_row: DeviceRow | None = None
     _device_read: bool = False
 
     def took_shared_row(self) -> None:
-        """A handler wrote a row that pushes of other devices write as well, before the end of the push: a push that
+        """A handler wrote a row that pushes of other devices write as well, before the end of the push: a part that
         takes its scope heads last must not wait for them while it holds that row, so it ends here and runs again with
-        its events first (`HeadsFirst`). Nothing to do in a push that took its heads already."""
+        its events apart (`EventsFirst`). Nothing to do in a part without an event."""
         if self.heads_last:
-            raise HeadsFirst
+            raise EventsFirst
 
     def view(self) -> DeviceView:
         """What the device may read (`agent_hub.device.access`), loaded once per push from the verified logs."""
