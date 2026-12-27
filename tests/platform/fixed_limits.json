@@ -2668,6 +2668,9 @@
   "src/agent_hub/pulls/ignores.py": {
    "IGNORE_MAX": "open"
   },
+  "src/agent_hub/pulls/own_change.py": {
+   "MAX_EDITS": "rate"
+  },
   "src/agent_hub/pulls/review_carry.py": {
    "MAX_FILES": "external",
    "MAX_STEPS": "rate",

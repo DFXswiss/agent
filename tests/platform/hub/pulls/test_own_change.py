@@ -177,9 +177,22 @@ def test_a_line_between_closing_brackets_keeps_its_block() -> None:
     assert own_change.placed(patch, guests + "end\n", "X\n" + guests + "end\n")
 
 
-def test_nothing_moves_past_the_place_of_a_patch() -> None:
-    """The lines around the place are untouched, but brackets that stood below it stand above it now."""
-    assert not own_change.placed(code(), "x\na\nb\nd\ny\n}\n}", "}\n}\nx\na\nb\nd\ny")
+def test_a_place_a_shortest_diff_puts_elsewhere_is_not_certain() -> None:
+    """The base branch reverses the lines around the reviewed block, starts a new section before it and gives the first
+    one its setting: the block and the lines beside it are untouched, but a shorter diff finds it in the first one."""
+    lines = [f"# {number}" for number in range(1, 21)]
+    block = ["#begin", "#a", "#b", "#c", "mode=1", "#d", "#e", "#f", "#end"]
+    patch = code("@@ -23,7 +23,7 @@\n #a\n #b\n #c\n-mode=1\n+mode=2\n #d\n #e\n #f")
+    old = "\n".join(["[admin]", *lines[::-1], *block, *lines])
+    new = "\n".join(["[admin]", "mode=1", *lines, "[guest]", *block, *lines[::-1]])
+    assert own_change.placed(patch, old, old)
+    assert not own_change.placed(patch, old, new)
+
+
+def test_a_file_the_base_changed_too_much_has_no_certain_place() -> None:
+    old = "top\na\nb\nd\nend"
+    for more, certain in ((own_change.MAX_EDITS, True), (own_change.MAX_EDITS + 1, False)):
+        assert own_change.placed(code(), old, "new\n" * more + old) is certain
 
 
 def test_every_hunk_of_a_patch_needs_its_place() -> None:

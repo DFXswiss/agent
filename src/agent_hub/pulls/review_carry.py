@@ -43,6 +43,7 @@ and nothing is carried.
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import binascii
 import re
@@ -389,7 +390,8 @@ async def judge(app: GitHubApp, item: Due) -> Judged:
         for file in found.moved if same else ():
             # both patches have the same lines, so one stands for both
             old_base, new_base = [await reads.text(file.base_name, base) for base in (before.base, after.base)]
-            same = same and own_change.placed(file, old_base, new_base)
+            # off the loop: a large file takes longer than a request may wait
+            same = same and await asyncio.to_thread(own_change.placed, file, old_base, new_base)
         if not same:
             return Judged(None, OWN_CHANGE, before.base, after.base)
         return Judged(LISTS if found.lists else PATCH, None, before.base, after.base)
