@@ -4339,7 +4339,9 @@ all still shown, in these places:
   Below VMs: "warm pool ready: n" (the hub's `hardware_total.pool_ready`), the hub's test VMs per kind (`summary.test_vms`) and "executing - CI: n · test run: n", the test VMs executing now, never counted as work.
   A line the hub does not send (an older hub) is absent, never zero.
   The hub's `summary.memory_alarms` is no figure, banner or sentence of this page (`08-monitoring.md` §1.2).
-  **The charts** stand between the tiles and the devices, in a disclosure "Load over time" that is closed by default (C6), opened by the address (`?charts=1`) and kept open by its padlock.
+  **The charts** stand between the tiles and the devices, in a disclosure "Load over time" that is open at load, an exception to C6 by the owner's order of 2026-12-26 ("Here I miss the charts", ADR-3035).
+  A person can still close it; the choice stands in the address (`?charts=0` closed, `?charts=1` open) and its padlock keeps it.
+  The charts of one device on its page stay in a disclosure closed by default (C6).
   Opened, it reads `GET /v1/platform/fleet/series?range=` and shows three charts with the shared chart component and the range switch of the monitoring (1 h, 5 h, 24 h, 7 d, 30 d, 90 d; 24 h by default, `?fleet_range=`).
   The first chart is the platform's load in percent per step (`load_pct`), one line of the hub's total.
   The second shows the devices behind it per step: those that reported (`devices`) and those with a load figure (`measured`), so a device without a figure is told and never hidden in the load.
@@ -7012,6 +7014,7 @@ A **list page** is a sub-page whose single purpose is one list.
     Exception by the owner's decision of 2026-12-11: on "My subscriptions" (`/subscriptions`) the two charts are the page's main content and stand open at the top; its list is closed instead (§4.0 "My subscriptions", ADR-796 §2 C6).
     The same exception holds for the chart "Net free over time" on the start page of net free while the feature `start_net_free` is on (§4.0, ADR-1189 §1), and for both charts of the subscriptions on the start page whatever that feature (ADR-1189 §11).
     It holds as well, by the owner's order of 2026-12-19, for the chart "Open pull requests over time" at the top of the open pull request overview (ADR-796 §10, ADR-1516 §8).
+    It holds as well, by the owner's order of 2026-12-26, for the charts "Load over time" of the platform overview (`/platform/fleet`): open at load, closable, `?charts=` keeps the choice; the charts on the page of one device stay closed by default (§7.6, ADR-3035).
 - #: C7
   - Criterion: Time for people never shows milliseconds.
     Overviews and lists show relative time ("vor 5 Min.") with the exact local date and time on demand, by keyboard and by touch, not by hover only.

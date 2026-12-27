@@ -36,8 +36,11 @@ It builds on [ADR-2928](2928-a-device-takes-work-by-what-its-disk-really-holds.m
    The load is the sum of each device's mean use times its cores over the sum of those cores, taken over the devices with a figure and known cores.
    A device without a figure or without known cores is counted in `devices` and never makes the line null.
    Central hosts are left out of every figure, also one removed since, so the platform shows the runner devices alone.
+   On the overview the charts stand open at load, by the owner's order of 2026-12-26 ("Here I miss the charts"): an exception to calm-page rule C6 (06-web.md section 12.3c), as on "My subscriptions".
+   A person can close them; the address keeps that choice (`?charts=0`, `?charts=1` opens) and the padlock holds it.
 5. **Charts of a device.**
    `GET /v1/platform/fleet/{device}/series?range=` answers per step the device's CPU, RAM, disk and load in percent; disk is the share of its container that is not free for a new VM.
+   On the device's page they stay in a disclosure closed by default (C6).
 6. **Background work.**
    A background job (`monitoring.fleet_steps`, every 300 seconds) writes the steps of 300, 1800, 7200 and 21600 seconds into `hub.fleet_device_step` and `hub.fleet_platform_step` from the load history and the rollups.
    A bounded back-fill reaches back one longest step per pass, at most 90 days, and never before the oldest measurement.

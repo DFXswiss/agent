@@ -1,5 +1,6 @@
 // U-WEB-ui-platform-fleet-charts (calm pages ADR-796): the charts of the platform overview and of one device's page
-// (06-web.md section 7.6) - closed until asked for (C6), read only once open, one range switch for the charts of a page,
+// (06-web.md section 7.6) - open at load on the overview (a C6 exception by the owner's order of 2026-12-26) and closed
+// until asked for on the device's page (C6), read only once open, one range switch for the charts of a page,
 // loading, "No data", a failed read with "Reload" and a step without a figure as a gap; and the one state of a device
 // for every state and reason the hub sends, an older hub's missing state and load as "not known", and a runner below
 // the minimum version on the device's page - in jsdom against the org world.
@@ -96,7 +97,27 @@ afterEach(() => {
 });
 
 describe('the charts of the platform overview', () => {
-  it('stay closed and unread until asked for, then read the range of the switch', async () => {
+  it('stand open at load on the overview and closed on the page of one device (C6 exception of 2026-12-26)', async () => {
+    const w = await adminWorld();
+    w.client.on(SERIES, () => platformSeries([platformStep(0, { load_pct: 40, devices: 1, measured: 1 })]));
+    w.client.on(DEVICE_SERIES, () => platformSeries([]));
+    const { router } = mount(w, at, '/platform/fleet');
+    // the overview: open without a click and without `?charts=1`, its series read at once
+    const toggle = await screen.findByTestId('platform-fleet.charts.disclosure.toggle');
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    expect(router.state.location.search).not.toContain('charts=');
+    await waitFor(() => expect(w.client.of(SERIES)).toHaveLength(1));
+    expect(await screen.findByTestId('platform-fleet.charts')).toBeInTheDocument();
+    // the page of one device: closed, its series unread
+    await act(async () => {
+      await router.navigate(`/platform/fleet/${DEVICE}`);
+    });
+    const device = await screen.findByTestId('platform-fleet.device.charts.disclosure.toggle');
+    expect(device).toHaveAttribute('aria-expanded', 'false');
+    expect(w.client.of(DEVICE_SERIES)).toHaveLength(0);
+  });
+
+  it('stand open at load, close on a click and stay closed by the address, then read the range of the switch', async () => {
     const w = await adminWorld();
     w.client.on(SERIES, () =>
       platformSeries([
@@ -109,15 +130,25 @@ describe('the charts of the platform overview', () => {
     );
     const { router } = mount(w, at, '/platform/fleet');
     await waitFor(() => expect(screen.getAllByTestId('platform-fleet.device')).toHaveLength(1));
-    // closed by default (C6): no chart and no read of a series
+    // open at load (the owner's order of 2026-12-26, a C6 exception): the charts read their range at once
     const toggle = screen.getByTestId('platform-fleet.charts.disclosure.toggle');
-    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
     expect(toggle).toHaveTextContent('Load over time');
-    expect(screen.queryByTestId('platform-fleet.charts')).toBeNull();
-    expect(w.client.of(SERIES)).toHaveLength(0);
-    fireEvent.click(toggle);
     await waitFor(() => expect(screen.getAllByTestId('uplot')).toHaveLength(3));
     expect(w.client.of(SERIES).at(-1)!.target).toBe('/v1/platform/fleet/series?range=24h');
+    // a person can close them: the choice stands in the address, so a reload or a link keeps them closed
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByTestId('platform-fleet.charts')).toBeNull();
+    await waitFor(() => expect(router.state.location.search).toContain('charts=0'));
+    cleanup();
+    const reads = w.client.of(SERIES).length;
+    const again = mount(w, at, '/platform/fleet?charts=0');
+    const closed = await screen.findByTestId('platform-fleet.charts.disclosure.toggle');
+    expect(closed).toHaveAttribute('aria-expanded', 'false');
+    expect(w.client.of(SERIES)).toHaveLength(reads);
+    fireEvent.click(closed);
+    await waitFor(() => expect(screen.getAllByTestId('uplot')).toHaveLength(3));
     const [load, reporting, work] = screen.getAllByTestId('uplot') as [HTMLElement, HTMLElement, HTMLElement];
     expect(JSON.parse(load.dataset.values!)).toEqual([[40, null, null]]);
     expect(JSON.parse(load.dataset.labels!)).toEqual(['Load of the platform']);
@@ -137,7 +168,7 @@ describe('the charts of the platform overview', () => {
     // the range switch reads its range and keeps it in the address
     fireEvent.click(screen.getByTestId('platform-fleet.charts.range.7d'));
     await waitFor(() => expect(w.client.of(SERIES).at(-1)!.target).toBe('/v1/platform/fleet/series?range=7d'));
-    expect(router.state.location.search).toContain('fleet_range=7d');
+    expect(again.router.state.location.search).toContain('fleet_range=7d');
     expect(screen.getByTestId('platform-fleet.charts')).toHaveAttribute('data-range', '7d');
   });
 

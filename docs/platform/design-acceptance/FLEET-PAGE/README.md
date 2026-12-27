@@ -11,6 +11,8 @@ The data show every state once or more: four devices online, one restricted (its
 One online device has a load figure that is not fresh, so its figure is greyed with "(last report)".
 The series cover 24 hours in steps of 5 minutes, the newest step not computed yet, with a gap of an hour in which no device reported.
 The charts are opened through the address (`?charts=1`).
+Since the owner's order of 2026-12-26 ("Here I miss the charts", an exception to calm-page rule C6) the charts of the overview stand open at load without that address, as in `01-overview`; a person can still close them (`?charts=0`).
+The charts on the page of one device stay closed by default; `02-device` shows them opened through the address.
 The theme was set to light or dark on the document's root.
 Desktop: 1440 CSS px wide.
 Phone: 390 CSS px wide.

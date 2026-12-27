@@ -1,7 +1,8 @@
-// Where the charts of the platform overview stand (06-web.md section 7.6): above the devices of the landing page and in
-// the page of one device, each a disclosure closed by default (06-web.md section 12.3c C6) that an address opens
-// (`?charts=1`) and its padlock keeps open. The disclosure renders its content only while it is open, so the reads of
-// the series start only then, and the chart library itself loads lazily (`Chart`), as on the monitoring page.
+// Where the charts of the platform overview stand (06-web.md section 7.6): above the devices of the landing page, open
+// at load by the owner's order of 2026-12-26 (an exception to 06-web.md section 12.3c C6, as on "My subscriptions"), and
+// in the page of one device, a disclosure closed by default (C6). Each keeps a person's choice in the address (`?charts=1`
+// opens, `?charts=0` closes) and its padlock keeps it. The disclosure renders its content only while it is open, so the
+// reads of the series start only then, and the chart library itself loads lazily (`Chart`), as on the monitoring page.
 import '../../../core/i18n/lazy/monitoring';
 import '../../../core/i18n/lazy/platform-fleet';
 import { deviceSection, platformSection } from '../../../core/calm/collapse';
@@ -12,7 +13,8 @@ import { DeviceCharts, PlatformCharts } from './FleetCharts';
 /** The address key that opens the charts. */
 const CHARTS_KEY = 'charts';
 
-/** The platform's load and work over time, above the devices of the landing page. */
+/** The platform's load and work over time, above the devices of the landing page: open at load (the owner's order of
+ *  2026-12-26, "Here I miss the charts"; C6 exception, 06-web.md section 12.3c), a person may still close it. */
 export function PlatformChartsSection() {
   const { t } = useI18n();
   return (
@@ -21,6 +23,7 @@ export function PlatformChartsSection() {
       heading={2}
       urlKey={CHARTS_KEY}
       lockId={platformSection('fleet.charts')}
+      defaultOpen
       testId="platform-fleet.charts.disclosure"
     >
       <PlatformCharts />

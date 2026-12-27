@@ -2572,6 +2572,9 @@ describe('platform overview: devices of one model and their work', () => {
     await waitFor(() => expect(devices()).toHaveLength(3));
     expect(link(DEVICE)).toHaveTextContent(/^runner-07$/);
     expect(link(DEVICE)).toHaveAttribute('data-source', 'host');
+    // column 1: the host name with the hardware model as its second line (06-web.md section 7.6)
+    const nameCell = (id: string) => link(id).closest('[data-testid="platform-fleet.device.name"]') as HTMLElement;
+    expect(within(nameCell(DEVICE)).getByTestId('platform-fleet.device.model')).toHaveTextContent(/^Mac mini M4$/);
     expect(link(OTHER_DEVICE)).toHaveTextContent(/^runner-08$/);
     expect(link(OTHER_DEVICE)).toHaveAttribute('data-source', 'host');
     // a person's label stays the name
