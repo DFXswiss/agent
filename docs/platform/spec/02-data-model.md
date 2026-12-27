@@ -2249,6 +2249,13 @@ The backup exports none of them: a restored hub projects its audit again.
     The decision takes them only while they are fresh (`hubfacts.fresh`: exactly the current head, no failure, at most 600 s old, `changed_at` not after `source_read_at`, the reader not throttled, no read error, no failed read but GitHub's rate limit).
     The check runs and statuses are not copied here (E-67): a link's named checks are computed from `core_check` - the reader's rows of the head and the build's rows of `merge_sha`, written there once by the build.
     Every overwrite is kept by `hub.keep_row()` (bump columns `built_at`, `source_read_at`); in the clear like every table of ADR-1137 section 8.
+- Table: `core_pull_build_hour`
+  - Columns: (`hour`, `job` CHECK in (`pulls.read`,`pulls.ready`), `trigger` CHECK in (`retry`,`moved`,`changed`,`aged`,`renewal`,`asked`), `mirror` CHECK in (`whole`,`part`,`checks`,`none`),
+    `reason` (empty exactly for `whole`, else one of 17 fixed words), `missing` (empty except for `part`: a comma list of `comments`, `reviews`, `timeline`, `head`, `flows`),
+    `outcome` CHECK in (`kept`,`renewed`,`superseded`,`moved`,`failed`,`held`)) PK, `builds` bigint, `requests` bigint, `counted` bigint, `not_modified` bigint
+  - Keys: CHECK `counted` and `not_modified` together at most `requests`
+  - Notes: every build of the facts of auto-merge and every renewal without one, per hour, with its requests to GitHub (class `additive`; ADR-2939 "What a build cost and why it ran", hub migration `20261227154315_core_pull_build_hour`).
+    Written by the job `automerge.build_hours` every 10 seconds (`agent_hub.automerge.buildhours`, which defines each word); no endpoint reads it; not exported.
 - Table: `core_pull_change` [AO] **(new, ADR-1137)**
   - Columns: `id` PK, `org_id`, `repo_id` → `core_repo`, `number`, `at`, `kind` (`opened`, `merged`, `closed`, `reopened`, `head`, `draft`, `mergeable`, `ci`, `review`, `class`, `comment`, `task`), `from_value` NULL, `to_value` NULL,
     `cause` (`delivery`, `read`, `reconcile`), `delivery_seq` NULL (set exactly for `delivery`)
@@ -3276,6 +3283,7 @@ turns a delete of the previous hub code into nothing; `ui_health_slot` has the s
     `referral_earning` (a day row only adds until it is booked; every source is in `charge_cover` or `referral_paid`, ADR-1104), `ui_health_daily`, `ui_health_slot`, `github_delivery_count` (`0100_github_webhooks`), `github_hook_delivered` (a delivery is only added and the newest time only raised, `20261222203238_github_hook_delivered`), `github_budget_count` (counts and holds add up,
     the longer hold and the limit and remaining of the word with the most used win) and `github_budget_window` (sessions are only added; both `20261212160512_github_budgets`), `github_budget_hour` and `github_quota_wait` (counts and waits add up; both `20261221151506_github_capacity`, ADR-1914), `github_call_hour` and `github_task_hour` (requests add up; both `20261221151507_github_breakdown`)
   - Tables (ADR-2032 S3a): `gh_count` (the projector's and the comparison's counts per UTC day; `20261222201947_github_mirror`)
+  - Tables (ADR-2939): `core_pull_build_hour` (builds and requests add up, `20261227154315_core_pull_build_hour`)
   - Tables (ADR-1191): `audit_piece_window` (positions are only added until its audit row is written, `20261225101500_audit_piece_window`)
   - Tables (ADR-1316 P8): `pr_link_outcome_compare_day` (changes of a kind only add up, `20261223040233_pr_outcome_compare`), `pr_link_outcome_report_day` (the device's items for links the hub booked only add up, `20261223171153_pr_outcome_booking`)
 - Class: `kept`

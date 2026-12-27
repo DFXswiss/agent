@@ -1,0 +1,28 @@
+{
+  "columns": [
+    ["hour", "timestamp with time zone"],
+    ["job", "text"],
+    ["trigger", "text"],
+    ["mirror", "text"],
+    ["reason", "text"],
+    ["missing", "text"],
+    ["outcome", "text"],
+    ["builds", "bigint"],
+    ["requests", "bigint"],
+    ["counted", "bigint"],
+    ["not_modified", "bigint"]
+  ],
+  "primary_key": ["hour", "job", "trigger", "mirror", "reason", "missing", "outcome"],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "columns": [
+      "the builds of merge facts per hour with their requests (ADR-2939, 20261227154315_core_pull_build_hour)"
+    ],
+    "primary_key": [
+      "ADR-2939"
+    ],
+    "writer": [
+      "only added to (E-66, ADR-2939, 20261227154315_core_pull_build_hour)"
+    ]
+  }
+}
