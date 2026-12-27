@@ -144,7 +144,7 @@ RECORD_REDUCED_STEP = (
     " github.bundle with this head as ref and the branch {base} as base, run agent a38 review-scope --repo <clone>"
     " --reviewed {reviewed} --reviewed-base {started} --base-tip {tip} --head {head} --base-sha <the commit of"
     " refs/remotes/origin/base in the clone> --pr {number} --records --run {run}{classes} --prompt <file>. {started} is"
-    " the merge base of this head the hub read before GitHub's history of the base, {tip} the newest commit of the"
+    " the tip of the base the hub read before GitHub's history of the base, {tip} the newest commit of the"
     " base the hub has proved; pass both"
     " unchanged, never one computed now: the command proves that the base still holds them. The hub names that head"
     " only while the pull request's base is the one it was reviewed against and was not rewritten since. When the"

@@ -831,7 +831,7 @@ def test_a_base_rewritten_under_its_name_gets_the_full_review_while_the_records_
     started = before if delivered == "the commit before" else dropped
     assert _fetched(history) == base
     assert scope_of(repo, **named, reviewed_base=started, base_tip=dropped).head_class == FULL
-    # the hub got neither the push of that commit nor its reset, so its proved tip is the commit before; the merge base
+    # the hub got neither the push of that commit nor its reset, so its proved tip is the commit before; the tip
     # its comparison read while the base still held the commit is the dropped one, which that tip and the base lack
     assert scope_of(repo, **named, reviewed_base=dropped, base_tip=before).head_class == FULL
 

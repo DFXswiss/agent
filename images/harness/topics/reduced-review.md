@@ -29,8 +29,6 @@ review.
   finding hold.
 - The base commit and the proved tip are those the platform's job names; without a job both are the commit that review
   names as its base; never compute one from the present base.
-  Without a job, first look at the timeline of the pull request on GitHub: when it names a change, a forced push or a
-  deletion of the base branch, run the full review.
 - When it prints the class `merge`, start the review subagent of that run with the text of that file as its prompt; for
   every other class, or when the command fails, run the full review.
 <!-- switch end -->

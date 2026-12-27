@@ -322,7 +322,7 @@ def _same_base(
     (ADR-3099): then the diff holds nothing of the base today that this review was not shown. A pull request moved to
     another base, or a base rewritten under its own name, has lost such a commit.
 
-    ``reviewed_base`` is the merge base of ``head`` the hub's job names, or without a job the base commit the earlier
+    ``reviewed_base`` is the tip of the base the hub's job names, or without a job the base commit the earlier
     review names, and ``base_tip`` the newest commit of the base that is proved since; every state the base had in
     between lies in it. The caller names both, never from today's
     base, which would prove itself. The clone proves the rest: ``base`` is the tip of a branch of its remote and does

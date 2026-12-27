@@ -16,18 +16,18 @@ sent (the mirror, `hub.gh_*`, and the stored deliveries, `hub.github_delivery_ra
   and no delivery named is not proved;
 - the mirror's row names the present head and base and has no open reason, so it holds what came before that head;
 - the hub's comparison of that very review record with the present head (`hub.pull_record_comparison`, ADR-2930) ended
-  with `own_change` and read the base as kept (`base_kept`): GitHub's own history names no other base, forced push or
-  deletion of the base in the whole life of the pull request (`agent_hub.pulls.review_carry`, `retargeted`, read after
-  both heads). Any other answer, none, one of the other run's record and one stored before the hub kept `base_kept`
-  are no proof.
+  with `own_change` and kept the tip of the base it read (`kept_base`): GitHub's own history, read after both heads,
+  names no other base, forced push or deletion of the base in the whole life of the pull request
+  (`agent_hub.pulls.review_carry`, `retargeted`). Any other answer, none, one of the other run's record and one stored
+  before the hub kept `kept_base` are no proof.
 
-The result names two commits of the base: the merge base of the present head the comparison read before that history
-(`new_base`) and the proved tip, the newest push. The job hands both to `agent a38 review-scope` (`--reviewed-base`,
-`--base-tip`), and the command gives the reduced review only when the present base of the clone still holds them:
-whatever the hub knows the base had since the reviewed head came lies in the proved tip, so a forced push off that tip
-the hub does not know yet, late or lost, shows in the clone as a base without it. The merge base holds every commit of
-the base the pull request had when GitHub's history was read, so a base reset after that read lacks it as well, also
-when the hub got neither the push that brought the commit nor the reset.
+The result names two commits of the base: the tip of the base the comparison read before that history (`kept_base`) and
+the proved tip, the newest push. The job hands both to `agent a38 review-scope` (`--reviewed-base`, `--base-tip`), and
+the command gives the reduced review only when the present base of the clone still holds them: whatever the hub knows
+the base had since the reviewed head came lies in the proved tip, so a forced push off that tip the hub does not know
+yet, late or lost, shows in the clone as a base without it. The kept tip holds everything the base had until GitHub's
+history was read, so a base reset after that read lacks it as well, also when the hub got neither the push that brought
+a commit nor the reset. A merge base would not do: two heads can have several, and GitHub names one.
 
 A lost delivery: without the one that brought the head there is no proof. A lost push breaks the history at the next
 push, and until then the tip disagrees with the reader's head or with the clone. A single lost `edited` is seen, since
@@ -50,7 +50,7 @@ from uuid import UUID
 import psycopg
 
 HELD = (
-    "SELECT x.record, x.sha, w.body, y.new_base, EXISTS (SELECT 1 FROM hub.gh_pull_event b WHERE b.pull_id = g.id"
+    "SELECT x.record, x.sha, w.body, y.kept_base, EXISTS (SELECT 1 FROM hub.gh_pull_event b WHERE b.pull_id = g.id"
     " AND b.action = 'edited' AND b.detail IS NOT NULL AND b.at >= e.at), (SELECT CASE"
     " WHEN c.pushed_sha = c.head_sha THEN c.pushed_sha WHEN c.pushed_sha <> c.head_sha THEN '' END"
     " FROM hub.core_branch c WHERE c.repo_id = r.id AND c.name = g.base_ref"
@@ -59,7 +59,7 @@ HELD = (
     " AND g.owner = split_part(lower(r.full_name), '/', 1) CROSS JOIN unnest(%(records)s::uuid[],"
     " %(heads)s::text[]) AS x(record, sha)"
     " JOIN hub.pull_record_comparison y ON y.record_id = x.record AND y.head_sha = %(head)s"
-    " AND y.reviewed_head = x.sha AND y.reason = 'own_change' AND y.base_kept"
+    " AND y.reviewed_head = x.sha AND y.reason = 'own_change' AND y.kept_base IS NOT NULL"
     " JOIN hub.gh_pull_event e ON e.pull_id = g.id AND e.owner = g.owner"
     " AND (e.action = 'opened' OR (e.action = 'synchronize' AND e.detail = x.sha))"
     " JOIN hub.github_delivery_raw w ON w.seq = e.seq"
@@ -68,9 +68,9 @@ HELD = (
     " AND s.owner = g.owner AND s.closed_at IS NULL)"
     " ORDER BY e.at, e.seq"
 )
-"""The deliveries that may have brought the head of each record, the earliest first, each with the merge base of the
-present head the comparison read, whether the base changed since and the proved tip of the base (none without one, empty
-while only the two heads the hub keeps differ): the pull request and the base branch by their unique keys, the events by
+"""The deliveries that may have brought the head of each record, the earliest first, each with the tip of the base the
+comparison kept, whether the base changed since and the proved tip of the base (none without one, empty while only the
+two heads the hub keeps differ): the pull request and the base branch by their unique keys, the events by
 `gh_pull_event_once`, each delivery and each record's comparison with the present head by its primary key."""
 
 
@@ -84,7 +84,7 @@ def held(
     base: str,
 ) -> dict[str, tuple[str, str | None]]:
     """The records of `reviewed` (review record to the head it names) whose head the pull request had with its present
-    base, unchanged since (module docstring), each with the merge base of the present head the comparison read and the
+    base, unchanged since (module docstring), each with the tip of the base the comparison kept and the
     proved tip of the base; `head` and `base` are the present ones the reader holds. The tip is None while it alone is
     not proved: the hub's two heads of the base are known and differ, as for a moment after each push, so the head may
     not be named yet (`store.reviewed_of`)."""
@@ -97,7 +97,7 @@ def held(
     for key, sha, body, started, moved, tip in connection.execute(HELD, values).fetchall():
         record, named = str(key), _named(bytes(body))
         if record not in found and (named is None or named[0] == sha):
-            proved = named is not None and named[1] == base and not moved and None not in (started, tip)
+            proved = named is not None and named[1] == base and not moved and tip is not None
             found[record] = (started, tip or None) if proved else None
     return {record: commits for record, commits in found.items() if commits is not None}
 

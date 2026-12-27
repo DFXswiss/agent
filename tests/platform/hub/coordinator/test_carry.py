@@ -661,7 +661,7 @@ RECORDS_ON = Switches("local", frozenset({RECORDS_DECIDE}))
 GITHUB_REPO, GITHUB_PULL = 71, 7100
 """GitHub's IDs of the repository and the pull request in the mirror (`_delivered`)."""
 SEEN = "6" * 40
-"""The merge base of the present head the comparison read (`_compared`); the deliveries name another commit (`MB`)."""
+"""The tip of the base the comparison kept (`_compared`); the deliveries name another commit (`MB`)."""
 TIP = "7" * 40
 """The proved tip of the base: the newest delivered push left it, and the reader keeps it (`_delivered`)."""
 
@@ -716,11 +716,11 @@ def model_a(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(carry, "_fallback", lambda _repo, _base: None)
 
 
-def _compared(ops: Ops, *reasons: str, kept: bool = True, seen: str | None = SEEN) -> None:
+def _compared(ops: Ops, *reasons: str, kept: bool = True) -> None:
     """The reader's comparisons of the present head with the newest clean record of each run on another head, as
     `agent_hub.pulls.review_carry.keep` stores them: one per run and head, never changed, and none while either run's
     newest record names a merge blocker. `reasons` are the answers by run (`own_change` without one); without `kept` the
-    rows of the hub before it kept what the history of the base says. `seen` is the merge base of the present head."""
+    rows of the hub before it kept what the history of the base says."""
     rows = ops.desk.rows(
         "SELECT DISTINCT ON (run) run, id, org_id, repo_id, head_sha, blockers FROM hub.pull_record WHERE number = %s"
         " AND kind = 'review' AND head_sha <> %s ORDER BY run, at DESC, id DESC",
@@ -733,9 +733,21 @@ def _compared(ops: Ops, *reasons: str, kept: bool = True, seen: str | None = SEE
         reason = reasons[int(run) - 1] if reasons else "own_change"
         ops.desk.execute(
             "INSERT INTO hub.pull_record_comparison (org_id, repo_id, number, head_sha, run, reviewed_head, record_id,"
-            " reason, old_base, new_base, base_kept, at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, now())"
+            " reason, old_base, new_base, kept_base, at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, now())"
             " ON CONFLICT DO NOTHING",
-            *(org, repo, NUMBER, HEAD, run, head, record, reason, MB, seen, kept and reason == "own_change"),
+            *(
+                org,
+                repo,
+                NUMBER,
+                HEAD,
+                run,
+                head,
+                record,
+                reason,
+                MB,
+                MB,
+                SEEN if kept and reason == "own_change" else None,
+            ),
         )
 
 
@@ -976,19 +988,15 @@ def test_a_base_whose_tip_is_not_proved_names_no_reviewed_head(
 
 
 @pytest.mark.usefixtures("model_a")
-@pytest.mark.parametrize(
-    "case", ["none", "retargeted", "own_commit", "unreadable", "before base_kept", "no merge base"]
-)
+@pytest.mark.parametrize("case", ["none", "retargeted", "own_commit", "unreadable", "before kept_base"])
 def test_a_head_without_github_s_own_history_of_the_base_names_no_reviewed_head(ops: Ops, case: str) -> None:
     """ADR-3099 point 3: two missing deliveries that undo each other show in nothing the hub was sent, so only a
     comparison that ended with `own_change`, after GitHub named no change of the base, offers the reduced review. An
-    `own_change` stored before the hub kept `base_kept` was stored without that read."""
+    `own_change` stored before the hub kept `kept_base` was stored without that read."""
     task, repo, now, named = _clean(ops)
     _proved(ops, repo, now)
-    if case == "before base_kept":
+    if case == "before kept_base":
         _compared(ops, kept=False)
-    elif case == "no merge base":
-        _compared(ops, seen=None)
     elif case != "none":
         _compared(ops, case, case)
     assert _named(ops, task, now, compared=False) == (None, None)

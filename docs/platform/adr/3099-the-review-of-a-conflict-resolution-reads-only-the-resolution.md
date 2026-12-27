@@ -39,11 +39,12 @@ Amends [ADR-1193](1193-reduced-review-of-merge-only-and-markdown-only-heads.md),
    The newest of these pushes must have left the head the hub keeps for the base: `pushed_sha` moves only with a delivered push, `head_sha` also with a read of GitHub, and only when both are known and equal is that commit the proved tip.
    The job names a base commit and the proved tip, and the command takes them as `--reviewed-base` and `--base-tip`.
    It proves from the clone that the tip holds the base commit and that the present base holds the tip.
-   The base commit is the merge base of the present head that the comparison below read before GitHub's history (`new_base`).
-   It holds every commit of the base the pull request had at that time, so a base reset after the read lacks it, also when the hub got neither the push that brought the commit nor the reset.
+   The base commit is the tip of the base that the comparison below read before GitHub's history (`kept_base`).
+   It holds everything the base had until then, so a base reset after the read lacks it, also when the hub got neither the push that brought a commit nor the reset.
+   A merge base would not do: two heads can have several, and GitHub names one.
    So a single force-push whose delivery is late or lost shows in the clone, whatever the hub knew when it wrote the job.
    Two missing deliveries that undo each other show in none of this.
-   Therefore the hub names a reviewed head only when its comparison of that very record with the present head ended with `own_change` and with `base_kept` (`hub.pull_record_comparison`, ADR-2930).
+   Therefore the hub names a reviewed head only when its comparison of that very record with the present head ended with `own_change` and kept that tip (`hub.pull_record_comparison`, ADR-2930).
    That comparison reads GitHub's own history of the base last, and any change, forced push or deletion of the base in the life of the pull request makes it `retargeted` instead.
    Every other answer, and a missing one, gives the full review.
    The present base (`--base-sha`) must itself be the tip of a branch of the clone's remote and not hold the head, so neither the proved tip repeated nor the pull request's own branch passes for it.
@@ -100,7 +101,7 @@ Since 2026-12-27 it reads that history for a head with another own change too, a
   For example the base advances for a while to a commit the reviewed head contains, and the earlier review leaves that commit out of its diff.
   The base is then reset, and a clean merge of it brings the commit back into the pull request's diff, where nobody has read it.
   GitHub's own history of the base names both changes, so the comparison of point 3 closes the gap.
-  A comparison stored before migration `20261227142100_comparison_base_kept` says nothing about the history, so its head gets the full review.
+  A comparison stored before migration `20261227142100_comparison_kept_base` says nothing about the history, so its head gets the full review.
 - A pull request that ever changed its base gets the full review for every later conflict resolution, also when its newest reviews came after the change.
   So does every head whose comparison proves nothing: 300 or more changed files, more than 20 merges since the reviewed head, or a file whose content GitHub does not give.
 

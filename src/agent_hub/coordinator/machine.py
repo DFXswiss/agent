@@ -520,8 +520,8 @@ class Scope:
 
 
 Reviewed = tuple[str, str, str, str]
-"""An earlier head, the ID of its clean review record of one run, the merge base of the present head the hub's
-comparison read and the proved tip of the base (`Facts.reviewed`, `basehold.held`)."""
+"""An earlier head, the ID of its clean review record of one run, the tip of the base the hub's
+comparison kept and the proved tip of the base (`Facts.reviewed`, `basehold.held`)."""
 
 
 @dataclass(frozen=True)

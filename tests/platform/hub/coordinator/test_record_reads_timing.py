@@ -81,8 +81,8 @@ _REVIEWS = (
 """The review row of each review record, as `agent_hub.records.store.decide_review` writes it."""
 _COMPARED = (
     "INSERT INTO hub.pull_record_comparison (org_id, repo_id, number, head_sha, run, reviewed_head, record_id, reason,"
-    f" new_base, base_kept, at) SELECT x.org_id, x.repo_id, x.number, CASE WHEN x.number = {NUMBER} THEN %s"
-    " ELSE repeat('e', 40) END, x.run, x.head_sha, x.id, 'own_change', repeat('6', 40), true, x.at"
+    f" kept_base, at) SELECT x.org_id, x.repo_id, x.number, CASE WHEN x.number = {NUMBER} THEN %s"
+    " ELSE repeat('e', 40) END, x.run, x.head_sha, x.id, 'own_change', repeat('6', 40), x.at"
     " FROM hub.pull_record x WHERE x.repo_id = %s AND x.kind = 'review'"
     f" AND (x.number <> {NUMBER} OR x.head_sha = %s) AND x.head_sha <> %s"
 )
