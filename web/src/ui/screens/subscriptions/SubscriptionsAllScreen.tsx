@@ -10,7 +10,8 @@
 //   windows, its reading and its facts. Its menu holds the login or check it asks for and "Copy ID".
 // - The search over the names (in the state of the page only, never in the address: the names are e-mail addresses),
 //   "Sort by" (`?sort=`, `LIST_ORDERS`) and the filters: the waiting ones (`?waiting=1`), the category (`?category=`)
-//   and the provider (`?provider=`), the last two while there is more than one or one is chosen.
+//   and the provider (`?provider=`), the last two while there is more than one or one is chosen. The chosen ones stand
+//   with their chips and "Reset" also while the page lists nothing.
 // - `?waiting=1`: the same list with exactly the ones that ask for a login or a check (the hub's `owner_requests`), the
 //   least free first without a choice. The overview's "Action needed" and the home page's "Needs a decision" lead here.
 // - `?login=<id>` (a notification, "Needs a decision") opens that login at once and is removed from the address; the own
@@ -337,6 +338,16 @@ export function SubscriptionsAllScreen() {
         : []),
     ];
   }, [t, sections, category, provider]);
+  // a page that lists nothing (none yet, still read, a failed read) offers no filter, but the ones the address sets
+  // stand with their chips and "Reset": they would narrow the rows again
+  const active = useMemo(() => {
+    const values: Readonly<Record<string, string>> = {
+      [WAITING_KEY]: only ? '1' : '',
+      [CATEGORY_KEY]: category,
+      [PROVIDER_KEY]: provider,
+    };
+    return filters.filter(({ key }) => values[key] !== '');
+  }, [filters, only, category, provider]);
   if (state.locked !== null) return <Navigate to={state.locked} replace />;
   return (
     // each own record's row says why its address was not stored for the members (`AddressNote`)
@@ -344,11 +355,12 @@ export function SubscriptionsAllScreen() {
       <FullListPage
         title={t(only ? 'subscriptions.acting' : 'subscriptions.all.title')}
         back={{ to: `/subscriptions${fable ? `?${FABLE_KEY}=1` : ''}`, label: t('subscriptions.title') }}
-        // the search, the order and the filters only once there is something to search, order and filter
+        // the search, the order and further filters only once there is something to search, order and filter
         search={listed}
         searchLabel={t('subscriptions.all.search')}
         localSearch
-        {...(listed && { sorts, filters })}
+        filters={listed ? filters : active}
+        {...(listed && { sorts })}
         intro={<Intro state={state} />}
         body={(view) => <ListBody state={state} view={view} only={only} />}
         testId="subscriptions.all"

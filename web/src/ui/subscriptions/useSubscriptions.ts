@@ -123,6 +123,9 @@ export interface SummaryState {
   /** The range of the chart its course was read for (null: read without a course). */
   readonly range: string | null;
   readonly error: string | null;
+  /** The newest answered read failed, so `summary` is an earlier one: true until a read succeeds, also while "Reload"
+   *  (which takes the `error` away at once) waits for its answer. */
+  readonly failed: boolean;
   readonly reload: () => void;
 }
 
@@ -159,6 +162,7 @@ export function useSummary(
     readonly cycle: object;
   } | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [failed, setFailed] = useState(false);
   const [round, setRound] = useState(0);
   const reload = useCallback(() => {
     setError(null);
@@ -190,12 +194,14 @@ export function useSummary(
             : { summary: partial, range: rangeId, cycle },
         );
         setError(null);
+        setFailed(false);
       };
       return loadSummary(app.tasks, basis ?? [], range, app.tasks.now(), only, onPage, () => live, addressed).then(
         (summary) => {
           if (!live) return;
           setFound({ summary, range: rangeId, cycle });
           setError(null);
+          setFailed(false);
           if (only === null) return;
           const rest = only === 'fable' ? 'general' : 'fable';
           loadSummary(app.tasks, basis ?? [], range, app.tasks.now(), rest, undefined, () => live, addressed).then(
@@ -207,7 +213,11 @@ export function useSummary(
             () => undefined,
           );
         },
-        (failure: unknown) => live && setError(requestErrorCode(failure)),
+        (failure: unknown) => {
+          if (!live) return;
+          setError(requestErrorCode(failure));
+          setFailed(true);
+        },
       );
     };
     void read();
@@ -217,5 +227,5 @@ export function useSummary(
       if (timer !== null) clearInterval(timer);
     };
   }, [app, basis, rangeId, round, trigger, only, addressed]);
-  return { summary: found?.summary ?? null, range: found?.range ?? null, error, reload };
+  return { summary: found?.summary ?? null, range: found?.range ?? null, error, failed, reload };
 }

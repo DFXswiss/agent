@@ -91,6 +91,7 @@
   "org.waiting.search": "Search address, name or organization",
   "org.sort.waiting": "longest waiting",
   "org.filter": "Organization",
+  "org.filter.gone": "Not available",
   "org.mailbox": "Own mailbox",
   "org.unopened": "Not readable in this browser: {reason}.",
   "org.load-failed": "The organization's subscriptions could not be read: {reason}",

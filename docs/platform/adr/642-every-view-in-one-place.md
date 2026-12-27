@@ -309,6 +309,7 @@ also opens that page of the chosen one.
   [ADR-703](703-subscriptions-my-tasks-may-use.md), 2026-12-07: the members now also see the pool's further
   subscription records on the overview, under "Used by your tasks, owned by others"; the token files, which have no
   record ID, stay on the overview for the operator only, so the section remains the members' one view of them.)
+  Amended 2026-12-26: "on the overview" is the list `/subscriptions/all` here and in the entries above on "Needs a decision", "Manage subscriptions" and the readings; the overview `/subscriptions` keeps the totals and the course ([ADR-796](796-calm-pages.md) section 13).
 - The audit of the organization and the audit tab of a task, the pull requests of a workgroup and the tab "Pull
   requests" of a task, the boards of the organization and its workgroups and the board of a task: the same view at
   another scope, each at the place of its scope.

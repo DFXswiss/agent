@@ -22,10 +22,12 @@ import { TICK_MS } from './texts';
 import { useNamedSummary, useSubscriptions, useSummary } from './useSubscriptions';
 
 /** The hub's number of the organizations' subscriptions that wait for the reader as an admin (ADR-1892):
- *  `org_subscription_requests` of `GET /v1/me/attention/summary`. Null while it is not read and from an older hub. */
-function useOrgRequests(): number | null {
+ *  `org_subscription_requests` of `GET /v1/me/attention/summary`. Null while it is not read and from an older hub.
+ *  `current`: the newest read of it did not fail. */
+function useOrgRequests(): { readonly orgs: number | null; readonly current: boolean } {
   const { app } = useAppEnv();
   const across = useAcross();
+  const failed = useStore((state) => state.attention.acrossFailed, app.store);
   // a subscription just started or stopped asking: the number follows at once, as the figures do. Only a new signal
   // reads: `useAcross` reads when the page is shown, and a second call then would be one more request a second later
   const signal = useStore(selectSubscriptionSignal, app.store);
@@ -35,7 +37,7 @@ function useOrgRequests(): number | null {
     answered.current = signal;
     refreshAcross(app.tasks);
   }, [app, signal]);
-  return across?.org_subscription_requests ?? null;
+  return { orgs: across?.org_subscription_requests ?? null, current: !failed };
 }
 
 /** The figures of the overview in the variant `fable`, read with the window of the charts' range `rangeId`. */
@@ -53,8 +55,14 @@ export function useOverviewRead(rangeId: string, fable: boolean) {
   const held = variant ?? (fable ? summary?.general : summary?.fable) ?? null;
   // each number is the hub's own: none is derived from another one, and one that is not known stays unknown
   const own = summary?.requests ?? null;
-  const orgs = useOrgRequests();
-  const waiting = useMemo<WaitingPlaces>(() => ({ own, orgs }), [own, orgs]);
+  const { orgs, current } = useOrgRequests();
+  // the newest read of the figures failed: what the page holds is of an earlier read (its time stands in the card)
+  const failed = error !== null || read.failed;
+  const last = useMemo<WaitingPlaces>(() => ({ own, orgs }), [own, orgs]);
+  const waiting = useMemo<WaitingPlaces>(
+    () => ({ own: failed ? null : own, orgs: current ? orgs : null }),
+    [failed, own, current, orgs],
+  );
   // an active admin of an organization while the hub has its subscriptions on (ADR-1892)
   const admin = useStore((state) => adminOrgIds(state).length > 0, app.store);
   const failure = error ?? read.error;
@@ -70,8 +78,13 @@ export function useOverviewRead(rangeId: string, fable: boolean) {
     /** The subscriptions of the shown variant by key: the hub's figures, no name. */
     found,
     admin,
-    /** How many wait for the reader, per place (`WaitingPlaces`). */
+    /** The newest read of the figures failed: `variant` is of an earlier read or null, and no number of it may ask for
+     *  an action or name the way to the list; until the next good read, also while "Reload" waits for it. */
+    failed,
+    /** How many wait for the reader, per place (`WaitingPlaces`); a number whose newest read failed is not known. */
     waiting,
+    /** The same numbers as last read, also after a failed read: only for what must not change with one failed read. */
+    last,
     listed: held !== null && held.accounts.length > 0,
     load: {
       rows: variant === null ? null : [],

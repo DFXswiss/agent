@@ -105,7 +105,7 @@ test('who used how much: the person, the tokens and the estimated share per peri
   await expect(page).toHaveURL(/\/subscriptions\/usage$/);
   const section = page.getByTestId('subusage.section');
   await expect(section).toBeVisible();
-  // the landing page (the owner's decision of 2026-12-11): the figures of the people, then one row per person – the
+  // the landing page (ADR-103 section 7): the figures of the people, then one row per person – the
   // only person used all tokens of a window measured at 40 %: 40 % of one subscription, all of everything consumed
   await expect(section.getByTestId('subusage.overview.figure.people')).toContainText('1');
   await expect(section.getByTestId('subusage.overview.figure.consumed')).toContainText('40%');
@@ -323,8 +323,8 @@ test('"net free" over time stands at the top: a line per category and provider, 
     { window: 'seven_day', used_percent: 50, resets_in_s: 6 * 86400 },
     { window: 'weekly:Fable', used_percent: 82, resets_in_s: 6 * 86400 },
   ]);
-  // an old link with `?charts=1` still opens the landing page with its charts, which stand open anyway (owner,
-  // 2026-12-11); the address survives the sign-in
+  // an old link with `?charts=1` still opens the landing page with its charts, which stand open anyway (ADR-796
+  // section 8); the address survives the sign-in
   await page.goto('/subscriptions?charts=1');
   await page.getByTestId('login.submit').click();
   await expect(page).toHaveURL(/\/subscriptions\?charts=1$/);
@@ -352,7 +352,7 @@ test('"net free" over time stands at the top: a line per category and provider, 
     '– every step is the reset of a window or a release.',
   );
   await page.getByTestId('subscriptions.preview.note.close').click();
-  // the milestones are folded behind their line (owner, 2026-12-11)
+  // the milestones are folded behind their line (ADR-796 section 8)
   await expect(history.getByTestId('subscriptions.preview.line')).toHaveCount(0);
   await history.getByTestId('subscriptions.preview.milestones.toggle').click();
   const line = history.getByTestId('subscriptions.preview.line');
@@ -689,14 +689,15 @@ test('the readings: the overview without a list, one link to the list, one row t
   await expect(page.getByTestId('subscriptions.table')).toHaveCount(0);
   await page.getByTestId('subscriptions.account.toggle').click();
   await expect(page.getByTestId('subscriptions.account.window')).toHaveCount(2);
-  // what the table showed: its status and its facts on the third level
+  // its status and its facts on the third level, its provider among them
   await expect(page.getByTestId('subscriptions.account.fact.status')).toHaveText('logged in');
   await expect(page.getByTestId('subscriptions.account.fact.use')).toHaveText('own sessions');
+  await expect(page.getByTestId('subscriptions.account.fact.provider')).toHaveText('Claude');
   await expect(page.getByTestId('subscriptions.account.manage')).toHaveAttribute(
     'href',
     '/subscriptions/access#settings-credentials',
   );
-  // "Sorted by" (2026-12-04): alphabetical by default, then the hub's order "least free"
+  // "Sort by": alphabetical by default, then the hub's order "least free"
   const sort = page.getByRole('combobox', { name: 'Sort by' });
   await expect(sort).toHaveValue('name');
   await sort.selectOption('least-free');
@@ -748,7 +749,7 @@ test('the readings: the overview without a list, one link to the list, one row t
   await page.getByTestId('subscriptions.account.why.close').click();
   await page.screenshot({ path: info.outputPath('page-used-up.png'), fullPage: true });
   expect(await layoutProblems(page)).toEqual([]);
-  // the other way round (the example of 2026-11-30): the week used up, the 5 hours free – the same: 0 %, not usable
+  // the other way round: the week used up, the 5 hours free – the same: 0 %, not usable
   await reportQuotas(user.device, api.userId, [
     { window: 'five_hour', used_percent: 0, resets_in_s: 2 * 3600 },
     { window: 'seven_day', used_percent: 100, resets_in_s: 5 * 3600 },
@@ -767,7 +768,7 @@ test('the readings: the overview without a list, one link to the list, one row t
   await expect(used.locator('[data-window="seven_day"]')).toContainText('0% free');
   await expect(used.locator('[data-window="five_hour"]')).toContainText('100% free');
   expect(await layoutProblems(page)).toEqual([]);
-  // the figure is the product of the windows (decision of 2026-11-30): 50 % × 50 % = 25 %, 100 % × 30 % = 30 %
+  // the figure is the product of the windows (ADR-091 section 3): 50 % × 50 % = 25 %, 100 % × 30 % = 30 %
   for (const [five, week, free] of [
     [50, 50, 'net 25% free'],
     [0, 70, 'net 30% free'],
@@ -790,9 +791,9 @@ test('a member sees a subscription released for the organization, titled with it
   baseURL,
   newContext,
 }) => {
-  // ADR-754: the owner releases a further subscription for the organization; a member of that organization sees it on
-  // the list "All subscriptions", its row naming the organization, without anything to change. Owner order of 2026-12-23 (ADR-1892
-  // amendment): titled with its e-mail address, which the owner's browser seals for the members once it opened the
+  // ADR-754: a person releases their further subscription for the organization; a member of that organization sees it
+  // on the list "All subscriptions", its row naming the organization, without anything to change. ADR-1892 section 6c:
+  // it is titled with its e-mail address, which the browser of that person seals for the members once it opened the
   // record - before that the row says so with the ID and who stores it, never a name; a long address wraps.
   test.setTimeout(240_000); // two users with passkeys, a login finished and withdrawn
   const origin = baseURL!;
@@ -894,8 +895,8 @@ test('an organization-owned subscription: its ID sentence, then its admin-stored
   baseURL,
   newContext,
 }) => {
-  // The row of the bug (owner order of 2026-12-23, ADR-1892 section 6c): a subscription the organization owns showed
-  // "Name not known yet" to a member who may only use it. Now the member first sees exactly that its address is not
+  // ADR-1892 section 6c: a subscription the organization owns has a title for a member who may only use it. The member
+  // first sees exactly that its address is not
   // stored yet, with its ID and the admins' step; after an admin's visit of `/subscriptions/orgs` (which opens the record
   // with the organization's key and seals its address for the members) it is titled with its address, a long one
   // wrapping on every viewport of the run; a person of another organization sees neither the row nor the address. The

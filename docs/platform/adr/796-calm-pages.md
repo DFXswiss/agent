@@ -649,6 +649,7 @@ The single subscriptions stand on a page of their own, not on `/subscriptions`.
    Both numbers are the hub's own counters (rule E-58): `count` of `owner_requests` for the reader's own ones, `org_subscription_requests` for those of the organizations; the page counts and compares nothing.
    A number that is not known gives a plain link without a number and no warning.
    While the figures failed, the ways to the list and to the organizations' subscriptions and "Add subscription" stay.
+   That holds for a failed refresh too: the earlier figures stay with their time, but no number of them warns or counts the list until the next good read.
    An active admin always has the way to that page, in the state without a subscription of their own as well, and there also the link to the list, without a number.
 3. `/subscriptions/all` is the one list: one windowed list that loads while the reader scrolls, without "show more" and without numbered pages, with everything the table and the former three levels offered: search, "Sort by", the filters "Action needed", category and provider, "Add subscription", the row menu, and in every row its windows and facts on a click.
    It holds this list with its search, filters, order and actions and nothing else (criterion C3, [06-web.md §12.3c](../spec/06-web.md#123c-calm-pages)).

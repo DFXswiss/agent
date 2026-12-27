@@ -6,6 +6,7 @@
 // subscription in the mean of a total (`parts`: its figure, or why it is left out) – so the sheet shows the same
 // numbers the line shows.
 import type { ReactNode } from 'react';
+import { formatNumber } from '../../core/i18n';
 import { isFable, type SubscriptionRow } from '../../core/subscriptions/subscriptions';
 import {
   type Account,
@@ -257,7 +258,7 @@ export function WhyTotal({
   readonly fable: boolean;
   readonly testId: string;
 }) {
-  const { t, netText, percent } = useTexts();
+  const { t, locale, netText, percent } = useTexts();
   const counted = totals.parts.filter((part) => part.left === null);
   const left = LEFT_OUT.map((reason) => ({ reason, n: totals.leftOut?.[reason] ?? 0 })).filter(({ n }) => n > 0);
   const shown = netText(headline.freePercent);
@@ -281,7 +282,7 @@ export function WhyTotal({
       <p className="font-semibold tabular-nums [overflow-wrap:anywhere]" data-testid="subscriptions.why.sum">
         {t('subscriptions.why.sum', {
           terms: counted.map((part) => percent(part.freePercent!)).join(' + '),
-          n: headline.accounts,
+          n: formatNumber(headline.accounts, locale),
           p: percent(headline.freePercent),
         })}
       </p>
@@ -291,7 +292,7 @@ export function WhyTotal({
           <ul className="list-disc pl-6">
             {left.map(({ reason, n }) => (
               <Item key={reason} testId="subscriptions.why.left">
-                {t(`subscriptions.why.left.${reason}`, { n })}
+                {t(`subscriptions.why.left.${reason}`, { n: formatNumber(n, locale) })}
               </Item>
             ))}
           </ul>

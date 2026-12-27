@@ -91,6 +91,7 @@
   "org.waiting.search": "Adresse, Name oder Organisation suchen",
   "org.sort.waiting": "wartet am längsten",
   "org.filter": "Organisation",
+  "org.filter.gone": "Nicht verfügbar",
   "org.mailbox": "Eigenes Postfach",
   "org.unopened": "In diesem Browser nicht lesbar: {reason}.",
   "org.load-failed": "Die Abos der Organisation konnten nicht gelesen werden: {reason}",

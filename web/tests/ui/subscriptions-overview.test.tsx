@@ -17,6 +17,7 @@ import { CollapseLocksProvider } from '../../src/ui/calm/collapse';
 import { OrgSubscriptionsScreen } from '../../src/ui/screens/subscriptions/OrgSubscriptionsScreen';
 import { SubscriptionsAllScreen } from '../../src/ui/screens/subscriptions/SubscriptionsAllScreen';
 import { SubscriptionsScreen } from '../../src/ui/screens/subscriptions/SubscriptionsScreen';
+import { REFRESH_MS } from '../../src/ui/subscriptions/useSubscriptions';
 import { orgWorld as adminWorld } from '../core/credentials/org-hub';
 import { credWorld, type CredWorld, storedRecord, SUBSCRIPTION } from '../core/credentials/world';
 import { T0 } from '../core/log/world';
@@ -470,6 +471,116 @@ describe('My subscriptions: the overview', () => {
     // each way stands once again, with the hub's number
     expect(screen.getByTestId('subscriptions.all.link')).toHaveAttribute('data-total', '13');
     expect(screen.queryByTestId('subscriptions.add')).toBeNull();
+  });
+
+  /** The clock of the minute refresh is the test's; real time passes for the answers. */
+  const byMinutes = () => {
+    vi.useRealTimers();
+    vi.useFakeTimers({ now: NOW, toFake: ['Date', 'setInterval', 'clearInterval'] });
+  };
+  const settled = () => act(() => new Promise<void>((done) => setTimeout(done, 50)));
+  const minute = async () => {
+    act(() => vi.advanceTimersByTime(REFRESH_MS));
+    await settled();
+  };
+
+  it('keeps the figures after a failed refresh, but no number and no warning of them, until the next good one', async () => {
+    byMinutes();
+    const t = await manyWorld();
+    const served = t.client.routes.get(SUMMARY)!;
+    t.client.on(SUMMARY, async (body: unknown, target: string) => {
+      const found = (await served(body, target)) as { readonly general: { readonly sections: readonly object[] } };
+      const sections = found.general.sections.map((section) => ({ ...section, asking: 4 }));
+      return { ...found, general: { ...found.general, sections } };
+    });
+    asking(t, 4);
+    mount(t, PAGES, '/subscriptions');
+    const known = () => {
+      expect(screen.getByTestId('subscriptions.waiting.link')).toHaveAttribute('data-total', '4');
+      expect(screen.getByTestId('subscriptions.section.asking')).toHaveTextContent('action needed: 4');
+      expect(screen.getByTestId('subscriptions.all.link')).toHaveAttribute('data-total', '13');
+      expect(screen.queryByTestId('subscriptions.add')).toBeNull();
+      expect(screen.queryByTestId('subscriptions.load-failed')).toBeNull();
+    };
+    await screen.findByTestId('subscriptions.overview.figures');
+    await settled();
+    known();
+    const charts = screen.getByTestId('subscriptions.charts.section');
+    fireEvent.click(screen.getByTestId('subscriptions.charts.section.toggle'));
+    expect(charts).toHaveAttribute('data-open', 'false');
+    const old = () => {
+      // the figures of the earlier read with their time; nothing of them asks for an action or counts the list
+      expect(figureOf('free')).toHaveTextContent('48.8%');
+      expect(screen.getByTestId('subscriptions.availability.at')).toBeVisible();
+      expect(screen.queryByTestId('subscriptions.waiting')).toBeNull();
+      expect(screen.queryByTestId('subscriptions.section.asking')).toBeNull();
+      const link = screen.getByTestId('subscriptions.all.link');
+      expect(link).toHaveTextContent(/^Go to the list of subscriptions$/);
+      expect(link).not.toHaveAttribute('data-total');
+      expect(screen.getByTestId('subscriptions.add')).toHaveAttribute('href', '/subscriptions/manage');
+      expect(charts).toHaveAttribute('data-open', 'false');
+    };
+    const repair = failing(t, 4, 0);
+    await minute();
+    expect(screen.getByTestId('subscriptions.load-failed')).toHaveAttribute('data-code', 'unavailable');
+    old();
+    // "Reload" takes the reason away at once, but the old numbers do not come back before the answer
+    t.client.on(SUMMARY, () => new Promise(() => undefined));
+    fireEvent.click(screen.getByTestId('subscriptions.reload'));
+    await settled();
+    expect(screen.queryByTestId('subscriptions.load-failed')).toBeNull();
+    old();
+    repair();
+    await minute();
+    known();
+    // the section the reader closed stays closed through the failure and the recovery
+    expect(charts).toHaveAttribute('data-open', 'false');
+  });
+
+  it('gives a reader without a subscription the ways as well once a refresh failed, and no claim about now', async () => {
+    byMinutes();
+    const t = await world();
+    t.client.on(LIST, () => ({ subscriptions: [] }));
+    t.client.on(SUMMARY, () => answer(NOW, variant(NOW, [])));
+    mount(t, PAGES, '/subscriptions');
+    expect(await screen.findByTestId('subscriptions.empty')).toBeVisible();
+    expect(screen.queryByTestId('subscriptions.all.link')).toBeNull();
+    const repair = failing(t, 0, 0);
+    await minute();
+    await withoutFigures();
+    expect(screen.queryByTestId('subscriptions.empty')).toBeNull();
+    // what has a read of its own stays
+    expect(screen.getByTestId('subscriptions.hours')).toBeVisible();
+    repair();
+    await minute();
+    expect(screen.getByTestId('subscriptions.empty')).toBeVisible();
+    expect(screen.queryByTestId('subscriptions.load-failed')).toBeNull();
+    expect(screen.queryByTestId('subscriptions.all.link')).toBeNull();
+    expect(screen.getByTestId('subscriptions.add')).toBeVisible();
+  });
+
+  it("takes the warning of an organization's away while its number cannot be read again, never the way there", async () => {
+    byMinutes();
+    const { t } = await adminWorld();
+    setPhase(t.store, 'unlocked');
+    t.client.on(SUMMARY, () => answer(NOW, variant(NOW, [sub(id(1))])));
+    across(t as CredWorld, 1, 1);
+    mount(t, PAGES, '/subscriptions');
+    await screen.findByTestId('subscriptions.overview.figures');
+    expect(await screen.findByTestId('subscriptions.waiting.orgs')).toBeVisible();
+    t.client.on(ACROSS, () => {
+      throw new HubError('unavailable', 503);
+    });
+    // the counters have a round and a throttle of their own (`OTHER_ORGS_MS`, `SUMMARY_MS`)
+    await minute();
+    const plain = await screen.findByTestId('subscriptions.orgs.link', {}, { timeout: 3000 });
+    expect(plain).toHaveAttribute('href', '/subscriptions/orgs');
+    expect(screen.queryByTestId('subscriptions.waiting.orgs')).toBeNull();
+    expect(screen.queryByTestId('subscriptions.load-failed')).toBeNull();
+    across(t as CredWorld, 1, 1);
+    await minute();
+    expect(await screen.findByTestId('subscriptions.waiting.orgs', {}, { timeout: 3000 })).toBeVisible();
+    expect(screen.queryByTestId('subscriptions.orgs.link')).toBeNull();
   });
 
   it.each([

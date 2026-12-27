@@ -963,12 +963,15 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
   A number the page does not know - from an older hub, or while the summary failed - is left out, never counted from rows: the link then reads "Go to the list of subscriptions".
   Beside it an active admin of an organization, while the hub has `org_subscriptions` on, has the plain link "Subscriptions of your organizations" (`subscriptions.orgs.link`) to `/subscriptions/orgs`, also while none of them waits, because the notices of the organizations stand there.
   Without a listed subscription there is no card; such an admin then gets both links as well, the one to the list without a number, "Go to the list of subscriptions".
-  While the summary failed there is no card either; below the reason and "Reload" stand the link to the list without a number, for such an admin the one to the organizations' subscriptions, and "Add subscription" (`subscriptions.add`).
+  While the newest read of the summary failed, the reason and "Reload" stand above, then "Add subscription" (`subscriptions.add`), the link to the list without a number and for such an admin the one to the organizations' subscriptions.
+  Figures of an earlier read stay in the card with their time, as on the start page, and the two links stand there; without an earlier read there is no card.
+  Nothing of an earlier read asks for an action or counts the list: "Action needed" and the "action needed" of a category are absent, and a reader whose earlier answer held no subscription is not told that there is none.
+  This holds until the next good read, also while "Reload" waits for its answer, so no old number comes back in between.
   While subscriptions wait for the user's login or check, "Action needed: {n}" (`subscriptions.waiting.link`) stands right below the heading, outside the card, and leads straight to exactly them (`/subscriptions/all?waiting=1`); none waits, no line.
   Its number is the hub's `count` of `owner_requests` of the page's summary: the own ones, which are the rows of that list.
   While an organization's subscription waits for its admin (ADR-1892), "Subscriptions of your organizations need action" (`subscriptions.waiting.orgs`) stands in the same red and leads to `/subscriptions/orgs`, in place of the plain link, also while the figures load or failed.
   Whether one waits says the hub's `org_subscription_requests` of `GET /v1/me/attention/summary` alone; the page compares no two counters.
-  A number that is not known (the read failed, an older hub) warns of nothing: that hint is absent, and the plain links stay.
+  A number that is not known (its newest read failed, an older hub) warns of nothing: that hint is absent, and the plain links stay.
   The overview reads the hub's summary and no list: neither `GET /v1/me/subscriptions` nor a record, and it stores no address.
   One exception: for the holder of the role `operator` with a granted organization the hub matches a token file to the record of its name by the keys of the sealed names, so for that holder the overview reads and opens the list as well (`useNamedSummary`); otherwise its totals would differ from those of the list.
   Directly
@@ -1002,12 +1005,14 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
   An active admin finds the link to that page beside "Add subscription" (`subscriptions.orgs.link`), because an address from outside such as `/subscriptions?waiting=1` leads to this list also when an organization's subscription waits.
   The rows are ONE windowed list (`subscriptions.all`, §12.4), one row per subscription, own ones and those of other owners alike, that loads while the reader scrolls, without a control "show more" and without numbered pages.
   A row shows the name, "usable" or "not usable" (or "view only", "not verifiable", what it needs, "no data", "not measured yet") with the time to its reset or until it is usable again, the share left as a bar with "net 23.5% free" and its (i), and its row menu; a click on the name opens its windows and facts (level 3 below).
+  Its facts are status, note, use, listed, provider, plan and changed; the provider is the one the hub names for its figures, by which the list filters.
   The row menu holds the one login or check the subscription asks for ("Log in now", "Check now") and, for one of another owner, "Copy ID" (C9); a row without either has no menu.
   A row of another owner's subscription says through which organization it is usable ("Shared with the organization <name>") or that it is of the operator's pool.
   The search looks through the names and stays in the state of the page, never in the address, because the names are e-mail addresses (`localSearch`, C4).
   "Sort by" (`?sort=`): "alphabetical" (the default, by name), "least free", "usable again" (the two orders of the hub), "most free", "next reset" and "state".
   In every order the own ones come first, then those of other owners by organization, the operator's pool last, as the agent tool lists them ([ADR-703](../adr/703-subscriptions-my-tasks-may-use.md)).
   The filters: "Action needed" (`?waiting=1`), the category (`?category=`) and the provider (`?provider=`), the last two only while there is more than one to choose from or one is chosen.
+  While the page lists nothing (no subscription, a read that runs or failed), the chosen filters alone stand, each with its chip, and "Reset".
   A search, a filter or an order changes no figure and no (i): they stay the hub's.
   The rows that need something are every row that asks its owner for a login or a check, also when it has a figure (one the provider refused, the own subscription only once it has a reading), and a row the platform logs in again by itself while it has no figure.
   A refused subscription has the figure 0 % until a new login or, for a further record whose block is not confirmed, until a reading or an answered request shows its current version works.
@@ -1022,7 +1027,8 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
   A subscription the hub names there that the browser cannot verify stands in that list as "not verifiable", without an action.
   With an older hub, which sends no `owner_requests`, they are the rows whose status asks their owner (`asksOwner`).
   ADR-1892 (switch `org_subscriptions`): the organizations' subscriptions that wait for a login or check are a list of their own for an active admin, `/subscriptions/orgs` ("Organization subscriptions that need action", `OrgSubscriptionsScreen`, a `FullListPage` with the list `subscriptions.org-waiting`).
-  It has the way back to the overview, a search over the addresses, the names the admins gave and the organizations (in the state of the page, as above), "Sort by" ("longest waiting", the default, and "alphabetical") and, with more than one organization, the filter of it (`?org=`).
+  It has the way back to the overview, a search over the addresses, the names the admins gave and the organizations (in the state of the page, as above), "Sort by" ("longest waiting", the default, and "alphabetical") and, with more than one organization or a chosen one, the filter of it (`?org=`).
+  A chosen organization of which the reader is no admin any more stays chosen as "Not available" / "Nicht verfügbar", never as its ID; no row matches it, and "Reset" leads back to the others.
   Its rows are exactly the subscriptions the hub names in `owner_requests` of `GET /v1/orgs/{org}/subscriptions`, the cases the tile "Needs a decision" adds for the admin, and after them each record whose address could not be stored for the members, which waits for nothing.
   A row is titled with the address, opened with the organization's key, and shows its own name, its organization, what it needs, since when and its actions (`OrgEntryRow` of `ui/subscriptions/OrgSubscriptions.tsx`).
   What concerns the records of an organization as a whole stands above the list as a notice per organization that has something to say (`OrgNotices`): a failed read of its subscriptions with its reason, a rotation that is due, open signature checks and addresses that could not be stored for the members.

@@ -1164,6 +1164,28 @@ describe('the page', () => {
     }
   });
 
+  it.each([
+    ['?category=view', ['Category: View only']],
+    ['?provider=openai', ['Provider: ChatGPT']],
+    ['?waiting=1', ['Action needed: Waiting for your login or check']],
+    ['?category=workspace&provider=claude', ['Category: DFX Workspace', 'Provider: Claude']],
+  ])('keeps the chosen filters shown and resettable while there is no subscription at all: %s', async (search, chips) => {
+    const t = await world();
+    t.client.on(LIST, () => ({ subscriptions: [] }));
+    summary(t, answer(NOW, variant(NOW, [])));
+    const { router } = mount(t, ALL, `/subscriptions/all${search}`);
+    expect(await screen.findByTestId('subscriptions.empty')).toBeVisible();
+    expect(screen.getAllByTestId('calm.filter.chip').map((chip) => chip.textContent)).toEqual(chips);
+    // nothing to search and to order, and no filter beyond the chosen ones
+    expect(screen.queryByRole('searchbox')).toBeNull();
+    expect(screen.queryByTestId('subscriptions.all.sort')).toBeNull();
+    expect(screen.getAllByTestId('calm.filter.select')).toHaveLength(chips.length);
+    fireEvent.click(screen.getByTestId('calm.filter.reset'));
+    await waitFor(() => expect(router.state.location.search).toBe(''));
+    expect(screen.queryByTestId('calm.filter')).toBeNull();
+    expect(screen.getByTestId('subscriptions.empty')).toBeVisible();
+  });
+
   it('names the use of a subscription shared with several organizations by their number', async () => {
     const t = await fullWorld();
     await serveRecord(t, 5, { ...SUBSCRIPTION, name: 'Gamma', use: { pool: true, orgs: [t.org, id(90)] } });
@@ -1366,6 +1388,7 @@ describe('the page', () => {
       ['note', '—'],
       ['use', 'own sessions'],
       ['listed', 'listed'],
+      ['provider', 'Claude'],
       ['plan', '—'],
       ['changed', '5 min ago'],
     ]);
@@ -1373,7 +1396,7 @@ describe('the page', () => {
       within(account(id(2)))
         .getAllByRole('term')
         .map((term) => term.textContent),
-    ).toEqual(['Status', 'Note', 'Use', 'Listed', 'Plan', 'Changed']);
+    ).toEqual(['Status', 'Note', 'Use', 'Listed', 'Provider', 'Plan', 'Changed']);
     // the own subscription is changed in the credentials section, a further one on "Manage subscriptions" (ADR-642)
     expect(own.getByTestId('subscriptions.account.manage')).toHaveAttribute(
       'href',
@@ -1387,6 +1410,7 @@ describe('the page', () => {
       ['note', 'night shifts'],
       ['use', 'pool, 1 organization'],
       ['listed', 'listed'],
+      ['provider', 'Claude'],
       ['plan', '—'],
       ['changed', '5 min ago'],
     ]);
@@ -1415,6 +1439,7 @@ describe('the page', () => {
       ['note', '—'],
       ['use', 'pool'],
       ['listed', 'listed'],
+      ['provider', 'Claude'],
       ['plan', '—'],
       ['changed', '5 min ago'],
     ]);
@@ -1426,6 +1451,7 @@ describe('the page', () => {
       ['note', '—'],
       ['use', '—'],
       ['listed', 'listed'],
+      ['provider', 'Claude'],
       ['plan', '—'],
       ['changed', '—'],
     ]);
@@ -1435,11 +1461,12 @@ describe('the page', () => {
       ['note', '—'],
       ['use', 'pool'],
       ['listed', 'token file'],
+      ['provider', 'Claude'],
       ['plan', 'usable'],
       ['changed', '—'],
     ]);
     expect(within(account('operator:team-a')).queryByTestId('subscriptions.account.manage')).toBeNull();
-    expect(facts('operator:team-b')[4]).toEqual(['plan', 'later']);
+    expect(facts('operator:team-b')[5]).toEqual(['plan', 'later']);
     expect(within(account('operator:team-b')).getByTestId('subscriptions.account.none')).toHaveTextContent(
       'not measured yet',
     );
@@ -2558,6 +2585,54 @@ describe('the (i) of every figure (2026-12-02), with the numbers of the hub', ()
     fireEvent.click(within(why).getByTestId('subscriptions.section.why.close'));
   });
 
+  it.each([
+    [
+      'en',
+      '1,234 subscriptions',
+      'usable now: 1,100 of 1,200',
+      '1,034 not verifiable',
+      'action needed: 1,002',
+      '÷ 1,150 =',
+      'not measured yet: 1,050',
+    ],
+    [
+      'de',
+      '1.234 Abos',
+      'jetzt nutzbar: 1.100 von 1.200',
+      '1.034 nicht prüfbar',
+      'Handlung nötig: 1.002',
+      '÷ 1.150 =',
+      'noch nicht gemessen: 1.050',
+    ],
+  ] as const)(
+    'writes the numbers of a total above 1,000 as the language does: %s',
+    async (language, total, usable, unverifiable, asking, sum, left) => {
+      const t = await world();
+      const one = sub(id(1), { measured_at: iso(FRESH), state: 'usable', figure: figure(70, true) });
+      // no answer the hub sends (`unchecked`): the counts of thousands beside one row, for how they are written
+      const counts = {
+        headline: headline(70, 1150, FRESH),
+        total: 1234,
+        counted: 1200,
+        usable: 1100,
+        unverifiable: 1034,
+        asking: 1002,
+        left_out: { unverifiable: 0, unmeasured: 1050, unreadable: 0, 'no-figure': 0 },
+      };
+      const many = { sections: [section('workspace', [part(id(1), 70)], counts)] };
+      summary(t, unchecked(NOW, variant(NOW, [one], many)));
+      const [line] = await openedTotals(t, language);
+      const said = (name: string) => within(line!).getByTestId(`subscriptions.section.${name}`);
+      expect(said('total')).toHaveTextContent(total);
+      expect(said('usable')).toHaveTextContent(usable);
+      expect(said('unverifiable')).toHaveTextContent(unverifiable);
+      expect(said('asking')).toHaveTextContent(asking);
+      const why = explain(said('why'));
+      expect(within(why).getByTestId('subscriptions.why.sum')).toHaveTextContent(sum);
+      expect(texts(why, 'subscriptions.why.left')).toEqual([left]);
+    },
+  );
+
   it('explains the total of "View only" and, with "Fable", only the rule of the figures it counts', async () => {
     const t = await world();
     await serveRecord(t, 1, { ...SUBSCRIPTION, name: 'Look', use: { pool: false, orgs: [] } });
@@ -2814,6 +2889,24 @@ describe('the (i) of every figure (2026-12-02), with the numbers of the hub', ()
     expect(screen.getByTestId('calm.filter.chip')).toHaveTextContent('Provider: ChatGPT');
     fireEvent.click(screen.getByTestId('calm.filter.reset'));
     expect(shownKeys()).toEqual([id(1), id(2)]);
+    // each one names its provider in its details, in both languages
+    for (const [language, label] of [
+      ['en', 'Provider'],
+      ['de', 'Anbieter'],
+    ] as const) {
+      cleanup();
+      mount(t, ALL, '/subscriptions/all', language);
+      await openedRows();
+      for (const [key, provider] of [
+        [id(1), 'Claude'],
+        [id(2), 'ChatGPT'],
+      ] as const) {
+        toggle(account(key), true);
+        expect(fact(key, 'provider')).toBe(provider);
+        const terms = within(account(key)).getAllByRole('term');
+        expect(terms.map((term) => term.textContent)).toContain(label);
+      }
+    }
   });
 });
 

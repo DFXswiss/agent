@@ -136,6 +136,7 @@ The user decided (2026-12-03):
    The web reads `mine`, `tasks` and `tasks_truncated` of the list no more; the agent tool keeps them (§5).
    Nothing
    is shown twice (06-web.md §12.3b).
+   Amended 2026-12-26: the rows (levels 2 and 3) stand on `/subscriptions/all`, after the own ones in one list without groups, and each names its organization or the pool; "My subscriptions" keeps the totals ([ADR-796](796-calm-pages.md) section 13).
 5. **Agent tool.**
    `subscriptions list` gives `shared` beside `subscriptions` (label, use, the last reading as for an
    own one without the device, state, `mine`, `tasks`, `tasks_truncated`); `subscriptions summary` and `subscriptions history` show the hub's figures, which

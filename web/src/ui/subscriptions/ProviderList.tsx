@@ -1,10 +1,9 @@
-// The totals and the single subscriptions of "My subscriptions" in three levels (rule E-30, KOR-68, ADR-091 section 3;
-// 2026-11-30: "ganz oben total nutzbar, zum beispiel 10 Abos, netto 30% noch frei / dann klick ich drauf und ich sehe
-// die info pro abo / dann klick ich drauf und ich sehe die details mit 5h und 7d aufschlüsselung"). Everything shows
+// The totals and the single subscriptions of "My subscriptions" in three levels (rule E-30, KOR-68, ADR-091 section 3):
+// the totals, each subscription with its one figure, and its windows of 5 hours and 7 days on a click. Everything shows
 // what is LEFT ("free"), coloured by it.
-// Every figure is the hub's (`core/subscriptions/summary.ts`, ADR-091 sections 3b-3d as of 2026-12-04).
+// Every figure is the hub's (`core/subscriptions/summary.ts`, ADR-091 sections 3b-3d).
 // 1. The totals (`CategoryTotals`), on the overview `/subscriptions` alone (ADR-796 section 13): ONE line
-//    per category (2026-12-02: "DFX Workspace" and "View only", by the use) – how many subscriptions ("10
+//    per category ("DFX Workspace" and "View only", by the use) – how many subscriptions ("10
 //    subscriptions"), "net 30% free" with a bar – the mean of the one figure of its subscriptions (unreadable ones
 //    counted apart; in "DFX Workspace" one only to look at not counted) –, "usable now: x of y" and the next release
 //    (both without the ones only to look at). A category with more than one provider has a line per provider below.
@@ -17,20 +16,21 @@
 //    9.14) is named "not verifiable" with its code and why – never a nameless usable subscription – and is in no total
 //    of the first level (counted apart as "n not verifiable"). One of another owner the user's sessions may use
 //    (ADR-703, `source` `shared`) says through which organization or that it is of the operator's pool (ADR-754,
-//    `sharedOrg`), is titled with its e-mail address like every own one (`title` of `texts.ts`: owner order of
-//    2026-12-23, the address sealed for the organization's members), has "Copy ID" in its menu (no ID on the page,
-//    ADR-796 C9) and offers no change; its details link to "Who used how much", the one place of the user's own use and
-//    tasks on it (rule E-61).
+//    `sharedOrg`), is titled with its e-mail address like every own one (`title` of `texts.ts`; the address is sealed
+//    for the organization's members, ADR-1892 section 6c), has "Copy ID" in its menu (no ID on the page, ADR-796 C9)
+//    and offers no change; its details link to "Who used how much", the one place of the user's own use and tasks on it
+//    (rule E-61).
 // 3. A click on a subscription opens its details: the counted windows one by one (`factors`: 5 hours, week; a token
 //    file its binding one), each with what is left, a bar and its reset as time of day and time to it, and the source
-//    and age of its measurement; also what the table showed before it was removed (2026-12-02: every piece of
-//    information once): status, note, use, listed, plan and changed, and the way to the page where it is renamed,
-//    noted, its use set, logged out and removed ("Manage subscriptions", ADR-642).
+//    and age of its measurement; also its facts, each once: status, note, use, listed, provider, plan and changed, and
+//    the way to the page where it is renamed, noted, its use set, logged out and removed ("Manage subscriptions",
+//    ADR-642).
 // Every figure has its (i) (`Why`): how exactly it is computed, with the numbers of its line. A row opens and closes
 // with a button (`aria-expanded`), so the buttons of a line – its (i), its login, its menu – are not nested in another
 // control. Nothing missing is shown as 0 %.
 import { type ReactNode, useId, useState } from 'react';
 import { Link } from 'react-router-dom';
+import { formatNumber } from '../../core/i18n';
 import {
   asksOwner,
   freeLevel,
@@ -98,7 +98,7 @@ function Triangle({ open }: { readonly open: boolean }) {
 }
 
 /**
- * What a subscription that needs something shows instead of "not readable" (2026-12-01): what is to be done, the button
+ * What a subscription that needs something shows instead of "not readable": what is to be done, the button
  * to it and since when – "Login needed – log in now · for 13 h" – and below why (the cause, what stops the platform).
  * The platform at work (`renewing`) has no button. Used by the overview's subscriptions and the home page's
  * "Needs your decision".
@@ -266,18 +266,18 @@ function AccountWindow({
 }
 
 /** Who may use a subscription besides its owner: own sessions, the pool, organizations, or "measure only". */
-function sharing(t: ReturnType<typeof useTexts>['t'], row: SubscriptionRow): string {
+function sharing({ t, locale }: Pick<ReturnType<typeof useTexts>, 't' | 'locale'>, row: SubscriptionRow): string {
   if (row.use === null) return '—';
   if (row.use === 'own') return t('subscriptions.use.own');
   const parts = [
     ...(row.use.pool ? [t('subscriptions.use.pool')] : []),
     ...(row.use.orgs.length === 1 ? [t('subscriptions.use.orgs.one')] : []),
-    ...(row.use.orgs.length > 1 ? [t('subscriptions.use.orgs', { n: row.use.orgs.length })] : []),
+    ...(row.use.orgs.length > 1 ? [t('subscriptions.use.orgs', { n: formatNumber(row.use.orgs.length, locale) })] : []),
   ];
   return parts.length === 0 ? t('subscriptions.use.measure') : parts.join(', ');
 }
 
-/** One fact of a subscription on its third level of the page (what the table showed before, 2026-12-02). */
+/** One fact of a subscription on its third level of the page. */
 function Fact({ name, children }: { readonly name: string; readonly children: ReactNode }) {
   const { t } = useTexts();
   return (
@@ -325,7 +325,7 @@ export function Account({
   /** The row menu (`SubscriptionRows.tsx`). */
   readonly menu: ReactNode;
 }) {
-  const { t, age, title, detail, netText, statusText } = useTexts();
+  const { t, locale, age, title, detail, netText, statusText } = useTexts();
   const when = useWhen();
   const { open, button, id } = useOpen();
   const { row, account } = entry;
@@ -480,8 +480,10 @@ export function Account({
               {/* the status where the line does not say it already (its need, or in place of the figure) */}
               {row.need === null && none !== 'status' && <Fact name="status">{statusText(row)}</Fact>}
               <Fact name="note">{row.note ?? '—'}</Fact>
-              <Fact name="use">{sharing(t, row)}</Fact>
+              <Fact name="use">{sharing({ t, locale }, row)}</Fact>
               <Fact name="listed">{t(`subscriptions.source.${row.source}`)}</Fact>
+              {/* the provider the hub names for its figures, by which the list filters (`?provider=`) */}
+              <Fact name="provider">{providerName(account.provider)}</Fact>
               <Fact name="plan">{row.state ?? '—'}</Fact>
               <Fact name="changed">{row.changedAt === null ? '—' : age(row.changedAt, now)}</Fact>
             </dl>
@@ -530,6 +532,9 @@ interface TotalsView {
   readonly now: number;
   /** The switch "Fable" of the variant the totals come from (their (i) names the windows every figure combines). */
   readonly fable: boolean;
+  /** Whether the totals are of the newest read. After a failed one the figures stay, but none asks for an action: the
+   *  subscription may be logged in by now. */
+  readonly current: boolean;
 }
 
 /**
@@ -560,12 +565,13 @@ function TotalLine({
   readonly only: boolean;
   readonly attributes: Readonly<Record<`data-${string}`, string>>;
 }) {
-  const { t, age, release, netText } = useTexts();
+  const { t, locale, age, release, netText } = useTexts();
   const { now } = view;
+  const count = (value: number) => formatNumber(value, locale);
   const measured = totals.parts.some((part) => (view.found.get(part.key)?.measuredAt ?? null) !== null);
   // how many of them ask their owner to act (a login or a check for humans), and below how many it holds: the hub's
-  // numbers (SUB-OVERVIEW-COUNTS), none named while an older hub sends none
-  const asking = totals.asking ?? 0;
+  // numbers (SUB-OVERVIEW-COUNTS), none named while an older hub sends none or the newest read failed (`current`)
+  const asking = view.current ? (totals.asking ?? 0) : 0;
   const headlineAt = totals.headline?.measuredAt ?? null;
   // the line stands for every subscription it holds, never for one of them (one may carry its name)
   const total =
@@ -573,7 +579,7 @@ function TotalLine({
       ? null
       : totals.total === 1
         ? t('subscriptions.total.one')
-        : t('subscriptions.total.many', { n: totals.total });
+        : t('subscriptions.total.many', { n: count(totals.total) });
   return (
     <div className="border-b border-gray-200 last:border-b-0" data-testid={prefix} {...attributes}>
       <div className={`${GRID} py-2`} data-testid={`${prefix}.summary`}>
@@ -598,18 +604,18 @@ function TotalLine({
               data-testid={`${prefix}.usable`}
               data-usable={totals.usable}
             >
-              {t('subscriptions.usable', { n: totals.usable, total: totals.counted })}
+              {t('subscriptions.usable', { n: count(totals.usable), total: count(totals.counted) })}
             </span>
           )}
           {/* subscriptions that do not verify are never "usable" and in no count: named apart (ADR-082 §9.14) */}
           {totals.unverifiable > 0 && (
             <span className="shrink-0 text-xs font-semibold text-red-800" data-testid={`${prefix}.unverifiable`}>
-              {t('subscriptions.unverifiable.count', { n: totals.unverifiable })}
+              {t('subscriptions.unverifiable.count', { n: count(totals.unverifiable) })}
             </span>
           )}
           {asking > 0 && (
             <span className="shrink-0 text-xs font-semibold text-red-800" data-testid={`${prefix}.asking`}>
-              {t('subscriptions.asking', { n: asking })}
+              {t('subscriptions.asking', { n: count(asking) })}
             </span>
           )}
           {totals.nextRelease !== null && (

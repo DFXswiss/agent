@@ -8,7 +8,8 @@
 // - Above it what concerns an organization's records as a whole (`OrgNotices`): a rotation that is due, signatures the
 //   hub has not checked yet, addresses that were not stored, a read that failed.
 // - The search over the titles, names and organizations (in the state of the page only, never in the address: the titles
-//   are e-mail addresses), "Sort by" (`?sort=`) and, with more than one organization, the filter of it (`?org=`).
+//   are e-mail addresses), "Sort by" (`?sort=`) and, with more than one organization or a chosen one, the filter of it
+//   (`?org=`). One the reader is no admin of any more stays chosen as "Not available", without rows, until "Reset".
 //
 // The list `/subscriptions/manage/all?org=<id>` is another one: every subscription of ONE organization to manage it. It
 // has neither the hub's set of the waiting ones nor these notices.
@@ -17,6 +18,7 @@ import { Navigate, useLocation } from 'react-router-dom';
 import '../../../core/i18n/lazy/subscription-login';
 import type { FilterDef } from '../../calm/FilterBar';
 import { FullListPage, type SortDef } from '../../calm/FullListPage';
+import { useQueryParam } from '../../calm/useQuery';
 import { useNow } from '../../countdown/useNow';
 import { useStore } from '../../hooks/useStore';
 import { useAppEnv } from '../../shell/context';
@@ -79,19 +81,23 @@ function OrgList() {
     ],
     [t, locale],
   );
-  const filters = useMemo<readonly FilterDef[]>(
-    () =>
-      names.length < 2
-        ? []
-        : [
-            {
-              key: ORG_KEY,
-              label: t('subscription-login.org.filter'),
-              options: names.map(([value, name]) => ({ value, label: name === '' ? t('orgs.unnamed') : name })),
-            },
-          ],
-    [t, names],
-  );
+  const [chosen] = useQueryParam(ORG_KEY);
+  const filters = useMemo<readonly FilterDef[]>(() => {
+    // a chosen organization whose admin the reader is no longer stays the choice, named in words (never its ID): no row
+    // matches it, and its chip and "Reset" lead back to the others
+    const gone = chosen !== '' && !names.some(([value]) => value === chosen);
+    if (names.length < 2 && chosen === '') return [];
+    return [
+      {
+        key: ORG_KEY,
+        label: t('subscription-login.org.filter'),
+        options: [
+          ...names.map(([value, name]) => ({ value, label: name === '' ? t('orgs.unnamed') : name })),
+          ...(gone ? [{ value: chosen, label: t('subscription-login.org.filter.gone') }] : []),
+        ],
+      },
+    ];
+  }, [t, names, chosen]);
   // "nothing waits" only once every organization was read and none has a signature the hub still has to check
   const nothing = list.orgs.every(({ state }) => state?.kind === 'ready' && state.found.unchecked === 0);
   return (

@@ -426,6 +426,7 @@ describe('the rows and the notices of an organization (ADR-1892)', () => {
 
 describe('the page as a full list (ADR-796 section 13)', () => {
   const SECOND_ORG = '0190f000-0000-7000-8000-0000000000e7';
+  const THIRD_ORG = '0190f000-0000-7000-8000-0000000000e8';
   const count = () => screen.getByTestId('orgsubs.count');
 
   it('is one list with its title, the way back, its count, its search and its order', async () => {
@@ -478,6 +479,45 @@ describe('the page as a full list (ADR-796 section 13)', () => {
     fireEvent.click(screen.getByTestId('calm.filter.reset'));
     await waitFor(() => expect(keys()).toHaveLength(4));
   });
+
+  it.each([
+    ['two others', 'en', [THIRD_ORG], 'Organization: Not available', [A, B, C, D]],
+    ['one other', 'en', [], 'Organization: Not available', [A, B, C]],
+    ['one other, in German', 'de', [], 'Organisation: Nicht verfügbar', [A, B, C]],
+  ] as const)(
+    'keeps the chosen organization while the right to it is lost, without rows and with "Reset": %s remain',
+    async (_, language, others, label, all) => {
+      const { t, answer } = await orgWorld();
+      const admin = (...orgs: readonly string[]) =>
+        setProfile(t.store, {
+          orgs: orgs.map((org_id) => ({ org_id, role: 'admin', private: org_id === t.org, default_wg: t.wg })),
+        });
+      for (const org of [SECOND_ORG, THIRD_ORG]) {
+        setLog(t.store, org, t.world.log!);
+        t.client.on(`GET /v1/orgs/${org}/subscriptions`, () => ({
+          ...answer,
+          rotation_due: false,
+          owner_requests: { count: 1, subscriptions: [D] },
+        }));
+      }
+      admin(t.org, SECOND_ORG, ...others);
+      const { router } = open(t, `${PATH}?org=${SECOND_ORG}`, language);
+      await waitFor(() => expect(keys()).toEqual([D]));
+      act(() => admin(t.org, ...others));
+      const chip = () => screen.getByTestId('calm.filter.chip');
+      await waitFor(() => expect(chip()).toHaveTextContent(label));
+      // neither the ID in the open nor the entries of the ones that remain
+      expect(screen.getByTestId('orgsubs').textContent).not.toMatch(/[0-9a-f]{8}-[0-9a-f]{4}-/);
+      await waitFor(() => expect(count()).toHaveAttribute('data-count', '0'));
+      expect(keys()).toEqual([]);
+      expect(screen.getByTestId('orgsubs.none')).toBeVisible();
+      expect(screen.getByTestId('calm.filter.select')).toHaveValue(SECOND_ORG);
+      fireEvent.click(screen.getByTestId('calm.filter.reset'));
+      await waitFor(() => expect([...keys()].sort()).toEqual(all));
+      expect(router.state.location.search).toBe('');
+      expect(screen.queryByTestId('calm.filter.chip')).toBeNull();
+    },
+  );
 
   it('says that it loads until every organization is read, never that nothing waits', async () => {
     const { t, answer } = await orgWorld();

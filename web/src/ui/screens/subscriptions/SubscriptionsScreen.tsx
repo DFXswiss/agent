@@ -17,7 +17,9 @@
 //   number, straight to exactly them (`/subscriptions/all?waiting=1`). Beside it, while some of an organization wait for
 //   the reader as its admin (ADR-1892), the way to those (`/subscriptions/orgs`). Both numbers are the hub's own
 //   (`WaitingPlaces`); one that is not known gives no hint, only the plain way to the list.
-// - While the figures cannot be read, both ways and "Add subscription" stand all the same, without a number.
+// - While the newest read of the figures failed, both ways and "Add subscription" stand all the same, without a number.
+//   Figures of an earlier read stay in the card with their time, below the reason and "Reload"; nothing of them asks for
+//   an action ("Action needed", the "action needed" of a category) and nothing says that there is no subscription.
 // - Without a listed subscription no card; an admin of an organization finds both ways here too: what concerns the
 //   organization's subscriptions as a whole stands on their page also while none of them waits (`OrgNotices`).
 // - An address that named something of the list while it stood here (`?login=`, `?waiting=`, `?sort=`, `?list=`) leads to
@@ -202,8 +204,14 @@ function Availability({
         <Figures state={state} variant={variant} />
         {/* how many tasks the pause by urgency holds now, per organization, and its thresholds (ADR-1148 7.3) */}
         <UrgencyHoldsLine holds={state.read.summary?.urgencyHolds ?? null} />
-        <CategoryTotals sections={variant.sections} found={state.found} now={now} fable={fable} />
-        <Ways state={state} total={variant.total} />
+        <CategoryTotals
+          sections={variant.sections}
+          found={state.found}
+          now={now}
+          fable={fable}
+          current={!state.failed}
+        />
+        <Ways state={state} total={state.failed ? null : variant.total} />
         {children}
       </div>
     </Card>
@@ -309,21 +317,27 @@ function OverviewPage() {
           admin's organization, ADR-1892) */}
       <WaitingLinks waiting={state.waiting} fable={fable} />
       <SubscriptionsLoadState {...state.load} />
-      {/* the figures failed: what needs none of them stays, the ways without a number */}
-      {variant === null && state.load.error !== null && (
+      {/* the newest read of the figures failed: what needs none of them stands, the ways without a number (those of the
+          card in the card, whose figures stay with their time) */}
+      {state.failed && (
         <>
           <AddLink />
-          <Ways state={state} total={null} />
+          {!card && <Ways state={state} total={null} />}
         </>
       )}
       {variant !== null && !card && (
         <>
-          <p className="text-gray-700" data-testid="subscriptions.empty">
-            {t('subscriptions.empty')}
-          </p>
-          <AddLink />
-          {state.admin && <Ways state={state} total={0} />}
-          <UrgencyHoldsLine holds={state.read.summary?.urgencyHolds ?? null} />
+          {/* an earlier answer without a subscription says nothing about now */}
+          {!state.failed && (
+            <>
+              <p className="text-gray-700" data-testid="subscriptions.empty">
+                {t('subscriptions.empty')}
+              </p>
+              <AddLink />
+              {state.admin && <Ways state={state} total={0} />}
+              <UrgencyHoldsLine holds={state.read.summary?.urgencyHolds ?? null} />
+            </>
+          )}
           {/* the page lists no subscription (no course): the token use per hour of other people's subscriptions, with
               the range switch of its own (SUB-HOURS), open like the charts of a page with subscriptions; the page's
               only chart, so no section of its own around it */}
@@ -340,7 +354,8 @@ function OverviewPage() {
             use={use}
             foresee={foresee}
             onForesee={setForesee}
-            attention={countsNeedAttention(workspaceOf(variant), state.waiting)}
+            // by the numbers as last read: a failed read and the next good one never reopen a section the reader closed
+            attention={countsNeedAttention(workspaceOf(variant), state.last)}
           />
         </Availability>
       )}
