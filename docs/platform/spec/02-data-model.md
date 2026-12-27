@@ -2683,7 +2683,7 @@ The backup exports none of them: a restored hub projects its audit again.
 - Table: `subscription_usage_hour`
   - Columns: (`credential_id` → `credential` ON DELETE CASCADE, `hour`, `user_id`, `session_id`) PK, `last_slot`, `requests`, `input_tokens`, `output_tokens`, `cache_read_tokens`, `cache_write_tokens` (bigint ≥ 0); index (`user_id`, `credential_id`, `hour`)
   - Notes: the sums of `subscription_usage` per UTC hour (ADR-103 §6, hub migration `20261225031248_subscription_usage_hour`), added by a trigger of that table with every insert and update;
-    read for the running windows of `shared` of `GET /v1/me/subscriptions`.
+    read for the running windows of `shared` of `GET /v1/me/subscriptions` and for the spans of `GET /v1/me/subscriptions/usage`.
 - Table: `subscription_usage_hour_fill`
   - Columns: `id` PK (1), `filled_from`, `filled_to`
   - Notes: one row, from which hour on the sums are complete, moved by the job `subscriptions.fill_usage_hours`; no row: it has not started, and every hour is read from the five-minute rows.

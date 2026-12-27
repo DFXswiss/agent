@@ -2,10 +2,11 @@
 
 Every hub process runs one `Bus` with one dedicated autocommit connection that listens to two channels:
 
-- `hub_events` (`agent_hub.events.notify.CHANNEL`): sent inside the storing transaction of every new event and
-  delivered at its commit, in commit order; the payload names the event (`org_id`, `scope`, `scope_id`, `scope_seq`),
-  the process reads it from `hub.event`. Every process, including the storing one, learns of every committed event
-  exactly once this way.
+- `hub_events` (`agent_hub.events.notify.CHANNEL`): one message per committed event, sent by the bus of the process
+  that stored it right after the commit (`send_events`; the storing transaction itself notifies only where no bus
+  runs, `agent_hub.events.notify`); the payload names the event (`org_id`, `scope`, `scope_id`, `scope_seq`), the
+  process reads it from `hub.event`. Every process, including the storing one, learns of every committed event this
+  way; messages of one scope may overtake each other, which `agent_hub.stream.service` puts right.
 - `hub_stream` (`STREAM_CHANNEL`): every other published frame and hint, as compact ASCII JSON
   `{"i": instance, "a": [audience kind, audience id], "f": frame, "d": data, "w": workgroup or null}`. A process
   delivers its own frames at once and skips its own messages on the bus (`i`). A frame whose text exceeds
@@ -14,7 +15,11 @@ Every hub process runs one `Bus` with one dedicated autocommit connection that l
   received the frame (same filter: workgroup, monitoring flag) or `reconcile` to the device, and the receivers pull.
 
 Messages carry identifiers, metadata and items that are signed or encrypted end to end; never plaintext content.
-Sending is asynchronous: `send` queues the text, a sender thread issues `pg_notify` in order over the hub's pool.
+Sending is asynchronous: `send` and `send_events` queue the text, a sender thread issues `pg_notify` in order over the
+hub's pool. Its transactions store nothing and a notification does not survive a crash of the database anyway, so their
+commits do not wait for the disk (`synchronous_commit` off for each alone, `NOTIFY_ALL`); and since no transaction that
+stores an event notifies in a hub process, none holds the server's one lock of notifying commits while its own commit
+goes to the disk (ADR-1191, #3300).
 When the listening connection breaks, the bus reconnects (backoff 0.2 s doubling to 5 s) and reports the gap
 (`on_gap`): notifications sent meanwhile are lost, so the process resyncs every local receiver.
 """
@@ -26,7 +31,7 @@ import json
 import logging
 import queue
 import threading
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, cast
 from uuid import UUID
@@ -49,13 +54,15 @@ READY_TIMEOUT_SECONDS = 30.0
 WAKE = ""  # the empty message: wakes listeners (stop), ignored by every process
 _AUDIENCE_KINDS = frozenset({"org", "user", "device", "all"})
 NOTIFY_ALL = (
-    "SELECT pg_notify(%s, m.text) FROM (SELECT text FROM unnest(%b::text[]) WITH ORDINALITY AS q(text, n) ORDER BY n)"
-    " AS m"
+    "SELECT pg_notify(m.channel, m.text)"
+    " FROM (SELECT pg_catalog.set_config('synchronous_commit', 'off', true) OFFSET 0) s,"
+    " (SELECT channel, text FROM unnest(%b::text[], %b::text[])"
+    " WITH ORDINALITY AS q(channel, text, n) ORDER BY n) AS m"
 )
-"""The messages of one batch of the sender (at most 100) in one statement, in their order: one round trip instead of
-one per message (ADR-1191: a page that completes 50 tasks sends about 250 frames). They are sent in one transaction as
-before, so PostgreSQL delivers them at its commit, in this order. The array goes in psycopg's binary format (`%b`):
-its text format escapes every quote of every frame's JSON with a regular expression in Python."""
+"""The messages of one batch of the sender (at most 100), each with its channel, in one statement, in their order: one
+round trip instead of one per message (ADR-1191: a page that completes 50 tasks sends about 250 frames). They are sent
+in one transaction as before, so PostgreSQL delivers them at its commit, in this order. The arrays go in psycopg's
+binary format (`%b`): its text format escapes every quote of every frame's JSON with a regular expression in Python."""
 
 
 @dataclass(frozen=True)
@@ -141,7 +148,8 @@ class Bus:
         self._connect = connect
         self._stop = threading.Event()
         self._ready = threading.Event()
-        self._queue: queue.SimpleQueue[str | None] = queue.SimpleQueue()
+        self._queue: queue.SimpleQueue[tuple[str, str] | None] = queue.SimpleQueue()
+        """The messages to send, each with its channel; None ends the sender."""
         self._threads: list[threading.Thread] = []
         self.listener_pid: int | None = None
 
@@ -166,7 +174,7 @@ class Bus:
     def stop(self, timeout: float = 5.0) -> None:
         """Stop both threads (queued messages are sent first); an empty notification wakes the listener."""
         self._stop.set()
-        self._queue.put(WAKE)
+        self._queue.put((STREAM_CHANNEL, WAKE))
         self._queue.put(None)
         for thread in self._threads:
             thread.join(timeout)
@@ -174,7 +182,12 @@ class Bus:
 
     def send(self, text: str) -> None:
         """Queue one message for `STREAM_CHANNEL`."""
-        self._queue.put(text)
+        self._queue.put((STREAM_CHANNEL, text))
+
+    def send_events(self, texts: Sequence[str]) -> None:
+        """Queue the notifications of events that are committed, in their order (`agent_hub.db.pool.HubPool.carry`)."""
+        for text in texts:
+            self._queue.put((EVENT_CHANNEL, text))
 
     def _send_loop(self) -> None:
         while True:
@@ -191,7 +204,8 @@ class Bus:
                     batch.append(following)
             try:
                 with self._pool.connection() as connection:
-                    connection.execute(NOTIFY_ALL, (STREAM_CHANNEL, batch))
+                    channels, texts = [channel for channel, _ in batch], [text for _, text in batch]
+                    connection.execute(NOTIFY_ALL, (channels, texts))
             except Exception:
                 LOG.error("live bus: %d message(s) could not be sent", len(batch), exc_info=True)
 
