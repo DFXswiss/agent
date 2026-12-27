@@ -11,7 +11,9 @@ reads it:
 - **Which** (`_DUE`): of every open release pull request `staging` -> `main` of a listed, coordinated repository the
   newest finished review of each type at exactly its present head, unless its status is written already
   (`posted_at`). A review of an older head is written when the pull request returns to that head. A failed review
-  followed by a passed one at the same head is two statuses of one name, and the newest counts.
+  followed by a passed one at the same head is two statuses of one name, and the newest counts. GitHub keeps a status
+  per commit, not per pull request, so the newest review of the head decides also when it was started from another
+  release pull request with the same head: an older result is never written after a newer one of that commit.
 - **Who writes**: the coordination executor's writer (`agent_hub.coordinator.writes.Coordination`), DFX Agent's App
   with the operation `status.release`, which writes these two statuses and nothing else (`dfx_app.provider`). While it
   is not ready, or outside production, where no provider exists, nothing is written and every result stays due.
@@ -55,14 +57,15 @@ _DUE = (
     " FROM hub.core_repo r JOIN hub.core_pull p ON p.repo_id = r.id AND p.release AND p.state = 'open'"
     " AND p.head = 'staging' AND p.base = 'main' CROSS JOIN unnest(%(types)s::text[]) AS k(type)"
     " CROSS JOIN LATERAL (SELECT f.task_id, f.state, f.posted_at FROM hub.release_review_run f"
-    " WHERE f.repo_id = p.repo_id AND f.number = p.number AND f.type = k.type AND f.head_sha = p.head_sha"
+    " WHERE f.repo_id = p.repo_id AND f.head_sha = p.head_sha AND f.type = k.type"
     " AND f.state IN ('passed', 'failed') ORDER BY f.created_at DESC, f.task_id DESC LIMIT 1) v"
     " WHERE r.org_id = ANY(%(orgs)s::uuid[]) AND r.unlisted_at IS NULL AND r.coordinated AND r.full_name IS NOT NULL"
     " AND v.posted_at IS NULL AND (%(task)s::uuid IS NULL OR v.task_id = %(task)s)"
     " ORDER BY r.full_name, p.number, k.type LIMIT %(limit)s"
 )
 """The results to write (module docstring), all or the one of `task`: the few open release pull requests
-(`core_pull_open_release`), and of each the reviews of a type, newest first (`release_review_run_newest`)."""
+(`core_pull_open_release`), and of the head of each the finished reviews of a type, newest first
+(`release_review_run_head`), whichever pull request they were started from: a status belongs to the commit."""
 SUPERSEDED = "superseded"
 """The outcome of a result that was due when the pass began and is not when its turn comes: nothing is sent."""
 _POSTED = "UPDATE hub.release_review_run SET posted_at = %s WHERE task_id = %s AND posted_at IS NULL"
@@ -124,7 +127,7 @@ def _sent(pool: Any, result: Result, writer: Any, origin: str, now: datetime) ->
     it is read again whether the result is still the newest of the present head."""
     if not writer.permits(result.org, result.repo):
         return writes.OUT_OF_SCOPE
-    if _due(pool, writer, result.task) != [result]:
+    if result not in _due(pool, writer, result.task):
         return SUPERSEDED
     outcome = str(writer.status(result, result.body(origin)))
     if outcome == machine.DONE_WRITE:

@@ -150,6 +150,31 @@ def test_a_result_of_another_head_waits_until_the_pull_request_returns_to_it(pag
     assert writer.sent == [(HEAD, CONTEXTS[RELEASE], PASS)]
 
 
+def test_the_newest_review_of_the_commit_decides_whichever_pull_request_it_is_of(page: Page) -> None:
+    """Two release pull requests of the same head, one after the other: the pass of the first never reached GitHub, the
+    newer failure of the second did. The first opens again: its older pass is not written over the failure."""
+    writer = Writer(page)
+
+    def belongs(task: str, number: int) -> None:
+        page.desk.execute("UPDATE hub.release_review_run SET number = %s WHERE task_id = %s", number, task)
+
+    first, session = page.start()
+    page.result(session)
+    belongs(first, NUMBER + 1)
+    page.desk.hub.clock.advance(MINUTE)
+    second, session = page.start()
+    page.result(session, findings=1)
+    assert run(page, writer) == {machine.DONE_WRITE: 1}
+    assert writer.sent == [(HEAD, CONTEXTS[RELEASE], FAIL)]
+    belongs(first, NUMBER)
+    belongs(second, NUMBER + 1)
+    assert run(page, writer) == {}
+    page.desk.execute("UPDATE hub.release_review_run SET posted_at = NULL")
+    assert run(page, writer) == {machine.DONE_WRITE: 1}  # the newest of the commit, also of the other pull request
+    assert [state for _head, _context, state in writer.sent] == [FAIL, FAIL]
+    assert posted(page) == [False, True]
+
+
 @pytest.mark.parametrize("change", [{"state": "closed"}, {"state": "merged"}, {"base": "staging"}, {"release": False}])
 def test_nothing_is_written_on_what_is_no_open_release(page: Page, change: dict[str, Any]) -> None:
     writer = Writer(page)

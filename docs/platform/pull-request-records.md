@@ -345,6 +345,7 @@ A release gate on GitHub cannot read the hub, so the hub writes the result of ea
   `posted_at` of the review is the time of the pass in which GitHub took it, so a restart of the hub loses none.
 - Right before each status is sent the job reads again whether its review is still the newest of the present head; an older result is not sent.
 - A status belongs to the commit: another release pull request into the same base with exactly the same head finds the result there already.
+  So the newest finished review of the commit decides, whichever pull request it was started from, and an older result is never written after a newer one.
 - DFX Agent's App writes it with the operation `status.release`, which writes these two statuses and nothing else ([ADR-1759](adr/1759-one-github-app-for-dfx-agent.md) section 3).
 
 What a gate that reads them has to do:
