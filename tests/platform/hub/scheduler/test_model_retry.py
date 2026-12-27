@@ -71,6 +71,11 @@ def test_a_stored_model_credential_continues_the_task(desk: Desk, published: Mem
     found = mains(desk, task)
     assert [(state, reason) for _, state, _, reason in found] == [("failed", None), ("requested", REASON)]
     second = found[1][0]
+    assert desk.rows(
+        "SELECT result, target_kind, target_id, detail->>'reason' FROM hub.audit WHERE action = 'session.requested'"
+        " AND session_id = %s",
+        second,
+    ) == [("ok", "session", str(second), REASON)]
     assert pending(desk, task) == {first: [first_prompt(desk, task)], second: [first_prompt(desk, task)]}
     assert hints(published, kind="session.start") == [{"type": "session.start", "session_id": second}]
     assert desk.task(task)["state"] == "starting"
