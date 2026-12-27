@@ -69,8 +69,10 @@ to the first part of the push (rule 2); the route calls it again for the next pa
    (`ItemContext.together`) is written last, the rows of one key summed and in the order of their keys, the writers in
    one fixed order (ADR-1191). When the database refuses such a row as data, the push is rolled back and run once
    more with each item writing its own rows in its savepoint (`RowsRefused`), so rule 3 rejects the item at fault
-   alone. The receipts, the audit rows and these rows go out in one pipeline (`_book`): almost none of their answers is
-   read, so they cost one wait, not one each (two with a rejected item, whose audit row needs the chain's head).
+   alone. That run takes the audit lock before its first item, so in both runs the audit lock comes before these rows:
+   a push that holds a scope head may wait for one of them, and the holder of the audit lock for that head. The
+   receipts, the audit rows and these rows go out in one pipeline (`_book`): almost none of their answers is read, so
+   they cost one wait, not one each (two with a rejected item, whose audit row needs the chain's head).
 
 `acked_through` is the stream position after the part, at most the part's last item (rule 2); only a push that is one
 part names a position beyond its items (a late copy). The returned `Outcome` holds the response, the effects to
@@ -791,8 +793,9 @@ def _book(
             if ready is not None:
                 read = send_events(push.connection, ready, now=push.now)
             push.connection.execute(RECEIPTS, receipts)
-            # the common rows after the audit lock, also when only a refused item takes it: every push that takes both
-            # takes them in this order, and none waits for the audit lock while it holds a row another push writes
+            # the common rows after the audit lock, also when only a refused item takes it. A run item by item leaves
+            # none here: its items wrote them behind the audit lock, which `process` took before the first item. So no
+            # push waits for the audit lock while it holds one of these rows
             _write_together(push)
     except DATA_REFUSALS as error:
         if ready is not None:
@@ -946,6 +949,10 @@ def process(
             raise EventsFirst  # a refused event beside other items
     # ADR-631 section 1: the rooms of the session transitions, before an item takes the audit lock
     handlers_session.prepare(push, [entry.item for entry in new])
+    if not together and len(events) < len(new):
+        # each item writes its common rows at once (`ItemContext.together`), and the item at fault gets an audit row
+        # behind them (`_book`): the audit lock before the first of these rows, the order of every push (rule 5)
+        connection.execute(WAIT_AUDIT_LOCK, (AUDIT_LOCK,))
     handled = _run_items(push, planned, parsed, phase, last=last, checked=checked is not None, unlogged=unlogged)
     outcome = handled.outcome
     if handled.receipts:
