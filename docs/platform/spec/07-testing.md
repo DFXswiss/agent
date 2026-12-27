@@ -203,7 +203,7 @@ and the agent tool.
   - Name: Execution ban and harness
   - Topology: both
   - Steps (summary): Session asked to run shell/git/tests/subagent via tools (adversary scenario); harness checked
-  - Asserted outcomes: Tools absent or denied; `session.hook` + `hook.denied` audit; harness context contains org/wg/task/session and API docs
+  - Asserted outcomes: Tools absent or denied; `session.hook` + `hook.denied` audit; the first request holds the rules and the context with org/wg/task/session and offers the operations and the reference (`e2e/platform/fixtures/session-start.json`, which a light test holds against the rendered text)
 - ID: E2E-24
   - Name: Controlled subagents
   - Topology: both

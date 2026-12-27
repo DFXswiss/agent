@@ -38,9 +38,11 @@ IMAGE = ROOT / "images" / "harness"
 SID = "01a1ee56-5e00-7003-8f1b-340691d99f03"
 TASK = "01a1ee56-5e00-7005-8f1b-340691d99f05"
 PARENT = "01a1ee56-5e00-7006-8f1b-340691d99f06"
+ORG = "01a1ee56-5e00-7001-8f1b-340691d99f01"
+WG = "01a1ee56-5e00-7002-8f1b-340691d99f02"
 FACTS = harness.context_markdown(
-    org=("01a1ee56-5e00-7001-8f1b-340691d99f01", "Example"),
-    workgroup=("01a1ee56-5e00-7002-8f1b-340691d99f02", "Default", True),
+    org=(ORG, "Example"),
+    workgroup=(WG, "Default", True),
     task=(TASK, "Fix the typo in the README of the example repository"),
     owner="Ada",
     rights="write",
@@ -361,6 +363,55 @@ def test_every_agent_kind_is_offered_the_reference(name: str) -> None:
     assert tool not in profiles.disallowed_tools(PROFILES[name])
     assert "get_reference" in codex_runtime.enabled_tools(PROFILES[name])
     assert "get_reference" in load_tools()
+
+
+# --------------------------------------------------------------------------- what the end-to-end scenarios look for
+
+E2E = ROOT / "e2e" / "platform"
+
+
+def starts(rules: harness.Rules, depth: int, name: str) -> list[str]:
+    """The text the session starts with, in every combination of the switches."""
+    given = facts(depth, PROFILES[name]), context(depth, PROFILES[name])
+    return [harness.render(rules, *given, switches=switches) for switches in COMBINATIONS]
+
+
+def expectations(value: Any) -> list[dict[str, Any]]:
+    """Every object of a scenario of the model double, whatever it is nested in."""
+    if isinstance(value, list):
+        return [found for item in value for found in expectations(item)]
+    if isinstance(value, dict):
+        return [value, *(found for item in value.values() for found in expectations(item))]
+    return []
+
+
+@pytest.mark.parametrize("name", ["none", "development"])
+def test_the_spec_of_the_execution_ban_looks_for_what_a_session_is_given(rules: harness.Rules, name: str) -> None:
+    """E2E-23 needs a VM and runs in no light check, so the list it reads is held here."""
+    expected = json.loads((E2E / "fixtures" / "session-start.json").read_text(encoding="utf-8"))
+    ids = {"org_id": ORG, "wg_id": WG, "task_id": TASK, "session_id": SID}
+    for text in starts(rules, 0, name):
+        assert [fact for fact in expected["system"] if fact.format(**ids) not in text] == []
+    assert set(expected["tools"]) <= {f"mcp__platform__{tool}" for tool in load_tools()}
+
+
+def test_the_scenarios_expect_only_what_a_session_is_given(rules: harness.Rules) -> None:
+    """Each text a scenario looks for or captures in the system prompt stands in the start of a role, whatever the
+    switches, and each platform tool it asks for exists."""
+    tools = {f"mcp__platform__{tool}" for tool in load_tools()}
+    texts = [starts(rules, depth, name) for depth, name in SESSIONS]
+    seen = 0
+    for path in sorted((E2E / "scenarios").glob("*.json")):
+        for found in expectations(json.loads(path.read_text(encoding="utf-8"))):
+            named = {tool for tool in found.get("tools_include", []) if tool.startswith("mcp__platform__")}
+            assert named <= tools, path.name
+            pattern = re.escape(found["system_contains"]) if "system_contains" in found else None
+            if found.get("source") == "system":
+                pattern = found["regex"]
+            if pattern is not None:
+                seen += 1
+                assert any(all(re.search(pattern, text) for text in role) for role in texts), f"{path.name}: {pattern}"
+    assert seen
 
 
 # ------------------------------------------------------------------------------------------------ what a text points to
