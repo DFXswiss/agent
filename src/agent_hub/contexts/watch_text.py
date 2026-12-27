@@ -4,7 +4,9 @@
 The watching device judged the title and text of a covered pull request again on every move of its head, its base, the
 base tip or GitHub's `updated_at`, and each judgement may read the rule's files, the count and the list of the changed
 files at GitHub. The hub judges the same text under the same rule already, in the facts it builds for auto-merge
-(`agent_hub.automerge.hubfacts`, the fact `wording`), so the assignment names that judgement where it holds:
+(`agent_hub.automerge.hubfacts`, the facts `wording` and `summary_both`), so the assignment names that judgement where
+it holds. Both facts count: a missing summary block holds no merge, so `wording` alone stays true, but the task is told
+of it (ADR-702, amendment of 2026-12-26):
 
 - **Kept** (`text_kept` true, `served`): the facts are `hubfacts.fresh` - built for exactly the current head without a
   failure, at most `hubfacts.MAX_AGE_S` ago and after the reader's newest change of the pull request, its base tip
@@ -41,11 +43,14 @@ COLUMNS = (
 WIDTH = 10
 JOIN = (
     " LEFT JOIN LATERAL (SELECT f.base_ref, f.head_sha, f.failure, f.built_at, f.source_read_at,"
-    " CASE WHEN f.head_sha = cp.head_sha THEN f.facts -> 'wording' END AS wording"
+    " CASE WHEN f.head_sha = cp.head_sha THEN (f.facts ->> 'wording')::boolean"
+    " AND (f.facts ->> 'summary_both')::boolean END AS wording"
     " FROM hub.core_pull_facts f WHERE f.repo_id = cp.repo_id AND f.number = cp.number AND cp.state = 'open'"
     " LIMIT 1) f ON true"
 )
-"""The kept facts of an open pull request by their key, with nothing of them but the fact `wording`."""
+"""The kept facts of an open pull request by their key, with nothing of them but whether the text keeps the whole rule:
+the facts `wording` (nothing broken holds a merge) and `summary_both` (every required summary block is there) together.
+Null, no judgement, for facts a hub built before it kept `summary_both`, unless `wording` is false already."""
 
 
 @dataclass(frozen=True)
