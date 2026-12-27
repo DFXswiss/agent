@@ -1,0 +1,23 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/me-orchestration-leads-post.response.json",
+  "title": "POST /v1/me/orchestration/leads response",
+  "description": "Body of a successful response to POST /v1/me/orchestration/leads (ADR-2807): the lead of the target after the change, null after its end.",
+  "type": "object",
+  "properties": {
+    "lead": {
+      "anyOf": [
+        {
+          "$ref": "objects.json#/$defs/orchestration_lead"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "required": [
+    "lead"
+  ],
+  "additionalProperties": false
+}
