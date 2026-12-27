@@ -7255,6 +7255,10 @@
         "open_total": {
           "$ref": "../common.json#/$defs/count",
           "description": "every open task: the sum of the ten situations (HOME-TOTALS, rule E-58: the hub computes it, clients show it)"
+        },
+        "needs_decision_mine_tasks": {
+          "$ref": "../common.json#/$defs/count",
+          "description": "the tasks of needs_decision_mine, without the open deploy requests it also counts: the number of the list category=needs_decision&mine=1 (LISTS-WAITING-TASKS); absent from an older hub"
         }
       },
       "required": [
@@ -9225,6 +9229,22 @@
         },
         "tasks_truncated": {
           "type": "boolean"
+        },
+        "next_before": {
+          "$ref": "../common.json#/$defs/next_before",
+          "description": "only in the answer of the workgroup route to a request with before or limit: the before of the next page, null at the end; never inside a place of GET /v1/me/pr-involvement, whose page is that of all places"
+        },
+        "total": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "only in the answer to a request with before or limit: the tasks that took part, each once, whatever the page; null: more than the hub counts (LISTS-TOOK-PART)"
         }
       },
       "required": [

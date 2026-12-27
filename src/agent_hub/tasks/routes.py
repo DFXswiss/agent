@@ -23,7 +23,9 @@ with `merged` it reports the review facts at the merged head, which may open an 
 Links between two tasks (ADR-455 section 4): `POST`/`GET /v1/tasks/{task}/links` and
 `DELETE /v1/tasks/{task}/links/{link}` (`agent_hub.tasks.links`); a captured task may come from a bulk import
 (`imported`, ADR-455 section 7). `GET /v1/orgs/{org}/tasks` lists the tasks of every workgroup of an org the caller
-reads in one list by the latest activity, with the total of its filters (`_org_list`). The counters of the task
+reads in one list by the latest activity, with the total of its filters (`_org_list`). Two lists of one task, page by
+page with their total (contracts/changes/LISTS-HUB-PARTS.md): `GET /v1/tasks/{task}/history`
+(`agent_hub.tasks.history`) and `GET /v1/tasks/{task}/people` (`agent_hub.tasks.persons`). The counters of the task
 dashboard (ADR-108 section 1) come per org (`GET /v1/orgs/{org}/tasks/counts`) and over every org of the caller but the
 ones it leaves out (`GET /v1/me/tasks/counts?exclude_org=…`) or over the workgroups it chose (`?wg=…`), rule E-58:
 counted once by the hub; with `people=1` (while `work_management` is on) also the open tasks per responsible person
@@ -43,6 +45,7 @@ import asyncio
 import dataclasses
 import functools
 import re
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, tzinfo
 from typing import Annotated, Any, Literal, cast
@@ -61,9 +64,11 @@ from agent_hub.auth.fields import ModelId
 from agent_hub.consumption import read as consumption
 from agent_hub.contexts.routes import MAX_EPOCH, Tag, Uuid7
 from agent_hub.crypto.ids import is_uuid7
+from agent_hub.db import snapshot
 from agent_hub.device.access import device_view_read
 from agent_hub.device.keys import ActiveDevice, device_id
 from agent_hub.errors import HubError
+from agent_hub.events import paging
 from agent_hub.events.routes import MAX_SEQ, parse_count, parse_uuid
 from agent_hub.features import PR_OUTCOMES_BOOK, TASK_TODOS, URGENCY_QUOTA_PAUSE, WORK_MANAGEMENT, Switches
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
@@ -78,7 +83,21 @@ from agent_hub.scheduler import settings as scheduler_settings
 from agent_hub.scheduler import signals as scheduler_signals
 from agent_hub.sessions.derive import TASK_STATES
 from agent_hub.sessions.effects import Effects
-from agent_hub.tasks import completion, days, fields, kept, links, obligations, people, queue, read, reader, service
+from agent_hub.tasks import (
+    completion,
+    days,
+    fields,
+    history,
+    kept,
+    links,
+    obligations,
+    people,
+    persons,
+    queue,
+    read,
+    reader,
+    service,
+)
 from agent_hub.tasks import query as task_query
 from agent_hub.workgroups.routes import path_id
 
@@ -977,6 +996,41 @@ async def get_task(
     if tz is not None:
         days.zone_of(tz)
     return await asyncio.to_thread(_task, context, user, path_id(task), tz)
+
+
+def _part(context: HubContext, user: UUID, task: UUID, read_part: Callable[[Any, UUID], dict[str, Any]]) -> dict[str, Any]:
+    """`read_part(connection, wg)` of a task the user reads, from one snapshot with its total."""
+
+    def work(connection: Any) -> dict[str, Any]:
+        found = connection.execute("SELECT wg_id FROM hub.task WHERE id = %s", (task,)).fetchone()
+        if found is None:
+            raise HubError("not_found")
+        rights.require(connection, user, rights.TASK_READ, wg_id=found[0])
+        return read_part(connection, found[0])
+
+    return snapshot.read(context.pool, work)
+
+
+@router.get("/v1/tasks/{task}/history", auth="browser", right="task:read", read_resource="task.history")
+async def get_task_history(
+    context: Context, principal: CurrentPrincipal, task: str, *, before: str | None = None, limit: str | None = None
+) -> dict[str, Any]:
+    user, task_id = cast(UUID, principal.principal_id), path_id(task)
+    window = paging.page(before, limit, history.entry_key)
+    return await asyncio.to_thread(
+        _part, context, user, task_id, lambda connection, wg: history.page(connection, task_id, wg, window)
+    )
+
+
+@router.get("/v1/tasks/{task}/people", auth="browser", right="task:read", read_resource="task.people")
+async def get_task_people(
+    context: Context, principal: CurrentPrincipal, task: str, *, before: str | None = None, limit: str | None = None
+) -> dict[str, Any]:
+    user, task_id = cast(UUID, principal.principal_id), path_id(task)
+    window = paging.page(before, limit, persons.place_key)
+    return await asyncio.to_thread(
+        _part, context, user, task_id, lambda connection, _wg: persons.page(connection, task_id, window)
+    )
 
 
 @router.post("/v1/tasks/{task}/prompts", auth="browser", right="task:write")

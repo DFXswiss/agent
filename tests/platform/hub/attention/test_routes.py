@@ -114,6 +114,7 @@ def test_a_member_never_sees_a_workgroup_it_cannot_read(situation: Situation) ->
     assert _get(scene.reader, situation.desk.org, "/summary").json() == {
         "needs_decision": 0,
         "needs_decision_mine": 0,
+        "needs_decision_mine_tasks": 0,
         "blocked": 1,
         "working": 0,
         "done_since": 0,

@@ -114,6 +114,40 @@ def test_task_charges_page_by_page(bill: Bill, charged_task: tuple[str, list[str
     assert (len(newest["sessions"]), newest["next_before"], newest["total_micro_usd"]) == (4, None, 611)
 
 
+def test_the_people_of_a_task_s_charges_page_by_page(bill: Bill, charged_task: tuple[str, list[str]]) -> None:
+    """LISTS-HUB-PARTS: the pages count the sessions and the people; `people` stays whole unless `people=<n>` asks for
+    its first ones, and its own route goes on behind them."""
+    task, (first, second, third) = charged_task
+    small, large = sorted(ids.uuid7() for _ in range(2))
+    for session, person in ((first, small), (second, large), (third, None)):
+        bill.execute("UPDATE hub.charge SET triggered_by = %s WHERE session_id = %s", person, session)
+    path = f"/v1/tasks/{task}/charges"
+    whole = _get(bill, path)
+    assert {"total", "people_total"} & set(whole) == set()
+    amounts = [(row["user_id"], row["total_micro_usd"]) for row in whole["people"]]
+    assert amounts == [(None, 300), (large, 200), (small, 110)]
+    # the largest amount first, the consumption without a person last
+    ordered = [whole["people"][1], whole["people"][2], whole["people"][0]]
+    page = _get(bill, f"{path}?limit=2")
+    assert (page["total"], page["people_total"], page["people"]) == (3, 3, whole["people"])
+    for count in (1, 2, 3, 200):
+        asked = _get(bill, f"{path}?people={count}")
+        assert (asked["people"], asked["people_total"], asked["total_micro_usd"]) == (ordered[:count], 3, 610)
+        assert _sessions(asked) == [third, second, first]
+    found, before = [], ""
+    while True:
+        rows = _get(bill, f"{path}/people?limit=1{before}")
+        assert rows["total"] == 3
+        found += rows["people"]
+        if rows["next_before"] is None:
+            break
+        before = f"&before={rows['next_before']}"
+    assert found == ordered
+    # two people with the same amount: by their ID
+    bill.execute("UPDATE hub.charge SET amount_micro_usd = 110 WHERE session_id = %s", second)
+    assert [row["user_id"] for row in _get(bill, f"{path}/people")["people"]] == [small, large, None]
+
+
 def test_workgroup_charges_without_paging_and_cut(bill: Bill, monkeypatch: pytest.MonkeyPatch) -> None:
     now = bill.hub.clock()
     small, large = _id(1), _id(2)

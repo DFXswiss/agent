@@ -1,0 +1,61 @@
+{
+  "entries": [
+    {
+      "id": "a140",
+      "at": "2026-12-27T10:00:09.000Z",
+      "source": "audit",
+      "row": {
+        "seq": 140,
+        "at": "2026-12-27T10:00:09.000Z",
+        "actor_id": "0193000b-0000-7000-8000-00000000000b",
+        "actor_kind": "user",
+        "action": "task.close",
+        "result": "ok",
+        "org_id": "01930001-0000-7000-8000-000000000001",
+        "wg_id": "01930002-0000-7000-8000-000000000002",
+        "task_id": "01930003-0000-7000-8000-000000000003",
+        "session_id": null,
+        "device_id": null,
+        "target_kind": "task",
+        "target_id": "01930003-0000-7000-8000-000000000003",
+        "detail": {
+          "cause": "user"
+        },
+        "event_id": null
+      },
+      "old": {
+        "status": "inProgress"
+      },
+      "event": {
+        "scope_seq": 31,
+        "received_at": "2026-12-27T10:00:05.000Z",
+        "event": {
+          "header": {
+            "v": 1,
+            "alg": "A256GCM-HKDF",
+            "id": "01930028-0000-7000-8000-000000000028",
+            "org": "01930001-0000-7000-8000-000000000001",
+            "scope": "wg",
+            "scope_id": "01930002-0000-7000-8000-000000000002",
+            "epoch": 1,
+            "wg": "01930002-0000-7000-8000-000000000002",
+            "task": "01930003-0000-7000-8000-000000000003",
+            "session": "",
+            "author": "0193000a-0000-7000-8000-00000000000a",
+            "kind": "task.meta",
+            "ref": "01930032-0000-7000-8000-000000000032",
+            "ts": "2026-12-27T10:00:05.000Z",
+            "lh": 4,
+            "salt": "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE",
+            "nonce": "AgICAgICAgICAgIC"
+          },
+          "ct": "AwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAw",
+          "sig": "BAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBA"
+        }
+      },
+      "previous": null
+    }
+  ],
+  "next_before": null,
+  "total": 5
+}

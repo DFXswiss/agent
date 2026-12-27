@@ -1,0 +1,20 @@
+{
+  "people": [
+    {
+      "user_id": "0193000b-0000-7000-8000-00000000000b",
+      "roles": [
+        "owner",
+        "person",
+        "starter"
+      ]
+    },
+    {
+      "user_id": "0193000b-0000-7000-8000-00000000000c",
+      "roles": [
+        "starter"
+      ]
+    }
+  ],
+  "next_before": null,
+  "total": 2
+}
