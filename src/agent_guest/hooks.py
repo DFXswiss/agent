@@ -152,8 +152,8 @@ class HookCall:
     decision: str
     decorate: bool
     told: list[Callable[[], object]] = field(default_factory=list, compare=False)
-    """What an addon wants called once the answer with its text goes to Claude Code (``_told``); never called when the
-    text cannot reach it."""
+    """What an addon wants called once the answer with its text was written to Claude Code (``Response.sent``); never
+    called when the text did not reach it."""
 
 
 AddonHandler = Callable[[ApiContext, HookCall], str | None]
@@ -490,7 +490,7 @@ def _decorate(
 
 
 def _told(calls: Sequence[Callable[[], object]]) -> None:
-    """The answer goes out now: tell the addons whose texts it carries. A failure changes nothing for Claude Code, and
+    """The answer was written: tell the addons whose texts it carries. A failure changes nothing for Claude Code, and
     the addon hands its text out again."""
     for call in calls:
         with contextlib.suppress(ApiSockError):
@@ -532,8 +532,6 @@ class _Answer:
         self._reported = False
         self.overrun: tuple[str, str] | None = None
         """`(session_id, decision)` of a decision Claude Code did not get because the request overran (`take`)."""
-        self.told: Sequence[Callable[[], object]] = ()
-        """The confirmations of the texts in the final answer (`HookCall.told`), set before `finish`."""
         self.refused = False
         """The worker sent the refusal (`prompt.check` with `prompt` null): that call can accept nothing, so its
         failure leaves the session's state known (only the worker's thread sets and reads it)."""
@@ -681,8 +679,8 @@ def handle(context: ApiContext, request: Request, event: str, addons: Sequence[t
         # this process itself was held up so long that Claude Code went on without the answer (ADR-064 section 2);
         # reported now, or by the worker as soon as it named the session
         _left_late(context, answer.left_late(), event)
-    elif answer.sent == "final":
-        _told(answer.told)
+        if isinstance(response, Response):
+            response.sent = None
     if isinstance(response, HttpError):
         raise response
     return response
@@ -803,15 +801,14 @@ def _answer(
         return json_response(answer)  # Claude Code has its answer: an addon must not consume what it cannot deliver
     call = HookCall(event=event, session_id=session_id, body=body, decision=decision, decorate=decorate)
     answer = _decorate(context, call, answer, addons, box.addons_due if box is not None else lambda: True)
-    if box is not None:
-        box.told = call.told
-    elif MONOTONIC() - started >= HOOK_TIMEOUT_SECONDS - LATE_MARGIN_SECONDS:
+    response = json_response(answer)
+    if box is None and MONOTONIC() - started >= HOOK_TIMEOUT_SECONDS - LATE_MARGIN_SECONDS:
         # Claude Code waited no longer and went on without this answer (ADR-064 section 2)
         _failure(context, session_id)
         _hook_failed(context, session_id, event)
-    else:
-        _told(call.told)
-    return json_response(answer)
+    elif call.told:
+        response.sent = partial(_told, call.told)
+    return response
 
 
 def routes(addons: Sequence[tuple[str, HookAddon]]) -> list[Route]:

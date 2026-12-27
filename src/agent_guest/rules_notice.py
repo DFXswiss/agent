@@ -121,7 +121,8 @@ def keys(previous: Mapping[str, Any], text: str, *, start: str) -> dict[str, Any
     if prompt == known == current:
         return {KEY: {"prompt": prompt, "known": known}}
     if same:
-        return {KEY: {**before, "out": None}}
+        # a part that was out may have arrived, so only its hand-over makes certain what the conversation knows
+        return {KEY: {**before, "known": None if before.get("out") else known, "out": None}}
     parts = _parts(text) if len(text.encode()) <= CORE_BYTES else []
     told = None if known == current else 0
     return {KEY: {"prompt": prompt, "known": known, "current": current, "parts": parts, "next": told, "out": None}}

@@ -75,6 +75,17 @@ def told(manager: sessions.SessionManager) -> list[str]:
     return found
 
 
+def next_part(hooks: HookClient, event: str = "PostToolUse") -> str:
+    """The part a hook answer carries; until the one before it is confirmed, answers carry none."""
+    deadline = time.monotonic() + 20
+    while time.monotonic() < deadline:
+        text = context_of(hooks.post(event, tool_body(event, "Grep", {"pattern": "x"})).json())
+        if text is not None:
+            return text
+        time.sleep(0.01)
+    pytest.fail("no part within 20 seconds")
+
+
 def state(manager: sessions.SessionManager) -> dict[str, Any]:
     found = manager._meta(SESSION)[rules_notice.KEY]
     assert isinstance(found, dict)
@@ -262,6 +273,20 @@ def test_a_change_taken_back_in_the_middle_of_the_parts_hands_the_old_rules_over
     assert told(manager) == []
 
 
+def test_an_unconfirmed_part_counts_as_begun_after_a_pause_as_well(
+    manager: sessions.SessionManager, session_paths: sessions.Paths
+) -> None:
+    """The first part went out, its confirmation got lost, and the session paused before the old rules came back."""
+    manager.create(request())
+    write_rules(session_paths, long_rules())
+    resume(manager)
+    assert manager.hand_notice(SESSION)[1] is not None
+    resume(manager)
+    write_rules(session_paths, RULES)
+    resume(manager)
+    assert told(manager) == [WHOLE + RULES.strip()]
+
+
 def test_a_section_that_only_moved_is_a_change(manager: sessions.SessionManager, session_paths: sessions.Paths) -> None:
     write_rules(session_paths, "# Rules\n\n## One\n\nFirst.\n\n## Two\n\nSecond.\n")
     manager.create(request())
@@ -378,10 +403,8 @@ def test_consecutive_hook_answers_carry_the_parts(
     hooks = HookClient(api_port)
     count = len(meta[rules_notice.KEY]["parts"])
     for number in range(1, count + 1):
-        event = "PreToolUse" if number % 2 else "PostToolUse"
-        text = context_of(hooks.post(event, tool_body(event, "Grep", {"pattern": "x"})).json())
-        assert text is not None
-        assert f"part {number} of {count}" in text
+        assert f"part {number} of {count}" in next_part(hooks, "PreToolUse" if number % 2 else "PostToolUse")
+    wait_for(lambda: state(manager)["next"] is None)
     assert context_of(hooks.post("PreToolUse", tool_body("PreToolUse", "Grep", {"pattern": "x"})).json()) is None
 
 
@@ -406,13 +429,11 @@ def test_an_answer_that_never_reached_claude_code_loses_no_part(
     monkeypatch.setattr(SchemaSet, "errors", fails)
     assert context_of(hooks.post("PostToolUse", body).json()) is None
     monkeypatch.setattr(SchemaSet, "errors", errors)
+    kept = rules_notice.OUT_SECONDS
     monkeypatch.setattr(rules_notice, "OUT_SECONDS", 0.0)
-    text = context_of(hooks.post("PostToolUse", body).json())
-    assert text is not None
-    assert "part 1 of" in text
-    text = context_of(hooks.post("PostToolUse", body).json())
-    assert text is not None
-    assert "part 2 of" in text
+    assert "part 1 of" in next_part(hooks)
+    monkeypatch.setattr(rules_notice, "OUT_SECONDS", kept)
+    assert "part 2 of" in next_part(hooks)
     for args in ({"session_id": SESSION}, {"session_id": SESSION, "mark": 1}, {"mark": "x"}):
         with pytest.raises(ApiSockError):
             api_client.call("session.notice_told", args)

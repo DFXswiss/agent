@@ -33,9 +33,9 @@ Status: Accepted (2026-12-27).
    Each part names its number and the count, and the first says that the rest follows.
    The facts and skills go first, over several answers when they are long, and the first part joins their last notice only when both fit.
    The rules are known only once the last part went out, so a pause in between goes on with the next part.
-   One part is out at a time: the hook confirms it (`session.notice_told`) once its answer goes to Claude Code, and parallel hooks get none meanwhile, so the order holds.
-   A part nobody confirmed within the 15 seconds of a hook goes out again, so an answer that came too late or a restart of the guest's API loses none.
-   The confirmation holds the answer up by at most 40 ms; when it gets lost, the conversation reads that part twice, which does no harm.
+   One part is out at a time: the hook confirms it (`session.notice_told`) once its answer was written to Claude Code, and parallel hooks get none meanwhile, so the order holds.
+   A part nobody confirmed within the 15 seconds of a hook goes out again, so an answer that was discarded or broke off, or a restart of the guest's API loses none.
+   The confirmation follows the answer, so it never delays it; when it gets lost, the conversation reads that part twice, which does no harm.
    When other rules cut a hand-over short, the conversation holds a piece that says it replaces its rules.
    So it gets the current rules whole, also when they are the ones it knew before.
 4. **A limit for the text.**
@@ -52,7 +52,7 @@ Status: Accepted (2026-12-27).
 7. **The third agent program** resumes no conversation (`sessions.further_limit`) and needs nothing.
 8. **Inside the guest.**
    The text is stored in the meta file at the start, so a hook answer asks neither the runner nor the hub and does not read the rules file.
-   Measured in a test VM with 23 692 bytes of rules in 6 parts: 240 answers that carry a part took at most 5.9 ms (2.0 ms in the middle), an answer without one at most 2.1 ms.
+   Measured in a test VM with 23 692 bytes of rules in 6 parts: 240 answers that carry a part took at most 3.4 ms (1.4 ms in the middle), an answer without one at most 1.9 ms; the confirmation follows the written answer.
 
 ## Consequences
 

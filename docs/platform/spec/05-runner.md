@@ -3260,7 +3260,7 @@ registry of what a move closes is `agent_runner.sessions.moving`.
     A fresh start knows the current rules; a restore, a resume into a new sandbox and an old meta file know none.
   - The whole text goes out in parts of at most 5 000 characters with their head, one per decorated hook answer, whole sections where they fit.
     They wait for the last notice of the facts; the first part joins it when both fit 5 000 characters, else it comes with the next answer.
-    The rules are known only once the last part went out: the hook confirms each part (`session.notice_told`), one is out at a time, and a part without a confirmation goes out again after 15 seconds.
+    The rules are known only once the last part went out: the hook confirms each part (`session.notice_told`) after its answer was written, one is out at a time, and a part without a confirmation goes out again after 15 seconds.
     A hand-over that other rules cut short makes the conversation get the current ones whole, also when it knew them before.
   - Rules above 24 000 bytes are never handed over: the notice then says that the rules of the instructions may be out of date and names the sections that differ, when they are known and fit.
   - After a compaction (`PostCompact`) a conversation whose system prompt holds other rules gets them again.
