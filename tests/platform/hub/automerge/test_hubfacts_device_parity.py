@@ -135,6 +135,10 @@ class DeviceClient:
     async def graphql_read(self, query: str, variables: Any) -> Any:
         raise GitHubError("not_found", status=404)
 
+    async def upload_pack(self, *_: Any, **__: Any) -> None:
+        """No Git protocol on the world: the device reads its refs over REST (`gitdata.tip`)."""
+        raise GitHubError("server_error", status=502)
+
 
 class HubRead:
     """The hub reader's read (`rules.read.GitHubRead`) on the world."""

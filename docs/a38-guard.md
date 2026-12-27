@@ -484,7 +484,7 @@ Labels such as `ci` / `ci:full` are repository-specific scope, not the A38 gate.
 8. A human merges.
    The merger does **not** click **Approve and run workflows**.
    While auto-merge of agent.dfx.swiss is on for the pull request ([ADR-695](platform/adr/695-auto-merge-per-task-and-pull-request.md)), the platform merges it instead, into an allowed base and only once the guard's status of the current head is `success` and every other condition of ADR-695 §3 holds;
-   a person still merges the release pull requests, pull requests from forks and every change of a protected path of ADR-695 §4, this guard included.
+   a person still merges the release pull requests into a production branch, pull requests from forks and every change of a protected path of ADR-695 §4, this guard included.
 
 The guard does **not** approve on open, push, label, or Ready alone.
 A review comment event also triggers this approval while a run is still held.
@@ -1321,7 +1321,8 @@ Policy-migration approval is bound to the current head only; a base-only move do
 After exercising missing, valid, failed, edited, deleted and stale reports, configure branch protection to require the enforced context for each target branch.
 `develop` is excepted: by the owner's order of 2026-12-21 ([ADR-1921](platform/adr/1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md), correction) no instruction applies a required status check to a `develop` branch, and a person can always merge into `develop` by hand.
 The JSON verdict remains false for an invalid report even in advisory mode.
-This gate does not remove other required checks or human merge rules (where agent.dfx.swiss merges by default, ADR-695 with the owner decision of 2026-12-14 - a linked pull request no person set `off` -, the platform's merge under its §3 conditions takes the place of the human merge; release pull requests and protected paths stay with a person).
+This gate does not remove other required checks or human merge rules (where agent.dfx.swiss merges by default, ADR-695 with the owner decision of 2026-12-14 - a linked pull request no person set `off` -, the platform's merge under its §3 conditions takes the place of the human merge; release pull requests into a production branch and protected paths stay with a person).
+[The A38 method](a38.md#ready-and-who-merges) names who merges the release pull request into `staging`.
 
 The local-code-gate equivalence is a private-only opt-in: the target must actually be private and its trusted base must contain a valid A38 manifest.
 Public adopters and repositories without that private opt-in keep their existing cumulative GitHub CI expectations.

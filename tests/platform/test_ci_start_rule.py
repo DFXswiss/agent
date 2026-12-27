@@ -193,7 +193,7 @@ SCRIPT = re.compile(
 """A path of a repository script in a command."""
 WF = ".github/workflows/"
 CONTROL_FILE_PINS = {
-    f"{WF}ci-after-review-1.yml": "a6c541c39c5bf479036a630f66d62edeb979787ba4fe48393da25d024b514120",
+    f"{WF}ci-after-review-1.yml": "e559235a915e25bcc0d643907bd47f3f52e2aa2d6ad0cc5bd93b3b93f581c0bb",
     f"{WF}ci-cancel.yml": "fd670803a0737b160a50c2133b68332ba166e8092f55e4a4ea2843efb803dde6",
     f"{WF}ci-cancel-test.yml": "c235e196adcce7163a125049754cce0d9492f04497aa64299f6876d8fb48dbcf",
     f"{WF}ci-cancel-platform-runner.yml": "a4b1e28bbccec9b0c7306e7cd03d699c425f76c8f53770ed64d6ab682775c14e",
