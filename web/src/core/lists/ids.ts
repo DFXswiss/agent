@@ -87,6 +87,8 @@ export const LIST_IDS = [
   'pulls',
   // every responsible person of the open pull requests older than 24 hours of a workgroup (PR-STALE-BY-PERSON)
   'pulls.people',
+  // every approval key of the person, below the pull requests page of a workgroup (ADR-1821 section 2, C3 and C4)
+  'release.keys',
   'task.pulls',
   // the full list of the pull requests of the task at a glance (TASK-GLANCE, at most 100, calm pages C4)
   'task.glance.pulls',

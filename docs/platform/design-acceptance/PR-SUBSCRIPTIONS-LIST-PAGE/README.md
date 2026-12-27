@@ -18,6 +18,7 @@ Desktop: 1440 CSS px wide.
 The organization's section and the list have left the page.
 Two links in red name what waits: the own two on the list, and the way to those of the organization.
 The pictures are older than [#2851](https://github.com/DFXswiss/agent/pull/2851), which sets the token use per hour below the course on the desktop as well; there they still show the two charts side by side.
+They are also older than [#2822](https://github.com/DFXswiss/agent/pull/2822), which puts what a category holds behind the i symbol beside its name; there the sentence still stands below the name.
 
 | | Before | After |
 |---|---|---|

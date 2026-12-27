@@ -44,6 +44,7 @@ export const VIEW_PATTERNS = {
     '/o/:org/w/:wg/pulls/people',
     '/o/:org/pulls/obligations',
     '/o/:org/w/:wg/pulls/obligations',
+    '/o/:org/w/:wg/pulls/release-keys',
   ],
   starts: ['/o/:org/starts'],
   'wg-settings': ['/o/:org/w/:wg/settings'],
