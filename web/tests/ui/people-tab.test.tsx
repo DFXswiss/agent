@@ -1,15 +1,16 @@
 // The task tab "People" (the DFX Work design) and its list page: who created the task, its person and who started its
 // sessions, one row per person with their roles, as the hub answers them with its number - ten beside other content.
-import { screen, waitFor, within } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import { HubError } from '../../src/core/net/signedFetch';
+import { putEvents } from '../../src/core/store/slices/events';
 import { putTasks, type TaskRow } from '../../src/core/store/slices/tasks';
 import { loadTaskPeople } from '../../src/core/tasks/task-people';
 import { PeopleScreen } from '../../src/ui/screens/task/PeopleScreen';
 import { TaskScreen } from '../../src/ui/screens/task/TaskScreen';
 import { tab } from '../../src/ui/task-tabs/participants';
 import { taskRow, type TaskWorld, taskWorld } from '../core/tasks/world';
-import { mount, TASK } from './chat-world';
+import { mount, TASK, verified } from './chat-world';
 import { toEnd } from './reach';
 
 const BOB = '0190f000-0000-7000-8000-0000000000b0';
@@ -97,6 +98,20 @@ describe('the list page of the people', () => {
     toEnd('task.people.page.rows');
     await waitFor(() => expect(asked(t).at(-1)!.target).toContain('before=b'));
     expect(asked(t)[0]!.target).toContain('limit=100');
+  });
+
+  it('reads the title of its task once when a link opened the page directly', async () => {
+    const t = await world(() => ({ people: starters(1), next_before: null, total: 1 }));
+    const titleReads = () => t.client.calls.filter((call) => call.target.includes('kinds=task.meta'));
+    mount(t, [{ path: '/o/:org/t/:task/people', element: <PeopleScreen /> }], `/o/${t.org}/t/${TASK}/people`);
+    const title = await screen.findByTestId('task.people.page.title');
+    expect(title).toHaveTextContent('Loading title …');
+    await waitFor(() => expect(titleReads()).toHaveLength(1));
+    // the title of this task alone, never a page of every title of the workgroup
+    expect(titleReads()[0]!.target).toContain(`task=${TASK}`);
+    act(() => putEvents(t.store, t.wg, [verified(t, 'task.meta', { title: 'The first task' })]));
+    await waitFor(() => expect(title).toHaveTextContent('The first task'));
+    expect(titleReads()).toHaveLength(1);
   });
 
   it('refuses an answer of another shape', async () => {

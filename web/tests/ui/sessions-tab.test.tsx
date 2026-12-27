@@ -85,6 +85,25 @@ describe('sessions tab under volume', () => {
     expect(t.client.of(`GET /v1/tasks/${TASK}/sessions`)[0]!.target).toBe(`/v1/tasks/${TASK}/sessions?limit=10`);
   });
 
+  it('shows every session of the page read when they were started within one millisecond', async () => {
+    const t = await world();
+    // the hub orders by the microsecond and names the millisecond: its order is not the one of the IDs
+    const row = (n: number) => sessionRow(t, { session_id: id(n), created_at: at(5), state: 'stopped' });
+    const listed = [14, 11, 19, 12, 17, 13, 18, 16, 10, 15];
+    // the same moment, but not read: it stays away until the range reaches it
+    putSession(t.store, row(9) as never, [], 0);
+    t.client.on(`GET /v1/tasks/${TASK}/sessions`, () => ({
+      sessions: listed.map((n) => ({ session: row(n), usage: null, children: 0 })),
+      next_before: 'c1',
+      total: 39,
+    }));
+    mount(t, [{ path: '/o/:org/t/:task', element: <TaskScreen /> }], `/o/${t.org}/t/${TASK}?tab=sessions`);
+    await screen.findByTestId('sessions.overview.show-all');
+    const nodes = screen.getAllByTestId('sessions.node').map((node) => node.dataset.session);
+    expect(nodes).toHaveLength(10);
+    expect(new Set(nodes)).toEqual(new Set(listed.map(id)));
+  });
+
   it('updates only the changed row and ignores other tasks', async () => {
     const t = await world();
     putSession(t.store, sessionRow(t, { state: 'working' }) as never, [], 0);

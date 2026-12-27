@@ -24,7 +24,6 @@ import {
   VersionRow,
 } from './History';
 import { selectBoardEvents } from './select';
-import '../../core/i18n/lazy/watching';
 
 export interface VersionsPageProps {
   /** Must be stable (memoized by the caller): a new object reads the history again. */
@@ -59,7 +58,7 @@ export function VersionsPage({ location, entry }: VersionsPageProps) {
     <NameContext.Provider value={name}>
       <FullListPage<VersionItem>
         title={t('whiteboard.history.title')}
-        back={{ to: boardPath(location), label: t('watching.page.back') }}
+        back={{ to: boardPath(location), label: t('whiteboard.history.back') }}
         listId="whiteboard.history"
         items={items}
         getKey={versionKey}

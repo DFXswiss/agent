@@ -190,7 +190,9 @@ describe('history of an entry', () => {
     await waitFor(() => expect(screen.getAllByTestId('whiteboard.history.version').length).toBeGreaterThan(10));
     // the history alone is read, nothing of the board
     expect(w.client.of('GET /v1/whiteboards')).toEqual([]);
-    expect(screen.getByTestId('whiteboard.versions.back')).toHaveAttribute('href', `/o/${w.org}/whiteboard`);
+    const back = screen.getByTestId('whiteboard.versions.back');
+    expect(back).toHaveAttribute('href', `/o/${w.org}/whiteboard`);
+    expect(back).toHaveTextContent('Back to the whiteboard');
     toEnd('whiteboard.versions.rows');
     readOn('whiteboard.versions.rows');
     await waitFor(() =>
