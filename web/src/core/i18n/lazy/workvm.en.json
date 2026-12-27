@@ -53,6 +53,7 @@
   "size.session.note": "Every session of the workgroup runs in this VM. A VM has 2 GiB RAM per core, 24 GiB with 12 cores. A running VM keeps its size until it is replaced.",
   "resources.requested": "Requested – {size}",
   "panel.phase.loading": "loading …",
+  "panel.phase.unlisted": "none among the {count} of the task measured last",
   "panel.phase.unknown": "could not be read",
   "panel.measured": "Measured {runtime}",
   "panel.cpu": "CPU {core} (peak {peak} cores)",

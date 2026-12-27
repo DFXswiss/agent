@@ -16,10 +16,14 @@
 // same pull come the test runs (ADR-477 section 6, `core/consumption/machines.ts`): in the summary
 // their number by result, the waiting and the run time, and a note on the capacity the task's VMs reserved - its
 // vCPU-hours and GiB-hours stand once, in the USD equivalent: a reservation, not use, and where the use was not
-// measured -, in the breakdown one row per test run
-// (all rows in one order, newest first). The pull reads at most `MACHINE_PAGES` pages; when older events
-// remain, a line says the figures miss them. A figure that was never measured says "not measured", never 0. Every
-// session row also names the Claude subscriptions that served it with their figures (ADR-103 section 5,
+// measured -, in the breakdown one row per test run. A task that ran jobs in work VMs before these stopped being
+// logged (ADR-3022) also shows those stored jobs as one figure, their number by result and their run time, with
+// the note that they end with that release; every other task shows nothing of them. Their rows are no part of the
+// breakdown (the chat of their session shows each). The pull reads at most `MACHINE_PAGES` pages; when older events
+// remain, a line says the figures miss them. The stored jobs have a pull of their own (`JOB_PAGES`) and are the first
+// the event store drops, so they never displace a test run or a Mac; they show once that pull is done, with a line
+// when older ones are missing and one for the events this browser could not read. A figure that was never measured
+// says "not measured", never 0. Every session row also names the Claude subscriptions that served it with their figures (ADR-103 section 5,
 // `ui/subscriptions/served.ts`). The real charges of the task (its total and per session) are on the tab "Costs" only
 // (rule E-61, ADR-642: until then this tab repeated them).
 import { Card } from '../../calm/Card';
@@ -45,8 +49,17 @@ import {
   type WorkvmRow,
 } from '../../../core/consumption/consumption';
 import { type ServedName, servedText, useServedName } from '../../subscriptions/served';
-import { machineClock, type Machines, stillRunning, type TestRunRow } from '../../../core/consumption/machines';
 import {
+  machineClock,
+  type Machines,
+  storedJobs,
+  type StoredJobs,
+  stillRunning,
+  type TestRunRow,
+} from '../../../core/consumption/machines';
+import {
+  JOB_KINDS,
+  JOB_PAGES,
   MACHINE_KINDS,
   MACHINE_PAGES,
   type MachineStates,
@@ -398,11 +411,69 @@ interface MachineView {
   readonly evicted: boolean;
   readonly now: number;
   readonly figures: Machines;
+  /** The stored jobs, none until their own pull is done. */
+  readonly jobs: StoredJobs;
+  /** Whether the pull of the stored jobs could not be read. */
+  readonly jobsFailed: boolean;
+  /** Older stored jobs were left out by the page limit or dropped by the event store (a note says so). */
+  readonly jobsCut: boolean;
+  /** The events of stored jobs this browser could not read: the figure misses them (a note says so). */
+  readonly jobsUnread: number;
 }
 
 const NO_SESSIONS: readonly SessionRow[] = [];
-const NO_MACHINES: MachineStates = { macs: [], testRuns: [] };
+const NO_MACHINES: MachineStates = { macs: [], testRuns: [], jobs: [], jobsUnread: 0 };
 const NO_SIZES: Sizes = {};
+
+/**
+ * Pulls at most `pages` pages of the task's events of `kinds`, whichever page of the chat is loaded, as the paged list
+ * `key`: whether they are read (null: not yet, false: they could not be), whether the page limit left older ones out
+ * (`cut`, ADR-086 section 1: never every page) and whether the bounded event store dropped some (`evicted`, kept until
+ * the next read is done: that read starts the boundary of the list anew while the figures still miss the events).
+ */
+function usePulled(
+  org: string,
+  wg: string | undefined,
+  task: string,
+  key: string,
+  kinds: readonly string[],
+  pages: number,
+  attempt: number,
+): Pick<MachineView, 'known' | 'cut' | 'evicted'> {
+  const { app } = useAppEnv();
+  const [pulled, setPulled] = useState<{
+    readonly task: string;
+    readonly ok: boolean;
+    readonly cut: boolean;
+    readonly dropped: boolean;
+  } | null>(null);
+  const page = useStore((state) => state.pages[key], app.store);
+  useEffect(() => {
+    if (wg === undefined) return undefined;
+    let live = true;
+    const done = (ok: boolean, cut: boolean) => {
+      if (live) setPulled({ task, ok, cut, dropped: false });
+    };
+    // the list of the events, from the bottom (boundary 0) again for each read
+    setPage(app.store, key, { status: 'ready', before: null, list: { scope: wg, query: { kinds, task } } });
+    // every opening of the tab, "Reload" and a resync read anew: while the tab was closed the live channel skipped the
+    // task's test runs (`attempt` only counts the rounds)
+    pullPages(app.tasks, org, wg, { kinds, task, pages }).then(
+      (read) => done(true, read.cut),
+      () => done(false, false),
+    );
+    return () => {
+      live = false;
+      if (boundaryOf(app.store.getState().pages[key]) > 0)
+        setPulled((last) => (last === null ? null : { ...last, dropped: true }));
+    };
+  }, [app, org, wg, task, key, kinds, pages, attempt]);
+  return {
+    known: pulled?.task === task ? pulled.ok : null,
+    cut: pulled?.task === task && pulled.cut,
+    evicted: boundaryOf(page) > 0 || (pulled?.task === task && pulled.dropped),
+  };
+}
 
 function useMachines(
   org: string,
@@ -414,18 +485,15 @@ function useMachines(
   const { app } = useAppEnv();
   const select = useMemo(() => (wg === undefined ? () => NO_MACHINES : selectMachineStates(wg, task)), [wg, task]);
   const states = useStore(select, app.store);
-  // the events of the task's Macs and test runs, whichever page of the chat is loaded
-  // `cut`: the page limit left older events out (ADR-086 section 1: never every page), so the figures miss them
-  const [pulled, setPulled] = useState<{ readonly task: string; readonly ok: boolean; readonly cut: boolean } | null>(
-    null,
-  );
   // while the tab is mounted it shows the task and its machine events as a paged list (core/store/focus.ts,
   // slices/pages.ts): the live channel stores the task's test runs (a bulk kind it skips for a task no view
   // shows), the bounded event store keeps the list's events before everything else and raises its boundary when it
   // still drops one (then a note says so), and a resync of the channel reads the events again
   const [resynced, setResynced] = useState(0);
   const key = `consumption ${wg ?? ''} ${task}`;
-  const page = useStore((state) => state.pages[key], app.store);
+  // the list of the stored jobs is never shown (`focus.ts`): the event store drops them before the machine events and
+  // still raises the boundary of their list
+  const jobsKey = `consumption jobs ${wg ?? ''} ${task}`;
   useEffect(() => {
     if (wg === undefined) return undefined;
     const release = show(app.store, { scope: wg, task, key, refresh: () => setResynced((n) => n + 1) });
@@ -434,36 +502,14 @@ function useMachines(
       app.store.update('pages', (pages) => {
         const rest = { ...pages };
         delete rest[key];
+        delete rest[jobsKey];
         return rest;
       });
     };
-  }, [app, wg, task, key]);
+  }, [app, wg, task, key, jobsKey]);
   const attempt = retry + resynced;
-  useEffect(() => {
-    if (wg === undefined) return undefined;
-    let live = true;
-    const done = (ok: boolean, cut: boolean) => {
-      if (live) setPulled({ task, ok, cut });
-    };
-    // the list of the machine events, from the bottom (boundary 0) again for each read
-    setPage(app.store, key, {
-      status: 'ready',
-      before: null,
-      list: { scope: wg, query: { kinds: MACHINE_KINDS, task } },
-    });
-    // every opening of the tab, "Reload" and a resync read anew: while the tab was closed the live channel skipped the
-    // task's test runs (`attempt` only counts the rounds)
-    pullPages(app.tasks, org, wg, { kinds: MACHINE_KINDS, task, pages: MACHINE_PAGES }).then(
-      (read) => done(true, read.cut),
-      () => done(false, false),
-    );
-    return () => {
-      live = false;
-    };
-  }, [app, org, wg, task, key, attempt]);
-  const known = pulled?.task === task ? pulled.ok : null;
-  const cut = pulled?.task === task && pulled.cut;
-  const evicted = boundaryOf(page) > 0;
+  const { known, cut, evicted } = usePulled(org, wg, task, key, MACHINE_KINDS, MACHINE_PAGES, attempt);
+  const stored = usePulled(org, wg, task, jobsKey, JOB_KINDS, JOB_PAGES, attempt);
   // by the newest state of each machine: the clock stops once everything has ended (a Mac's running flag does not
   // depend on the time); read once per change of the events, not at every tick
   const running = useMemo(() => stillRunning(states.testRuns) || macRuntime(states.macs, 0).running, [states]);
@@ -472,7 +518,15 @@ function useMachines(
   // the events are read once per change; a tick only applies the time to what grows with it (KOR-35, `machineClock`)
   const clock = useMemo(() => machineClock(states.testRuns, sizes), [states, sizes]);
   const figures = useMemo(() => clock(now), [clock, now]);
-  return useMemo(() => ({ states, known, cut, evicted, now, figures }), [states, known, cut, evicted, now, figures]);
+  // a job the chat had read before shows only with the others and the note on where they end
+  const jobs = useMemo(() => storedJobs(stored.known === true ? states.jobs : []), [states, stored.known]);
+  const jobsFailed = stored.known === false;
+  const jobsCut = stored.known === true && (stored.cut || stored.evicted);
+  const jobsUnread = stored.known === true ? states.jobsUnread : 0;
+  return useMemo(
+    () => ({ states, known, cut, evicted, now, figures, jobs, jobsFailed, jobsCut, jobsUnread }),
+    [states, known, cut, evicted, now, figures, jobs, jobsFailed, jobsCut, jobsUnread],
+  );
 }
 
 /** The test runs of the summary: their number by result, waiting and run time (ADR-477 section 6). */
@@ -506,6 +560,7 @@ function Summary({
   const machinesKnown = machines.known;
   const now = machines.now;
   const testRuns = machines.figures.summary.testRuns;
+  const jobs = machines.jobs;
   const total = found.total;
   const bases = total.valueBases.map((basis) => t(`consumption.basis.${basis}`)).join(', ');
   return (
@@ -581,6 +636,18 @@ function Summary({
           <Figure label={t('consumption.test-runs')} testId="consumption.test-runs">
             {machineText(t, locale, machines)}
           </Figure>
+          {/* only a task with jobs stored before work VMs stopped being logged (ADR-3022) shows them */}
+          {(machines.jobsFailed || jobs.count > 0 || machines.jobsUnread > 0) && (
+            <Figure label={t('consumption.jobs')} testId="consumption.jobs">
+              {machines.jobsFailed || jobs.count === 0
+                ? t('consumption.machines.unknown')
+                : t('consumption.jobs.value', {
+                    count: formatNumber(jobs.count, locale),
+                    results: resultsText(t, locale, jobs.results),
+                    run: formatRuntime(jobs.runMs),
+                  })}
+            </Figure>
+          )}
           <Figure label={t('consumption.reserved')} testId="consumption.reserved">
             {machinesKnown !== true
               ? t(machinesKnown === null ? 'consumption.machines.loading' : 'consumption.machines.unknown')
@@ -607,6 +674,16 @@ function Summary({
         {machinesKnown === true && machines.evicted && (
           <p className="text-sm text-gray-700" data-testid="consumption.machines-evicted">
             {t('consumption.machines.evicted')}
+          </p>
+        )}
+        {machines.jobsCut && (
+          <p className="text-sm text-gray-700" data-testid="consumption.jobs-cut">
+            {t('consumption.jobs.cut')}
+          </p>
+        )}
+        {machines.jobsUnread > 0 && (
+          <p className="text-sm text-gray-700" data-testid="consumption.jobs-unread">
+            {t('consumption.jobs.unread', { events: formatNumber(machines.jobsUnread, locale) })}
           </p>
         )}
         {found.models.length > 0 && (
