@@ -618,7 +618,7 @@ def test_a_failed_write_is_tried_again_later_and_later(
         assert _pass(hub_pool, now + timedelta(seconds=wait - 1), writer) == {}
         now += timedelta(seconds=wait)
     found = owner.execute("SELECT state, tries, failure FROM hub.core_head_light").fetchall()
-    assert found == [(None, 3, "refused:http_422")]
+    assert found == [("pending", 3, "refused:http_422")]  # GitHub may have taken the second one
     owner.execute("UPDATE hub.core_head_light SET tries = 50")
     assert _pass(hub_pool, now, Posting("held:unreachable")) == {"held:unreachable": 1}
     assert owner.execute("SELECT next_at FROM hub.core_head_light").fetchone() == (now + cistatus.RETRY_MAX,)
@@ -642,6 +642,40 @@ def test_after_an_unclear_write_the_current_entry_is_posted_again_although_it_is
     assert _pass(hub_pool, later, writer) == {"done": 1}
     assert _pass(hub_pool, later, writer) == {}
     assert writer.posts == [(HEAD, failed), (HEAD, Entry("pending", "runs", _run_url(901), 901)), (HEAD, failed)]
+
+
+def test_an_entry_github_may_have_taken_follows_a_run_the_pull_request_started(
+    hub_pool: Pool, owner: Connection, clock: FixedClock, repo: UUID
+) -> None:
+    """The first write is refused before GitHub, or its answer is lost; then every light workflow runs by itself."""
+    now = clock()
+    for outcome, posted in (("held:unreachable", {}), ("unclear:timeout", {"done": 1})):
+        owner.execute("DELETE FROM hub.gh_workflow_run")
+        assert _pass(hub_pool, now, Posting(outcome)) == {outcome: 1}
+        _run(owner, 901, "completed", now, conclusion="success", event="pull_request")
+        now += cistatus.RETRY_MAX
+        writer = Posting()
+        assert _pass(hub_pool, now, writer) == posted
+    assert writer.posts == [(HEAD, Entry("success", "passed", _run_url(901), 901))]
+
+
+def test_a_head_left_behind_is_followed_when_github_may_say_that_its_run_goes(
+    hub_pool: Pool, owner: Connection, clock: FixedClock, repo: UUID
+) -> None:
+    """The answers to "runs" and to the first try of the end are lost, and the pull request moves on in between."""
+    now, writer = clock(), Posting("done", "unclear:timeout", "unclear:http_502")
+    assert _pass(hub_pool, now, writer) == {"done": 1}
+    _run(owner, 901, "in_progress", now)
+    assert _pass(hub_pool, now, writer) == {"unclear:timeout": 1}
+    owner.execute("UPDATE hub.core_pull SET state = 'closed', closed_at = now()")
+    _run(owner, 901, "completed", now, conclusion="failure")
+    now += cistatus.RETRY_FIRST
+    assert _pass(hub_pool, now, writer) == {"unclear:http_502": 1}
+    now += cistatus.RETRY_MAX
+    assert _pass(hub_pool, now, writer) == {"done": 1}
+    assert _pass(hub_pool, now, writer) == {}
+    runs, failed = Entry("pending", "runs", _run_url(901), 901), Entry("failure", "failed: ci.yml", _run_url(901), 901)
+    assert [entry for _, entry in writer.posts[1:]] == [runs, failed, failed]
 
 
 def test_the_rate_limit_ends_the_pass_and_keeps_nothing(

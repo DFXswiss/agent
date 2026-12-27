@@ -191,8 +191,8 @@ def test_every_statement_of_the_job_stays_within_100_ms(
         timed.add(cistatus._POSTED)
         with writer.transaction():
             sha = f"{next(counter):040x}"
-            url = "https://github.com/invented-org/invented-volume/actions/runs/2"
-            writer.execute(cistatus._POSTED, (repo, sha, ORG, 7, ["ci.yml"], "pending", "runs", url, 2, now))
+            url, kept = "https://github.com/invented-org/invented-volume/actions/runs/2", (0, None, None)
+            writer.execute(cistatus._POSTED, (repo, sha, ORG, 7, ["ci.yml"], "pending", "runs", url, 2, now, *kept))
 
     def failed() -> None:
         timed.add(cistatus._FAILED)

@@ -8,9 +8,9 @@
 -- commit. The job compares what the entry should say with this row and posts only a difference, so a head costs one
 -- GitHub request per change of its light checks. `workflows` are the light workflows the entry stands for, `number` the
 -- pull request it was posted for, `run_id` the GitHub Actions run it links (null: the page of the pull request).
--- `state`, `description`, `target_url` and `posted_at` are null while no post succeeded; `tries`, `next_at` and
--- `failure` (a code, never a text of GitHub) say when a failed one is tried again. Codes, fixed words, GitHub numbers
--- and addresses only, no name of a person and no content (E-67).
+-- `state`, `description`, `target_url` and `posted_at` are null while no post may have reached GitHub; `tries`,
+-- `next_at` and `failure` (a code, never a text of GitHub) say when a failed one is tried again. Codes, fixed words,
+-- GitHub numbers and addresses only, no name of a person and no content (E-67).
 --
 -- The hub does not delete (E-66): the writer holds no DELETE and an overwritten row is kept by `hub.keep_row()`; a
 -- failed post that changes only its retry keeps no version (bump columns). The job reads and writes by the primary key;

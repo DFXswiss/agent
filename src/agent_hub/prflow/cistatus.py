@@ -42,11 +42,13 @@ to the end (`_LEFT`) for `FOLLOW`.
 transaction and every request of the Agent API, only the entries that differ from the last one posted
 (`hub.core_head_light`), at most `POSTS` a pass, runs before waits: a head costs one request of GitHub's quota per
 change of its state. A failed write is tried again after `RETRY_FIRST`, doubled up to `RETRY_MAX`, with the entry of
-that time, also when it is the last one posted: the failed one may have reached GitHub. GitHub's rate limit ends the
-pass. The writer is the coordination executor's (`coordinator.writes.Coordination`: DFX Agent's App, role
-`coordinator`, operation `status.hub`), only for a repository of its organization's scope; a development or staging
-hub has no provider and reads and writes nothing. While the mirror is rebuilt the pass does nothing, and an entry with
-a run is never taken back to "waits" because the mirror holds the run no more.
+that time, also when it is the last one posted: the failed one may have reached GitHub. One sent without a usable
+answer (`unclear:<code>`) is kept as posted when it is the first of its head or says that a run goes, so the entry
+GitHub may show is followed like any other. GitHub's rate limit ends the pass. The writer is the coordination executor's
+(`coordinator.writes.Coordination`: DFX Agent's App, role `coordinator`, operation `status.hub`), only for a repository
+of its organization's scope; a development or staging hub has no provider and reads and writes nothing. While the mirror
+is rebuilt the pass does nothing, and an entry with a run is never taken back to "waits" because the mirror holds the
+run no more.
 
 **No check of the head.** Like the hub's `agent/hub` the entry is left out wherever checks are judged
 (`automerge.rules.checks.HUB_STATUSES`), it moves no `changed_at` (`hub.core_pull_changed_by`) and it is not part of
@@ -172,10 +174,12 @@ _RUNS = (
 """The runs of the light workflows on the heads of a page, each at its newest attempt (`gh_workflow_run_head`)."""
 _POSTED = (
     "INSERT INTO hub.core_head_light AS l (repo_id, head_sha, org_id, number, workflows, state, description,"
-    " target_url, run_id, posted_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)"
+    " target_url, run_id, posted_at, tries, next_at, failure)"
+    " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)"
     " ON CONFLICT (repo_id, head_sha) DO UPDATE SET number = EXCLUDED.number, workflows = EXCLUDED.workflows,"
     " state = EXCLUDED.state, description = EXCLUDED.description, target_url = EXCLUDED.target_url,"
-    " run_id = EXCLUDED.run_id, posted_at = EXCLUDED.posted_at, tries = 0, next_at = NULL, failure = NULL"
+    " run_id = EXCLUDED.run_id, posted_at = EXCLUDED.posted_at, tries = EXCLUDED.tries, next_at = EXCLUDED.next_at,"
+    " failure = EXCLUDED.failure"
 )
 _FAILED = (
     "INSERT INTO hub.core_head_light AS l (repo_id, head_sha, org_id, number, workflows, tries, next_at, failure)"
@@ -258,7 +262,7 @@ class Start:
 
 @dataclass(frozen=True)
 class Head:
-    """A head with what decides its entry; `kept` is the last entry posted."""
+    """A head with what decides its entry; `kept` is the last entry posted (`_keep`)."""
 
     org_id: UUID
     repo_id: UUID
@@ -530,15 +534,22 @@ def _read(pool: Any, now: datetime, known: Mapping[str, routes.Chain]) -> list[t
 
 
 def _keep(pool: Any, head: Head, entry: Entry, outcome: str, now: datetime) -> None:
-    """Store the posted entry, or when a failed one is tried again."""
+    """Store the posted entry, and when a failed one is tried again. One GitHub may have taken is stored as posted when
+    it is the first of the head or says that a run goes: `desired` and `_LEFT` then follow what the page may show.
+    Another one is not, so a head left behind whose last entry says "runs" is followed until its end is confirmed."""
     key = (head.repo_id, head.sha, head.org_id, head.number, list(head.workflows))
+    said = (entry.state, entry.description, entry.url, entry.run_id, now)
+    goes = entry.state == PENDING and entry.run_id is not None
     with transaction(pool) as connection:
         if outcome == "done":
-            said = (entry.state, entry.description, entry.url, entry.run_id, now)
-            connection.execute(_POSTED, (*key, *said))
+            connection.execute(_POSTED, (*key, *said, 0, None, None))
+            return
+        wait = min(RETRY_FIRST * 2 ** min(head.tries, 10), RETRY_MAX)
+        again = (head.tries + 1, now + wait, outcome)
+        if outcome.startswith("unclear:") and (head.kept is None or goes):
+            connection.execute(_POSTED, (*key, *said, *again))
         else:
-            wait = min(RETRY_FIRST * 2 ** min(head.tries, 10), RETRY_MAX)
-            connection.execute(_FAILED, (*key, head.tries + 1, now + wait, outcome))
+            connection.execute(_FAILED, (*key, *again))
 
 
 def run_pass(
