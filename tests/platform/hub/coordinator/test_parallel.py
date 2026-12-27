@@ -193,25 +193,43 @@ def test_a_job_after_a_prompt_whose_turn_has_not_begun_says_that_the_first_goes_
     assert not after["text"].endswith(texts.MID_TURN)
 
 
-@pytest.mark.parametrize("before", [True, False])
-def test_a_job_handed_into_a_turn_leaves_the_turn_on_its_pull_request(ops: Ops, before: bool) -> None:
-    """`Order.mid`: a turn that ran since before the job was ordered goes on with its own work; one that began with the
-    prompt is on the job's pull request."""
+def _began(ops: Ops, session: str, at: datetime, reason: str | None) -> None:
+    """The session's turn began at `at` for the `reason` (None: a person's prompt)."""
+    _session(ops, session, "working")
+    ops.desk.execute(
+        "INSERT INTO hub.session_transition (session_id, seq, state, at, received_at, reason) SELECT %s,"
+        " COALESCE(max(seq), 0) + 1, 'working', %s, %s, %s FROM hub.session_transition WHERE session_id = %s",
+        *(session, at, at, reason, session),
+    )
+
+
+@pytest.mark.parametrize(
+    ("minutes", "reason", "mid"),
+    [(-9, "platform_prompt", True), (1, "platform_prompt", False), (1, None, True), (1, "typed_prompt", True)],
+    ids=["a-turn-from-before", "the-turn-of-the-job", "a-persons-prompt", "a-person-typed"],
+)
+def test_a_job_handed_into_a_turn_leaves_the_turn_on_its_pull_request(
+    ops: Ops, minutes: int, reason: str | None, mid: bool
+) -> None:
+    """`Order.mid`: a turn that ran since before the job was ordered, or that a person began, goes on with its own work;
+    one that began with the prompt is on the job's pull request. The audit row says so for the early-stop check."""
     now = _now(ops)
     task, session = _two_pulls(ops, now)
     _head(ops, NEWEST, changed_files=0)  # it adds nothing to its base yet, so it gets no job
-    if before:
-        _ended(ops, session, "working", now - 9 * MINUTE)
+    if minutes < 0:
+        _began(ops, session, now + minutes * MINUTE, reason)
     _sweep(ops, now)
-    if not before:
-        _ended(ops, session, "working", now + MINUTE)
+    if minutes > 0:
+        _began(ops, session, now + minutes * MINUTE, reason)
     [job] = _jobs(ops)
     _post(ops, job["id"], session)
     order = _states(ops, task)[OLDER]["order"]
-    assert (order["delivered_at"] is not None, order.get("mid", False)) == (True, before)
+    assert (order["delivered_at"] is not None, order.get("mid", False)) == (True, mid)
+    [row] = [row[3] for row in audit_rows(ops.desk, "task.mode_driver") if row[0] == "device"]
+    assert (row["number"], row.get("mid", False)) == (OLDER, mid)
     with transaction(ops.hub.pool) as connection:
         found = store.working_of(connection, UUID(task), now + 2 * MINUTE)
-    assert found.touches.on(UUID(session), None) == store.key_of(REPO, NEWEST if before else OLDER)
+    assert found.touches.on(UUID(session), None) == store.key_of(REPO, NEWEST if mid else OLDER)
 
 
 def test_a_subagent_holds_only_the_head_it_writes_and_only_until_it_tests(ops: Ops) -> None:
@@ -250,6 +268,9 @@ def test_jobs_given_together_name_no_pull_request_for_what_follows() -> None:
     assert on(("o/r#1", 0), ("o/r#1", 1), at=2) == ("o/r#1", "o/r#1")
     # handed into a turn on other work: the session stays on that, its new review subagent works on the job
     assert on(("o/r#1", 0), at=1, mid=True) == ("o/r#9", "o/r#1")
+    # and one that wrote nothing yet works on nothing the hub knows
+    handed = store.Touches([store.Touch(main, "o/r#1", now, job=True, mid=True)], {})
+    assert handed.on(main, None) is None
 
 
 def test_a_running_turn_the_hub_ties_to_nothing_only_keeps_a_job_from_counting_as_ended() -> None:

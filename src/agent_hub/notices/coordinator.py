@@ -121,7 +121,9 @@ def listed(
         ]
         jobs.sort(key=lambda job: job[0].at)
         # a finished pull request still counts: its base may move or a check turn red while another job runs
-        parallel = sum(state.step not in (CLOSED, HANDED_BACK) for state in states) > 1 or len(jobs) > 1
+        several = sum(state.step not in (CLOSED, HANDED_BACK) for state in states) > 1 or len(jobs) > 1
+        # only a hub that leads waits for a subagent that writes a head (`machine._authored`)
+        parallel = several and any(order.leads for order, _text in jobs)
         busy = mid or _begins(states, session, began)
         for orders, text in _prompts(jobs, parallel=parallel, mid=busy):
             item = {

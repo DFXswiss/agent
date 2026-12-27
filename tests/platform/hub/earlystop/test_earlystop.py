@@ -1079,7 +1079,9 @@ def test_a_legitimate_wait_counts_also_without_a_turn_start_the_hub_holds(ops: O
     assert _decide(ops, now) == {"legitimate": 1}
 
 
-def _handed(ops: Ops, task: str, at: datetime, *, mode: str = "coordinator", kind: str = "device") -> None:
+def _handed(
+    ops: Ops, task: str, at: datetime, *, mode: str = "coordinator", kind: str = "device", **detail: Any
+) -> None:
     """The audit row of a job of the mode `mode` at `at`: by the device that handed it to the session
     (`agent_hub.modes.store.keep_hub_driver`, `delivered`), or the hub's own row of a step (`kind` `hub`)."""
     device = UUID(str(ops.device.id)) if kind == "device" else None
@@ -1099,7 +1101,7 @@ def _handed(ops: Ops, task: str, at: datetime, *, mode: str = "coordinator", kin
                 device_id=device,
                 target_kind="task",
                 target_id=task,
-                detail={"mode": mode, "step": "review_1"},
+                detail={"mode": mode, "step": "review_1", **detail},
             ),
         )
 
@@ -1111,9 +1113,10 @@ def _handed(ops: Ops, task: str, at: datetime, *, mode: str = "coordinator", kin
         ({"at": 30}, "ordered"),
         ({"at": -30, "kind": "hub"}, "ordered"),
         ({"at": -30, "mode": "test"}, "ordered"),
+        ({"at": -30, "mid": True}, "ordered"),
         ({"at": -30}, store.UNANSWERED),
     ],
-    ids=["no-job", "job-before-the-instruction", "only-the-hubs-step", "another-modes-driver", "job-since"],
+    ids=["no-job", "before-the-instruction", "only-the-hubs-step", "another-modes-driver", "into-the-turn", "job-since"],
 )
 def test_a_changed_draft_is_left_to_the_hub_only_after_a_job_since_the_instruction(
     ops: Ops, row: dict[str, Any] | None, outcome: str

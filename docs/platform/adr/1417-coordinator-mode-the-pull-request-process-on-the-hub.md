@@ -79,6 +79,7 @@ David May, an owner of this repository, decided on 2026-12-16 (quoted from the t
 
 The machine is a pure function of the facts and the stored state (`agent_hub.coordinator.machine.decide`).
 It decides only while the task's newest main session has ended its turn (`idle`, `suspended`) and its current job was delivered, so a session that pushes in steps is never reviewed in the middle of its work.
+While the hub leads, the turn counts only while it is on that pull request, and it has finished the head also in the cases of point 2 of [ADR-3486](3486-every-pull-request-of-a-task-is-driven-in-parallel.md).
 Amended by the addendum of 2026-12-21 ("No silent stall"): after `DELIVERY_BOUND` the job's review result counts as its delivery, and a main session that ended at least `GUARD_AFTER` ago, or none, counts as one whose turn ended.
 The steps, in the order of today's process:
 
@@ -130,7 +131,7 @@ A wait counts from the delivery of the job that started its step, since a job wa
 ### 5. The jobs and how they reach the session
 
 The hub writes every job (`agent_hub.coordinator.texts`): a head line that names the pull request, the head and the job, its steps, and the line "Do only this job, then end your turn: the hub decides the next step."
-A job reaches the session as a notice of the kind `coordinator` of `GET /v1/device/notices` (ADR-1316 P4), only while the task's newest main session runs on the requesting device and has ended its turn; the device reports `delivered` and the hub marks the job delivered.
+A job reaches the session as a notice of the kind `coordinator` of `GET /v1/device/notices` (ADR-1316 P4), only while the task's newest main session runs on the requesting device and has ended its turn (while the hub leads also in a running turn, [ADR-3486](3486-every-pull-request-of-a-task-is-driven-in-parallel.md)); the device reports `delivered` and the hub marks the job delivered.
 The device reports `delivered` again with its next fetches until the hub took it, also while the session works and the hub no longer lists the job; about an hour after the listing ended it stops, and the next listing settles it.
 A job the hub lists although its session accepted the prompt before - the report was lost, also by a restart of the runner - is reported `delivered` and not handed again.
 The runner hands the kind as a mode's prompt (cause `mode`); a runner of version 2 drops it, so this change raises the runner version to 3 (E-89).
@@ -271,7 +272,7 @@ The second live test of the mode (task 01a2977e, DFXswiss/agent#1880) found two 
     `github.get_checks` names every run and status, and with `wait_seconds` it already waits on the hub's webhook feed with a ten-minute fresh window (ADR-798).
     `github.bundle` fetches Git objects, which only GitHub serves, and its resolution of a commit named by its SHA is already answered from the response cache.
 - **Turns that only wait.**
-  The machine gives a job only while the task's main session has ended its turn (section 3), so every turn that starts only to wait holds the next job back.
+  The machine gives a job only while the task's main session has ended its turn (section 3; while the hub leads its turn on that pull request, ADR-3486), so every turn that starts only to wait can hold the next job back.
   - The turn-end guard of ADR-497 (`agent_runner.github.moved_target`) answered "The pull request's own GitHub checks have not run yet: they wait for Review 1." at 07:36Z as a wait for the target branch: its pattern of tests left undone matched alone inside the patterns that join it to the moving.
     The pattern is one group now, and the sentence is a test case.
   - The hub decides the turn rules of this mode and sends them with its entry of the section `task_modes` (`turns`, `agent_hub.coordinator.turns`; E-76): `answer_turn_end` false, `quiet_operations` `browser.close`, `mac.release`, `subagent.stop` and `workvm.release`, `wake_on_stopped_child` false.
@@ -405,8 +406,8 @@ This addendum is one rule on the outcome, not on the kind of pull request or rol
   A later pass gives no second job, and a row that names the pull request only later puts its repository and number on the kept state, without a job.
   A pull request handed back stays handed back: while the hand-back is kept, the machine gives it no job (`store._UNHANDED` in `_PULLS` and `_WHY`), also once the reader reads it or a title link of the task names it.
   The state drops out once the link has an outcome or the hub keeps the pull request closed.
-  A hand-back whose job was delivered and whose turn may still run is kept until that turn can no longer run, and holds the task's next job meanwhile (`store._held_backs`, the rule of a kept pull request that is no longer open).
-  It is one job of the task like every other: after the machine's own jobs, one job whose turn may still run at a time (`store._one_job`), listed until it is delivered, a session started for it when the task's session is gone (addendum "No silent stall"), and audited `task.mode_driver {mode, step: handed_back, job: hand_back, head?, number?}` with its reason on the row after it.
+  A hand-back whose job was delivered and whose turn may still run is kept until that turn can no longer run, and holds another hand-back of the task meanwhile (since [ADR-3486](3486-every-pull-request-of-a-task-is-driven-in-parallel.md) no other job; `store._held_backs`, the rule of a kept pull request that is no longer open).
+  It is a job like every other: after the machine's own jobs, once the turn of no other job of the task may still run (`store._one_job`), listed until it is delivered, a session started for it when the task's session is gone (addendum "No silent stall"), and audited `task.mode_driver {mode, step: handed_back, job: hand_back, head?, number?}` with its reason on the row after it.
   A hand-back not confirmed within `DELIVERY_BOUND` becomes `overdue` once, as every job of the addendum "No silent stall": one row with `reason` `undelivered`, and the device is told again (`store._unconfirmed`).
 - **The job.**
   Its text (`texts.hand_back`) names the pull request - by repository and number where the hub knows them, else by the task's rows of it, whose ID is that of their operation - and the reason, and tells the session to run that pull request's process itself as without the mode (the repository's rules, Review 1, the light checks, Review 2, Ready), waiting for what it starts inside its turn.
@@ -625,7 +626,7 @@ That held for a task without a pull request, and for a draft with changes whose 
   A task gets the turn rules of a task without the mode while the machine drives no open pull request with a change for it (`store.normal_turns`): it has no pull request yet, handed its pull requests back, has only closed ones or ones another task drives (`store.SOLE`), or its draft has no change.
   The moved-target decision, the early-stop decision and the device state read this one condition; it extends the addenda "The hand-back" and "A draft without a change stands still for nobody".
 - **A draft with changes.**
-  An early stop is `unanswered` only once a device handed the session a job of the mode since the last instruction of a person (`agent_hub.earlystop.store.handed_job`, read from the audit rows `task.mode_driver` of the task).
+  An early stop is `unanswered` only once a device handed the session a job of the mode since the last instruction of a person, not counting one handed into a turn with its own work (`mid`, [ADR-3486](3486-every-pull-request-of-a-task-is-driven-in-parallel.md); `agent_hub.earlystop.store.handed_job`, read from the audit rows `task.mode_driver` of the task).
   Before that job the turn was the person's own instruction, so the case is decided like that of any other task, with the same legitimate waits and the same bound of continuations.
   The moved-target answer stays with the mode here: a moved base is the machine's own step.
 - **The next job waits for the continuation.**

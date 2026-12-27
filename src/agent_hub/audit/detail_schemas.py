@@ -5214,6 +5214,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             ],
             "head": [{"type": "string", "pattern": "^[0-9a-f]{40}$"}],
             "number": [{"type": "integer", "minimum": 1}],
+            "mid": [{"type": "boolean", "enum": [True]}],
         },
         "required": ["mode", "step"],
     },

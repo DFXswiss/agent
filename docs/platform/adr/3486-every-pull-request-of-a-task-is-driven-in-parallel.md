@@ -1,7 +1,7 @@
 # ADR-3486: Every pull request of a task is driven in parallel and by its own facts
 
 Status: Accepted (2026-12-27).
-Amends [ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.md) (section 3 and the addenda "Every open pull request", "The hub leads every pull request" and "Work for another pull request holds no job").
+Amends [ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.md) (sections 3 and 5 and the addenda "Every open pull request", "The hand-back", "An early stop no job continues", "The hub leads every pull request" and "Work for another pull request holds no job").
 
 - [KONZEPT](../KONZEPT.md): [E-76](../KONZEPT.md#e-76), [E-88](../KONZEPT.md#e-88)
 - Deviates from DESIGN.md: no
@@ -62,6 +62,9 @@ All of it holds while the hub leads (`Facts.leads`); without that every decision
 - The audit and the merge conditions keep the values `quick_checks` and `quick_running` for older rows.
 - No runner and no guest changes: a runner reports `covers` as it was listed, and after a repeated hand-over the prompt's `id` alone, so a job that came later is listed again.
   A runner that restarts between the hand-over of a prompt and its report therefore has its further jobs handed a second time; that is rare and costs one repeated job.
+
+- A job handed into a turn a person began does not end that instruction: when the session then stops early, the early-stop check continues it (`mid` of the audit row, `earlystop.store.handed_job`).
+- Jobs that do not fit one prompt (`texts.TEXT_MAX`) are several, and the later one says that the work before it goes on.
 
 ## Rejected
 

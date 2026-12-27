@@ -643,7 +643,9 @@ class Touches:
         if subagent is not None and not self.reviews(session):
             return ELSEWHERE
         newest = _last(self._all, at if subagent is None else subagent.at)
-        return newest.pull if newest is not None and newest.job else None
+        if newest is None or not newest.job or (newest.mid and newest.session == session):
+            return None  # a job handed into a turn of `session` itself turned it to nothing
+        return newest.pull
 
     def among(self, session: UUID, pull: str) -> bool:
         """Whether `session` works on one of several jobs the hub cannot tell apart (`_last`), one of them of `pull`."""
@@ -1675,6 +1677,14 @@ _ENTERED = (
 the partial index `session_transition_working` `(session_id, received_at) WHERE state = 'working'` (`_running`)."""
 
 
+_TURN = (
+    "SELECT s.state, t.received_at, t.reason FROM hub.session s LEFT JOIN LATERAL (SELECT w.received_at, w.reason"
+    " FROM hub.session_transition w WHERE w.session_id = s.id AND w.state = 'working'"
+    " ORDER BY w.received_at DESC LIMIT 1) t ON true WHERE s.id = %s"
+)
+"""The session's state, and the time and the reason of its newest `working` transition, read as `_ENTERED`."""
+
+
 def _delivered(state: machine.State) -> bool:
     """The state's job was reported delivered (`step`: only such a job of a closed pull request holds)."""
     return state.order is not None and state.order.delivered_at is not None
@@ -1908,35 +1918,39 @@ def delivered(
     one write, and audited by the device (`task.mode_driver` with the step of its pull request, and its `number` for a
     pull request besides the task's newest); whether one changed (False: the mode is off, none is a job of the task's
     newest or of another open pull request of it any more - the addendum "Every open pull request" -, or all were
-    delivered before). `Order.mid` keeps whether the prompt went into a turn that ran before the job was ordered."""
+    delivered before). `Order.mid`, and `mid` in the audit row, keep whether the prompt went into a turn with its own
+    work: one that ran before the job was ordered, or one a person began."""
+    from agent_hub.sessions.prompts import PLATFORM_TURN  # noqa: PLC0415 - only a delivery needs the prompts
+
     row = connection.execute(ROW.replace(" SKIP LOCKED", ""), (task_id, MODE)).fetchone()
     if row is None:
         return False
     task = TaskRow(*row[1:])
     stored: dict[str, Any] = dict(row[0] or {})
     others_kept: dict[str, Any] = dict(stored.pop(OTHERS, None) or {})
-    entered = connection.execute(_ENTERED, (session_id,)).fetchone()
-    working_since = None if entered is None or entered[0] != WORKING else entered[1]
+    turn = connection.execute(_TURN, (session_id,)).fetchone()
+    since = None if turn is None or turn[0] != WORKING else turn[1]
+    details: list[dict[str, str | int]] = []
 
     def handed(value: dict[str, Any]) -> dict[str, Any] | None:
         """The state `value` with its job delivered; None when it holds none of `order_ids` that waits."""
         order = machine.State.of(value).order
         if order is None or order.id not in order_ids or order.delivered_at is not None:
             return None
-        mid = working_since is not None and in_ms(working_since) <= order.at
+        # a turn a person began is on that instruction, also when the job was ordered before it
+        mid = since is not None and (in_ms(since) <= order.at or cast(Any, turn)[2] != PLATFORM_TURN)
+        details.append({"step": str(value["step"]), **({"mid": True} if mid else {})})
         return {**value, "order": replace(order, delivered_at=in_ms(now), session_id=session_id, mid=mid).json()}
 
-    details: list[dict[str, str | int]] = []
     own = handed(stored)
     if own is not None:
         stored = own
-        details.append({"step": str(own["step"])})
     for key, value in others_kept.items():  # the jobs of the task's other open pull requests
         other = handed(value)
         if other is not None:
             others_kept[key] = other
             number = other.get("number")  # a hand-back of a pull request the hub cannot name names none
-            details.append({"step": str(other["step"]), **({} if number is None else {"number": int(number)})})
+            details[-1] |= {} if number is None else {"number": int(number)}
     if not details:
         return False
     state = {**stored, OTHERS: others_kept} if others_kept else stored

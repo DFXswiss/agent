@@ -309,10 +309,11 @@ by a few rows of the hub's own steps, so one further back is one the machine wen
 _HANDED_JOB = (
     "SELECT 1 FROM (SELECT a.actor_kind, a.at, a.detail FROM hub.audit a WHERE a.org_id = %s AND a.target_id = %s"
     " AND a.action = 'task.mode_driver' ORDER BY (- a.seq) LIMIT %s) n WHERE n.actor_kind = 'device' AND n.at >= %s"
-    " AND n.detail ->> 'mode' = %s LIMIT 1"
+    " AND n.detail ->> 'mode' = %s AND n.detail -> 'mid' IS NULL LIMIT 1"
 )
 """A job of the coordinator a device reported as handed to the task's session (`agent_hub.modes.store.keep_hub_driver`,
-`delivered`) since a time: read among the task's newest rows of that action, in the order `(- seq)` of the index
+`delivered`) since a time, but for one handed into a turn with its own work (`mid`, ADR-3486), which that turn still has
+to carry out: read among the task's newest rows of that action, in the order `(- seq)` of the index
 `audit_org_target_action_newest`, so a task's long audit history is never walked (ADR-1191)."""
 _PENDING = (
     "SELECT s.id FROM unnest(%s::uuid[]) AS s(id) CROSS JOIN LATERAL (SELECT 1 FROM hub.early_stop_event f"
@@ -503,8 +504,9 @@ def person_at(connection: Connection, case: Case) -> datetime | None:
 
 
 def handed_job(connection: Connection, case: Case) -> bool:
-    """Whether the coordinator gave the case's task a job since the person's last instruction (step 1), so its next job
-    continues the session; without an instruction of a person every turn is a job's."""
+    """Whether the coordinator gave the case's task a job since the person's last instruction (step 1) that began a turn
+    of its own (`_HANDED_JOB`), so its next job continues the session; without an
+    instruction of a person every turn is a job's."""
     person = person_at(connection, case)
     if person is None:
         return True
