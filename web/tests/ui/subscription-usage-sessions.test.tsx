@@ -156,6 +156,10 @@ describe('the sessions of every person', () => {
       ),
     ]);
     const [me] = await people();
+    // the page asks for its subscription alone: only then the hub lists the sessions (ADR-103 section 8)
+    expect(t.client.of('GET /v1/me/subscriptions/usage')[0]!.target).toBe(
+      `/v1/me/subscriptions/usage?period=five_hour&subscription=${SUB}`,
+    );
     // closed until asked for: no session row, no title read
     expect(screen.queryByTestId('subusage.session')).toBeNull();
     expect(t.client.of(`GET /v1/scopes/${t.wg}/events`)).toHaveLength(0);
