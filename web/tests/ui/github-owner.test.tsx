@@ -861,6 +861,36 @@ describe('the lists', () => {
     expect(screen.getByTestId('github-owner.entries.empty')).toHaveTextContent('No entry matches.');
   });
 
+  it('says of the one repository asked for whether it keeps no list or the hub has not read it', async () => {
+    const t = await world();
+    const facts = (name: string, values: Json) => ({
+      repo: `invented/${name}`,
+      read_at: null,
+      problem: null,
+      lists: { 'test-results': file(values) },
+    });
+    // the hub names every repository of the owner, and no number for one without a list it read
+    t.client.on(rows(t), () =>
+      entries({
+        total: null,
+        entries: [],
+        repos: [
+          facts('bare', { state: 'none', counts: null }),
+          facts('first', { state: 'waiting', counts: null }),
+          facts('full', {}),
+        ],
+      }),
+    );
+    for (const [address, text] of [
+      ['Bare', 'No such list is kept.'],
+      ['first', 'The hub has not read a list yet.'],
+    ]) {
+      mount(t, SCREEN, `${PATH}/tests?repo=${address}`);
+      expect(await screen.findByText(text!)).toBeInTheDocument();
+      cleanup();
+    }
+  });
+
   it('never says "without data" of a repository with rows of one of both lists', async () => {
     const t = await world();
     const both = (name: string, times: Json, problem: string | null = null) => ({

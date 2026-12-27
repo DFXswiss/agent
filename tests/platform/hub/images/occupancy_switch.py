@@ -183,7 +183,7 @@ def central_images(request: pytest.FixtureRequest, hub: HubHarness) -> Iterator[
     read = diskroom.image_memory
 
     @functools.wraps(read)
-    def reread(connection: Any, devices: Iterable[str]) -> dict[str, int] | None:
+    def reread(connection: Any, devices: Iterable[str]) -> dict[str, tuple[int, int]] | None:
         asked = list(devices)
         if asked:
             memory.add()

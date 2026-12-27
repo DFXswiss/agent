@@ -23,6 +23,10 @@
     "(wg_id, same_epoch, same_tag) WHERE (same_tag IS NOT NULL)"
   ],
   "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
+  "triggers": [
+    ["pr_link_milestones", "O", ["row", "insert", "delete"], "milestone_pr_state_kept"],
+    ["pr_link_milestones_outcome", "O", ["row", "update"], "milestone_pr_state_kept"]
+  ],
   "notes": {
     "columns": [
       "KOR-48, migration 0028: the AEAD body naming the pull request (04-crypto.md section 4.11a)",
@@ -35,6 +39,9 @@
       "spec 16 section 18.6, migration 0079_pr_link_session",
       "the open list of a workgroup (`state=open`), migration 20261212090638_pr_link_open",
       "the links marked with the oldest link of their pull request, migration 20261222135500_pr_link_same"
+    ],
+    "triggers": [
+      "the kept state of the link's pull request in its milestones (migration 20261226105659_milestone_pr_state)"
     ]
   }
 }

@@ -32,6 +32,7 @@
       "params": {
         "profile": "review"
       },
+      "verdict": "passed",
       "answer": {
         "status": "succeeded",
         "result": {
@@ -45,6 +46,7 @@
         "session_id": "019a0c3d-1000-7000-8000-00000000003d"
       },
       "after": "subagent.instruct",
+      "by": "019a0c3d-1000-7000-8000-00000000003d",
       "answer": {
         "status": "succeeded",
         "result": {
@@ -85,6 +87,7 @@
         "number": 44
       },
       "after": "subagent.instruct",
+      "by": "019a0c3d-1000-7000-8000-00000000003d",
       "answer": {
         "status": "succeeded",
         "result": {
@@ -127,47 +130,6 @@
             "state": "none"
           },
           "truncated": false
-        }
-      }
-    },
-    {
-      "type": "github.list_reviews",
-      "params": {
-        "number": 44
-      },
-      "after": "subagent.request",
-      "answer": {
-        "status": "succeeded",
-        "result": {
-          "number": 44,
-          "head_sha": "86315c70d7b961c6a4d1cf761be138ea8b7a3567",
-          "reviews": [],
-          "verdicts": [
-            {
-              "verdict_id": "019a0c3e-3000-7000-8000-000000000044",
-              "session_id": "019a0c3e-1000-7000-8000-00000000003e",
-              "profile": "review",
-              "outcome": "passed",
-              "head_sha": "86315c70d7b961c6a4d1cf761be138ea8b7a3567",
-              "created_at": "2026-12-24T11:00:00.000Z"
-            }
-          ],
-          "truncated": false
-        }
-      }
-    },
-    {
-      "type": "github.update_pull_request",
-      "params": {
-        "number": 44,
-        "draft": false
-      },
-      "after": "subagent.request",
-      "answer": {
-        "status": "succeeded",
-        "result": {
-          "number": 44,
-          "draft": false
         }
       }
     }

@@ -197,7 +197,9 @@ SAMPLED = (
 )
 """The VMs of central builds the devices sampled and that still exist, recorded since a time (`_sampled`): the test VMs
 recorded since then (`test_vm_recorded`), each with one probe of the primary keys of its session, its assignment and its
-newest sample. A VM of a repository's own check names its head commit, that of a central build none."""
+newest sample. A VM of a repository's own check names its head commit, that of a central build none. The build of a CI
+controller had the same name and no head either (`agent_runner.ci.area.Area.build`, ADR-865); no controller orders one
+any more (ADR-538 section 4c point 8), so a VM found here is a central build's."""
 REFUSAL_ROWS = 64
 """The newest rows of a rule `refusing` reads, so the statement reads a fixed number of rows however long the rule's
 history grows. A rule writes at most a few rows per pass of the loop (one placement and its refusal, a step or a retry),
@@ -607,8 +609,8 @@ def ranked_device(
     if unmeasured is not None:
         unmeasured.update(blocked & announced)
     eligible = [candidate for candidate in fitting if candidate.device_id in announced]
-    # ADR-1452: the smallest occupancy once it takes the build (the builds this pass placed are rows of this
-    # transaction already, so they count), then the lowest load score - or, while every eligible build device has a
+    # ADR-1452: the smallest occupancy once it takes the build (the builds this pass placed are rows
+    # already, so they count), then the lowest load score - or, while every eligible build device has a
     # free figure (only with the switch `placement_free_figure` on), the highest figure (`core.free_key`, ML-22) -,
     # then the turn of the round - never the smallest device ID for good
     by_free = core.free_ordered(eligible)
