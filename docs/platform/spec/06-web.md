@@ -3489,6 +3489,8 @@ facts and its link to GitHub, and its pull requests of `GET /v1/orgs/{org}/pulls
 linking to GitHub, author, head → base, class, CI, review, the age of the last change, the task linking to its page
 where the hub names one) with the filters class, author and "without task", which the page sends to the hub
 (`class`, `author`, `task=none`), and the switch to the release pull requests (`release=1`).
+The filter `counted` (`counted_as`) lists exactly the pull requests a count of the overview page of the GitHub owner
+counts (§5.6c), the ones the user ignores included; the switches for release and ignored ones are not shown with it.
 The page shows the first ten of them, and "Show all {n}" leads to their list page (§12.3c C3), which keeps the filters and reads the hub's pages after `next` while scrolling.
 The user's own ignore list (ADR-1035 amendment 1): "Ignore" and "Unignore" on each pull request
 (`POST /v1/orgs/{org}/pulls/ignores`, `POST .../ignores/{id}/remove`) and "Show ignored" (`ignored=1`), which lists only
@@ -3847,24 +3849,29 @@ Every frame `pulls` of the org reads the pages again; the pages compute no figur
   The expiry is the local date itself (`10.1.2027`, in English `1/10/2027`; `shortDate`) and beside it the time left ("in 2 Wochen", "in 2 wk."), here and in the lists.
   The time of an ignored endpoint has a neutral mark, because the hub does not judge it.
 - One card per repository: its open pull requests, each counted in one state (conflict, red, ready, in review, in progress), the CI of its branches (`develop`, `staging`, `main`, then the others by name), its open release pull requests, and the test runs and endpoints of `develop` by state with those that expire within 12 hours.
-  Each of these counts is a link, also in its colour, to exactly the rows of this repository and this list it counts, for example its ignored test runs (`/github/:owner/tests?state=ignored&repo=<name>`).
-  What holds a release stands in plain words (`holds.tsx`), each number a link to its rows on the branch the release is judged on; an item of the gate the client does not know is shown with its name and state.
+  Each count of the pull requests is a link, also in its colour, to exactly those on the page of the repository (`/o/:org/repos/:owner/:name?counted=<state>`, §5.5b), the ones the user ignores included, as the count holds them.
+  A branch the hub never read says so instead of a state, and one it has not read for ten minutes shows its age.
+  Each count of the test runs and endpoints is a link, also in its colour, to exactly the rows of this repository and this list it counts, for example its ignored test runs (`/github/:owner/tests?state=ignored&repo=<name>`).
+  What holds a release stands in plain words (`holds.tsx`), one line per kind and all items of the gate in one, each number a link to its rows on the branch the release is judged on; an item of the gate the client does not know is shown with its name and state.
   From 1181 px two cards stand side by side, below one under the other; a single card takes the whole width.
 - Lists: `/github/:owner/tests`, `/github/:owner/endpoints` and `/github/:owner/ignored` in the shared sub-page shell (list `github-owner.entries`), filtered by the hub by repository (`?repo=`), state (`?state=`) and branch (`?branch=`), 100 a page while scrolling (§12.4).
   They take the form `byScroll` of the shared list: no control brings rows, and a failed read of a further page keeps the rows and says so at their end with "Try again".
   A live frame reads as many rows again as are shown; one read is under way at a time, and a frame or a further page asked for meanwhile comes after or with it.
-  A failed read keeps the rows and says so above them with "Read again"; on the overview the last page of the organization stays in the same way.
+  A failed read keeps the rows and says so above them with "Read again"; when only a page after the rows shown fails, the rows read before it still count and the end of the list says it.
+  On the overview the last page of the organization stays in the same way, with a notice that names the organization directly above its figures; the notice of an organization without a page stands above all.
   When the newest read of an organization failed, the overview shows its newest answer, also one that arrives after the failure; a page older than an answer that no longer knows the owner never comes back.
   Without a search and an order to choose they are an exception to C4 (ADR-2895 point 13).
   A repository in the address the hub does not know leaves the filters on the page with a sentence of its own.
-  They name the repositories the hub holds no row of in any list asked for, and those with a list that is not up to date.
+  They name the repositories that keep no list, those the hub holds no row of in any list asked for, and those with a list that is not up to date.
+  A row shows its result or time beside the reason it does not pass; the rows of another filter never stand under a new one while that is read.
   Without a choice the branch is `develop`, and the filter says so instead of "All" (`FilterDef.emptyLabel`).
   An endpoint without a measurement is "never measured", a test run without a run "never run", in the filter and in the row.
-  While the hub holds none of the lists asked for (`total` null), they show no number and say that no list was read yet.
+  While the hub holds none of the lists asked for (`total` null), they show no number and say that no list was read yet, or that none is kept.
 - The hub serves the pages with status 200 for their routes and every spelling of them the client accepts (`DEEP_LINK` of `agent_hub.static_routes`).
 - The view type of the UI health report is `other`; the volume gate measures the pages in `e2e/volume/github-owner.spec.ts`.
-- Test IDs of the overview: `github-owner.screen` (`data-status`), `github-owner.summary`, `github-owner.missing`, `github-owner.ignored`, `github-owner.expiry` (also in the lists), `github-owner.repo`, `github-owner.pulls`, `github-owner.ci`, `github-owner.releases`, `github-owner.count` (`data-state`), `github-owner.none`, `github-owner.failed`, `github-owner.retry`.
-- Test IDs of the lists: `github-owner.entries` (`.back`, `.rows.older`, `.rows.newer`, `.rows.retry`, `.total`, `.unread`, `.stale`, `.empty`, `.failed`, `.retry`, `.no-repo`), `github-owner.entry` (`data-state`).
+- Test IDs of the overview: `github-owner.screen` (`data-status`), `github-owner.summary`, `github-owner.missing`, `github-owner.ignored`, `github-owner.expiry` (also in the lists), `github-owner.repo`, `github-owner.pulls`, `github-owner.ci`, `github-owner.branch.age`, `github-owner.releases`, `github-owner.count` (`data-state`), `github-owner.none`,
+  `github-owner.failed` (`data-org`), `github-owner.retry`.
+- Test IDs of the lists: `github-owner.entries` (`.back`, `.rows.older`, `.rows.newer`, `.rows.retry`, `.total`, `.none`, `.unread`, `.stale`, `.empty`, `.failed`, `.retry`, `.no-repo`), `github-owner.entry` (`data-state`, `.reason`, `.result`).
 
 ## 6. Whiteboards and notifications
 
@@ -4286,8 +4293,11 @@ all still shown, in these places:
   Such an answer is read again after 1 s, at most five times in a row, then with the 15 s poll; the line stays while the answer is outdated, and a current answer brings the live line back.
   The page judges no age of its own, and an answer without a valid `built_at` (an older hub) reads as live.
   While the hub has no answer stored (before its first one, or when the stored one is gone) it refuses with `503 unavailable` and `Retry-After`: that is no failure, the page keeps what it shows (before the first answer "Loading…") and reads again after the given time, at most ten such answers in a row, the tenth shows the failure with its code and the poll goes on.
-  A shown answer with a `built_at` no longer reads as live from the first such answer on, also after the tenth: it shows the quiet status with its `built_at` in place of the live line until a current answer brings the live line back; one without a `built_at` (an older hub) stays as it is.
   An `unavailable` without `Retry-After`, `forbidden`, a network failure and every other failure show "The overview could not be loaded." with its code at once.
+  A shown answer with a `built_at` no longer reads as live from the first failed read on, a `503` with `Retry-After` included and also after the tenth: it shows the quiet status with its `built_at` in place of the live line until a current answer brings the live line back.
+  When the page is shown again after a pause, the shown answer with a `built_at` no longer reads as live at once, before the read that follows, and stays so while that read is slow or fails, until a current answer brings the live line back.
+  An answer of a read that left before the page was shown again is shown but never as live while the read after it has not answered, and dropped once that read answered; the number of the read decides, not the order of the answers.
+  An answer without a `built_at` (an older hub) stays as it is in all these cases, and a page that becomes hidden changes nothing and reads nothing.
   Nothing is read again while the page is hidden, one wait runs at a time, the poll skips its read while such a read is scheduled (it comes within 15 s) or while a read that left within the last 15 s is still out, a page shown again reads at once in place of the scheduled read, and a late answer of an older read never replaces a newer one.
   The figure active sessions is the hub's `summary.active_sessions`, with `summary.active_vms` below it as "n active VMs" (agent VMs with a session and running work VMs, which run no session of their own).
   The hub's `work_state` (contracts/changes/FLEET-ASSIGNMENT.md) adds no tile: its figures are lines of the tiles (C14).
@@ -5214,6 +5224,11 @@ the client shows nothing of this section and sends no `handling`.
   The total line and its column of the data table are named "All devices (weighted by cores)" ("Alle Geräte (nach Kernen gewichtet)"): the hub's average of the devices weighted by their CPU cores (`08-monitoring.md` §6.3).
   The i symbol of the chart (`monitoring.capacity.info`) says how the figure is formed and that it is measured headroom, not schedulable capacity (`monitoring.capacity.headroom`, C15); on the start page the chart has the same symbol (ADR-1291).
   With more devices the chart shows the total line only and says so; a cut device list (`devices_truncated`) is named in one sentence.
+  When the hub's `total_missing` says that no step of the window has a total although devices were measured (`all` true), the chart says why in one sentence (`monitoring.capacity.total-missing`).
+  That sentence names the first device of the hub's list by its `name_hint` (else "a device without a name", never its ID), its reason (`no_cores` or `no_measurement`) and, with `devices_total` above 1, how many devices give no figure.
+  The sentence stands in place of "No data in this time range" when the chart has nothing to draw, and once below the chart when device lines are drawn.
+  With `all` false the total line shows its gaps without a sentence; with `total_missing` null or absent (an older hub) nothing changes, and "No data in this time range" stays for a window without any available device.
+  The client counts no step and judges no point: it formats the hub's field, and a malformed one makes the answer unavailable.
   "Who used how much" (`GET /v1/monitoring/runner-usage`) shows the hub's total as figures (people, core hours, mean cores, sessions, work VMs, who used most), then the ten people who used most in the hub's order, each named by the member list ("you" for oneself) with the hub's `share` as a bar, the core hours and the sessions and work VMs.
   "Show all n" leads to the full list `/o/:org/monitoring/runner-usage` (windowed list `monitoring.runners`, search by name, order "used most" or by name, the range kept in the address, a link back to the opened chart).
   A span the hub names as `pending` is said in one sentence above the figures and above the full list: its use is still being computed and not yet in these figures (`monitoring.runners.pending`), as the hourly charts say theirs.

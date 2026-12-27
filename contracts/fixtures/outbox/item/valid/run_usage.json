@@ -1,0 +1,20 @@
+{
+  "origin_seq": 24,
+  "item_kind": "run_usage",
+  "body": {
+    "placement_id": "0193002d-0000-7000-8000-0000000000a1",
+    "model": "claude-haiku-4-5",
+    "delta": {
+      "requests": 2,
+      "input_tokens": 1200,
+      "output_tokens": 340,
+      "cache_read_tokens": 0,
+      "cache_write_tokens": 800,
+      "thinking_tokens": 0,
+      "cost_micro_usd": 3900
+    },
+    "cost_basis": "subscription_equivalent",
+    "access_origin": "own",
+    "at": "2026-12-26T12:00:00.000Z"
+  }
+}
