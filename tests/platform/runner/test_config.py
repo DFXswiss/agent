@@ -363,7 +363,7 @@ def test_the_pool_size_is_no_setting() -> None:
     assert not hasattr(config_module, "POOL_SIZE")
     assert "POOL_SIZE" not in NAMES
     assert "POOL_SIZE" not in config_module._INTEGERS
-    assert config_module.RETIRED_NAMES == ("POOL_SIZE", "VM_DISK_GIB", *config_module.TOKEN_FILE_NAMES)
+    assert ("POOL_SIZE", "VM_DISK_GIB", *config_module.TOKEN_FILE_NAMES) == config_module.RETIRED_NAMES
 
 
 @pytest.mark.parametrize("value", ["20", "40", "abc", ""])

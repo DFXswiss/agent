@@ -345,7 +345,7 @@ function read(input: {
 }
 
 /** The sentences of `C9_ACCEPTED` as the catalogs hold them, in both languages, each as the pattern of the whole text:
- *  a full UUID in the place of `{id}`, any text in the place of another value (the name of a token file). */
+ *  a full UUID in the place of `{id}`, any text in the place of another value (the program of a login). */
 const ACCEPTED_SENTENCES: readonly RegExp[] = Object.keys(C9_ACCEPTED).flatMap((start) => {
   const area = start.split('.')[0]!;
   return ['en', 'de'].flatMap((locale) => {

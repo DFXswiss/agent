@@ -56,7 +56,10 @@ function Details({ quotas }: { readonly quotas: OrgQuotas }) {
       )}
       <section className="flex flex-col gap-1" data-testid="model-quotas.operator">
         <h3 className="font-semibold">{t('model.org.operator')}</h3>
-        <p className="text-sm text-gray-600" data-testid={`model-quotas.operator.${operator.granted ? '' : 'not-'}granted`}>
+        <p
+          className="text-sm text-gray-600"
+          data-testid={`model-quotas.operator.${operator.granted ? '' : 'not-'}granted`}
+        >
           {t(operator.granted ? 'model.org.operator.granted' : 'model.org.operator.not-granted')}
         </p>
       </section>

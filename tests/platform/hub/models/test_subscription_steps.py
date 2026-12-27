@@ -482,13 +482,14 @@ def test_a_pass_of_the_sweep_runs_its_steps_each_in_its_own_transaction(keys: Ke
     assert sweep(context, sleep=pauses.append) > 0
     # two steps of `steps.BATCH` records, each its own transaction with its pause; the next pass goes on after them
     assert (len(commits), pauses) == (2, [jobs.FILL_PAUSE_SECONDS] * 2)
-    assert sweep.credential is not None
+    places = [sweep.credential]
     commits.clear()
     pauses.clear()
     assert sweep(context, sleep=pauses.append) > 0
     # the last records (fewer than a batch) in the first step of this pass, which ends there
     assert (len(commits), pauses) == (1, [])
-    assert sweep.credential is None
+    places.append(sweep.credential)
+    assert [place is None for place in places] == [False, True]
     for record in records:
         assert all(ts >= _kept_from(length, clock) for length, ts in _table(meter, record, writer.id))
     assert sweep(context, sleep=pauses.append) == 0

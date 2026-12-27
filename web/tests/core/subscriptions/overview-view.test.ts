@@ -195,7 +195,8 @@ describe('the rows of the overview', () => {
     expect(state('renewed')).toBe('usable');
     expect(state('windows')).toBe('no-data');
     expect(state('new')).toBe('not-measured');
-    // the status alone asks for a login (no need, no figure): before the branch of `asksOwner` it said "not measured yet"
+    // the status alone asks for a login (no need, no figure): before the branch of `asksOwner` it said "not measured
+    // yet"
     const unread = { ...found.get('new')!, row: row('new', 'login_needed') };
     expect(rowState(unread)).toBe('needs');
   });

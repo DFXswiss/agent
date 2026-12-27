@@ -1,4 +1,4 @@
-// The holder of the platform role `operator` with a granted organization : the pages of the subscriptions
+// The holder of the platform role `operator` with a granted organization: the pages of the subscriptions
 // read the hub's figures for it as for everyone else, without the list and without a name (`useSummary`).
 import { ed25519KeyPair } from '../../src/core/crypto/keys';
 import { buildPlatformEntries } from '../../src/core/log/entries';

@@ -990,17 +990,7 @@ describe('the page', () => {
     await openedRows();
     expect(screen.queryByTestId('subscriptions.sections')).toBeNull();
     expect(document.querySelectorAll('[data-list]')).toHaveLength(1);
-    expect(shownKeys()).toEqual([
-      id(2),
-      id(7),
-      id(4),
-      id(6),
-      id(5),
-      id(3),
-      id(1),
-      id(8),
-      id(9),
-    ]);
+    expect(shownKeys()).toEqual([id(2), id(7), id(4), id(6), id(5), id(3), id(1), id(8), id(9)]);
     // the ones only to look at say so in their row
     expect(shownKeys().filter((key) => account(key!).dataset.viewOnly === 'yes')).toEqual([id(6), id(3)]);
     expect(screen.getAllByTestId('subscriptions.account.view').map((found) => found.textContent)).toEqual([
@@ -1050,42 +1040,12 @@ describe('the page', () => {
     // by the hub's time of the next reset
     expect(order('reset')).toEqual([id(1), id(5), id(8), id(2), ...rest]);
     // by the word of the state: "Login needed", "not measured yet", "not verifiable", "usable"
-    expect(order('state')).toEqual([
-      id(4),
-      id(6),
-      id(3),
-      id(9),
-      id(7),
-      id(2),
-      id(5),
-      id(1),
-      id(8),
-    ]);
+    expect(order('state')).toEqual([id(4), id(6), id(3), id(9), id(7), id(2), id(5), id(1), id(8)]);
     // the other way round, as a second click on a head of the former table: the own one first and the ones without a
     // time last all the same
-    expect(order('name-desc')).toEqual([
-      id(2),
-      id(9),
-      id(8),
-      id(1),
-      id(3),
-      id(5),
-      id(6),
-      id(4),
-      id(7),
-    ]);
+    expect(order('name-desc')).toEqual([id(2), id(9), id(8), id(1), id(3), id(5), id(6), id(4), id(7)]);
     expect(order('reset-desc')).toEqual([id(2), id(8), id(5), id(1), ...rest]);
-    expect(order('state-desc')).toEqual([
-      id(2),
-      id(5),
-      id(1),
-      id(8),
-      id(7),
-      id(6),
-      id(3),
-      id(9),
-      id(4),
-    ]);
+    expect(order('state-desc')).toEqual([id(2), id(5), id(1), id(8), id(7), id(6), id(3), id(9), id(4)]);
     expect(order('name')[0]).toBe(id(2));
     cleanup();
     mount(t, ALL, '/subscriptions/all', 'de');
@@ -1479,9 +1439,7 @@ describe('the page', () => {
       ['changed', '—'],
     ]);
     // one never measured says so in place of its figure
-    expect(within(account(id(9))).getByTestId('subscriptions.account.none')).toHaveTextContent(
-      'not measured yet',
-    );
+    expect(within(account(id(9))).getByTestId('subscriptions.account.none')).toHaveTextContent('not measured yet');
     expect(fact(id(6), 'use')).toBe('measure only');
     expect(screen.getAllByTestId('subscriptions.account.login')).toHaveLength(1);
     expect(screen.getAllByTestId('subscriptions.need.action')).toHaveLength(1);
@@ -1995,7 +1953,7 @@ describe('a subscription that needs its owner (2026-12-01: never "not readable")
     expect(router.state.location.pathname).toBe('/subscriptions/all');
   });
 
-  it('keeps the switch of a user with the second program\'s login only while the variant switched to is read', async () => {
+  it("keeps the switch of a user with the second program's login only while the variant switched to is read", async () => {
     const t = await world();
     t.client.on(LIST, () => ({ subscriptions: [] }));
     const login = sub(id(40), {

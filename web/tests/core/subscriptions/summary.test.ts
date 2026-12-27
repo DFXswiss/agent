@@ -243,14 +243,7 @@ describe('the course in pages (SUB-COURSE-PAGED)', () => {
     const client = new FakeClient();
     client.on(`GET ${SUMMARY}`, () => paged(`${CURSOR}.1`, 1));
     let live = true;
-    const found = await loadSummary(
-      context(client),
-      historyRange('24h'),
-      NOW,
-      null,
-      () => (live = false),
-      () => live,
-    );
+    const found = await loadSummary(context(client), historyRange('24h'), NOW, null, () => (live = false), () => live);
     expect(client.calls).toHaveLength(2);
     expect(courseIncomplete(found)).toBe(true);
     const whole = new FakeClient();
@@ -539,8 +532,8 @@ describe('the answer', () => {
 
   it('reads the held subscriptions with and without the keys the hub names (the page lists them by their need)', () => {
     // the good answer with its second record refused by the provider, as the hub sends it: not usable without a
-    // release (`exhausted`, 0 %), no window used up, no next release; it counts at now and leaves the line just after now (the
-    // usable one alone, 40 %, 100 % after its week resets), named in `held` by its key
+    // release (`exhausted`, 0 %), no window used up, no next release; it counts at now and leaves the line just after
+    // now (the usable one alone, 40 %, 100 % after its week resets), named in `held` by its key
     const body = copy();
     const refused = body.general.subscriptions.find((found: { key: string }) => found.key === id(2));
     Object.assign(refused, {

@@ -80,7 +80,7 @@ async def setup(found: FKit, profile: dict[str, Any] | None = ORCHESTRATOR) -> B
 def ordered_seat(found: FKit) -> Any:
     """Session 1 ordered onto the shared subscription `a`, which the hub releases for `POOL_ORG` only."""
     item = give(found, 1, on_entry("a"))
-    found.set_desired({**found.kit.session_env.desired, "subscriptions": SERVED})
+    found.set_desired({**(found.kit.session_env.desired or {}), "subscriptions": SERVED})
     return item
 
 
