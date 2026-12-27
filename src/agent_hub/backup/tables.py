@@ -1040,7 +1040,7 @@ EXCLUDED: Mapping[str, str] = {
         " derived from hub.session: a restore inserts the sessions, and the triggers count them again"
     ),
     "audit_count": (
-        "the number of audit rows per workgroup, ten minutes and day, action and result (migration"
+        "the number of audit rows per workgroup, organization, ten minutes and day, action and result (migration"
         " 20261226113000_audit_counts), derived from hub.audit: the job audit.counts of a restored hub counts its"
         " restored audit from the start, and until then the reads take the rows from the audit itself"
     ),

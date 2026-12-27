@@ -13,6 +13,7 @@ import pytest
 
 from agent_hub.audit import counts
 from agent_hub.audit.query import COLUMNS, HIDDEN
+from agent_hub.db.migrate import default_directory
 from agent_hub.jobs import Job
 from agent_hub.registry import JOBS, concat_sequences
 from tests.platform.hub.analysis.support import Reads
@@ -20,14 +21,20 @@ from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.device.support import Fleet
 from tests.platform.hub.orgs.support import World
 
+_STRANGER = "0193002d-0000-7000-8000-000000000054"
+"""An organization the workgroup is not of."""
+_LAST = datetime(9999, 12, 31, 23, 59, 59, 999000, tzinfo=UTC)
+"""The last time a request can name."""
 _ACTIONS = ("operation.failed", "operation.accepted", "hook.denied", "read.device.pull")
 _CURSOR = "SELECT seq FROM hub.audit_count_cursor"
 _DERIVED = (
-    "SELECT a.wg_id, w.minutes, date_bin(make_interval(mins => w.minutes), a.at, timestamptz '2000-01-01 00:00:00+00'),"
+    "SELECT a.wg_id, a.org_id, w.minutes,"
+    " date_bin(make_interval(mins => w.minutes), a.at, timestamptz '2000-01-01 00:00:00+00'),"
     " a.action, a.result, count(*) FROM hub.audit a CROSS JOIN (VALUES (10), (1440)) w (minutes)"
-    f" WHERE a.wg_id IS NOT NULL AND {HIDDEN} GROUP BY 1, 2, 3, 4, 5 ORDER BY 1, 2, 3, 4, 5"
+    f" WHERE a.wg_id IS NOT NULL AND a.org_id IS NOT NULL AND {HIDDEN}"
+    " GROUP BY 1, 2, 3, 4, 5, 6 ORDER BY 1, 2, 3, 4, 5, 6"
 )
-_KEPT = "SELECT wg_id, minutes, start, action, result, rows FROM hub.audit_count ORDER BY 1, 2, 3, 4, 5"
+_KEPT = "SELECT wg_id, org_id, minutes, start, action, result, rows FROM hub.audit_count ORDER BY 1, 2, 3, 4, 5, 6"
 _WHERE = (
     f" FROM hub.audit WHERE org_id = %(org)s AND wg_id = %(wg)s AND {HIDDEN} AND at >= %(since)s AND at < %(until)s"
     " AND (%(action)s::text IS NULL OR action = %(action)s OR left(action, length(%(action)s) + 1) = %(action)s || '.')"
@@ -53,7 +60,7 @@ def _day(reads: Reads) -> datetime:
 
 def _scene(reads: Reads, rows: int = 160) -> list[int]:
     """Rows over eight days in no order of time, at whole ten minutes and days as well, some of them hidden from every
-    list, of another workgroup or of none."""
+    list, of another workgroup or of none, or naming the workgroup with another organization or none."""
     chosen = random.Random(54)
     made = []
     for index in range(rows):
@@ -66,6 +73,8 @@ def _scene(reads: Reads, rows: int = 160) -> list[int]:
             reads.audit("task.rank", at, detail={"cause": "spread", "shifted": 3})
             reads.audit(action, at, wg=reads.other_wg)
             reads.audit("task.create", at, wg="")
+            reads.audit(action, at, org=_STRANGER)
+            reads.audit(action, at, org="")
     return made
 
 
@@ -82,6 +91,9 @@ def _periods(reads: Reads) -> list[tuple[datetime, datetime]]:
         (day - timedelta(days=2, minutes=9), day - timedelta(days=2, minutes=2)),  # inside ten minutes
         (day - timedelta(days=92), day + timedelta(days=1)),
         (day - timedelta(days=60), day - timedelta(days=50)),  # nothing in it
+        (_LAST - timedelta(hours=12), _LAST - timedelta(hours=11)),  # the last day there is
+        (day - timedelta(days=8), _LAST),
+        (_LAST - timedelta(minutes=4), _LAST),
     ]
     for _ in range(15):
         since = day - timedelta(days=chosen.random() * 8)
@@ -205,6 +217,23 @@ def test_the_removal_of_audit_rows_leaves_the_counts_equal(reads: Reads, migrate
     counts.run_fold(reads.hub.app.state.hub)
     assert _rows(reads, _KEPT) == _rows(reads, _DERIVED)
     _assert_equal(reads)
+
+
+def test_the_migration_counts_the_rows_already_stored(reads: Reads, migrated_db: HubDatabase) -> None:
+    """The back-fill of the migration over an audit with rows gives the counts and the cursor of the folds."""
+    _scene(reads)
+    counts.run_fold(reads.hub.app.state.hub)
+    every = "SELECT * FROM hub.audit_count ORDER BY 1, 2, 3, 4, 5, 6"
+    kept, cursor = _rows(reads, every), _rows(reads, _CURSOR)
+    text = default_directory().joinpath("20261226113000_audit_counts.sql").read_text(encoding="utf-8")
+    fills = [part.split(";", 1)[0] for part in text.split("\nINSERT INTO ")[1:]]
+    assert len(fills) == 2
+    with migrated_db.admin() as admin:
+        admin.execute("TRUNCATE hub.audit_count, hub.audit_count_cursor")
+        for fill in fills:
+            admin.execute(f"INSERT INTO {fill}")
+    assert _rows(reads, _CURSOR) == cursor
+    assert _rows(reads, every) == kept != []
 
 
 def test_a_fold_gives_way_to_a_fold_that_holds_the_lock(reads: Reads, migrated_db: HubDatabase) -> None:

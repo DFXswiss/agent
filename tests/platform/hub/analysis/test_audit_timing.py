@@ -1,7 +1,7 @@
 """U-HUB-analysis (time, V54, ADR-1191): `GET /v1/device/workgroups/{wg}/audit` answers every request within 100 ms with
 500,000 audit rows of one workgroup over the longest period of 92 days: a page, a page of a period far back, of an
-action that does not occur or only at the far end, of a task and a session, and the counts of the whole period. Every
-request is timed around the client's call, which includes the hub's whole answer."""
+action that does not occur or only at the far end, of a group of 80 actions, of a task and a session, and the
+counts of the whole period. Every request is timed around the client's call, which includes the hub's whole answer."""
 
 from __future__ import annotations
 
@@ -26,7 +26,8 @@ BOUND_MS = 100.0
 _SEED = """
 INSERT INTO hub.audit (seq, at, actor_kind, action, result, org_id, wg_id, task_id, session_id, detail, prev_hash, hash)
 SELECT h.seq + i, date_trunc('milliseconds', %(now)s - (%(rows)s - i) * %(step)s - interval '1 minute'), 'device',
-  'area_' || chr(97 + i %% 12) || '.kind_' || translate((i %% 60)::text, '0123456789', 'abcdefghij'),
+  CASE WHEN i %% 12 = 11 THEN 'many.kind_' || translate((i / 12 %% 80)::text, '0123456789', 'abcdefghij')
+    ELSE 'area_' || chr(97 + i %% 12) || '.kind_' || translate((i %% 60)::text, '0123456789', 'abcdefghij') END,
   CASE WHEN i %% 10 < 9 THEN 'ok' ELSE 'failed' END, %(org)s, %(wg)s,
   CASE WHEN i %% %(of_task)s = 0 THEN %(task)s::uuid END, CASE WHEN i %% %(of_task)s = 0 THEN %(session)s::uuid END,
   '{}', repeat('0', 64), encode(sha256(('row-' || i)::bytea), 'hex')
@@ -64,6 +65,8 @@ def test_every_audit_request_stays_within_100_ms_at_volume(
         "page far back": far,
         "page of an action": {"action": "area_d.kind_d", "limit": "200"},
         "page of a group": {"action": "area_d", "limit": "200"},
+        "page of a group of many actions": {"action": "many", "limit": "200"},
+        "page of many actions far back": {**far, "action": "many", "limit": "200"},
         "page of a group far back": {**far, "action": "area_d", "limit": "200"},
         "page of an action at the far end": {"action": "hook.denied"},
         "page of an absent action": {"action": "milestone.create"},

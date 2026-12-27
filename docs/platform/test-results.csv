@@ -27,7 +27,7 @@ hub/analysis and attachments,2026-12-26T20:34:00Z,164.263,2,fail,2027-01-10T00:0
 
 hub/attention,2026-12-26T20:52:51Z,107.194,4,pass,
 
-hub/audit,2026-12-26T23:42:58Z,320.933,4,fail,2027-01-10T00:00:00Z
+hub/audit,2026-12-27T00:59:08Z,182.199,4,pass,
 
 hub/auth,2026-12-26T10:15:06Z,128.827,2,pass,
 
@@ -43,13 +43,13 @@ hub/automerge: decisions of the hub,2026-12-26T22:36:53Z,214.303,2,pass,
 
 hub/automerge: read reasons,2026-12-26T18:23:51Z,233.771,2,pass,
 
-hub/backup,2026-12-26T23:51:22Z,136.294,4,pass,
+hub/backup,2026-12-27T01:01:46Z,111.323,4,pass,
 
 hub/backup: restore,2026-12-26T23:58:19Z,911.317,4,fail,2027-01-10T00:00:00Z
 
 hub/backup: split and memory,2026-12-26T10:23:28Z,275.665,4,pass,
 
-hub/basics,2026-12-26T20:36:49Z,357.631,2,pass,
+hub/basics,2026-12-27T01:10:14Z,461.431,4,pass,
 
 hub/billing and costs,2026-12-26T16:24:58Z,244.523,2,fail,2027-01-09T00:00:00Z
 
@@ -97,7 +97,7 @@ hub/credentials: own login occupancy,2026-12-24T20:52:10Z,181.125,4,pass,
 
 hub/credentials: program login,2026-12-25T02:30:06Z,248.329,4,pass,
 
-hub/crypto and db,2026-12-26T23:47:23Z,295.592,4,pass,
+hub/crypto and db,2026-12-27T00:51:19Z,251.554,4,pass,
 
 hub/dates and events,2026-12-26T17:32:48Z,464.046,4,pass,
 
