@@ -116,7 +116,7 @@ from agent_runner.workvm.manager import (
     WorkVms,
 )
 from agent_runner.workvm.manager import port_free as manager_port_free
-from agent_runner.workvm.placed_source import Party, PlacedShell, PlacedSource
+from agent_runner.workvm.placed_source import FEATURE, Party, PlacedShell, PlacedSource
 from agent_runner.workvm.records import WorkVm
 from agent_runner.workvm.shell import SlotCommand, VmShell
 from agent_runner.workvm.testrun import Store, TestRuns
@@ -203,6 +203,14 @@ def _placed_party(context: Any) -> Party | None:
     from agent_runner.runplace.wiring import party_for  # noqa: PLC0415 - the placed runs import the work VMs
 
     return party_for(context)
+
+
+def _work_placed_announced(context: Any) -> bool:
+    """Whether the device's current connection announced `work.placed` (`placed_source.FEATURE`)."""
+    from agent_runner.sync.runtime import runtime  # noqa: PLC0415 - the sync runtime imports every area's hooks
+
+    found = runtime(context)
+    return found is not None and FEATURE in found.ws.announced
 
 
 def _placement_cancel(context: Any) -> Any:
@@ -1468,6 +1476,7 @@ def workvms_for(context: Any) -> WorkVms | None:
         post=HubLink(context).post,
         party=functools.partial(_placed_party, context),
         log=shell_log,
+        announced=functools.partial(_work_placed_announced, context),
     )
 
     def shell_for(vm: WorkVm) -> VmShell | PlacedShell:
