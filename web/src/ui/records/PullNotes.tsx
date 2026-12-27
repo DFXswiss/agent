@@ -1,6 +1,7 @@
 // The notes of tasks about a pull request on its page (ADR-2925, docs/platform/pull-request-records.md, "The notes of
-// tasks"), one card per organization that links or names it: what a task found about the pull request - its own or
-// another task's -, which it writes to the hub instead of a comment on GitHub.
+// tasks"), one card per organization of the user that holds one: what a task found about the pull request - its own or
+// another task's -, which it writes to the hub instead of a comment on GitHub. Every organization of the user is asked,
+// also one without a task of the pull request; only one that links or names it says that its read failed.
 //
 // Each note shows its class, the head it refers to, its author's task, when it was written and its text; a long text
 // shows its beginning and folds the whole (`NoteFacts.tsx`). The card reads and shows the newest five (calm pages, C2); with
@@ -14,6 +15,7 @@
 import '../../core/i18n/lazy/records';
 import { useCallback, useEffect, useId, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
+import { meOrgs } from '../../core/account/session';
 import type { PullRef } from '../../core/pulls/address';
 import type { DeepLinkFound } from '../../core/pulls/deeplink';
 import { formatNumber } from '../../core/i18n';
@@ -22,6 +24,7 @@ import { type NotePage, NOTES_COUNTED, readNotes } from '../../core/records/note
 import { requestErrorCode } from '../../core/requests/client';
 import { CARD_SECTION, CARD_TITLE } from '../calm/Card';
 import { Info, InfoRow } from '../calm/Info';
+import { useStore } from '../hooks/useStore';
 import { useI18n } from '../i18n';
 import { BUTTON as KIT_BUTTON } from '../screens/members/ActionDialog';
 import { useDirectory } from '../screens/tasks/hooks';
@@ -34,14 +37,17 @@ export const NOTES_SHOWN = 5;
 /** How often a visible page looks for a newer note. */
 export const NOTES_FRESH_MS = 30_000;
 
-/** The cards of the organizations that link or name the pull request (module comment). */
+/** The cards of the user's organizations, those that link or name the pull request first (module comment). */
 export function PullNotes({ pull, found }: { readonly pull: PullRef; readonly found: DeepLinkFound }) {
+  const { app } = useAppEnv();
+  const profile = useStore((state) => state.me.profile, app.store);
   const { hits, tasks } = found;
-  const orgs = useMemo(() => [...new Set([...hits, ...tasks].map((item) => item.org))], [hits, tasks]);
+  const named = useMemo(() => new Set([...hits, ...tasks].map((item) => item.org)), [hits, tasks]);
+  const orgs = useMemo(() => [...new Set([...named, ...meOrgs(profile).map((me) => me.org_id)])], [named, profile]);
   return (
     <>
       {orgs.map((org) => (
-        <OrgNotes key={org} org={org} pull={pull} several={orgs.length > 1} />
+        <OrgNotes key={org} org={org} pull={pull} named={named.has(org)} several={orgs.length > 1} />
       ))}
     </>
   );
@@ -55,7 +61,15 @@ const orNone = (caught: unknown): NotePage => {
   throw caught;
 };
 
-function OrgNotes({ org, pull, several }: { readonly org: string; readonly pull: PullRef; readonly several: boolean }) {
+interface OrgNotesProps {
+  readonly org: string;
+  readonly pull: PullRef;
+  /** The organization links or names the pull request: only then a failed read says so. */
+  readonly named: boolean;
+  readonly several: boolean;
+}
+
+function OrgNotes({ org, pull, named, several }: OrgNotesProps) {
   const { app } = useAppEnv();
   const { t, locale } = useI18n();
   const heading = useId();
@@ -110,7 +124,7 @@ function OrgNotes({ org, pull, several }: { readonly org: string; readonly pull:
     setFresh(null);
   };
 
-  if (rows.length === 0 && code === null) return null;
+  if (rows.length === 0 && (code === null || !named)) return null;
   return (
     <section className={CARD_SECTION} aria-labelledby={heading} data-testid="notes.section" data-org={org}>
       <InfoRow

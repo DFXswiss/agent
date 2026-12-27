@@ -149,6 +149,24 @@ describe('the card', () => {
     expect(screen.queryByTestId('notes.failed')).toBeNull();
   });
 
+  it('shows the notes of a pull request without a task, and no failed read of such an organization', async () => {
+    const t = await taskWorld();
+    const none = { hits: [], tasks: [] } as unknown as DeepLinkFound;
+    const card = () => mount(t, [{ path: '/', element: <PullNotes pull={PULL} found={none} /> }], '/');
+    t.store.update('me', (me) => ({ ...me, profile: { orgs: [{ org_id: t.org, role: 'member', private: false }] } }));
+    for (const scope of [t.org, t.wg]) t.client.on(eventsRoute(scope), () => NO_EVENTS);
+    t.client.on(ROUTE(t), () => {
+      throw new HubError('unavailable', 503);
+    });
+    card();
+    await waitFor(() => expect(t.client.of(ROUTE(t))).toHaveLength(1));
+    expect(screen.queryByTestId('notes.section')).toBeNull();
+    cleanup();
+    t.client.on(ROUTE(t), () => ({ notes: [note(t, 1)], next: null, total: 1 }));
+    card();
+    expect(await screen.findByTestId('notes.note')).toBeVisible();
+  });
+
   it('offers a newer note without moving the page', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const t = await taskWorld();

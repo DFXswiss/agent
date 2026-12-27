@@ -44,6 +44,8 @@ Status: Accepted (2026-12-26), on the owner's order of 2026-12-26.
 - A comment about a coordinated pull request is posted by people only, apart from the comments with rules of their own.
 - A session of another workgroup sees that a note exists and its class, not its text.
   The same holds for a session whose rights profile reads only its own task and a note of another task.
+- A session finds and refuses only by the pull requests its own organization keeps, because it reads no other organization.
+  An orchestrator hosted in a person's private organization therefore gets `not_found` for a pull request of the company, and reaches the responsible task with `task prompt` instead.
 - A device before this change posts its comments as before until it is updated.
 - A person's own agent outside a task reads the notes through the Agent API and reaches the responsible task with `agent-platform task prompt`; it writes no note, because a note belongs to a session (E-91).
 

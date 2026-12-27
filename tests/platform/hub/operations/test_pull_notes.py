@@ -166,8 +166,9 @@ def test_a_repetition_answers_the_note_and_writes_nothing(ops: Ops, repo: str) -
     again = ops.register(body)
     assert (again.status_code, again.json()) == (200, answer | {"replayed": True})
     assert len(_rows(ops)) == 1
-    changed = ops.register(body | {"pull_note": PULL | {"class": "hint"}})
-    assert (changed.status_code, changed.json()["error"]) == (409, "id_conflict")
+    for other in ({"class": "hint"}, {"class": "measurement", "repo": "example-org/other"}):
+        changed = ops.register(body | {"pull_note": PULL | other})
+        assert (changed.status_code, changed.json()["error"]) == (409, "id_conflict"), other
 
 
 def test_a_pull_request_the_hub_does_not_keep_is_not_found(ops: Ops, repo: str) -> None:

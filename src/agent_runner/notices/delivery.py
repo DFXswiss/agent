@@ -38,14 +38,15 @@ wake of the hub's supervision of a task's pull requests is a notice about its br
 ADR-1490; so are the notes of other tasks about its pull requests, ADR-2925; so is the hub's answer of the moved-target
 check, ADR-1316 P9b, as the runner's own answer was before, and the hub's continuation of an early stop, #2194, which
 continues the same instruction as that answer does)."""
-REPORT_UNLISTED = frozenset({"moved_target", "early_stop"})
+REPORT_UNLISTED = frozenset({"moved_target", "early_stop", "note"})
 """The kinds whose `delivered` is reported until the hub took it, also once the hub no longer lists the notice: the
 hub lists a moved-target answer only while its session has ended its turn, so after the session took the prompt a
 lost report (a `503` of the hub's audit lock, a transport error) would never reach the hub: the session's audit would
 lack the delivery, and the hub's bound of two answers in a row would hold a next case for `DELIVERY_HOLD_MAX` before it
 counts the answer anyway (ADR-497, `agent_hub.movedtarget.store.answers_in_row`). The hub's continuation of an early
-stop (#2194) is listed the same way, so its delivery reaches the session's audit as well. Every other kind is
-forgotten with its listing, as before."""
+stop (#2194) is listed the same way, so its delivery reaches the session's audit as well. So are the notes of other
+tasks (ADR-2925): with a further note the hub lists another notice that covers the reported ones too (`_overlaps`).
+Every other kind is forgotten with its listing, as before."""
 TURN_BOUND = frozenset({"moved_target", "early_stop"})
 """The kinds that answer the end of one turn (the hub's moved-target answer, ADR-1316 P9b, and its continuation of an
 early stop, #2194): handed only while the
@@ -615,6 +616,8 @@ async def _listed(context: Any, kept: Memory, notice: Notice, binding: Notice | 
         outcome = await settled(context, notice)
         if outcome is None:
             await again(context, notice)
+    elif _overlaps(kept, notice):
+        return
     else:
         outcome = await hand(context, notice)
         if outcome == REGISTERED:
@@ -624,6 +627,18 @@ async def _listed(context: Any, kept: Memory, notice: Notice, binding: Notice | 
     if outcome is not None:
         await report(context, notice, outcome, stored=binding is not None)
         await _told(context, kept, notice, outcome, binding)
+
+
+def _overlaps(kept: Memory, notice: Notice) -> bool:
+    """The notice of other tasks' notes covers one the session already got in a notice whose `delivered` the hub has
+    not taken yet: it waits, since once the hub took that report it lists only the notes the session did not get, and
+    a report given up (`UNREPORTED_TRIES`) holds it no longer."""
+    return notice.kind == "note" and any(
+        earlier.kind == notice.kind
+        and earlier.session_id == notice.session_id
+        and not set(earlier.covers).isdisjoint(notice.covers)
+        for earlier in kept.unreported.values()
+    )
 
 
 def _delivered(kept: Memory, notice: Notice, outcome: str) -> None:

@@ -685,6 +685,43 @@ def test_a_lost_delivery_of_a_moved_target_answer_reaches_the_hub_after_its_list
     assert (kept.reported, kept.delivered, kept.unreported, kept.not_before) == ({}, set(), {}, {})
 
 
+def test_a_note_whose_delivery_was_lost_is_not_handed_again_with_a_further_note(
+    monkeypatch: pytest.MonkeyPatch, handed: list[Any]
+) -> None:
+    """ADR-2925: the report of a handed note is lost, then another task writes a second note: the hub lists a notice
+    that covers both. It waits until the hub took the lost report; the next listing covers the second note alone."""
+    second = "0193000c-0000-7000-8000-0000000000f9"
+    first = {**ITEM, "kind": "note", "covers": [KEY]}
+    further = {**first, "id": second, "prompt_id": OLDER}
+    both = {**further, "covers": [KEY, second]}
+    listed = [[first], [both], [further | {"covers": [second]}]]
+    lost: list[Exception] = [HubTransportError("unreachable")]
+    posts: list[tuple[str, Any]] = []
+
+    class Notes:
+        async def request(self, method: str, target: str, body: Any = None) -> Any:
+            if method == "GET":
+                return {"notices": listed.pop(0)}
+            posts.append((target.rsplit("/", 1)[-1], body["covers"]))
+            if lost:
+                raise lost.pop(0)
+            return {"state": "delivered"}
+
+    monkeypatch.setattr(delivery, "runtime", lambda _context: SimpleNamespace(client=Notes()))
+    monkeypatch.setattr(delivery, "bound", Bound().read)
+    RESULTS[:] = [True, True]
+    ctx = context()
+
+    async def body() -> None:
+        for _ in range(3):
+            assert await delivery.run_once(ctx) == 1
+
+    asyncio.run(body())
+    assert [call[1] for call in handed] == [PROMPT, OLDER]  # each note once
+    assert posts == [(KEY, [KEY]), (KEY, [KEY]), (second, [second])]
+    assert delivery.memory(ctx).unreported == {}
+
+
 def test_a_held_delivery_of_a_moved_target_answer_waits_for_the_hub_s_time(
     hub: Hub, handed: list[Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:

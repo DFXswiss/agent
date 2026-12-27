@@ -74,7 +74,11 @@ INSERT: LiteralString = (
     " told_task_id) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)"
 )
 _NOTE: LiteralString = "id, wg_id, number, class, head_sha, session_id, task_id, at, told_task_id"
-KEPT: LiteralString = f"SELECT {_NOTE} FROM hub.pull_note WHERE id = %s"
+KEPT: LiteralString = (
+    f"SELECT {_NOTE}, COALESCE((SELECT r.full_name FROM hub.core_repo r WHERE r.id = pull_note.repo_id),"
+    " (SELECT p.repo FROM hub.pull_record_pull p WHERE p.id = pull_note.pull_id)) FROM hub.pull_note WHERE id = %s"
+)
+"""A note by key and the `owner/name` of its pull request, by key as well."""
 _NEWEST: LiteralString = " ORDER BY id DESC LIMIT %(size)s"
 _BEFORE: LiteralString = " AND id < %(before)s"
 _OF_CORE: LiteralString = f"SELECT {_NOTE} FROM hub.pull_note WHERE repo_id = %(place)s AND number = %(number)s"
@@ -238,12 +242,17 @@ def replayed(connection: Connection, task: TaskRow, request: PullNote, *, operat
     """The answer of a repeated registration of an accepted `pull.note`: the note as it was stored, writing nothing;
     `409 id_conflict` when the repetition names other content."""
     row = connection.execute(KEPT, (operation,)).fetchone()
-    note = None if row is None else Note(*row)
-    if (
-        note is None
-        or (note.task, note.number, note.cls) != (task.id, request.number, request.cls)
-        or request.head_sha not in {None, note.head}
-    ):
+    if row is None:
+        raise HubError("id_conflict")
+    *stored, repo = row
+    note = Note(*stored)
+    same = (note.task, str(repo).lower(), note.number, note.cls) == (
+        task.id,
+        request.repo.lower(),
+        request.number,
+        request.cls,
+    )
+    if not same or request.head_sha not in {None, note.head}:
         raise HubError("id_conflict")
     return _written(note)
 
