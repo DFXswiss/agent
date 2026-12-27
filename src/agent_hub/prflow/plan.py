@@ -64,7 +64,8 @@ them:
 - `ci_rerun`, `fix_checks`: a red light check of the head is re-run once when it may be re-run (ADR-1467 §2,
   `Assessment.light_rerunnable`); `fix_checks` (the coordinator's job) follows only for a red attempt newer than that
   re-run (`Assessment.light_red_after_rerun`), `RERUN_WAIT_SECONDS` after the re-run was carried out
-  (`Done.rerun_at`), or at once for a red run that may not be re-run. A run still going is `pending`, not `failed`.
+  (`Done.rerun_at`), or at once for a red run that may not be re-run. A run still going is `failed` as soon as one of
+  its jobs is red; the re-run is then carried out once the light runs have ended (`runs.going`).
   Review 2 waits for green light checks, as today. An unreadable light state asks a person (`ask`,
   `light_unreadable`).
 - None of `ci_dispatch`, `ci_recover`, its `ask` of `ci_lost` and `ci_rerun` for a repository whose light checks the
@@ -204,8 +205,8 @@ class Assessment:
     """Reasons that keep the head from Ready and the merge (a hard fail, a policy migration, a person's hold)."""
     explanation: str = ""
     light_rerunnable: bool = True
-    """A red light run of the head may be re-run (ADR-1467 §3: not still going, below its third attempt, not held,
-    not the failure of an older head); the engine reports a run still going as `pending`."""
+    """A red light run of the head may be re-run (ADR-1467 §3: below its third attempt, not held, not the failure of an
+    older head); for a run still going the live job waits (`runs.going`)."""
     light_read: bool = True
     """Whether the light checks of the head ran was read when the facts were built (`hubfacts.LIGHT_UNREAD`); False
     makes `light` unknown for their start (`agent_hub.prflow.start.settled`), whatever it says."""

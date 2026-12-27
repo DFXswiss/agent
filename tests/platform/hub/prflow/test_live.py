@@ -1010,6 +1010,24 @@ def test_a_write_of_runs_waits_while_the_mirror_holds_none_of_the_head(
     assert live.run_pass(hub_pool, clock(), _org(Recording()), assessor) == {"deferred": 1}
 
 
+def test_a_rerun_waits_until_the_light_runs_have_ended_and_then_takes_every_red_one(
+    hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """One red job makes the head red while its run still goes: the head's one re-run is not used up for nothing."""
+    repo = _seed(owner)
+    _trusted(owner, repo, "pr-check.yml", "static.yml")
+    key = _intent(owner, repo, "ci_rerun", clock())
+    static = {"workflow_file": ".github/workflows/static.yml"}
+    writer = Recording()
+    for others in ((), (_run(2, "completed", "failure", **static),)):
+        _kept(monkeypatch, _run(1, "in_progress"), *others)
+        assert live.run_pass(hub_pool, clock(), _org(writer), Assessing(RED)) == {"deferred": 1}
+    assert (_runs(owner), _claims(owner), writer.writes) == ({}, set(), [])
+    _kept(monkeypatch, _run(1, "completed", "failure"), _run(2, "completed", "failure", **static))
+    assert live.run_pass(hub_pool, clock(), _org(writer), Assessing(RED)) == {"done": 1}
+    assert (_runs(owner), [write.runs for write in writer.writes]) == ({key: "done"}, [(1, 2)])
+
+
 APPROVING = Assessing(RELEASING)
 
 
@@ -1292,7 +1310,8 @@ def test_a_write_waits_visibly_while_the_hub_knows_no_light_workflow(
     hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock, monkeypatch: pytest.MonkeyPatch, kind: str
 ) -> None:
     repo = _seed(owner, head=NEXT if kind == "ci_cancel" else HEAD)
-    _kept(monkeypatch, _run(1, "in_progress"), _run(2, "completed", "failure"))
+    going = () if kind == "ci_rerun" else (_run(1, "in_progress"),)  # a re-run waits for it (`runs.going`)
+    _kept(monkeypatch, *going, _run(2, "completed", "failure"))
     _intent(owner, repo, kind, clock() - EARLIER)
     assessor = Assessing(RED if kind == "ci_rerun" else ALLOWING)
     writer = Recording()
