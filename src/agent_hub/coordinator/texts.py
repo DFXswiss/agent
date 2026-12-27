@@ -121,7 +121,8 @@ SCOPE_PROMPT = (
     " ({named}). Review the interdiff {reviewed}...{head} in the touched files of the pull request"
     " listed below, together with the context they need (their callers, their tests and the rules the changed lines"
     " touch), and the pull request text as always; the parts of the diff outside the interdiff were reviewed at"
-    " {reviewed}, and Review 2 reviews the whole diff."
+    " {reviewed}, and Review 2 reviews the whole diff, except the reduced review of a conflict resolution"
+    " (docs/a38.md, Review records)."
 )
 """The scope paragraph of the fixed prompt of a scoped Review 1 (`review_prompt`); it keeps the sentences every pass
 lane's prompt carries (`REMINDER`, `QUALITY`)."""
@@ -140,10 +141,25 @@ RECORD_FOUND = "record {record} (Review {run} of head {head}, {blockers} merge b
 Review 2 included, by its ID with its run, head and count - the clear facts; the session reads the findings themselves
 through the platform, the hub never opens their sealed text."""
 RECORD_FIRST_STEP = (
-    "0. Records decide the reviews of this pull request, and a record counts only for its own head: run no agent a38"
-    " review-scope and give the subagent the prompt below, also for a later head."
+    "0. Records decide the reviews of this pull request, and no reduced review applies to this head (docs/a38.md,"
+    " Review records): run no agent a38 review-scope and give the subagent the prompt below."
 )
-"""Step 0 of an unscoped Review 1 job while the record decides (`Order.records`): no reduced review."""
+"""Step 0 of an unscoped Review 1 job while the record decides (`Order.records`) and no earlier head has a clean record
+of the run (`Order.reviewed`): no reduced review."""
+RECORD_REDUCED_STEP = (
+    "{step}. The last head with a clean Review {run} record is {reviewed} (record {record}). If this head only merged"
+    " the base branch since, the review reads the conflict resolution only (docs/a38.md, Review records; ADR-3099): in"
+    " a clone of github.bundle with this head, that head and the base run agent a38 review-scope --repo <clone>"
+    " --reviewed {reviewed} --reviewed-base {started} --head {head} --base-sha <newest commit of the base branch in"
+    " the clone> --pr {number} --records --run {run}{classes} --prompt <file>. {started} is the commit of the base"
+    " GitHub named when that head came; pass it unchanged, never one computed now: the command proves that the base"
+    " still holds it. The hub names that head only while the pull request's base is the one it was reviewed against"
+    " and was not rewritten since. When the command prints the class merge, give the subagent the text of that file"
+    " instead of the prompt below; for every other class, or when the command fails, the prompt below, which is the"
+    " full review of the whole diff."
+)
+"""The step of a review job of either run while the record decides and an earlier head has a clean record of the run
+(`Order.reviewed`, ADR-3099): the commits alone decide, with the one classifier `agent_cli.a38_head_class`."""
 SCOPE_RECORD = (
     " Your A38 comment names the full head {head} and counts as Review 1 of this head, as always; its record carries"
     " the line `{line}` right after the `Runs` line."
@@ -623,7 +639,7 @@ def review_prompt(order: Order, repo: str, number: int, *, classes: bool = False
     run = cast(int, order.run)
     prompt = run_prompt(run, repo, number, order.head, order.base, classes=classes, records=order.records)
     scope = order.scope
-    if scope is None:
+    if scope is None or order.reviewed is not None:  # the fallback of a reduced review is the full one (ADR-3099)
         return prompt
     if scope.record_id is None:
         named = SCOPE_RECORD_OF.format(comment=scope.comment_id)
@@ -708,10 +724,29 @@ def review2_model(repo: str, base: str | None) -> str | None:
         return None
 
 
-def _first_step(order: Order, classes: bool = False) -> str:
-    """Step 0 of a Review 1 job: the scoped round (ADR-1476), else no reduced review while the record decides
-    (`RECORD_FIRST_STEP`), else the reduced review of a later head, with the finding classes while the switch
-    `finding_classes` is on (ADR-2294)."""
+def _reduced_step(order: Order, number: int, step: str, classes: bool) -> str:
+    """The step that offers the reduced review of a conflict resolution (`RECORD_REDUCED_STEP`) as step `step`."""
+    reviewed, record, started = cast(machine.Reviewed, order.reviewed)
+    return RECORD_REDUCED_STEP.format(
+        step=step,
+        run=order.run,
+        reviewed=reviewed,
+        record=record,
+        started=started,
+        head=order.head,
+        number=number,
+        classes=" --classes" if classes else "",
+    )
+
+
+def _first_step(order: Order, number: int, classes: bool = False) -> str:
+    """Step 0 of a Review 1 job: the reduced review of a conflict resolution while the record decides and an earlier
+    head has a clean Review 1 record (ADR-3099; for any other class the prompt below, the full review: such a job
+    carries no scope, `machine._review_facts`), else the scoped round (ADR-1476), else no reduced review while the
+    record decides (`RECORD_FIRST_STEP`), else the reduced review of a later head, with the finding classes while the
+    switch `finding_classes` is on (ADR-2294)."""
+    if order.reviewed is not None:
+        return _reduced_step(order, number, "0", classes)
     if order.scope is not None:
         return (
             f"0. A later round: the hub scoped this Review 1 to the interdiff since head {_short(order.scope.reviewed)}"
@@ -737,7 +772,7 @@ def _review(order: Order, repo: str, number: int, classes: bool = False) -> list
     prompt = review_prompt(order, repo, number, classes=classes)
     steps = []
     if run == 1:
-        steps.append(_first_step(order, classes))
+        steps.append(_first_step(order, number, classes))
     if run == 1 and order.light:  # ADR-1478: also in a scoped job (ADR-1476), the head's only one naming them
         steps.append(LIGHT_STEP.format(calls=_dispatches(order, repo, number)))
     if run != 1:
@@ -764,6 +799,7 @@ def _review(order: Order, repo: str, number: int, classes: bool = False) -> list
                 "0b. Run the full suite of this head and post its local CI report as your rules say (agent a38 run on"
                 " a clone of github.bundle)."
             )
+        steps += [_reduced_step(order, number, "0c", classes)] if order.reviewed is not None else []  # ADR-3099
     # ADR-1882: the model of Review 2 only where the central policy governs Review 2 of the base. The profile `review`
     # and the session's posting for Review 1 (amendment of 2026-12-23) and for such a Review 2; a Review 2 outside the
     # policy keeps the job before it while its subagent posts a comment of its own; the base's model where the pull
