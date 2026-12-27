@@ -1399,7 +1399,9 @@ machine-id at first boot (cloud-init new instance-id).
   An implicit start (the first call of a tool, such as `workvm_exec`) that is given up ends its VM, and a VM whose task volume does not open is deleted in every scope.
   Once a minute a device that announced `work.placed` also reports every placement it holds, one call per device, and the hub ends a running one that two reports in a row do not name (`source_forgot`, 03-api.md §6.1): a runner that crashed before it recorded the VM, or lost its store, leaves no VM behind on another device.
   That task also asks the hub every 60 s how each placement stands, takes up the placed VMs again after a restart of the runner, and ends a VM whose placement ended with the reason `failed`, its running jobs `lost`.
-  No long-lived process reaches a placed VM yet: the live picture of a browser and an SSH agent connection answer `workvm_unavailable` there.
+  The live picture of a browser, the SSH agent connection of a job and the connection of a person to the browser's screen reach a placed VM over the same stream as the calls (`PlacedShell.spawn`), and so do the files of `browser_upload`.
+  While one of them runs, the target counts the VM as in use; it ends with its stream or its placement and is not started again by itself.
+  One that does not start is answered like one that does not start on one device.
 - **Not written any more** ([ADR-3022](../adr/3022-what-the-hub-stops-keeping.md)): a work VM is not logged.
   No runner writes `workvm.run` or `workvm.state`, here and wherever this document names one, and the hub acknowledges those of an older runner without storing them.
   Both kinds stay in the contracts, because the events stored before stay readable; their form was:

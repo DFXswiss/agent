@@ -17,7 +17,8 @@ from __future__ import annotations
 import base64
 import binascii
 import json
-from collections.abc import Mapping
+import re
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -27,6 +28,8 @@ from agent_runner.workvm.jobs import ShellResult, WorkVmError
 HELPER = "/usr/local/bin/workvm-browser"
 STATE_DIR = "/var/lib/workvm-browser/"
 UPLOADS = STATE_DIR + "uploads"
+UPLOAD_SCRIPT = 'umask 022 && mkdir -p "$1" && exec tar -x --no-same-owner -f - -C "$1"'
+_UPLOAD = re.compile(re.escape(UPLOADS) + r"/[0-9a-f]{16}")
 ANSWER_LIMIT = 4 * 1024 * 1024
 HEADER_LIMIT = 4096
 FRAME_LIMIT = 512 * 1024
@@ -64,6 +67,16 @@ def selftest_argv() -> list[str]:
 
 def stream_argv() -> list[str]:
     return ["sudo", "-n", HELPER, "stream", str(STREAM_FPS), str(STREAM_QUALITY), str(STREAM_WIDTH)]
+
+
+def upload_argv(destination: str) -> list[str]:
+    """Unpack the tar on stdin (the files of `browser_upload`) into the new directory `destination`."""
+    return ["sudo", "-n", "/bin/sh", "-c", UPLOAD_SCRIPT, "sh", destination]
+
+
+def is_upload(argv: Sequence[str]) -> bool:
+    """Whether `argv` is `upload_argv` of a directory of `browser_upload` (`UPLOADS/<16 hex digits>`)."""
+    return bool(argv) and list(argv) == upload_argv(argv[-1]) and _UPLOAD.fullmatch(argv[-1]) is not None
 
 
 def picture_request(tool: str, arguments: Mapping[str, Any]) -> bytes:

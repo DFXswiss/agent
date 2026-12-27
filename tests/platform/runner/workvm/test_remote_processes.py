@@ -1,5 +1,6 @@
 """The long-lived processes of a placed work VM (ML-18, `agent_runner.workvm.remote`, "Long-lived processes"): the
-browser's screencast and the relay of a job's SSH agent run through `RemoteShell.spawn` as through the VM's own shell.
+browser's screencast, the relay of a job's SSH agent and the connection to the browser's screen run through
+`RemoteShell.spawn` as through the VM's own shell.
 
 The VM's processes are real ones (`agent_runner.spawner`, a small Python program each) behind the stream stand-in of
 `test_remote_shell.py`; a scripted end sends what a real one never does. Held here: both ways at once with a half close
@@ -24,6 +25,7 @@ import pytest
 
 from agent_runner import spawner
 from agent_runner.vaultuse import ssh
+from agent_runner.vnc import screen
 from agent_runner.workvm import browser_helper, jobs, remote, sshagent
 from agent_runner.workvm.browser_live import spawn_process
 from tests.platform.runner.workvm.test_remote_shell import JOBS, Hub, SimVm, placed, seal, sealed_scratch
@@ -33,6 +35,7 @@ from tests.platform.runner.workvm.test_sshagent import IDENTITIES, SESSION, VM, 
 
 STREAM = browser_helper.stream_argv()
 AGENT = jobs.agent_argv(JOBS[0])
+SCREEN = screen.argv("connect")
 ECHO = """
 import sys
 total = 0
@@ -99,7 +102,7 @@ async def drive(process: Any, data: bytes) -> tuple[bytes, int]:
     return output, await process.wait()
 
 
-@pytest.mark.parametrize("argv", [STREAM, AGENT], ids=["screencast", "agent"])
+@pytest.mark.parametrize("argv", [STREAM, AGENT, SCREEN], ids=["screencast", "agent", "screen"])
 def test_a_process_talks_both_ways_like_a_local_one(tmp_path: Path, argv: list[str]) -> None:
     """One MiB each way, several windows long: the same bytes in the same order, the half close and the exit code as
     from a local process; one start with the argv given, records of one fragment each, nothing in the clear."""
@@ -428,7 +431,7 @@ def test_late_records_of_a_process_that_ended_are_counted(
 # -- what does not start -----------------------------------------------------------------------------------------------
 
 
-def test_the_source_starts_only_the_two_shapes(tmp_path: Path) -> None:
+def test_the_source_starts_only_the_listed_shapes(tmp_path: Path) -> None:
     async def body() -> None:
         shell, hub = scene(tmp_path, Program(ECHO))
         for argv in (
@@ -437,13 +440,15 @@ def test_the_source_starts_only_the_two_shapes(tmp_path: Path) -> None:
             [*AGENT, "more"],
             ["sudo", "-n", jobs.HELPER, "agent", "not-a-job"],
             [*STREAM[:-1], "99999"],
+            screen.argv("start"),
+            [*SCREEN, "more"],
         ):
             with pytest.raises(remote.SpawnFailed, match="call_refused"):
                 await shell.spawn(argv)
         assert hub.streams == 0
 
     asyncio.run(body())
-    assert (remote.classify_process(AGENT), remote.classify_process(STREAM)) == remote.PROCESSES
+    assert tuple(remote.classify_process(argv) for argv in (AGENT, STREAM, SCREEN)) == remote.PROCESSES
 
 
 async def served(server: remote.RemoteServer, blobs: Sequence[bytes]) -> list[tuple[bytes, dict[str, Any]]]:
@@ -470,7 +475,7 @@ async def served(server: remote.RemoteServer, blobs: Sequence[bytes]) -> list[tu
 CALL = "ab" * 16
 
 
-def test_the_target_starts_only_the_two_shapes(tmp_path: Path) -> None:
+def test_the_target_starts_only_the_listed_shapes(tmp_path: Path) -> None:
     """The zero trust of the target: an argv that is not the one of the kind it names, or no list of texts, or a target
     without `spawn` is refused before anything starts."""
 

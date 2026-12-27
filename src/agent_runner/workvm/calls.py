@@ -239,7 +239,8 @@ class Calls:
         return None if found is None else found.server
 
     async def remove(self, placement: str) -> None:
-        """The placement ended: its end leaves, and every kept output goes (the VM is deleted with it)."""
+        """The placement ended: its end leaves, then the calls and processes that still run in the VM end, and every
+        kept output goes (`remote.RemoteServer.close`; the VM is deleted with the placement)."""
         found = self.placed.pop(placement, None)
         if found is None:
             return
@@ -249,7 +250,7 @@ class Calls:
             with contextlib.suppress(BaseException):
                 await found.task
         if found.server is not None:
-            await found.server.forget()
+            await found.server.close()
 
     def join(self, placement: str) -> asyncio.Task[None] | None:
         """The hint `work.call`: join the placement's stream as its target, unless the target holds no such VM. While

@@ -125,7 +125,8 @@ class _Output:
 class PlacedShell:
     """The `jobs.Shell` of a placed VM: `remote.RemoteShell`, opened with the first call, with the answers of
     `shell.VmShell` where no VM answers - `EXIT_TIMEOUT` after the call's time or while the target cannot be reached -,
-    so every caller of `Deps.shell_for` reads both alike. A long-lived process (`argv`) is no call of the stream."""
+    so every caller of `Deps.shell_for` reads both alike. `spawn` starts a long-lived process over the same stream
+    (`browser_live.spawn_process` takes it for the VM's own)."""
 
     def __init__(self, connect: Callable[[], Awaitable[remote.RemoteShell]], log: Callable[[str], None]) -> None:
         self.connect = connect
@@ -148,10 +149,7 @@ class PlacedShell:
         try:
             # the call's own time and the stream's margin once for all attempts, as one call of the VM's shell
             async with asyncio.timeout(timeout + remote.MARGIN):
-                async with self.lock:
-                    if self.remote is None:
-                        self.remote = await self.connect()
-                    shell = self.remote
+                shell = await self._connected()
                 return await shell(argv, stdin=source, timeout=timeout, limit=limit, out=target)
         except (remote.LinkBroken, remote.CallFailed, TimeoutError, CryptoError, WorkVmError) as error:
             self.log(f"error={type(error).__name__}")
@@ -160,9 +158,22 @@ class PlacedShell:
             if sink is not None:
                 sink.close()
 
-    def argv(self, _argv: Sequence[str]) -> list[str]:
-        """The command line of a long-lived process in the VM (`browser_live.spawn_process`): there is none here."""
-        raise WorkVmError("workvm_unavailable")
+    async def spawn(self, argv: Sequence[str]) -> remote.RemoteProcess:
+        """A long-lived process in the VM (`remote.PROCESSES`); `remote.SpawnFailed` when it does not start, also while
+        this device or the target cannot take part."""
+        try:
+            async with asyncio.timeout(remote.START_SECONDS):
+                shell = await self._connected()
+        except (CryptoError, WorkVmError, TimeoutError) as error:
+            self.log(f"error={type(error).__name__}")
+            raise remote.SpawnFailed("workvm_unavailable") from None
+        return await shell.spawn(argv)
+
+    async def _connected(self) -> remote.RemoteShell:
+        async with self.lock:
+            if self.remote is None:
+                self.remote = await self.connect()
+            return self.remote
 
     async def close(self) -> None:
         if self.remote is not None:

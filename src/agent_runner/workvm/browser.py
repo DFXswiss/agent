@@ -70,6 +70,7 @@ from agent_runner.workvm.browser_helper import (
     parse_answer,
     selftest_argv,
     selftest_ok,
+    upload_argv,
 )
 from agent_runner.workvm.browser_records import BrowserRow, new_browser_id
 from agent_runner.workvm.jobs import WorkVmError
@@ -113,7 +114,6 @@ START_PROBE_TIMEOUT = 45.0
 ACTION_LIMIT = 64
 EVENT_TEXT_LIMIT = 1024
 UPLOAD_BYTES = 100 * 1024 * 1024
-UPLOAD_SCRIPT = 'umask 022 && mkdir -p "$1" && exec tar -x --no-same-owner -f - -C "$1"'
 FILE_TOOLS = frozenset({"browser_download", "browser_screenshot"})
 SECRET_PARAMETERS = frozenset({"code", "state"})
 """Query parameters whose values are one-time secrets of a redirect (OAuth, GitHub's app manifest flow)."""
@@ -574,8 +574,7 @@ class Browsers:
                         raise _Failed("The files are larger than the browser accepts (100 MiB).")
                     _copy(exported, out, wanted)
             shell = self.workvms.deps.shell_for(vm)
-            argv = ["sudo", "-n", "/bin/sh", "-c", UPLOAD_SCRIPT, "sh", destination]
-            copied = await shell(argv, stdin=packed, timeout=SYNC_TIMEOUT, limit=4096)
+            copied = await shell(upload_argv(destination), stdin=packed, timeout=SYNC_TIMEOUT, limit=4096)
         if copied.returncode != 0:
             raise _Failed("The files could not be copied into the browser VM.")
         return files
