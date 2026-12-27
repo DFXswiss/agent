@@ -52,7 +52,14 @@ test('a lazily loaded stylesheet whose bytes were changed is refused and never a
     getComputedStyle(document.documentElement).getPropertyValue('--tampered').trim(),
   );
   expect(tampered).toBe('');
-  const link = page.locator('link[rel="stylesheet"][href*="/assets/UPlotChart-"]');
-  await expect(link).toHaveAttribute('integrity', /^sha384-/);
-  await expect(link).toHaveAttribute('crossorigin', 'anonymous');
+  // a refused stylesheet is tried again when a chart asks for the chunk again (`core/assets/integrity.ts`), each time
+  // with a link of its own: every one of them carries the integrity
+  const links = await page
+    .locator('link[rel="stylesheet"][href*="/assets/UPlotChart-"]')
+    .evaluateAll((all) => all.map((link) => [link.getAttribute('integrity'), link.getAttribute('crossorigin')]));
+  expect(links.length).toBeGreaterThan(0);
+  for (const [integrity, crossOrigin] of links) {
+    expect(integrity).toMatch(/^sha384-/);
+    expect(crossOrigin).toBe('anonymous');
+  }
 });

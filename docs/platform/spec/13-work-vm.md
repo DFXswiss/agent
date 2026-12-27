@@ -1445,6 +1445,7 @@ A copy can keep a hung VM out of the alarm for at most the hub's `own_ask_max_s`
   An implicit request (`workvm_exec` without a VM) has no operation
   row, so it shows no countdown; the panel switches to `running` with the `created` event.
 - Since [ADR-3022](../adr/3022-what-the-hub-stops-keeping.md) the panel has the states `starting` (an open `workvm.request`), `measured` (the work VM the hub measured last for the session: ID, runtime, CPU, memory, last measurement), `none` (none measured) and `loading`, and says that commands in a work VM are not logged.
+  When the hub cut its list of the task's work VMs (1,000), a session none of the listed ones belongs to reads `unlisted` instead of `none`, and the time of a session is named "at least".
 - No release button (decision UI-1): operations are requested only by the session's device
   (`POST /v1/device/operations`); a user-initiated `workvm.release` needs a hub route, a right and a runner path for
   user-origin requests.
@@ -1723,6 +1724,7 @@ it runs on the device whose controller holds its head archive.
   `test.run`, of a CI check (`.agent/ci.json`) and of a central build rule is at most 5280, the bound less both
   windows (`run_lifetime.TIMEOUT_MAX_SECONDS`); a larger one is refused with a text that names the limit (§12.1,
   16-ci-runners.md §18.1, 04-crypto.md §4.15i), never cut.
+  The one exception is `.agent/ci.json` (addendum of 2026-12-27): a value from 5281 to 21600, the maximum before that limit, is read as 5280, since the base branch of the pull request that corrects it may still hold it.
   Stored records keep their former bounds and stay readable: the stored parameters and events of a run (86400), the
   build orders of the device state (21600), the sealed order of a placed run (86400) and a check order at the CI area
   (21600, `ci/area.py` `ORDER_TIMEOUT_MAX`); such a value from before the rule is cut by the bound like any other.

@@ -79,7 +79,8 @@ test('offline: the real reason instead of digits; the task starts when the devic
 });
 
 test('no free slot: "All execution devices are full"', async ({ page, baseURL }) => {
-  await freshUser(page, baseURL!, { free: 0 });
+  // the hub places a session by the free memory a device reports (`cpuUsePct`: as a current runner), not by its slots
+  await freshUser(page, baseURL!, { free: 0, cpuUsePct: 10 });
   await sendPrompt(page, 'Write a short plan for the migration');
   await expect(page.getByTestId('countdown.reason')).toHaveAttribute('data-reason', 'capacity_exhausted');
   await expect(page.getByTestId('countdown.reason')).toContainText('All execution devices are full');
