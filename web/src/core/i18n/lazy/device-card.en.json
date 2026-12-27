@@ -1,5 +1,5 @@
 {
-  "reserve": "{installed} GiB installed; the bar counts the memory above the reserve the system keeps for itself",
+  "reserve": "{installed} GiB installed; the bar leaves out the reserve of the system",
   "disk": "{used} of {total} disk space in use",
   "network.rate": "Network: ↓ {rx} ↑ {tx}",
   "network.total": "Network: ↓ {rx} ↑ {tx} in total",
@@ -13,7 +13,7 @@
   "start-failing.detail": "{count} failed starts in the last {minutes} minutes – gets no new sessions while another device can take them",
   "vms": "VMs of your workgroups ({count})",
   "values": "Measured values",
-  "host.source": "Measured on the host by its runner: load, memory, disk, network and uptime of the physical device. The VMs below have their own values.",
+  "host.source": "Measured on the physical device by its runner. The VMs below have their own values.",
   "host.pressure": "macOS memory pressure: not measured",
   "host.swap": "Swap of the host: not measured",
   "sessions-of": "Sessions ({count} of {limit})",

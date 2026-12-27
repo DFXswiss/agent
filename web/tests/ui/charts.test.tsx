@@ -212,6 +212,15 @@ describe('a chart with a preview', () => {
     expect(paths[1]).toHaveAttribute('stroke-dasharray', '4 3');
     expect(view.container.querySelector('svg rect')).toHaveAttribute('fill', PREVIEW_FILL);
     expect(view.container.querySelector('svg line')).toHaveAttribute('x1', '15');
+    // over the full width (`fullSpark`) the same on finer coordinates: strokes in pixels, the dot a round line end
+    const full = render(
+      wrap(<Sparkline {...props} data={data} labels={['A', 'B']} preview={preview} emptyLabel="none" fullSpark />),
+    ).container;
+    expect(full.querySelector('[data-part="now"]')).toHaveAttribute('x1', '150');
+    expect(full.querySelector('svg circle')).toBeNull();
+    expect(full.querySelector('[data-part="dot"]')).toHaveAttribute('d', 'M600 0 h0.01');
+    for (const path of full.querySelectorAll('svg path'))
+      expect(path).toHaveAttribute('vector-effect', 'non-scaling-stroke');
     await act(async () => screen.getByTestId('monitoring.chart.table-toggle').click());
     const rows = screen.getAllByTestId('monitoring.chart.table.row');
     expect(rows.map((row) => row.getAttribute('data-kind'))).toEqual(['preview', 'preview', 'now', 'measured']);
