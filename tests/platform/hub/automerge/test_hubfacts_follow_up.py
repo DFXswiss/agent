@@ -109,6 +109,7 @@ def calls(monkeypatch: pytest.MonkeyPatch) -> Calls:
     found = Calls([])
     monkeypatch.setattr(hubfacts, "_take", found.take)
     monkeypatch.setattr(hubfacts, "_build_one", found.build_one)
+    monkeypatch.setattr(hubfacts, "_renew", lambda *_: False)  # its jobs are numbers
     return found
 
 
@@ -148,7 +149,7 @@ def test_a_call_starts_new_builds_for_at_most_pass_s(calls: Calls, monkeypatch: 
     assert asyncio.run(hubfacts.build_due(_context(), APP, ORG_OF)) == hubfacts.CONCURRENT
 
 
-def test_a_commit_is_read_once_and_kept_across_passes_without_its_patches() -> None:
+def test_a_commit_is_read_once_and_kept_across_passes_without_its_files() -> None:
     app = FakeApp(
         {COMMIT: {"sha": HEAD, "files": [{"filename": "a.py", "status": "modified", "patch": "@@ -1 +1 @@"}]}}
     )
@@ -157,7 +158,8 @@ def test_a_commit_is_read_once_and_kept_across_passes_without_its_patches() -> N
     assert first["files"][0]["patch"] == "@@ -1 +1 @@"  # the caller that read it gets GitHub's answer
     clock.now += timedelta(hours=5)
     second = _read(app, clock, cache)  # a later pass
-    assert asyncio.run(second.get(COMMIT)) == {"sha": HEAD, "files": [{"filename": "a.py", "status": "modified"}]}
+    # only what a rule reads of a commit is kept (`hubfacts._bare`)
+    assert asyncio.run(second.get(COMMIT)) == {"sha": HEAD, "commit": {"committer": {"date": None}}, "parents": []}
     assert app.calls == [COMMIT]
     assert second.settled == 1
     assert "patch" not in str(cache[next(iter(cache))])  # no code stays in the process (E-67)

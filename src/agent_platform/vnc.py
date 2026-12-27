@@ -28,7 +28,7 @@ will keinen link, ich will dass du alles erledigst und wenn ich eingreifen muss 
    password is joined with the tunnel: the tool authenticates to the device's VNC server with the same password
    (`authenticate`) and only then tells the viewer that it was accepted; no further local connection is accepted. The
    command returns when the connection ends: the check passed (`ended`), idle, closed by the viewer, or the request's
-   time ran out; the result names the device's reason.
+   time ran out; the result names the device's reason, or the step `waiting` when the device sent none in time.
 
 `take_over` is the same for a login the tool follows itself (`subscriptions add|login --vnc`): when the device answers
 `needs_human` with `vnc_available`, the tool opens the connection on its own and then follows the login again.
@@ -83,7 +83,8 @@ from agent_runner.vnc.tunnel import (
 
 KIND = "vnc.open"
 FEATURE = "vnc"
-STEPS = frozenset({"vnc", "done", "failed"})
+FINAL = frozenset({"done", "failed"})
+STEPS = FINAL | {"vnc"}
 HOST = "127.0.0.1"
 ACCEPT_SECONDS = 120.0
 PAIR_SECONDS = 120.0
@@ -312,8 +313,10 @@ def open_viewer(port: int, password: str | None = None, *, platform: str = sys.p
         return "vncviewer"
     read, write = os.pipe()
     try:
-        os.write(write, password_file(password))
-        os.close(write)
+        try:
+            os.write(write, password_file(password))
+        finally:
+            os.close(write)
         subprocess.Popen([viewer, "-passwd", f"/dev/fd/{read}", f"{HOST}::{port}"], pass_fds=(read,))
     finally:
         os.close(read)
@@ -377,8 +380,8 @@ async def bridge(
 
     viewers = Viewers(answer)
     port = await viewers.listen()
-    _tell(port, password, opener(port))
     try:
+        _tell(port, password, opener(port))
         async with connect(url, dict(headers)) as socket:
             if not await _paired(socket, pair_seconds):
                 return "unpaired"
@@ -564,7 +567,9 @@ def take_over(
         return finish(prepared, found)
     joined = connect or websocket_connect
     local = connect_offered(account, prepared, found, opener=opener or open_viewer, connect=joined)
-    ended = finish(prepared, wait(account, prepared, seconds, frozenset({"done", "failed"})))
+    after = wait(account, prepared, seconds, FINAL)
+    # without a final response in time the newest one is still the offer, whose key and password are no result
+    ended = finish(prepared, after if after["step"] in FINAL else {"step": "waiting"})
     return {**ended, "kind": kind, "id": target, "local": local}
 
 
