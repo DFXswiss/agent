@@ -5,8 +5,7 @@
       "PUT_ATTEMPTS": "CR-06"
     },
     "agent_runner.quota.further": {
-      "EARLY_RETRY_S": "MQ-47",
-      "RETRY_S": "MQ-50"
+      "EARLY_RETRY_S": "MQ-47"
     },
     "agent_runner.quota.need": {
       "EXPIRING_S": "MQ-49"
@@ -16,6 +15,9 @@
     },
     "agent_runner.quota.operator": {
       "POLL_S": "MQ-48"
+    },
+    "agent_runner.quota.own_logins": {
+      "RETRY_S": "MQ-50"
     },
     "agent_runner.quota.reader": {
       "MAX_RETRY_AFTER_S": "MQ-47",

@@ -395,7 +395,7 @@ def refuse_same_account(account: Account, org: str, record_id: str) -> dict[str,
     if version == 1:
         subscriptions.discard(account, record_id)
     else:
-        subscriptions.change(account, record_id, _refused_login, program_edit=_refused_login)
+        subscriptions.change(account, record_id, _refused_login)
     revoke_at = subscriptions.PROGRAM_REVOKE_AT
     decided = subaddresses.fallback_field(_decided_by(ours, earlier[same]))
     raise PlatformError(

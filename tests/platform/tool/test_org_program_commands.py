@@ -12,7 +12,7 @@ from typing import Any
 
 import pytest
 
-from agent_platform import cli, credentials, creds, devicereq, orgsubs, subscriptions
+from agent_platform import cli, credentials, creds, devicereq, kas_mailbox, orgsubs, subscriptions
 from agent_platform.errors import NEXT_FOR_REASON, PlatformError
 from agent_runner.crypto.credential import open_credential
 from agent_runner.crypto.encoding import body_json, format_time
@@ -37,6 +37,13 @@ from .test_orgsubs import (  # noqa: F401 - `account` is the fixture
 
 CONTEXT: Any = SimpleNamespace(environ={}, read_stdin=lambda: "")
 TEAM = "01930001-0000-7000-8000-0000000000aa"
+BOX: Json = {
+    "imap_host": "imap.example.com",
+    "imap_port": 993,
+    "imap_user": "team",
+    "imap_password": "mail-password",
+    "email": "team@example.com",
+}
 
 
 def _body(email: str | None, *, account_id: str = "acc", **words: str) -> Json:
@@ -180,6 +187,25 @@ def test_an_admin_renames_notes_logs_out_and_removes_a_record(routes: Routes, pr
     assert list(routes.hub.program) == [other]
     # a repeat is no failure; nobody knows any more whose login it was, so no provider's page is named
     assert _run(found, "remove", "--id", rid) == {"subscription_id": rid, "status": "removed"}
+
+
+@pytest.mark.parametrize("primary", [True, False])
+def test_the_takeover_of_mailboxes_from_the_mail_provider_takes_the_records(routes: Routes, primary: bool) -> None:
+    """`subscriptions mailbox --from-kas` for either program (the owner's order of 2026-12-27): a record is matched by
+    the address its login names and stays a candidate until it has a mailbox."""
+    found: Any = routes.account
+    rid = routes.hold(_body("Seat@example.com"), primary=primary)
+    [entry] = [item for item in kas_mailbox._org_entries(found, found.org) if item["id"] == rid]
+    assert (entry["id"], entry["email"], entry["mailbox"]) == (rid, "Seat@example.com", None)
+    assert kas_mailbox._skip(entry) is None
+    assert kas_mailbox._still_candidate(found, entry, found.org) is None
+    subscriptions.change(found, rid, lambda body: body.update(mailbox=dict(BOX)), owner=found.org)
+    assert routes.opened(rid)["mailbox"] == BOX
+    [boxed] = [item for item in kas_mailbox._org_entries(found, found.org) if item["id"] == rid]
+    assert kas_mailbox._skip(boxed) == "mailbox_present"
+    assert kas_mailbox._still_candidate(found, entry, found.org) is not None
+    _run(found, "logout", "--id", rid)
+    assert routes.opened(rid)["mailbox"] == BOX  # the login's end changes nothing of it
 
 
 @pytest.mark.parametrize("kind", [PROGRAM, None])
@@ -410,12 +436,18 @@ def sent(monkeypatch: pytest.MonkeyPatch) -> list[tuple[Json, str | None, str | 
         return {"id": "r1", "kind": "program.login", "device": target[0], "keys": target[1]}
 
     monkeypatch.setattr(creds, "multi_agent_on", lambda _account: True)
-    monkeypatch.setattr(creds, "org_serving_device", lambda *_args: ("d1", ("kem", "sig"), []))
-    monkeypatch.setattr(creds, "submit", submit)
-    monkeypatch.setattr(creds, "show_in_browser", lambda *_args: None)
+    monkeypatch.setattr(devicereq, "org_serving_device", lambda *args: ("d1", ("kem", "sig"), able(args[-1])))
+    monkeypatch.setattr(subscriptions, "submit", submit)
+    monkeypatch.setattr(subscriptions, "show_in_browser", lambda *_args: None)
     step = {"step": "authorize", "url": "https://example.com/device", "user_code": "ABCD-1234"}
-    monkeypatch.setattr(creds, "wait", lambda *_args: step)
+    monkeypatch.setattr(subscriptions, "wait", lambda *_args: step)
     return found
+
+
+def able(purpose: str) -> list[str]:
+    """What the chosen device can do: one from before the options for a plain login, else one that takes them."""
+    plain = purpose == devicereq.PROGRAM_LOGIN_PURPOSE
+    return [purpose] if plain else [devicereq.PROGRAM_LOGIN_PURPOSE, devicereq.PROGRAM_PARALLEL, purpose]
 
 
 def test_a_new_login_names_its_id_once_the_organization_holds_one(
@@ -426,7 +458,11 @@ def test_a_new_login_names_its_id_once_the_organization_holds_one(
     # the first one is the plain login of the primary record, which every device takes
     first = _run(found, *argv)
     assert sent.pop() == ({"kind": PROGRAM, "owner": found.org}, found.org, None)
-    assert first["next"] == "agent-platform program login --request r1 --wait 120"
+    assert (first["org_id"], "subscription_id" in first) == (found.org, False)
+    assert first["next"] == (
+        "the user opens https://example.com/device, enters the code ABCD-1234 and approves; then "
+        "`agent-platform subscriptions login --request r1 --wait 120`"
+    )
     routes.hold(_body("first@example.com"), primary=True)
     second = _run(found, *argv)
     rid = second["subscription_id"]
@@ -435,9 +471,24 @@ def test_a_new_login_names_its_id_once_the_organization_holds_one(
     body, _org, slot = sent.pop()
     assert (body["name"], body["note"], slot) == ("Seat 3", "reviews", named["subscription_id"])
     assert named["subscription_id"] != rid
-    assert _reason(found, *argv, "--automatic") == ("invalid_argument", "program_options")
-    assert _reason(found, "add", "--program") == ("invalid_argument", "program_org")
+    options = ("--automatic", "--email", "seat@example.com", "--org", TEAM)
+    automatic = _run(found, *argv, *options)
+    rid = automatic["subscription_id"]
+    root = {"kind": PROGRAM, "owner": found.org, "subscription_id": rid, "mode": "automatic", "extended": True}
+    assert sent.pop() == ({**root, "email": "seat@example.com"}, found.org, rid)
+    assert f"subscriptions use --id {rid} --org {TEAM}" in automatic["then"]
     assert sent == []
+
+
+def test_the_first_login_of_an_organization_with_an_option_names_its_id(
+    routes: Routes, sent: list[tuple[Json, str | None, str | None]]
+) -> None:
+    """The plain form that creates the primary record can carry none."""
+    found = routes.account
+    named = _run(found, "add", "--for-org", found.org, "--program", "--name", "Seat")
+    assert sent.pop()[2] == named["subscription_id"]
+    automatic = _run(found, "add", "--for-org", found.org, "--program", "--automatic")
+    assert sent.pop()[2] == automatic["subscription_id"]
 
 
 def test_a_record_is_logged_in_again_by_its_id(routes: Routes, sent: list[tuple[Json, str | None, str | None]]) -> None:
@@ -452,7 +503,12 @@ def test_a_record_is_logged_in_again_by_its_id(routes: Routes, sent: list[tuple[
     for rid in (named, further):
         assert _run(found, "login", "--id", rid)["subscription_id"] == rid
         assert sent.pop() == ({"kind": PROGRAM, "owner": found.org, "subscription_id": rid}, found.org, rid)
-    assert _reason(found, "login", "--id", further, "--automatic") == ("invalid_argument", "program_options")
+    # with an option also the plain primary record goes by its ID; one with a mailbox to a device that keeps it
+    boxed = routes.hold({**_body("third@example.com"), "mailbox": BOX})
+    root = {"kind": PROGRAM, "owner": found.org, "extended": True}
+    for rid, mode, argv in ((plain, "automatic", ("--automatic",)), (boxed, "manual", ())):
+        _run(found, "login", "--id", rid, *argv)
+        assert sent.pop() == ({**root, "subscription_id": rid, "mode": mode}, found.org, rid)
 
 
 @pytest.mark.parametrize(
@@ -473,7 +529,7 @@ def test_a_refused_login_says_why(
         error.detail = detail
         raise error
 
-    monkeypatch.setattr(creds, "submit", refuse)
+    monkeypatch.setattr(subscriptions, "submit", refuse)
     argv = ("add", "--for-org", routes.account.org, "--program", "--name", "Seat")
     assert _reason(routes.account, *argv) == ("hub_refused", reason)
     assert sent == []
@@ -486,7 +542,8 @@ EARLIER = "2026-01-01T00:00:00.000Z"
 def done(monkeypatch: pytest.MonkeyPatch, sent: list[Any]) -> None:
     """Every login ends at once, also the one a follow-up asks for."""
     prepared = {"id": "r1", "kind": "program.login", "device": "d1", "keys": ("kem", "sig")}
-    monkeypatch.setattr(creds, "wait", lambda *_args: {"step": "done"})
+    for module in (creds, subscriptions):
+        monkeypatch.setattr(module, "wait", lambda *_args: {"step": "done"})
     monkeypatch.setattr(
         creds, "resume", lambda found, *_args, org=None: {**prepared, "org": org or found.org, "sent": sent}
     )
@@ -606,19 +663,24 @@ def test_a_login_of_its_own_account_stays(routes: Routes, done: None) -> None:
     assert len(routes.hub.program) == 3
 
 
-def test_a_new_first_program_subscription_belongs_to_the_organization(
+def test_a_new_subscription_belongs_to_the_organization_or_the_person(
     routes: Routes, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     started: list[Any] = []
 
     def run(_account: Any, _args: Any, _context: Any, record_id: str, entry: Json, *, org: str | None = None) -> Json:
-        started.append((entry["name"], org))
+        started.append((entry["name"], entry["kind"], org))
         return {"subscription_id": record_id}
 
     monkeypatch.setattr(subscriptions, "_run_login", run)
     _run(routes.account, "add", "--for-org", routes.account.org, "--name", "Team")
     _run(routes.account, "add", "--name", "Mine")
-    assert started == [("Team", routes.account.org), ("Mine", None)]
+    _run(routes.account, "add", "--program", "--name", "Mine too")
+    assert started == [
+        ("Team", "claude_subscription", routes.account.org),
+        ("Mine", "claude_subscription", None),
+        ("Mine too", PROGRAM, None),
+    ]
 
 
 def test_a_new_first_program_subscription_is_sealed_for_the_organization_and_its_login_sent(
@@ -696,6 +758,9 @@ def test_a_new_first_program_subscription_is_sealed_for_the_organization_and_its
         ({"relogin": "logged_out", "email": "no address"}, False),
         ({"relogin": ["logged_out"]}, False),
         ({"relogin": "logged_out", "use": {"pool": True, "orgs": [TEAM]}}, True),
+        ({"relogin": "logged_out", "mailbox": BOX}, True),
+        ({"token": "t", "mailbox": {**BOX, "imap_port": 0}}, False),
+        ({"token": "t", "mailbox": "box"}, False),
         ({"relogin": "logged_out", "use": {"pool": False, "orgs": []}}, True),
         ({"relogin": "logged_out", "use": {"pool": False}}, False),
         ({"relogin": "logged_out", "use": {"pool": 1, "orgs": []}}, False),

@@ -34,6 +34,8 @@ that record:
   before the device read it. The primary record is read only when the list names another ID or version of it than this
   device caches, or one of the two has none. The list alone clears the notice, and only up to its own time.
 - `store_login(...)`: the login of one record - by ID a further one or the primary one, without an ID the primary one.
+  Without a request it is the platform's own login on the device that renews the owner's records (`login.unattended`),
+  written as that device writes a renewal.
 """
 
 from __future__ import annotations
@@ -230,7 +232,7 @@ async def _store_primary(
     record_id: str | None,
     fields: Mapping[str, object],
     *,
-    request_id: str,
+    request_id: str | None,
     delays: Sequence[float],
     sleep: Sleep | None,
 ) -> int:
@@ -256,7 +258,15 @@ async def _store_primary(
             raise CredentialUnavailable("refused", "not_found")
         return version, current, {**kept, **fields}
 
-    return await cache.put(context, owner, KIND, fields, request_id, delays=delays, sleep=sleep, slot=slot)
+    if request_id is not None:
+        return await cache.put(context, owner, KIND, fields, request_id, delays=delays, sleep=sleep, slot=slot)
+    for _attempt in range(cache.PUT_ATTEMPTS):
+        version, current, body = await slot()
+        sealed = await cache.seal(context, owner, KIND, current, version=version, body=body)
+        stored = await cache.put_renewal(context, owner, KIND, sealed, version)
+        if stored is not None:
+            return stored
+    raise CredentialUnavailable("refused", "version_conflict")
 
 
 async def store_login(
@@ -264,14 +274,14 @@ async def store_login(
     owner: str,
     record_id: str | None,
     fields: Mapping[str, object],
-    request_id: str,
+    request_id: str | None,
     *,
     delays: Sequence[float] = (),
     sleep: Sleep | None = None,
 ) -> int:
     """Store a login as the owner's record `record_id`, a further one or the primary one; without an ID as the primary
-    one (module docstring). The stored version. `name`, `note`, `use` and - for the same account - `email` of the record
-    stay unless `fields` names them."""
+    one (module docstring). The stored version. `name`, `note`, `use`, `mailbox` and - for the same account - `email` of
+    the record stay unless `fields` names them."""
     if record_id is not None:
         try:
             return await subscriptions.store_login(
@@ -280,7 +290,4 @@ async def store_login(
         except CredentialUnavailable as unavailable:
             if unavailable.code != "primary":
                 raise
-    elif not await is_org(context, owner):
-        # a person's primary record: the write from before, which reads the current record for its version and ID only
-        return await cache.put(context, owner, KIND, fields, request_id, delays=delays, sleep=sleep)
     return await _store_primary(context, owner, record_id, fields, request_id=request_id, delays=delays, sleep=sleep)

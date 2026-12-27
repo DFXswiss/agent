@@ -59,6 +59,7 @@ import ssl
 import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -70,7 +71,15 @@ from agent_runner.credentials.cache import CredentialUnavailable, RecordRefused,
 from agent_runner.errors import RunnerError
 from agent_runner.httpshare import AsyncClient
 from agent_runner.login import automation, container, program_login
-from agent_runner.login.automation import CODE_RE, EMAIL_RE, MAX_EMAIL, AutomationFailed, Plan, mailbox_fields
+from agent_runner.login.automation import (
+    CODE_RE,
+    EMAIL_RE,
+    MAX_EMAIL,
+    AutomationFailed,
+    DeviceCode,
+    Plan,
+    mailbox_fields,
+)
 from agent_runner.login.full_login import FullLogin
 from agent_runner.login.pages import CLASSIFY, Page, parse
 from agent_runner.login.relay import LoginFailed, LoginOptions, LoginSession, options
@@ -109,10 +118,8 @@ HTTP_TIMEOUT = 30.0
 IMAP_TIMEOUT = 30.0
 
 
-class Failed(Exception):
-    def __init__(self, code: str) -> None:
-        super().__init__(code)
-        self.code = code
+Failed = program_login.Failed
+"""One failure of both logins, so each reads the other's checks (`program_login.wanted`)."""
 
 
 class LoginJob(Protocol):
@@ -207,13 +214,19 @@ def _target(body: Mapping[str, object]) -> dict[str, object]:
     return found
 
 
-async def _stored(flow: Flow, record_id: object) -> Stored | None:
-    """The address and own mailbox of the further subscription (None when there is none or it cannot be read)."""
+async def _stored(flow: Flow, record_id: object, kind: str | None = subscriptions.KIND) -> Stored | None:
+    """The address and own mailbox of the subscription (None when there is none or it cannot be read), without `kind`
+    of whichever kind the record is. The primary record of the first program keeps neither; the second program's primary
+    one is a record as every other."""
     if not isinstance(record_id, str):
         return None
     try:
-        found = await subscriptions.fetch(flow.context, record_id)
-        if found is None or found.primary or found.owner != flow.user:
+        found = await (
+            subscriptions.fetch_named(flow.context, record_id)
+            if kind is None
+            else subscriptions.fetch(flow.context, record_id, kind)
+        )
+        if found is None or (found.primary and found.kind == subscriptions.KIND) or found.owner != flow.user:
             return None
         async with subscriptions.opened(flow.context, found) as body:
             email, box = body.get("email"), body.get("mailbox")
@@ -396,9 +409,18 @@ async def _sandbox(flow: LoginJob, url: str, workdir: Path, opts: LoginOptions) 
 
 
 async def _automate(
-    flow: Flow, url: str, plan: Plan, opts: LoginOptions, workdir: Path, *, extended: bool, vnc: bool = False
+    flow: Flow,
+    url: str,
+    plan: Plan,
+    opts: LoginOptions,
+    workdir: Path,
+    *,
+    extended: bool,
+    vnc: bool = False,
+    device: DeviceCode | None = None,
 ) -> str:
-    """The code from the automation (`AutomationFailed` with the reason of a fall-back)."""
+    """The code from the automation (`AutomationFailed` with the reason of a fall-back); with `device`, the second
+    program's login, "" once its program ended."""
 
     async def progress(stage: str) -> None:
         if extended or stage in BASIC_STAGES:
@@ -409,7 +431,8 @@ async def _automate(
     except SandboxError as error:
         raise AutomationFailed(error.reason) from None
     try:
-        return await automation.authorize(
+        drive = automation.authorize if device is None else partial(automation.confirm, device=device)
+        return await drive(
             url,
             plan,
             sandbox=sandbox,
@@ -660,8 +683,8 @@ async def mailbox_check(flow: Flow) -> None:
             if given is None:
                 raise Failed("upstream_error")
             mailbox, _email = given
-        elif record_id is not None:  # the own mailbox of a further subscription (KOR-73, ADR-100 section 1)
-            stored = await _stored(flow, record_id)
+        elif record_id is not None:  # the own mailbox of a subscription of either kind (KOR-73, ADR-100 section 1)
+            stored = await _stored(flow, record_id, None)
             if stored is None or stored.mailbox is None:
                 raise Failed("credential_missing")
             mailbox = stored.mailbox[0]

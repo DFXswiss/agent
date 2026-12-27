@@ -94,7 +94,7 @@ describe('the rows and the notices of an organization (ADR-1892)', () => {
     await waitFor(() => expect(t.client.of(list(t)).length).toBeGreaterThan(reads));
   });
 
-  it('logs a waiting one of the second program in, which has no mailbox of its own', async () => {
+  it('logs a waiting one of the second program in, and offers its own mailbox', async () => {
     const world = await orgWorld();
     const { t } = world;
     const { plain, named, shut } = await orgPrograms(world);
@@ -104,7 +104,7 @@ describe('the rows and the notices of an organization (ADR-1892)', () => {
     await screen.findAllByTestId('orgsubs.row');
     expect(screen.getAllByTestId('orgsubs.row').map((item) => item.dataset.key)).toEqual([A, plain, named, shut]);
     expect(within(row(named)).getByTestId('orgsubs.row.name')).toHaveTextContent('second@example.com');
-    expect(within(row(named)).queryByTestId('orgsubs.row.mailbox')).toBeNull();
+    expect(within(row(named)).getByTestId('orgsubs.row.mailbox')).toBeVisible();
     expect(within(row(shut)).queryByTestId('orgsubs.row.login')).toBeNull();
     for (const [index, id] of [plain, named].entries()) {
       fireEvent.click(within(row(id)).getByTestId('orgsubs.row.login'));

@@ -21,7 +21,7 @@ import pytest
 from agent_cli.account_login import DATE_SLACK_SECONDS, MAX_MESSAGE_BYTES, Mailbox
 from agent_cli.store import StoreError
 from agent_runner.login import automation, mailcode, pages, requests, sandbox
-from agent_runner.login.automation import AutomationFailed, Driver, Plan
+from agent_runner.login.automation import AutomationFailed, DeviceCode, Driver, Plan
 from agent_runner.login.pages import Page
 from agent_runner.login.relay import LoginOptions
 from agent_runner.login.sandbox import HelperSandbox, Picture, ProcessSandbox, SandboxError
@@ -424,7 +424,13 @@ class Scripted:
 
 
 def drive(
-    box: Scripted, plan: Plan, *, human: Any = None, opts: LoginOptions = FAST, mail: Any = None
+    box: Scripted,
+    plan: Plan,
+    *,
+    human: Any = None,
+    opts: LoginOptions = FAST,
+    mail: Any = None,
+    device: DeviceCode | None = None,
 ) -> tuple[str, list[str]]:
     stages: list[str] = []
 
@@ -445,6 +451,7 @@ def drive(
             human=human or no_human,
             end=loop.time() + 1.0,
             clock=lambda: 100.0,
+            device=device,
         )
         if mail is not None:
             driver._mail = mail  # type: ignore[method-assign]
@@ -508,6 +515,12 @@ def test_the_driver_registers_without_a_name_input_and_with_one_date_input() -> 
             PLAN,
             "consent_missing",
         ),
+        (  # its button accepts the terms by itself
+            [page("register", marks=["submit"], implied=True)],
+            Plan(BOX, "a@x.example", {"name": "Ada"}),
+            "consent_missing",
+        ),
+        ([page("device_code", marks=["device-code"])], PLAN, "unknown_page"),  # no login that shows a code
         ([page("code")], PLAN, "code_form"),
         ([page("error")], PLAN, "unknown_page"),
         ([page("unknown")], PLAN, "unknown_page"),
@@ -518,6 +531,64 @@ def test_the_driver_gives_up_with_its_reason(script: list[str], plan: Plan, reas
     with pytest.raises(AutomationFailed) as failed:
         drive(Scripted(script), plan)
     assert failed.value.reason == reason
+
+
+def device_login(script: list[str], *, code: str = "ABCD-EFGHJ", **kw: Any) -> tuple[list[str], list[str]]:
+    """A device-code login over `script`, whose program ends with the page `ended`: the actions and the stages."""
+    box = Scripted([*script, page("unknown", url="ended")])
+    device = DeviceCode(code, lambda: box.index == len(script))
+    found, stages = drive(box, PLAN, device=device, **kw)
+    assert found == ""  # nothing comes back: the program holds its login itself
+    return box.actions[1:], stages
+
+
+def test_a_device_code_login_ends_with_its_program() -> None:
+    async def code_mail(with_code: bool) -> tuple[str, str]:
+        assert with_code
+        return "code", "123456"
+
+    script = [
+        page("email", marks=["email", "continue"]),
+        page("password", marks=["use-code"]),
+        page("check_email", marks=["mail-code", "submit"]),
+        page("device_code", marks=["device-code", "submit"]),
+        page("authorize", marks=["authorize"]),
+    ]
+    actions, stages = device_login(script, mail=code_mail)
+    assert actions == [
+        "type [data-agent-login='email'] a@x.example",
+        "click [data-agent-login='continue']",
+        "click [data-agent-login='use-code']",
+        "type [data-agent-login='mail-code'] 123456",
+        "click [data-agent-login='submit']",
+        "type [data-agent-login='device-code'] ABCD-EFGHJ",
+        "click [data-agent-login='submit']",
+        "click [data-agent-login='authorize']",
+    ]
+    assert stages == ["browser_started", "email_entered", "mail_code_received", "authorized"]
+
+
+def test_a_one_time_code_is_typed_into_one_input_per_character() -> None:
+    marks = [*(f"device-code-{n}" for n in range(4)), "submit"]
+    actions, _stages = device_login([page("device_code", marks=marks)], code="AB-CD")
+    assert actions == [
+        *(f"type [data-agent-login='device-code-{n}'] {letter}" for n, letter in enumerate("ABCD")),
+        "click [data-agent-login='submit']",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("script", "reason"),
+    [
+        ([page("device_code", marks=["device-code-0", "device-code-1", "submit"])], "unknown_page"),  # too few inputs
+        ([page("check_email")], "unknown_page"),  # a link of a mail is never opened for it
+        ([page("device_off")], "device_code_off"),
+    ],
+)
+def test_a_device_code_login_gives_up_with_its_reason(script: list[str], reason: str) -> None:
+    with pytest.raises(AutomationFailed) as failed:
+        device_login(script)
+    assert (failed.value.reason, failed.value.answer) == (reason, reason)
 
 
 def test_the_driver_gives_up_after_too_many_steps() -> None:
@@ -1081,6 +1152,18 @@ def test_the_code_of_the_newest_sign_in_mail_is_found_in_the_inbox_only() -> Non
     assert newest(Imap({"INBOX": [old, b"x" * (MAX_MESSAGE_BYTES + 1), b""]})) == "111111"
     assert newest(Imap({"INBOX": [old]}, after=True)) == "111111"
     assert newest(Imap({"INBOX": [old]}, failing="logout")) == "111111"  # a failed logout loses nothing
+
+
+def test_the_code_of_a_provider_with_several_senders_is_taken_from_each_of_them_only() -> None:
+    senders = LoginOptions().program_mail_from
+    one, other = (mail(f"Your code is {n * 6}.", sender=f"<no-reply@{senders[int(n) - 1]}>") for n in "12")
+
+    def found(*mails: bytes) -> str | None:
+        imap = Imap({"INBOX": list(mails)})
+        return mailcode.newest_code_of(BOX, 0.0, senders=senders, imap_factory=lambda *_a, **_k: imap)
+
+    assert (found(one), found(other)) == ("111111", "222222")
+    assert found(mail("Your code is 333333."), mail("code 444444", sender="<no-reply@example.invalid>")) is None
 
 
 def test_the_servers_receive_time_decides_never_the_date_header() -> None:

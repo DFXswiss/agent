@@ -4810,6 +4810,7 @@ German addresses the person as "du" and says "Session".
   `program.login {kind: "openai_subscription"}`; the response `authorize` shows the address (opened in a new tab) and,
   where the program shows one, the code to confirm there; the device stores the `openai_subscription` record under
   `CK` itself and answers `done`, and the credentials list reads it again - the token never appears in the UI.
+  It is the dialog of the first program's login (`LoginFlow`): on a device that announced `login.program_options` (`purpose=program_parallel`) it offers the automatic login with its progress, its check for humans in the picture and its fallback, too.
   Alternatively a login's token is pasted (password type, optional expiry) and stored by the browser.
 - **Active organization of the settings** (KOR-68): a page outside `/o/:org` opened directly (no active org yet) makes
   the landing org active – the last one used on this browser, else the first that is not private, else the first
@@ -4958,13 +4959,14 @@ Below the own subscriptions, "Manage subscriptions" shows an active admin the se
   Where the own list leaves no row, "Add a subscription" and "Show all {n}" of the organization stay.
 - A row is the row of an own subscription (`SubscriptionCard`) with its program in words.
   A subscription without a name is titled by its address; a second login of one account says whose quota it shares ("Same account as {title}").
-- "Add a subscription" asks for the program, a name (optional for the second program) and a note, and logs it in on an online device that holds the organization's key.
+- "Add a subscription" asks for the program, an optional name and a note, and logs it in on an online device that holds the organization's key.
+  Its card then offers the own mailbox and the automatic login, for both programs alike.
   The first subscription of the second program without a name and note is the primary one and takes a plain `program.login`; every other one is logged in by its new record ID.
   After a login of the second program the page checks whether the organization already has that account.
   If so it takes the login back and names the other subscription and the place to end the login; a check that failed is said, with "Try again" and never as a success (ADR-1882).
   Subscriptions that do not open in this browser could not be compared: the page names each with its short ID and reason after the login, and after a move of the own login to the organization, until the admin closes the message.
-- The actions are the same for both programs: "Log in now" or "Log in again", "Name and note", "Log out" (with the place to end the login at the provider), "Move back to me" and "Remove".
-  "Mailbox" is there for the first program only, which logs in through a mailbox; "Use" for none, because an organization's subscription serves its sessions by its ownership.
+- The actions are the same for both programs: "Log in now" or "Log in again", "Mailbox", "Name and note", "Log out" (with the place to end the login at the provider), "Move back to me" and "Remove".
+  "Use" is there for none, because an organization's subscription serves its sessions by its ownership.
   A record that does not verify offers only "Remove".
 - "Move to an organization" is an action of every own further subscription of the first program and of the own login of the second one (page "Model access").
   The core moves, renames, notes, logs out and releases a further one of either program alike (ADR-1882 as amended on 2026-12-27); the lists of the own ones do not name the second program's further ones yet.

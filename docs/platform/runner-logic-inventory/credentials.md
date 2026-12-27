@@ -376,7 +376,7 @@
 - risk: low
 
 ### CR-20  The page driver of the mailbox automation
-- where: `src/agent_runner/login/automation.py` `Driver` (143), `Driver.register` (296), `Driver.hold` (221), `mail_lock` (70), `authorize` (334)
+- where: `src/agent_runner/login/automation.py` `Driver` (`register`, `hold`, `device_code`), `mail_lock`, `authorize`, `confirm` (the second program's device-code login)
 - names: `agent_runner.login.automation:Driver`, `agent_runner.login.automation:MAX_STEPS`, `agent_runner.login.automation:mail_lock`, `agent_runner.login.automation:_MAIL_LOCKS`, `agent_runner.login.automation:authorize`, `agent_runner.login.automation:REASONS`
 - kind: local-state, schedule, policy-check, threshold
 - decides: at most 16 page steps; that logins sharing one mailbox take turns; that a consent box is ticked exactly when the owner consented (`consent_missing`, `account_missing` otherwise).
@@ -415,11 +415,11 @@
 - risk: low
 
 ### CR-23  The platform's own re-login of a subscription
-- where: `src/agent_runner/login/unattended.py` `login` (87), `mailbox_of` (58), `_run` (105)
+- where: `src/agent_runner/login/unattended.py` `login`, `mailbox_of`, `_run` (`_first` and `_second`: the login of either program)
 - names: `agent_runner.login.unattended:login`, `agent_runner.login.unattended:mailbox_of`, `agent_runner.login.unattended:_run`, `agent_runner.login.unattended:_refuse`
 - kind: choose, fallback, local-state
 - decides: mailbox and address of the re-login, that it needs `LOGIN_AUTOMATION` on this device, that a check for humans is given up at once, and the outcome class (`renewed`, `human_check`, `login_failed`, `mailbox_missing`).
-- inputs: the record body, the owner's mailbox record, `config.login_automation`; when it runs is decided by `quota.further.FurtherPoller` (another group).
+- inputs: the record body, the owner's mailbox record, `config.login_automation`; when it runs is decided by `quota.further.FurtherPoller` and `quota.program_renewal.ProgramRenewer` (another group).
 - hub knows today: the outcome (a new record version; the blocker through the quota report).
 - two devices differ: the device elected to measure an owner may have the automation off; the subscription then never renews by itself.
 - verdict: moves

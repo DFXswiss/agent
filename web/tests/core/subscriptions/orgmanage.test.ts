@@ -89,11 +89,12 @@ describe("the organization's subscriptions of both programs", () => {
     };
     await w.put(A, body({ name: 'Tessa', mailbox }));
     await w.put(B, { email: null, kind: 'oauth_login', name: 'Never' });
-    await w.put(P1, { relogin: 'logged_out', email: 'out@example.com' }, { program: true, primary: true });
+    const out = { relogin: 'logged_out', email: 'out@example.com', mailbox };
+    await w.put(P1, out, { program: true, primary: true });
     await w.put(P2, programBody(), { program: true, key: Secret.random() });
     const found = await loadOrgManaged(w.t.context, w.t.org);
     expect(found.items.map((item) => [item.id, item.status, item.code, item.email, item.mailbox])).toEqual([
-      [P1, 'not_logged_in', null, 'out@example.com', null],
+      [P1, 'not_logged_in', null, 'out@example.com', 'box@example.com'],
       [P2, 'unverifiable', 'decrypt_failed', null, null],
       [A, 'logged_in', null, 'team@example.com', 'box@example.com'],
       [B, 'not_logged_in', null, null, null],

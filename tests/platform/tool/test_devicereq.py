@@ -288,7 +288,8 @@ def test_program_login_on_a_device(tool: Tool, hub: HubFake, account: User) -> N
         {**plain, "url": "http://localhost/x"},
         {**plain, "user_code": "a b"},
         {**plain, "extra": 1},
-        {"step": "progress", "stage": "browser_started"},
+        {**plain, "automation": "done"},
+        {"step": "progress", "stage": "another"},
     ):
         relay(hub).script["program.login"] = [[(body, False)]]
         assert tool.run("program", "login", "--wait", "0")[1]["step"] == "waiting", body

@@ -10,8 +10,8 @@
 // row and works as before.
 // ADR-1882 as amended on 2026-12-25: the same card is every subscription of an organization of either agent program
 // (`item.owned`, `core/subscriptions/orgmanage.ts`) as its active admin manages it - also the primary one of the second
-// program -: its program beside the state, no use (an organization's subscription serves its own sessions), a mailbox
-// for the first program only, and "Move back to me"; an own one offers "Move to an organization" to an admin of one
+// program -: its program beside the state, no use (an organization's subscription serves its own sessions) and
+// "Move back to me"; an own one offers "Move to an organization" to an admin of one
 // (`MoveSubscription.tsx`).
 import { type FormEvent, useState } from 'react';
 import { removeSubscription, type Subscription, type SubscriptionStatus } from '../../core/credentials/subscriptions';
@@ -77,7 +77,7 @@ export function cardRow(item: Subscription): SubscriptionRow {
 
 /** The login of the card's subscription: of the first program, or of an organization's one of the second program - its
  *  primary record without a name and a note by the plain login every device takes, any other one by its ID, so the
- *  device keeps what the record holds (`agent_platform.subscriptions._login_program`). */
+ *  device keeps what the record holds (`agent_platform.subscriptions._run_login`). */
 function CardLogin({
   item,
   onDone,
@@ -87,12 +87,13 @@ function CardLogin({
   readonly onDone: () => void;
   readonly onClose: () => void;
 }) {
+  const ownMailbox = item.mailbox !== null;
   if (item.owned?.program === 'openai') {
-    const plain = item.primary && item.name === null && item.note === null;
-    const target = { org: item.owned.org, ...(!plain && { subscriptionId: item.id }) };
+    const plain = item.primary && item.name === null && item.note === null && !ownMailbox;
+    const target = { org: item.owned.org, ...(!plain && { subscriptionId: item.id, ownMailbox }) };
     return <OrgProgramLogin target={target} onDone={onDone} onClose={onClose} />;
   }
-  const input = { subscriptionId: item.id, mode: 'manual' as const, ownMailbox: item.mailbox !== null };
+  const input = { program: programOf(item), subscriptionId: item.id, mode: 'manual' as const, ownMailbox };
   return (
     <SubscriptionLogin
       input={input}
@@ -262,8 +263,7 @@ export function SubscriptionCard({
                       ...(asksLogin ? [] : [login]),
                       action('edit', t('subscription-login.edit')),
                       ...(owned === undefined ? [action('use', t('subscription-login.use.open'))] : []),
-                      // the second program's login reads no mailbox
-                      ...(owned?.program === 'openai' ? [] : [action('mailbox', t('subscription-login.mailbox'))]),
+                      action('mailbox', t('subscription-login.mailbox')),
                       ...(owned !== undefined
                         ? [action('move', t('subscription-login.move.back'))]
                         : adminOf.length > 0
@@ -343,6 +343,7 @@ export function SubscriptionCard({
         <SubscriptionMailbox
           id={item.id}
           email={item.mailbox}
+          program={programOf(item)}
           {...(owned !== undefined && { org: owned.org })}
           onChanged={onChanged}
           onClose={() => setOpen('none')}

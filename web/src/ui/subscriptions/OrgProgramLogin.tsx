@@ -1,20 +1,21 @@
 // The login of an organization's subscription of the second agent program by an active admin (ADR-1882 as amended on
 // 2026-12-25), the twin of `SubscriptionLogin` with `org`: the device is chosen by itself among those that hold the
 // organization's key (`orgLoginDevices`), the `program.login` request names the organization and, for every record but
-// its plain primary one, the record's ID; then the address and the code to confirm (`ProgramLoginRequest`). The device
+// its plain primary one, the record's ID; then the flow of every login (`LoginRequest`), automatic for a subscription
+// with its own mailbox, else the address and the code to confirm. The device
 // stores the record itself, the token never reaches this page. Once the login ended, `refuseSameAccount` compares its
 // account with the organization's others: a second login of one account is taken back and refused with the title of the
 // one that stays (ADR-1882, "One account, one record"), and the ones that do not open here are named
 // (`NotComparedNote`).
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { type ProgramLoginTarget, startProgramLogin } from '../../core/credentials/login';
-import { orgLoginDevices, PROGRAM_LOGIN } from '../../core/credentials/subscriptions';
+import { startProgramLogin } from '../../core/credentials/login';
+import { orgLoginDevices, startSubscriptionLogin } from '../../core/credentials/subscriptions';
 import { type PreparedRequest, requestErrorCode } from '../../core/requests/client';
 import { type NotCompared, PROGRAM_REVOKE_URL, refuseSameAccount } from '../../core/subscriptions/orgmanage';
 import { programLoginRefusal } from '../../core/subscriptions/refusals';
 import { useI18n } from '../i18n';
 import { BUTTON } from '../settings/sections/credentials/DevicePicker';
-import { ProgramLoginRequest } from '../settings/sections/credentials/ProgramLogin';
+import { LoginRequest } from '../settings/sections/credentials/LoginFlow';
 import { useAppEnv } from '../shell/context';
 import { NotComparedNote } from './NotComparedNote';
 import { useRefusal } from './refusal';
@@ -32,12 +33,22 @@ type Phase =
   | { readonly kind: 'partly'; readonly items: readonly NotCompared[] }
   | { readonly kind: 'refused'; readonly title: string };
 
+/** The organization's subscription the login fills: without an ID its plain primary record. */
+export interface OrgProgramTarget {
+  readonly org: string;
+  readonly subscriptionId?: string;
+  readonly name?: string;
+  readonly note?: string;
+  /** The subscription holds its own mailbox: the login runs by itself. */
+  readonly ownMailbox?: boolean;
+}
+
 export function OrgProgramLogin({
   target,
   onDone,
   onClose,
 }: {
-  readonly target: ProgramLoginTarget;
+  readonly target: OrgProgramTarget;
   readonly onDone: () => void;
   readonly onClose: () => void;
 }) {
@@ -51,10 +62,20 @@ export function OrgProgramLogin({
     if (phase.kind !== 'starting') return;
     let closed = false;
     const start = async () => {
-      const found = await orgLoginDevices(app.tasks, first.current.org, false, PROGRAM_LOGIN);
+      const { org, subscriptionId, ...input } = first.current;
+      const found = await orgLoginDevices(app.tasks, org, input.ownMailbox === true, 'openai');
       if (closed) return;
       if (found.preselected === null) return setPhase({ kind: 'none', outdated: found.cause === 'device_outdated' });
-      const prepared = await startProgramLogin(app.tasks, found.preselected, first.current);
+      const prepared =
+        subscriptionId === undefined
+          ? await startProgramLogin(app.tasks, found.preselected, { org })
+          : await startSubscriptionLogin(
+              app.tasks,
+              found.preselected,
+              { program: 'openai', subscriptionId, mode: 'manual', ...input },
+              found.parallel,
+              org,
+            );
       if (!closed) setPhase({ kind: 'request', prepared });
     };
     start().catch((error: unknown) => {
@@ -115,7 +136,7 @@ export function OrgProgramLogin({
           {t('subscription-login.retry')}
         </button>
       )}
-      {phase.kind === 'request' && <ProgramLoginRequest prepared={phase.prepared} onDone={check} onRetry={retry} />}
+      {phase.kind === 'request' && <LoginRequest prepared={phase.prepared} onDone={check} onRetry={retry} />}
       {phase.kind === 'checking' && (
         <p aria-live="polite" data-testid="orgprogram.checking">
           {t('subscription-login.org.checking')}

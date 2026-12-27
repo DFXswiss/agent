@@ -1,0 +1,10 @@
+{
+  "kind": "openai_subscription",
+  "mode": "automatic",
+  "account": {
+    "name": "Ada",
+    "consents": [
+      "payment"
+    ]
+  }
+}

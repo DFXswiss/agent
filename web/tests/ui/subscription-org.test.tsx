@@ -1,6 +1,6 @@
 // U-WEB-ui-subscriptions (ADR-1892, ADR-1882 as amended on 2026-12-25): "Manage subscriptions" of an active admin of an
 // organization: its subscriptions of both agent programs stand in one list below the own ones, with the same card and
-// actions - add, log in, name and note, mailbox (first program), log out, remove and move back - and an own
+// actions - add, log in, name and note, mailbox, log out, remove and move back - and an own
 // subscription of either program moves to the organization. Every failure says what to do; the full list is the page of
 // the own ones with the organization in its address. Nobody but an active admin sees anything of it.
 import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
@@ -97,15 +97,16 @@ describe('the list of the organization', () => {
     expect(within(await card(P3)).getByTestId('subcard.same-account')).toHaveTextContent(
       /^Same account as first@example\.com: both share one quota\. Remove one of them\.$/,
     );
-    expect(await entries(P1)).toEqual(['Log in again', 'Name and note', 'Move back to me', 'Log out', 'Remove']);
-    expect(await entries(A)).toEqual([
-      'Log in again',
-      'Name and note',
-      'Mailbox',
-      'Move back to me',
-      'Log out',
-      'Remove',
-    ]);
+    // the same actions for both programs
+    for (const id of [P1, A])
+      expect(await entries(id)).toEqual([
+        'Log in again',
+        'Name and note',
+        'Mailbox',
+        'Move back to me',
+        'Log out',
+        'Remove',
+      ]);
     expect(await entries(SEAT)).toContain('Move to an organization');
     expect(within(await card(SEAT)).queryByTestId('subcard.program')).toBeNull();
     expect(screen.queryByTestId('orgmanage.rotation')).toBeNull();
@@ -276,8 +277,8 @@ describe('adding a subscription to the organization', () => {
 
   it('logs a new one of the first program in on a device of the key', async () => {
     const { t, d } = await page();
-    await start({});
-    // the first program's needs a name
+    // a name is optional for both programs, a malformed one is refused
+    await start({ name: 'x'.repeat(65) });
     expect(screen.getByTestId('orgadd.start')).toBeDisabled();
     fireEvent.click(screen.getByTestId('orgadd.close'));
     await start({ program: 'claude', name: 'Docs', note: 'for the docs' });
@@ -502,12 +503,10 @@ describe("the actions of the organization's subscriptions", () => {
     expect(owner(P2)).toBe('org');
   });
 
-  it('logs out with the address of the right provider, sets the mailbox and removes', async () => {
+  it.each([A, P1])('sets the own mailbox of either program, and its login runs by itself from it (%s)', async (id) => {
     const w = await page();
-    await act(P2, 'logout');
-    expect(await screen.findByTestId('subcard.revoke')).toHaveTextContent('https://chatgpt.com/');
-    expect(await w.opened(P2)).toMatchObject({ relogin: 'logged_out', name: 'Second' });
-    const box = await act(A, 'mailbox.open');
+    manageDevices(w, ['subscription_login', 'subscription_parallel', 'program_login', 'program_parallel']);
+    const box = await act(id, 'mailbox.open');
     for (const [field, value] of [
       ['host', 'imap.example.com'],
       ['user', 'box'],
@@ -516,7 +515,28 @@ describe("the actions of the organization's subscriptions", () => {
     ] as const)
       fireEvent.change(box.getByTestId(`submailbox.fields.${field}`), { target: { value } });
     fireEvent.click(box.getByTestId('submailbox.save'));
-    await waitFor(async () => expect(await w.opened(A)).toHaveProperty('mailbox'));
+    await waitFor(async () => expect(await w.opened(id)).toHaveProperty('mailbox.email', 'box@example.com'));
+    await waitFor(() => expect(screen.queryByTestId('submailbox')).toBeNull());
+    // the list is read again: the row names its mailbox
+    await waitFor(async () => within(await card(id)).getByTestId('subcard.details.toggle'));
+    await act(id, 'login');
+    await waitFor(() => expect(w.d.sent).toHaveLength(1));
+    const kind = id === P1 ? { kind: 'openai_subscription' } : {};
+    // the primary one as well: a login by its ID keeps what the record holds
+    expect(await w.d.opened(0)).toEqual({
+      ...kind,
+      mode: 'automatic',
+      subscription_id: id,
+      extended: true,
+      owner: w.t.org,
+    });
+  });
+
+  it('logs out with the address of the right provider and removes', async () => {
+    const w = await page();
+    await act(P2, 'logout');
+    expect(await screen.findByTestId('subcard.revoke')).toHaveTextContent('https://chatgpt.com/');
+    expect(await w.opened(P2)).toMatchObject({ relogin: 'logged_out', name: 'Second' });
     const gone = await act(P3, 'remove');
     expect(gone.getByTestId('subcard.confirm')).toHaveTextContent("Its members' sessions can no longer use it");
     fireEvent.click(gone.getByTestId('subcard.remove.yes'));

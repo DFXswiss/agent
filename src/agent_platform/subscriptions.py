@@ -1,8 +1,11 @@
 """Subscriptions logged in centrally (KOR-69, ADR-090; 03-api.md section 4.8, 11-agent-access.md section 8.4;
 rules E-30, E-31, E-04).
 
-Every subscription is a `claude_subscription` record of the user. The primary record serves the user's own sessions
-and keeps the form the web client knows (it is written by `claude login` and `claude connect`); further
+Every subscription is a record of the user or of an organization, a `claude_subscription` of the first agent program
+or an `openai_subscription` of the second one (`--program`): the same commands with the same options and the same steps
+take both (the owner's order of 2026-12-27); only the page at the provider differs. The primary record serves the
+user's own sessions and keeps the form the web client knows (it is written by `claude login` and `claude connect`, the
+second program's by `program login`); further
 subscriptions are created by a login on a platform device and serve nothing until their use is switched on (default:
 measure only). The token is created on the device and never printed here.
 
@@ -56,7 +59,7 @@ measure only). The token is created on the device and never printed here.
   `login.cli_missing`), `device_outdated` when no device can serve it, `device_not_assigned` without any device or
   when the verified logs do not confirm the chosen one; the answer is the
   authorization link to open in the user's browser; the result names it as `next` with the command that sends the
-  code (`claude login --request <id> --code`). With `--automatic` the device signs in through the user's mailbox
+  code (`subscriptions login --request <id> --code`). With `--automatic` the device signs in through the user's mailbox
   credential and needs no browser. A failure after the command wrote something says what it did, so the caller goes
   on with it instead of adding another subscription: after the login was sent the failure names `subscription_id`,
   `request_id` and as `resume` the command that follows it (`subscriptions check --request <id>`); a failed login of a
@@ -69,15 +72,21 @@ measure only). The token is created on the device and never printed here.
   of a record the device was to write left nothing behind.
 - `subscriptions add --for-org <org>` (its admins): the new subscription belongs to the organization (ADR-1892), with
   every option above; its first subscription also makes the organization's credential key (`orgsubs.ensure_key`).
-  With `--program` it is one of the second agent program (ADR-1882, amendment of 2026-12-25; `--name` and `--note`
-  optional): the program's own login (`creds.run_program_login`), followed with `program login --request <id>`.
-- `login`, `rename`, `note`, `logout` and `remove` with the ID of an organization's second-program subscription do for
-  it what they do for a first-program one, the primary one included; `logout` keeps its name, note and address and says
-  why there is no login (`relogin` `logged_out`). `mailbox` is the first program's (`first_program_only`).
-- `rename`, `note`, `use`, `logout` and `remove` take a further subscription of either program, a person's and an
-  organization's alike (ADR-1882, amendment of 2026-12-27). An organization's subscription without a use serves its
+- `subscriptions add --program` (the owner's order of 2026-12-27): the new subscription is one of the second agent
+  program, with every option above and below (`program.login`; its device announced `login.program`, and
+  `login.program_options` for the options). The device answers `authorize` with the address and the code its user
+  enters **there**; the login then ends by itself, so nothing is sent back (`--code` is `login_code`). Its record is
+  written only once the login is done: the request itself names the name, note, address, mailbox and registration, and
+  the use (`--org`) is sealed after it (`then` names the command while the login is still running). The first one of an
+  organization without any option is its primary record, in the form every device takes. Once an organization's login
+  is done its account is compared with the organization's other ones (`creds.ended`, `same_account_login`).
+- `login`, `rename`, `note`, `use`, `mailbox`, `logout` and `remove` take a further subscription of either program, a
+  person's and an organization's alike, and an organization's primary one of the second program (`managed`); `logout`
+  of a second-program one keeps its name, note, address, mailbox and use and says why there is no login (`relogin`
+  `logged_out`). An organization's subscription without a use serves its
   organization; `use --measure` seals the empty use, which serves nobody.
-- `subscriptions login --id`: the same for an existing subscription (log in again; name, note and use stay).
+- `subscriptions login --id`: the same for an existing subscription (log in again; name, note, mailbox and use stay);
+  `subscriptions login --request <id> [--code]` follows the login of either program an earlier call started.
 - `subscriptions rename --id --name`, `note --id (--note | --clear)`, `logout --id`: the record is opened in memory,
   changed (`logout` drops the access and the refresh token, so the device renews nothing) and sealed again under
   the user's newest `CK` (version + 1, author the actor),
@@ -126,8 +135,9 @@ measure only). The token is created on the device and never printed here.
   `now` the one in use now or `none` beside the session's `access`, and `unattributed_tokens`.
 
 Side by side, with an own mailbox and registration (KOR-73, ADR-100; rule E-33), only with a device that announced
-`subscriptions.parallel` (the purpose `subscription_parallel`; `no_device` as above); every `claude.login` to such a
-device names its subscription as the plaintext `slot`, so logins of different subscriptions do not replace each other:
+`subscriptions.parallel` (the purpose `subscription_parallel`, for the second program `program_parallel`; `no_device`
+as above); every login to such a device names its subscription as the plaintext `slot`, so logins of different
+subscriptions do not replace each other:
 - `subscriptions add` with `--mailbox-host`, `--mailbox-user`, `--mailbox-email` and the password on stdin
   (`--mailbox-password-stdin`, never on the command line), `--org` (use) or the registration (`--register-name`,
   `--birth-date`, `--consent terms|age|marketing`, only what the user gave) first creates the record without a token
@@ -135,7 +145,8 @@ device names its subscription as the plaintext `slot`, so logins of different su
   note, `mailbox`, `use` and its mirror), then sends `claude.login {mode: "automatic", subscription_id, email?,
   account?}`; a mailbox or a registration means the automatic login.
 - `subscriptions add-many --file F` (`-` = stdin): a JSON list of at most `MAX_MANY` (200) entries with the same
-  fields (`name`, `note`, `email`, `automatic`, `mailbox`, `orgs`, `account`), all checked before anything is sent;
+  fields (`name`, `note`, `email`, `automatic`, `mailbox`, `orgs`, `account`, and `program: true` for one of the
+  second program), all checked before anything is sent;
   then every login starts and the tool follows them up to `--wait` seconds, its starts and rounds of reads paced to
   `REQUESTS_PER_MINUTE` (a read the hub refuses for the rate waits and is read again): one result per subscription
   with its step and `next`.
@@ -149,7 +160,7 @@ device names its subscription as the plaintext `slot`, so logins of different su
   (fractions of its width and height; only when the tool signs as the user itself - an own-identity agent is refused
   with `human_only`, the device would ignore its click), `--relay` gives the automation up (the device answers the
   link). The check for humans is done by a person; the platform only carries the click.
-- Every `claude.login` root to such a device says `extended: true`: the tool understands `verify`, `authorize.reason`
+- Every login's root to such a device says `extended: true`: the tool understands `verify`, `authorize.reason`
   and the new progress stages (`devicereq`).
 - `subscriptions add|login --vnc` (ADR-106, only with a device that announced `vnc`):
   the root says `vnc: true`; when the device answers `needs_human` with `vnc_available`, the tool opens the screen of
@@ -175,6 +186,11 @@ from agent_platform.account import Account, Names, unverified
 from agent_platform.commands import Context, Tree
 from agent_platform.credentials import MAX_ORGS, valid_mailbox, valid_program_subscription, valid_use
 from agent_platform.devicereq import (
+    LOGIN_KINDS,
+    PROGRAM_LOGIN,
+    PROGRAM_LOGIN_PURPOSE,
+    PROGRAM_PARALLEL,
+    PROGRAM_SCREEN,
     Keys,
     check_wait,
     device_keys,
@@ -221,7 +237,7 @@ TOKEN_RE = re.compile(r"^[!-~]{1,4096}$")
 EMAIL_RE = re.compile(r"^[!-?A-~]{1,64}@[A-Za-z0-9-]{1,63}(\.[A-Za-z0-9-]{1,63}){0,8}$")
 UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 LIMITS = {"name": 64, "note": 500}
-KEPT = (*LIMITS, "use")
+KEPT = (*LIMITS, "use", "mailbox")
 """What a second-program record keeps when its login ends (`logout`)."""
 KINDS = ("setup_token", "login_token", "oauth_login")
 LABEL_RE = re.compile(r"^[A-Za-z0-9_.-]{1,64}$")
@@ -241,9 +257,16 @@ LOGIN, PARALLEL_LOGIN, SCREEN_LOGIN = "subscription_login", "subscription_parall
 """The purposes of `GET /v1/me/devices` for a login (03-api.md section 4.1; the hub computes which device `can`:
 `subscriptions`, with `subscriptions.parallel` - the device keys logins by slot, reads the record's mailbox and knows
 `account`, `verify`, `click` and `relay` - and with `vnc` as well)."""
+PURPOSES = {
+    KIND: (LOGIN, PARALLEL_LOGIN, SCREEN_LOGIN),
+    PROGRAM_KIND: (PROGRAM_LOGIN_PURPOSE, PROGRAM_PARALLEL, PROGRAM_SCREEN),
+}
+"""Per program: the purpose of a plain login, of one with the options (side by side), and with the screen."""
+OPTIONS = ("email", "account", "mailbox")
+"""What a login of the second program names itself: it writes the record only once it is done."""
 CONSENTS = ("terms", "age", "marketing")
 DATE_RE = re.compile(r"^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$")
-ENTRY_FIELDS = frozenset({"name", "note", "email", "automatic", "mailbox", "orgs", "account"})
+ENTRY_FIELDS = frozenset({"name", "note", "email", "automatic", "mailbox", "orgs", "account", "program"})
 ACCOUNT_FIELDS = frozenset({"name", "birth_date", "consents"})
 MAX_MANY = 200
 """At most this many entries of `add-many` (the subscriptions a user may hold, `agent_hub.credentials.records`)."""
@@ -256,7 +279,8 @@ START_REQUESTS = 2
 MAX_FILE = 1024 * 1024
 STEPS = frozenset({"authorize", "verify", "done", "failed"})
 Target = tuple[str, Keys, bool]
-"""A device for logins: its ID, its keys and whether it announced `subscriptions.parallel`."""
+"""A device for logins: its ID, its keys and whether it takes the options of a login (`subscriptions.parallel`, for the
+second program `login.program_options`)."""
 
 
 class Unverifiable(Exception):
@@ -813,19 +837,27 @@ def overview(
 
 
 def _device(
-    account: Account, device: str | None, *, parallel: bool = False, screen: bool = False, org: str | None = None
+    account: Account,
+    device: str | None,
+    *,
+    parallel: bool = False,
+    screen: bool = False,
+    org: str | None = None,
+    kind: str = KIND,
 ) -> Target:
     """The named device when it can serve the login, else the one the hub prefers for it (`devicereq.for_purpose`:
-    `subscription_login`, with `parallel` `subscription_parallel`, with `screen` `subscription_screen`; the default
+    `subscription_login`, with `parallel` `subscription_parallel`, with `screen` `subscription_screen`, for the second
+    program the ones of the same meaning, `PURPOSES`; the default
     workgroup first, online only), with its keys from the verified logs (module docstring). Without one: `no_device`
     with the reason of `devicereq.serving_reason` (`device_not_assigned`, `device_offline`, `login_cli_missing` or
     `device_outdated`)."""
-    purpose = SCREEN_LOGIN if screen else PARALLEL_LOGIN if parallel else LOGIN
+    plain, side, seen = PURPOSES[kind]
+    purpose = seen if screen else side if parallel else plain
     if org is not None:  # an organization's subscription (ADR-1892): a device that reads the organization's key
         found, keys, able = devicereq.org_serving_device(account, org, device, purpose)
-        return found, keys, PARALLEL_LOGIN in able
+        return found, keys, side in able
     found, keys, able = devicereq.serving_device(account, device, purpose)
-    return found, keys, PARALLEL_LOGIN in able
+    return found, keys, side in able
 
 
 def _shown(found: dict[str, Any]) -> dict[str, Any]:
@@ -833,11 +865,19 @@ def _shown(found: dict[str, Any]) -> dict[str, Any]:
     return {"step": "verify", "frame": found["frame"]} if found["step"] == "verify" else found
 
 
-def _next(request_id: str, found: dict[str, Any]) -> str | None:
+def _next(prepared: dict[str, Any], found: dict[str, Any]) -> str | None:
+    request_id = prepared["id"]
+    if found["step"] == "authorize" and prepared["kind"] == PROGRAM_LOGIN:
+        code = f", enters the code {found['user_code']}" if "user_code" in found else ""
+        # the program ends by itself once its user confirmed: nothing goes back from here
+        return (
+            f"the user opens {found['url']}{code} and approves; then "
+            f"`agent-platform subscriptions login --request {request_id} --wait 120`"
+        )
     if found["step"] == "authorize":
         return (
             f"the user opens {found['url']} and approves; then "
-            f"`agent-platform claude login --request {request_id} --code` with the shown code on stdin"
+            f"`agent-platform subscriptions login --request {request_id} --code` with the shown code on stdin"
         )
     if found["step"] == "verify":
         return (
@@ -859,12 +899,48 @@ def _next(request_id: str, found: dict[str, Any]) -> str | None:
     return None
 
 
-def _result(record_id: str, prepared: dict[str, Any], found: dict[str, Any]) -> dict[str, Any]:
-    result = {"subscription_id": record_id, **finish(prepared, _shown(found))}
-    step = _next(prepared["id"], found)
+def _result(record_id: str | None, prepared: dict[str, Any], found: dict[str, Any], org: str | None) -> dict[str, Any]:
+    named = {} if record_id is None else {"subscription_id": record_id}
+    owner = {} if org is None else {"org_id": org}
+    result = {**named, **owner, **finish(prepared, _shown(found))}
+    step = _next(prepared, found)
     if step is not None:
         result["next"] = step
     return result
+
+
+def _checked(account: Account, prepared: dict[str, Any], found: dict[str, Any], org: str | None) -> dict[str, Any]:
+    """What `creds.ended` adds to a login that is done: an organization's login of the second program is compared with
+    its other ones (one account, one record)."""
+    from agent_platform import creds  # noqa: PLC0415 - creds imports modules that build on this one
+
+    if found["step"] != "done":
+        return {}
+    return creds.ended(account, prepared, found, org)
+
+
+def _use_command(record_id: str, orgs: list[str]) -> str:
+    named = " ".join(f"--org {org}" for org in orgs)
+    return f"agent-platform subscriptions use --id {record_id} {named}"
+
+
+def _used(account: Account, record_id: str, entry: dict[str, Any], kind: str, *, done: bool) -> dict[str, Any]:
+    """The use (`--org`) of a new subscription of the second program: its record exists only once its login is done, so
+    the use is sealed then; before that `then` names the command that does it. The first program's record is written
+    with its use before the login (`_create`)."""
+    orgs = entry.get("orgs")
+    if kind != PROGRAM_KIND or not orgs:
+        return {}
+    command = _use_command(record_id, orgs)
+    if not done:
+        return {"then": f"once the login is done: `{command}`"}
+    wanted = {"pool": False, "orgs": list(orgs)}
+    try:
+        change(account, record_id, lambda body: body.update(use=dict(wanted)))
+    except PlatformError as error:
+        error.fields.update(subscription_id=record_id, resume=command)
+        raise
+    return {"use": wanted}
 
 
 def _optional_label(value: object, most: int) -> bool:
@@ -901,20 +977,20 @@ def _mailbox_body(value: object) -> dict[str, Any]:
     if not isinstance(value, dict):
         raise PlatformError("invalid_argument", reason="mailbox")
     body = {"imap_port": IMAP_PORT, **value}
-    if not valid_mailbox(body):
+    if set(body) != MAILBOX_KEYS or not valid_mailbox(body):
         raise PlatformError("invalid_argument", reason="mailbox")
     return body
 
 
 def entry_of(raw: object) -> dict[str, Any]:
-    """One subscription to add, checked (module docstring): `mode` and, when it needs the record written before the
-    login, `extended`."""
+    """One subscription to add, checked (module docstring): `kind`, `mode` and `extended`, when it needs a device that
+    takes the options of a login (for the first program: when its record is written before the login)."""
     if not isinstance(raw, dict) or not set(raw) <= ENTRY_FIELDS:
         raise PlatformError("invalid_argument", reason="entry")
-    if not label(raw.get("name"), LIMITS["name"]) or not _optional_label(raw.get("note"), LIMITS["note"]):
+    if not _optional_label(raw.get("name"), LIMITS["name"]) or not _optional_label(raw.get("note"), LIMITS["note"]):
         raise PlatformError("invalid_argument", reason="label")
     entry: dict[str, Any] = {name: raw[name] for name in ("name", "note") if raw.get(name) is not None}
-    if not isinstance(raw.get("automatic", False), bool):
+    if any(not isinstance(raw.get(name, False), bool) for name in ("automatic", "program")):
         raise PlatformError("invalid_argument", reason="entry")
     if raw.get("mailbox") is not None:
         entry["mailbox"] = _mailbox_body(raw["mailbox"])
@@ -933,6 +1009,7 @@ def entry_of(raw: object) -> dict[str, Any]:
         if not automatic or not isinstance(email, str) or len(email) > 254 or not EMAIL_RE.fullmatch(email):
             raise PlatformError("invalid_argument", reason="email")
         entry["email"] = email
+    entry["kind"] = PROGRAM_KIND if raw.get("program") is True else KIND
     entry["mode"] = "automatic" if automatic else "manual"
     entry["extended"] = any(name in entry for name in ("mailbox", "orgs", "account"))
     return entry
@@ -988,8 +1065,8 @@ def _create(account: Account, record_id: str, entry: dict[str, Any], org: str | 
     `org` a record of that organization (`subscriptions add --for-org`). A failure of its `PUT`
     after which it may exist all the same (`hub.may_have_taken_effect`) names it and the command
     that sends its login (`subscriptions login --id`, `not_found` when nothing was written)."""
-    body: dict[str, Any] = {"email": entry.get("email"), "kind": "oauth_login", "name": entry["name"]}
-    for name in ("note", "mailbox"):
+    body: dict[str, Any] = {"email": entry.get("email"), "kind": "oauth_login"}
+    for name in ("name", "note", "mailbox"):
         if name in entry:
             body[name] = dict(entry[name]) if name == "mailbox" else entry[name]
     if "orgs" in entry:
@@ -1007,6 +1084,32 @@ def _create(account: Account, record_id: str, entry: dict[str, Any], org: str | 
     finally:
         body.pop("mailbox", {}).clear()
         body.clear()
+
+
+def _start_program(
+    account: Account, target: Target, record_id: str | None, entry: dict[str, Any], org: str | None = None
+) -> dict[str, Any]:
+    """Send the `program.login` of `record_id` (None: the organization's primary record, in the form every device
+    takes). The request itself names what the new record holds: no record is written before its login is done."""
+    device, keys, side = target
+    body: dict[str, Any] = {"kind": PROGRAM_KIND}
+    if org is not None:
+        body["owner"] = org
+    if record_id is not None:
+        body["subscription_id"] = record_id
+    if side and record_id is not None:
+        body.update(mode=entry["mode"], extended=True)
+    if entry.get("vnc") is True:
+        body["vnc"] = True
+    body.update({name: entry[name] for name in (*LIMITS, *OPTIONS) if name in entry})
+    try:
+        return submit(account, (device, keys), PROGRAM_LOGIN, body, org=org, slot=record_id)
+    except PlatformError as error:
+        explain_login(error)
+        sent = error.fields.get("request_id")  # as in `_start`
+        if isinstance(sent, str):
+            error.fields["resume"] = f"agent-platform subscriptions check --request {sent}"
+        raise
 
 
 def _start(
@@ -1051,7 +1154,7 @@ def _start(
         raise
 
 
-def _resumable(error: PlatformError, record_id: str, prepared: dict[str, Any], written: bool) -> PlatformError:
+def _resumable(error: PlatformError, record_id: str | None, prepared: dict[str, Any], written: bool) -> PlatformError:
     """A failure after the login was sent (`written`: the record exists already), naming the record, the request and
     the command that goes on with it: a login still running is followed (`subscriptions check --request`), a failed
     one of an existing record starts again for that record (`subscriptions login --id`); a second `add` would start
@@ -1059,11 +1162,13 @@ def _resumable(error: PlatformError, record_id: str, prepared: dict[str, Any], w
     failure of the login's own request is the login's (`request_id`): a failed screen take-over (`vnc.open`, `--vnc`)
     leaves the login running, so it is followed and the failure names the login's request."""
     if error.code == "device_request_failed" and error.fields.get("request_id") == prepared["id"]:
-        if written:
+        if written and record_id is not None:
             again = f"agent-platform subscriptions login --id {record_id}"
             error.fields.update(subscription_id=record_id, resume=again)
         return error
-    error.fields.update(subscription_id=record_id, request_id=prepared["id"])
+    if record_id is not None:
+        error.fields["subscription_id"] = record_id
+    error.fields["request_id"] = prepared["id"]
     error.fields["resume"] = f"agent-platform subscriptions check --request {prepared['id']}"
     return error
 
@@ -1084,7 +1189,7 @@ def _run_login(
     account: Account,
     args: Any,
     context: Context,
-    record_id: str,
+    record_id: str | None,
     entry: dict[str, Any],
     *,
     parallel: bool = False,
@@ -1092,11 +1197,15 @@ def _run_login(
     org: str | None = None,
 ) -> dict[str, Any]:
     """Send the login of `record_id` (`known`: an existing record, `login --id`; `org`: one of that organization,
-    ADR-1892) and follow it up to `--wait`; a failure after it was sent says what is running (`_resumable`)."""
+    ADR-1892; None: the organization's primary one of the second program) and follow it up to `--wait`; a failure after
+    it was sent says what is running (`_resumable`)."""
+    kind = entry["kind"]
+    if kind == PROGRAM_KIND:
+        _require_program(account)
     screen = getattr(args, "vnc", False) is True
-    wide = parallel or entry["extended"] or screen
-    target = _device(account, args.device, parallel=wide, screen=screen, org=org)
-    prepared = _start(account, target, record_id, {**entry, "vnc": screen}, org)
+    wide = parallel or entry["extended"] or screen or (kind == PROGRAM_KIND and entry["mode"] == "automatic")
+    target = _device(account, args.device, parallel=wide, screen=screen, org=org, kind=kind)
+    prepared = _send(account, target, record_id, {**entry, "vnc": screen}, org)
     try:
         found = wait(account, prepared, args.wait, STEPS | {"needs_human"})
         taken = None
@@ -1105,13 +1214,39 @@ def _run_login(
             taken = vnc.take_over(account, "login", prepared["id"], prepared["device"], prepared["keys"], org=org)
             found = wait(account, prepared, args.wait, STEPS - {"verify"})
         if found["step"] == "authorize":
-            show_in_browser(context.environ, found["url"], "authorize the Claude login at")
-        result = _result(record_id, prepared, found)
+            show_in_browser(context.environ, found["url"], _browser_text(prepared, found))
+        result = _result(record_id, prepared, found, org)
     except PlatformError as error:
-        raise _resumable(error, record_id, prepared, known or entry["extended"]) from None
+        raise _resumable(error, record_id, prepared, known or (entry["extended"] and kind == KIND)) from None
     if taken is not None:
         result["vnc"] = taken
+    result.update(_checked(account, prepared, found, org))
+    if record_id is not None:
+        result.update(_used(account, record_id, entry, kind, done=found["step"] == "done"))
     return result
+
+
+def _require_program(account: Account) -> None:
+    from agent_platform import creds  # noqa: PLC0415 - creds imports modules that build on this one
+
+    if not creds.multi_agent_on(account):
+        raise PlatformError("hub_refused", reason="multi_agent_off")
+
+
+def _browser_text(prepared: dict[str, Any], found: dict[str, Any]) -> str:
+    from agent_platform import creds  # noqa: PLC0415 - creds imports modules that build on this one
+
+    return creds.confirm_text(found) if prepared["kind"] == PROGRAM_LOGIN else "authorize the Claude login at"
+
+
+def _send(
+    account: Account, target: Target, record_id: str | None, entry: dict[str, Any], org: str | None = None
+) -> dict[str, Any]:
+    """The login of the entry's program."""
+    if entry["kind"] == PROGRAM_KIND:
+        return _start_program(account, target, record_id, entry, org)
+    assert record_id is not None  # only the second program's primary record has no ID here (`_run_login`)
+    return _start(account, target, record_id, entry, org)
 
 
 def _mailbox_option(args: Any, context: Context) -> dict[str, Any] | None:
@@ -1132,14 +1267,16 @@ def _mailbox_option(args: Any, context: Context) -> dict[str, Any] | None:
 
 def add(account: Account, args: Any, context: Context) -> dict[str, Any]:
     """`subscriptions add` (module docstring): an own subscription, or with `--for-org` one the organization owns, of
-    the first or with `--program` of the second agent program."""
+    the first or with `--program` of the second agent program, with the same options. The first one of an organization
+    of the second program without any option is its primary record, in the form every device takes."""
+    from agent_platform import orgsubs  # noqa: PLC0415 - orgsubs builds on this module
+
     owner = None if args.for_org is None else uuid_argument(args.for_org)
-    if args.program:
-        return _add_program(account, args, context, owner)
     raw: dict[str, Any] = {"name": args.name, "note": args.note, "email": args.email, "automatic": args.automatic}
-    if not label(args.name, LIMITS["name"]) or not _optional_label(args.note, LIMITS["note"]):
+    if not _optional_label(args.name, LIMITS["name"]) or not _optional_label(args.note, LIMITS["note"]):
         raise PlatformError("invalid_argument", reason="label")
     _wait_option(args)
+    raw["program"] = bool(args.program)
     raw["mailbox"] = _mailbox_option(args, context)
     raw["orgs"] = args.org
     if args.register_name is not None or args.birth_date is not None or args.consent:
@@ -1152,7 +1289,16 @@ def add(account: Account, args: Any, context: Context) -> dict[str, Any]:
     entry = entry_of(raw)
     if owner is not None:
         _ensure_key(account, owner)
-    return _run_login(account, args, context, uuid7(), entry, org=owner)
+    record_id: str | None = uuid7()
+    if owner is not None and entry["kind"] == PROGRAM_KIND and _plain(entry, args):
+        record_id = record_id if orgsubs.has_primary_program(account, owner) else None
+    return _run_login(account, args, context, record_id, entry, org=owner)
+
+
+def _plain(entry: dict[str, Any], args: Any) -> bool:
+    """A login without any option: nothing to keep in the record and nothing a device must take."""
+    options = any(name in entry for name in (*LIMITS, *OPTIONS, "orgs"))
+    return not options and entry["mode"] == "manual" and getattr(args, "vnc", False) is not True
 
 
 def _ensure_key(account: Account, org: str) -> None:
@@ -1163,119 +1309,75 @@ def _ensure_key(account: Account, org: str) -> None:
     orgsubs.ensure_key(account, org)
 
 
-def _program_options(args: Any) -> None:
-    """The second program's login is the program's own device-code login: the options of the first program's login (the
-    automatic one, a mailbox, a registration, a use, the screen) do not go with it."""
-    names = ("email", "org", "mailbox_host", "mailbox_user", "mailbox_email", "mailbox_port", "register_name")
-    flags = ("automatic", "vnc", "mailbox_password_stdin", "birth_date", "consent")
-    if any(getattr(args, name, None) is not None for name in names) or any(getattr(args, name, None) for name in flags):
-        raise PlatformError("invalid_argument", reason="program_options")
-
-
-def _add_program(account: Account, args: Any, context: Context, org: str | None) -> dict[str, Any]:
-    """`subscriptions add --for-org <org> --program`: a new subscription of the second program for the organization. The
-    first one without a name is the plain login of the organization's primary record (`program login --org`), which
-    every device takes; any other one names its new ID (`slot`), which the device stores it under."""
-    from agent_platform import orgsubs  # noqa: PLC0415 - orgsubs builds on this module
-
-    _program_options(args)
-    if org is None:
-        raise PlatformError("invalid_argument", reason="program_org")
-    if not _optional_label(args.name, LIMITS["name"]) or not _optional_label(args.note, LIMITS["note"]):
-        raise PlatformError("invalid_argument", reason="label")
-    _wait_option(args)
-    words = {name: getattr(args, name) for name in LIMITS if getattr(args, name) is not None}
-    _ensure_key(account, org)
-    named = bool(words) or orgsubs.has_primary_program(account, org)
-    return _run_program_login(account, args, context, org, uuid7() if named else None, words=words)
-
-
-def _run_program_login(
-    account: Account,
-    args: Any,
-    context: Context,
-    org: str,
-    record_id: str | None,
-    *,
-    words: dict[str, str] | None = None,
-    known: bool = False,
-) -> dict[str, Any]:
-    """Send the second program's login of the organization's subscription `record_id` (None: its primary one) and follow
-    it up to `--wait`; `known`: the record exists, so a failed login starts again for it."""
-    from agent_platform import creds  # noqa: PLC0415 - creds imports modules that build on this one
-
-    try:
-        found = creds.run_program_login(
-            account, context, device=args.device, seconds=args.wait, org=org, record_id=record_id, words=words
-        )
-    except PlatformError as error:
-        if known and error.code == "device_request_failed" and record_id is not None:
-            resume = f"agent-platform subscriptions login --id {record_id}"
-            error.fields.update(subscription_id=record_id, resume=resume)
-        error.fields.setdefault("org_id", org)
-        raise
-    result = {**({} if record_id is None else {"subscription_id": record_id}), "org_id": org, **found}
-    if found["step"] != "done":
-        result["next"] = f"agent-platform program login --request {found['request_id']} --wait 120"
-    return result
-
-
-def _login_program(account: Account, args: Any, context: Context, record_id: str, answer: Any) -> dict[str, Any]:
-    """`subscriptions login --id` of an organization's second-program subscription. The primary one is logged in as
-    `program login --org` does, which every device takes, unless the record holds a name or a note: only a device that
-    keeps the records by their ID leaves those on it."""
-    _program_options(args)
-    org, keys = owner_keys(account, answer)
-    if org is None:
-        raise PlatformError("not_found")
-    by_id = answer.get("primary") is not True
-    if not by_id:
-        try:
-            _header, body = open_own(account, record_id, answer, keys, org=org, kind=PROGRAM_KIND)
-        except Unverifiable:
-            by_id = True  # what it holds is unknown: only a login by its ID is certain to keep it
-        else:
-            by_id = "name" in body or "note" in body
-            body.clear()
-    found = _run_program_login(account, args, context, org, record_id if by_id else None, known=True)
-    return {"subscription_id": record_id, **found}
-
-
 def login(account: Account, args: Any, context: Context) -> dict[str, Any]:
+    """`subscriptions login`: with `--id` the login of an existing subscription of either program, the user's own or an
+    organization's the user is an active admin of (ADR-1892: every admin logs it in alike); with `--request` the login
+    an earlier call started (`_follow`). An organization's primary record of the second program that holds nothing to
+    keep is logged in as `program login --org` does, which every device takes."""
     _wait_option(args)
-    entry = entry_of({"name": "-", "email": args.email, "automatic": args.automatic})
-    del entry["name"]
+    request, code = getattr(args, "request", None), getattr(args, "code", False) is True
+    if (args.id is None) == (request is None) or (code and request is None):
+        raise PlatformError("invalid_argument", reason="login_target")
+    if request is not None:
+        return _follow(account, request, args.wait, context.read_stdin().strip() if code else None)
+    entry = entry_of({"email": args.email, "automatic": args.automatic})
     record_id = uuid_argument(args.id)
-    for meta in listed(account):
-        if meta["id"] == record_id:
-            if meta["primary"]:
-                raise PlatformError("invalid_argument", reason="primary")
-            parallel = _own_mailbox(account, record_id)
-            return _run_login(account, args, context, record_id, entry, parallel=parallel, known=True)
-    # a subscription of an organization the user is an active admin of (ADR-1892): every admin logs it in alike
-    answer = fetch(account, record_id)
-    if answer is not None and record_kind(answer) == PROGRAM_KIND:
-        return _login_program(account, args, context, record_id, answer)
-    org = None if answer is None else owner_keys(account, answer)[0]
-    if answer is None or org is None or answer.get("primary") is not False:
-        raise PlatformError("not_found")
-    parallel = _own_mailbox(account, record_id)
-    return _run_login(account, args, context, record_id, entry, parallel=parallel, known=True, org=org)
-
-
-def _own_mailbox(account: Account, record_id: str) -> bool:
-    """Whether the record holds its own mailbox (its login then needs a device that reads it, ADR-100 section 7)."""
     answer = fetch(account, record_id)
     if answer is None:
         raise PlatformError("not_found")
+    entry["kind"] = record_kind(answer)
+    org, held = _held(account, record_id, answer)
+    if not managed(account, answer):
+        if org is not None:
+            raise PlatformError("not_found")
+        raise PlatformError("invalid_argument", reason="primary")
+    by_id = answer.get("primary") is not True or held is None or bool(held & set(KEPT)) or not _plain(entry, args)
+    parallel = held is None or "mailbox" in held
+    slot = record_id if by_id else None
+    found = _run_login(account, args, context, slot, entry, parallel=parallel, known=True, org=org)
+    return {"subscription_id": record_id, **found}
+
+
+def managed(account: Account, answer: dict[str, Any]) -> bool:
+    """Whether the record is managed by its ID: every further one, and an organization's primary one of the second
+    program; a person's primary record of either program is the one of `claude login` and `program login`."""
+    if answer.get("primary") is False:
+        return True
+    return record_kind(answer) == PROGRAM_KIND and answer.get("owner_id") != account.user_id
+
+
+def _held(account: Account, record_id: str, answer: dict[str, Any]) -> tuple[str | None, set[str] | None]:
+    """The organization of the record (None: the user's own) and the names of the fields it holds, None for one that
+    does not open here: what it holds is unknown, so only a login by its ID on a device that keeps a mailbox is certain
+    to leave it as it is."""
     org, keys = owner_keys(account, answer)
     try:
-        _header, body = open_own(account, record_id, answer, keys, org=org)
-    except Unverifiable as error:
-        raise unverified(error.code) from None
-    found = "mailbox" in body
+        _header, body = open_own(account, record_id, answer, keys, org=org, kind=record_kind(answer))
+    except Unverifiable:
+        return org, None
+    found = set(body)
+    body.pop("mailbox", {}).clear()
     body.clear()
-    return found
+    return org, found
+
+
+def _follow(account: Account, request: str, seconds: int, code: str | None) -> dict[str, Any]:
+    """`subscriptions login --request`: the login of either program an earlier call started, until it is done; `code`
+    is the authorization code of the first program's one (the second program's takes none, its user enters it there)."""
+    prepared = resume(account, request, LOGIN_KINDS)
+    org = prepared["org"]
+    if code is not None:
+        if prepared["kind"] == PROGRAM_LOGIN:
+            raise PlatformError("invalid_argument", reason="login_code")
+        if not 1 <= len(code) <= 512 or not all("!" <= char <= "~" for char in code):
+            raise PlatformError("invalid_argument")
+        # the code of an organization's login names the organization as its root did (ADR-1892, `resume`)
+        body = {"code": code} if org is None else {"code": code, "owner": org}
+        prepared = submit(account, (prepared["device"], prepared["keys"]), prepared["kind"], body, request, org=org)
+    found = wait(account, prepared, seconds, frozenset({"done", "failed"}))
+    result = _result(None, prepared, found, org)
+    result.update(_checked(account, prepared, found, org))
+    return result
 
 
 def _entries(args: Any, context: Context) -> list[dict[str, Any]]:
@@ -1297,7 +1399,9 @@ def _entries(args: Any, context: Context) -> list[dict[str, Any]]:
     return entries
 
 
-def _followed(record_id: str, prepared: dict[str, Any], found: dict[str, Any]) -> dict[str, Any]:
+def _followed(
+    account: Account, record_id: str, entry: dict[str, Any], prepared: dict[str, Any], found: dict[str, Any]
+) -> dict[str, Any]:
     """The result of one login of `add-many` as it was read last."""
     result = {
         "subscription_id": record_id,
@@ -1305,9 +1409,16 @@ def _followed(record_id: str, prepared: dict[str, Any], found: dict[str, Any]) -
         "device_id": prepared["device"],
         **_shown(found),
     }
-    step = _next(prepared["id"], found)
+    step = _next(prepared, found)
     if step is not None:
         result["next"] = step
+    if found["step"] not in ("done", "failed"):
+        result.update(_used(account, record_id, entry, entry["kind"], done=False))
+    elif found["step"] == "done":
+        try:
+            result.update(_used(account, record_id, entry, entry["kind"], done=True))
+        except PlatformError as error:  # the login is done; `resume` sets the use
+            result.update(error=error.code, resume=error.fields["resume"])
     return result
 
 
@@ -1317,7 +1428,10 @@ def add_many(account: Account, args: Any, context: Context) -> dict[str, Any]:
     waits its `retry_after` and is read again in the next round."""
     _wait_option(args)
     entries = _entries(args, context)
-    target = _device(account, args.device, parallel=True)
+    kinds = sorted({entry["kind"] for entry in entries})
+    if PROGRAM_KIND in kinds:
+        _require_program(account)
+    targets = {kind: _device(account, args.device, parallel=True, kind=kind) for kind in kinds}
     started: list[tuple[str, dict[str, Any], dict[str, Any] | None]] = []
     results: dict[str, dict[str, Any]] = {}
     for index, entry in enumerate(entries):
@@ -1325,14 +1439,14 @@ def add_many(account: Account, args: Any, context: Context) -> dict[str, Any]:
             time.sleep(START_REQUESTS * 60 / REQUESTS_PER_MINUTE)
         record_id = uuid7()
         try:
-            started.append((record_id, entry, _start(account, target, record_id, entry)))
+            started.append((record_id, entry, _send(account, targets[entry["kind"]], record_id, entry)))
         except PlatformError as error:
             started.append((record_id, entry, None))
             results[record_id] = {"subscription_id": record_id, "error": error.code, **error.fields}
     deadline = time.monotonic() + args.wait
     while True:
         open_ones = reads = 0
-        for record_id, _entry, prepared in started:
+        for record_id, entry, prepared in started:
             if prepared is None or (record_id in results and results[record_id]["step"] in ("done", "failed")):
                 continue
             reads += 1
@@ -1344,17 +1458,18 @@ def add_many(account: Account, args: Any, context: Context) -> dict[str, Any]:
                 if pause is None:
                     raise
                 time.sleep(pause)
-                results.setdefault(record_id, _followed(record_id, prepared, {"step": "waiting"}))
+                results.setdefault(record_id, _followed(account, record_id, entry, prepared, {"step": "waiting"}))
                 open_ones += 1
                 continue
-            results[record_id] = _followed(record_id, prepared, found)
+            results[record_id] = _followed(account, record_id, entry, prepared, found)
             open_ones += found["step"] not in STEPS
         if open_ones == 0 or time.monotonic() >= deadline:
             break
         # a round reads every login not yet done or failed (also those waiting at `authorize` or `verify`): rounds far
         # enough apart that the reads of the next one stay within `REQUESTS_PER_MINUTE`
         time.sleep(max(devicereq.POLL_S, reads * 60 / REQUESTS_PER_MINUTE))
-    return {"subscriptions": [{"name": entry["name"], **results[record_id]} for record_id, entry, _prepared in started]}
+    named = [{"name": entry.get("name"), **results[record_id]} for record_id, entry, _prepared in started]
+    return {"subscriptions": named}
 
 
 def _point(text: str) -> dict[str, float]:
@@ -1384,7 +1499,7 @@ def check(account: Account, args: Any, _context: Context) -> dict[str, Any]:
     if point is not None and account.actor != account.user_id:
         raise PlatformError("invalid_argument", reason="human_only")
     given = None if getattr(args, "org", None) is None else uuid_argument(args.org)
-    prepared = resume(account, args.request, ("claude.login",), org=given)
+    prepared = resume(account, args.request, LOGIN_KINDS, org=given)
     org = prepared["org"]  # also without `--org`: the hub's view names the organization of its login (`resume`)
     view = read(account, prepared)
     before = _newest_frame(view)
@@ -1392,7 +1507,7 @@ def check(account: Account, args: Any, _context: Context) -> dict[str, Any]:
         follow: dict[str, Any] = {"click": point} if point is not None else {"relay": True}
         if org is not None:  # a follow-up of the organization's login names it as its root did (ADR-1892)
             follow["owner"] = org
-        submit(account, (prepared["device"], prepared["keys"]), "claude.login", follow, prepared["id"], org=org)
+        submit(account, (prepared["device"], prepared["keys"]), prepared["kind"], follow, prepared["id"], org=org)
         deadline = time.monotonic() + args.wait
         while True:
             view = read(account, prepared)
@@ -1402,7 +1517,7 @@ def check(account: Account, args: Any, _context: Context) -> dict[str, Any]:
                 break
             time.sleep(devicereq.POLL_S)
     found = progress(view)
-    result = finish(prepared, _shown(found))
+    result = {**finish(prepared, _shown(found)), **_checked(account, prepared, found, org)}
     frame, shown = _newest_frame(view), view.get("picture")
     # the picture comes from the hub's relay, only while its `verify` is the newest step (ADR-100 amendment of
     # 2026-12-12: the hub stores no pictures)
@@ -1414,7 +1529,7 @@ def check(account: Account, args: Any, _context: Context) -> dict[str, Any]:
             "width": shown["image"]["width"],
             "height": shown["image"]["height"],
         }
-    step = _next(prepared["id"], found)
+    step = _next(prepared, found)
     if step is not None:
         result["next"] = step
     return result
@@ -1444,7 +1559,8 @@ def mailbox(account: Account, args: Any, context: Context) -> dict[str, Any]:
         record_id = uuid_argument(args.id)
         answer = fetch(account, record_id)
         org = None if answer is None else owner_keys(account, answer)[0]
-        device, keys, _side = _device(account, args.device, parallel=True, org=org)
+        kind = KIND if answer is None else record_kind(answer)
+        device, keys, _side = _device(account, args.device, parallel=True, org=org, kind=kind)
         request: dict[str, Any] = {"subscription_id": record_id}
         if org is not None:  # the own mailbox of an organization's subscription (ADR-1892)
             request["owner"] = org
@@ -1483,18 +1599,15 @@ def change(
     `resigner` (only `resign_replaced`) a record of a replaced agent of the user opens as well. `owner` pins the owner
     the caller expects - an organization's ID, or None for the user's own - in every attempt: a record that changed
     owner meanwhile (a transfer) is `hub_refused` with `owner_changed` and nothing is written (`kas_mailbox`).
-    `program_edit` is the edit of a second-program subscription, an organization's primary one included (it is managed
-    by its ID like a further one); without it such a record is refused (`first_program_only`). A person's primary
-    record of either program is not changed here (`primary`)."""
+    `program_edit` is the edit of a second-program subscription where it differs. A person's primary record of either
+    program is not changed here (`primary`); an organization's of the second one is managed by its ID like a further
+    one (`managed`)."""
     for _attempt in range(2):
         answer = fetch(account, record_id)
         if answer is None:
             raise PlatformError("not_found")
         kind = record_kind(answer)
-        if kind == PROGRAM_KIND and program_edit is None:
-            raise PlatformError("invalid_argument", reason="first_program_only")
-        own = answer.get("owner_id") == account.user_id
-        if (kind == KIND or own) and answer.get("primary") is not False:
+        if not managed(account, answer):
             raise PlatformError("invalid_argument", reason="primary")
         # the pinned owner is compared before any key of the record's owner is read
         if owner is not PINNED_ANY and answer.get("owner_id") != (account.user_id if owner is None else owner):
@@ -1504,7 +1617,7 @@ def change(
             header, body = open_own(account, record_id, answer, keys, resigner, org=org, kind=kind)
         except Unverifiable as error:
             raise unverified(error.code) from None
-        (edit if kind == KIND else program_edit)(body)
+        (edit if kind == KIND or program_edit is None else program_edit)(body)
         version = int(str(header["version"]))
         try:
             stored = _seal_put(account, record_id, version, body, keys, org=org, kind=kind)
@@ -1526,7 +1639,7 @@ def rename(account: Account, args: Any, _context: Context) -> dict[str, Any]:
     def edit(body: dict[str, Any]) -> None:
         body["name"] = args.name
 
-    return change(account, uuid_argument(args.id), edit, program_edit=edit)
+    return change(account, uuid_argument(args.id), edit)
 
 
 def note(account: Account, args: Any, _context: Context) -> dict[str, Any]:
@@ -1538,7 +1651,7 @@ def note(account: Account, args: Any, _context: Context) -> dict[str, Any]:
         if args.note is not None:
             body["note"] = args.note
 
-    return change(account, uuid_argument(args.id), edit, program_edit=edit)
+    return change(account, uuid_argument(args.id), edit)
 
 
 def logout(account: Account, args: Any, _context: Context) -> dict[str, Any]:
@@ -1576,7 +1689,7 @@ def use(account: Account, args: Any, _context: Context) -> dict[str, Any]:
         # the empty use is sealed as well: an organization's record without any serves its organization
         body["use"] = dict(wanted)
 
-    result = change(account, uuid_argument(args.id), edit, program_edit=edit)
+    result = change(account, uuid_argument(args.id), edit)
     return {**result, "use": wanted}
 
 
@@ -1587,7 +1700,7 @@ def _resign(account: Account, record_id: str, resigner: Resigner) -> bool:
     if answer is None:
         raise PlatformError("not_found")
     try:
-        open_own(account, record_id, answer, account.cred_keys())
+        open_own(account, record_id, answer, account.cred_keys(), kind=record_kind(answer))
     except Unverifiable as error:
         if error.code != "author_not_writer":
             raise unverified(error.code) from None
@@ -2328,23 +2441,24 @@ def register(tree: Tree) -> None:
         group,
         "add",
         add,
-        "add a subscription: log it in on a platform device (link for the user's browser, or --automatic)",
+        "add a subscription of either provider: log it in on a platform device (link for the user's browser, or"
+        " --automatic)",
         writes=True,
         example='agent-platform subscriptions add --name "Team"',
         words="abo hinzufügen anmelden zentral einloggen add subscription login central",
-        then="agent-platform claude login --request <request_id> --code",
+        then="agent-platform subscriptions login --request <request_id>",
     )
-    sub.add_argument("--name", help="the label (up to 64 characters); required without --program")
+    sub.add_argument("--name", help="the label (up to 64 characters)")
     sub.add_argument("--note", help="what it is for (up to 500 characters)")
     sub.add_argument("--for-org", help="the organization that owns the new subscription (you are an admin of it)")
     sub.add_argument(
-        "--program", action="store_true", help="with --for-org: a subscription of the second agent program (ChatGPT)"
+        "--program", action="store_true", help="a subscription of the second agent program (ChatGPT), same options"
     )
     _login_options(sub)
     _mailbox_options(sub)
     sub.add_argument("--org", action="append", help="an organization whose sessions may use it (repeatable)")
-    sub.add_argument("--register-name", help="a new Claude account: the full name (registration)")
-    sub.add_argument("--birth-date", help="a new Claude account: the date of birth YYYY-MM-DD")
+    sub.add_argument("--register-name", help="a new account at the provider: the full name (registration)")
+    sub.add_argument("--birth-date", help="a new account at the provider: the date of birth YYYY-MM-DD")
     sub.add_argument(
         "--consent",
         action="append",
@@ -2361,7 +2475,8 @@ def register(tree: Tree) -> None:
         words="mehrere abos hinzufügen parallel registrieren postfach several subscriptions batch register mailbox",
         then="agent-platform subscriptions check --request <request_id>",
     )
-    sub.add_argument("--file", required=True, help="a JSON list of entries (name, note, email, mailbox, orgs, account)")
+    fields = "name, note, email, mailbox, orgs, account, program"
+    sub.add_argument("--file", required=True, help=f"a JSON list of entries ({fields})")
     sub.add_argument("--device", help="the platform device (default: an online one that can do it)")
     sub.add_argument("--wait", type=int, default=DEFAULT_WAIT_S, help="seconds to follow the logins (0-600)")
     sub = tree.command(
@@ -2385,13 +2500,16 @@ def register(tree: Tree) -> None:
         group,
         "login",
         login,
-        "log a subscription in again on a platform device (name, note and use stay)",
+        "log a subscription of either provider in again on a platform device (name, note, mailbox and use stay), or"
+        " follow a login that runs (--request)",
         writes=True,
         example="agent-platform subscriptions login --id <subscription_id>",
-        words="erneut anmelden jetzt anmelden nicht angemeldet relogin log in again",
-        then="agent-platform claude login --request <request_id> --code",
+        words="erneut anmelden jetzt anmelden nicht angemeldet relogin log in again code folgen",
+        then="agent-platform subscriptions login --request <request_id>",
     )
-    sub.add_argument("--id", required=True)
+    sub.add_argument("--id", help="the subscription to log in")
+    sub.add_argument("--request", help="request_id of a login that runs: follow it until it is done")
+    sub.add_argument("--code", action="store_true", help="with --request: send the code the page shows (on stdin)")
     _login_options(sub)
     sub = tree.command(
         group,

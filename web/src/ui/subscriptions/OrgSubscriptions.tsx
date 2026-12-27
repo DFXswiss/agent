@@ -108,7 +108,7 @@ export interface OrgEntry {
   readonly onChanged: () => void;
   /** Why the admin's write could not store its address for the members (`AddressNote`), empty when it could. */
   readonly issues: readonly AddressIssue[];
-  /** The row waits for an admin (the hub's set): it has "Log in now" and, of the first program, "Own mailbox". A row only
+  /** The row waits for an admin (the hub's set): it has "Log in now" and "Own mailbox". A row only
    *  there for its address has none - the page read nothing of it beyond the address. */
   readonly waits: boolean;
 }
@@ -161,18 +161,16 @@ export function OrgEntryRow({ entry, now }: { readonly entry: OrgEntry; readonly
             <button type="button" className={BUTTON} onClick={toggleLogin} data-testid="orgsubs.row.login">
               {t('subscription-login.login-now')}
             </button>
-            {row.program === 'claude' && (
-              <button type="button" className={BUTTON} onClick={toggleMailbox} data-testid="orgsubs.row.mailbox">
-                {t('subscription-login.org.mailbox')}
-              </button>
-            )}
+            <button type="button" className={BUTTON} onClick={toggleMailbox} data-testid="orgsubs.row.mailbox">
+              {t('subscription-login.org.mailbox')}
+            </button>
           </div>
         )
       )}
       {running?.what === 'login' && row.program === 'openai' && (
         <OrgProgramLogin
           key={`${row.key}:${running.round}`}
-          target={{ org: row.org, ...(row.byId && { subscriptionId: row.key }) }}
+          target={{ org: row.org, ...(row.byId && { subscriptionId: row.key, ownMailbox: row.mailbox !== null }) }}
           onDone={done}
           onClose={toggleLogin}
         />
@@ -196,6 +194,7 @@ export function OrgEntryRow({ entry, now }: { readonly entry: OrgEntry; readonly
           id={row.key}
           email={row.mailbox}
           org={row.org}
+          program={row.program}
           onChanged={onChanged}
           onClose={toggleMailbox}
         />

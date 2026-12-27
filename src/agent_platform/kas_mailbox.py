@@ -102,7 +102,7 @@ from contextlib import suppress
 from datetime import timedelta
 from typing import Any
 
-from agent_platform import mailboxes, orgkas, subscriptions
+from agent_platform import mailboxes, orgkas, orgsubs, subaddresses, subscriptions
 from agent_platform.account import Account, user_identity_only
 from agent_platform.commands import Context
 from agent_platform.credentials import read_record, valid_kas
@@ -266,19 +266,23 @@ def _org_entries(account: Account, org: str) -> list[dict[str, Any]]:
     `unverifiable`."""
     keys = account.org_cred_keys(org)
     entries = []
-    for row in rows_of(account.call("GET", f"/v1/orgs/{segment(org)}/subscriptions"), "subscriptions"):
-        record_id = str(row.get("id"))
+    answer = account.call("GET", f"/v1/orgs/{segment(org)}/subscriptions")
+    rows = rows_of(answer, "subscriptions")
+    # the second program's records are rows of their own; its primary one is managed by its ID like every other
+    named = [row.get("id") for row in rows] + [orgsubs._header(row).get("id") for row in orgsubs._program_rows(answer)]
+    for record_id in map(str, named):
         entry: dict[str, Any] = {"id": record_id, "primary": False, "status": "unverifiable", "name": None}
         entry.update(email=None, mailbox=None)
         found = subscriptions.fetch(account, record_id)
         if found is None:
             continue
         try:
-            _header, body = subscriptions.open_own(account, record_id, found, keys, org=org)
+            kind = subscriptions.record_kind(found)
+            _header, body = subscriptions.open_own(account, record_id, found, keys, org=org, kind=kind)
         except subscriptions.Unverifiable:
             entries.append(entry)
             continue
-        entry.update(status="verified", name=body.get("name"), email=body.get("email"))
+        entry.update(status="verified", name=body.get("name"), email=subaddresses.program_address(body))
         entry["mailbox"] = body["mailbox"]["email"] if "mailbox" in body else None
         body.pop("mailbox", {}).clear()
         body.clear()
@@ -390,16 +394,17 @@ def _still_candidate(account: Account, entry: dict[str, Any], org: str | None) -
         answer = subscriptions.fetch(account, record_id)
     except PlatformError as error:
         return {"result": "failed", "reason": "reread_failed", "error": error.code, "password_replaced": False}
-    if answer is None or answer.get("primary") is not False:
+    if answer is None or not subscriptions.managed(account, answer):
         return changed
     if answer.get("owner_id") != (account.user_id if org is None else org):
         return changed  # compared before any key of the record's owner is read
     try:
         owner, keys = subscriptions.owner_keys(account, answer)
-        _header, body = subscriptions.open_own(account, record_id, answer, keys, org=owner)
+        kind = subscriptions.record_kind(answer)
+        _header, body = subscriptions.open_own(account, record_id, answer, keys, org=owner, kind=kind)
     except (subscriptions.Unverifiable, PlatformError):
         return changed
-    still = "mailbox" not in body and _same_address(body.get("email"), entry["email"])
+    still = "mailbox" not in body and _same_address(subaddresses.program_address(body), entry["email"])
     body.pop("mailbox", {}).clear()
     body.clear()
     return None if still else changed
@@ -448,7 +453,7 @@ def _take_over(
         if org is not None and "mailbox" in body:
             raise PlatformError("hub_refused", reason="mailbox_present")
         # the organization's: the mailbox belongs to the address its mail account was matched by
-        if org is not None and not _same_address(body.get("email"), entry["email"]):
+        if org is not None and not _same_address(subaddresses.program_address(body), entry["email"]):
             raise PlatformError("hub_refused", reason="address_changed")
         body["mailbox"] = dict(box)
 

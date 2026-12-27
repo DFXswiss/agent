@@ -271,13 +271,15 @@ class CredHub(PlatformHub):
 
     def picture(self, request_id: str, body: Any) -> tuple[int, dict[str, Any]]:
         """`POST /v1/device/requests/{id}/picture` as the hub answers it (`agent_hub.requests.store.post_picture`):
-        only a `claude.login` root, a response envelope of this device with `seq` = the frame and not final, while the
-        request is open; every picture is kept here in order so a test sees what went to the relay."""
+        only the root of a login (`claude.login`, `program.login`), a response envelope of this device with `seq` = the
+        frame and not final, while the request is open; every picture is kept here in order so a test sees what went to
+        the relay."""
         self.check("api/device-request-picture.request.json", body)
         found = self.stored_requests.get(request_id)
         if found is None:
             return 404, {"error": "not_found"}
-        if found.envelope["header"]["kind"] != "claude.login" or found.envelope["header"]["follows"]:
+        root = found.envelope["header"]
+        if root["kind"] not in ("claude.login", "program.login") or root["follows"]:
             return 403, {"error": "forbidden"}
         envelope = body["envelope"]
         header = request_format.verify_response(envelope, self.device_public)

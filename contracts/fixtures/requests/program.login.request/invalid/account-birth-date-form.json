@@ -1,0 +1,8 @@
+{
+  "kind": "openai_subscription",
+  "mode": "automatic",
+  "account": {
+    "name": "Ada",
+    "birth_date": "01.04.1990"
+  }
+}
