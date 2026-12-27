@@ -11,6 +11,23 @@
       "items": {
         "$ref": "#/$defs/row"
       }
+    },
+    "total": {
+      "type": "integer",
+      "description": "every push subscription of the caller; only in the answer to a request with a parameter (contracts/changes/LISTS-ACCOUNT.md)",
+      "minimum": 0,
+      "maximum": 20
+    },
+    "own": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/row"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "the caller browser's own row, also when it is not among the shown ones; null without endpoint_sha256 or without such a row; only in the answer to a request with a parameter"
     }
   },
   "required": [
