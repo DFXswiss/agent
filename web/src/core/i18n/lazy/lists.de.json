@@ -12,6 +12,7 @@
   "clip.download": "Ganzen Text herunterladen",
   "picker.search": "Suchen",
   "picker.more": "{shown} von {total} angezeigt – zum Eingrenzen tippen",
+  "picker.partial": "Es gibt weitere – zum Eingrenzen tippen",
   "picker.none": "Nichts passt zur Suche",
   "picker.count": "Treffer: {count}",
   "picker.chosen": "Gewählt ({count}): {names}",

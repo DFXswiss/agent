@@ -12,7 +12,7 @@ test('the task tab shows the task rows and links the referenced events @R-7.6', 
   const task = await sendPrompt(page, 'Audit this task');
   const main = await mainSession(task);
   await walk(main.session_id, [...START_STEPS, 'working'], { intervalMs: 20 });
-  // more rows than one page (100): every stored event of a kind that is not batched has its own row (ADR-063;
+  // more rows than the tab shows (10) and than one page of the list page (100): every stored event of a kind that is not batched has its own row (ADR-063;
   // output, tool, hook and file records are summarised by the job `audit.event_batch` instead)
   await sessionEvents(
     main.session_id,
@@ -21,9 +21,8 @@ test('the task tab shows the task rows and links the referenced events @R-7.6', 
   await page.getByTestId('task.tabs.audit').click();
   await expect(page).toHaveURL(/\?tab=audit$/);
   const rows = page.getByTestId('audit.row');
-  await expect(rows).toHaveCount(100);
-  await page.getByTestId('audit.more').click();
-  await expect.poll(() => rows.count()).toBeGreaterThan(110);
+  await expect(rows).toHaveCount(10);
+  await expect(page.getByTestId('audit.newest.show-all')).toHaveAttribute('href', `/o/${user.org}/audit?task=${task}`);
   await expect(page.getByTestId('audit.filter.task')).toHaveCount(0);
   const links = await rows
     .getByTestId('audit.row.task')
@@ -45,4 +44,12 @@ test('the task tab shows the task rows and links the referenced events @R-7.6', 
   await rows.first().getByTestId('audit.row.detail.open').click();
   await page.getByTestId('audit.row.event').click();
   await expect(page).toHaveURL(new RegExp(`/o/${user.org}/(t/${task}|s/${main.session_id})$`));
+  // the list page keeps the task and reads on while it is scrolled, no control asks for more
+  await page.goto(`/o/${user.org}/audit?task=${task}`);
+  const all = page.getByTestId('audit.rows');
+  await expect(rows.first()).toBeVisible();
+  await expect(async () => {
+    await page.getByTestId('audit.rows.older').scrollIntoViewIfNeeded({ timeout: 1000 });
+    expect(Number(await all.getAttribute('data-total'))).toBeGreaterThan(110);
+  }).toPass();
 });

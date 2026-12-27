@@ -20,6 +20,11 @@ export const LIMIT = 100;
 /** The largest page the hub serves (the device lists use it: a presence poll re-reads the loaded range). */
 export const LIMIT_MAX = 200;
 
+/** The entries a list on a page that shows anything else as well asks for: ten, with the hub's total beside them. */
+export const PREVIEW = 10;
+/** The bound of the hub's count of a list: a total above it only says that there are more. */
+const TOTAL_MAX = 10_000;
+
 /** One page of a list. */
 export interface ListPage<T> {
   readonly rows: T[];
@@ -27,6 +32,9 @@ export interface ListPage<T> {
   readonly nextBefore: string | null;
   /** The hub cut its unpaged answer at its cap (only an unpaged answer says so). */
   readonly truncated: boolean;
+  /** How many entries the whole list has under the filters of the request, as the hub counted them; absent where the
+   *  answer names no number, or one past the bound of its count (`pageTotal`). */
+  readonly total?: number;
 }
 
 /** A page as the hub sent it: the named array's items (for the caller's own check) and the paging fields. */
@@ -36,6 +44,13 @@ export interface HubPage {
   readonly truncated: boolean;
   /** The whole answer (its other fields, such as a total; empty for the older page of an old hub). */
   readonly body: Readonly<Record<string, unknown>>;
+}
+
+/** The total of a page as `ListPage` carries it: nothing for an answer without one, and for one past the bound of the
+ *  hub's count (10 001 means "more than 10 000"), which is no number of the list. */
+export function pageTotal(body: Readonly<Record<string, unknown>>): { readonly total?: number } {
+  const { total } = body;
+  return typeof total === 'number' && Number.isSafeInteger(total) && total >= 0 && total <= TOTAL_MAX ? { total } : {};
 }
 
 type Client = Pick<SignedClient, 'request'>;
@@ -56,7 +71,9 @@ function hubPage(body: unknown, key: string): HubPage {
 
 /**
  * The page of `path` below `before` (null: the newest), at most `limit` items of the array `key`; on an old hub the
- * whole list (module comment). The caller checks the items (`unavailable` for a body without the array).
+ * whole list (module comment). `filters` are the list's own parameters; an old hub refuses them like the paging and
+ * answers without them, so the caller checks what it filters by. The caller checks the items (`unavailable` for a body
+ * without the array).
  */
 export async function readHubPage(
   client: Client,
@@ -64,9 +81,10 @@ export async function readHubPage(
   key: string,
   before: string | null,
   limit: number,
+  filters: Readonly<Record<string, string>> = {},
 ): Promise<HubPage> {
   if (!unpaged.has(client)) {
-    const params = new URLSearchParams();
+    const params = new URLSearchParams(filters);
     if (before !== null) params.set('before', before);
     params.set('limit', String(limit));
     try {
@@ -93,6 +111,8 @@ export async function readPages<T>(
   let page = await read(null);
   let rows = page.rows;
   let truncated = page.truncated;
+  // the number is that of the newest page: the pages after it are read later
+  const { total } = page;
   let pages = 1;
   while (pages < count && page.nextBefore !== null) {
     page = await read(page.nextBefore);
@@ -100,7 +120,7 @@ export async function readPages<T>(
     truncated ||= page.truncated;
     pages += 1;
   }
-  return { rows, nextBefore: page.nextBefore, truncated, pages };
+  return { rows, nextBefore: page.nextBefore, truncated, pages, ...(total !== undefined && { total }) };
 }
 
 /** `older` appended to `loaded`, without rows `loaded` already holds (a row moved between two pages). */

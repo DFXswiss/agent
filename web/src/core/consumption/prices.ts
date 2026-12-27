@@ -1,9 +1,10 @@
 // The market price list of the USD equivalent (ADR-477 section 7; `GET /v1/orgs/{org}/market-prices`, admins): every
-// price with its source - provider, product, region, the URL of the provider's price list - the day it was read and
-// its valid-from, newest first, and per resource the entry in force now (null: none, that consumption has no price).
-// The operator changes the list on the hub (`agent-hub consumption price add`); the web only shows it. A malformed
-// answer is `unavailable`. Twin of `agent-platform market-prices`.
+// price with its source - provider, product, region, the URL of the provider's price list - the day it was read and its
+// valid-from, newest first in pages with the hub's total, and per resource the entry in force now (null: none, that
+// consumption has no price). The operator changes the list on the hub (`agent-hub consumption price add`); the web only
+// shows it. A malformed answer is `unavailable`. Twin of `agent-platform market-prices`.
 import { HubError } from '../net/signedFetch';
+import { pageTotal } from '../org/pages';
 import { isRecord } from '../registry';
 import type { RequestsContext } from '../requests/client';
 
@@ -25,6 +26,10 @@ export interface MarketPrices {
   readonly prices: readonly MarketPrice[];
   /** Per resource the ID of the price in force now, null without one. */
   readonly inForce: Readonly<Record<string, number | null>>;
+  /** `before` of the next older page; null at the end. */
+  readonly nextBefore: string | null;
+  /** How many prices the whole list has, as the hub counted them. */
+  readonly total?: number;
 }
 
 const text = (value: unknown): value is string => typeof value === 'string' && value.length > 0;
@@ -61,11 +66,25 @@ export function marketPrices(body: unknown): MarketPrices | null {
     if (id !== null && (typeof id !== 'number' || !Number.isSafeInteger(id))) return null;
     inForce[resource] = id;
   }
-  return { prices: prices as MarketPrice[], inForce };
+  return {
+    prices: prices as MarketPrice[],
+    inForce,
+    nextBefore: typeof body.next_before === 'string' ? body.next_before : null,
+    ...pageTotal(body),
+  };
 }
 
-export async function loadMarketPrices(context: RequestsContext, org: string): Promise<MarketPrices> {
-  const found = marketPrices(await context.client.request('GET', `/v1/orgs/${encodeURIComponent(org)}/market-prices`));
+/** The page of the list below `before` (null: the newest), at most `limit` prices. */
+export async function loadMarketPrices(
+  context: RequestsContext,
+  org: string,
+  before: string | null,
+  limit: number,
+): Promise<MarketPrices> {
+  const query = new URLSearchParams({ limit: String(limit) });
+  if (before !== null) query.set('before', before);
+  const target = `/v1/orgs/${encodeURIComponent(org)}/market-prices?${query.toString()}`;
+  const found = marketPrices(await context.client.request('GET', target));
   if (found === null) throw new HubError('unavailable', 200);
   return found;
 }

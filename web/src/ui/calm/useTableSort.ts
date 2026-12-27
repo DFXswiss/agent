@@ -18,6 +18,29 @@ export function nextSort<T>(columns: readonly Column<T>[], current: TableSort | 
   return { column: id, direction: column === undefined ? 'asc' : firstDirection(column) };
 }
 
+type SortKey = string | number | null;
+
+/** Compares two values of a column: numbers by their value, texts by the locale's order, a missing one last. */
+function keyOrder(direction: TableSort['direction'], locale: string): (a: SortKey, b: SortKey) => number {
+  const collator = new Intl.Collator(locale, { sensitivity: 'base', numeric: true });
+  const sign = direction === 'desc' ? -1 : 1;
+  return (a, b) => {
+    if (a === null || b === null) return a === b ? 0 : a === null ? 1 : -1;
+    return sign * (typeof a === 'number' && typeof b === 'number' ? a - b : collator.compare(String(a), String(b)));
+  };
+}
+
+/** Compares two rows by `column` as its head orders them; rows of a column without a value stay as they are. */
+export function compareColumn<T>(
+  column: Pick<Column<T>, 'sortValue'>,
+  direction: TableSort['direction'],
+  locale: string,
+): (a: T, b: T) => number {
+  const value = column.sortValue;
+  const order = keyOrder(direction, locale);
+  return (a, b) => (value === undefined ? 0 : order(value(a), value(b)));
+}
+
 /** `rows` in the order `sort` (a copy; the rows as given without an order or a value to order by). */
 export function sortRows<T>(
   rows: readonly T[],
@@ -28,18 +51,10 @@ export function sortRows<T>(
   const column = sort === undefined ? undefined : columns.find((item) => item.id === sort.column);
   const value = column?.sortValue;
   if (sort === undefined || value === undefined) return rows;
-  const collator = new Intl.Collator(locale, { sensitivity: 'base', numeric: true });
-  const sign = sort.direction === 'desc' ? -1 : 1;
+  const order = keyOrder(sort.direction, locale);
   return rows
     .map((row, index) => ({ row, index, key: value(row) }))
-    .sort((a, b) => {
-      if (a.key === null || b.key === null) return a.key === b.key ? a.index - b.index : a.key === null ? 1 : -1;
-      const order =
-        typeof a.key === 'number' && typeof b.key === 'number'
-          ? a.key - b.key
-          : collator.compare(String(a.key), String(b.key));
-      return order === 0 ? a.index - b.index : sign * order;
-    })
+    .sort((a, b) => order(a.key, b.key) || a.index - b.index)
     .map((entry) => entry.row);
 }
 

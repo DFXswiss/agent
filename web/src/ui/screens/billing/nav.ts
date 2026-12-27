@@ -3,5 +3,5 @@
 import type { NavEntry } from '../../nav';
 
 export const nav: NavEntry[] = [
-  { id: 'billing', order: 63.6, to: '/o/:org/billing', labelKey: 'billing.title', category: 'org' },
+  { id: 'billing', order: 63.6, to: '/o/:org/billing', labelKey: 'billing.title', category: 'org', nested: true },
 ];

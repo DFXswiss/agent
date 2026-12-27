@@ -1,5 +1,6 @@
-// Fixtures of the billing suites: an answer of `GET /v1/orgs/{org}/billing` with every kind of malformed row, and the
-// shared fixture of the hub, web and tool tests (`contracts/fixtures/api/org-billing.response/valid/shown.json`).
+// Fixtures of the billing suites: an answer of `GET /v1/orgs/{org}/billing` with `limit` with every kind of malformed
+// row, and the shared fixture of the hub, web and tool tests
+// (`contracts/fixtures/api/org-billing.response/valid/shown.json`).
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -50,6 +51,8 @@ export const BILLING = {
   ],
   days: [{ day: '2026-11-21', ...totals }, { day: 5, ...totals }, { day: '2026-11-20' }],
   workgroups: [{ wg_id: 'wg-1', ...totals }, { ...totals }],
+  totals: { credits: 2, days: 1, workgroups: 1, people: 0, token_prices: 1 },
+  series: { days: ['2026-11-21'], tokens_micro_usd: [445_200], runtime_micro_usd: [3000] },
 };
 
 /** `people` of ADR-083 with malformed rows: a person, unattributed consumption, a bad user and a bad amount. */

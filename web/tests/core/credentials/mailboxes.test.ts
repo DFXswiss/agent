@@ -18,7 +18,9 @@ import {
   isMailboxBody,
   isMailboxName,
   isMailboxUse,
+  loadMailbox,
   loadMailboxes,
+  loadMailboxPage,
   nameTaken,
   openMailbox,
   releasableWorkgroups,
@@ -236,6 +238,30 @@ describe('loadMailboxes', () => {
     await expect(loadMailboxes(t.context)).rejects.toMatchObject({ code: 'unauthorized' });
     hub.failGet = new HubError('forbidden', 403);
     await expect(fetchMailbox(t.context, A)).rejects.toMatchObject({ code: 'forbidden' });
+  });
+
+  it('reads one page in the order of the hub, with its cursor and total', async () => {
+    const { t, hub } = await world();
+    await hub.add(A, body({ name: 'zeta' }));
+    await hub.add(B, body({ name: 'alpha' }), { primary: true });
+    await hub.add(C, body({ name: 'beta' }));
+    const first = await loadMailboxPage(t.context, null, 2);
+    expect(first.rows.map((entry) => entry.name)).toEqual(['zeta', 'alpha']);
+    expect(first).toMatchObject({ nextBefore: '2', total: 3 });
+    const next = await loadMailboxPage(t.context, first.nextBefore, 2);
+    expect(next.rows.map((entry) => entry.name)).toEqual(['beta']);
+    expect(next.nextBefore).toBeNull();
+    t.client.on('GET /v1/me/mailboxes', () => ({ mailboxes: [{ id: A }], next_before: null, total: 1 }));
+    await expect(loadMailboxPage(t.context, null, 2)).rejects.toMatchObject({ code: 'unavailable' });
+  });
+
+  it('opens one mailbox and refuses one that is gone or does not open', async () => {
+    const { t, hub } = await world();
+    await hub.add(A, body({ name: 'signin', use: { wgs: [t.wg] } }), { use: { wgs: [t.wg] } });
+    await hub.add(B, body({ extra: 1 }));
+    expect(await loadMailbox(t.context, A)).toMatchObject({ name: 'signin', wgs: [t.wg] });
+    await expect(loadMailbox(t.context, B)).rejects.toMatchObject({ code: 'params_invalid' });
+    await expect(loadMailbox(t.context, C)).rejects.toMatchObject({ code: 'not_found' });
   });
 
   it('refuses an answer that is no record', async () => {

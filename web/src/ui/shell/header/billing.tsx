@@ -21,7 +21,8 @@ export function CreditBadge() {
     if (org === null) return undefined;
     let live = true;
     const read = () => {
-      loadOrgBilling(app.tasks, org).then(
+      // the figures alone: one row of each list is the least the hub answers
+      loadOrgBilling(app.tasks, org, 1).then(
         (found) => live && setBilling(found),
         () => live && setBilling(null),
       );

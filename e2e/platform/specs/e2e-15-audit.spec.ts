@@ -126,12 +126,13 @@ function hex(text: string): Uint8Array {
   return Uint8Array.from(text.match(/../g)!.map((pair) => parseInt(pair, 16)));
 }
 
-/** The row `seq` of the audit screen, loading further pages ("Load more", 100 rows each) until it is shown. */
+/** The row `seq` of the audit screen, scrolling to the end of the list for further pages (100 rows each) until it is
+ *  shown. */
 async function showRow(page: Page, seq: number) {
   const item = page.locator(`[data-testid="audit.row"][data-seq="${seq}"]`);
-  const more = page.getByTestId('audit.more');
+  const end = page.getByTestId('audit.rows.older');
   for (let pages = 0; pages < 20; pages += 1) {
-    // the row on the loaded pages, else the next page (a complete list without the row fails at the click)
+    // the row on the loaded pages, else the next page (a complete list without the row fails at its end)
     const shown = await expect(item)
       .toBeVisible({ timeout: 10_000 })
       .then(
@@ -139,7 +140,7 @@ async function showRow(page: Page, seq: number) {
         () => false,
       );
     if (shown) break;
-    await more.click({ timeout: 10_000 });
+    await end.scrollIntoViewIfNeeded({ timeout: 10_000 });
   }
   await expect(item).toBeVisible();
   return item;

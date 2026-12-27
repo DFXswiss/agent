@@ -67,7 +67,8 @@ export class FakeHub implements PushClient {
   }
 
   async request(method: string, target: string, options: { readonly body?: unknown } = {}): Promise<unknown> {
-    const call = `${method} ${target}`;
+    const [path, query = ''] = target.split('?');
+    const call = `${method} ${path}`;
     this.calls.push(call);
     await this.holds.get(call);
     const failure = this.failures.get(call);
@@ -77,12 +78,14 @@ export class FakeHub implements PushClient {
     }
     if (call === 'GET /v1/push/key') return { public_key: b64uEncode(this.key) };
     if (call === 'GET /v1/me/push-subscriptions') {
-      return {
-        subscriptions: this.rows.map(({ endpoint, lang: _lang, keys: _keys, ...row }) => ({
-          ...row,
-          endpoint_sha256: sha256(endpoint),
-        })),
-      };
+      const rows = this.rows.map(({ endpoint, lang: _lang, keys: _keys, ...row }) => ({
+        ...row,
+        endpoint_sha256: sha256(endpoint),
+      }));
+      const limit = new URLSearchParams(query).get('limit');
+      return limit === null
+        ? { subscriptions: rows }
+        : { subscriptions: rows.slice(0, Number(limit)), total: rows.length, own: null };
     }
     if (call === 'POST /v1/me/push-subscriptions') {
       const body = options.body as { endpoint: string; keys: unknown; lang: string };

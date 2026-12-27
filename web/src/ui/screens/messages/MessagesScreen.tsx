@@ -20,7 +20,7 @@ import { PickerSelect } from '../../lists/PickerSelect';
 import type { RowProps } from '../../lists/WindowedList';
 import { personName } from '../../names/names';
 import { LoadError } from '../errors/pages';
-import { memberName } from '../members/MembersScreen';
+import { memberName } from '../members/MemberTable';
 import { useDirectory, useOrgView } from '../tasks/hooks';
 import { type Load, useConversations } from './data';
 import { conversationPath, messagesPath } from './paths';

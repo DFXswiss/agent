@@ -4,13 +4,14 @@
 import { describe, expect, it, vi } from 'vitest';
 import { NO_FILTERS } from '../../../src/core/monitoring/audit';
 import { jobEntry, loadJob } from '../../../src/core/monitoring/job';
+import { entitiesOf } from '../../../src/core/monitoring/overview';
 import { CHARTS, seriesKey } from '../../../src/core/monitoring/series';
 import { HubError } from '../../../src/core/net/signedFetch';
 import { createStore } from '../../../src/core/store';
 import { setActiveOrg } from '../../../src/core/store/slices/session';
 import { auditView, loadAudit, verifyAudit, verifyState, viewKey } from '../../../src/core/store/slices/audit';
 import { dropSeries, loadChart, loadSeries, pollCharts, selectChart } from '../../../src/core/monitoring/charts';
-import { frames, loadOverview, orgMonitoring } from '../../../src/core/store/slices/monitoring';
+import { frames, loadOverview, orgMonitoring, showUnassigned } from '../../../src/core/store/slices/monitoring';
 import { FakeClient } from '../tasks/world';
 import { auditRow, DEV, iso, jobBody, ORG, overviewBody, S1, S2, sample, T0, TASK } from './fixtures';
 
@@ -33,6 +34,38 @@ function deferred<T>() {
 }
 
 describe('monitoring slice', () => {
+  it('brings the live samples to the loaded unassigned entries of the open page', () => {
+    const t = setup();
+    const entities = entitiesOf(overviewBody());
+    const shown = () => t.store.getState().monitoring.unassigned;
+    const live = (ts: number) => ({ samples: [{ entity_kind: 'session', entity_id: S1, sample: sample(ts) }] });
+    const newest = () => shown()!.entities.sessions.find((item) => item.session_id === S1)!.latest!.ts;
+    setActiveOrg(t.store, ORG);
+    // closed: a frame changes nothing, nor does closing it again
+    frames.metrics(t.store, live(T0 + 5000));
+    expect(shown()).toBeNull();
+    const closed = t.store.getState().monitoring;
+    showUnassigned(t.store, ORG, null);
+    expect(t.store.getState().monitoring).toBe(closed);
+    showUnassigned(t.store, ORG, entities);
+    expect(shown()).toEqual({ org: ORG, entities });
+    frames.metrics(t.store, live(T0 + 30_000));
+    expect(newest()).toBe(iso(T0 + 30_000));
+    // an older sample changes nothing; a read keeps the newer live one
+    const before = shown();
+    frames.metrics(t.store, live(T0 - 60_000));
+    expect(shown()).toBe(before);
+    showUnassigned(t.store, ORG, entities);
+    expect(newest()).toBe(iso(T0 + 30_000));
+    // another organization starts with what it read, and takes no frame of this one
+    showUnassigned(t.store, 'org-2', entities);
+    expect(shown()).toEqual({ org: 'org-2', entities });
+    frames.metrics(t.store, live(T0 + 60_000));
+    expect(shown()!.entities).toBe(entities);
+    showUnassigned(t.store, 'org-2', null);
+    expect(shown()).toBeNull();
+  });
+
   it('loads the overview and keeps it visible while reloading', async () => {
     const t = setup();
     expect(orgMonitoring(t.store.getState().monitoring, ORG)).toMatchObject({ status: 'loading', overview: null });

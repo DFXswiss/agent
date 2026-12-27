@@ -36,9 +36,12 @@ const query = (org: string, range: string): string => new URLSearchParams({ org,
 /** The request target of the free device capacity of `org` over `range`. */
 export const capacityTarget = (org: string, range: string): string => `/v1/monitoring/capacity?${query(org, range)}`;
 
-/** The request target of the runner capacity per person of `org` over `range`. */
-export const runnerUsageTarget = (org: string, range: string): string =>
-  `/v1/monitoring/runner-usage?${query(org, range)}`;
+/** The request target of one page of the runner capacity per person of `org` over `range`: at most `limit` people after
+ *  `before` (null: from who used most). */
+export const runnerUsageTarget = (org: string, range: string, before: string | null, limit: number): string => {
+  const page = new URLSearchParams({ ...(before !== null && { before }), limit: String(limit) });
+  return `/v1/monitoring/runner-usage?${query(org, range)}&${page.toString()}`;
+};
 
 /** One device of the capacity answer with its own free percent per step. */
 export interface CapacityDevice {
@@ -234,8 +237,11 @@ export interface RunnerUsage {
   readonly window: HubWindow;
   /** The span still being computed (the rollup pass lags), null when the figures count the whole window. */
   readonly pending: PendingSpan | null;
-  /** In the hub's order (the most consumed first). */
+  /** One page in the hub's order (the most consumed first). */
   readonly people: readonly RunnerPerson[];
+  /** `before` of the next page, null at the end. */
+  readonly nextBefore: string | null;
+  /** The figures of everybody, whatever the page holds. */
   readonly total: RunnerTotal;
 }
 
@@ -305,10 +311,13 @@ export function parseRunnerUsage(body: unknown): RunnerUsage {
   // the window is read as the capacity's (`parseSeries` asks for `points`, which this answer does not carry)
   if (!isRecord(body) || !Array.isArray(body.people)) return unavailable();
   const { window } = parseSeries({ ...body, points: [] });
+  const next = body.next_before ?? null;
+  if (!(next === null || isText(next))) return unavailable();
   return {
     window,
     pending: parsePending(body.pending),
     people: body.people.map(parsePerson),
+    nextBefore: next,
     total: parseTotal(body.total),
   };
 }
@@ -318,7 +327,13 @@ export async function loadCapacity(context: RequestsContext, org: string, range:
   return parseCapacity(await context.client.request('GET', capacityTarget(org, range)));
 }
 
-/** Reads the runner capacity per person of `org` over `range`. */
-export async function loadRunnerUsage(context: RequestsContext, org: string, range: string): Promise<RunnerUsage> {
-  return parseRunnerUsage(await context.client.request('GET', runnerUsageTarget(org, range)));
+/** Reads one page of the runner capacity per person of `org` over `range` (`runnerUsageTarget`). */
+export async function loadRunnerUsage(
+  context: RequestsContext,
+  org: string,
+  range: string,
+  before: string | null,
+  limit: number,
+): Promise<RunnerUsage> {
+  return parseRunnerUsage(await context.client.request('GET', runnerUsageTarget(org, range, before, limit)));
 }

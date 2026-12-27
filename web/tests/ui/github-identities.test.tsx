@@ -377,7 +377,7 @@ describe('company accounts', () => {
       'Company account of the organization · connected',
     );
     expect(within(item).getByTestId('company-github.default')).toBeVisible();
-    expect(screen.queryByTestId('company-github.register')).toBeNull();
+    expect(screen.queryByTestId('company-github.register.open')).toBeNull();
     expect(within(item).queryByTestId('company-github.remove')).toBeNull();
   });
 
@@ -398,6 +398,7 @@ describe('company accounts', () => {
     ]);
     companyPage(t);
     expect(await screen.findByTestId('company-github.empty')).toBeVisible();
+    fireEvent.click(screen.getByTestId('company-github.register.open'));
     const register = screen.getByTestId('company-github.register');
     expect(within(register).getByTestId('company-github.register.command')).toHaveTextContent(
       `agent-platform github connect --org ${t.org} --app-id <app_id> --private-key <file>`,
@@ -654,17 +655,15 @@ describe('which account writes (ADR-113)', () => {
     companyPage(t);
     await waitFor(() => expect(screen.getAllByTestId('company-github.item')).toHaveLength(2));
     const order = () => screen.getAllByTestId('company-github.item').map((row) => row.dataset.identity);
-    const sortBy = (column: string) =>
-      fireEvent.click(
-        screen.getAllByTestId('company-github.list.sort').find((button) => button.dataset.column === column)!,
-      );
+    const sortBy = (order: string) =>
+      fireEvent.change(screen.getByTestId('company-github.screen.sort'), { target: { value: order } });
     sortBy('name'); // "Company account …" before "GitHub App …"
     expect(order()).toEqual([SECOND, COMPANY]);
     sortBy('status'); // "connected" before "default"
     expect(order()).toEqual([COMPANY, SECOND]);
     sortBy('workgroups');
     expect(order()).toEqual([SECOND, COMPANY]);
-    sortBy('workgroups');
+    sortBy('connected');
     expect(order()).toEqual([COMPANY, SECOND]);
   });
 
@@ -726,7 +725,7 @@ describe('which account writes (ADR-113)', () => {
     fireEvent.click(screen.getByTestId('company-github.private.info'));
     expect(screen.getByTestId('company-github.private.info.text')).toHaveTextContent('the own GitHub account');
     fireEvent.click(screen.getByTestId('company-github.private.info.close'));
-    expect(screen.queryByTestId('company-github.register')).toBeNull();
+    expect(screen.queryByTestId('company-github.register.open')).toBeNull();
     mount(t, wgRoutes as never, `/o/${t.org}/w/${t.wg}/settings`);
     expect(await screen.findByTestId('wg-settings.github.private')).toBeVisible();
     expect(screen.queryByTestId('wg-settings.github.select')).toBeNull();

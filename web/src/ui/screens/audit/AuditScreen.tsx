@@ -1,17 +1,49 @@
 // The audit screen (06-web.md section 9.2, route `/o/:org/audit`, right org:member; an admin sees every row of the org,
 // a member the rows of the workgroups it reads and its own actions, 03-api.md section 4.11). Admins verify the chain.
-// The design's page: the head with the 26 px heading, then the filter card and the card table of the rows.
+// The page is the list of the audit rows alone: its filters in the design's card, then every row the hub finds under
+// them, read page by page while the list is scrolled.
 import { useParams } from 'react-router-dom';
+import { FullListPage } from '../../calm/FullListPage';
 import { useI18n } from '../../i18n';
-import { AuditView } from './AuditView';
-import { Page, PageHead } from '../../calm/Page';
+import {
+  type AuditItem,
+  AuditLine,
+  attributes,
+  keyOf,
+  MAX_ROWS,
+  useAuditView,
+  VerifyButton,
+  VerifyResultBlock,
+} from './AuditView';
 
 export function AuditScreen() {
   const { org } = useParams() as { org: string };
   const { t } = useI18n();
+  const { admin, items, paging, filterCard, failure, none } = useAuditView(org, null);
   return (
-    <Page head={<PageHead title={t('audit.title')} testId="audit.head" />} testId="audit.screen">
-      <AuditView org={org} task={null} listId="audit" />
-    </Page>
+    <FullListPage<AuditItem>
+      listId="audit"
+      title={t('audit.title')}
+      {...(admin && { tools: <VerifyButton org={org} /> })}
+      intro={
+        <>
+          {filterCard}
+          {failure}
+          {admin && <VerifyResultBlock org={org} />}
+        </>
+      }
+      items={items}
+      getKey={keyOf}
+      Row={AuditLine}
+      rowAttributes={attributes}
+      maxRows={MAX_ROWS}
+      ready={items.length > 0 || paging.hasMore}
+      empty={none}
+      hasMore={paging.hasMore}
+      loading={paging.loading}
+      failed={paging.failed}
+      onLoadMore={paging.loadMore}
+      testId="audit"
+    />
   );
 }

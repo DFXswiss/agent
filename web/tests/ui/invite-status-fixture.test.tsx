@@ -86,6 +86,7 @@ describe('the shared invitation-status fixture in the browser', () => {
           <InviteStatuses
             org={ORG_ID}
             version={0}
+            allTo="/all"
             state={logOf(ANSWER.invites as never)}
             directory={{
               ...EMPTY_DIRECTORY,

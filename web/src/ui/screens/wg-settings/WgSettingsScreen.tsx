@@ -349,7 +349,7 @@ export function WgSettingsScreen() {
         editable={state.isAdmin(userId) || state.canWriteWg(userId, wg)}
       />
       <MacBookingSection wg={wg} writer={state.canWriteWg(userId, wg)} />
-      <ProductionLogsSection wg={wg} admin={state.isAdmin(userId)} />
+      <ProductionLogsSection org={org} wg={wg} admin={state.isAdmin(userId)} />
       <DeployTargetsSection
         org={org}
         wg={wg}

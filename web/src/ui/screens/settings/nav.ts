@@ -9,6 +9,8 @@ export const nav: NavEntry[] = [
     id: 'settings',
     order: 90,
     to: '/settings',
+    // the list pages of its cards "Connected agents" and "Security activity"
+    also: ['/settings/agents', '/settings/activity'],
     // the design's name of the tab: the account's profile, passkeys and agents
     labelKey: 'shell.page.profile',
     category: 'account',
@@ -18,6 +20,8 @@ export const nav: NavEntry[] = [
     id: 'settings-preferences',
     order: 91,
     to: '/settings/preferences',
+    // the list page of its card "Push notifications"
+    also: ['/settings/preferences/push'],
     labelKey: 'shell.page.preferences',
     category: 'account',
     hidden: signedOut,
@@ -26,6 +30,8 @@ export const nav: NavEntry[] = [
     id: 'settings-connections',
     order: 92,
     to: '/settings/connections',
+    // the list pages of its card "Mailboxes"
+    also: ['/settings/connections/mailboxes', '/settings/connections/mailboxes/workgroups'],
     labelKey: 'shell.page.connections',
     category: 'account',
     hidden: signedOut,
@@ -35,6 +41,8 @@ export const nav: NavEntry[] = [
     id: 'settings-vault',
     order: 93,
     to: '/settings/connections/vault',
+    // the list page of the workgroups one item may be used in
+    also: ['/settings/connections/vault/workgroups'],
     labelKey: 'shell.page.vault',
     category: 'account',
     hidden: signedOut,

@@ -15,6 +15,8 @@ import { credWorld } from '../core/credentials/world';
 import { mount } from './chat-world';
 import { readOn } from './reach';
 
+const T = '2026-12-02T00:00:00.000Z';
+
 afterEach(() => {
   vi.useRealTimers();
 });
@@ -85,10 +87,16 @@ describe('credit and usage', () => {
     expect(screen.getByTestId('billing.workgroups')).toHaveTextContent('30 s');
     fireEvent.click(screen.getByTestId('billing.usage.by.day'));
     expect(screen.queryByTestId('billing.exhausted')).toBeNull();
-    expect(screen.queryByTestId('billing.credits.truncated')).toBeNull();
-    answer = () => ({ ...BILLING, credits_truncated: true });
+    // every list is shown whole: no link to a list page, and the heads order the rows
+    expect(screen.queryByTestId('billing.all.credits.show-all')).toBeNull();
+    expect(screen.getAllByTestId('billing.credits.sort').length).toBeGreaterThan(0);
+    answer = () => ({ ...BILLING, totals: { ...BILLING.totals, credits: 412 } });
     rereadBilling();
-    expect(await screen.findByTestId('billing.credits.truncated')).toHaveTextContent('newest 100 credit entries');
+    const all = await screen.findByTestId('billing.all.credits.show-all');
+    expect(all).toHaveTextContent('Show all 412');
+    expect(all).toHaveAttribute('href', `/o/${t.org}/billing/credits`);
+    // ten of many are the newest ones: no order of the page
+    expect(screen.queryByTestId('billing.credits.sort')).toBeNull();
     answer = () => ({
       ...BILLING,
       exhausted: true,
@@ -174,7 +182,8 @@ describe('the figures of the shared fixture', () => {
     );
     expect(prices).toHaveTextContent('deepseek/deepseek-v4.1-flash-1017$0.32 per million input tokens');
     expect(prices).toHaveTextContent('Virtual computer (xlarge)$1.44 per hour');
-    expect(within(prices).getAllByTestId('billing.prices.table.row')).toHaveLength(10);
+    expect(within(prices).getAllByTestId('billing.prices.models.row')).toHaveLength(6);
+    expect(within(prices).getAllByTestId('billing.prices.computers.row')).toHaveLength(4);
     fireEvent.click(screen.getByTestId('billing.days.figures.toggle'));
     expect(screen.getAllByTestId('billing.days.row')[0]).toHaveTextContent('2026-11-21$0.45$0.0030$0.45');
     // the row's total is the hub's, never a sum of the client
@@ -210,7 +219,13 @@ describe('the market prices of the USD equivalent (ADR-477 section 7)', () => {
     t.client.on(`GET /v1/orgs/${t.org}/billing`, () => BILLING);
     // a later vCPU price that is not in force yet
     const next = { ...entry, price_id: 6, price_usd: '0.03', valid_from: '2026-12-20T00:00:00.000Z' };
-    let answer: () => unknown = () => ({ currency: 'USD', prices: [next, entry], in_force: inForce });
+    let answer: () => unknown = () => ({
+      currency: 'USD',
+      prices: [next, entry],
+      in_force: inForce,
+      next_before: null,
+      total: 2,
+    });
     t.client.on(`GET /v1/orgs/${t.org}/market-prices`, () => answer());
     setActiveOrg(t.store, t.org);
     mount(t, [{ path: '/settings', element: <BillingSection /> }], '/settings');
@@ -343,6 +358,97 @@ describe('the market prices of the USD equivalent (ADR-477 section 7)', () => {
       body([entry], { in_force: { vcpu: 1.5 } }),
     ])
       expect(marketPrices(value)).toBeNull();
+  });
+});
+
+describe('the list pages of the billing', () => {
+  /** The hub's page of one list of 60 rows, 50 on its first page. */
+  const paged = (make: (at: number) => unknown) => (_body: unknown, target: unknown) => {
+    const query = new URL(String(target), 'http://hub.invalid').searchParams;
+    const part = query.get('part');
+    if (part === null) return BILLING;
+    const from = query.get('before') === null ? 0 : 50;
+    const rows = Array.from({ length: from === 0 ? 50 : 10 }, (_, at) => make(from + at));
+    return { currency: 'USD', part, [part]: rows, next_before: from === 0 ? 'c1' : null, total: 60 };
+  };
+  const open = (t: Awaited<ReturnType<typeof credWorld>>, list: string) =>
+    mount(
+      t,
+      billingRoutes.map((route) => ({ path: route.path!, element: route.element })),
+      `/o/${t.org}/billing/${list}`,
+    );
+
+  it.each([
+    [
+      'credits',
+      'Credit history',
+      (at: number) => ({ at: T, kind: 'grant', amount_micro_usd: 1e6, balance_micro_usd: at * 1e6, reason: `r${at}` }),
+      'Credit added by DFX',
+    ],
+    ['days', 'Usage per day (30 days)', (at: number) => ({ day: `day-${at}`, ...totals }), 'day-0'],
+    ['workgroups', 'Usage per workgroup (30 days)', (at: number) => ({ wg_id: `wg-${at}`, ...totals }), 'wg-0'],
+    [
+      'people',
+      'Usage per person',
+      (at: number) => ({ user_id: at === 0 ? null : `u-${at}`, ...totals }),
+      'Not attributed',
+    ],
+    [
+      'prices',
+      'Service prices',
+      (at: number) => ({ model: `model-${at}`, input_usd_per_million: 1, output_usd_per_million: 2 }),
+      'model-0$1.00 per million input tokens',
+    ],
+  ] as const)('reads every row of %s while the list is scrolled', async (list, title, make, first) => {
+    const t = await credWorld();
+    t.client.on(`GET /v1/orgs/${t.org}/billing`, paged(make));
+    open(t, list);
+    const prefix = `billing.list.${list}`;
+    expect(await screen.findByTestId(`${prefix}.title`)).toHaveTextContent(title);
+    expect(screen.getByTestId(`${prefix}.back`)).toHaveAttribute('href', `/o/${t.org}/billing`);
+    const rows = await screen.findByTestId(`${prefix}.rows`);
+    expect(rows).toHaveTextContent(first);
+    expect(rows.dataset.total).toBe('50');
+    readOn(`${prefix}.rows`);
+    await waitFor(() => expect(screen.getByTestId(`${prefix}.rows`).dataset.total).toBe('60'));
+    expect(screen.queryByTestId(`${prefix}.sort`)).toBeNull();
+  });
+
+  it('lists every market price with its source, and says so when none is there or the list does not load', async () => {
+    const t = await credWorld();
+    const price = (at: number) => ({
+      price_id: at + 1,
+      resource: 'vcpu',
+      unit: 'vcpu_hour',
+      price_usd: '0.5',
+      source: { provider: 'P', product: 'Q', region: 'R', url: 'https://example.com/p' },
+      read_on: '2026-12-02',
+      valid_from: T,
+      created_at: T,
+    });
+    const in_force = { vcpu: 1, memory: null, disk: null, egress: null, mac: null };
+    let answer: () => unknown = () => ({
+      currency: 'USD',
+      prices: [price(0), price(1)],
+      in_force,
+      next_before: null,
+      total: 2,
+    });
+    t.client.on(`GET /v1/orgs/${t.org}/market-prices`, () => answer());
+    open(t, 'market-prices');
+    const rows = await screen.findByTestId('billing.list.market-prices.rows');
+    await waitFor(() => expect(rows).toHaveTextContent('Processing power (previous rate)'));
+    expect(within(rows).getAllByRole('link')[0]).toHaveAttribute('href', 'https://example.com/p');
+    cleanup();
+    answer = () => ({ currency: 'USD', prices: [], in_force, next_before: null, total: 0 });
+    open(t, 'market-prices');
+    expect(await screen.findByTestId('billing.list.market-prices.empty')).toHaveTextContent('No market prices yet.');
+    cleanup();
+    answer = () => {
+      throw new HubError('not_found', 404);
+    };
+    open(t, 'market-prices');
+    expect(await screen.findByTestId('billing.load-failed')).toHaveAttribute('data-code', 'not_found');
   });
 });
 

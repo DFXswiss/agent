@@ -120,6 +120,14 @@ describe('the list and revocation', () => {
     }
   });
 
+  it('asks for as many as wanted and takes the total of the hub, none past the bound of its count', async () => {
+    const client = new FakeClient().on('GET /v1/platform/invites', () => ({ invites: [row()], total: 57 }));
+    expect(await listPlatformInvites(client, null, 10)).toMatchObject({ total: 57 });
+    expect(client.calls[0]!.target).toBe('/v1/platform/invites?limit=10');
+    client.on('GET /v1/platform/invites', () => ({ invites: [row()], total: 10_001 }));
+    expect(await listPlatformInvites(client)).not.toHaveProperty('total');
+  });
+
   it('reads pages below a cursor', async () => {
     const client = new FakeClient().on('GET /v1/platform/invites', () => ({ invites: [row()], next_before: 'c2' }));
     expect(await listPlatformInvites(client, 'c1')).toEqual({ rows: [row()], nextBefore: 'c2', truncated: false });

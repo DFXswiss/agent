@@ -91,6 +91,7 @@ test('shows the registration of a GitHub App as company account, no connection o
   const team = /\/o\/([0-9a-f-]{36})/.exec(page.url())![1]!;
   await navigateInApp(page, `/o/${team}/github`);
   await expect(page.getByTestId('company-github.empty')).toBeVisible();
+  await page.getByTestId('company-github.register.open').click();
   await expect(page.getByTestId('company-github.register.command')).toHaveText(
     `agent-platform github connect --org ${team} --app-id <app_id> --private-key <file>`,
   );

@@ -245,6 +245,12 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
 - Route: `/o/:org/members`
   - Screen: members and rights (§7.1)
   - Right: org:member (edit: admin)
+- Route: `/o/:org/members/all`
+  - Screen: every member of the organization (§7.1)
+  - Right: org:member (edit: admin)
+- Route: `/o/:org/members/invites`
+  - Screen: every user invitation that is open, or accepted and not past its expiry (§7.1)
+  - Right: org:admin
 - Route: `/o/:org/messages`
   - Screen: direct messages: the newest ten conversations, the hub's counts, writing to another member (§6.3, ADR-1050; feature `direct_messages`)
   - Right: org:member
@@ -330,9 +336,27 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
 - Route: `/o/:org/w/:wg/settings`
   - Screen: workgroup settings: repositories, protected branches, PR draft default (§8.1)
   - Right: wg:read (edit: wg:write)
+- Route: `/o/:org/workgroups/:wg/vms`
+  - Screen: every outdated VM of a workgroup with what holds it, `?vm=` one VM, `?kind=` its holds, the sessions that move along or the ones that continue without its state (§7.2)
+  - Right: wg:read
+- Route: `/o/:org/w/:wg/settings/logs`
+  - Screen: every production log query of the workgroup (§12.8b)
+  - Right: wg:read
+- Route: `/o/:org/w/:wg/settings/profiles`
+  - Screen: every rights profile usable in the workgroup (§8.0)
+  - Right: wg:read (edit: wg:write, the organization's: admin)
 - Route: `/o/:org/devices`
   - Screen: devices (§7.3)
   - Right: org:member (edit: admin / private-org writer)
+- Route: `/o/:org/devices/all`
+  - Screen: every device of the organization, `?state=retired` the retired ones still to remove (§7.3)
+  - Right: org:member (the retired ones: admin)
+- Route: `/o/:org/devices/invites`
+  - Screen: every open device invitation (§7.3)
+  - Right: org:admin
+- Route: `/o/:org/devices/:device`
+  - Screen: one device with every VM of the reader's workgroups on it, `?vm=` one VM with its sessions (§7.3)
+  - Right: org:member
 - Route: `/o/:org/monitoring`
   - Screen: monitoring (§9.1)
   - Right: org:member
@@ -386,14 +410,32 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
 - Route: `/settings`
   - Screen: account and security: the account ID, passkeys and recovery code, connected agents, sign out (§3.6, §8.3; ADR-642: a former anchor `/settings#<section>` leads to the page of that section)
   - Right: user
+- Route: `/settings/agents`
+  - Screen: every agent ever connected to the account, `?state=live|ended` the orchestrators or the earlier agents (§8.3)
+  - Right: user
+- Route: `/settings/activity`
+  - Screen: every row of the account's audit, newest first (§8.3)
+  - Right: user
 - Route: `/settings/preferences`
   - Screen: personal rules, push notifications, language, and the appearance – the theme (§2.5, §8.2a, §10.6, §12.3a)
+  - Right: user
+- Route: `/settings/preferences/push`
+  - Screen: every push device of the account, oldest first (§10.6)
   - Right: user
 - Route: `/settings/connections`
   - Screen: GitHub, mailboxes (§8.1), Telegram (§8.4), agent vault (§8.5)
   - Right: user
+- Route: `/settings/connections/mailboxes`
+  - Screen: every mailbox of the user, newest change first (§8.1)
+  - Right: user
+- Route: `/settings/connections/mailboxes/workgroups`
+  - Screen: every workgroup one mailbox is released to (`?mailbox=`, §8.1)
+  - Right: user
 - Route: `/settings/connections/vault`
   - Screen: the full list of one collection of the agent vault (`?collection=`, §8.5, ADR-796)
+  - Right: user
+- Route: `/settings/connections/vault/workgroups`
+  - Screen: every workgroup one item of the agent vault may be used in (`?item=`, §8.5)
   - Right: user
 - Route: `/subscriptions`
   - Screen: the overview of the category "AI subscriptions", "My subscriptions": the hub's figures, the two charts open at the top, the subscriptions that need an action, and the ten with the least left behind one closed line (`?list=1`; owner decision 2026-12-11) (§4.0 "My subscriptions", ADR-091, ADR-796)
@@ -430,6 +472,24 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
 - Route: `/o/:org/billing`
   - Screen: credit and usage of the organization (12-billing.md §9)
   - Right: org:member
+- Route: `/o/:org/billing/credits`
+  - Screen: every entry of the credit history, newest first (12-billing.md §9)
+  - Right: org:member
+- Route: `/o/:org/billing/days`
+  - Screen: every day of the last 30 with usage, newest first (12-billing.md §9)
+  - Right: org:member
+- Route: `/o/:org/billing/workgroups`
+  - Screen: the usage of the last 30 days of every workgroup, the largest amount first (12-billing.md §9)
+  - Right: org:member
+- Route: `/o/:org/billing/people`
+  - Screen: the usage of the last 30 days of every person, the largest amount first (12-billing.md §9)
+  - Right: org:member
+- Route: `/o/:org/billing/prices`
+  - Screen: every model price of the price list in force (12-billing.md §9)
+  - Right: org:member
+- Route: `/o/:org/billing/market-prices`
+  - Screen: every market price with its source, newest first (12-billing.md §9)
+  - Right: admin
 - Route: `/o/:org/skills`
   - Screen: the organization's skill source and the source of each workgroup (§8.2b, ADR-433)
   - Right: org:member
@@ -447,6 +507,9 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
   - Right: org:member (a workgroup milestone: wg:read)
 - Route: `/platform/invites`
   - Screen: platform invitations (§7.4)
+  - Right: platform:inviter
+- Route: `/platform/invites/all`
+  - Screen: every platform invitation (§7.4)
   - Right: platform:inviter
 - Route: `/platform/fleet`
   - Screen: the platform's devices and VMs: the figures and one row per device (§7.6)
@@ -3972,7 +4035,7 @@ Every frame `pulls` of the org reads the pages again; the pages compute no figur
   (`task.attention`: to the situation view entry); only a support person who is no member of the row's organization
   (membership as the client verified it from the signed log) opens the support area instead – the one check that stays
   in the client; "Mark all read".
-  The rows are a windowed list (ADR-086 §1): 100 rows at first, 50 more per move or loaded page, at most 200
+  The page is a list page (§12.3c): the rows are a windowed list (ADR-086 §1): 100 rows at first, 50 more per move or loaded page, at most 200
   rendered; older pages come from the hub (`before` cursor) while scrolling, when the window reaches the
   loaded end.
   The names of all rows come from one selector of the list.
@@ -4056,19 +4119,17 @@ Both pages are calm pages (ADR-796): a landing page (the newest ten conversation
   A member who is no admin sees none of it, and the page does not ask the hub for it.
 - Volume (ADR-086 §1): the members, the open invitations and every other list of §7.1–§7.4 on a page that shows anything else as well show their first ten rows, and "Show all {n}" leads to the list page (§12.3c C3).
   The list pages are windowed lists (§12.4: 100 rows at first, 50 more while scrolling, at most 200 rendered) in the order stated here (members: admins first, then by name).
-  The device cards of §7.3 are heavy rows: their list renders at most one page of 50 (`DEVICE_MAX_ROWS`, ADR-086 §1 "Weight, not only rows"), since 100 cards measured 6 103 elements, over the page budget of 6 000 (KOR-35).
+  The first ten members stand in the order of the column whose head was chosen, out of all of them; "Show all" leads to `/o/:org/members/all`, whose rows show the same facts and the same row menu, with a search by name and the orders of the heads.
+  The link has no number: the members come from the verified log, and the hub names no total of them.
+  The ten newest invitations are asked for with `kind=user&state=current&limit=10`, and "Show all {n}" with the hub's total leads to `/o/:org/members/invites`; the orders of the heads are offered there once the whole list is read.
   The member rows of §7.1 are heavy rows as well: their list renders at most two pages of 50 (`MEMBER_MAX_ROWS`, ADR-086 §1 "Weight, not only rows"), since 200 rows of an org with 20 workgroups measured 9 000 elements, over the page budget of 6 000 (KOR-35).
   The rows are built once per change of their inputs (log, names, the hub's list) and re-render only
   when their content changed.
   A row's workgroup chips show the first 8 and one link "Show all {n}" to the list page of the row's workgroups.
   Present state: the members come complete with `GET /v1/orgs/{org}` (ADR-086 §2) and are not paged.
   Target (§12.3c C3): a page that shows anything else as well reads at most ten members and the hub's total, and only the list page reads larger pages.
-- Hub paging (ADR-086 §2, `core/org/pages.ts`), present state: the open invitations (§7.1, §7.3), the devices (§7.3), the platform
-  candidates (§7.3) and the platform invitations (§7.4) read the hub's list page by page (`before`/`limit`; 100 rows,
-  devices 200) – the first page, the next one only with the control "Load more" below the list (also when a page holds no
-  row the verified log keeps open).
-  That control is an open place of the rule of §12.3c and no form of its own: each of these lists stands in the lists of open places (`web/tests/scripts/ten-entries/`), and the control goes when its area is brought to the rule.
-  Target (§12.3c C3, C4): on a page that shows anything else as well each of these lists asks the hub for at most ten rows and the total; only its list page reads pages of 100 or 200 rows, the next one while scrolling.
+- Hub paging (ADR-086 §2, `core/org/pages.ts`), present state: the platform candidates (§7.3) read the hub's list page by page (`before`/`limit`; 100 rows).
+  The user invitations (§7.1), the devices and the open device invitations (§7.3) and the platform invitations (§7.4) stand at the rule of §12.3c (C3, C4): their page asks for ten rows and the total, their list pages read pages of 200 (devices) and 100 rows while scrolling, also when a page holds no row the verified log keeps open.
   A re-read (log change, creation, revocation, the device presence poll) reads the loaded
   range again: the same number of pages from the newest one.
   An old hub that refuses the parameters
@@ -4121,8 +4182,8 @@ Both pages are calm pages (ADR-796): a landing page (the newest ten conversation
 
 ### 7.2 Workgroups (`/o/:org/workgroups`)
 
-List (windowed, §7.1; default workgroup first, archived last) with names (decrypted `wg.profile`), my access,
-devices, archived flag.
+The page is the list page of the workgroups itself (§12.3c): a search by name, an order (default workgroup first and archived last, name, access, devices) and every workgroup with its name (decrypted `wg.profile`), my access,
+devices, archived flag and where its tasks run, which a row reads once it comes near the viewport.
 Admin: create (new `WK_1`, one batch with `wg_create` (the creating admin gets write), `grant` entries for chosen
 members, self-wrap + wraps for those members, every other admin and chosen devices (`device_assign`), `wg.profile`
 event); the note says "Every admin of the organization can read it.
@@ -4162,6 +4223,7 @@ The VM stays on its version until you switch it by hand; the session then contin
 Die VM bleibt auf ihrer Fassung, bis du von Hand wechselst; die Session macht dann ohne den Stand dieser VM weiter."), and the confirmation lists those sessions – the hub's
 `upgrade.without_state` – under "Continue without the state of this VM (what happened there since their last save is
 lost)": each "from its save of …" (`checkpoint_at`) or "fresh – it reads the messages of its task".
+A row shows at most ten outdated VMs and ten holds of each, the confirmation at most ten sessions of each kind; "Show all {n}" leads to `/o/:org/workgroups/:wg/vms`, filtered to the VM and the kind.
 
 ### 7.3 Devices (`/o/:org/devices`)
 
@@ -4188,7 +4250,10 @@ The measured values open by themselves only for the warnings of the host beside 
   disk bar or the free disk, network, runtime as uptime, reachability as presence and "Unreachable", state as presence
   and a stopped synchronisation, free capacity as the rest of the memory bar, the prepared VMs and the capacity badge;
   the history of each in its charts.
-- List (windowed, §7.1; newest device first): label (decrypted `device.profile`), kind (platform/org), online state,
+- List: the page "Devices" shows the ten newest devices as a card table in the hub's order (`GET /v1/orgs/{org}/devices?retired=none&limit=10`) and "Show all {n}" with the hub's total to `/o/:org/devices/all`, the windowed list of every device with a search and, for admins, the filter "State" (`?state=retired`).
+  The name of a device opens its detail: the card, and of each opened level – VMs, the sessions of a VM, the work VMs of a session – the first ten entries with one link to the page of the device `/o/:org/devices/:device` (`?vm=` for one VM), which lists every one.
+  The numbers of these levels are those of the monitoring overview; while the hub cut its sessions the link names no number.
+  The card shows: label (decrypted `device.profile`), kind (platform/org), online state,
   last seen, agent version, assigned workgroups (chips bounded as in §7.1) or **"Whole organization"**, first the
   device's **load** (rule E-71, ADR-819 §10): its one load score in percent ("Load 63%", the number the hub places new
   sessions by) with its two inputs as two bars of one style, one under the other – the CPU use and the RAM use of the
@@ -4219,13 +4284,13 @@ The measured values open by themselves only for the warnings of the host beside 
   "Sessions (3 of 16)", the limit the hub's `session_limit`, are the drill-down of the card, ADR-760); for a platform device the line "Organizations served: 12" and, when it joined this
   organization by itself, "Joined by itself, without an assignment by an admin" (`serves` of the hub's list, ADR-471;
   its sessions and VMs are not repeated, the details above name them).
-  The rows come from the verified log, the presence from the hub's list (pages of
-  200, newest enrolment first, §7.1): while older pages exist the list ends with the last device the loaded pages
-  name, and scrolling reads the next page; once the hub's list is complete every device of the log is shown (one
+  The rows come from the verified log, the presence from the hub's list (newest enrolment first; the list page reads pages of 200): while older pages exist the list ends with the last device the loaded pages
+  name, and on the list page scrolling reads the next one; once the hub's list is complete every device of the log is shown (one
   the hub did not send with "status unknown") except one whose hub row carries `retired` (ADR-1006: in no list, count
   or choice; its admins see the owed removal instead).
   The presence poll (every 15 s while visible) and a log change read
   the loaded pages again (one request per page) and re-render only rows whose presence changed.
+- **Open device invitations** (admin): the ten newest with the hub's total and "Show all {n}" to `/o/:org/devices/invites`; the hub filters them (`kind=device&state=open`).
 - **Add org device** (admin): choose workgroups → code + instructions block:
   `agent-runner enroll --hub <origin> --code <code>` (copy button), expiry 24 h default; the device appears live when
   it accepts.
@@ -4233,7 +4298,7 @@ The measured values open by themselves only for the warnings of the host beside 
   offered ("You can add a device as soon as a workgroup is unlocked for you").
 - **Assign platform device** / **assign to a further workgroup** (admin; any writer in a private org): every
   workgroup that is not archived; candidate list (`GET /v1/workgroups/{wg}/device-candidates`, pages of 100 in the
-  hub's order, read while scrolling, §7.1), platform-log verification, batch.
+  hub's order, the next one read while the search finds fewer than the field shows, §12.4), platform-log verification, batch.
   The batch wraps the keys the admin holds; the transition rule of ADR-058 §2 (`compatSkip`)
   withholds a workgroup key the admin reads only by inheritance and did not create, which the key holders deliver by
   catch-up.
@@ -4254,7 +4319,7 @@ The measured values open by themselves only for the warnings of the host beside 
 - **Retired devices** ([ADR-1006](../adr/1006-retiring-a-device-that-will-not-return.md)): a device of the log whose
   row in the hub's list carries `retired` is not in the list, in no count and in no device choice (composer, default
   device, assignment).
-  For an admin, a notice above the list names each retired **org** device that is still a member:
+  For an admin, a notice above the list names the retired **org** devices that are still members, the ten newest with "Show all {n}" to the list page (`?state=retired`; the hub filters, `retired=only`):
   its name, "Retired by the platform operator", the time (relative, the exact time on demand) and the operator's
   reason, with the one action "Remove from the organization" - the "Unpair" above with its confirmation and rotation
   batch.
@@ -4300,7 +4365,7 @@ The page
 "Invitations" is in the category "Platform" of the main navigation, shown only to these users
 ([ADR-765](../adr/765-header-without-navigation.md)).
 Create (code generated client-side, `POST /v1/platform/invites` with `invite_id` and the validity in hours; the hub sets the expiry by its own clock), show link/code once,
-list open/used/revoked/expired (windowed, newest first, further pages while scrolling, §7.1), revoke.
+list open/used/revoked/expired, newest first: the page shows the ten newest with the hub's total, "Show all {n}" leads to `/platform/invites/all`, which reads further pages while scrolling (§7.1); revoke.
 
 ### 7.5 Org switcher
 
@@ -4533,6 +4598,7 @@ The data behind these three pages, as the hub delivers it (where each value stan
 - The workgroup settings list the rights profiles usable in the workgroup (built-in roles, the organization's and
   the workgroup's own, each with its types and read reach); writers add or delete a workgroup profile, admins an
   organization profile (`GET/PUT/DELETE …/agent-profiles`, 03-api.md §4.13).
+  The section shows the first ten by name and "Show all {n}" with the hub's total to `/o/:org/w/:wg/settings/profiles`, where they are searched, filtered by where they are defined, and deleted.
 - The settings form has the optional merge rules (passed verdicts of review sessions and their profile, approving
   GitHub reviews, green checks) and "separate duties"; all off by default, saved in `settings.workgroup`.
 - The task page shows the task's rights profile ("Every right (no profile)" without one); writers change or clear it
@@ -4597,8 +4663,9 @@ its company accounts by metadata only – no browser opens them (key model KM-35
 connected <date>" (a GitHub App: below, ADR-681).
 A company account is a GitHub App of the organization's GitHub
 organization (ADR-681); a person's token is none, and the browser connects or reconnects no company account.
+The page is the list page of these accounts itself (§12.3c), with their search, order and rows.
 Admins
-see instead how to register one – the agent-tool command `agent-platform github connect --org <org> --app-id <app_id>
+see instead, in the dialog of "Register a GitHub App", how to register one – the agent-tool command `agent-platform github connect --org <org> --app-id <app_id>
 --private-key <file>` and a link to the setup guide (`docs/github-app-company-identity.md` on GitHub) – remove an
 account and set or clear the organization's default.
 One whose newest version a revoked agent wrote (its header's
@@ -4916,12 +4983,15 @@ Below the own subscriptions, "Manage subscriptions" shows an active admin the se
 
 **Mailboxes (KOR-74, [ADR-099](../adr/099-mailboxes-read-by-the-platform.md)).**
 Settings section "Mailboxes"
-(`settings/mailboxes`, core `core/credentials/mailboxes.ts`): every own mailbox (`GET /v1/me/mailboxes`, each record
-opened in the browser) as a card with name, address, purpose, the workgroups it is released to and "for the automatic
+(`settings/mailboxes`, core `core/credentials/mailboxes.ts`): the ten own mailboxes changed last
+(`GET /v1/me/mailboxes?limit=10`, each record opened in the browser), each with name, address, purpose, the workgroups it is released to and "for the automatic
 login" on the primary one; "Add a mailbox" (name, purpose, address, IMAP host, port 993, user, password), "Change"
 (the password field stays empty to keep the stored one), "Release" (checkboxes of the workgroups the user has access
 to; the sealed `use {wgs}` and its plaintext mirror), "Check" (device request `mailbox.check` with the mailbox body,
 sealed to the device) and "Remove" (one confirmation).
+"Show all {n}" with the hub's total leads to `/settings/connections/mailboxes`, which reads 25 a page from the hub while it is scrolled and searches the ones read.
+Of a release it names the first ten workgroups; "Show all" leads to `/settings/connections/mailboxes/workgroups`.
+A new name is compared with the mailboxes shown while it is typed and, when there are more, with every one before it is saved, because the names are sealed.
 Sessions of a released workgroup read the mailbox with
 `mail.find`; the password never leaves the record and the device.
 The view and its texts (area `mailbox`) are a chunk
@@ -5012,6 +5082,7 @@ read names no source and says so).
   all access at once and keeps what it has already read.
   The notice after a pairing (`?agent=connected|failed`) is
   only a hint; the state shown is always the hub's list.
+  The card shows the newest ten orchestrators and the newest ten earlier agents (`state=live`, `state=ended`, `limit=10`), each with "Show all {n}" and the hub's total to `/settings/agents`, which keeps that half as its filter `state`.
 - An agent that runs in a session on DFX hardware (`session_id`) is shown "On DFX hardware, in a session of one of your
   tasks"; it is revoked with the reason `session_ended` when the session ends (`11-agent-access.md` §11).
 - "Organizations to confirm" (ADR-082 §9.1 as amended, `core/org/trust.ts`): the orgs an agent the user replaced or
@@ -5020,8 +5091,7 @@ read names no source and says so).
   Until then
   the org's devices are no readers of the user's credential key; the catch-up job then wraps it to them.
 - The audit view (§9.2) marks rows with `agent_id` "by agent <name>" ("by agent" when the name is not the user's).
-- "Security activity" (`GET /v1/me/audit`) shows the first ten rows, and "Show all" leads to its list page (§12.3c C3).
-  The list page is a windowed list like §9.2 (100 rows at first, 50 per move or page, at most 200 rendered, further pages by the hub's cursor while scrolling).
+- "Security activity" (`GET /v1/me/audit`) shows the newest ten rows, and "Show all {n}" with the hub's total leads to its list page `/settings/activity` (§12.3c C3), which reads on by the hub's cursor while it is scrolled.
 
 ### 8.4 Telegram (ADR-706)
 
@@ -5124,7 +5194,7 @@ The core is
   (ADR-796; it shares the page with three sections, and ten cards would exceed C2): two figures, the hub's `counts` of
   the list answer - every item of the collection and the revoked ones among them, counted by the hub over the whole
   collection on every page, never by the browser (C14; the VM release of an item stays in its "Details", no figure
-  counts it), and its first three items, then "Show all {n}" ({n} the hub's `counts.items`) to the full list
+  counts it), and its ten newest items, the only ones it reads (`limit`), then "Show all {n}" ({n} the hub's `counts.items`) to the full list
   `/settings/connections/vault?collection=<scope>:<id>` (`FullListPage`: the windowed list `settings.vault`, a search
   over name, purpose and tags, the collection named in words above it; an unknown or missing `collection` is the
   personal one).
@@ -5132,6 +5202,8 @@ The core is
   user's collections falls back to the personal one, which is read anew.
   An item that does not open is "not
   verifiable" with its code.
+  "Details" names the first ten workgroups of the policy; "Show all" leads to
+  `/settings/connections/vault/workgroups?item=<id>`, the list of all of them.
   The volume gate measures the section and the full list with the 24 items of the volume
   user's personal collection (`counts.vault_items`).
 - **Actions** (where the user writes the collection; one primary action, the others in the card's menu, "Revoke" apart
@@ -5245,8 +5317,10 @@ the client shows nothing of this section and sends no `handling`.
   without a listed VM (their row's `vm_id`: mostly paused sessions without a VM and sessions being continued) are not
   shown on the monitoring page.
   They have a subpage of their own, headed "Sessions and VMs without a running VM or
-  without a listed device", with the same rows, charts and live values (the same overview and `metrics` frames) and a
-  link back.
+  without a listed device", with the same rows, charts and live values and a link back.
+  It is a list page (`monitoring.tree`) that reads these entries alone, a page of 100 at a time while it is scrolled
+  (`GET /v1/monitoring/overview?part=unassigned`), and again every minute; the `metrics` frames reach the loaded entries.
+  When the hub cut the sessions of a page's VMs (`truncated`), it says "Not every session of these VMs is shown."
   The monitoring page reaches it through one quiet link with the hub's number of them (`summary.unassigned`,
   counted before the session cap), "Not assigned (N)", absent while N = 0.
   View type of the UI health report:
@@ -5257,16 +5331,14 @@ the client shows nothing of this section and sends no `handling`.
   count entries, a card and each row below it, and while older pages of devices exist its total is every device of the
   log plus the rows of the open cards).
   An open card shows the first ten of these rows, and "Show all {n}" leads to their list page (§12.3c C3).
-  On the subpage the unassigned VMs and sessions are shown the same way as the
-  windowed list `monitoring.tree`: 100 rows at first, 50 per move, at most 200 rendered.
   Rows are memoized on their
   content.
   The ages ("Updated 5 s ago") count in their
   own cells on one shared one-second clock; the tree re-renders only when its data changes or an entity turns stale.
   Task titles come from one selector for the whole list.
   When the hub cut the overview (at most 2 000 sessions,
-  `truncated`, ADR-086 §2) "Devices" and the subpage say "Showing the 2,000 most recently active of N sessions"; when it
-  cut the devices at 10 000 (`devices_truncated`) they say "Showing the first N devices; the hub has more".
+  `truncated`, ADR-086 §2) "Devices" says "Showing the 2,000 most recently active of N sessions"; when it
+  cut the devices at 10 000 (`devices_truncated`) it says "Showing the first N devices; the hub has more".
 - Charts (uPlot) via `GET /v1/monitoring/series?range=`: ranges 15 min, 1 h, 6 h, 24 h, 7 d, 30 d, 90 d; the hub
   answers each range's window and whether it read raw samples or rollups, which the line under the range switch names
   once the first chart is loaded; a chart with two metrics reads the second with the window (`from`, `to`, `step`)
@@ -5286,8 +5358,8 @@ the client shows nothing of this section and sends no `handling`.
   The sentence stands in place of "No data in this time range" when the chart has nothing to draw, and once below the chart when device lines are drawn.
   With `all` false the total line shows its gaps without a sentence; with `total_missing` null or absent (an older hub) nothing changes, and "No data in this time range" stays for a window without any available device.
   The client counts no step and judges no point: it formats the hub's field, and a malformed one makes the answer unavailable.
-  "Who used how much" (`GET /v1/monitoring/runner-usage`) shows the hub's total as figures (people, core hours, mean cores, sessions, work VMs, who used most), then the ten people who used most in the hub's order, each named by the member list ("you" for oneself) with the hub's `share` as a bar, the core hours and the sessions and work VMs.
-  "Show all n" leads to the full list `/o/:org/monitoring/runner-usage` (windowed list `monitoring.runners`, search by name, order "used most" or by name, the range kept in the address, a link back to the opened chart).
+  "Who used how much" (`GET /v1/monitoring/runner-usage`) shows the hub's total as figures (people, core hours, mean cores, sessions, work VMs, who used most), then the ten people who used most in the hub's order (`?limit=10`), each named by the member list ("you" for oneself) with the hub's `share` as a bar, the core hours and the sessions and work VMs.
+  "Show all n" leads to the full list `/o/:org/monitoring/runner-usage` (list page `monitoring.runners`, read on while it is scrolled, search by name, order "used most" or, once everybody is loaded, by name, the range kept in the address, a link back to the opened chart).
   A span the hub names as `pending` is said in one sentence above the figures and above the full list: its use is still being computed and not yet in these figures (`monitoring.runners.pending`), as the hourly charts say theirs.
   View type of the UI health report: `monitoring.runners`.
   The client computes no figure: core hours are the hub's core-seconds shown in hours.
@@ -5311,15 +5383,15 @@ the client shows nothing of this section and sends no `handling`.
   When `proof` is `from_anchor` (ADR-063 §6), it says that the chain is provable without a gap from the signed anchor (its `seq` and `published_at`) on and before it only up to the anchor.
   Its re-check line then names the anchor's row as where re-checks start instead of row 1, next to the newest complete re-check as stored (which may have started before the anchor).
   An answer with an unknown `proof`, a `from_anchor` without a well-formed anchor or an anchor next to `full` is unavailable.
-- Task tab Audit: same view filtered by task.
-- The audit page with "Verify chain" and the task tab show the first ten rows each, and "Show all" leads to the list page (§12.3c C3), which keeps the filters.
-- Volume (ADR-086 §1): on the list page the rows are a windowed list (lists `audit` and `task.audit`): 100 rows at first, 50 more per
+- The page is the list page of the audit: its filters, "Verify chain" (an action on its own list) and every row the hub finds.
+- Task tab Audit: the newest ten rows of the task under the same filters, and "Show all" to `/o/:org/audit?task=…`, which keeps the filters; the hub's answer names no number of these rows, so the link has none.
+- Volume (ADR-086 §1): on the list page the rows are a windowed list (list `audit`): 100 rows at first, 50 more per
   move or loaded page, at most 100 rendered; the next page (hub cursor) is read while scrolling, when the window reaches
   the loaded end.
   An audit row is a heavy row (about 30 elements: the result's ring, the time with its exact-time control, the actor,
   the target with its short ID and copy control, the task, the device, the workgroup and "Details"), so the window is
   two pages of 50 (`MAX_ROWS` of `AuditView.tsx`, ADR-086 §1 "Weight, not only rows"): with 200 rendered the volume gate
-  measured 6 718 to 7 133 elements on `/o/:org/audit` and the task's tab "Audit", over the page budget of 6 000 (KOR-35).
+  measured 6 718 to 7 133 elements on `/o/:org/audit` and the task's former full tab "Audit", over the page budget of 6 000 (KOR-35).
   Task titles are pulled once per distinct task of
   the loaded rows and read, like agent names, with one selector per list; rows are memoized and never subscribe to
   the store themselves.
@@ -5678,9 +5750,10 @@ No page has a footer link to it: the app shell has no footer, and the footer of 
   asks it to update and renews the subscription (`skipWaiting` and `clients.claim`: a new build takes over at once).
   The push code and the settings section load on demand, outside the first load (§12.2).
 - Push notifications (03-api.md §4.9): switched on per browser in Settings → Push notifications, which asks the
-  browser's permission only on the person's click; the section lists every push subscription of the account from the
-  hub (rule E-50: the subscriptions are stored on agent.dfx.swiss, only the browser's consent is given on the device)
-  and removes any of them.
+  browser's permission only on the person's click; the section lists the first ten push subscriptions of the account from the
+  hub (`limit=10`; rule E-50: the subscriptions are stored on agent.dfx.swiss, only the browser's consent is given on
+  the device), and "Show all {n}" with the hub's total leads to every one of them, `/settings/preferences/push`; any of
+  them is removed in both places.
   On an iPhone, push works only in the app added to the home screen; the section says so in
   Safari.
   The worker turns the content-free payload into a fixed sentence in German or English, opens the task's page
@@ -7167,7 +7240,7 @@ A choice that can grow with the organization is no list but a searched field, on
   Every select of the web client whose options come from data or can be more than ten is a `PickerSelect`; a plain `<select>` is only for a closed set of at most ten.
 
 Each says how many entries match, names every chosen entry while it is searched - also one the search hides - and has no control for further entries: the search narrows them.
-The one dialog whose choices come from the hub page by page, the platform candidates of §7.3, keeps its own "Load more" below the `Picker`, and the search matches the loaded ones.
+The one dialog whose choices come from the hub page by page, the platform candidates of §7.3, reads the next page by itself while its search finds no more rows than the `Picker` shows; until the list is whole the note says that there are more and names no number.
 Enter in the search never sends the form around it, and Escape closes the choices of a `PickerSelect` before the dialog it stands in.
 
 Time is shown for people, never with milliseconds (rule [E-70](../KONZEPT.md#e-70), §12.3c C7,
@@ -7286,6 +7359,7 @@ of them (`14-community.md` §4.2).
   whether the platform holds a login at the log store, and the record of the workgroup's log queries newest first -
   per query its text, start, outcome, number of entries and task, never a log line (`GET /v1/workgroups/{wg}/logs`,
   paged with `before`; `PUT /v1/workgroups/{wg}/logs {enabled}`; `web/src/core/wg-settings/productionLogs.ts`).
+  The section shows the newest ten and "Show all {n}" with the hub's total to `/o/:org/w/:wg/settings/logs`, which reads on while it is scrolled.
   The
   answer also carries who released the workgroup and each query's time range, limit and direction; the agent tool
   shows them with `agent-platform wg logs --wg <id> [--on|--off|--before <next_before>] [--limit <n>]`.

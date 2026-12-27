@@ -1,5 +1,6 @@
 // Production logs of a workgroup in jsdom (ADR-775 section 3): the release state, the switch of the organization's
-// admins, the record of the log queries with "Load more", a hub without a login, and failed loads and changes.
+// admins, the newest ten log queries with the link to the list page of all of them, that page, which reads on by
+// itself, a hub without a login, and failed loads and changes.
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { createMemoryRouter, RouterProvider } from 'react-router-dom';
 import { describe, expect, it } from 'vitest';
@@ -37,6 +38,7 @@ function serveSettings(t: TaskWorld) {
 }
 
 const open = (t: TaskWorld) => mount(t, routes as never, `/o/${t.org}/w/${t.wg}/settings`);
+const openAll = (t: TaskWorld) => mount(t, routes as never, `/o/${t.org}/w/${t.wg}/settings/logs`);
 
 describe('production logs of a workgroup', () => {
   it('shows the release and the queries and lets an admin switch it', async () => {
@@ -52,8 +54,17 @@ describe('production logs of a workgroup', () => {
             configured: true,
             queries: [{ ...QUERY, attempt: 2 }],
             next_before: null,
+            total: 12,
           }
-        : { released, set_by: null, set_at: null, configured: true, queries: [QUERY], next_before: 'cursor' },
+        : {
+            released,
+            set_by: null,
+            set_at: null,
+            configured: true,
+            queries: [QUERY],
+            next_before: 'cursor',
+            total: 12,
+          },
     );
     t.client.on(`PUT /v1/workgroups/${t.wg}/logs`, (body) => {
       released = (body as { enabled: boolean }).enabled;
@@ -63,15 +74,36 @@ describe('production logs of a workgroup', () => {
     expect(await screen.findByTestId('wg-settings.logs.state')).toHaveTextContent('Not released');
     expect(screen.getAllByTestId('wg-settings.logs.query')).toHaveLength(1);
     expect(screen.getByTestId('wg-settings.logs.query')).toHaveTextContent('{app="api"} |= "error"');
-    readOn('wg-settings.logs.queries');
-    await waitFor(() => expect(screen.getAllByTestId('wg-settings.logs.query')).toHaveLength(2));
-    expect(screen.queryByTestId('wg-settings.logs.queries.older')).toBeNull();
+    // the settings ask for ten and lead to every one with the hub's number
+    expect(t.client.of(`GET /v1/workgroups/${t.wg}/logs`)[0]!.target).toContain('limit=10');
+    const all = screen.getByTestId('wg-settings.logs.newest.show-all');
+    expect(all).toHaveTextContent('Show all 12');
+    expect(all).toHaveAttribute('href', `/o/${t.org}/w/${t.wg}/settings/logs`);
     fireEvent.click(screen.getByTestId('wg-settings.logs.toggle'));
     await waitFor(() => expect(screen.getByTestId('wg-settings.logs.state')).toHaveTextContent('Released since'));
     expect(screen.getByTestId('wg-settings.logs.state')).not.toHaveTextContent('2026-12-07T12:00:00.000Z');
     expect(t.client.of(`PUT /v1/workgroups/${t.wg}/logs`)[0]!.body).toEqual({ enabled: true });
     fireEvent.click(screen.getByTestId('wg-settings.logs.toggle'));
     await waitFor(() => expect(screen.getByTestId('wg-settings.logs.state')).toHaveTextContent('Not released'));
+  });
+
+  it('lists every query on its own page, read on as it is scrolled', async () => {
+    const t = await taskWorld();
+    serveSettings(t);
+    t.client.on(`GET /v1/workgroups/${t.wg}/logs`, (_body, target) => ({
+      released: true,
+      set_by: null,
+      set_at: null,
+      configured: true,
+      queries: [target.includes('before=') ? { ...QUERY, attempt: 2 } : QUERY],
+      next_before: target.includes('before=') ? null : 'cursor',
+    }));
+    openAll(t);
+    expect(await screen.findAllByTestId('wg-settings.logs.query')).toHaveLength(1);
+    readOn('wg-settings.logs.all.rows');
+    await waitFor(() => expect(screen.getAllByTestId('wg-settings.logs.query')).toHaveLength(2));
+    expect(screen.queryByTestId('wg-settings.logs.all.rows.older')).toBeNull();
+    expect(screen.getByTestId('wg-settings.logs.all.back')).toHaveAttribute('href', `/o/${t.org}/w/${t.wg}/settings`);
   });
 
   it('shows a running query, a hub without a login and no switch for members', async () => {
@@ -119,10 +151,9 @@ describe('production logs of a workgroup', () => {
       if (pages > 1) throw new HubError('unavailable', 503);
       return { released: true, set_by: null, set_at: null, configured: true, queries: [QUERY], next_before: 'c' };
     });
-    open(t);
-    expect(await screen.findByTestId('wg-settings.logs.state')).toHaveTextContent('Released since');
-    await screen.findByTestId('wg-settings.logs.queries.older');
-    readOn('wg-settings.logs.queries');
+    openAll(t);
+    await screen.findByTestId('wg-settings.logs.all.rows.older');
+    readOn('wg-settings.logs.all.rows');
     expect(await screen.findByTestId('wg-settings.logs.failed')).toBeVisible();
     expect(screen.getAllByTestId('wg-settings.logs.query')).toHaveLength(1);
   });

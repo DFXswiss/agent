@@ -5,45 +5,36 @@
 // the invited person; the name is a `member.name` event for the invitation (ADR-073), shown in the list ("Invitation
 // for <name>") and – once the person joins with it – as the member's provisional name. Open invitations (checked
 // against the verified log) can be revoked; one whose account was meanwhile admitted directly is shown as settled with
-// one action to close it. Every user invitation shows where it stands (KOR-36) in the design's card table with its
-// row menu, read page by page (ADR-086 sections 1 and 2).
-import { TimeLabel } from '../../calm/TimeLabel';
+// one action to close it. The page shows the ten newest user invitations and where each stands (KOR-36,
+// `invite-list.tsx`) in the design's card table with its row menu, and the link to all of them.
 import '../../../core/i18n/lazy/members';
-import { useCallback, useId, useMemo, useState } from 'react';
+import { useId, useState } from 'react';
 import { type Access, type Role } from '../../../core/org/members';
 import {
   type CreatedInvite,
   createInvite,
   EXPIRY_HOURS,
   invitable,
-  inviteHints,
-  type InviteRow,
-  inviteStatuses,
-  type InviteStatusRow,
-  revokeInvite,
   USER_EXPIRY_HOURS,
 } from '../../../core/org/invites';
 import { actionErrorCode, keyRing } from '../../../core/org/batch';
 import { giveName } from '../../../core/org/names';
+import { PREVIEW } from '../../../core/org/pages';
 import { displayName } from '../../../core/account/genesis';
-import { personName } from '../../names/names';
-import { NameDialog } from './NameDialog';
 import type { OrgState } from '../../../core/log/state';
 import type { Directory } from '../../../core/tasks/directory';
 import { useI18n } from '../../i18n';
 import { useAppEnv } from '../../shell/context';
 import { Card } from '../../calm/Card';
 import { Info, InfoField } from '../../calm/Info';
-import { type Column, ResponsiveTable } from '../../calm/ResponsiveTable';
-import { RowMenu, type RowMenuItem } from '../../calm/RowMenu';
-import { useTableSort } from '../../calm/useTableSort';
+import { Overview } from '../../calm/Overview';
+import { ResponsiveTable } from '../../calm/ResponsiveTable';
 import { DialogActions } from '../../responsive/Sheet';
 import { AccessPicker } from './AccessPicker';
 import { BUTTON, FIELD, LABEL, PRIMARY } from './ActionDialog';
-import { sameValue, useRowWindow } from './lists';
+import { InviteFailure, statusAttributes, statusKey, useInviteStatuses } from './invite-list';
+import { sameValue } from './lists';
 import { PagedNotes } from './PagedNotes';
-import { usePagedList } from './usePagedList';
-import { WindowMoves } from './WindowMoves';
 import '../../../core/i18n/lazy/names';
 
 const clipboardWrite = (text: string) => navigator.clipboard.writeText(text);
@@ -248,214 +239,42 @@ export function InviteResult({ created }: { readonly created: CreatedInvite }) {
   );
 }
 
-interface StatusEntry {
-  readonly row: InviteStatusRow;
-  /** "Invitation for <name>" (or without a name) of an invitation that is not accepted. */
-  readonly invited: string;
-  /** The row's title, as the prototype's column "Invitation": "Invitation for <name>", for an accepted invitation the
-   *  name of the member who joined with it where the page knows it. */
-  readonly title: string;
-  /** Whether the invitation has a name (else it can be entered). */
-  readonly named: boolean;
-  /** The person who joined with it (`accepted`) or was admitted directly (`settled`). */
-  readonly joined: string;
-}
-
-const statusKey = (entry: StatusEntry) => entry.row.inviteId;
-const statusAttributes = (entry: StatusEntry) => ({
-  'data-testid': entry.row.status === 'accepted' ? 'members.invites.accepted' : 'members.invites.item',
-  'data-status': entry.row.status,
-});
-const hintKey = (row: InviteRow) => row.invite_id;
-const NO_HINTS: readonly InviteRow[] = [];
-
-/** The status of an invitation in words, as the prototype's column "Status" ("Accepted"): who joined only for a
- *  settled one, whose title names the invited person. */
-function statusText(t: (key: string, params?: Record<string, string>) => string, entry: StatusEntry): string {
-  const { status } = entry.row;
-  return status === 'settled'
-    ? t(`members.invites.status.${status}`, { name: entry.joined })
-    : t(`members.invites.status.${status}`);
-}
-
-/**
- * The user invitations and where each stands (KOR-36): the hub's list with its status, read page by page
- * (`usePagedList`, "Load more") and checked against the verified log, in the design's card table. The loaded range is
- * read again after a new invitation (`version`) and a revocation.
- */
-export function InviteStatuses({
-  org,
-  state,
-  version,
-  directory,
-}: {
+/** The ten newest user invitations and where each stands (KOR-36) in the design's card table, with the hub's total and
+ *  the link to all of them (`allTo`). They are read again after a new invitation (`version`) and a revocation. */
+export function InviteStatuses(props: {
   readonly org: string;
   readonly state: OrgState;
   readonly version: number;
   readonly directory: Directory;
+  readonly allTo: string;
 }) {
-  const { app } = useAppEnv();
-  const { t, error, locale } = useI18n();
-  const [failed, setFailed] = useState<string | null>(null);
-  const [revoking, setRevoking] = useState(false);
-  const [naming, setNaming] = useState<string | null>(null);
-  const [reload, setReload] = useState(0);
-  const read = useCallback((before: string | null) => inviteHints(app.tasks, org, before), [app, org]);
-  const list = usePagedList(read, hintKey, `${version}/${reload}`);
-  const revoke = useCallback(
-    (id: string) => {
-      setRevoking(true);
-      setFailed(null);
-      void revokeInvite(app.tasks, org, id)
-        .then(
-          () => setReload((n) => n + 1),
-          (failure: unknown) => setFailed(actionErrorCode(failure)),
-        )
-        .finally(() => setRevoking(false));
-    },
-    [app, org],
-  );
-  const hints = list.rows ?? NO_HINTS;
-  const rows = useMemo(() => inviteStatuses(state, hints), [state, hints]);
-  const entries = useMemo(
-    () =>
-      rows.map((row): StatusEntry => {
-        const named = directory.invitations.get(row.inviteId)?.name;
-        const invited =
-          named === undefined ? t('members.invites.for-unnamed') : t('members.invites.for', { name: named });
-        const member =
-          row.acceptedBy === undefined || !directory.members.has(row.acceptedBy)
-            ? null
-            : personName(t, directory, row.acceptedBy);
-        return {
-          row,
-          invited,
-          title: row.status === 'accepted' && member !== null ? t('members.invites.for', { name: member }) : invited,
-          named: named !== undefined,
-          joined: member ?? named ?? t('members.invites.someone'),
-        };
-      }),
-    [rows, directory, t],
-  );
-  const columns = useMemo(
-    (): readonly Column<StatusEntry>[] => [
-      {
-        id: 'invitation',
-        header: t('members.invites.column.invitation'),
-        kind: 'title',
-        sortable: true,
-        sortValue: (entry) => entry.title,
-        cell: (entry) => <span data-testid="members.invites.for">{entry.title}</span>,
-      },
-      {
-        id: 'status',
-        header: t('members.invites.column.status'),
-        kind: 'status',
-        sortable: true,
-        sortValue: (entry) => statusText(t, entry),
-        cell: (entry) => (
-          <span className="text-sm text-gray-600" data-testid="members.invites.status">
-            {statusText(t, entry)}
-          </span>
-        ),
-      },
-      {
-        id: 'expires',
-        header: t('members.invites.column.expires'),
-        kind: 'time',
-        sortable: true,
-        numeric: true,
-        sortValue: (entry) =>
-          entry.row.status === 'accepted' || entry.row.status === 'settled' ? null : Date.parse(entry.row.expires),
-        cell: (entry) =>
-          entry.row.status === 'accepted' || entry.row.status === 'settled' ? null : (
-            <TimeLabel at={Date.parse(entry.row.expires)} variant="until" testId="members.invites.expires" />
-          ),
-      },
-      {
-        id: 'menu',
-        header: t('members.column.actions'),
-        kind: 'menu',
-        cell: (entry) => {
-          if (entry.row.status === 'accepted') return null;
-          const items: RowMenuItem[] = [];
-          if (!entry.named && entry.row.status !== 'settled') {
-            items.push({
-              id: 'name',
-              label: t('names.give.open'),
-              onSelect: () => setNaming(entry.row.inviteId),
-              testId: 'members.invites.give-name',
-            });
-          }
-          items.push({
-            id: 'revoke',
-            label: entry.row.status === 'settled' ? t('members.invites.close') : t('members.invites.revoke'),
-            onSelect: () => revoke(entry.row.inviteId),
-            disabled: revoking,
-            danger: true,
-            testId: 'members.invites.revoke',
-          });
-          return <RowMenu name={entry.invited} items={items} testId="members.invites.menu" />;
-        },
-      },
-    ],
-    [t, revoking, revoke],
-  );
-  const sorted = useTableSort(columns, entries, { locale });
-  const window = useRowWindow(sorted.rows);
-  const code = failed ?? list.code;
-  const open = rows.filter((row) => row.status !== 'accepted').length;
+  const { t } = useI18n();
+  const { list, code, entries, columns, none, dialog } = useInviteStatuses({ ...props, limit: PREVIEW });
   return (
-    // no number beside the card's title: the invitations are read in pages (rule E-58)
-    <Card title={t('members.invites.title')} testId="members.invites">
-      {code !== null && (
-        <p role="alert" className="px-4 pb-2 text-sm text-red-800" data-testid="members.invites.error" data-code={code}>
-          {error(code).title}
-        </p>
-      )}
-      <PagedNotes list={list} note="members.invites.truncated" testId="members.invites" />
-      {list.rows !== null && !list.more && open === 0 && (
-        <p className="px-4 pb-4 text-sm text-gray-600" data-testid="members.invites.empty">
-          {t('members.invites.empty')}
-        </p>
-      )}
-      {entries.length > 0 && (
-        <ResponsiveTable
-          label={t('members.invites.title')}
-          columns={columns}
-          rows={window.rows}
-          limit={window.rows.length}
-          getKey={statusKey}
-          sort={sorted.sort}
-          onSort={sorted.onSort}
-          rowAttributes={statusAttributes}
-          // each hub page read builds every entry anew: a row whose content stayed renders not again
-          same={sameValue}
-          listId="members.invites"
-          testId="members.invites.rows"
-        />
-      )}
-      <div className="px-4 empty:hidden [&:not(:empty)]:pb-4">
-        <WindowMoves
-          window={window}
-          above="members.invites.above"
-          below="members.invites.more"
-          paging={list.paging}
-          testId="members.invites"
-        />
-      </div>
-      {naming !== null && (
-        <NameDialog
-          org={org}
-          subject={naming}
-          current=""
-          invite
-          onClose={() => {
-            setNaming(null);
-            setReload((n) => n + 1);
-          }}
-        />
-      )}
-    </Card>
+    <Overview total={list.total} more={list.more} allTo={props.allTo} testId="members.invites-list">
+      {/* no number beside the card's title: the link below the card names the hub's total (rule E-58) */}
+      <Card title={t('members.invites.title')} testId="members.invites">
+        <InviteFailure code={code} />
+        <PagedNotes list={list} note="members.invites.truncated" testId="members.invites" />
+        {none && (
+          <p className="px-4 pb-4 text-sm text-gray-600" data-testid="members.invites.empty">
+            {t('members.invites.empty')}
+          </p>
+        )}
+        {entries.length > 0 && (
+          <ResponsiveTable
+            label={t('members.invites.title')}
+            columns={columns}
+            rows={entries}
+            getKey={statusKey}
+            rowAttributes={statusAttributes}
+            // each hub page read builds every entry anew: a row whose content stayed renders not again
+            same={sameValue}
+            testId="members.invites.rows"
+          />
+        )}
+        {dialog}
+      </Card>
+    </Overview>
   );
 }

@@ -42,18 +42,31 @@ export class MailHub {
       if (match === null) return fallback(method, target, options);
       return this.handle(method, decodeURIComponent(match[1]!), options.body as Record<string, unknown>);
     };
-    t.client.on('GET /v1/me/mailboxes', () => ({
-      mailboxes: [...this.rows.entries()].map(([id, row]) => ({
-        id,
-        owner_id: t.me.id,
-        primary: row.primary,
-        version: row.version,
-        epoch: 1,
-        created_at: '2026-11-21T12:00:00.000Z',
-        updated_at: '2026-11-21T12:00:00.000Z',
-        use: row.use,
-      })),
+    t.client.on('GET /v1/me/mailboxes', (_body, target) => this.list(target));
+  }
+
+  /** Every mailbox; with `limit` one page of them with the total and the cursor (here the number of rows before it). */
+  private list(target: string) {
+    const mailboxes = [...this.rows.entries()].map(([id, row]) => ({
+      id,
+      owner_id: this.t.me.id,
+      primary: row.primary,
+      version: row.version,
+      epoch: 1,
+      created_at: '2026-11-21T12:00:00.000Z',
+      updated_at: '2026-11-21T12:00:00.000Z',
+      use: row.use,
     }));
+    const query = new URLSearchParams(target.split('?')[1] ?? '');
+    const limit = query.get('limit');
+    if (limit === null) return { mailboxes };
+    const start = Number(query.get('before') ?? 0);
+    const end = start + Number(limit);
+    return {
+      mailboxes: mailboxes.slice(start, end),
+      next_before: end < mailboxes.length ? String(end) : null,
+      total: mailboxes.length,
+    };
   }
 
   handle(method: string, id: string, body: Record<string, unknown>) {

@@ -670,7 +670,6 @@ function ModelsTable({
         columns={columns}
         rows={sorted.rows}
         getKey={modelKey}
-        limit={shown}
         sort={sorted.sort}
         onSort={sorted.onSort}
         testId="costs.models.table"

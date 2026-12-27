@@ -72,12 +72,12 @@
   "task.save": "Save",
   "company.column.account": "Account",
   "company.column.status": "Status",
-  "company.column.actions": "Actions",
   "company.status.default": "Default",
   "company.status.connected": "Connected",
   "company.status.unverifiable": "Not verifiable",
   "company.app.key.open": "New key",
   "company.close": "Close",
   "company.copy-command": "Copy command",
-  "company.copied": "Copied"
+  "company.copied": "Copied",
+  "company.sort.connected": "As connected"
 }
