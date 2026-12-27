@@ -11,8 +11,9 @@ hundredth, whose record is not written yet, and silent (`stale`) in every five h
 them - 5,000 in the reader's workgroups, 45,000 in the others, which the read must not touch (`on`) -, off for the
 others; `RUNS` runs of the tasks with the newest changes. The reader's workgroups all hold monitors, so none is left out
 early. The rows are inserted as the superuser without triggers: the membership log of thousands of workgroups is not
-what is measured, and the read takes its rights from the same tables. Every measured call goes through the auto-fix
-timing test's timer around the hub app's whole ASGI stack (`Timer`), and its maximum stays below 100 ms."""
+what is measured, and the read takes its rights from the same tables. Every call goes through the approval passkeys
+timing test's timer around the hub app's whole ASGI stack (`Timer`). Every request the test sends stays below 100 ms,
+also the single ones and the `WARM` ones the printed figures leave out (`Timer.over`)."""
 
 from __future__ import annotations
 
@@ -27,7 +28,7 @@ from agent_hub.db.pool import transaction
 from agent_hub.http import limits
 from agent_hub.monitor.routes import LIST_MAX
 from agent_hub.support import notify
-from tests.platform.hub.autofix.test_autofix_timing import BOUND_SECONDS, CALLS, WARM, Timer, figures
+from tests.platform.hub.auth.test_approval_passkeys_timing import BOUND_SECONDS, CALLS, WARM, Timer, figures
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.contexts.support import NOT_CONTRACT
 from tests.platform.hub.operations.support import Ops
@@ -118,16 +119,16 @@ def first_accesses(ops: Ops, timer: Timer, name: str, call: Callable[[], object]
     one row for the job."""
     ((before,),) = ops.desk.rows("SELECT count(*) FROM hub.support_access_due")
     gc.collect()
-    for n in range(WARM + CALLS):
-        if n == WARM:
-            timer.seen.clear()
+    start = len(timer.seen) + WARM
+    for _ in range(WARM + CALLS):
         ops.desk.execute("UPDATE hub.support_release SET granted_seq = granted_seq + 1")
         call()
-    assert len(timer.seen) == CALLS
+    measured = timer.seen[start:]
+    assert len(measured) == CALLS
     calls = before + WARM + CALLS
     assert ops.desk.rows("SELECT count(*) FROM hub.support_access") == [(calls * RELEASED,)]
     assert ops.desk.rows("SELECT count(*), min(cardinality(wg_ids)) FROM hub.support_access_due") == [(calls, RELEASED)]
-    return too_slow(name, timer.seen)
+    return too_slow(name, measured)
 
 
 def job_steps(ops: Ops) -> list[float]:
@@ -191,11 +192,12 @@ def test_the_list_over_thousands_of_workgroups_answers_every_call_within_100_ms(
         for _ in range(WARM):
             call(query, user)
         gc.collect()
-        timer.seen.clear()
+        start = len(timer.seen)
         for _ in range(CALLS):
             call(query, user)
-        assert len(timer.seen) == CALLS
-        return too_slow(name, timer.seen)
+        measured = timer.seen[start:]
+        assert len(measured) == CALLS
+        return too_slow(name, measured)
 
     queries = {**QUERIES, NEXT: {"limit": "10", "before": first["next_before"]}}
     over = {name: many(name, reader, query) for name, query in queries.items()}
@@ -210,4 +212,5 @@ def test_the_list_over_thousands_of_workgroups_answers_every_call_within_100_ms(
     over |= {f"support, {name}": many(f"support, {name}", person, query) for name, query in QUERIES.items()}
     over[FIRST] = first_accesses(ops, timer, FIRST, lambda: call({"limit": "10"}, person))
     over[TOLD] = job_steps(ops)
-    assert not any(over.values()), over
+    slow = timer.over()  # every request since the timer is in place, also the single ones and the warm ones
+    assert not (slow or any(over.values())), (slow, over)
