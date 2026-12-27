@@ -94,10 +94,8 @@ the two shapes of `PROCESSES`, through `RemoteServer.spawn` (`browser_live.spawn
 **Each call once.** The target runs a call ID once for the life of the placement: it keeps the result of the last
 `KEPT_CALLS` calls (returncode, truncation and output in a scratch file) and answers a repeated `call.open` of a known
 ID from it, so a lost answer or a broken stream never runs a command twice; the IDs of every call it ever ran stay
-known, and a repeated ID whose result was given up is refused `call_expired`, never run again. Results beyond
-`KEPT_BYTES` go as well, the oldest first, but never the newest nor one a stream is being answered from: that one goes
-once its answer is over. The source, on a broken stream, opens the stream again and repeats the call under the same ID
-(`RemoteShell`, at most `ATTEMPTS` times).
+known, and a repeated ID whose result was given up is refused `call_expired`, never run again. The source, on a broken
+stream, opens the stream again and repeats the call under the same ID (`RemoteShell`, at most `ATTEMPTS` times).
 
 **The target's scratch files** - the input of a call until it ran, its kept output - are sealed with the key of the
 placement's task (`agent_runner.sealfile`, ADR-776 section 2b): the target binds the scratch directory to the task,
@@ -105,7 +103,8 @@ opens each file it writes with the seal itself, and the VM's shell reads the inp
 leaves ciphertext only, and none of it opens once the task's wipe destroyed the key. While the directory is bound to no
 task - the wipe dropped the binding before the placement ended - every call is refused `call_refused`, so
 nothing is ever written in plaintext; a call taken before the wipe is refused too, once its input came or its kept
-output would be read.
+output would be read. Kept outputs beyond `KEPT_BYTES` go, the oldest first, but never the newest nor one that is being
+sent: that one goes once its answer is over. A call cancelled with its placement leaves no file.
 
 **Sealed end to end (rule E-67).** Each record is AES-256-GCM sealed with the placement's call key (`RecordSeal`, a
 fresh random nonce per record, the placement, the direction, the call ID and the number in the associated data). The
@@ -170,7 +169,7 @@ KEPT_CALLS = 1024
 """The results the target keeps for repeated call IDs (the newest; module docstring, "Each call once")."""
 KEPT_BYTES = 1024 * 1024 * 1024
 """The bytes the kept results of one placement may take on the target's disk; the newest one and one being answered stay
-beyond it (module docstring, "Each call once")."""
+beyond it (module docstring, "The target's scratch files")."""
 ATTEMPTS = 3
 """How often the source repeats one call over a new stream after the stream broke."""
 TIMEOUT_MAX = 3600.0
