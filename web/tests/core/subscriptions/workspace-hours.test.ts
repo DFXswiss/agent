@@ -56,7 +56,7 @@ const answer = {
 describe('the read of a workspace', () => {
   it('asks the hub for the organization and the span of the range in the hours of the viewer', async () => {
     expect(workspaceHoursTarget(ORG, { since: at('2026-12-02T06:30:00.000Z'), until: T, minute: 30 })).toBe(
-      `/v1/orgs/${ORG}/usage/hours?since=2026-12-02T06%3A30%3A00.000Z&until=2026-12-02T12%3A07%3A30.000Z&minute=30`,
+      `/v1/orgs/${ORG}/usage/hours?since=2026-12-02T06%3A30%3A00.000Z&until=2026-12-02T12%3A07%3A30.000Z&minute=30&partial=true`,
     );
     expect(workspaceHoursTarget('a/b', { since: T, until: T, minute: 0 })).toContain('/v1/orgs/a%2Fb/usage/hours?');
     const asked: string[] = [];
@@ -78,6 +78,24 @@ describe('the read of a workspace', () => {
     expect(asked.at(-1)).toBe(
       `GET ${workspaceHoursTarget(ORG, { since: at('2026-12-02T11:00:00.000Z'), until: T, minute: 0 })}`,
     );
+  });
+
+  it('asks an older hub, which refuses `partial`, once more without it', async () => {
+    const asked: string[] = [];
+    const context = {
+      client: {
+        request: async (_method: string, target: string) => {
+          asked.push(target);
+          if (target.includes('partial=')) throw new HubError('request_invalid', 400);
+          return answer;
+        },
+      },
+    } as never;
+    const span = { since: at('2026-12-02T11:00:00.000Z'), until: T, minute: 0 };
+    const found = await loadWorkspaceHours(context, ORG, historyRange('1h'), T, () => 0);
+    expect(found).toEqual({ ...parseWorkspaceHours(answer), prepared: true });
+    expect(asked).toEqual([workspaceHoursTarget(ORG, span), workspaceHoursTarget(ORG, span, false)]);
+    expect(asked[1]).not.toContain('partial');
   });
 
   it("orders the hours oldest first and every line with them, keeping the hub's totals", () => {
@@ -164,6 +182,12 @@ describe('the read of a workspace', () => {
     ]);
   });
 
+  it('says whether the hub summed every hour; an older hub, which sends nothing, did', () => {
+    expect(parseWorkspaceHours(answer).prepared).toBe(true);
+    expect(parseWorkspaceHours({ ...answer, prepared: true }).prepared).toBe(true);
+    expect(parseWorkspaceHours({ ...answer, prepared: false }).prepared).toBe(false);
+  });
+
   it('knows every access kind of the hub', () => {
     expect(ACCESS_KINDS).toEqual(['pool', 'shared', 'own_subscription', 'own_key', 'platform', 'unknown']);
     for (const category of ACCESS_KINDS) {
@@ -182,6 +206,8 @@ describe('the read of a workspace', () => {
       { ...answer, categories: {} },
       { ...answer, total: -1 },
       { ...answer, total: 1.5 },
+      { ...answer, prepared: null },
+      { ...answer, prepared: 0 },
       { ...answer, hours: [{ start: 'never', tokens: 1 }] },
       { ...answer, hours: [{ start: 7, tokens: 1 }] },
       { ...answer, hours: [null] },

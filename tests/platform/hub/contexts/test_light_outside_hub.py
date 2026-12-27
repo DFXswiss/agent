@@ -224,7 +224,7 @@ def test_the_read_outside_shares_the_readers_rate_guard(monkeypatch: pytest.Monk
     made = SimpleNamespace(guard=object())
     monkeypatch.setattr(github_access, "client_for", lambda _config, *, outside: made if outside else None)
     shared = object()
-    switches = features.Switches("local", frozenset(features.FEATURES)) if on else HUB_OFF
+    switches = features.Switches("local", frozenset(features.FEATURES)) if on else OUTSIDE_OFF
     found = reader.Reader(app=cast(Any, SimpleNamespace(guard=shared)))
     try:
         client = found._outside(SimpleNamespace(config=SimpleNamespace(features=switches)))

@@ -41,6 +41,7 @@ from __future__ import annotations
 import hmac
 import ipaddress
 import secrets
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any, cast
@@ -779,6 +780,13 @@ def _time(value: datetime | None) -> str | None:
     return None if value is None else format_time(value)
 
 
+LISTED_COLUMNS = (
+    "id, state, label_ct, created_at, confirmed_at, claimed_at, last_used_at, revoked_at, expires_at,"
+    " replaces, remote, own_identity, held_identity, gen, revoked_reason, kem_pub, sig_pub, cert, session_id"
+)
+"""The columns `listed` reads, also of the paged list (`agent_hub.agents.listing`)."""
+
+
 def list_agents(connection: Connection, user: UUID, now: datetime) -> list[dict[str, Any]]:
     """The user's agents, newest first; an unclaimed one past its deadline is `expired`; `remote` for one paired from
     another computer (the web client's banner, ADR-067 section 4.4); `own_identity`, `held_identity` (it held a copy
@@ -786,12 +794,13 @@ def list_agents(connection: Connection, user: UUID, now: datetime) -> list[dict[
     clients add the active agent to a log that does not name it yet, ADR-082 section 4), `revoked_reason` and
     `session_id` (the orchestrator session of stage b, null until then)."""
     rows = connection.execute(
-        "SELECT id, state, label_ct, created_at, confirmed_at, claimed_at, last_used_at, revoked_at, expires_at,"
-        " replaces, remote, own_identity, held_identity, gen, revoked_reason, kem_pub, sig_pub, cert, session_id"
-        " FROM hub.agent WHERE user_id = %s"
-        " ORDER BY created_at DESC, id DESC",
-        (user,),
+        f"SELECT {LISTED_COLUMNS} FROM hub.agent WHERE user_id = %s ORDER BY created_at DESC, id DESC", (user,)
     ).fetchall()
+    return listed(rows, now)
+
+
+def listed(rows: Sequence[Sequence[Any]], now: datetime) -> list[dict[str, Any]]:
+    """The agents of rows of `LISTED_COLUMNS` as the list shows them (`list_agents`)."""
     agents = []
     for row in rows:
         agent_id, state, label_ct, created, confirmed, claimed, used, revoked, expires, replaces, remote = row[:11]

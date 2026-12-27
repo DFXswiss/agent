@@ -708,6 +708,9 @@ Steps (each idempotent):
   `Agent-Device-Name` (percent-encoded UTF-8; left out when nothing is known), `03-api.md` §6.2.
   It is the proposal
   for the device's label; the hub sees it in plaintext like `os` and `arch` (`04-crypto.md` §7).
+- Host name (`agent_runner.hardware.this_host_name`, ADR-3033, read again on every connect so a renamed computer shows its new name): the first label of the host name, without the domain, never `localhost` and never empty.
+  It goes with every upgrade request as the header `Agent-Host-Name` (percent-encoded UTF-8; left out when no host name is known or it cannot be read), `03-api.md` §6.2.
+  The runner decides nothing by it (E-76): it is the device's display name only, and devices stay interchangeable (E-78).
 - Every hub response is verified against the pinned hub key (`agent-response-v1`); verification failure =
   transport error (retry), never acted upon.
 
@@ -5790,8 +5793,9 @@ A new need of sessions is checked against this rule before a VM tool is offered 
 - **Execution** (`loki.executors`): `POST /v1/device/loki/query` `{operation_id, session_id, attempt, params}`; the
   hub's `{outcome: "ok", result}` is the result, its `{outcome: "failed", code, message, retryable}` the failure; at
   `{outcome: "pending"}` (the runner announces `loki.pending`, ADR-1191) the query runs at the hub and the executor asks
-  again with the same body every 0.25 s, also after an ask the hub did not answer; all of it ends after 40 s, also inside an ask under way
-  (`timeout`, retryable; `hub_unreachable`, retryable, when the hub answered no further ask); an
+  again with the same body every 0.25 s, also after an ask the hub did not answer; all of it ends after 40 s, also
+  inside an ask under way, as `timeout` when the hub answered at least one of the further asks and as
+  `hub_unreachable` when it answered none of them, both retryable; an
   answer outside the contract is `upstream_error`; a hub that cannot be reached or answers `429`/`5xx` is
   `hub_unreachable`, retryable; any other refusal of the hub (`404` for an operation it does not know of this
   device's session, `400`, `403`) is `upstream_error` naming the hub's code, not retried.

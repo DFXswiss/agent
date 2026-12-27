@@ -21,10 +21,13 @@ from typing import Any
 from uuid import UUID
 
 import psycopg
+from pydantic import ValidationError
 
 from agent_hub.http.context import HubContext
 from agent_hub.orchestration.holder import Holder
 from agent_hub.orchestration.store import Lead, Target, held, leads_of
+from agent_hub.workflowruns.models import RunRequest
+from agent_hub.workflowruns.target import pulls_of
 
 Connection = psycopg.Connection[Any]
 _UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
@@ -118,6 +121,20 @@ def _body_pull(_connection: Connection, request: Request) -> list[Target]:
     return _pull(body.get("repo"), body.get("number")) if isinstance(body, dict) else []
 
 
+def _body_run(connection: Connection, request: Request) -> list[Target]:
+    """The open pull request whose branch a start names or the run of a re-run tested."""
+    org = _task(request[0].get("org"))
+    try:
+        body = RunRequest.model_validate(request[1])
+    except ValidationError:
+        return []
+    if not org or org[0].task is None:
+        return []
+    repo = body.repo.lower()
+    numbers = pulls_of(connection, org[0].task, repo, branch=body.branch, run_id=body.run_id)
+    return [target for number in numbers for target in _pull(repo, number)]
+
+
 def _body_task(_connection: Connection, request: Request) -> list[Target]:
     return _task(request[1].get("task_id")) if isinstance(request[1], dict) else []
 
@@ -169,6 +186,7 @@ GUARDED: Mapping[tuple[str, str], Named] = {
     ("POST", "/v1/tasks/{task}/worklogs"): _path_task,
     ("POST", "/v1/tasks/{task}/worklogs/{worklog}/void"): _path_task,
     ("PUT", "/v1/orgs/{org}/pulls/{owner}/{name}/{number}/auto-fix"): _path_pull,
+    ("POST", "/v1/orgs/{org}/workflow-run-requests"): _body_run,
     ("POST", "/v1/workgroups/{wg}/ci-starts"): _body_pull,
     ("POST", "/v1/workgroups/{wg}/merge-requests"): _body_pull,
     ("POST", "/v1/workgroups/{wg}/merge-requests/{request}/cancel"): _path_request,

@@ -643,8 +643,11 @@ agent-platform task overview --overview stalled    # idle tasks whose agent anno
 **Reaching another person** (a question, an agreement, a hand-over): capture a task for that person; the platform
 tells them at once (notification, "Waiting for me" on "Tasks") and they answer on the task's whiteboard or
 complete the task.
-Read the answer here; never use GitHub comments to reach a person – GitHub carries only review
-findings and decisions about the content of a pull request.
+Read the answer here; never use GitHub comments to reach a person.
+What a session found about a pull request is a note on that pull request's page of the platform (the operation
+`pull.note`, [ADR-2925](../../docs/platform/adr/2925-notes-about-a-pull-request-stay-on-the-platform.md)), not a comment
+on GitHub; `agent-platform api GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}/notes` reads the clear facts of the notes,
+and `task prompt` tells the pull request's task what your user's own agent found.
 
 ```sh
 agent-platform task capture --wg <wg_id> --title "Which release window suits you?" --assignee <user_id> --description -
@@ -1224,7 +1227,9 @@ the task's agent exactly as the web shows it - the hub derives it (`agent_state`
 `question` for a person, `merge` when all its open pull requests are finished and wait for a person's merge, `pull` when
 one of them lacks something else, waiting for the `assigned` person, `starting`, `failed`, `paused`, `closed`, `none`
 started; null while the hub has sent no attention record; for `pull` the field `agent_reason` names what is missing for the
-pull request furthest from its merge: `pull_draft`, `pull_conflict`, `pull_checks_red`, `pull_review_defects`,
+pull request furthest from its merge: `pull_late_` and the cause (the hub did not start its review or light checks in
+time, an error of the hub: `silent`, `change_unread`, `merge_unknown`, `carry_pending`, `light_missing`,
+`review2_unread`), `pull_draft`, `pull_conflict`, `pull_checks_red`, `pull_review_defects`,
 `pull_review_missing`, `pull_checks_missing`, `pull_checks_running`, `pull_person`, `pull_held`, `pull_undecided`,
 `pull_unread`, or `pull_hub_merge` when the hub merges it by itself) -, the record's next step (`next_action`:
 `answer`, `approve`, `connect`, `assign`, `model`, `continue`, `consent`, `retry`, `urgency`, or null), the step of a
@@ -1392,6 +1397,25 @@ Start heavy checks only on your user's explicit order: an agent acting as a sess
 ```
 agent-platform pr ci-start <owner>/<name>#<n> --head <sha> --check <check>  # start the named checks of exactly that head (no --check: every heavy check); --wg <wg_id>
 agent-platform pr ci-starts <owner>/<name>#<n>                              # one page of the starts with their state and reason; --before <start> for older ones
+```
+
+**Start and re-run GitHub workflows** (contracts/changes/WORKFLOW-RUNS.md): `workflow-run start` has the hub start a permitted workflow, `workflow-run rerun` has it run a finished run again (the failed jobs; `--all`: every job).
+Use them for what a task cannot start itself: a missing heavy suite on the head of develop, staging or main, or a red run there whose cause is gone.
+`workflow-run list` shows which workflows of a repository are permitted on which branches (`pull`: the branch of an open pull request) and the newest runs the hub keeps.
+No workflow whose name holds deploy, release, prd, prod, production or publish is ever permitted.
+On develop, staging and main you need your user's admin right in the organization; on the branch of a pull request write rights in a workgroup of its task are enough.
+On the branch of a pull request nothing starts or runs again before a clean Review 1 of its current head (`review1_missing`), nor while another orchestrator of your user leads the pull request (`led_by_other`).
+One heavy run at a time holds a branch, whoever started it: a second one is refused (`run_active`) with the `run_id` or the `request` in its way; wait for its end instead of asking again and again.
+`runs_unknown` means that the hub's copy of the runs is not current, `head_unknown` the same of the pull request, and `not_the_head` that its head moved: ask again later.
+A re-run keeps the inputs of its run: one the hub cannot vouch for is refused (`inputs_unknown`), so start the workflow anew.
+The hub stores a request at once and sends it within seconds, at most once: `workflow-run show` tells `queued`, `sent` with the run, `refused` with the reason, or `unsettled` (GitHub may have started it: look at `workflow-run list` before you ask anew).
+Your user's local agents and hosted orchestrator have these commands alike; an agent acting as a session of a task is refused (`mode_needs_instruction`).
+
+```
+agent-platform workflow-run list --repo <owner>/<name> --branch develop     # permitted workflows with their branches, the newest kept runs; --org <org_id>
+agent-platform workflow-run start --repo <owner>/<name> --workflow platform-web.yml --branch develop  # one start; --key <key> repeats a request, --org <org_id>
+agent-platform workflow-run rerun --repo <owner>/<name> --run <run_id>      # the failed jobs of a finished run again; --all: every job
+agent-platform workflow-run show <request_id>                               # state, reason and the run it made
 ```
 
 ```

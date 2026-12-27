@@ -110,6 +110,9 @@ CONTENT: dict[str, frozenset[str]] = {
     # a device's hardware name its runner proposes (model and chip, maker and model, else the host name; 04-crypto.md
     # section 7): words with spaces, never a label (labels are sealed in `device.profile`)
     "hardware": frozenset({"text"}),
+    # the host name of a platform device (its first label, ADR-3033; 04-crypto.md section 7): one word that may hold
+    # letters outside ASCII, never a label (labels are sealed in `device.profile`); never stored for an org device
+    "host": frozenset({"text"}),
     # the name of an ignored entry of a core repository's lists - a test run or an endpoint -, in the clear so that a
     # page shows who repairs it (ADR-2778; 04-crypto.md section 7): words with spaces
     "entry": frozenset({"text"}),
@@ -181,12 +184,14 @@ central_credential: credentials | id:uuid owner_id:uuid kind:code version:number
 dedupe_slot: operations | wg_id:uuid epoch:number tag:code operation_id:uuid expires_at:time
 entry_repair: operations | org_id:uuid repo_id:uuid list:code entry:entry task_id:uuid number:number
   asking_task_id:uuid operation_id:uuid assigned_at:time
+pull_note: operations | id:uuid org_id:uuid wg_id:uuid repo_id:uuid pull_id:uuid number:number class:code head_sha:code
+  session_id:uuid task_id:uuid at:time told_task_id:uuid delivered_at:time delivered_by:uuid delivered_session:uuid
 device: logs | id:uuid@ids kind:code kem_pub:bytes sig_pub:bytes owner_org:uuid state:code enrolled_at:time
   certified_seq:number agent_version:code@metrics os:code@metrics arch:code@metrics capacity:json@metrics
   updated_at:time features:codes@metrics offline_since:time@metrics name_hint:hardware@metrics
   placement_paused_at:time@placement placement_paused_by:uuid@placement placement_pause_reason:operator@placement
   load_score:number@metrics load_measured_at:time@metrics placement_paused_release:code@placement
-  runner_commit:code@metrics
+  runner_commit:code@metrics host_name:host@metrics
 device_enrollment: logs | invite_id:code device_id:uuid request:json created_at:time certified_at:time
 device_load: metrics | device_id:uuid measured_at:time cpu_use_pct:number memory_use_pct:number score:number
 device_presence: metrics | device_id:uuid hub_instance:code connected_at:time last_heartbeat_at:time
@@ -257,6 +262,7 @@ metric_sample: metrics | entity_kind:code entity_id:code ts:time device_id:uuid 
   load1:number cpu_probe:code
 job_memory: metrics | device_id:uuid job_id:code run_id:code workvm_id:code session_id:uuid started_at:time
   ended_at:time interval_ms:number step_ms:number peak_bytes:number oom_kills:number samples:json received_at:time
+  disk:json
 notification: notifications | id:uuid recipient_id:uuid kind:code org_id:uuid wg_id:uuid task_id:uuid ref:code
   created_at:time read_at:time
 operation: operations | id:uuid org_id:uuid wg_id:uuid task_id:uuid session_id:uuid device_id:uuid actor_id:uuid

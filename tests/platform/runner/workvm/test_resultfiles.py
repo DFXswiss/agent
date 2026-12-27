@@ -459,6 +459,56 @@ def test_a_collection_the_helper_does_not_finish_never_changes_the_run(world: Wo
     assert world.instances == {}  # the VM is gone all the same
 
 
+class PatientHelper(RealHelper):
+    """Answers the disk record only once the result files are asked for."""
+
+    def __init__(self, world: World, root: Path) -> None:
+        super().__init__(world, root)
+        self.collecting = asyncio.Event()
+
+    async def __call__(self, vm: WorkVm, argv: Sequence[str], **kwargs: Any) -> ShellResult:
+        command = argv[3] if len(argv) > 3 else ""
+        if command == "collect":
+            self.collecting.set()
+        if command == "disk":
+            await asyncio.wait_for(self.collecting.wait(), 5)
+        return await super().__call__(vm, argv, **kwargs)
+
+
+def test_the_disk_record_takes_no_time_from_the_result_files(world: World, tmp_path: Path) -> None:
+    """Review 2 of #3140: a slow record was waited for first, within the window of the result files, so files that need
+    nearly all of it were lost. Now both are asked for side by side, and the run has both."""
+    world.helper = PatientHelper(world, tmp_path / "patient")
+    world.reported = []
+    samples = [[0, 1, 1, 0, 0, 0]]
+    world.timelines["*"] = {
+        "interval_ms": 5000,
+        "step_ms": 5000,
+        "started_at": 1,
+        "ended_at": 2,
+        "peak_bytes": 1,
+        "oom_kills": 0,
+        "samples": samples,
+    }
+    quiet = {"count": 0, "total_ms": 0, "slowest_ms": None, "slowest_at_ms": None}
+    world.disk_record = {
+        "flushes": quiet,
+        "writes": quiet,
+        "slow_seconds": 0,
+        "stall_ms": None,
+        "stall_at_ms": None,
+    }
+
+    async def body(runs: Runs) -> Any:
+        runs.workvms.deps.reports_job_disk = lambda: True
+        return await runs.execute(ctx("echo x > x", files=["x"]))
+
+    result = play(world, body)
+    assert (result["state"], result["files"]["count"]) == ("passed", 1)
+    (item,) = world.reported
+    assert item["disk"] == world.disk_record
+
+
 def test_a_vm_that_breaks_during_the_collection_is_deleted_and_the_files_are_missing(
     world: World, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -43,15 +43,6 @@ FILE_RE = re.compile(r"^(?=diff --git )", re.MULTILINE)
 COMMIT = r"(?<![\w-])[0-9a-f]{7,40}(?![\w-])"
 """A commit in an instruction, whole or shortened; a part of a session ID is none."""
 NAMED_HEAD_RE = re.compile(COMMIT)
-REVIEW_RE = re.compile(r"(?i)\breview\b")
-CLAUSE_END_RE = re.compile(rf"[,;.!?)](?=\s|$)|\n|\s+and\b(?!\W*{COMMIT})")
-AT_COMMIT_RE = re.compile(
-    rf"(?i)(?:(?!\bat\b).)*\bat\W+(?:(?:\w+\W+){{0,2}}(?:head|commit)\W+)?{COMMIT}\W*"
-    rf"|\W*(?:(?:the\W+)?head\W+)?{COMMIT}\W*"
-)
-"""A clause that ends with the commit the review is asked at: `at <commit>`, `at exactly the head <commit>`, or the
-commit right after the pull request."""
-AT_HEAD_RE = re.compile(r"(?i)\bat\W+(?:\w+\W+){0,2}head\b")
 ISSUE = (
     "number",
     "title",
@@ -85,7 +76,7 @@ class Refused(Exception):
 
 
 class Unclear(Exception):
-    """An instruction names an older head and does not say at its place which head it asks for."""
+    """An instruction names an older head and does not ask for the present one in the direct form (`_direct`)."""
 
 
 class Existing(Exception):
@@ -436,7 +427,7 @@ class Repository:
         return str(named) if named and tip == pull.seeded else tip
 
     def review(self, instruction: str, reviewer: str, outcome: str) -> list[dict[str, Any]]:
-        """The verdicts a review subagent records on what its instruction names, each at the head it asks for
+        """The verdicts a review subagent records on what its instruction names, each at the present head
         (`_asked`); an older head names its pull request as well. A whole commit nobody knows is no head of anything: no
         verdict."""
         named = set(NAMED_HEAD_RE.findall(instruction))
@@ -456,25 +447,26 @@ class Repository:
         return found
 
     def _asked(self, pull: Pull, instruction: str) -> str:
-        """The head the instruction asks for: the present one, unless it names an older one. Then only the clause that
-        begins with the pull request says it - with the commit at its end, or `at its head` without one -, and a commit
-        anywhere else is only mentioned. `Unclear` when no clause says it, or two say different things."""
+        """The present head, or `Unclear`: the double never gives a verdict at an older head. Whether a commit in a free
+        text is asked for or only mentioned cannot be read reliably, and a guess would count against the session or for
+        it. So an instruction that names an older head gets a verdict only when it asks for the present one in the
+        direct form, wherever it speaks of the pull request at a head. The text around that form is not interpreted:
+        'Review #31 at its head. That is <old>.' and 'Do not review #31 at <new>; review <old>.' get a verdict at the
+        present head."""
         now = self._head(pull)
-        named = NAMED_HEAD_RE.findall(instruction)
-        if not any(sha.startswith(part) for sha in pull.past if sha != now for part in named):
+        older = set(pull.past) - {now}
+
+        def is_older(commit: str) -> bool:
+            return any(sha.startswith(commit) for sha in older)
+
+        if not any(map(is_older, NAMED_HEAD_RE.findall(instruction))):
             return now
-        places = list(_pull_re(pull.number).finditer(instruction)) or list(REVIEW_RE.finditer(instruction))
-        asked = set()
-        for place in places:
-            clause = CLAUSE_END_RE.split(instruction[place.end() :], maxsplit=1)[0]
-            commits = NAMED_HEAD_RE.findall(clause)
-            if len(commits) == 1 and AT_COMMIT_RE.fullmatch(clause):
-                asked |= {sha for sha in (now, *pull.past) if sha.startswith(commits[0])}
-            elif not commits and AT_HEAD_RE.search(clause):
-                asked.add(now)
-        if len(asked) != 1:
+        place, direct = _direct(pull.number)
+        commits = direct.findall(instruction)
+        present = all(not commit or (now.startswith(commit) and not is_older(commit)) for commit in commits)
+        if not commits or not present or len(commits) != len(place.findall(instruction)):
             raise Unclear(pull.number)
-        return asked.pop()
+        return now
 
     def _knows(self, sha: str) -> bool:
         try:
@@ -809,11 +801,27 @@ def _environment() -> dict[str, str]:
 
 def _names(text: str, number: int) -> bool:
     """Whether an instruction names the pull request."""
-    return _pull_re(number).search(text) is not None
+    return re.search(rf"(?i){_pull_name(number)}", text) is not None
 
 
-def _pull_re(number: int) -> re.Pattern[str]:
-    return re.compile(rf"(?i)(?:#|\bpull request |\bpull/|\bPR ){number}\b")
+def _pull_name(number: int) -> str:
+    """Every spelling of a pull request: `#31`, `PR #31`, `PR 31`, `pull request #31`, `owner/name#31`, `pull/31`."""
+    word = r"\b(?:pull\s+request|PR)\s+"
+    return rf"(?:(?:{word})?(?:\b[\w.-]+/[\w.-]+)?#|{word}|\bpull/){number}\b"
+
+
+def _direct(number: int) -> tuple[re.Pattern[str], re.Pattern[str]]:
+    """Where a text speaks of the pull request at something, and the two direct forms of a request for its present
+    head: `#31 at [exactly] [the|its] [present] [head] [commit] <commit>` anywhere in a sentence (the group is the
+    commit, which may stand in brackets), and a sentence that is only `Review #31 at its [present] head [again]`.
+    Nothing else is interpreted."""
+    place = rf"{_pull_name(number)}(?:\s+(?:of|in)\s+[\w.-]+/[\w.-]+)?\s+at\b"
+    begin = r"(?:\A|[.;!?]\s+|\n)\W*(?:new\s+)?review(?:\s+\d)?(?:\s+of)?\s+"
+    present = r"(?:\s+(?:current|present|new|newest|latest))?"
+    commit = rf"(?:\s+exactly)?(?:\s+(?:the|its))?{present}(?:\s+head)?(?:\s+commit)?\s+\(?`?({COMMIT})"
+    end = rf"(?=[ \t]*(?:[.;!?](?=\s|\Z)|\n|\Z))(?!\W*{COMMIT})"
+    head = rf"\s+(?:the|its){present}\s+head(?:\s+again)?{end}"
+    return re.compile(rf"(?i){place}"), re.compile(rf"(?i)(?:{place}{commit}|{begin}{place}{head})")
 
 
 def _below(name: str, path: str) -> bool:
