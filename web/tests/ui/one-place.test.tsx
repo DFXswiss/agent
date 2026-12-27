@@ -7,6 +7,7 @@
 // - every view below is rendered by its one module only (`VIEWS`); a view component rendered by several modules is
 //   named with the reason in `SHARED` (the same place at another scope, or a building block that shows nothing of its
 //   own), or as a kept overlap in `KEPT` – a new second rendering fails here until it is removed or named;
+// - a figure that is no component of its own is shown by its one module only (`FIGURES`);
 // - a link to the one place of a view comes only from the places listed in `LINKS` (literal paths, the paths of the
 //   link helpers and the settings pages named through `pagePath`).
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
@@ -222,6 +223,14 @@ const VIEWS: Readonly<Record<string, string>> = {
   // and the responsible person
   GlanceWaiting: 'src/ui/screens/task/TaskScreen.tsx',
   PullCard: 'src/ui/screens/task/glance/GlancePullsScreen.tsx',
+};
+
+/** Figures that are no component of their own, by the name of their label and test id, with the one module that shows
+ *  them (`<name>` or its value text `<name>.value`). */
+const FIGURES: Readonly<Record<string, string>> = {
+  // the work VM jobs stored before work VMs stopped being logged (ADR-3022): their number by result and run time for a
+  // whole task, in the summary of its tab "Consumption" only
+  'consumption.jobs': 'src/ui/task-tabs/consumption/ConsumptionTab.tsx',
 };
 
 /** Row components that a list renders through its `Row` prop, with the one module that passes them. */
@@ -1265,6 +1274,17 @@ describe('every view in one place', () => {
         .map((file) => file.path)
         .join();
     expect(Object.entries(ROWS).filter(([name, module]) => passers(name) !== module)).toEqual([]);
+  });
+
+  it('shows each figure without a component of its own in its one module only', () => {
+    for (const [name, module] of Object.entries(FIGURES)) {
+      const named = [name, `${name}.value`].flatMap((key) => [`'${key}'`, `"${key}"`]);
+      const shown = FILES.filter((file) => named.some((literal) => file.text.includes(literal)));
+      expect(
+        shown.map((file) => file.path),
+        name,
+      ).toEqual([module]);
+    }
   });
 
   it('keeps the overlapping views of ADR-642 section 6 at their named places', () => {
