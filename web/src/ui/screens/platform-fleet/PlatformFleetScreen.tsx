@@ -64,6 +64,7 @@ import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { meOrgs } from '../../../core/account/session';
 import { SEARCH_KEY, searchMatches } from '../../../core/calm/query';
 import { netRates } from '../../../core/monitoring/overview';
+import { labelUnnamedDevicesOnce } from '../../../core/org/device-names';
 import { DEVICE_PROFILE, memoryFigures } from '../../../core/org/devices';
 import type { DeviceRunnerVersion } from '../../../core/org/runner-version';
 import {
@@ -95,6 +96,7 @@ import {
   type DeviceSort,
   fleetCounts,
   groupNeedsAttention,
+  hardwareHint,
   hostValues,
   NUMERIC_SORTS,
   vmCount,
@@ -160,13 +162,19 @@ const MAIN = PAGE;
 const LINK = 'inline-flex min-h-11 min-w-0 items-center font-medium text-blue-800 underline [overflow-wrap:anywhere]';
 const FLEET = '/platform/fleet';
 
-/** Verifies the log of one of the admin's orgs and reads its names once (renders nothing). */
+/** Verifies the log of one of the admin's orgs, reads its names once and labels its devices without a label once
+ *  (`device-names.ts`, ADR-3033; a static import of this lazy screen, since the release build admits no unchecked
+ *  `import()`; a failure is tried at the next open) (renders nothing). */
 function NameSource({ org }: { readonly org: string }) {
   const { app } = useAppEnv();
   const verified = useStore((state) => orgEntry(state.orgs, org).log !== null, app.store);
   useEffect(() => {
-    if (!verified) app.tasks.refreshLog(org).catch(() => false);
-    else pullOnce(app.tasks, org, org, { kinds: NAME_KINDS }).catch(() => 0);
+    if (!verified) {
+      app.tasks.refreshLog(org).catch(() => false);
+      return;
+    }
+    pullOnce(app.tasks, org, org, { kinds: NAME_KINDS }).catch(() => 0);
+    void labelUnnamedDevicesOnce(app.tasks, org);
   }, [app, org, verified]);
   return null;
 }
@@ -385,8 +393,9 @@ function useDeviceItems(fleet: Fleet | null, names: KnownNames): readonly Device
         shown.number === null
           ? base
           : t('platform-fleet.device.name-number', { name: base, number: units.number(shown.number) });
-      const hint = device.name_hint?.trim() ?? '';
-      // the hardware model below the name, where the name does not already say it
+      // the hardware model below the name, where the name does not already say it; a hardware name that is
+      // only the host name (ADR-3033) is no hardware, so the name stands once
+      const hint = hardwareHint(device)?.trim() ?? '';
       const model =
         hint !== '' && !(shown.base ?? '').toLocaleLowerCase(locale).includes(hint.toLocaleLowerCase(locale))
           ? hint

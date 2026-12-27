@@ -22,7 +22,7 @@ from agent_hub.release.record_status import CONTEXTS, Result, StatusWriter
 from tests.platform.hub.contexts.support import Checkpoints
 from tests.platform.hub.merging.support import repo_id, set_pull
 from tests.platform.hub.release.support import HEAD, NUMBER
-from tests.platform.hub.release.test_release_reviews import MINUTE, NEXT, RELEASE, SECURITY, Page
+from tests.platform.hub.release.test_release_reviews import MINUTE, NEXT, RELEASE, SECURITY, Page, second_pull
 
 ORIGIN = "https://agent.example.org"
 STORED = "dfxswiss/agent"
@@ -156,15 +156,17 @@ def test_a_result_of_another_head_waits_until_the_pull_request_returns_to_it(pag
 
 
 def test_the_newest_review_of_the_commit_decides_whichever_pull_request_it_is_of(page: Page) -> None:
-    """Two release pull requests of the same head, one after the other: the pass of the first never reached GitHub, the
-    newer failure of the second did. The first opens again: its older pass is not written over the failure."""
+    """Two release pull requests of the same head: the pass of the first never reached GitHub, the newer failure of the
+    second did. The first opens again: its older pass is not written over the failure."""
     writer = Writer(page)
-    first, session = page.start()
-    page.result(session)
+    second_pull(page)
+    first, older = page.start()
     belongs(page, first, NUMBER + 1)
     page.desk.hub.clock.advance(MINUTE)
-    second, session = page.start()
-    page.result(session, findings=1)
+    second, newer = page.start()  # before the first passed: after it the commit takes no other review
+    page.result(older, number=NUMBER + 1)
+    page.result(newer, findings=1)
+    set_pull(page.checkpoints, NUMBER + 1, state="closed")
     assert run(page, writer) == {machine.DONE_WRITE: 1}
     assert writer.sent == [(HEAD, CONTEXTS[RELEASE], FAIL)]
     belongs(page, first, NUMBER)
@@ -219,6 +221,20 @@ def test_a_pass_that_was_started_before_a_failure_never_takes_it_away(page: Page
     page.result(session)
     assert run(page, writer) == {machine.DONE_WRITE: 1}
     assert [state for _head, _context, state in writer.sent] == [FAIL, PASS]
+
+
+def test_two_open_pull_requests_of_one_head_get_one_status(page: Page) -> None:
+    """The result is due once per open pull request, and GitHub takes one: it is of the commit."""
+    writer = Writer(page)
+    second_pull(page)
+    _task, session = page.start()
+    page.result(session)
+    assert len(record_status._due(page.desk.hub.pool, writer)) == 2
+    assert run(page, writer) == {machine.DONE_WRITE: 1, record_status.SUPERSEDED: 1}
+    assert writer.sent == [(HEAD, CONTEXTS[RELEASE], PASS)]
+    assert posted(page) == [True]
+    assert run(page, writer) == {}
+    assert record_status._WAITING == {}
 
 
 @pytest.mark.parametrize("change", [{"state": "closed"}, {"state": "merged"}, {"base": "staging"}, {"release": False}])

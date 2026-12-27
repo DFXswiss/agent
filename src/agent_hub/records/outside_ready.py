@@ -26,7 +26,8 @@ not list the repository (`outside.LISTED`) and a row of it exists (`READY`); oth
 - `draft_hold`: a person's `convert_to_draft` newer than a person's Ready;
 - `waits_for`, `earlier_open`: the pull request carries a label `waits-for:<login>`, or the line `Merge order` of its
   text names an earlier pull request the hub keeps as open (`agent_hub.automerge.holds`);
-- `review1_missing`: no Review 1 record of the row's head without a merge blocker;
+- `review1_missing`: no Review 1 record of the row's head without a merge blocker, a record carried over to it included
+  (ADR-2930), as for Review 2;
 - `review2_defects`, `review2_missing`: the Review 2 record of the head names a merge blocker, or there is none; the
   Review 2 model is no condition, since the hub reads no approval policy outside the list;
 - `merge_blockers`: the row counts open merge blockers of the head;
@@ -41,7 +42,7 @@ newer read may change (`READ_DECIDES`) makes the row due for the reader's next p
 quiet row is decided within a minute or two, not half an hour (Review 2 of #2549).
 
 Statements (ADR-1191, one pull request each): `outside.LISTED` (`core_repo_listed_name`), `READY` (the row by
-`pull_record_pull_key` and its two review records of the head by `pull_record_outside_review`), for an accepted one
+`pull_record_pull_key` and its two review records of the head by their unique indexes), for an accepted one
 `MARK` and for a refusal of `READ_DECIDES` `DUE_NOW` (each the row by its primary key).
 """
 
@@ -73,18 +74,17 @@ REASONS = (
 )
 """The reasons of this module beyond those of the core repositories (`readying.REASONS` holds every one)."""
 _COLUMNS: LiteralString = (
-    "SELECT p.id, p.head_sha, p.task_id, p.open_blockers, p.state, p.facts, p.read_at,"
-    " (SELECT r.blockers FROM hub.pull_record r WHERE r.pull_id = p.id AND r.head_sha = p.head_sha"
-    " AND r.kind = 'review' AND r.run = 1),"
-    " (SELECT r.blockers FROM hub.pull_record r WHERE r.pull_id = p.id AND r.head_sha = p.head_sha"
-    " AND r.kind = 'review' AND r.run = 2),"
-    " p.ready_head, p.ready_operation, p.ready_actor, p.ready_outcome, p.ready_at, p.org_id, p.repo, p.number,"
+    "SELECT p.id, p.head_sha, p.task_id, p.open_blockers, p.state, p.facts, p.read_at, "
+    + outside.BLOCKERS_1
+    + ", "
+    + outside.BLOCKERS_2
+    + ", p.ready_head, p.ready_operation, p.ready_actor, p.ready_outcome, p.ready_at, p.org_id, p.repo, p.number,"
     " " + holds.OUTSIDE + " FROM hub.pull_record_pull p"
 )
 READY: LiteralString = _COLUMNS + " WHERE p.org_id = %s AND p.repo = %s AND p.number = %s"
 """The row of the pull request (`pull_record_pull_key`) with its head, task, open merge blockers and the hub's read, the
-merge blockers of its Review 1 and Review 2 record of that head (each one probe of `pull_record_outside_review`; null
-without a record), its Ready and whether an earlier pull request its text names is open (`holds.OUTSIDE`)."""
+merge blockers of the Review 1 and Review 2 that decide for that head (`outside.BLOCKERS_1`, also one carried over to
+it; null without a record), its Ready and whether an earlier pull request its text names is open (`holds.OUTSIDE`)."""
 HELD: LiteralString = _COLUMNS + " WHERE p.id = %s FOR NO KEY UPDATE OF p SKIP LOCKED"
 """`READY` of one row by its primary key, held to the end of the writer's claim; none while another process holds it
 (`agent_hub.records.outside_write`)."""

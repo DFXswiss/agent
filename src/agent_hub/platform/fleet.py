@@ -7,7 +7,8 @@ Anyone else is `403 forbidden`. Every read is recorded by the pipeline (`read.pl
 
 **Operational data only.** IDs, kinds, states, sizes, presence, versions, samples and counts. Names of orgs,
 workgroups, members and device labels are sealed and stay with the clients (the web shows a name only where the admin
-decrypts it itself); `name_hint` is the hardware name the runner proposed. No title and no text of any org; a work VM
+decrypts it itself); `name_hint` is the hardware name the runner proposed and `host_name` the host name of a platform
+device (operational metadata, ADR-3033). No title and no text of any org; a work VM
 names the ID of its session's task and a CI VM the name of its check; the head commit, repository and pull request of
 that check go only to a reader who is an active member of the VM's org (`ci_pulls`, `ci_pulls_for`), never in the
 shared answer; the only text is the reason a platform operator wrote for the `pause` of a device.
@@ -34,7 +35,9 @@ out of `devices`, `vms`, `orgs`, `summary` and `hardware_total` alike, so it cou
   fields of
   the device lists (`agent_hub.scheduler.core.Capacity.fields`, `capacity_low` with `capacity_reasons` and the load
   score `load` of ADR-819; the `cpus` of
-  `capacity` is the number of CPUs), `name_hint` (absent while none is known), the newest device sample (`latest`) and
+  `capacity` is the number of CPUs), `name_hint` (absent while none is known), `host_name` (the host name of a platform
+  device, its own name for display, `agent_hub.device.host_name`, ADR-3033; absent while none is known and always for
+  an org device), the newest device sample (`latest`) and
   `stale` (no sample or older than 60 s, `agent_hub.monitoring.read`), `cpu_share` (`cpu_ratio` of that sample over
   the CPUs, null without both or above 100 %), `group_counts` (its listed VMs per group) and `active` (the work its
   listed VMs carry now, `active_of`: `sessions`, the occupying sessions of its active agent VMs, and `vms`, its active
@@ -535,8 +538,8 @@ def require_admin(connection: Connection, user: UUID) -> None:
         raise HubError("forbidden")
 
 
-_DEVICE_LOAD = 17
-"""The first column of `LOAD_COLUMNS` in the device read (`_devices`), after 17 device columns."""
+_DEVICE_LOAD = 18
+"""The first column of `LOAD_COLUMNS` in the device read (`_devices`), after 18 device columns."""
 DEVICE_KEYS_SQL = (
     "SELECT d.id::text FROM hub.device d WHERE d.state <> 'removed' AND NOT (d.id = ANY(%s::uuid[]))"
     " ORDER BY d.enrolled_at DESC, d.id DESC LIMIT %s"
@@ -549,7 +552,7 @@ DEVICE_DETAILS_SQL = (
     " AND o.kind = 'device' AND o.removed_seq IS NULL ORDER BY o.org_id LIMIT %s),"
     " d.placement_paused_at, d.placement_paused_by, d.placement_pause_reason,"
     f" p.disconnected_at IS NULL, {vm_size.class_sql('d')}, d.runner_version, d.placement_paused_release,"
-    f" d.runner_commit, {LOAD_COLUMNS}"
+    f" d.runner_commit, d.host_name, {LOAD_COLUMNS}"
     " FROM unnest(%s::uuid[]) WITH ORDINALITY AS k(id, n) JOIN hub.device d ON d.id = k.id"
     " LEFT JOIN hub.device_presence p ON p.device_id = d.id"
     " WHERE d.state <> 'removed' ORDER BY k.n"
@@ -609,6 +612,8 @@ def _devices(
                 "start_failures": health.state_json(failed.get(row[0], 0)),
                 **capacity.fields(load_json(stored_load(*row[_DEVICE_LOAD : _DEVICE_LOAD + LOAD_WIDTH]), now)),
                 **({} if row[7] is None else {"name_hint": row[7]}),
+                # ADR-3033: the host name of a platform device, its own name (absent while none is known)
+                **({} if row[17] is None else {"host_name": row[17]}),
                 "latest": sample,
                 "stale": is_stale(view(sample), now),
                 "cpu_share": cpu_share(view(sample), capacity),

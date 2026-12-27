@@ -8,7 +8,7 @@ import '../../../core/i18n/lazy/monitoring';
 import '../../../core/i18n/lazy/platform-fleet';
 import { useId } from 'react';
 import type { FleetDevice } from '../../../core/platform/fleet';
-import { hardwareOf, hardwareTotals } from '../../../core/platform/fleet-view';
+import { hardwareHint, hardwareOf, hardwareTotals } from '../../../core/platform/fleet-view';
 import { useI18n } from '../../i18n';
 import { TimeLabel } from '../../calm/TimeLabel';
 import { Metric, orNone } from '../monitoring/parts';
@@ -34,8 +34,9 @@ export function DeviceResources({ device }: { readonly device: FleetDevice }) {
   const latest = device.latest;
   const load = device.load_use ?? null;
   const sizes = hardwareTotals(device);
-  const hint = device.name_hint?.trim() ?? '';
-  const hardware = hardwareOf(device.name_hint);
+  // a hardware name that is only the host name (ADR-3033) is no hardware
+  const hint = hardwareHint(device)?.trim() ?? '';
+  const hardware = hardwareOf(hardwareHint(device));
   const cpu = t('platform-fleet.cpu.value', {
     used: orNone(latest?.cpu_ratio ?? null, (value) => units.number(Math.round(value * 100) / 100)),
     total: orNone(sizes.cores, units.number),

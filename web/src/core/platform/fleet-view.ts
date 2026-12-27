@@ -3,6 +3,7 @@
 // key of a VM's state, and the orders of the devices. Only presentation: every count, share and group is the hub's
 // (rule E-58).
 import { vmMemory } from '../monitoring/memory';
+import { isHostHint } from '../org/name-hint';
 import {
   type Fleet,
   type FleetDevice,
@@ -254,8 +255,19 @@ export function deviceOrder(
 // the hardware name of a device without a label: then the hardware name is the only name there is, and the number of
 // the device among the devices of that name tells it apart, as before.
 
+//
+// A platform device whose label is missing or nothing but hardware reads by the host name the hub knows for it
+// (`host_name`, ADR-3033): that is the device's own name, so five devices of one model read apart without a number. The
+// hardware-only label then stays in the name's title and on the device's page, as a label the name shortens does.
+
+/** The device's hardware name, or undefined when there is none or it is only the host name the hub serves (a computer
+ *  without a model, `isHostHint`): then the name stands once, never again as hardware. */
+export function hardwareHint(device: Pick<FleetDevice, 'host_name' | 'name_hint'>): string | undefined {
+  return isHostHint(device.host_name, device.name_hint) ? undefined : device.name_hint;
+}
+
 /** Where the shown name of a device comes from. */
-export type DeviceNameSource = 'label' | 'hint' | 'none';
+export type DeviceNameSource = 'label' | 'host' | 'hint' | 'none';
 
 export interface DeviceName {
   /** The label without the hardware it also writes (`shortLabel`), else the label or the hardware name whole; null
@@ -327,6 +339,23 @@ function withoutHardware(label: string, own: string): string | null {
   return rest === '' ? null : rest;
 }
 
+/** Whether a label is nothing but the device's hardware, so the host name the hub knows names the device instead
+ *  (ADR-3033): the hardware name its runner proposed, whole and of any number of words (the label an admin's client
+ *  wrote); else a label of several words of which `shortLabel` (`short`) leaves nothing. A label of one word that is
+ *  not that hardware name is the device's own name, also where it reads like hardware ("imac"), and so is every
+ *  label of a device whose hardware the hub does not know: nothing tells it is hardware. */
+function onlyHardware(
+  label: string,
+  short: string | null,
+  device: Pick<FleetDevice, 'host_name' | 'name_hint'>,
+): boolean {
+  const hint = device.name_hint?.trim().toLocaleLowerCase() ?? '';
+  if (hint === '') return false;
+  const name = label.trim().toLocaleLowerCase();
+  if (name === hint) return true;
+  return /\s/u.test(name) && short === null;
+}
+
 /** The key that groups devices of the same shown name (no name is a group of its own). */
 const same = (base: string | null): string => (base === null ? '' : `=${base.trim().toLocaleLowerCase()}`);
 
@@ -338,12 +367,15 @@ export function deviceNames(
 ): ReadonlyMap<string, DeviceName> {
   const bases = devices.map((device): Omit<DeviceName, 'number'> => {
     const label = labels.get(device.device_id)?.trim() ?? '';
+    const host = device.host_name;
     if (label !== '') {
-      const short = shortLabel(label, device.name_hint);
+      const short = shortLabel(label, hardwareHint(device));
+      if (host !== undefined && onlyHardware(label, short, device)) return { base: host, source: 'host', full: label };
       return short === null || short === label
         ? { base: label, source: 'label' }
         : { base: short, source: 'label', full: label };
     }
+    if (host !== undefined) return { base: host, source: 'host' };
     const hint = device.name_hint?.trim() ?? '';
     return hint === '' ? { base: null, source: 'none' } : { base: hint, source: 'hint' };
   });

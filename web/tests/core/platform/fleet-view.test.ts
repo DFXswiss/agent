@@ -11,6 +11,7 @@ import {
   deviceOrder,
   fleetCounts,
   groupNeedsAttention,
+  hardwareHint,
   hardwareOf,
   hardwareTotals,
   hostValues,
@@ -446,6 +447,94 @@ describe('the name of a device', () => {
     expect(shown.get(THIRD)).toEqual({ base: 'Mac Studio M3 Ultra', source: 'hint', number: 1 });
     // two labels of one short name are told apart by their numbers, the whole labels stay
     expect(shown.get(ids[3]!)).toEqual({ base: 'dfx02', source: 'label', number: 1, full: 'dfx02 (Mac mini M4)' });
+  });
+
+  it('is the host name the hub knows while the label is missing or only hardware (ADR-3033)', () => {
+    const mini = { kind: 'platform', name_hint: 'Mac mini M4' };
+    const devices = listed([
+      { ...mini, host_name: 'runner-07' },
+      { ...mini, host_name: 'runner-08' },
+      { ...mini, host_name: 'runner-09' },
+      { ...mini, host_name: 'runner-10' },
+    ]);
+    const shown = deviceNames(
+      devices,
+      new Map([
+        [OTHER, 'Mac mini M4'],
+        [THIRD, 'runner-09 · Mac mini M4'],
+        [ids[3]!, 'Build machine'],
+      ]),
+    );
+    // five devices of one model read apart by their own names, without a number
+    expect(shown.get(DEVICE)).toEqual({ base: 'runner-07', source: 'host', number: null });
+    expect(shown.get(OTHER)).toEqual({ base: 'runner-08', source: 'host', number: null, full: 'Mac mini M4' });
+    // a label named the new way reads by its host part, a person's label stays
+    expect(shown.get(THIRD)).toEqual({
+      base: 'runner-09',
+      source: 'label',
+      number: null,
+      full: 'runner-09 · Mac mini M4',
+    });
+    expect(shown.get(ids[3]!)).toEqual({ base: 'Build machine', source: 'label', number: null });
+  });
+
+  it('names a device without a model once, never its host name again as hardware', () => {
+    const devices = listed([
+      { kind: 'platform', name_hint: 'runner-07', host_name: 'runner-07' },
+      { kind: 'platform', name_hint: 'Runner-08.example.org', host_name: 'runner-08' },
+      { kind: 'platform', name_hint: 'Mac mini M4', host_name: 'runner-09' },
+    ]);
+    const shown = deviceNames(devices, new Map([[OTHER, 'runner-08']]));
+    expect(shown.get(DEVICE)).toEqual({ base: 'runner-07', source: 'host', number: null });
+    expect(shown.get(OTHER)).toEqual({ base: 'runner-08', source: 'label', number: null });
+    expect(devices.map(hardwareHint)).toEqual([undefined, undefined, 'Mac mini M4']);
+    expect(hardwareHint({ name_hint: 'runner-07' })).toBe('runner-07');
+  });
+
+  it('numbers devices of one host name and keeps the hardware name while no host name is known', () => {
+    const devices = listed([
+      { kind: 'platform', name_hint: 'Mac mini M4', host_name: 'runner-07' },
+      { kind: 'platform', name_hint: 'Mac mini M4', host_name: 'RUNNER-07' },
+      { kind: 'platform', name_hint: 'Mac mini M4', host_name: 'runner-07.example.org' },
+    ]);
+    const shown = deviceNames(devices, new Map());
+    expect([...shown.values()].map((name) => [name.base, name.source, name.number])).toEqual([
+      ['runner-07', 'host', 2],
+      ['RUNNER-07', 'host', 1],
+      ['Mac mini M4', 'hint', null],
+    ]);
+    expect(devices.map((device) => device.host_name)).toEqual(['runner-07', 'RUNNER-07', undefined]);
+  });
+
+  it('judges a label of one word or of a device of unknown hardware by the hardware name alone', () => {
+    const devices = listed([
+      { kind: 'platform', name_hint: 'Workstation', host_name: 'runner-11' },
+      { kind: 'platform', name_hint: 'Mac mini M4', host_name: 'runner-12' },
+      { kind: 'platform', name_hint: undefined, host_name: 'runner-13' },
+      { kind: 'platform', name_hint: 'Mac mini M4', host_name: 'runner-14' },
+    ]);
+    const shown = deviceNames(
+      devices,
+      new Map([
+        [DEVICE, ' workstation '],
+        [OTHER, 'imac'],
+        [THIRD, 'Mac mini M4'],
+        [ids[3]!, 'Mac mini M4 · 64 GB'],
+      ]),
+    );
+    // a hardware name of one word the label repeats whole is only hardware: the host name names the device
+    expect(shown.get(DEVICE)).toEqual({ base: 'runner-11', source: 'host', number: null, full: 'workstation' });
+    // a label of one word that is not the hardware name is the device's own name, also where it reads like hardware
+    expect(shown.get(OTHER)).toEqual({ base: 'imac', source: 'label', number: null });
+    // without a hardware name nothing tells the label is hardware: it stays
+    expect(shown.get(THIRD)).toEqual({ base: 'Mac mini M4', source: 'label', number: null });
+    // a label of several words that is nothing but hardware still reads by the host name
+    expect(shown.get(ids[3]!)).toEqual({
+      base: 'runner-14',
+      source: 'host',
+      number: null,
+      full: 'Mac mini M4 · 64 GB',
+    });
   });
 });
 
