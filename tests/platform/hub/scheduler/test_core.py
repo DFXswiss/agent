@@ -101,8 +101,9 @@ def dev(
     start_failures: int = 0,
     **capacity: Any,
 ) -> Candidate:
-    """A candidate with the stored score `load` (None: it never reported one), measured `age` seconds ago."""
-    found = (Vm("vm-0000000a", vm),) if vm is not None else vms
+    """A candidate with the stored score `load` (None: it never reported one), measured `age` seconds ago; `vm`: the
+    state of its one VM of the workgroup, which has room for the session when it runs."""
+    found = (Vm("vm-0000000a", vm, room=vm == "running"),) if vm is not None else vms
     return Candidate(
         device_id=device_id,
         online=online,
@@ -117,6 +118,10 @@ def dev(
         start_failures=start_failures,
         session_memory_mib=SESSION_RAM,
     )
+
+
+CROWDED = (Vm("vm-0000000a", "running", 12),)
+"""A running session VM of the workgroup without room for one more session."""
 
 
 def pick(candidates: list[Candidate], *, preferred: str | None = None) -> Decision:
@@ -280,26 +285,26 @@ ORDER_TABLE: list[tuple[str, list[Candidate], str, int]] = [
     # the cases of ADR-626: its table of 2026-12-04 ...
     (
         "ADR-626 table: A 97 %, B 72 %, C 12 %",
-        [dev(A, load=97, vm="running"), dev(B, load=72), dev(C, load=12)],
+        [dev(A, load=97, vms=CROWDED), dev(B, load=72), dev(C, load=12)],
         C,
         8000,
     ),
     # ... and of its addendum of 2026-12-07: a small device at 95 % without free memory, the large ones at 36-38 %
     (
         "ADR-626 addendum: 95 % and no free memory against 38 %",
-        [dev(A, load=95, vm="running", free=0, host_free=0), dev(B, load=38, free=30, host_free=300000)],
+        [dev(A, load=95, vms=CROWDED, free=0, host_free=0), dev(B, load=38, free=30, host_free=300000)],
         B,
         8000,
     ),
     (
         "ADR-626 addendum: 95 % against 38 % and 36 %",
-        [dev(A, load=95, vm="running", free=0, host_free=0), dev(B, load=38, free=30), dev(C, load=36, free=30)],
+        [dev(A, load=95, vms=CROWDED, free=0, host_free=0), dev(B, load=38, free=30), dev(C, load=36, free=30)],
         C,
         8000,
     ),
     ("one point decides: no steps", [dev(A, load=21), dev(B, load=20)], B, 8000),
-    ("a running VM of the workgroup attracts nothing", [dev(A, load=51, vm="running"), dev(B, load=50)], B, 8000),
-    ("a stopped VM of the workgroup attracts nothing", [dev(A, load=51, vm="stopped"), dev(B, load=50)], B, 8000),
+    ("a running VM without room attracts nothing", [dev(A, load=51, vms=CROWDED), dev(B, load=50)], B, 8000),
+    ("a VM in another state attracts nothing", [dev(A, load=51, vm="other"), dev(B, load=50)], B, 8000),
     (
         "free slots, a warm pool and free memory order nothing",
         [dev(A, load=30, free=0, used=60000), dev(B, load=31, free=8, pool=3, host_free=60000)],
@@ -308,14 +313,14 @@ ORDER_TABLE: list[tuple[str, list[Candidate], str, int]] = [
     ),
     ("tie: the smallest device ID", [dev(C, load=40), dev(A, load=40), dev(B, load=40)], A, 8000),
     ("tie at 100: the smallest device ID", [dev(B, load=100), dev(A, load=100)], A, 8000),
-    ("tie: a running VM does not break it", [dev(A, load=40), dev(B, load=40, vm="running")], A, 8000),
+    ("tie: a running VM without room does not break it", [dev(A, load=40), dev(B, load=40, vms=CROWDED)], A, 8000),
     ("tie: more free slots do not break it", [dev(A, load=40, free=1), dev(B, load=40, free=8, pool=2)], A, 8000),
     ("an idle device", [dev(A, load=1), dev(B, load=0)], B, 8000),
     # which case of the room applies gives the countdown estimate and nothing else
     ("the lowest score with a running VM", [dev(A, load=10, vm="running"), dev(B, load=20)], A, 2500),
     ("the lowest score with a stopped VM", [dev(A, load=10, vm="stopped"), dev(B, load=20)], A, 6500),
     ("the lowest score with a VM in another state", [dev(A, load=10, vm="other"), dev(B, load=20)], A, 8000),
-    ("the lowest score with a warm pool", [dev(A, load=10, pool=1), dev(B, load=20, vm="running")], A, 3000),
+    ("the lowest score with a warm pool", [dev(A, load=10, pool=1), dev(B, load=20, vms=CROWDED)], A, 3000),
 ]
 
 
@@ -349,7 +354,7 @@ NOT_ELIGIBLE: list[tuple[str, Candidate, str]] = [
     ("its score is 31 seconds old", dev(A, load=0, age=31, vm="running"), "stale(31)"),
     ("its score is an hour old", dev(A, load=0, age=3600), "stale(3600)"),
     ("no free RAM", dev(A, load=0, host_free=0), NO_RAM),
-    ("no free RAM beside a VM of the workgroup", dev(A, load=0, host_free=0, vm="running"), NO_RAM),
+    ("no free RAM beside a VM of the workgroup", dev(A, load=0, host_free=0, vms=CROWDED), NO_RAM),
     ("the disk too full for a new VM", dev(A, load=0, disk=1000), "full(disk need_mib=16384 free_mib=-19480)"),
     ("refused the workgroup since its last report", dev(A, load=0, refused=True, vm="running"), "refused"),
 ]
@@ -494,12 +499,14 @@ V1, V2, V3 = "vm-0000000a", "vm-0000000b", "vm-0000000c"
 
 def test_a_chosen_vm_gives_the_estimate_and_no_number_of_its_sessions_decides() -> None:
     """A chosen VM's state gives the countdown; how many sessions it holds decides nothing (ADR-2928)."""
-    vms = (Vm(V1, "stopped", 2), Vm(V2, "running", 40))
+    vms = (Vm(V1, "stopped", 2), Vm(V2, "running", 40, room=True))
     assert pick([dev(A, per_vm=2, vms=vms, pinned_vm=V2)], preferred=A) == Placement(A, 2500)
-    assert pick([dev(A, per_vm=2, vms=vms, pinned_vm=V1, pending=3)], preferred=A) == Placement(A, 6500)
-    # the device is asked for the same as without the choice
-    assert pick([dev(A, host_free=0, vms=vms, pinned_vm=V2)], preferred=A) == NoPlacement("capacity_exhausted")
-    left = pick([dev(A, host_free=0, vms=vms, pinned_vm=V2), dev(B)], preferred=A)
+    assert pick([dev(A, per_vm=2, vms=vms[:1], pinned_vm=V1, pending=3)], preferred=A) == Placement(A, 6500)
+    # a chosen VM with room is joined and asks the device for nothing (ADR-3028); without room the device is asked
+    assert pick([dev(A, host_free=0, vms=vms, pinned_vm=V2)], preferred=A) == Placement(A, 2500)
+    full = (vms[0], replace(vms[1], room=False))
+    assert pick([dev(A, host_free=0, vms=full, pinned_vm=V2)], preferred=A) == NoPlacement("capacity_exhausted")
+    left = pick([dev(A, host_free=0, vms=full, pinned_vm=V2), dev(B)], preferred=A)
     assert isinstance(left, Placement)
     assert left.device_id == B
     assert f"preferred={A}:{NO_RAM}" in left.detail
@@ -512,18 +519,33 @@ def test_a_chosen_vm_gives_the_estimate_and_no_number_of_its_sessions_decides() 
 
 # (name, candidate, level of the fit, needs a new VM, estimate)
 ROOM: list[tuple[str, Candidate, int, bool, int | None]] = [
-    # ADR-2928, KONZEPT E-84 point 1: a VM of the workgroup on the device only gives the estimate; the yes or no asks
-    # every device for a new session VM, and no number decides
+    # ADR-3028: a running VM with room takes the session, whatever the device has free; every other one asks the device
+    # for a whole session VM (ADR-2928), and no number decides
     ("a running VM", dev(A, vm="running"), 1, False, 2500),
-    ("a running VM without free RAM", dev(A, host_free=0, vm="running"), 0, False, None),
-    ("a running VM with many sessions", dev(A, per_vm=2, free=0, vms=(Vm(V1, "running", 40),)), 1, False, 2500),
-    ("the disk too full beside a running VM", dev(A, disk=0, vm="running"), 0, False, None),
+    ("a running VM on a device without free RAM", dev(A, host_free=0, vm="running"), 1, False, 2500),
+    ("a running VM without room, without free RAM", dev(A, host_free=0, vms=CROWDED), 0, False, None),
+    ("a running VM without room", dev(A, vms=CROWDED), 3, True, 8000),
+    (
+        "a running VM with many sessions",
+        dev(A, per_vm=2, free=0, vms=(Vm(V1, "running", 40, room=True),)),
+        1,
+        False,
+        2500,
+    ),
+    ("a running VM beside a full disk", dev(A, disk=0, vm="running"), 1, False, 2500),
+    ("the disk too full beside a running VM without room", dev(A, disk=0, vms=CROWDED), 0, False, None),
     ("the disk too full beside a stopped VM", dev(A, disk=0, vm="stopped"), 0, False, None),
     ("a stopped VM", dev(A, vm="stopped"), 2, False, 6500),
-    ("a running VM beside a stopped one", dev(A, vms=(Vm(V2, "stopped"), Vm(V1, "running", 2))), 1, False, 2500),
+    (
+        "a running VM beside a stopped one",
+        dev(A, vms=(Vm(V2, "stopped"), Vm(V1, "running", 2, room=True))),
+        1,
+        False,
+        2500,
+    ),
     ("a stopped VM beside one in another state", dev(A, vms=(Vm(V1, "other"), Vm(V2, "stopped"))), 2, False, 6500),
-    ("a VM in another state", dev(A, vm="other"), 3, False, 8000),
-    ("a VM in another state with a warm pool", dev(A, pool=1, vm="other"), 3, False, 3000),
+    ("a VM in another state", dev(A, vm="other"), 3, True, 8000),
+    ("a VM in another state with a warm pool", dev(A, pool=1, vm="other"), 3, True, 3000),
     ("no VM and no free slot", dev(A, free=0, total=0), 3, True, 8000),
     ("exactly the free RAM of the session VM", dev(A, host_free=8192), 3, True, 8000),
     ("one MiB less", dev(A, host_free=8191), 0, False, None),
@@ -531,7 +553,7 @@ ROOM: list[tuple[str, Candidate, int, bool, int | None]] = [
     ("a ready pool VM", dev(A, pool=1), 3, True, 3000),
     ("exactly the free disk of a start and the reserve", dev(A, disk=16384 + 20480), 3, True, 8000),
     ("one MiB less disk", dev(A, disk=16384 + 20479), 0, False, None),
-    ("a pending session awaits a new VM already", dev(A, pending=1), 3, False, 8000),
+    ("a pending session promises no VM by itself", dev(A, pending=1), 3, True, 8000),
 ]
 
 
@@ -551,8 +573,8 @@ def test_the_room_of_a_device(name: str, candidate: Candidate, level: int, new_v
 def test_the_room_of_a_vm_orders_nothing() -> None:
     """Two devices with the same score: the ID decides, not the fuller or emptier running VM."""
     candidates = [
-        dev(B, load=30, per_vm=4, vms=(Vm(V1, "running", 0),)),
-        dev(A, load=30, per_vm=4, vms=(Vm(V2, "running", 3),)),
+        dev(B, load=30, per_vm=4, vms=(Vm(V1, "running", 0, room=True),)),
+        dev(A, load=30, per_vm=4, vms=(Vm(V2, "running", 3, room=True),)),
         dev(C, load=30, per_vm=2, free=1),
     ]
     decisions = {pick(list(permutation)) for permutation in itertools.permutations(candidates)}
@@ -601,7 +623,7 @@ def test_the_placement_names_the_scores_of_all_candidates() -> None:
     every other device with the first point it failed on."""
     decision = pick(
         [
-            dev(A, load=97, vm="running"),
+            dev(A, load=97, vms=CROWDED),
             dev(B, load=72),
             dev(C, load=12),
             dev(D, load=None),
