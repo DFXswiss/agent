@@ -3823,8 +3823,12 @@ and status only and not retried; the notification stays in the app.
 - ADR-1892 (switch `org_subscriptions`): an active admin's `claude.login`, `mailbox.check` and `vnc.open` of an organization's subscription name the organization (`org_id`, and `owner` in the sealed body, also in every follow-up).
   They go to, are delivered to and stay with a device that holds the organization's key while the sender is an active admin (`store.serves`), and the device end of such a `vnc.open` tunnel is admitted by the same rule.
 - Endpoint: `GET /v1/vnc/{request}` (WebSocket)
-  - Right: user (owner) of an active `vnc.open` root signed with the user's own identity (never an agent's), connecting with a key that acts with that identity (a browser session or an agent that signs with its user's identity; never an agent with its own identity)
+  - Right: user (owner) of an active `vnc.open` root signed with the user's own identity (never an agent's), connecting with a key that acts with that identity (a browser session or an agent that signs with its user's identity; never an agent with its own identity, except with the person's pass below)
   - Request → Response: the client's end of a VNC tunnel (ADR-106 §3): `{"type":"paired"}` once the device joined, then binary records relayed unchanged (end to end encrypted, at most 16 400 bytes each); refused before anything is relayed otherwise
+- Endpoint: `POST /v1/vnc/{request}/passes`
+  - Right: user (owner) as for `GET /v1/vnc/{request}`, and never an agent, local or hosted (`403 forbidden` at the gate, `agent_hub.agents.scope.EXCEPTIONS`)
+  - Request → Response: `{}` → `{pass,expires_in}`: a pass to this one screen for the helper on the person's computer (ADR-106 §3a), 32 random bytes, valid for 60 seconds and one use; a new one replaces the one before; the hub keeps only its SHA-256, in memory
+  - The helper opens `GET /v1/vnc/{request}` with it: a key of the same user, also an agent's with its own identity, that presents the unused pass in the header `Agent-Screen-Pass` holds the client's end; the pass is used up, and a wrong one is refused before anything is relayed
 - Endpoint: `GET /v1/sessions/{session}/terminal/{request}` (WebSocket)
   - Right: task:read on the session's task, the user of an active `terminal.attach` root (signed by the user or the user's agent, E-49)
   - Request → Response: the person's end of a terminal tunnel (ADR-544): `{"type":"paired","session","access"}` once the device joined - `access` `write` for `task:write` (a support `write` release included), else `read` -, then binary records relayed unchanged (one SSH connection inside the records of ADR-106);

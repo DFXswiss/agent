@@ -132,7 +132,7 @@ def test_the_helper_bridges_the_one_screen_with_the_pass() -> None:
         HOME, LINK, opener=viewer(seen), connect=connect, say=said.append, paired=lambda home: cast(Any, pairing)
     )
     assert found == {"request_id": REQUEST, "local": "peer_closed"}
-    # the hub of the pairing, whatever a page wants, signed with its key; the pass is a header, so no access log holds it
+    # the hub of the pairing, whatever a page wants, signed with its key; the pass is a header, so in no access log
     assert urls == [(f"wss://hub.example/v1/vnc/{REQUEST}", {"Signature": "signed", "Agent-Screen-Pass": PASS})]
     assert pairing.closed
     assert said == ["opened"]

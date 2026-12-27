@@ -1337,7 +1337,7 @@ PUT /v1/vault/items/{id}/vm,3.1,2026-12-26T09:30:27.704Z,
 
 PUT /v1/vault/items/{id}/vm/sessions/{session},3.4,2026-12-26T10:21:04.621Z,
 
-GET /v1/vnc/{request},1.0,2026-12-26T10:15:40.798Z,
+GET /v1/vnc/{request},3.2,2026-12-27T01:34:53.401Z,
 
 POST /v1/vnc/{request}/passes,5.4,2026-12-26T12:37:43.542Z,
 

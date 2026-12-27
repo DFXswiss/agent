@@ -18,8 +18,9 @@ the organization's credential key while the sender is an active admin.
 The upgrade passes the signature gate like `GET /v1/device/ws`; a request that is unknown, of another user or device,
 of another kind, a follow-up, closed, or (for the client) sent by the user's agent instead of the user, and a client
 end whose key does not act with the user's own identity (an agent with its own identity, also the hosted
-orchestrator's, `agent_hub.agents.identity.actor`) and presents no unused pass of the person are closed with a policy violation before anything is relayed: only
-the person takes over a screen, never an agent (E-39). The work happens in `agent_hub.vnc.relay`.
+orchestrator's, `agent_hub.agents.identity.actor`) and presents no unused pass of the person are closed with a policy
+violation before anything is relayed: only the person takes over a screen, never an agent (E-39). The work happens in
+`agent_hub.vnc.relay`.
 """
 
 from __future__ import annotations

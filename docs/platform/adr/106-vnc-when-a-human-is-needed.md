@@ -107,7 +107,8 @@ Browser VMs of sessions keep their screen on the runner device; with the last st
   The page opens the device's answer and shows the one-time password beside the button, ready to copy.
 - **The pass**: the page then asks the hub for a pass, `POST /v1/vnc/{request}/passes`: 32 random bytes that only the user's own identity gets, for its own active `vnc.open`, valid for 60 s and for one use.
   The hub keeps only its hash, in its memory next to the pairing; a restart of the hub voids it.
-- **The helper** is the one of [ADR-544](544-window-ssh-tmux-attach.md), not a second one: the page follows `dfx-agent://screen?request=…&pass=…&key=…`, the applet of `agent-platform window install` hands it to `agent-platform window url`, and the tool opens the client end of section 3, `GET /v1/vnc/{request}`, at the hub it is paired with, with the pass in the header `Agent-Screen-Pass` and never in a URL of the hub.
+- **The helper** is the one of [ADR-544](544-window-ssh-tmux-attach.md), not a second one: the page follows `dfx-agent://screen?request=…&pass=…&key=…`, the applet of `agent-platform window install` hands it to `agent-platform window url`.
+  The tool then opens the client end of section 3, `GET /v1/vnc/{request}`, at the hub it is paired with, with the pass in the header `Agent-Screen-Pass` and never in a URL of the hub.
   It signs with its own key, which the hub takes there only for the same user and only with the unused pass; the key alone gives no screen, and the pass alone opens nothing for another user.
   So the button adds no channel to the open calls of rule [E-87](../KONZEPT.md#e-87).
   The hub spends the pass and joins the helper as the client end.
