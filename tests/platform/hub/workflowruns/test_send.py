@@ -111,6 +111,52 @@ def test_a_start_whose_review_1_is_gone_is_not_sent(estate: Estate) -> None:
     assert provider.calls == []
 
 
+MOVED = [
+    ("UPDATE hub.gh_pull SET head_sha = repeat('e', 40)", "not_the_head"),
+    ("UPDATE hub.gh_pull SET state = 'closed'", "no_open_pull"),
+    ("UPDATE hub.gh_position SET rebuild_requested_at = now() WHERE name = 'projector'", "head_unknown"),
+]
+"""What the mirror learns of the pull request after its start was stored."""
+
+
+@pytest.mark.parametrize(("change", "reason"), MOVED)
+def test_a_start_whose_pull_request_moved_in_the_mirror_is_not_sent(estate: Estate, change: str, reason: str) -> None:
+    provider = Provider()
+    estate.pull(7)
+    assert estate.start(estate.scene.writer, "visual-update.yml", "feature", repo=APP)[0] == 200
+    estate.desk.execute(change)
+    assert estate.sweep(sender(estate, provider)) == {"refused": 1}
+    assert estate.stored() == [("refused", reason)]
+    assert provider.calls == []
+
+
+@pytest.mark.parametrize(
+    ("change", "reason"),
+    [
+        *MOVED,
+        ("UPDATE hub.core_pull SET head_sha = repeat('e', 40)", "not_the_head"),
+        ("UPDATE hub.core_pull SET state = 'closed'", "no_open_pull"),
+        ("UPDATE hub.core_pull SET number = 8", "no_open_pull"),
+        ("UPDATE hub.core_pull SET review1_result = 'defects'", "review1_missing"),
+    ],
+)
+def test_the_target_is_read_once_more_after_the_claim(estate: Estate, change: str, reason: str) -> None:
+    """The scoped client is made last before the call: what the hub learns until then still holds the write."""
+
+    class Late(Provider):
+        def role(self, role: str) -> Any:
+            assert estate.stored() == [("claimed", None)]
+            estate.desk.execute(change)
+            return super().role(role)
+
+    provider = Late()
+    estate.pull(7)
+    assert estate.start(estate.scene.writer, "visual-update.yml", "feature", repo=APP)[0] == 200
+    assert estate.sweep(sender(estate, provider)) == {"refused": 1}
+    assert estate.stored() == [("refused", reason)]
+    assert (len(provider.clients), provider.calls) == (1, [])
+
+
 def test_a_branch_that_moved_since_the_request_is_started_at_its_new_head(estate: Estate) -> None:
     made = estate.start(estate.scene.admin)[1]["id"]
     estate.desk.execute("UPDATE hub.core_branch SET head_sha = %s", "e" * 40)

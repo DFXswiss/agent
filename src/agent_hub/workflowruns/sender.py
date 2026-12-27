@@ -6,7 +6,8 @@ with DFX Agent's App through the shared provider's role `coordinator` and its ex
 `held` answers from memory why the hub cannot write for an organization now; the request then waits. `send` writes once
 and answers the end of the request: `sent` for GitHub's `2xx`; `refused` when nothing was sent or GitHub refused, with
 the provider's code or `http_<status>`; `unsettled` when the sent request got no usable answer (`writes.SENT`, a `5xx`),
-which is never sent again. The hard deny (`catalog.denied`) is asked here once more, right before the call.
+which is never sent again. The hard deny (`catalog.denied`) is asked here once more, and `still` (the job's read of the
+target, `target.moved`) after the scoped client was made: nothing but GitHub's own call follows it.
 """
 
 from __future__ import annotations
@@ -82,12 +83,16 @@ class Sender:
         except DfxAppError as error:
             return _code(error.code)
 
-    def send(self, order: Order) -> tuple[str, str | None]:
-        """The write of `order` (module docstring): the state the request ends in and its reason."""
+    def send(self, order: Order, still: Callable[[], str | None] = lambda: None) -> tuple[str, str | None]:
+        """The write of `order` (module docstring): the state the request ends in and its reason; `still` answers why
+        the order no longer applies, None while it does."""
         operation, path, body = request_of(order)
         client = self._client(order, operation)
         if isinstance(client, str):
             return REFUSED, client
+        gone = still()
+        if gone is not None:
+            return REFUSED, gone
         try:
             status = int(client.request("POST", path, json=body).status)
         except DfxAppError as error:

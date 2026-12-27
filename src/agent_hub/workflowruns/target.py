@@ -1,5 +1,6 @@
 """Whether a user may start or re-run a workflow on a branch now (`agent_hub.workflowruns`): `check` is the one place
-that judges a target, for the request (`store.create`) and again right before the write (`jobs`).
+that judges a target, for the request (`store.create`) and again for its claim (`jobs`); `moved` asks the pull request's
+facts once more right before the write (`sender`).
 
 - The repository is a core repository the hub keeps for the organization, listed and coordinated (`REPOSITORY`).
 - `develop`, `staging` and `main` (`catalog.LEADS`) are decided before any pull request, so a release pull request's
@@ -12,6 +13,11 @@ that judges a target, for the request (`store.create`) and again right before th
 - On a pull request every workflow needs the clean Review 1 of the current head (`review1_missing`), from the source the
   switch `records_decide` names, as `agent_hub.cistart` judges it: GitHub runs the workflow file of the branch, which
   the branch may have changed, so none runs with the repository's secrets before a review of that head read it.
+- The review counts only for a head both witnesses of the hub name now (`Open.doubt`), the pull reader
+  (`hub.core_pull`) and the mirror of GitHub's deliveries (`hub.gh_pull`): a pull request the mirror holds as ended is
+  `no_open_pull`, one it holds at another head `not_the_head`, and while either witness is not current (`CURRENT`)
+  `head_unknown`. A push whose delivery reaches the hub only after the last read is not seen: the write names the
+  branch, so GitHub then runs the new commit (ADR-1259).
 
 Whether another orchestrator of the user leads the pull request is judged before the request, for every guarded write
 alike (`agent_hub.orchestration.gate`); `pulls_of` names it the pull request a request acts on.
@@ -21,12 +27,14 @@ Everything is read from the hub's own tables; a fact it does not hold refuses.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any
+from datetime import datetime, timedelta
+from typing import Any, NamedTuple
 from uuid import UUID
 
 import psycopg
 
 from agent_hub.errors import HubError
+from agent_hub.ghmirror.ci import LAG_SECONDS
 from agent_hub.orgs import rights
 from agent_hub.pulls import review_source
 
@@ -42,16 +50,46 @@ REPOSITORY = (
     " AND coordinated"
 )
 BRANCH = "SELECT head_sha FROM hub.core_branch WHERE repo_id = %s AND name = %s AND unlisted_at IS NULL"
+AHEAD = 200
+"""The stored deliveries the projector has not taken yet that are looked through for one of a pull request of the
+repository; while that many wait, one of them counts as such."""
+CURRENT = (
+    "WITH mirror AS MATERIALIZED (SELECT q.replay_until IS NULL AND NOT q.clearing AND q.rebuild_requested_at IS NULL"
+    " AND COALESCE((SELECT w.received_at FROM hub.github_delivery_raw w WHERE w.seq > q.seq ORDER BY w.seq LIMIT 1)"
+    " >= %(late)s, true) AND (SELECT count(*) < %(ahead)s"
+    " AND NOT COALESCE(bool_or(n.event = 'pull_request' AND n.repository = %(name)s), false)"
+    " FROM (SELECT w.event, w.repository FROM hub.github_delivery_raw w WHERE w.seq > q.seq ORDER BY w.seq"
+    " LIMIT %(ahead)s) n) AND NOT EXISTS (SELECT 1 FROM hub.gh_sync_reason m WHERE m.kind = 'repository'"
+    " AND m.object_id = %(github)s AND (m.owner = %(owner)s OR m.owner IS NULL) AND m.closed_at IS NULL) AS current"
+    " FROM hub.gh_position q WHERE q.name = 'projector') "
+)
+"""Whether the mirror's pull requests of the repository are current: no rebuild, no stored delivery waiting longer than
+`ci.LAG_SECONDS` for the projector and none of a pull request of the repository waiting at all, and no open reason of
+the repository - the rules `agent_hub.ghmirror.sessionread` answers a session's reads by."""
 PULLS = {
-    records: "SELECT p.number, p.head_sha, p.base, g.head_repository_id, p.review1_result = 'no_defect' AND "
+    records: CURRENT
+    + "SELECT p.number, p.head_sha, p.base, g.head_repository_id, p.review1_result = 'no_defect' AND "
     + review_source.held(1, records)
-    + " FROM hub.core_pull p LEFT JOIN hub.gh_pull g ON g.repository_id = %(github)s AND g.number = p.number"
+    + ", g.state, g.head_sha, g.head_ref = p.head AND (SELECT mirror.current FROM mirror)"
+    " AND NOT EXISTS (SELECT 1 FROM hub.gh_sync_reason m WHERE m.kind = 'pull' AND m.object_id = g.id"
+    " AND m.owner = g.owner AND m.closed_at IS NULL) AND r.reader = 'ok' AND r.read_error IS NULL"
+    " AND GREATEST(p.read_at, r.reconciled_at) >= %(now)s::timestamptz - 2 * make_interval(secs => r.reconcile_seconds)"
+    " FROM hub.core_pull p JOIN hub.core_repo r ON r.id = p.repo_id"
+    " LEFT JOIN hub.gh_pull g ON g.repository_id = %(github)s AND g.number = p.number"
     " AND g.owner = %(owner)s WHERE p.repo_id = %(repo)s AND p.state = 'open' AND p.head = %(branch)s"
     " ORDER BY p.number LIMIT %(limit)s"
     for records in (False, True)
 }
-"""The open pull requests of a head branch, with the repository their head lies in as the mirror holds it (NULL: not
-held) and whether the head has a clean Review 1 of the source `records_decide` names (`review_source.held`)."""
+"""The open pull requests of a head branch as `Open`, one statement and so one state of both witnesses. The reader is
+current while it reads the repository and read the pull request, or compared the whole repository with GitHub, within
+its last two reconciliations: a delivery that was lost shows there."""
+NUMBERS = (
+    "SELECT p.number FROM hub.core_pull p LEFT JOIN hub.gh_pull g ON g.repository_id = %(github)s"
+    " AND g.number = p.number AND g.owner = %(owner)s WHERE p.repo_id = %(repo)s AND p.state = 'open'"
+    " AND p.head = %(branch)s AND (g.head_repository_id IS NULL OR g.head_repository_id = %(github)s)"
+    " ORDER BY p.number LIMIT %(limit)s"
+)
+"""The open pull requests of a head branch not known to lie in a fork, whatever else holds for them."""
 RUN_BRANCH = (
     "SELECT head_branch FROM hub.gh_workflow_run WHERE id = %s AND owner = %s AND repository_id = %s"
     " AND head_repository_id = %s ORDER BY attempt DESC LIMIT 1"
@@ -97,6 +135,30 @@ class Target:
     base: str | None = None
 
 
+class Open(NamedTuple):
+    """A row of `PULLS`: the pull request as the reader keeps it, with whether its head has a clean Review 1 of the
+    source `records_decide` names (`review_source.held`), and as the mirror holds it (None: not held)."""
+
+    number: int
+    head_sha: str
+    base: str
+    head_repository: int | None
+    reviewed: bool | None
+    state: str | None
+    mirrored_head: str | None
+    current: bool | None
+
+    def doubt(self) -> str | None:
+        """Why no workflow runs on its branch now, None for a reviewed head both witnesses name (module docstring)."""
+        ordered = (
+            ("head_unknown", self.head_repository is None or not self.current),
+            ("no_open_pull", self.state != "open"),
+            ("not_the_head", self.mirrored_head != self.head_sha),
+            ("review1_missing", not self.reviewed),
+        )
+        return next((reason for reason, applies in ordered if applies), None)
+
+
 def kept(connection: Connection, org: UUID, repo: str) -> Repository | None:
     """The core repository `repo` (lower case) the hub keeps for the organization, None for any other."""
     row = connection.execute(REPOSITORY, (org, repo)).fetchone()
@@ -128,17 +190,24 @@ def _writes(connection: Connection, user: UUID, org: UUID, found: Repository, nu
     return any(rights.can(connection, user, rights.WG_WRITE, wg_id=row[0]) for row in rows)
 
 
-def _open(connection: Connection, found: Repository, branch: str, *, records: bool) -> tuple[list[Any], bool]:
-    """The open pull requests of `branch` not known to lie in a fork, and whether one of a fork was left out."""
-    values = {
+def _values(found: Repository, branch: str) -> dict[str, Any]:
+    return {
         "repo": found.id,
         "github": found.github_id,
         "owner": found.owner,
+        "name": found.name,
         "branch": branch,
         "limit": PULLS_MAX,
     }
-    rows = connection.execute(PULLS[records], values).fetchall()
-    own = [row for row in rows if row[3] is None or row[3] == found.github_id]
+
+
+def _open(
+    connection: Connection, found: Repository, branch: str, *, records: bool, now: datetime
+) -> tuple[list[Open], bool]:
+    """The open pull requests of `branch` not known to lie in a fork, and whether one of a fork was left out."""
+    values = {**_values(found, branch), "ahead": AHEAD, "now": now, "late": now - timedelta(seconds=LAG_SECONDS)}
+    rows = [Open._make(row) for row in connection.execute(PULLS[records], values).fetchall()]
+    own = [row for row in rows if row.head_repository is None or row.head_repository == found.github_id]
     return own, len(own) < len(rows)
 
 
@@ -153,23 +222,43 @@ def pulls_of(connection: Connection, org: UUID, repo: str, *, branch: str | None
         branch = None if row is None else row[0]
     if branch is None or catalog.place_of(branch) != catalog.PULL:
         return []
-    return [int(row[0]) for row in _open(connection, found, branch, records=False)[0]]
+    return [int(row[0]) for row in connection.execute(NUMBERS, _values(found, branch)).fetchall()]
 
 
-def _pull(connection: Connection, user: UUID, org: UUID, found: Repository, branch: str, *, records: bool) -> Target:
-    own, fork = _open(connection, found, branch, records=records)
+def _only(connection: Connection, found: Repository, branch: str, *, records: bool, now: datetime) -> Open:
+    """The one open pull request of the repository itself whose head branch is `branch`."""
+    own, fork = _open(connection, found, branch, records=records, now=now)
     if not own:
         raise Refused("fork_head" if fork else "no_open_pull")
     if len(own) > 1:
         raise Refused("several_pulls")
-    number, head, base, head_repository, reviewed = own[0]
-    if not _writes(connection, user, org, found, int(number)):
+    return own[0]
+
+
+def _pull(
+    connection: Connection, user: UUID, org: UUID, found: Repository, branch: str, *, records: bool, now: datetime
+) -> Target:
+    pull = _only(connection, found, branch, records=records, now=now)
+    if not _writes(connection, user, org, found, pull.number):
         raise HubError("forbidden", detail={"reason": "wg_write"})
-    if head_repository is None:
-        raise Refused("head_unknown")
-    if not reviewed:
-        raise Refused("review1_missing")
-    return Target(found, branch, str(head), int(number), str(base))
+    doubt = pull.doubt()
+    if doubt is not None:
+        raise Refused(doubt)
+    return Target(found, branch, pull.head_sha, pull.number, pull.base)
+
+
+def moved(connection: Connection, aim: Target, *, records: bool, now: datetime) -> str | None:
+    """Why the claimed target of a pull request does not stand any more, None while it does: read right before the
+    write, after everything that can take time. develop, staging and main carry no review of a head."""
+    if aim.number is None:
+        return None
+    try:
+        pull = _only(connection, aim.repository, aim.branch, records=records, now=now)
+    except Refused as refusal:
+        return refusal.reason
+    if pull.number != aim.number:
+        return "no_open_pull"
+    return "not_the_head" if pull.head_sha != aim.head_sha else pull.doubt()
 
 
 def check(
@@ -182,6 +271,7 @@ def check(
     workflow: catalog.Workflow | None,
     action: str,
     records: bool,
+    now: datetime,
 ) -> Target:
     """The target of `action` with `workflow` on `branch` for `user` (module docstring): `Refused` with its reason, or
     `403 forbidden` with the right that is missing (`org_admin`, `wg_write`)."""
@@ -190,4 +280,4 @@ def check(
         raise Refused("not_permitted")
     if place != catalog.PULL:
         return _lead(connection, user, org, found, branch)
-    return _pull(connection, user, org, found, branch, records=records)
+    return _pull(connection, user, org, found, branch, records=records, now=now)

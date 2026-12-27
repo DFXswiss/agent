@@ -74,7 +74,13 @@ class Estate:
         `head_repository` (0: the repository itself; None: the mirror does not hold it). The task."""
         task = pull(self.checkpoints, number, name=name)
         repo = repo_id(self.checkpoints, name=name)
-        self.desk.execute("UPDATE hub.core_pull SET head = %s WHERE repo_id = %s AND number = %s", branch, repo, number)
+        self.desk.execute(
+            "UPDATE hub.core_pull SET head = %s, read_at = %s WHERE repo_id = %s AND number = %s",
+            branch,
+            self.hub.clock(),
+            repo,
+            number,
+        )
         if head_repository is not None:
             self.desk.execute(
                 "INSERT INTO hub.gh_pull (id, owner, repository_id, number, state, merged, draft, head_ref, head_sha,"
@@ -93,6 +99,19 @@ class Estate:
         if reviewed:
             self.review(number, name=name)
         return task
+
+    def delivery(self, event: str, *, name: str = APP, ago: float = 0.0) -> None:
+        """A stored delivery of `event` of the repository, `ago` seconds old, that the projector has not taken yet."""
+        self.desk.execute(
+            "INSERT INTO hub.github_delivery_raw (seq, delivery_id, hook_id, event, action, owner, repository, headers,"
+            " body, size, digest, received_at) SELECT GREATEST(p.seq, COALESCE((SELECT max(seq) FROM"
+            " hub.github_delivery_raw), 0)) + 1, gen_random_uuid()::text, gen_random_uuid(), %s, 'synchronize',"
+            " 'dfxswiss', %s, '{}', '\\x7b7d', 2, sha256('\\x7b7d'), %s FROM hub.gh_position p"
+            " WHERE p.name = 'projector'",
+            event,
+            name,
+            self.hub.clock() - timedelta(seconds=ago),
+        )
 
     def review(self, number: int, *, name: str = APP) -> None:
         """A clean Review 1 record of pull request `number` of `name` at `HEAD`, as the hub keeps it."""

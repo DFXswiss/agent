@@ -234,7 +234,9 @@ def judge(
         workflow, branch = run.workflow, run.branch
     entry = catalog.find(found.name, workflow)
     place = cast(str, branch)
-    aim = target.check(connection, user, org, found, place, workflow=entry, action=action, records=switches.records)
+    aim = target.check(
+        connection, user, org, found, place, workflow=entry, action=action, records=switches.records, now=now
+    )
     if head is not None and aim.number is not None and head != aim.head_sha:
         raise target.Refused("not_the_head")
     if head is not None:

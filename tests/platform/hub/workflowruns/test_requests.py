@@ -247,6 +247,54 @@ def test_a_rerun_on_a_pull_request_needs_the_clean_review_1_of_the_head(
     assert estate.rerun(estate.scene.admin, run, repo=name)[0] == 200
 
 
+PULL_ROW = "UPDATE hub.gh_pull SET {} WHERE number = 7"
+OPENED = (
+    "INSERT INTO hub.gh_sync_reason (id, kind, object_id, repository_id, cause, detail, seq, opened_at, owner)"
+    " VALUES (gen_random_uuid(), '{}', {}, 4712, 'tie', NULL, 1, now(), 'dfxswiss')"
+)
+DOUBTS: dict[str, tuple[str, str]] = {
+    "another head in the mirror": (PULL_ROW.format("head_sha = repeat('e', 40)"), "not_the_head"),
+    "ended in the mirror": (PULL_ROW.format("state = 'closed'"), "no_open_pull"),
+    "another branch in the mirror": (PULL_ROW.format("head_ref = 'renamed'"), "head_unknown"),
+    "an open reason of the pull request": (OPENED.format("pull", 4712007), "head_unknown"),
+    "an open reason of the repository": (OPENED.format("repository", 4712), "head_unknown"),
+    "a rebuild": ("UPDATE hub.gh_position SET rebuild_requested_at = now() WHERE name = 'projector'", "head_unknown"),
+    "an old read": ("UPDATE hub.core_pull SET read_at = read_at - interval '3 minutes'", "head_unknown"),
+    "a repository not read": ("UPDATE hub.core_repo SET read_error = 'forbidden'", "head_unknown"),
+}
+"""What the hub learned of pull request 7 beside its older reviewed row, and the reason nothing runs then."""
+
+
+@pytest.mark.parametrize("name", DOUBTS)
+def test_a_reviewed_head_counts_only_while_both_witnesses_name_it(estate: Estate, name: str) -> None:
+    """Red before: the review of the reader's older row started the branch, whatever the mirror already held of it."""
+    change, reason = DOUBTS[name]
+    estate.pull(7)
+    run = estate.run(name=APP, file="visual-update.yml", branch="feature", head=HEAD)
+    estate.desk.execute(change)
+    assert estate.start(estate.scene.writer, "visual-update.yml", "feature", repo=APP) == refusal(reason)
+    assert estate.rerun(estate.scene.writer, run, repo=APP) == refusal(reason)
+    assert estate.stored() == []
+
+
+def test_a_waiting_delivery_of_a_pull_request_holds_its_branches(estate: Estate) -> None:
+    """The push may be in it. Other deliveries hold nothing before the projector is late."""
+    writer = estate.scene.writer
+    estate.pull(7)
+    estate.delivery("issue_comment")
+    estate.delivery("pull_request", name=AGENT)
+    assert estate.start(writer, "visual-update.yml", "feature", repo=APP)[0] == 200
+    estate.desk.execute("UPDATE hub.workflow_run_request SET state = 'refused', reason = 'expired', ended_at = now()")
+    estate.delivery("pull_request")
+    assert estate.start(writer, "visual-update.yml", "feature", repo=APP) == refusal("head_unknown")
+
+
+def test_a_late_projector_holds_every_branch_of_a_pull_request(estate: Estate) -> None:
+    estate.pull(7)
+    estate.delivery("issue_comment", ago=30)
+    assert estate.start(estate.scene.writer, "visual-update.yml", "feature", repo=APP) == refusal("head_unknown")
+
+
 # --- a re-run ---
 
 

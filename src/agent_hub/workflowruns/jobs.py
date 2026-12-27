@@ -8,7 +8,9 @@ oldest first, each at most once.
    changed meanwhile: `refused` with the reason (`rights_lost` for a lost right, `run_changed` for a run with a newer
    attempt, `expired` after `store.OPEN_FOR`). While the hub cannot write for the organization (`sender.Sender.held`)
    the request waits. Otherwise the claim is committed before the call.
-3. Outside every transaction the write (`sender.Sender.send`); a second transaction records its end on the claimed row.
+3. Outside every transaction the write (`sender.Sender.send`). It asks once more, right before the call to GitHub,
+   whether the pull request of the target still stands at the claimed head (`target.moved`): the calls of the requests
+   before it and a token may have taken their time. A second transaction records its end on the claimed row.
 
 Every end is audited with the user and the agent that asked.
 """
@@ -16,6 +18,8 @@ Every end is audited with the user and the agent that asked.
 from __future__ import annotations
 
 import logging
+import time
+from collections.abc import Callable
 from datetime import datetime, timedelta
 from typing import Any
 from uuid import UUID
@@ -114,20 +118,26 @@ def _claim(connection: Any, ident: UUID, now: datetime, switches: store.Switches
     return "claimed", row, order
 
 
-def _one(pool: Any, ident: UUID, now: datetime, switches: store.Switches, sender: Any) -> str:
+def _one(pool: Any, ident: UUID, clock: Callable[[], datetime], switches: store.Switches, sender: Any) -> str:
     """Steps 2 and 3 for one request; the name it is counted by."""
+    now = clock()
+
+    def still() -> str | None:
+        with transaction(pool) as connection:
+            return target.moved(connection, order.target, records=switches.records, now=clock())
+
     try:
         with transaction(pool) as connection:
             name, row, order = _claim(connection, ident, now, switches, sender)
         if row is None:
             return name
         try:
-            state, reason = sender.send(order)
+            state, reason = sender.send(order, still)
         except Exception:  # an error the writer did not name may have come after the call: never sent again
             LOG.exception("workflowruns.send request=%s: the write failed", ident)
             state, reason = UNSETTLED, "failed"
         with transaction(pool) as connection:
-            return _end(connection, row, state, reason, now, before="claimed")
+            return _end(connection, row, state, reason, clock(), before="claimed")
     except Exception:  # one request's failure never stops the others; a claim is never sent again
         LOG.exception("workflowruns.send request=%s failed", ident)
         return "error"
@@ -153,13 +163,19 @@ def _settle(pool: Any, now: datetime) -> int:
 
 
 def run_pass(pool: Any, now: datetime, switches: store.Switches, sender: Any) -> dict[str, int]:
-    """One pass (module docstring); the count of each outcome."""
+    """One pass (module docstring) begun at `now`; the count of each outcome. The calls of a pass take time, so each
+    request is judged at the time it is taken."""
+    begun = time.monotonic()
+
+    def clock() -> datetime:
+        return now + timedelta(seconds=time.monotonic() - begun)
+
     settled = _settle(pool, now)
     counted = {UNSETTLED: settled} if settled else {}
     with transaction(pool) as connection:
         rows = connection.execute(QUEUED, (LIMIT,)).fetchall()
     for (ident,) in rows:
-        name = _one(pool, ident, now, switches, sender)
+        name = _one(pool, ident, clock, switches, sender)
         counted[name] = counted.get(name, 0) + 1
     if counted:
         LOG.info("workflowruns.send %s", " ".join(f"{name}={count}" for name, count in sorted(counted.items())))
