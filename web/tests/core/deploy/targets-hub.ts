@@ -140,6 +140,8 @@ export class TargetsHub {
   constructor(client: FakeClient, wg: string, user: string) {
     this.client = client;
     client.on(`GET /v1/workgroups/${wg}/deploy-targets`, (_body, target) => {
+      // the hub checks the signature over the address without a bare `?`, so it refuses one that was signed with it
+      if (target.endsWith('?')) throw new Error(`the hub refuses the signature of ${target}`);
       const query = new URLSearchParams(target.split('?')[1] ?? '');
       const limit = Number(query.get('limit') ?? '20');
       const before = query.get('before');

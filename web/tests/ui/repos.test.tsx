@@ -5,7 +5,7 @@
 // tasks and the user's own ignore list; the live reload on the frame `pulls`; failures as readable texts.
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { ReactNode } from 'react';
-import { Link, matchRoutes, MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
+import { matchRoutes, MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { describe, expect, it } from 'vitest';
 import { createI18n } from '../../src/core/i18n';
 import { HubError } from '../../src/core/net/signedFetch';

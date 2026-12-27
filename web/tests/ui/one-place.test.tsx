@@ -826,7 +826,6 @@ const LINKS: Readonly<Record<string, readonly string[]>> = {
   '/o/:org/people': [
     'src/ui/screens/home/HomeScreen.tsx',
     'src/ui/screens/home/NetFreeScreen.tsx',
-    'src/ui/screens/home/Overview.tsx',
     'src/ui/screens/home/Elsewhere.tsx',
     // the ways back of the list of the other organizations and of a person's agents
     'src/ui/screens/home/ElsewhereScreen.tsx',
@@ -1086,7 +1085,12 @@ const SUB_PAGES: Readonly<
   },
   // the pull requests of a workgroup (calm pages WP-6): every open pull request with search, order and filters; the
   // default workgroup's former addresses below `/o/:org/pulls` lead to these (owner decision of 2026-12-19)
-  '/o/:org/w/:wg/pulls/all': { landing: '/o/:org/w/:wg/pulls', module: 'src/ui/screens/pulls/PullsAllScreen.tsx' },
+  '/o/:org/w/:wg/pulls/all': {
+    landing: '/o/:org/w/:wg/pulls',
+    module: 'src/ui/screens/pulls/PullsAllScreen.tsx',
+    // the same three addresses while the hub has `pulls_one_page` on
+    view: 'src/ui/screens/pulls/PullsHubLists.tsx',
+  },
   // every responsible person of the open pull requests older than 24 hours (PR-STALE-BY-PERSON)
   '/o/:org/w/:wg/pulls/people': {
     landing: '/o/:org/w/:wg/pulls',

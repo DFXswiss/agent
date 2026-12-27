@@ -559,9 +559,10 @@ describe('the fallback read of "Open pull requests"', () => {
     let calls = 0;
     t.client.on(`GET /v1/orgs/${t.org}/pulls/open-counts`, () => {
       calls += 1;
-      if (calls > 1) return COUNTS;
+      const answer = { ...COUNTS, repos_total: 3 };
+      if (calls > 1) return answer;
       return new Promise((resolve) => {
-        release = () => resolve(COUNTS);
+        release = () => resolve(answer);
       });
     });
     mount(t, PAGES, `/o/${t.org}/pulls`);

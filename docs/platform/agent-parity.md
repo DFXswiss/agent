@@ -682,7 +682,7 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - State: done
 - Action: attention-tree
   - Screen: screens/home
-  - Command: `task show --task` (the task with its session tree; the screen shows the ten newest agents of `GET /v1/tasks/{task}/sessions` and links the rest)
+  - Command: `task show --task` (the task with its session tree; the screen shows the ten newest agents of the task and links the rest)
   - State: done
 - Action: attention-connect-github
   - Screen: screens/home

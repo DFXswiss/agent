@@ -411,7 +411,7 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
   - Screen: the full list of the steps the production target reported of that release, newest first (§5.6b, ADR-796, ADR-1821 section 11); only while the hub has `merge_requests` on, else it says that the hub merges nothing
   - Right: user (the status of the target: wg:read)
 - Route: `/github/:owner/:repo/pull/:number/release-sign/:org/:wg`
-  - Screen: the page a release is approved on: every line of the release text with the approval's one button, and as steps of the same page (`?step=`) every open check with its confirmation (`checks`), every check GitHub requires (`required`) and every approval given (`approvals`) (§5.6b, ADR-796, ADR-1821 sections 4 and 12); only while the hub has `merge_requests` on, else it says that the hub merges nothing
+  - Screen: the page a release is approved on: every line of the release text with the approval's one button, and as steps (`?step=`) every open check to confirm (`checks`), every check GitHub requires (`required`) and every approval given (`approvals`) (§5.6b, ADR-796, ADR-1821 sections 4 and 12); only while the hub has `merge_requests` on, else it says that the hub merges nothing
   - Right: user (the overview and the approvals: wg:read; the approval: a live release grant)
 - Route: `/github/:owner`
   - Screen: the overview page of a GitHub owner: its maintained repositories with their pull requests, branches, release pull requests, test runs and endpoints (§5.6c, ADR-2895); outside the navigation tree, reached by its address
@@ -879,7 +879,7 @@ It shows, in this order, and nothing else:
 2. the composer of §4.1 (`home.new`, `home.new.panel`) with its context line, the suggestions and "Optimize processes", open while the organization has no task yet or the address names `?new=1`, closed with `?new=0`;
 3. the organization card (`home.org-card`, `OrgCard.tsx`): the name of the organization, the hub's number of its open tasks (`home.org-card.open`), "Members" and the five task states as tiles (`home.org-card.tiles`): "Waiting for merge", "Waiting", "Running", "No agent" and "Finished today";
 4. the card "Model availability" (`home.availability`, `ModelAvailability.tsx`): the figure of net free of "DFX Workspace", the usable subscriptions, the next release, and the two charts of "My subscriptions" one below the other in the full width (`home.availability.charts`, ADR-1189 §11): "Net free over time" and "Token use per hour";
-5. the cards "Waiting for you" (`home.card.waiting`) and "My tasks" (`home.card.mine`, `HomeCards.tsx`), each a table of the first ten tasks with one link: "Show all {n}" with the hub's number when there are more than ten, else "All tasks";
+5. the cards "Waiting for you" (`home.card.waiting`) and "My tasks" (`home.card.mine`, `HomeCards.tsx`), each a table of the first tasks with "Show all";
 6. one quiet line (`home.links`): the link "Situations" (`home.situations`) to the sub-page `/o/:org/situation`, and the line of the milestones (`home.milestones`) while one is open.
 
 Between 3 and 4 stand the reader's open steps (`home.steps.card`, `OpenSteps.tsx`, [ADR-2911](../adr/2911-sessions-ask-nothing-open-steps-for-a-person.md)) while there is one: what only they can do, across every organization, in the hub's order of `GET /v1/me/open-steps` (the most urgent and within it the longest waiting first).
@@ -891,8 +891,7 @@ The list is read again on a new `task.attention` notification, when the hub's nu
 A failed read, also the first one, says so at both places with "Reload" (`home.steps.failed`) and keeps the rows of the last good one, so a failure never looks like "nothing waits".
 
 The page's opening summary is the five tiles of the organization card, five figures (C14).
-A tile is the switch of its list in the card (`home.org-card.result`): the hub's filter `work_state` of the state, for "Finished today" its filter `done_today`, the first ten rows of the card table of the task list, all it reads, from the one list of the organization (`GET /v1/orgs/{org}/tasks?limit=10`).
-Beside it one link leads to the Tasks page with the same filter (`/o/:org/tasks?work_state=<state>`, for "Finished today" `?done_today=1`): "Show all {n}" with the number of the tile when there are more than ten, else "All tasks".
+A tile is the switch of its list in the card (`home.org-card.result`): the hub's filter `work_state` of the state, for "Finished today" its filter `done_today`, the rows of the card table of the task list.
 "Model availability" is a card of its own, not part of the summary.
 The situations of the open tasks (below) are not shown on Home: their one place is the sub-page `/o/:org/situation?show=<tile>`, which Home links once ("Situations"; rule E-61, §12.3b).
 An address of the situation view of before leads there: `/o/:org?show=<tile>` to `/o/:org/situation?show=<tile>`, `/o/:org?by=person` to `/o/:org/people` (§4.0a), and `?by=person` wins where an address holds both.
@@ -2139,7 +2138,6 @@ A row in the state `noagent` whose record is `done/pull_*` shows the words of th
 A filter by one of the five states (the Home tiles, the status select of the filter bar) is the hub's query parameter `work_state` of the list and of the counters (filter key `work_state`); the hub decides which rows such a list holds, so a changed row does not move into it from a frame and the list loads again instead.
 Each entry of the hub's `people` names the person's open tasks per state (`by_work_state`); "Members" shows Open, Waiting and Running per person from it and adds up nothing.
 The tile "Finished today" opens the list with the hub's query parameter `done_today`, the zone of the reader's day the counters counted in (`UTC` for counters read without `tz`; filter key `done_today`, `withDoneToday`), so the list holds exactly the tasks `done_today` counts; the hub decides its rows, as for `work_state`.
-The task overview takes the same filter from its address (`/o/:org/tasks?done_today=1`, in the hub's UTC day), names it in words above "More filters and counts" and clears it there or with "Reset"; its counters leave the filter out.
 "More filters" of the filter bar contains those counters and the remaining
 filters.
 Sort: latest activity (default), newest, most urgent (`order=urgency`), and by consumption

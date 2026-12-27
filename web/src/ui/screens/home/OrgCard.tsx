@@ -7,12 +7,9 @@
 // While the hub counts the tasks again (KEPT-COUNTS, `counting`) every tile shows "–" too, and the card says that the
 // tasks are being counted (`CountingNote`), never an earlier figure.
 // A tile is a switch: pressed, the tasks of that state stand below the tiles in the same card (the hub's filter
-// `work_state`, `withWorkState`, so the rows are the tasks the hub counts for it): the ten with the newest activity of
-// the whole organization, all the card reads (`GET /v1/orgs/{org}/tasks`), as the card table of the task list;
-// "Finished today" lists exactly the tasks `done_today` counts (the hub's filter `done_today` in the zone the counters
-// were read in, `withDoneToday`). The way to the Tasks page filtered by the same state names the hub's number while
-// there are more than the ten. A second click on the tile or "Clear" hides them.
-import '../../../core/i18n/lazy/calm';
+// `work_state`, `withWorkState`, so the rows are the tasks the hub counts for it), newest activity first, as the card
+// table of the task list; "Finished today" lists exactly the tasks `done_today` counts (the hub's filter `done_today`
+// in the zone the counters were read in, `withDoneToday`). A second click on the tile or "Clear" hides them.
 import '../../../core/i18n/lazy/home';
 import { useId, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
@@ -21,7 +18,6 @@ import type { OrgState } from '../../../core/log/state';
 import type { Directory } from '../../../core/tasks/directory';
 import { readableWorkgroups } from '../../../core/tasks/overview';
 import { WORK_STATES, type WorkState, withDoneToday, withWorkState } from '../../../core/tasks/workStates';
-import { OVERVIEW_LIMIT } from '../../calm/Overview';
 import { RingMark } from '../../calm/ring';
 import { useI18n } from '../../i18n';
 import { CountingNote, useTaskCounts } from '../tasks/TaskCounters';
@@ -42,10 +38,6 @@ const tileLabel = (t: (key: string) => string, state: WorkState): string =>
  *  the counters were read in - none (`countsTarget` names no `tz`), so the hub's UTC day, as `done_today` counts it. */
 const tileFilter = (state: WorkState): string | null =>
   state === 'done' ? withDoneToday(null, null) : withWorkState(null, state);
-
-/** The Tasks page filtered as the list of a tile is (`tileFilter`). */
-const tilePath = (org: string, state: WorkState): string =>
-  `/o/${encodeURIComponent(org)}/tasks?${state === 'done' ? 'done_today=1' : `work_state=${state}`}`;
 
 export interface OrgCardProps {
   readonly org: string;
@@ -69,8 +61,6 @@ export function OrgCard({ org, state, userId, directory }: OrgCardProps) {
   const count = (name: WorkState): number | null =>
     states === null ? null : name === 'done' ? states.doneToday : states.byWorkState[name];
   const shownNumber = (value: number | null) => (value === null ? '–' : formatNumber(value, locale));
-  // of the shown list, as its tile names it
-  const total = shown === null ? null : count(shown);
   // the hub's number of the organization's open tasks (its attention summary), never a sum of the tiles
   const open = across?.orgs.find((entry) => entry.org_id === org)?.summary.open_total ?? null;
   const name = directory.orgName ?? t('home.org.unnamed');
@@ -147,20 +137,8 @@ export function OrgCard({ org, state, userId, directory }: OrgCardProps) {
         >
           <div className="flex min-h-10 min-w-0 flex-wrap items-center gap-x-2 gap-y-1 px-4 pb-2 pt-4">
             <h2 className="min-w-0 text-lg font-bold tracking-tight">{tileLabel(t, shown)}</h2>
-            <span className="font-mono text-xs text-gray-500">{shownNumber(total)}</span>
-            <span className="ml-auto flex items-center gap-2">
-              <Link
-                className="inline-flex min-h-11 items-center rounded px-2 text-sm font-medium text-gray-700 hover:bg-gray-100 md:min-h-8"
-                to={tilePath(org, shown)}
-                data-testid="home.org-card.all"
-                data-total={total ?? ''}
-              >
-                {total !== null && total > OVERVIEW_LIMIT
-                  ? t('calm.overview.show-all', { count: formatNumber(total, locale) })
-                  : t('home.all-tasks')}
-              </Link>
-              {clear}
-            </span>
+            <span className="font-mono text-xs text-gray-500">{shownNumber(count(shown))}</span>
+            <span className="ml-auto flex items-center gap-2">{clear}</span>
           </div>
           {/* at most 480 px high from `md`, the rows scroll inside (the prototype's `scroll: true`); on a phone the page
               scrolls as a whole */}
@@ -177,8 +155,7 @@ export function OrgCard({ org, state, userId, directory }: OrgCardProps) {
               taskKeys={false}
               layout="list"
               card={false}
-              limit={OVERVIEW_LIMIT}
-              whole
+              byHand
               empty={<p className="px-4 pb-4 text-sm text-gray-600">{t('home.org.empty')}</p>}
             />
           </div>

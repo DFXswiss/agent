@@ -18,7 +18,7 @@ import { pullsOnePageOn } from '../../../core/work/features';
 import { useStore } from '../../hooks/useStore';
 import { lazyScreen } from '../../lazy/screen';
 import { useAppEnv } from '../../shell/context';
-import { onePageAddress } from '../open-pulls/onePage';
+import { onePageAddress, sectionOf } from '../open-pulls/onePage';
 import { useOrgView } from '../tasks/hooks';
 import type { PullsPage } from './parts';
 
@@ -34,7 +34,7 @@ function Landing() {
   const { search, hash } = useLocation();
   const { app } = useAppEnv();
   const on = useStore(pullsOnePageOn, app.store);
-  return on ? <Navigate to={onePageAddress(org, wg, search, hash, null)} replace /> : <PullsScreen />;
+  return on ? <Navigate to={onePageAddress(org, wg, search, hash, sectionOf(hash))} replace /> : <PullsScreen />;
 }
 
 /** A former address of the default workgroup's sub-page `page`: replaced by the same page of the default workgroup once

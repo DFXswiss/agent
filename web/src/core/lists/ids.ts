@@ -142,7 +142,7 @@ export const LIST_IDS = [
   // the record of the production log queries of a workgroup (ADR-775 section 3)
   'wg-settings.logs',
   // the merge grants of a workgroup and the merge managers of its organization (ADR-1660), 50 a page from the hub: the
-  // sub-pages of the merge section of the workgroup's settings
+  // sub-pages of the merge section of the settings of a workgroup
   'merge.grants',
   'merge.managers',
   // the deploy targets of a workgroup, 50 a page from the hub, and the people to ask of one of them (ADR-849 section 4)

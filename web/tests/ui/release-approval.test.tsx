@@ -902,7 +902,7 @@ describe('the release action', () => {
       count: 0,
       reason: 'key_not_allowlisted',
     });
-    inApp(made.t, made.auth.credentials, null);
+    onPage(made);
     await waitFor(() => expect(flow()).toHaveAttribute('data-view', 'ready'));
     const give = screen.getByTestId('release.approve.give');
     expect(give).toHaveAttribute('data-credential', made.keys[1]!.id);
@@ -1705,8 +1705,8 @@ describe('what the release brings and what locks the click', () => {
     const checks = names.map((name, index) => ({ name, state: 'failed', run: index + 1 }));
     const made = await shown({ ...failing, checks, open: names });
     expect(screen.getAllByTestId('release.overview.check')).toHaveLength(10);
-    const all = screen.getByTestId('release.overview.checks.first.show-all');
-    expect(all).toHaveAttribute('data-total', '12');
+    const all = screen.getByTestId('release.overview.checks.first.remainder');
+    expect(all).toHaveTextContent('All checks of this commit: 12');
     expect(all).toHaveAttribute('href', expect.stringMatching(/\?part=checks$/));
     expect(screen.queryByTestId('release.exception.confirm')).toBeNull();
     fireEvent.click(screen.getByTestId('release.exception.open'));

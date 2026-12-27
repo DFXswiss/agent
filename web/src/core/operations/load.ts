@@ -19,6 +19,7 @@ import {
 import type { TasksContext } from '../tasks/pull';
 import { OPERATION_KINDS } from './kinds';
 
+export { OPERATION_KINDS } from './kinds';
 export const PAGE_LIMIT = 50;
 
 /** One page of the task's operations (after `before`); stores rows and the paging position. */

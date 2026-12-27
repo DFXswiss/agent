@@ -1,8 +1,8 @@
 // The two cards of Home below "Model availability" in the DFX Work design (the prototype's `pages/home.js`), both the
-// hub's task list of the organization in one read (`GET /v1/orgs/{org}/tasks`) as the card table of the Tasks page, the
-// ten with the newest activity first, with the hub's number in the head (rule E-58: never a count of the loaded rows;
-// while the hub counts the tasks again, KEPT-COUNTS, the head says so instead, `CountingNote`) and the way to the Tasks
-// page filtered by them, which names that number while there are more than the ten:
+// hub's task list of the organization's readable workgroups as the card table of the Tasks page, the ten with the
+// newest activity first, with the hub's number in the head (rule E-58: never a count of the loaded rows; while the hub
+// counts the tasks again, KEPT-COUNTS, the head says so instead, `CountingNote`) and the way to the Tasks page filtered
+// by them:
 //
 // - "Waiting for you" (the prototype's `forMe`: the reader's tasks that wait, or wait for the merge): the hub's filter
 //   "My tasks" (`mine=1`) with the overview `waiting`, exactly the tasks whose state is "Waiting" or "Waiting for merge"
@@ -12,7 +12,6 @@
 //   "My tasks" - stood in none, so the card said 0 beside them.)
 // - "My tasks" (the prototype's `myOpen`): the hub's filter "My tasks", only the open ones while the hub can filter them
 //   (work management on), with "N open"; without it every own task and its number.
-import '../../../core/i18n/lazy/calm';
 import '../../../core/i18n/lazy/home';
 import { type ReactNode, useMemo } from 'react';
 import { Link } from 'react-router-dom';
@@ -131,7 +130,7 @@ function TaskCard({
   readonly since?: boolean;
   readonly testId: string;
 }) {
-  const { t, locale } = useI18n();
+  const { t } = useI18n();
   const titleId = `${testId.replace(/\./g, '-')}-title`;
   return (
     <section
@@ -154,11 +153,8 @@ function TaskCard({
             className="inline-flex min-h-11 items-center rounded px-2 text-sm font-medium text-gray-700 hover:bg-gray-100 md:min-h-8"
             to={to}
             data-testid={`${testId}.all`}
-            data-total={total ?? ''}
           >
-            {total !== null && total > OVERVIEW_LIMIT
-              ? t('calm.overview.show-all', { count: formatNumber(total, locale) })
-              : t('home.all-tasks')}
+            {t('home.all-tasks')}
           </Link>
         </span>
       </div>
@@ -172,7 +168,6 @@ function TaskCard({
           state={listKey}
           showWorkgroup
           limit={OVERVIEW_LIMIT}
-          whole
           layout="list"
           card={false}
           since={since}

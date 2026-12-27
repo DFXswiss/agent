@@ -213,25 +213,33 @@ function Approval({
   const { t } = useI18n();
   const { view, notice, busy, reread } = flow;
   return (
-    <div className="flex min-w-0 flex-col gap-4" data-testid="release.approve.flow" data-view={view.kind}>
+    <div className="flex min-w-0 flex-col gap-4">
       <p className="m-0 text-sm font-medium text-amber-900" data-testid="release.approve.warning">
         {t('release.approve.warning')}
       </p>
-      {view.kind === 'keys' && (
-        // the key step stands in the release section of the pull request
-        <Link className={LINK} to={deepLinkPath(place.pull)} data-testid="release.sign.keys">
-          {t('release.keys.open')}
-        </Link>
-      )}
-      {(view.kind === 'no_target' || view.kind === 'none' || view.kind === 'refused') && <NoRequest view={view} />}
-      {view.kind === 'ready' && <Ready view={view} open={open} flow={flow} signTo={signTo} />}
-      {NO_REQUEST.includes(view.kind) && <LockedApproval code={view.kind} />}
-      {notice !== null && <NoticeLine notice={notice} />}
-      {view.kind !== 'loading' && (
-        <button type="button" className={BUTTON} onClick={reread} disabled={busy} data-testid="release.approve.reload">
-          {t('release.approve.reload')}
-        </button>
-      )}
+      <div className="flex min-w-0 flex-col gap-4" data-testid="release.approve.flow" data-view={view.kind}>
+        {view.kind === 'keys' && (
+          // the key step stands in the release section of the pull request
+          <Link className={LINK} to={deepLinkPath(place.pull)} data-testid="release.sign.keys">
+            {t('release.keys.open')}
+          </Link>
+        )}
+        {(view.kind === 'no_target' || view.kind === 'none' || view.kind === 'refused') && <NoRequest view={view} />}
+        {view.kind === 'ready' && <Ready view={view} open={open} flow={flow} signTo={signTo} />}
+        {NO_REQUEST.includes(view.kind) && <LockedApproval code={view.kind} />}
+        {notice !== null && <NoticeLine notice={notice} />}
+        {view.kind !== 'loading' && (
+          <button
+            type="button"
+            className={BUTTON}
+            onClick={reread}
+            disabled={busy}
+            data-testid="release.approve.reload"
+          >
+            {t('release.approve.reload')}
+          </button>
+        )}
+      </div>
     </div>
   );
 }
@@ -269,7 +277,7 @@ function Ready({
       />
       {exceptable && (
         <Excepted
-          count={overview!.totals.checks}
+          count={overview!.totals.open}
           confirmed={lock === null}
           disabled={flow.busy}
           checksTo={addressWith(signTo, { [STEP_KEY]: 'checks' })}

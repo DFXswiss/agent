@@ -129,7 +129,7 @@ function Repo({ org, repo }: { readonly org: string; readonly repo: string }) {
                 {...(total !== null && { 'data-total': total })}
               >
                 {total === null
-                  ? t('calm.overview.show-all.unknown')
+                  ? t('calm.overview.show-all.more')
                   : total > PULLS_COUNTED
                     ? t('repos.repo.show-all.over', { count: formatNumber(PULLS_COUNTED, locale) })
                     : t('calm.overview.show-all', { count: formatNumber(total, locale) })}

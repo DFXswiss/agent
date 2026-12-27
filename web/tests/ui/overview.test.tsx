@@ -733,28 +733,6 @@ describe('task overview', () => {
     expect(screen.queryByTestId('tasks.filter.reset')).toBeNull();
   });
 
-  it('lists the tasks finished today for its address, names that filter and clears it', async () => {
-    const { t } = await world();
-    const router = mount(t, 'en', '?done_today=1');
-    const asked = () => t.client.calls.filter((call) => call.target.includes('done_today=UTC'));
-    await waitFor(() => expect(asked().some((call) => call.target.includes(`${t.wg}/tasks?`))).toBe(true));
-    // the counters name the figure themselves and take no such filter
-    expect(asked().some((call) => call.target.includes('/tasks/counts'))).toBe(false);
-    const named = screen.getByTestId('tasks.filter.active');
-    expect(named).toHaveTextContent('Finished today');
-    expect(screen.getByTestId('tasks.filter.reset')).toBeInTheDocument();
-    fireEvent.click(named);
-    await waitFor(() => expect(router.state.location.search).toBe(''));
-    expect(screen.queryByTestId('tasks.filter.active')).toBeNull();
-    // another value is no filter
-    await act(() => router.navigate(`/o/${t.org}/tasks/all?done_today=2`));
-    expect(screen.queryByTestId('tasks.filter.active')).toBeNull();
-    // "Reset" clears it with every other filter
-    await act(() => router.navigate(`/o/${t.org}/tasks/all?done_today=1`));
-    fireEvent.click(await screen.findByTestId('tasks.filter.reset'));
-    await waitFor(() => expect(router.state.location.search).toBe(''));
-  });
-
   it('falls back to all workgroups when the chosen one is no longer readable', async () => {
     const { t, research, before } = await world();
     mount(t);

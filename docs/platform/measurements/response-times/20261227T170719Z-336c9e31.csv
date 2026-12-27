@@ -1,0 +1,12 @@
+336c9e31,2026-12-27T17:05:17.969Z,0.2,,GET /github/{owner}/{repo}/pull/{number}/merge-history/{org}/{wg}
+336c9e31,2026-12-27T17:05:27.599Z,0.3,,GET /github/{owner}/{repo}/pull/{number}/release-sign/{org}/{wg}
+336c9e31,2026-12-27T17:05:24.194Z,0.2,,GET /github/{owner}/{repo}/pull/{number}/release-steps/{org}/{wg}
+336c9e31,2026-12-27T17:05:21.116Z,0.3,,GET /github/{owner}/{repo}/pull/{number}/release/{org}/{wg}
+336c9e31,2026-12-27T17:05:30.561Z,0.2,,GET /o/{org}/people/{person}
+336c9e31,2026-12-27T17:05:33.829Z,0.2,,GET /o/{org}/pulls/open
+336c9e31,2026-12-27T17:05:36.900Z,0.3,,GET /o/{org}/repos/{owner}/{name}/pulls
+336c9e31,2026-12-27T17:05:39.882Z,0.3,,GET /o/{org}/situation/organizations
+336c9e31,2026-12-27T17:05:43.006Z,0.2,,GET /o/{org}/w/{wg}/settings/deploy-targets
+336c9e31,2026-12-27T17:05:46.042Z,0.2,,GET /o/{org}/w/{wg}/settings/deploy-targets/{target}/people
+336c9e31,2026-12-27T17:05:49.154Z,0.3,,GET /o/{org}/w/{wg}/settings/merge-grants
+336c9e31,2026-12-27T17:05:52.182Z,0.2,,GET /o/{org}/w/{wg}/settings/merge-managers

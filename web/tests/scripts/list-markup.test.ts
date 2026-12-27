@@ -767,6 +767,10 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     reason:
       "at most LINE_MAX links of one task in a situation-view entry, with more of them one link to the task's tab",
   },
+  'src/ui/merges/parts.tsx': {
+    count: 1,
+    reason: "the columns of one row of a list page as its cells (the closed set of the card's table)",
+  },
   'src/ui/merges/ConditionTree.tsx': {
     count: 2,
     reason:
@@ -819,6 +823,10 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     reason:
       'the link rows one pasted pull request matches (at most one per readable workgroup and epoch, like LinkForm) ' +
       'and "What is missing" (at most OVERVIEW_LIMIT = 10, the rest on the full lists)',
+  },
+  'src/ui/screens/open-pulls/LinkedPulls.tsx': {
+    count: 1,
+    reason: 'the fixed orders of the linked pull requests as options of one select (LINK_SORTS)',
   },
   'src/ui/screens/open-pulls/EveryOpenPull.tsx': {
     count: 2,

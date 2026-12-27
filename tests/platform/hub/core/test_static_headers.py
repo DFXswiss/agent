@@ -363,18 +363,10 @@ def test_spa_routes_are_the_routes_of_the_web_spec() -> None:
         "/o/{org}/settings/resolutions/all",
     } <= set(SPA_ROUTES)
     assert {"/o/{org}/pulls/repos", "/o/{org}/pulls/repos/{owner}/{name}"} <= set(SPA_ROUTES)
-    assert "/o/{org}/pulls/open" in SPA_ROUTES
     assert {"/deploy/{target}/{request}", "/deploy/{target}/{request}/keys"} <= set(SPA_ROUTES)
     assert "/o/{org}/t/{task}/children" in SPA_ROUTES
     pull = "/github/{owner}/{repo}/pull/{number}"
     assert {pull, f"{pull}/all", f"{pull}/ci-starts/{{wg}}", f"{pull}/notes/{{org}}"} <= set(SPA_ROUTES)
-    # the full lists of the merge section of a workgroup's settings and of a pull request's merge (ADR-1660)
-    settings = "/o/{org}/w/{wg}/settings"
-    assert {settings, f"{settings}/merge-grants", f"{settings}/merge-managers"} <= set(SPA_ROUTES)
-    assert f"{pull}/merge-history/{{org}}/{{wg}}" in SPA_ROUTES
-    # the deploy targets there, the people to ask of one, and what a release brings with its rollout (ADR-849, ADR-1821)
-    assert {f"{settings}/deploy-targets", f"{settings}/deploy-targets/{{target}}/people"} <= set(SPA_ROUTES)
-    assert {f"{pull}/{name}/{{org}}/{{wg}}" for name in ("release", "release-steps", "release-sign")} <= set(SPA_ROUTES)
     owner = "/github/{owner}"
     assert {owner, f"{owner}/tests", f"{owner}/endpoints", f"{owner}/ignored"} <= set(SPA_ROUTES)
     assert {
@@ -385,7 +377,6 @@ def test_spa_routes_are_the_routes_of_the_web_spec() -> None:
         "/o/{org}/settings/merge-rules/all",
     } <= set(SPA_ROUTES)
     assert {"/o/{org}/repos/{owner}/{name}", "/o/{org}/repos/{former}", "/o/{org}/t/{task}/pulls"} <= set(SPA_ROUTES)
-    assert "/o/{org}/repos/{owner}/{name}/pulls" in SPA_ROUTES
     assert {"/o/{org}/pulls/obligations", "/o/{org}/w/{wg}/pulls/obligations"} <= set(SPA_ROUTES)
     assert {"/subscriptions/limits/{subscription}", "/offers"} <= set(SPA_ROUTES)
     assert {"/monitors", "/monitors/all"} <= set(SPA_ROUTES)
@@ -407,8 +398,6 @@ def test_spa_routes_are_the_routes_of_the_web_spec() -> None:
     # the sub-pages of the task pages (calm pages WP-1, ADR-796): every task of one situation, every person of the
     # start page by person, every task of every readable workgroup and of one workgroup
     assert {"/o/{org}/situation", "/o/{org}/people", "/o/{org}/tasks/all", "/o/{org}/w/{wg}/all"} <= set(SPA_ROUTES)
-    # below them the other organizations with tasks of a situation and every open main agent of one person
-    assert {"/o/{org}/situation/organizations", "/o/{org}/people/{person}"} <= set(SPA_ROUTES)
     # the full lists of the pull requests of a workgroup (calm pages WP-6)
     assert {"/o/{org}/pulls/all", "/o/{org}/w/{wg}/pulls/all"} <= set(SPA_ROUTES)
     # and every responsible person of their pull requests older than 24 hours (PR-STALE-BY-PERSON)
@@ -478,6 +467,27 @@ def web_routes() -> set[str]:
     """The route patterns of the web client's screens: the routes of `ui/screens/*/routes.tsx` and the views of a topic
     below the topic shell (`ui/screens/*/topic-views.ts`), the two places a screen registers an address."""
     return {route_pattern(path) for path in [*screen_paths(), *topic_view_routes()]}
+
+
+def test_spa_routes_have_the_list_pages_behind_ten_entries() -> None:
+    # the pages every entry stands on where another page shows ten of them (06-web.md section 12)
+    pull, settings = "/github/{owner}/{repo}/pull/{number}", "/o/{org}/w/{wg}/settings"
+    assert {
+        "/o/{org}/situation/organizations",
+        "/o/{org}/people/{person}",
+        "/o/{org}/pulls/open",
+        "/o/{org}/repos/{owner}/{name}/pulls",
+        # the merge section of a workgroup's settings, its deploy targets and the people to ask of one
+        f"{settings}/merge-grants",
+        f"{settings}/merge-managers",
+        f"{settings}/deploy-targets",
+        f"{settings}/deploy-targets/{{target}}/people",
+        # a pull request's merge, what a release brings with its rollout, and its approval
+        f"{pull}/merge-history/{{org}}/{{wg}}",
+        f"{pull}/release/{{org}}/{{wg}}",
+        f"{pull}/release-steps/{{org}}/{{wg}}",
+        f"{pull}/release-sign/{{org}}/{{wg}}",
+    } <= set(SPA_ROUTES)
 
 
 def test_spa_routes_are_the_routes_of_the_web_client() -> None:

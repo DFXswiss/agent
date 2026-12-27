@@ -671,12 +671,8 @@ class Seeder:
             runs=counts["measuring_runs"],
         )
         lap("core pulls")
-        self.pull_settings(org, founder, counts)
-        lap("pull overview and merge rules")
-        self.merges(org, founder, [member.id for member in members], counts["merges"])
-        lap("merges")
-        self.release(org, counts["core_pulls"], counts["release_entries"])
-        lap("release")
+        self.pull_settings(org, founder, [member.id for member in members], counts)
+        lap("pull overview, merges and release")
         topic = self.work_management(founder, org, tasks, [founder.id, *(member.id for member in members)], counts)
         rule = self.rules_and_todos(founder, org, topic, tasks, counts)
         lap("children, watchers, work logs, topics, automation rules and to-dos")
@@ -1641,9 +1637,7 @@ class Seeder:
                 deploy_targets.create(
                     connection, wg=UUID(org.wg), new=new, author=author, user=UUID(founder.id), now=at
                 )
-                deploy_targets.retire(
-                    connection, target_id=UUID(target), author=author, user=UUID(founder.id), now=at
-                )
+                deploy_targets.retire(connection, target_id=UUID(target), author=author, user=UUID(founder.id), now=at)
 
     def work_management(
         self, founder: Actor, org: Org, tasks: Sequence[str], people: Sequence[str], counts: dict[str, int]
@@ -2123,10 +2117,13 @@ class Seeder:
                 rows,
             )
 
-    def pull_settings(self, org: Org, founder: Actor, counts: dict[str, int]) -> None:
-        """The org's settings about its pull requests: the overview's repositories and when the hub merges."""
+    def pull_settings(self, org: Org, founder: Actor, people: Sequence[str], counts: dict[str, int]) -> None:
+        """The org's settings about its pull requests: the overview's repositories and when the hub merges; then who may
+        merge, and what the open release pull request brings."""
         self.pull_overview(org, founder, counts["pull_overview"])
         self.merge_rules(org, founder, counts["merge_rules"])
+        self.merges(org, founder, people, counts["merges"])
+        self.release(org, counts["core_pulls"], counts["release_entries"])
 
     def merge_rules(self, org: Org, founder: Actor, count: int) -> None:
         """`count` rules of when the hub merges, one per repository into `develop`, for everybody's and for the admins'

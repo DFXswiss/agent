@@ -7,7 +7,7 @@
 import '../../../../core/i18n/lazy/children';
 import { useEffect, useMemo } from 'react';
 import { Link } from 'react-router-dom';
-import { OPERATION_KINDS } from '../../../../core/operations/kinds';
+import { OPERATION_KINDS } from '../../../../core/operations/load';
 import { INDENT_LEVELS, type SessionNode, selectSessionIndex } from '../../../../core/sessions/tree';
 import type { SessionEntry } from '../../../../core/store/slices/tasks';
 import { pullOnce } from '../../../../core/tasks/pull';

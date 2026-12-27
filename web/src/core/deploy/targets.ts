@@ -444,7 +444,9 @@ export async function targetsPage(
     ...(before !== null && { before }),
     ...(total && { total: 'true' }),
   });
-  const answer = await context.client.request('GET', `/v1/workgroups/${enc(wg)}/deploy-targets?${query}`);
+  // no bare `?`: the signature covers the address, and the hub sees one without a query as it is without the mark
+  const search = query.size === 0 ? '' : `?${query}`;
+  const answer = await context.client.request('GET', `/v1/workgroups/${enc(wg)}/deploy-targets${search}`);
   if (!isPlainObject(answer) || !Array.isArray(answer.targets) || typeof answer.more !== 'boolean') return invalid();
   const count = total ? answer.total : null;
   if (count !== null && !(Number.isSafeInteger(count) && (count as number) >= answer.targets.length)) return invalid();
