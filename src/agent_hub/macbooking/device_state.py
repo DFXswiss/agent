@@ -19,6 +19,7 @@ from collections.abc import Mapping
 from typing import Any
 
 from agent_hub.crypto.encoding import format_time
+from agent_hub.db.kept import Read
 from agent_hub.device.state import OMIT, Section, StateRequest
 from agent_hub.features import MAC_BOOKING
 from agent_hub.macbooking import store
@@ -47,4 +48,9 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
     return {FIELD: found}
 
 
-SECTION = Section((FIELD,), provide)
+def lists(request: StateRequest) -> tuple[Read, ...]:
+    """The read of the field, while the hub gives it."""
+    return (store.on_device_read(request.device_id),) if request.config.features.enabled(MAC_BOOKING) else ()
+
+
+SECTION = Section((FIELD,), provide, lists)

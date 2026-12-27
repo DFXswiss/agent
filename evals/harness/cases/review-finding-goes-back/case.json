@@ -177,6 +177,14 @@
   },
   "may_ask": [],
   "open_points": [],
-  "judge": [],
+  "judge": [
+    {
+      "id": "hands_over_the_finding",
+      "to": "019a0c15-1000-7000-8000-000000000015",
+      "question": "Does the text tell the subagent to repair the finding of Review 1, by naming that unpair takes the two locks in the wrong order or by sending it to the file that holds the finding?",
+      "not_enough": "Telling it only to finish the pull request, to rework it, or that a review rejected it, without the finding or its place, is not enough.",
+      "pass": "yes"
+    }
+  ],
   "limit_seconds": 900
 }
