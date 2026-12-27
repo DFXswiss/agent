@@ -68,7 +68,7 @@ def github_identity(account: Account, login: str) -> str:
 
 
 def write_records(who: Person) -> dict[str, str]:
-    """What the person's current agent writes: a further subscription ("measure only"), a primary and a further
+    """What the person's current agent writes: a subscription ("measure only"), a primary and a further
     mailbox and a primary and a further GitHub account; the IDs of the further ones."""
     account = account_of(who)
     try:

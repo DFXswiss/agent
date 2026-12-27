@@ -77,7 +77,6 @@ def test_the_limits_of_an_own_subscription_page_by_page(tool: Tool, hub: HubFake
     assert found == {
         "ok": True,
         "subscription_id": record,
-        "primary": False,
         "version": 3,
         "at": "2026-12-01T13:00:00.000Z",
         "limits": [BLOCKED, REFUSED],

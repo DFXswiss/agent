@@ -354,6 +354,7 @@ def test_usage_and_the_session_name_the_own_program_login_with_the_reason(monkey
     names = subscriptions.OwnNames(Account())  # type: ignore[arg-type]
     row = names.named({"subscription_id": PROGRAM, "owner_id": USER, "primary": True})
     assert (row["title"], row["address_fallback"]) == ("kept@example.com", UNREADABLE)
+    assert "primary" not in row  # the hub's word for clients that name no ID, never the tool's
 
 
 def test_an_own_program_record_of_another_signed_kind_is_not_opened() -> None:

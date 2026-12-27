@@ -219,7 +219,10 @@ def test_the_dry_run_lists_every_match_and_changes_nothing(
     assert (rows[twice]["result"], rows[twice]["reason"]) == ("unchanged", "ambiguous")
     assert (rows[boxed]["result"], rows[boxed]["reason"]) == ("unchanged", "mailbox_present")
     assert (rows[none]["result"], rows[none]["reason"]) == ("unchanged", "no_email")
-    assert len(rows) == 6  # the primary subscription is not a candidate of --all-missing
+    # the one that serves the own sessions is a candidate like every other
+    [serving] = set(rows) - {ada, ben, lost, twice, boxed, none}
+    assert serving == hub.credentials[(account.id, KIND)]["record"]["header"]["id"]
+    assert (rows[serving]["name"], rows[serving]["result"], rows[serving]["reason"]) == (None, "unchanged", "no_match")
     assert "unverifiable" not in answer
     assert kas_api.actions() == ["KasAuth", "get_mailaccounts"]
     assert kas_api.passwords == {}
@@ -312,11 +315,14 @@ def test_one_subscription_by_id_and_a_clean_run(tool: Tool, hub: HubFake, accoun
     assert again["subscriptions"][0]["reason"] == "mailbox_present"
     assert set(kas_api.passwords) == {"m0000001"}
     assert tool.run(*TAKE, "--id", str(uuid7()))[1]["error"] == "not_found"
-    # the primary subscription is never a candidate, also when named
-    primary = sealed(hub, account, body())
-    hub.credentials[(account.id, KIND)] = {"record": primary, "version": 1}
-    code, named = tool.run(*TAKE, "--id", primary["header"]["id"])
-    assert (code, named["subscriptions"][0]["reason"]) == (0, "primary")
+    # the one that serves the own sessions gets its mailbox like every other and goes on serving them
+    serving = sealed(hub, account, body(email="ben@example.org"))
+    hub.credentials[(account.id, KIND)] = {"record": serving, "version": 1}
+    relay(hub).script["mailbox.check"] = [[(DONE, True)]]
+    code, named = tool.run(*TAKE, "--id", serving["header"]["id"], "--wait", "5")
+    assert (code, named["subscriptions"][0]["result"]) == (0, "set_checked")
+    [row] = [item for item in tool.run("subscriptions", "list")[1]["subscriptions"] if item["own_sessions"]]
+    assert (row["id"], row["mailbox"]) == (serving["header"]["id"], "ben@example.org")
 
 
 def test_a_mail_account_in_use_or_matched_twice_is_never_changed(

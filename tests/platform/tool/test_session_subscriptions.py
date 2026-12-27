@@ -1,6 +1,6 @@
 """Which subscription served each session, with every detail (ADR-103 section 5; the owner's bug of 2026-12-04),
 against the hub double: `session show` and `task usage` name the subscriptions that served each session (an own record
-as `subscriptions list` names it, another person's by its owner, one that does not verify with its code), the one in
+as `subscriptions list` names it, another person's by its label, one that does not verify with its code), the one in
 use now or `none` with the access, and the tokens no subscription holds; `subscriptions usage` lists per person every
 session with the title of each task the user reads, and narrows to one session or task."""
 
@@ -641,15 +641,15 @@ def test_session_show_names_a_further_subscription_of_another_owner_by_its_label
 ) -> None:
     """ADR-703: another owner's further subscription that served a session is named by its label as `subscriptions
     list` names the shared ones, never by its owner (no `owner_id`), also one the list does not hold (no longer shared);
-    another person's primary subscription keeps its owner; the list is not read for it."""
+    the one the hub marks `primary` for older clients is no exception; the list is not read for them."""
     task = new_task(tool, default_wg(hub, account))
     session = add_session(hub, task)
     pooled, owner = uuid7(), uuid7()
     state_of(hub).raw_list = {"subscriptions": "broken"}  # `subscriptions list` would fail on it
     unstored = {"sealed": None, "missing": "owner"}
     shared = {**_served(pooled, owner, 0.5), "address": unstored}
-    primary = {**_served(uuid7(), owner, 0.5, primary=True), "address": unstored}
-    sessions_of(hub).served[session] = _block("subscription", _now(shared), shared, primary)
+    marked = {**_served(uuid7(), owner, 0.5, primary=True), "address": unstored}
+    sessions_of(hub).served[session] = _block("subscription", _now(shared), shared, marked)
     code, shown = tool.run("session", "show", "--session", session)
     assert code == 0, shown
     found = shown["subscriptions"]
@@ -659,7 +659,6 @@ def test_session_show_names_a_further_subscription_of_another_owner_by_its_label
     title = subaddresses.missing("owner", pooled)
     assert found["now"] == {
         "subscription_id": pooled,
-        "primary": False,
         "provider": "claude",
         "own": False,
         "name": None,
@@ -668,4 +667,5 @@ def test_session_show_names_a_further_subscription_of_another_owner_by_its_label
     }
     first, second = found["served"]
     assert (first["label"], "owner_id" in first, first["title"]) == (label, False, title["title"])
-    assert (second["owner_id"], "label" in second, second["address_missing"]) == (owner, False, "owner")
+    assert (second["label"], second["address_missing"]) == (f"shared-{marked['subscription_id'][-8:]}", "owner")
+    assert not {"owner_id", "primary"} & set(second)

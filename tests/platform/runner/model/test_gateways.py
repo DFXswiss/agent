@@ -103,9 +103,7 @@ def test_a_renewal_reaches_the_sessions_on_the_owners_own_order_of_exactly_that_
         stamp = provisions(env.context).stamps[session_id()]
         kind, owner = "claude_subscription", desired().owner_id
         renewed = subscription_body("test-subscription-token-RENEWED-0123456789")
-        env.hub.records[(owner, kind)] = make_record(
-            renewed, kind=kind, owner=owner, version=2, record_id=stamp.record
-        )
+        env.hub.records[(owner, kind)] = make_record(renewed, kind=kind, owner=owner, version=2, record_id=stamp.record)
         await cache.refresh_owner(env.context, owner)
         await gateways.renewed_own(env.context, uuid7())
         assert credentials(found) == []

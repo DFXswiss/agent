@@ -25,7 +25,7 @@ from agent_runner.crypto.log.verify import VerifiedLog, verify_log
 Json = dict[str, Any]
 KIND = "claude_subscription"
 PROGRAM = "openai_subscription"
-"""The second program's subscription kind, which an organization holds one primary record of (ADR-1882 as amended)."""
+"""The second program's subscription kind, of which an organization holds several records (ADR-1882 as amended)."""
 TS = "2026-12-21T12:00:00.000Z"
 
 
@@ -63,7 +63,7 @@ class Hub:
         self.own_identity: Json | None = None
         """A GitHub identity of the user itself, which the rotation of the organization's key leaves out."""
         self.own_program: Json | None = None
-        """The user's own primary record of the second program's subscription kind (`GET /v1/me/credentials/...`)."""
+        """The user's own record of the second program's subscription kind (`GET /v1/me/credentials/...`)."""
         self.renewal: Callable[[Json], Json] | None = None
         """A renewal the elected device stores while the program login moves: called at the item's write with the
         stored record (`renewals` times), it returns the renewed record, and the write is refused `version_conflict`."""
@@ -302,13 +302,15 @@ class Account:
         if hasattr(self, "rotated") and self.hub.org_epoch >= 1:
             self.ok[self.hub.org_epoch] = self.rotated
 
-    def own(self, email: str) -> str:
-        """An own further subscription with `email` (and its own mailbox), sealed under the user's `CK`."""
+    def own(self, email: str, **fields: Any) -> str:
+        """An own subscription with `email` (and its own mailbox) and `fields` (None: left out), sealed under the
+        user's `CK`."""
         rid = uuid7()
         body: Json = {"email": email, "kind": "oauth_login", "name": email.split("@", maxsplit=1)[0], "token": "t"}
         body["mailbox"] = {"imap_host": "h", "imap_port": 993, "imap_user": "u", "imap_password": "p", "email": email}
-        fields = new_header(id=rid, owner=self.user_id, kind=KIND, version=1, epoch=1, author=self.actor, ts=TS)
-        self.hub.records[rid] = seal_credential(self.ck[1], fields, body_json(body), self.signer.sig)
+        body = {name: value for name, value in {**body, **fields}.items() if value is not None}
+        header = new_header(id=rid, owner=self.user_id, kind=KIND, version=1, epoch=1, author=self.actor, ts=TS)
+        self.hub.records[rid] = seal_credential(self.ck[1], header, body_json(body), self.signer.sig)
         self.hub.owners[rid] = self.user_id
         return rid
 
@@ -390,6 +392,40 @@ def test_one_subscription_moves_by_its_id_and_back(account: Account) -> None:
     assert account.hub.program == {}
 
 
+@pytest.mark.parametrize(
+    ("fields", "moved"),
+    [
+        # a name, a note or a use: the consent ends with the field; without them the body has to say no
+        ({"own_sessions": True}, None),
+        ({}, None),
+        ({"name": None}, False),
+        ({"name": None, "own_sessions": True}, False),
+    ],
+)
+def test_a_move_ends_the_use_for_the_own_sessions(
+    account: Account, monkeypatch: pytest.MonkeyPatch, fields: Json, moved: bool | None
+) -> None:
+    """Every own subscription moves, also the one the hub marks for the forms without an ID; an organization has no own
+    sessions, and the subscription that comes back serves the user's again only once they say so."""
+    one = account.own("one@example.com", **fields)
+    call = account.hub.call
+
+    def marked(method: str, path: str, body: Any = None) -> Json:
+        answer = call(method, path, body)
+        return {**answer, "primary": True} if path == f"/v1/subscriptions/{one}" else answer
+
+    monkeypatch.setattr(account.hub, "call", marked)
+    orgsubs.transfer(account, _one_args(account, one), None)  # type: ignore[arg-type]
+    assert account.hub.owners[one] == account.org
+    assert _opened(account, one, account.ok[1]).get("own_sessions") is moved
+    with pytest.raises(PlatformError) as refused:
+        subscriptions.change(account, one, lambda _body: None, own=True)  # type: ignore[arg-type]
+    assert (refused.value.code, refused.value.fields["reason"]) == ("invalid_argument", "own_use")
+    orgsubs.transfer(account, _one_args(account, one, back=True), None)  # type: ignore[arg-type]
+    assert account.hub.owners[one] == account.user_id
+    assert _opened(account, one, account.ck[1]).get("own_sessions") is moved
+
+
 def test_a_refused_move_of_one_subscription_says_why(account: Account, monkeypatch: pytest.MonkeyPatch) -> None:
     one = account.own("one@example.com")
     for changed in ({"job": uuid7()}, {"domain": "example.com"}, {"program": True}, {"back": True, "dry_run": True}):
@@ -400,15 +436,6 @@ def test_a_refused_move_of_one_subscription_says_why(account: Account, monkeypat
         orgsubs.transfer(account, _one_args(account, uuid7()), None)  # type: ignore[arg-type]
     assert gone.value.code == "not_found"
     call = account.hub.call
-
-    def primary(method: str, path: str, body: Any = None) -> Json:
-        answer = call(method, path, body)
-        return {**answer, "primary": True} if path == f"/v1/subscriptions/{one}" else answer
-
-    monkeypatch.setattr(account.hub, "call", primary)
-    with pytest.raises(PlatformError) as own:
-        orgsubs.transfer(account, _one_args(account, one), None)  # type: ignore[arg-type]
-    assert own.value.fields["reason"] == "primary"
 
     def refusing(method: str, path: str, body: Any = None) -> Json:
         if method != "POST":
