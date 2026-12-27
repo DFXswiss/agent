@@ -137,7 +137,7 @@ class Scene:
         if connection is not None:
             connection.execute(statement, values)
             return task
-        with self.world.hub.pool.connection() as own, own.transaction():
+        with storing(self.world.hub.pool) as own:
             own.execute(statement, values)
         return task
 
@@ -148,7 +148,7 @@ class Scene:
         stores them."""
         now = self.world.hub.clock()
         target = wg or self.wg
-        with self.world.hub.pool.connection() as connection, connection.transaction():
+        with storing(self.world.hub.pool) as connection:
             task = self.new_task(target, connection)
             session = new_id()
             connection.execute(
