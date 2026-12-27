@@ -117,7 +117,7 @@ class Scope:
     ],
 )
 def test_the_hub_writes_only_where_the_installation_reaches(scope: Scope | None, code: str) -> None:
-    held = writer.ResultWriter(source=lambda: object(), scope=lambda: scope)  # type: ignore[arg-type, return-value]
+    held = writer.ResultWriter(source=object, scope=lambda: scope)  # type: ignore[arg-type, return-value]
     with pytest.raises(writer.NotWritten) as raised:
         held.repository("org", CORE)
     assert raised.value.code == code

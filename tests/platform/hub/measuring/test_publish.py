@@ -52,6 +52,11 @@ class Scene:
             (self.repo, ORG, CORE, NOW),
         )
         connection.execute(
+            "INSERT INTO hub.core_list (org_id, repo_id, branch, list, path, seen_sha, seen_at, blob_sha, written_at)"
+            " VALUES (%s, %s, 'develop', %s, %s, %s, %s, %s, %s)",
+            (ORG, self.repo, TIME, TIMES, "e" * 40, NOW, "e" * 40, NOW),
+        )
+        connection.execute(
             "INSERT INTO hub.core_list_row (org_id, repo_id, branch, list, entry, state, at, duration)"
             " VALUES (%s, %s, 'develop', %s, 'GET /p', 'run', %s, 164)",
             (ORG, self.repo, TIME, NOW),

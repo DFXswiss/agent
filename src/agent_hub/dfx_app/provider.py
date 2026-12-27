@@ -38,8 +38,9 @@ the merge writer, the coordination writes and the approval check - takes its tok
   (`cross_repo` otherwise), sends a write only to the paths of its operation (`WRITES`; a ref update through
   `/git/refs` only by `measuring.results`, to its one branch and with the bodies of `results.allowed`), refuses a
   commit status named like the approval check outside the role `approval` (`approval_forgery`) or like the result of a
-  review of a release outside the operation `status.release` (`release_forgery`), which in turn writes only those (`RELEASE_CONTEXTS`, `body_refused` otherwise), sends the text
-  write of `pull.text` with exactly the field `body` (`TEXT_ONLY`, `body_refused` otherwise), and sends GraphQL only
+  review of a release outside the operation `status.release` (`release_forgery`), which in turn writes only
+  those (`RELEASE_CONTEXTS`, `body_refused` otherwise), sends the text write of `pull.text` with exactly the field
+  `body` (`TEXT_ONLY`, `body_refused` otherwise), and sends GraphQL only
   for an operation that allows it, a mutation only from the fixed texts of its operation (`MUTATIONS`); a protected
   operation sends only its merge (`PUT .../pulls/{number}/merge` with `sha` the authorized head) and the two queue
   mutations of ADR-1471.

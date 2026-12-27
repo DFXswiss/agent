@@ -163,6 +163,12 @@
     "agent_runner.ci.link": {
       "CALL_TIMEOUT": "transport"
     },
+    "agent_runner.ci.measuring": {
+      "RETRY_S": "transport"
+    },
+    "agent_runner.ci.measuring_program": {
+      "RESERVE_S": "transport"
+    },
     "agent_runner.ci.placed": {
       "CLAIM_RETRY_S": "transport"
     },

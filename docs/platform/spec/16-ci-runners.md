@@ -2538,13 +2538,15 @@ An administrator names the task and the share of every device's VM memory that s
    The VM downloads the commit itself, as that of a placed check does, and gets no credential (`agent_runner.ci.measuring`).
    It runs the platform's program (`agent_runner.ci.measuring_program`), which knows no repository.
    `.agent/measuring.json` of the commit names the commands that prepare the VM (`setup`) and, per list, renew one row (`run`) and enter the results (`enter`, `file`).
-   It also names how a line with a result begins (`line`) and what in it says that the result is bad (`fail`, or `milliseconds` over 100).
+   Every command gets the kind of the VM as `$KIND` and the measured commit as `$HEAD`; a `setup` whose runs compare files with the history fetches that itself, since the download holds none.
+   It also names how a line with a result begins (`line`) and what in it says that the result is bad (`fail`, or `milliseconds` above `over`).
    A row without such a line has no result, and nothing runs twice.
    Around every endpoint the program times a fixed piece of work of its own.
    When that took more than twice its fastest, something else was at work on the device, and the value is left out as not finished.
 3. **End**: it reports the end once (`POST /v1/device/measuring-jobs/{id}/end`).
    A VM it refused costs nothing and waits for another device; one the platform lost keeps its finished rows and is repeated once for the others.
-   A device ends the VM of a job its state lists no more.
+   A VM whose time limit cut a command is lost with the reason `time_up`: the cut row has no result, and entering that was cut names no change.
+   A device ends the VM of a job its state lists no more, and its audit row ends with `withdrawn`.
 4. **Bounds**, all the hub's: a placed VM not started within 15 minutes is given back; a started one is lost when its device is offline for 15 minutes or gave no end within 2 hours; a VM without a device within 12 hours stays not finished.
 5. **Pull request**: the hub's job `measuring.publish` (every 30 s, `agent_hub.measuring.publish`) writes the commit and the pull request of a run whose results are entered, or brings the open one of an earlier run up to date.
    Its light checks start by the hub's dispatch without a review (`agent_hub.prflow.measured`); a person merges it.

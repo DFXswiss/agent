@@ -1,6 +1,7 @@
-"""A stand-in for GitHub behind the writer of the measuring runs (`agent_hub.measuring.writer`): one repository in memory
-with its commits, files, branches and pull requests. It takes a write only when the operation `measuring.results` may
-send it (`agent_hub.dfx_app.results`), and moves a branch only forward, as GitHub does without force."""
+"""A stand-in for GitHub behind the writer of the measuring runs (`agent_hub.measuring.writer`): one repository in
+memory with its commits, files, branches and pull requests. It takes a write only when the operation
+`measuring.results` may send it (`agent_hub.dfx_app.results`), and moves a branch only forward, as GitHub does without
+force."""
 
 from __future__ import annotations
 

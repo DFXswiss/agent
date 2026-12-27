@@ -1,5 +1,5 @@
-"""A measuring run needs no model (ADR-2852): it ends while every model provider is down. No module of its path, from the
-start to the pull request, reaches one that starts a session or an agent, asks a model or reads a subscription."""
+"""A measuring run needs no model (ADR-2852): it ends while every model provider is down. No module of its path, from
+the start to the pull request, reaches one that starts a session or an agent, asks a model or reads a subscription."""
 
 from __future__ import annotations
 
@@ -28,7 +28,8 @@ OWN = "agent_hub.measuring"
 def imports(module: str) -> set[str]:
     """The modules of the hub this one names in an import, also inside a function."""
     spec = find_spec(module)
-    assert spec is not None and spec.origin is not None, module
+    assert spec is not None, module
+    assert spec.origin is not None, module
     found = set()
     for node in ast.walk(ast.parse(Path(spec.origin).read_text("utf-8"))):
         if isinstance(node, ast.Import):
@@ -50,4 +51,5 @@ def test_the_text_and_the_commit_are_the_same_for_the_same_run() -> None:
     """Made from a template: the words of the pull request depend on the facts of the run alone."""
     source = (Path(agent_hub.measuring.__path__[0]) / "text.py").read_text("utf-8")
     assert imports(f"{OWN}.text") == set()
-    assert "random" not in source and "now(" not in source
+    assert "random" not in source
+    assert "now(" not in source
