@@ -481,9 +481,9 @@ POST /v1/device/mailboxes/{id}/use,3.3,2026-12-26T11:10:29.597Z,
 
 POST /v1/device/mailboxes/{id}/write-use,4.1,2026-12-26T11:00:33.610Z,
 
-POST /v1/device/measuring-jobs/{id}/end,10.2,2026-12-27T00:29:07.496Z,
+POST /v1/device/measuring-jobs/{id}/end,3.6,2026-12-27T04:44:09.128Z,
 
-POST /v1/device/measuring-jobs/{id}/start,10.3,2026-12-26T19:20:13.157Z,
+POST /v1/device/measuring-jobs/{id}/start,3.5,2026-12-27T04:44:18.243Z,
 
 POST /v1/device/minted-handovers,3.4,2026-12-26T11:10:30.134Z,
 

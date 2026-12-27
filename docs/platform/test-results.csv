@@ -97,7 +97,7 @@ hub/credentials: own login occupancy,2026-12-24T20:52:10Z,181.125,4,pass,
 
 hub/credentials: program login,2026-12-25T02:30:06Z,248.329,4,pass,
 
-hub/crypto and db,2026-12-27T03:05:50Z,225.991,2,pass,
+hub/crypto and db,2026-12-27T05:13:53Z,115.566,4,pass,
 
 hub/dates and events,2026-12-26T20:54:35Z,215.879,4,pass,
 
@@ -119,11 +119,11 @@ hub/guest link and host bridge,2026-12-27T00:49:53Z,150.188,4,pass,
 
 hub/launcher and mac booking,2026-12-26T10:46:07Z,112.732,2,pass,
 
-hub/logs,2026-12-27T03:37:37Z,413.036,2,fail,2027-01-10T00:00:00Z
+hub/logs,2026-12-27T05:09:06Z,228.115,4,fail,2027-01-10T00:00:00Z
 
 hub/main agents and me,2026-12-26T20:06:23Z,80.296,2,pass,
 
-hub/measuring runs,2026-12-27T02:42:40Z,92.680,4,pass,
+hub/measuring runs,2026-12-27T04:49:31Z,51.822,4,pass,
 
 hub/merging,2026-12-26T19:56:23Z,410.790,4,pass,
 
@@ -183,7 +183,7 @@ hub/platform,2026-12-27T03:08:26Z,121.792,4,pass,
 
 hub/profiles and reports,2026-12-26T20:20:24Z,169.956,2,pass,
 
-hub/pull request flow,2026-12-27T04:14:03Z,186.859,4,pass,
+hub/pull request flow,2026-12-27T05:03:47Z,126.899,4,pass,
 
 hub/pulls,2026-12-27T03:48:10Z,201.622,2,pass,
 
@@ -283,7 +283,7 @@ realhub/work logs and workflows,2026-12-25T05:34:26Z,51.796,4,pass,
 
 repository/attacks,2026-12-26T18:33:25Z,14.782,4,pass,
 
-repository/basics,2026-12-27T03:11:20Z,69.633,4,fail,2027-01-10T00:00:00Z
+repository/basics,2026-12-27T05:15:26Z,64.246,4,fail,2027-01-10T00:00:00Z
 
 repository/ci rules,2026-12-26T19:56:20Z,341.634,2,pass,
 
@@ -299,7 +299,7 @@ runner/basics,2026-12-27T02:12:53Z,59.720,2,pass,
 
 runner/central,2026-12-26T22:09:33Z,40.715,2,pass,
 
-runner/ci,2026-12-27T02:39:24Z,139.741,4,pass,
+runner/ci,2026-12-27T04:52:43Z,59.066,4,pass,
 
 runner/contexts,2026-12-27T01:34:12Z,103.544,2,pass,
 
