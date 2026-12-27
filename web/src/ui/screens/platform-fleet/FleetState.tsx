@@ -48,7 +48,9 @@ export function useReasonTexts(): (reasons: readonly StateReason[]) => string[] 
   const { t, locale } = useI18n();
   return (reasons) =>
     reasons.map((reason) => {
-      const words = t(REASONS.includes(reason.code) ? `platform-fleet.reason.${reason.code}` : 'platform-fleet.reason.other');
+      const words = t(
+        REASONS.includes(reason.code) ? `platform-fleet.reason.${reason.code}` : 'platform-fleet.reason.other',
+      );
       if (reason.since === null) return words;
       const since = logTime(Date.parse(reason.since), { locale, timeZone: localTimeZone(), now: Date.now() });
       return t('platform-fleet.reason.since', { reason: words, since });
@@ -56,7 +58,13 @@ export function useReasonTexts(): (reasons: readonly StateReason[]) => string[] 
 }
 
 /** The one state of a device: its label, its reasons as the label's hint. */
-export function StateOf({ status, testId }: { readonly status: DeviceStatus | null | undefined; readonly testId: string }) {
+export function StateOf({
+  status,
+  testId,
+}: {
+  readonly status: DeviceStatus | null | undefined;
+  readonly testId: string;
+}) {
   const { t } = useI18n();
   const texts = useReasonTexts();
   if (status == null) {
@@ -98,9 +106,17 @@ export function StateReasons({ status }: { readonly status: DeviceStatus | null 
   const lines = texts(status.reasons);
   if (lines.length === 0) return null;
   return (
-    <ul className="flex min-w-0 flex-col text-sm text-gray-700" aria-label={t('platform-fleet.reasons')} data-testid="platform-fleet.device.reasons">
+    <ul
+      className="flex min-w-0 flex-col text-sm text-gray-700"
+      aria-label={t('platform-fleet.reasons')}
+      data-testid="platform-fleet.device.reasons"
+    >
       {lines.map((line, index) => (
-        <li key={`${status.reasons[index]!.code}-${index}`} className="[overflow-wrap:anywhere]" data-code={status.reasons[index]!.code}>
+        <li
+          key={`${status.reasons[index]!.code}-${index}`}
+          className="[overflow-wrap:anywhere]"
+          data-code={status.reasons[index]!.code}
+        >
           {line}
         </li>
       ))}

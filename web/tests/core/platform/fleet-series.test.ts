@@ -148,6 +148,9 @@ describe('the series of one device', () => {
     expect(deviceSeriesTarget('a b', '1h')).toBe('/v1/platform/fleet/a%20b/series?range=1h');
     const request = vi.fn().mockResolvedValue(body([]));
     await loadDeviceSeries({ client: { request } } as never, '01930014-0000-7000-8000-000000000015', '30d');
-    expect(request).toHaveBeenCalledWith('GET', '/v1/platform/fleet/01930014-0000-7000-8000-000000000015/series?range=30d');
+    expect(request).toHaveBeenCalledWith(
+      'GET',
+      '/v1/platform/fleet/01930014-0000-7000-8000-000000000015/series?range=30d',
+    );
   });
 });

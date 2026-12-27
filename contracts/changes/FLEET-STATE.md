@@ -14,7 +14,8 @@ Additive change (ADR-027 section 3).
 - The device lists of an organization serve the same figure as `load.free`: `load_use.pct` is `100 * (1 - load.free)` rounded up.
 - New `GET /v1/platform/fleet/series?range=` (`api/platform-fleet-series.*`, right `platform:admin`, read resource `platform.fleet_series`): per step of the range the load figure of the platform weighted by CPU cores over the measured runner devices, how many devices reported a measurement and how many had a figure, their cores, and the CPU core-hours the sessions and work VMs measured.
 - New `GET /v1/platform/fleet/{device}/series?range=` (`api/platform-fleet-device-series.*`, right `platform:admin`, read resource `platform.fleet_device_series`): per step the CPU, memory and disk use and the load figure of one runner device from its load measurements.
-- Both read only the steps the hub's background pass stores (`hub.fleet_device_step`, `hub.fleet_platform_step`, migration `20261226213000_fleet_steps`); a step the pass has not computed yet is `computed: false`, with null figures.
-- The ranges are those of the capacity charts (`1h`, `5h`, `24h`, `7d`, `30d`, `90d`); the central executor's host is no device of either series.
+- Both read only the steps the hub's background pass stores (`hub.fleet_device_step`, `hub.fleet_platform_step`, migration `20261226213000_fleet_steps`).
+- A step is `computed: true` when it starts before `computed_through` and not before the oldest step the pass's back-fill reached; any other step is `computed: false`, with null figures and 0 counts, also one before the oldest measurement or the rollups' 90 days, where the back-fill stops.
+- The ranges are those of the capacity charts (`1h`, `5h`, `24h`, `7d`, `30d`, `90d`); the central executors' hosts, also one removed since, are no devices of either series.
 - `audit/read.platform.fleet_series.json`, `audit/read.platform.fleet_device_series.json`, `enums/audit-actions.json`: the two read actions.
 - Operational data only: states, reason codes, times, percentages and counts.

@@ -426,9 +426,7 @@ async def put_platform_decision(
     return answer
 
 
-@router.get(
-    "/v1/platform/fleet/series", auth="browser", right="platform:admin", read_resource="platform.fleet_series"
-)
+@router.get("/v1/platform/fleet/series", auth="browser", right="platform:admin", read_resource="platform.fleet_series")
 async def get_fleet_series(
     context: Context, principal: CurrentPrincipal, range_id: str | None = Query(default=None, alias="range")
 ) -> Response:

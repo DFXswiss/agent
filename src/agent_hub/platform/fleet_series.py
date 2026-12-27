@@ -118,9 +118,7 @@ def platform_point(ts: datetime, done: bool, row: tuple[Any, ...] | None) -> dic
 def platform_series(connection: Connection[Any], range_id: str, window: Window) -> dict[str, Any]:
     """The answer of `GET /v1/platform/fleet/series` (module docstring)."""
     through, backfilled = _cursor(connection)
-    rows = {
-        row[0]: row for row in connection.execute(PLATFORM_SQL, (window.step, window.start, window.end)).fetchall()
-    }
+    rows = {row[0]: row for row in connection.execute(PLATFORM_SQL, (window.step, window.start, window.end)).fetchall()}
     return {
         **_head(range_id, window, through),
         "points": [platform_point(ts, computed(ts, through, backfilled), rows.get(ts)) for ts in _starts(window)],

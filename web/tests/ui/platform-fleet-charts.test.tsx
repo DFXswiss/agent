@@ -47,7 +47,10 @@ const TO = '2026-12-01T10:00:00.000Z';
 const step = (minute: number) => `2026-12-01T09:${String(minute).padStart(2, '0')}:00.000Z`;
 
 /** The hub's overview: one device of `extra`, with the summary of the states as the hub counts them. */
-function fleetBody(devices: Record<string, unknown>[], states: unknown = { offline: 0, paused: 0, restricted: 0, online: 1 }) {
+function fleetBody(
+  devices: Record<string, unknown>[],
+  states: unknown = { offline: 0, paused: 0, restricted: 0, online: 1 },
+) {
   return {
     devices: devices.map((extra, index) =>
       deviceJson({ device_id: `01930014-0000-7000-8000-0000000003${String(index).padStart(2, '0')}`, ...extra }),
@@ -68,7 +71,14 @@ async function adminWorld(body: () => unknown = () => fleetBody([{ device_id: DE
   return w;
 }
 
-const platformSeries = (points: unknown[]) => ({ range: '24h', from: FROM, to: TO, step: 300, computed_through: TO, points });
+const platformSeries = (points: unknown[]) => ({
+  range: '24h',
+  from: FROM,
+  to: TO,
+  step: 300,
+  computed_through: TO,
+  points,
+});
 /** One computed step of the platform's series (FLEET-STATE). */
 const platformStep = (minute: number, figures: Record<string, unknown>) => ({
   ts: step(minute),
@@ -173,8 +183,26 @@ describe('the charts of one device', () => {
     const w = await adminWorld();
     w.client.on(DEVICE_SERIES, () =>
       platformSeries([
-        { ts: step(0), computed: true, measurements: 12, figures: 12, cpu_pct: 10, memory_pct: 60, disk_pct: 30, load_pct: 60 },
-        { ts: step(5), computed: true, measurements: 12, figures: 0, cpu_pct: null, memory_pct: 62, disk_pct: null, load_pct: null },
+        {
+          ts: step(0),
+          computed: true,
+          measurements: 12,
+          figures: 12,
+          cpu_pct: 10,
+          memory_pct: 60,
+          disk_pct: 30,
+          load_pct: 60,
+        },
+        {
+          ts: step(5),
+          computed: true,
+          measurements: 12,
+          figures: 0,
+          cpu_pct: null,
+          memory_pct: 62,
+          disk_pct: null,
+          load_pct: null,
+        },
       ]),
     );
     mount(w, at, `/platform/fleet/${DEVICE}`);
@@ -262,13 +290,11 @@ describe('the one state of a device', () => {
     expect(screen.getByTestId('platform-fleet.tile.restricted')).toHaveTextContent(/^Restricted2$/);
     expect(screen.getByTestId('platform-fleet.tile.online')).toHaveTextContent(/^Online6$/);
     const filter = screen.getByTestId('platform-fleet.filter.state');
-    expect(within(filter).getAllByRole('option').map((option) => option.getAttribute('value'))).toEqual([
-      '',
-      'offline',
-      'paused',
-      'restricted',
-      'online',
-    ]);
+    expect(
+      within(filter)
+        .getAllByRole('option')
+        .map((option) => option.getAttribute('value')),
+    ).toEqual(['', 'offline', 'paused', 'restricted', 'online']);
     for (const state of STATES) {
       fireEvent.change(filter, { target: { value: state } });
       const shown = screen.getAllByTestId('platform-fleet.device.status').map((cell) => cell.dataset.state);
@@ -313,7 +339,11 @@ describe("a device's runner below the minimum version", () => {
     );
     mount(w, at, `/platform/fleet/${DEVICE}`);
     const reasons = await screen.findByTestId('platform-fleet.device.reasons');
-    expect(within(reasons).getAllByRole('listitem').map((item) => item.dataset.code)).toEqual(['below_minimum_version']);
+    expect(
+      within(reasons)
+        .getAllByRole('listitem')
+        .map((item) => item.dataset.code),
+    ).toEqual(['below_minimum_version']);
     const toggle = screen.getByTestId('platform-fleet.device.values.toggle');
     if (toggle.getAttribute('aria-expanded') === 'false') fireEvent.click(toggle);
     expect(screen.getByTestId('platform-fleet.device.outdated')).toHaveTextContent(

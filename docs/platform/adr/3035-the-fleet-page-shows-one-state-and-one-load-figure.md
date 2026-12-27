@@ -30,12 +30,12 @@ It builds on [ADR-2928](2928-a-device-takes-work-by-what-its-disk-really-holds.m
    `load_use` is `{pct, binding, measured_at, fresh}` or null.
    `pct` is 100 less the stored free figure in percent, rounded up to a whole percent; `binding` names the resource that set it (`cpu`, `memory` or `disk`).
    A device that reports no disk has no free figure, so `load_use` is null; the hub never falls back to CPU and RAM alone.
-   The org device list reads the same stored figure through the same function (`scheduler/load.py`, `load_use_json`).
+   `load_use` is built only for the fleet (`scheduler/load.py`, `load_use_json`); the device lists of an organization keep `load.free` (`load_json`), read from the same stored measurement, so `pct` is `100 * (1 - load.free)` rounded up.
 4. **Charts of the platform.**
    `GET /v1/platform/fleet/series?range=` answers per step the platform load weighted by cores, the count of devices and of devices with a figure, and the work carried in core-hours.
    The load is the sum of each device's mean use times its cores over the sum of those cores, taken over the devices with a figure and known cores.
    A device without a figure or without known cores is counted in `devices` and never makes the line null.
-   Central hosts are left out of every figure, so the platform shows the runner devices alone.
+   Central hosts are left out of every figure, also one removed since, so the platform shows the runner devices alone.
 5. **Charts of a device.**
    `GET /v1/platform/fleet/{device}/series?range=` answers per step the device's CPU, RAM, disk and load in percent; disk is the share of its container that is not free for a new VM.
 6. **Background work.**

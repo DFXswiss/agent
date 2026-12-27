@@ -19,8 +19,8 @@ ADR-3035): `status` of every device row and `summary.states`.
 `reasons` names every reason that applies, in the order of `REASONS` - also those a state of higher precedence hides,
 so an offline device that is also paused says both -, each with the time since when it applies where the hub knows it
 (the last contact of an offline device, the pause, the newest sample of an unreachable one). The state follows from the
-reasons alone (`state_of`): one pure function, whose every combination `tests/platform/hub/monitoring/test_fleet_state.py`
-checks against its table.
+reasons alone (`state_of`): one pure function, whose every combination
+`tests/platform/hub/monitoring/test_fleet_state.py` checks against its table.
 
 The state is computed from the fields the device row of the answer carries already (`status_of`), in the build of the
 answer and again for a device whose pause or state an operator changed since (`agent_hub.platform.fleet.marked`), so the

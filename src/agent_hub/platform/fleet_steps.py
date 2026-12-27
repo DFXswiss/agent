@@ -17,8 +17,8 @@ one's averaged load figure times its cores (`use_core_milli`), so the load of th
 the load figure weighted by CPU cores. A device without a figure or without cores is counted in `devices` and never
 makes the line null. `core_seconds` is the work the platform carried: the CPU core-seconds the sessions and work VMs
 measured in the step, the term of the runner usage (`agent_hub.monitoring.rollup.COARSE_TERMS`, ADR-477), from the
-5-minute rollups of `hub.metric_rollup` (index `metric_rollup_ts`). The central executors' hosts
-(`agent_hub.platform.fleet.central_hosts`) are no runner devices: neither table counts them, nor their VMs' work.
+5-minute rollups of `hub.metric_rollup` (index `metric_rollup_ts`). The central executors' hosts (`HIDDEN_SQL`, also
+one removed since) are no runner devices: neither table counts them, nor their VMs' work.
 
 **When.** Each pass recomputes the 300-s steps from an hour before `computed_through` on (`RECENT`: a measurement
 arrives with the heartbeat and a 5-minute rollup up to `LATE_COMMIT_SECONDS` after its bucket), at most `CATCH_UP`
@@ -38,8 +38,9 @@ from typing import Any, cast
 
 from psycopg import Connection
 
+from agent_hub.device.features import CENTRAL_HOST
 from agent_hub.monitoring.rollup import COARSE_TERMS, ROLLUP_RETENTION, TOTAL_KINDS
-from agent_hub.platform.fleet import central_hosts
+from agent_hub.platform.fleet import CENTRAL_HOSTS_MAX
 
 PASS_SECONDS = 300.0
 """The interval of the job `monitoring.fleet_steps`: the shortest step."""
@@ -128,6 +129,19 @@ OLDEST_SQL = (
 CURSOR_SQL = (
     "SELECT computed_through, backfill_before, backfill_done FROM hub.fleet_step_cursor WHERE id = 1 FOR UPDATE"
 )
+HIDDEN_SQL = (
+    "SELECT d.id FROM hub.device d WHERE %s = ANY(d.features)"
+    " OR EXISTS (SELECT 1 FROM hub.central_certificate c WHERE c.device_id = d.id) ORDER BY d.id LIMIT %s"
+)
+"""The central executors' hosts the pass leaves out: the rule of `agent_hub.platform.fleet.CENTRAL_HOSTS_SQL`, but
+removed devices too, since the pass also sums the history of removed devices and a host that was removed stays one
+for its past steps (its certificate rows are append-only)."""
+
+
+def hidden_hosts(connection: Connection[Any]) -> list[str]:
+    """The IDs of `HIDDEN_SQL`, at most `CENTRAL_HOSTS_MAX`."""
+    rows = connection.execute(HIDDEN_SQL, (CENTRAL_HOST, CENTRAL_HOSTS_MAX)).fetchall()
+    return [str(row[0]) for row in rows]
 
 
 @dataclass(frozen=True)
@@ -181,7 +195,9 @@ def backfill_bound(connection: Connection[Any], now: datetime, hidden: list[str]
     return kept if oldest is None else max(kept, floor_to(oldest, LONGEST))
 
 
-def backfill(connection: Connection[Any], now: datetime, before: datetime, hidden: list[str]) -> tuple[int, datetime, bool]:
+def backfill(
+    connection: Connection[Any], now: datetime, before: datetime, hidden: list[str]
+) -> tuple[int, datetime, bool]:
     """One back-fill step: the longest step before `before` (a multiple of `LONGEST`), unless the bound is reached;
     the rows written, the new `backfill_before` and whether the back-fill is done."""
     bound = backfill_bound(connection, now, hidden)
@@ -198,7 +214,7 @@ def run(connection: Connection[Any], now: datetime) -> FleetPass:
         through, before, done = cast(
             tuple[datetime | None, datetime | None, bool], connection.execute(CURSOR_SQL).fetchone()
         )
-        hidden = central_hosts(connection)
+        hidden = hidden_hosts(connection)
         since, end = window(now, through)
         fine, coarse, platform = compute(connection, since, end, hidden) if since < end else (0, 0, 0)
         if before is None:

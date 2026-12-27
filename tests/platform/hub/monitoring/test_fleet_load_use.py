@@ -47,7 +47,8 @@ def test_a_device_without_disk_figures_has_no_figure() -> None:
     assert load_use_json(measured(free), NOW) is None
     # the device lists say the same: no free figure
     listed = load_json(measured(free), NOW)
-    assert listed is not None and listed["free"] is None
+    assert listed is not None
+    assert listed["free"] is None
 
 
 def test_without_a_measurement_or_a_free_figure_there_is_none() -> None:
@@ -61,8 +62,9 @@ def test_a_stale_measurement_is_shown_as_stale() -> None:
     free = Free(milli=400, binding="cpu", cpu_milli=400, memory_milli=500, disk_milli=800)
     fresh = load_use_json(measured(free, age=LOAD_FRESH_SECONDS), NOW)
     stale = load_use_json(measured(free, age=LOAD_FRESH_SECONDS + 1), NOW)
-    assert fresh is not None and fresh["fresh"] is True
-    assert stale is not None and stale["fresh"] is False and stale["pct"] == 60
+    assert fresh is not None
+    assert stale is not None
+    assert (fresh["fresh"], stale["fresh"], stale["pct"]) == (True, False, 60)
 
 
 @pytest.mark.parametrize("milli", [0, 1, 7, 250, 333, 999, 1000])
@@ -70,6 +72,7 @@ def test_the_same_figure_as_the_device_lists(milli: int) -> None:
     """`load_use.pct` is `100 * (1 - load.free)` rounded up, from the same stored measurement (`stored_load`)."""
     found = stored_load(55, NOW, milli, "disk", [30, 55, 900, 450, milli])
     listed, used = load_json(found, NOW), load_use_json(found, NOW)
-    assert listed is not None and used is not None
+    assert listed is not None
+    assert used is not None
     assert listed["free_binding"] == used["binding"] == "disk"
     assert used["pct"] == -(-round((1 - listed["free"]) * 1000) // 10)

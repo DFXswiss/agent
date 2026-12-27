@@ -163,7 +163,10 @@ export function devicesChartData(series: FleetSeries): ChartData {
 
 /** The chart of the work carried: the core hours the sessions and work VMs used per step. */
 export function workChartData(series: FleetSeries): ChartData {
-  return { x: seconds(series.steps), series: [{ metric: 'core_hours', values: series.steps.map((step) => step.coreHours) }] };
+  return {
+    x: seconds(series.steps),
+    series: [{ metric: 'core_hours', values: series.steps.map((step) => step.coreHours) }],
+  };
 }
 
 /** The lines of a device's chart, in their order. */

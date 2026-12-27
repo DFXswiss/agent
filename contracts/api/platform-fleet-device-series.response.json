@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/platform-fleet-device-series.response.json",
   "title": "GET /v1/platform/fleet/{device}/series response",
-  "description": "contracts/changes/FLEET-STATE.md: the load of one runner device over time for platform admins (03-api.md section 4.11, agent_hub.platform.fleet_series): one point per step of the window [from, to), ts the step's start, read from the steps the hub's background pass stored (hub.fleet_device_step), never aggregated in the request. Every figure comes from the device's load measurements (hub.device_load), the ones its load figure is made of: cpu_pct and memory_pct the averaged CPU and memory use of the whole device, disk_pct the averaged use of the room a new VM may be promised on its disk (100 - the disk share of the free figure), load_pct the averaged load figure (100 - the free figure); measurements the measurements in the step, figures those with a free figure. cpu_pct and memory_pct are null without a measurement, disk_pct and load_pct without a figure. A step at or after computed_through is not computed yet: computed false, its figures null and 0. A device that is no runner device of the fleet (removed or unknown, or the central executor's host) is 404 not_found.",
+  "description": "contracts/changes/FLEET-STATE.md: the load of one runner device over time for platform admins (03-api.md section 4.11, agent_hub.platform.fleet_series): one point per step of the window [from, to), ts the step's start, read from the steps the hub's background pass stored (hub.fleet_device_step), never aggregated in the request. Every figure comes from the device's load measurements (hub.device_load), the ones its load figure is made of: cpu_pct and memory_pct the averaged CPU and memory use of the whole device, disk_pct the averaged use of the room a new VM may be promised on its disk (100 - the disk share of the free figure), load_pct the averaged load figure (100 - the free figure); measurements the measurements in the step, figures those with a free figure. cpu_pct and memory_pct are null without a measurement, disk_pct and load_pct without a figure. A step is computed (computed true) when it starts before computed_through and not before the oldest step the pass's back-fill reached; any other step has computed false, its figures null and 0. A device that is no runner device of the fleet (removed or unknown, or a central executor's host) is 404 not_found.",
   "type": "object",
   "properties": {
     "device_id": {
@@ -54,7 +54,8 @@
             "$ref": "../common.json#/$defs/time"
           },
           "computed": {
-            "type": "boolean"
+            "type": "boolean",
+            "description": "whether the hub's background pass computed the step: true when the step starts before computed_through and not before the oldest step its back-fill reached; the back-fill stops at the oldest measurement or at the start of the rollups' 90 days, so a step before that stays false. A step that is not computed has null figures and 0 counts; a computed step without a stored row had no measurement and has the same null figures and 0 counts"
           },
           "measurements": {
             "$ref": "../common.json#/$defs/count"

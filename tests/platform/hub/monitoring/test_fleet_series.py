@@ -11,6 +11,7 @@ from typing import Any
 
 import pytest
 
+from agent_hub.crypto.encoding import format_time
 from agent_hub.device.features import CENTRAL_HOST
 from agent_hub.monitoring import capacity
 from agent_hub.monitoring.rollup import ROLLUP_RETENTION
@@ -28,6 +29,7 @@ def measure(
     at: datetime,
     cpu: int,
     memory: int,
+    *,
     free: int | None,
     binding: str | None = None,
     disk: int | None = None,
@@ -110,15 +112,16 @@ def test_the_pass_sums_the_measurements_per_device_and_weights_the_platform_by_c
     _cores(watch, own, 4)
     _cores(watch, shared, 12)
     # own: two measurements, both with a figure (load 80 and 60: averaged 70)
-    measure(watch, own, step + timedelta(seconds=10), 50, 80, 200, "memory", 700)
-    measure(watch, own, step + timedelta(seconds=25), 30, 60, 400, "memory", 900)
+    measure(watch, own, step + timedelta(seconds=10), 50, 80, free=200, binding="memory", disk=700)
+    measure(watch, own, step + timedelta(seconds=25), 30, 60, free=400, binding="memory", disk=900)
     # shared: one with a figure (load 10), one without (no disk figures): counted, never null
-    measure(watch, shared, step + timedelta(seconds=40), 10, 5, 900, "cpu", 950)
-    measure(watch, shared, step + timedelta(seconds=55), 20, 5, None)
+    measure(watch, shared, step + timedelta(seconds=40), 10, 5, free=900, binding="cpu", disk=950)
+    measure(watch, shared, step + timedelta(seconds=55), 20, 5, free=None)
     work(watch, own, step, 2.0)
     work(watch, shared, step, 1.0)
     found = run(watch, now)
-    assert found.fine >= 2 and found.platform >= 1
+    assert found.fine >= 2
+    assert found.platform >= 1
     device = rows(
         watch,
         "SELECT measurements, figures, cpu_use_sum, memory_use_sum, disk_use_milli_sum, use_milli_sum, cores"
@@ -150,15 +153,18 @@ def test_the_pass_sums_the_measurements_per_device_and_weights_the_platform_by_c
     assert (point["load_pct"], point["core_hours"]) == (25.0, 0.25)
 
 
-def test_the_central_executor_counts_for_nothing(watch: Watch) -> None:
+@pytest.mark.parametrize("removed", [False, True], ids=["listed", "removed"])
+def test_the_central_executor_counts_for_nothing(watch: Watch, removed: bool) -> None:
     now = later(watch)
     step = floor_to(now, 300) - timedelta(seconds=300)
     executor = watch.world.device("platform")
     watch.desk.execute(
         "UPDATE hub.device SET features = array_append(features, %s) WHERE id = %s", CENTRAL_HOST, executor.id
     )
-    _cores(watch, executor, 8)
-    measure(watch, executor, step + timedelta(seconds=10), 90, 90, 100, "cpu", 500)
+    if removed:  # a host removed since: the pass sums the history of removed devices, never of this one
+        watch.desk.execute("UPDATE hub.device SET state = 'removed' WHERE id = %s", executor.id)
+    _cores(watch, executor.id, 8)
+    measure(watch, executor.id, step + timedelta(seconds=10), 90, 90, free=100, binding="cpu", disk=500)
     work(watch, executor.id, step, 6.0)
     run(watch, now)
     assert rows(watch, "SELECT count(*) FROM hub.fleet_device_step WHERE device_id = %s", executor.id) == [(0,)]
@@ -199,12 +205,13 @@ def test_the_back_fill_goes_backwards_in_bounded_steps_and_stops(watch: Watch) -
     own = watch.own.id
     _cores(watch, own, 4)
     old = floor_to(now, LONGEST) - timedelta(days=2) + timedelta(seconds=60)
-    measure(watch, own, old, 40, 40, 600, "cpu", 800)
+    measure(watch, own, old, 40, 40, free=600, binding="cpu", disk=800)
     run(watch, now)
     cursor = rows(watch, "SELECT computed_through, backfill_before, backfill_done FROM hub.fleet_step_cursor")[0]
     first_before = cursor[1]
     assert cursor[0] == floor_to(now, 300)
-    assert first_before is not None and cursor[2] is False
+    assert first_before is not None
+    assert cursor[2] is False
     passes = 0
     while not rows(watch, "SELECT backfill_done FROM hub.fleet_step_cursor")[0][0]:
         run(watch, now)
@@ -214,7 +221,7 @@ def test_the_back_fill_goes_backwards_in_bounded_steps_and_stops(watch: Watch) -
         watch, "SELECT computed_through, backfill_before, backfill_done FROM hub.fleet_step_cursor"
     )[0]
     # the bound: the longest step that holds the oldest measurement; one longest step per pass
-    assert before == floor_to(old, LONGEST) and done is True
+    assert (before, done) == (floor_to(old, LONGEST), True)
     assert passes <= (first_before - before) / timedelta(seconds=LONGEST) + 1
     assert rows(
         watch,
@@ -241,9 +248,10 @@ def test_after_a_standstill_the_pass_catches_up_in_bounded_steps(watch: Watch) -
     assert rows(watch, "SELECT computed_through FROM hub.fleet_step_cursor")[0][0] == floor_to(later, 300)
 
 
-@pytest.mark.parametrize(("range_id", "points", "step"), [
-    ("1h", 12, 300), ("5h", 60, 300), ("24h", 288, 300), ("7d", 336, 1800), ("30d", 360, 7200), ("90d", 360, 21600)
-])
+@pytest.mark.parametrize(
+    ("range_id", "points", "step"),
+    [("1h", 12, 300), ("5h", 60, 300), ("24h", 288, 300), ("7d", 336, 1800), ("30d", 360, 7200), ("90d", 360, 21600)],
+)
 def test_every_range(watch: Watch, range_id: str, points: int, step: int) -> None:
     reader = admin(watch)
     run(watch, watch.now())
@@ -251,7 +259,7 @@ def test_every_range(watch: Watch, range_id: str, points: int, step: int) -> Non
         found = answer(reader, path, range_id)
         window = capacity.parse_window(range_id, watch.now())
         assert (found["range"], found["step"], len(found["points"])) == (range_id, step, points)
-        assert window.step == step and window.points == points
+        assert (window.step, window.points) == (step, points)
         assert found["points"][0]["ts"] == found["from"]
         assert found["computed_through"] is not None
 
@@ -261,16 +269,16 @@ def test_the_device_series_with_gaps_and_without_a_figure(watch: Watch) -> None:
     end = floor_to(now, 300)
     own = watch.world.device("platform").id
     _cores(watch, own, None)  # no cores: its load counts for the device, not for the platform's weight
-    measure(watch, own, end - timedelta(seconds=290), 40, 60, 250, "disk", 250)
-    measure(watch, own, end - timedelta(seconds=280), 50, 70, None)
+    measure(watch, own, end - timedelta(seconds=290), 40, 60, free=250, binding="disk", disk=250)
+    measure(watch, own, end - timedelta(seconds=280), 50, 70, free=None)
     # a gap: nothing in the step before, then a measurement two steps before
-    measure(watch, own, end - timedelta(seconds=890), 10, 20, 800, "memory", 900)
+    measure(watch, own, end - timedelta(seconds=890), 10, 20, free=800, binding="memory", disk=900)
     run(watch, now)
     reader = admin(watch)
     found = answer(reader, f"/v1/platform/fleet/{own}/series", "1h")
     assert found["device_id"] == own
     points = {point["ts"]: point for point in found["points"]}
-    newest = points[fleet_series.format_time(end - timedelta(seconds=300))]
+    newest = points[format_time(end - timedelta(seconds=300))]
     assert newest == {
         "ts": newest["ts"],
         "computed": True,
@@ -281,16 +289,18 @@ def test_the_device_series_with_gaps_and_without_a_figure(watch: Watch) -> None:
         "disk_pct": 75.0,
         "load_pct": 75.0,
     }
-    gap = points[fleet_series.format_time(end - timedelta(seconds=600))]
+    gap = points[format_time(end - timedelta(seconds=600))]
     assert (gap["computed"], gap["measurements"], gap["cpu_pct"]) == (True, 0, None)
     # the device without cores is counted among the devices, not among the measured ones
     assert rows(
-        watch, "SELECT cores, figures FROM hub.fleet_device_step WHERE device_id = %s AND step = 300 AND ts = %s",
+        watch,
+        "SELECT cores, figures FROM hub.fleet_device_step WHERE device_id = %s AND step = 300 AND ts = %s",
         own,
         end - timedelta(seconds=300),
     ) == [(None, 1)]
     platform = {point["ts"]: point for point in answer(reader, ROUTE, "1h")["points"]}[newest["ts"]]
-    assert platform["computed"] is True and platform["devices"] >= 1
+    assert platform["computed"] is True
+    assert platform["devices"] >= 1
     assert platform["devices"] > platform["measured"]
 
 

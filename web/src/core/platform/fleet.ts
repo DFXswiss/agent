@@ -42,14 +42,7 @@ import { type DeviceStartFailures, isDeviceStartFailures } from '../org/start-fa
 import { withNameHint } from '../org/name-hint';
 import { type DeviceRetirement, isDeviceRetirement } from '../org/retirement';
 import { isRecord } from '../registry';
-import {
-  type DeviceStatus,
-  type LoadUse,
-  loadUseOf,
-  type StateCounts,
-  stateCountsOf,
-  statusOf,
-} from './fleet-status';
+import { type DeviceStatus, type LoadUse, loadUseOf, type StateCounts, stateCountsOf, statusOf } from './fleet-status';
 import { QUEUE_KINDS, QUEUE_REASONS, type QueueKind, type QueueReason } from './vm-queue';
 import { parseWorkStarts, type WorkStartsState } from './work-starts';
 

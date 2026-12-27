@@ -324,7 +324,11 @@ function RunnerVersion({ version }: { readonly version: DeviceRunnerVersion | nu
     return <>{t('platform-fleet.runner.version.value', { running: String(version.running), expected })}</>;
   }
   return (
-    <span data-testid="platform-fleet.device.outdated" data-running={String(version.running ?? '')} data-expected={expected}>
+    <span
+      data-testid="platform-fleet.device.outdated"
+      data-running={String(version.running ?? '')}
+      data-expected={expected}
+    >
       {version.running === null
         ? t('platform-fleet.runner.version.below-unknown', { expected })
         : t('platform-fleet.runner.version.below', { running: String(version.running), expected })}
@@ -410,7 +414,10 @@ function DeviceName({ item }: { readonly item: DeviceItem }) {
         {item.name}
       </Link>
       {item.model !== null && (
-        <span className="text-xs font-normal text-gray-600 [overflow-wrap:anywhere]" data-testid="platform-fleet.device.model">
+        <span
+          className="text-xs font-normal text-gray-600 [overflow-wrap:anywhere]"
+          data-testid="platform-fleet.device.model"
+        >
           {item.model}
         </span>
       )}

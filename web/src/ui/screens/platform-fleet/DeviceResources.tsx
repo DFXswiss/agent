@@ -41,7 +41,11 @@ export function DeviceResources({ device }: { readonly device: FleetDevice }) {
     total: orNone(sizes.cores, units.number),
   });
   return (
-    <section className="flex min-w-0 flex-col gap-2" aria-labelledby={headingId} data-testid="platform-fleet.device.resources">
+    <section
+      className="flex min-w-0 flex-col gap-2"
+      aria-labelledby={headingId}
+      data-testid="platform-fleet.device.resources"
+    >
       <h2 id={headingId} className="font-semibold">
         {t('platform-fleet.resources')}
       </h2>
@@ -65,7 +69,9 @@ export function DeviceResources({ device }: { readonly device: FleetDevice }) {
         </Metric>
         <Metric label={t('monitoring.cpu')} testId="platform-fleet.device.cpu">
           <HostValue device={device} shown={latest?.cpu_ratio != null}>
-            {device.cpu_share === null ? cpu : t('platform-fleet.share', { value: cpu, percent: units.percent(device.cpu_share) })}
+            {device.cpu_share === null
+              ? cpu
+              : t('platform-fleet.share', { value: cpu, percent: units.percent(device.cpu_share) })}
           </HostValue>
         </Metric>
         <Metric label={t('monitoring.memory')} testId="platform-fleet.device.memory">
@@ -96,7 +102,11 @@ export function DeviceResources({ device }: { readonly device: FleetDevice }) {
         </Metric>
         {/* the sizes of the hardware, as the runner reported them */}
         <Metric label={t('platform-fleet.hardware')} testId="platform-fleet.device.hardware-model">
-          {hint === '' ? '–' : hardware === null ? hint : [hardware.type, hardware.model, hardware.chip, hardware.variant].filter(Boolean).join(' ')}
+          {hint === ''
+            ? '–'
+            : hardware === null
+              ? hint
+              : [hardware.type, hardware.model, hardware.chip, hardware.variant].filter(Boolean).join(' ')}
         </Metric>
         <Metric label={t('platform-fleet.col.cores')} testId="platform-fleet.device.cores">
           {orNone(sizes.cores, units.number)}
