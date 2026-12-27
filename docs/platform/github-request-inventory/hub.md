@@ -691,7 +691,7 @@ The packages are those of ADR-2032 section 9; `-` means the row stays unchanged.
 | H-107 | `c-key` | No delivery carries a file | Once per head, its result kept (ADR-2930) | - |
 | H-108 | `c-key` | No delivery names a file's mode and blob | Once per head, its result kept (ADR-2930) | - |
 | H-109 | `c-key` | The hub keeps no base branch of a pull request outside the core repositories | Once per comparison, its result kept (ADR-2930) | - |
-| H-110 | `c-key` | The hub keeps no history of a pull request's base branch | Once per proven comparison, its result kept (ADR-2930) | - |
+| H-110 | `c-key` | The deliveries the hub received name a change of the base branch, but a lost one would be missed, so they prove none | Once per proven comparison, its result kept (ADR-2930) | - |
 
 Notes to the verdicts:
 
@@ -744,7 +744,7 @@ Notes to the verdicts:
 - H-83 to H-96: a person's call or command; each has the verdict of its kind and is not planned, so its package is `-`.
 - Package: H-03, H-08 and H-09 are S5, H-10 and H-11 are S7.
   A row of H-12 to H-63 whose verdict is only `c-key` or `c-event` is S6, every other one S8, except H-31 (`none`), which is `-`.
-  H-100 reads each blob once already and H-101 to H-103 keep their result, so they are `-`.
+  H-100 reads each blob once already and H-105 to H-110 keep their result, so they are `-`.
   Every other row is `-`.
 
 ### Rows that end with the records
