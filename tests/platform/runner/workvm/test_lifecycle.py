@@ -961,6 +961,77 @@ def test_a_start_that_hangs_is_ended_before_it_gives_its_lock_free(world: World)
     assert world.run(body) == ("Stopped", True, False, "stopped")
 
 
+def test_a_stop_the_guard_cuts_short_keeps_a_vm_without_unsaved_files(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #3189: Lima's stop failed because the guard ended the VM under it, and the VM was deleted with its
+    disk like one that cannot be stopped."""
+    monkeypatch.setattr(manager, "FLUSH_SECONDS", 0.1)
+    begun, halted = threading.Event(), threading.Event()
+    halt = FakeLima.halt
+
+    def cut_short(_lima: FakeLima, _name: str) -> None:
+        begun.set()
+        halted.wait(10)
+        raise LimaError("lima_failed", "stop", returncode=1)
+
+    def ending(lima: FakeLima, name: str) -> None:
+        halt(lima, name)
+        halted.set()
+
+    async def body(vms: WorkVms) -> str:
+        await vms.request(session(), {"cpus": 4})
+        [vm] = await records.live(vms.deps.db)
+        unsaved_of(vms, monkeypatch, None)
+        monkeypatch.setattr(FakeLima, "stop", cut_short)
+        monkeypatch.setattr(FakeLima, "halt", ending)
+        stopping = asyncio.create_task(vms.stop(vm, reason="session_paused"))
+        await asyncio.to_thread(begun.wait, 10)
+        world.boundary = False
+        await vms.guard_pass()
+        assert await stopping
+        return world.instances[vm.lima_name]
+
+    assert world.run(body) == "Stopped"
+    assert rows(world)[0]["state"] == "stopped"
+    assert not any(operation == "delete" for operation, _ in world.calls)
+
+
+def test_the_guard_ends_its_round_while_a_vm_it_ended_keeps_its_lock(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #3189: a call that hung after the forced end held the round, and no other round looked at the
+    boundary."""
+    monkeypatch.setattr(manager, "HELD_SECONDS", 0.1)
+    monkeypatch.setattr(manager, "FLUSH_SECONDS", 0.1)
+
+    async def body(vms: WorkVms) -> list[str]:
+        await vms.request(session(), {"cpus": 4})
+        [vm] = await records.live(vms.deps.db)
+        world.boundary = False
+        async with vms._lock(vm.id), asyncio.timeout(10):
+            await vms.guard_pass()
+        return list(world.instances.values())
+
+    assert world.run(body) == ["Stopped"]
+
+
+def test_the_guard_leaves_a_pool_entry_alone_that_was_made_since_it_began(world: World) -> None:
+    """Review 2 of #3189: an entry added after the boundary came back was taken out and deleted."""
+    world.settings = dataclasses.replace(world.settings, pool_size=1)
+
+    async def body(vms: WorkVms) -> int:
+        assert await vms.pool_pass() == 1
+        [entry] = await records.pool(vms.deps.db)
+        vms.started_since = {entry.lima_name}
+        taken: list[Any] = []
+        await vms._take_pool(taken)
+        assert taken == []
+        return len(await records.pool(vms.deps.db))
+
+    assert world.run(body) == 1
+
+
 @pytest.mark.parametrize("silent", [False, True])
 def test_a_vm_in_the_middle_of_its_stop_writes_its_page_cache_before_its_end(world: World, silent: bool) -> None:
     """Review 1 of #3189: the guard ended a VM whose stop still looked through it at once, and what the guest had

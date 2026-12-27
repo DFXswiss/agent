@@ -958,6 +958,8 @@ refused address-independently; private ranges are in the table.
   - the work VM of a session or task, and one the hub placed here: it gets at most 5 seconds to write its page cache to its disk, then its processes on the host are ended by force (`limactl stop -f`), and its network with them.
     A start or stop in progress does not hold this up: the VM is ended by force first and settled once that step is over.
     A VM in the middle of its stop gets the same 5 seconds before that, a VM that is only starting none.
+    It stays with its disk also when Lima's stop fails because of that end and nothing in it was unsaved.
+    When that step still holds the VM's lock 30 seconds later, the round ends without it and the next one goes on.
     It stays `stopped` with its disk (log `runner.workvm stopped … reason=failed unsaved=not_looked`): a look for unsaved work would keep it running, so it counts as unsaved.
     Its running jobs and processes end (`lost`).
     One that Lima cannot end stays `stopping`, and the next round tries again: the slot pass sets no VM `running` while the boundary does not hold.
