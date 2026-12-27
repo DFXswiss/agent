@@ -50,8 +50,11 @@ ADR-030 (receipts, handler chains).
    The lock order of HUB-06 decision 11a stays.
    When an event is refused or needs a reseal, another call stored one of the events meanwhile, or a `usage` item ended the limit of an access, the push is rolled back and runs once more with its events first (`HeadsFirst`).
    Amended by #3075 (ADR-1191), which replaces the one call of this decision and the early items of #2616: a push runs in consecutive parts, in request order, each complete in one transaction with its events, items, receipts and stream position (`agent_hub.outbox.process.part_of`).
-   An event never shares a part with an item that may wait for a lock, above all for the audit lock of all scopes, so nothing waits while the push holds a head.
+   An event never shares a part with an item that may wait for a lock in its handler, so a push never waits for the audit lock of all scopes while it holds a head.
+   One wait under a head is left: the common rows of `runtime` and `usage` items are written behind it in the last pipeline (`_write_together`), and a push of another device may hold the same row, for example of `cost_hour`, until it commits.
+   Such a wait cannot become a deadlock, because no push that holds such a row waits for a scope head.
    An event is stored exactly when its receipt is, and nothing behind the item a push ends at is stored: the order check and the claim of the work VMs come before the writes of each part.
+   A part acknowledges no item behind it, also when another push of the device stored that `origin_seq` meanwhile: only the part that takes the item compares its text with the receipt.
    A failure of the first part fails the push; a later one ends it at the part before, and so do more than 4 parts, answered as after a reseal.
    Only the checks find the refused events of a push, before any head is locked; storing events one by one is left for a refusal the checks of a single event do not show, and takes the audit lock first.
    In a push that stores its events last, the audit rows of refused items now come before the scope heads.

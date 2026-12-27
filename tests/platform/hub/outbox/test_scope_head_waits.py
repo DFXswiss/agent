@@ -8,7 +8,8 @@ The lock order is the audit lock first (`agent_hub.events.store`, `agent_hub.out
 
 - While a writer waits for the audit lock, the scope head of its workgroup is free, whichever way it came in.
 - A push runs in consecutive parts, each complete in one transaction: an event is stored and announced exactly when its
-  receipt is stored, whatever another push of the device carries, wherever the push fails or ends.
+  receipt is stored, whatever another push of the device carries, wherever the push fails or ends. A part acknowledges
+  only what the push compared itself.
 - The seqs of a scope stay gapless with every kind of writer at once.
 - A registration whose params event another call stored meanwhile is decided with that event; a deadlock before or after
   that is run again as well.
@@ -225,6 +226,50 @@ def test_two_pushes_with_other_bytes_under_one_origin_seq_store_one_event(
     assert outbox.desk.rows(EVENTS, outbox.desk.wg) == [(mine["header"]["id"], 1)]
     assert announced == [mine["header"]["id"]]
     assert outbox.receipts() == [(1, "event", "ok", None), (2, "audit", "ok", None)]
+    assert outbox.desk.rows("SELECT count(*) FROM hub.audit WHERE action = 'runner.alert'") == [(1,)]
+
+
+@pytest.mark.parametrize("conflict", [True, False], ids=["another event", "the same event and one more"])
+def test_a_part_acknowledges_nothing_behind_it_that_another_push_stored_meanwhile(
+    outbox: Outbox, monkeypatch: pytest.MonkeyPatch, conflict: bool
+) -> None:
+    """The first push read the stream position for its second part, which takes item 2 alone. Before it locks the
+    stream, another push of the device stores item 2 and an event 3. The first push has not compared its own item 3 by
+    then, so it must not acknowledge it: with other bytes the runner would drop an event the hub never stored. Before,
+    the answer was `acked_through` 3 without a result for item 3 (4, behind its last item, with the same event)."""
+    session = outbox.session()[1]
+    events = [outbox.scene.session_event(outbox.device, session) for _ in range(4)]
+    mine = [outbox.event(1, events[0]), _alert(outbox, 2), outbox.event(3, events[1])]
+    other = [mine[1], outbox.event(3, events[2])] if conflict else [*mine[1:], outbox.event(4, events[3])]
+    seen = process.seen
+    answers: list[Any] = []
+    calls: list[int] = []
+
+    def interleaved(*args: Any) -> Any:
+        found = seen(*args)
+        calls.append(1)
+        if len(calls) == 2:  # the read of the second part, before its lock
+            beside = threading.Thread(target=lambda: answers.append(outbox.push(*other, pace=False)))
+            beside.start()
+            beside.join(30)
+        return found
+
+    monkeypatch.setattr(process, "seen", interleaved)
+    outbox.hub.clock.advance(1)
+    body = outbox.push(*mine, pace=False).json()
+    assert answers[0].json()["acked_through"] == (3 if conflict else 4)
+    ok, again = {"origin_seq": 1, "status": "ok"}, {"origin_seq": 2, "status": "replayed"}
+    if conflict:
+        assert body == {"acked_through": 2, "results": [ok, again]}
+        # the runner pushes the rest from there and learns of the conflict
+        refused = outbox.push(mine[2])
+        assert (refused.status_code, refused.json()) == (409, {"error": "origin_seq_conflict"})
+        stored = [events[0], events[2]]
+    else:
+        assert body == {"acked_through": 3, "results": [ok, again, {"origin_seq": 3, "status": "replayed"}]}
+        stored = [events[0], events[1], events[3]]
+    rows = outbox.desk.rows(EVENTS, outbox.desk.wg)
+    assert rows == [(event["header"]["id"], at) for at, event in enumerate(stored, start=1)]
     assert outbox.desk.rows("SELECT count(*) FROM hub.audit WHERE action = 'runner.alert'") == [(1,)]
 
 

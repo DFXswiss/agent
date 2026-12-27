@@ -27,7 +27,10 @@ to the first part of the push (rule 2); the route calls it again for the next pa
    device finds both, whatever it carries), and nothing behind the item a push ends at is stored. The route runs at
    most `PARTS` parts a push, then answers what they stored: `acked_through` = the last stored item, no later result,
    as after a reseal, and the runner pushes the rest from there. A failure of the first part fails the push; one of a
-   later part ends it at the part before, and the runner's next push meets the failure as its first part.
+   later part ends it at the part before, and the runner's next push meets the failure as its first part. A part never
+   acknowledges an item behind it, also when another push of the device stored that `origin_seq` meanwhile: only the
+   part that takes the item compares its text with the receipt.
+   What is left to wait for under a head are the common rows of rule 5, which pushes of other devices may write too.
 2a. **A part with events takes the scope heads last.** It only checks its events first (`check_events`: the
    organizations' rows, no scope head), runs its items and takes the heads in its last pipeline, with the statement
    that stores the events as well (`send_events`, rule 4): no work of the hub's process lies between that lock and the
@@ -58,7 +61,7 @@ to the first part of the push (rule 2); the route calls it again for the next pa
    ADR-3022) is acknowledged `ok` with its receipt and leaves nothing else: it is neither checked nor stored, no
    handler runs, no scope head is taken for it and it ends no part. A runner from before that rule still sends such
    items; refusing them would write an audit row each and keep the push from rule 2a.
-4.**Bookkeeping.** One `outbox.rejected` audit row per rejected item (all of them in one append, in the order of the
+4. **Bookkeeping.** One `outbox.rejected` audit row per rejected item (all of them in one append, in the order of the
    items), then one receipt per stored item (`ok` or `rejected`, ADR-030) and `device_stream.last_origin_seq` = the
    last stored item, in one statement (`RECEIPTS`) - all in the same transaction.
 5. **What the items wrote together.** What the `runtime` items read is read once per push with rule 1
@@ -69,7 +72,8 @@ to the first part of the push (rule 2); the route calls it again for the next pa
    alone. The receipts, the audit rows and these rows go out in one pipeline (`_book`): almost none of their answers is
    read, so they cost one wait, not one each (two with a rejected item, whose audit row needs the chain's head).
 
-`acked_through` is the stream position after the part. The returned `Outcome` holds the response, the effects to
+`acked_through` is the stream position after the part, at most the part's last item (rule 2); only a push that is one
+part names a position beyond its items (a late copy). The returned `Outcome` holds the response, the effects to
 send after the commit (`Outcome.flush`, which also queues the `session` frames of `usage` items on the notification
 worker) and the work the items left for after it (`Outcome.follow`: writes, on a connection of their own each, because
 this one may hold the lock of the audit chain from an item on). No item can rely on the push holding that lock,
@@ -857,6 +861,11 @@ def _run_items(
     return handled
 
 
+def _reached(items: Sequence[RawItem]) -> int:
+    """The last `origin_seq` of the items a push compared or took so far: the most it may acknowledge (rule 2)."""
+    return max(item.origin_seq for item in items)
+
+
 def process(
     connection: Connection,
     device: UUID,
@@ -885,7 +894,9 @@ def process(
         # only resends of committed items (a late copy, ADR-050): answered from the committed receipts, without a lock
         # and without a write - the position never moves back, and a receipt is written with its position
         replayed = plan(connection, device, rest, found.last, found.receipts)
-        return Outcome(acked_through=found.last, results=[Result(entry.origin_seq, "replayed") for entry in replayed])
+        # a push of nothing but resends names the stream position (HOT-25); one that stored items names its own last
+        acked = found.last if before is None else min(found.last, _reached(items))
+        return Outcome(acked_through=acked, results=[Result(entry.origin_seq, "replayed") for entry in replayed])
     push = PushContext(
         connection=connection,
         device=device,
@@ -950,4 +961,7 @@ def process(
     outcome.reads = push.reads
     if phase.reseal is None and len(planned) == size < len(rest):
         outcome.following = begun + size
+    if before is not None or outcome.following is not None:
+        # another push of the device may have moved the position past this part: what lies behind it is not compared yet
+        outcome.acked_through = min(outcome.acked_through, _reached(items[: begun + size]))
     return outcome
