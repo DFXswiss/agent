@@ -13,6 +13,7 @@ import pytest
 from agent_hub.crypto.encoding import b64u_encode
 from agent_hub.crypto.ids import uuid7
 from agent_hub.merging import pages
+from agent_hub.support import store as support
 from tests.platform.hub.contexts.support import NOT_CONTRACT, Checkpoints, error
 from tests.platform.hub.merging.support import (
     ask,
@@ -23,6 +24,7 @@ from tests.platform.hub.merging.support import (
     pull,
     requests_path,
 )
+from tests.platform.hub.orgs.support import World
 
 GRANT = (
     "INSERT INTO hub.merge_grant (id, org_id, wg_id, person_id, repo, base, release, set_by, set_at, revoked_by,"
@@ -39,13 +41,14 @@ MANAGER = (
 )
 
 
-def _seed(checkpoints: Checkpoints, live: int, ended: int) -> None:
+def _seed(checkpoints: Checkpoints, live: int, ended: int, first: int = 0) -> None:
     """`live` live and `ended` ended rows of each list, the live ones oldest, two rows at every moment, so the order
-    needs the ID as well; the requests of `dfxswiss/agent`, the ended ones refused with two blockers."""
+    needs the ID as well; the requests of `dfxswiss/agent`, the ended ones refused with two blockers. `first` is the
+    number of rows an earlier call made."""
     desk, admin, clock = checkpoints.outbox.desk, checkpoints.scene.admin.id, checkpoints.outbox.hub.clock
-    for index in range(live + ended):
-        over = index >= live
-        if index % 2 == 0:
+    for index in range(first, first + live + ended):
+        over = index >= first + live
+        if (index - first) % 2 == 0:
             clock.advance(1)
         at = clock()
         by, until = (admin, at) if over else (None, None)
@@ -121,6 +124,62 @@ def test_a_total_beyond_the_bound_says_more(
     assert _read(checkpoints, path, limit="1")["total"] == 6
     assert _read(checkpoints, path, limit="1", state=live)["total"] == 3
     assert _read(checkpoints, path, limit="1", state=ended)["total"] == 6
+
+
+@pytest.mark.parametrize("name", LISTS)
+def test_a_first_page_and_its_total_are_one_snapshot(
+    checkpoints: Checkpoints, name: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A row another call commits between the page and its count is in neither; the next read has it in both."""
+    path_of, rows, live, _ended = LISTS[name]
+    _seed(checkpoints, 3, 0)
+    path, original = path_of(checkpoints), pages._count
+    before = _read(checkpoints, path, limit="3", state=live)[rows]
+    late: list[str] = []
+
+    def counted(kind: pages.Kind, ask: pages.Asked) -> str:
+        if not late:
+            late.append(kind.table)
+            _seed(checkpoints, 1, 0, first=3)
+        return original(kind, ask)
+
+    monkeypatch.setattr(pages, "_count", counted)
+    body = _read(checkpoints, path, limit="2", state=live)
+    assert (len(late), body[rows], body["total"]) == (1, before[:2], 3)
+    body = _read(checkpoints, path, limit="2", state=live)
+    assert (body[rows][1]["id"], body["total"]) == (before[0]["id"], 4)
+
+
+@pytest.mark.parametrize("name", ["grants", "requests"])
+def test_a_first_access_recorded_by_another_call_meanwhile_is_read_anew(
+    checkpoints: Checkpoints, world: World, name: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The first read of a support person records the access; when another call of the same person did so after the
+    snapshot began, the database refuses the row, and the page is read once more in a new snapshot."""
+    desk, scene, person = checkpoints.outbox.desk, checkpoints.scene, world.user()
+    desk.execute("INSERT INTO hub.support_person (user_id, active, changed_at) VALUES (%s, true, now())", person.id)
+    desk.execute(
+        "INSERT INTO hub.support_release (wg_id, org_id, access, granted_seq, granted_at)"
+        " VALUES (%s, %s, 'read', 0, now())",
+        scene.wg,
+        scene.org,
+    )
+    original = support.note_access
+    calls: list[tuple[Any, ...]] = []
+
+    def raced(connection: Any, *args: Any) -> None:
+        calls.append(args)
+        with checkpoints.outbox.hub.pool.connection() as other, other.transaction():
+            original(other, *args)
+        original(connection, *args)
+
+    monkeypatch.setattr(support, "note_access", raced)
+    path_of, rows, _live, _ended = LISTS[name]
+    status, body = error(person.browser.get(path_of(checkpoints), params={"limit": "2"}))
+    assert (status, body[rows], body["total"]) == (200, [], 0), body
+    assert len(calls) == 2, "refused once, then read anew"
+    [(count,)] = desk.rows("SELECT count(*) FROM hub.support_access WHERE user_id = %s", person.id)
+    assert count == 1
 
 
 @pytest.mark.parametrize("name", LISTS)

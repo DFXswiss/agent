@@ -114,7 +114,8 @@ def _count(kind: Kind, ask: Asked) -> str:
 
 def read(connection: Connection, kind: Kind, scope: UUID, ask: Asked) -> tuple[list[tuple[Any, ...]], dict[str, Any]]:
     """The rows of the page and the fields it adds to the answer: `next_before`, and `total` on the first page - counted
-    only when the page does not hold every row already. `cut` is false: what a page leaves out, a next one answers."""
+    only when the page does not hold every row already. `cut` is false: what a page leaves out, a next one answers.
+    The caller reads a first page in one snapshot (`routes._listed`), so the page and its total are of one moment."""
     params: dict[str, Any] = {"scope": scope, "rows": ask.window.limit + 1, "bound": TOTAL_MAX + 1, **ask.params}
     if ask.window.before is not None:
         params["at"], params["id"] = ask.window.before

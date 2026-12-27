@@ -25,6 +25,7 @@ A request without the new parameters gets exactly the answer of before.
 - The place of a row never changes, so no row comes twice, and a row made between two pages is on the first page only.
   With `state` a row that ends between two pages leaves the live rows and joins the ended ones at its old place: it can be on no later page of either.
 - `total` counts the rows of the filter, at most 10,001, which says more than 10,000.
+  The page and its total are read in one snapshot, so no row is in only one of them.
 - `state` `open` of the grants is the state of the row: a grant whose end passed is open until somebody revokes it, as the list showed it before.
 - `person` needs the right of the list and no other: every reader of the workgroup reads every grant of it.
   It finds a person's open grants however many others the list holds; a person without one, or unknown, has an empty page with `total` 0.
@@ -39,6 +40,8 @@ Both ship in one hub image and one release, so there is no separate deployment a
 
 - `agent_hub.merging.pages` reads the pages of all three lists; no counter is stored and no migration is needed.
 - The live rows, the rows of one pull request and the open grants of one person are read through their own indexes, the ended ones are counted as all rows without the live ones.
+- A first page is one transaction of the isolation level repeatable read.
+  When another call records the first access of the same support person meanwhile, it is read once more in a new snapshot.
 - The list of the grants asks once instead of twice whether the caller manages, and the sentences of the blockers of refused requests are built once.
 - Tests: `tests/platform/hub/merging/test_merge_pages.py`, the timing in `test_merge_pages_timing.py`.
 

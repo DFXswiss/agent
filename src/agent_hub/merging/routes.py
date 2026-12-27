@@ -1,8 +1,8 @@
 """Routes of merge grants, merge requests and the merge freeze (ADR-1660; feature `merge_requests`):
 
 - The lists of grants, requests and managers answer whole as before, or with `limit`, `before` or `state` one page with
-  the total (`pages`); the requests also with `repo` and `number`, those of one pull request, and the open
-  grants with `person`, those of one person.
+  the total, both of one snapshot (`pages`); the requests also with `repo` and `number`, those of one pull request,
+  and the open grants with `person`, those of one person.
 - `GET /v1/workgroups/{wg}/merge-grants` (`wg:read`), `POST /v1/workgroups/{wg}/merge-grants` and
   `POST /v1/workgroups/{wg}/merge-grants/{grant}/revoke` (`org:member` and a live merge manager, never a session):
   `grants`.
@@ -29,8 +29,11 @@ orchestrator acts for its user (ADR-1528). Every route reads and writes the hub'
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Callable
 from typing import Any, cast
 from uuid import UUID
+
+import psycopg
 
 from agent_hub.auth.keys import Principal
 from agent_hub.crypto.encoding import parse_time
@@ -55,9 +58,29 @@ MANAGERS = "/v1/orgs/{org}/merge-managers"
 INTENTS = "/v1/orgs/{org}/pr-intents"
 
 
+def _listed(
+    context: HubContext, page: pages.Asked | None, read: Callable[[pages.Connection], dict[str, Any]]
+) -> dict[str, Any]:
+    """The answer of a merge list. A first page and its `total` are read in one snapshot, so no row that comes or ends
+    between the two statements is in only one of them; every other answer has no total and is read as before."""
+    if page is None or page.window.before is not None:
+        with context.pool.connection() as connection:
+            return read(connection)
+
+    def run() -> dict[str, Any]:
+        with context.pool.connection() as connection, connection.transaction():
+            connection.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
+            return read(connection)
+
+    try:
+        return run()
+    except psycopg.errors.SerializationFailure:
+        # another call recorded the first access of the same support person meanwhile: a new snapshot sees it
+        return run()
+
+
 def _grants(context: HubContext, user: UUID, wg: UUID, page: pages.Asked | None) -> dict[str, Any]:
-    with context.pool.connection() as connection:
-        return grants.list_grants(connection, user, wg, page)
+    return _listed(context, page, lambda connection: grants.list_grants(connection, user, wg, page))
 
 
 def _only_person(person: str | None, state: str | None) -> tuple[str, dict[str, Any]] | None:
@@ -126,8 +149,7 @@ async def post_merge_grant_revoke(context: Context, principal: CurrentPrincipal,
 
 
 def _requests(context: HubContext, user: UUID, wg: UUID, page: pages.Asked | None) -> dict[str, Any]:
-    with context.pool.connection() as connection:
-        return requests.list_requests(connection, user, wg, page)
+    return _listed(context, page, lambda connection: requests.list_requests(connection, user, wg, page))
 
 
 def _only_pull(repo: str | None, number: str | None) -> tuple[str, dict[str, Any]] | None:
@@ -246,8 +268,7 @@ async def put_merge_freeze(
 
 
 def _managers(context: HubContext, user: UUID, org: UUID, page: pages.Asked | None) -> dict[str, Any]:
-    with context.pool.connection() as connection:
-        return managers.list_managers(connection, user, org, page)
+    return _listed(context, page, lambda connection: managers.list_managers(connection, user, org, page))
 
 
 @router.get(MANAGERS, auth="browser", right="org:member", read_resource="org.merge_managers", feature=MERGE_REQUESTS)
