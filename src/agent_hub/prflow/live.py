@@ -195,6 +195,10 @@ GATE_SECONDS = 120
 """How long an unmarked `ci_dispatch` waits for the CI gate's own start of the light checks (module docstring)."""
 STATUS_STATE = "success"
 """The only state the hub posts its status `CONTEXT` with until part 6 of ADR-1661 (module docstring)."""
+INTERNAL = frozenset({"waits_for", "not_admin", "release_needs_person"})
+"""The explanations that name a person's part or an account's role instead of a fact of the code (`public_text`)."""
+ON_PLATFORM = "not_merged_yet"
+"""What the status on GitHub says in place of an internal explanation; the reason stands on agent.dfx.swiss alone."""
 SUCCESS = frozenset({"merge_allowed", "ready_allowed", "release_needs_person"})
 """The explanations `state_of` maps to `success`; a hold, a defect, a failure or an off-route pull request maps to
 `failure` (`FAILURE_MARKS`), everything else to `pending`."""
@@ -425,6 +429,12 @@ Call = Callable[[str, str, Mapping[str, Any] | None], tuple[int, Any]]
 method, path below `https://api.github.com`, JSON body; the status and the parsed answer."""
 
 
+def public_text(explanation: str) -> str:
+    """The explanation as GitHub may show it: who waits for whom, who holds a pull request (`held:`) and whose account
+    opened it are internal and stay on agent.dfx.swiss (#3317); every other explanation is about the code."""
+    return ON_PLATFORM if explanation in INTERNAL or explanation.startswith("held:") else explanation
+
+
 def state_of(explanation: str) -> str:
     """The state the hub's explanation is to carry once part 6 of ADR-1661 retires the guard (`SUCCESS`,
     `FAILURE_MARKS`); until then every status is posted with `STATUS_STATE` (module docstring)."""
@@ -540,7 +550,7 @@ class GitHubWriter:
         return handler(write)
 
     def _status(self, write: Write) -> None:
-        explanation = str(write.detail.get("description", ""))
+        explanation = public_text(str(write.detail.get("description", "")))
         body = {"state": STATUS_STATE, "context": CONTEXT, "description": explanation[:DESCRIPTION_MAX]}
         self._ok("POST", f"/repos/{write.repo}/statuses/{write.head_sha}", body)
 

@@ -8,6 +8,8 @@ rules [A2](../KONZEPT.md#a-2), [E-04](../KONZEPT.md#e-04), [E-05](../KONZEPT.md#
    repository's tests with `test.run` before the merge commit when it has tests (step 4; web `core/pulls/instruction.ts`
    and `agent_platform/pulls.py` share one text checked by a test).
    The text was never released before, so it stays v1.
+   Superseded in part by [ADR-1088](../adr/1088-the-hub-orders-the-fix-of-a-conflict-as-priority-1.md) (amendment of 2026-12-27):
+   the merge commit is pushed first, and the targeted tests run after the push (steps 5 and 6).
 2. **Merge in the runner, not with `git`.**
    The runner has no `git` binary (ADR-015); the three-way merge is done
    in Python (diff3 on `difflib` matching blocks).

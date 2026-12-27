@@ -341,8 +341,8 @@ The hub merges no release pull request by itself: an agent merges `develop` -> `
   - Meaning: no task of an admin of the organization created the pull request, or the hub knows no task that created it, so the hub neither merges it nor takes it out of draft by itself (ADR-695, addendum of 2026-12-26)
   - Remedy: a person with a merge grant asks for the merge (`agent-platform pr merge`), or an admin sets a merge order (`agent-platform wg merge-orders`); the setting `on` and the mode change nothing
 - Shown: `waits_for`
-  - Meaning: the pull request carries a label `waits-for:<login>`, so the hub neither sets it Ready nor merges it (ADR-695, addendum of 2026-12-25)
-  - Remedy: the person the label names gives what it waits for and removes the label; the hold ends with the reader's next read
+  - Meaning: the hub keeps that the pull request waits for a person, so it neither sets it Ready nor merges it (ADR-695, addendum of 2026-12-25)
+  - Remedy: a person with the right to it sets the pull request's auto-merge to `on` or `inherit` (its page, or `agent-platform pr auto-merge`), which ends the wait at once
 - Shown: `earlier_open`
   - Meaning: the line `Merge order` of the text names an earlier pull request (`#N first`, `after #N`) that is still open
   - Remedy: nothing to do; the hold ends once that pull request is merged or closed; a wrong line, also of two pull requests that name each other, is corrected in the text
