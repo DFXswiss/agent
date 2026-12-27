@@ -1,6 +1,7 @@
 # ADR-1963: The access decision reads a prepared candidate list
 
 Status: Accepted (2026-12-22), option C of #1942.
+Amended on 2026-12-27: the lists hold the subscriptions of the second agent program an organization holds as well (sections 1, 2 and 5).
 Builds on [ADR-1191](1191-every-hub-api-call-answers-within-100-ms.md) section 4, [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) section 3 and [ADR-788](788-one-rule-for-the-subscription-list-and-placement.md); keeps the record verdict of [ADR-082](082-agent-own-identity.md) section 9.14 and the rule [E-66](../KONZEPT.md#e-66).
 
 - [KONZEPT](../KONZEPT.md): [E-87](../KONZEPT.md#e-87), [E-66](../KONZEPT.md#e-66), [E-73](../KONZEPT.md#e-73)
@@ -35,6 +36,9 @@ A 100 ms repair is never behind a feature switch (ADR-1191 section 6, CONTRIBUTI
 - the record's verdict (`verified` or `unverifiable`) with the author's signing key and its MAC (section 3) and the key ID;
 - the versions it was built from (section 2) and the time it was built.
 
+A subscription of the second agent program the organization holds has a row like every other one: its ownership is its release, so `named` is true and the version of the release is the record's own `updated_at`.
+Its kind and whether it is the primary record are read live with the row (`candidate_rows.Program`), and it is never among the releases the first program's walk ranks.
+
 No name, no reading, no text of a record and no secret is stored.
 `hub.access_candidate_list` holds one row per organization and mode with the versions of the organization's release set and the number of its rows, under a MAC of the hub's key (section 2), so a release that is missing from the table, or a row removed behind the hub's back, is seen as well.
 
@@ -56,7 +60,7 @@ The union is ordered by record ID, newest first; the decision orders its candida
 ### 2. Versions, and never a stale row
 
 Each row carries the versions of the data it was built from: the record's `version` and `updated_at`, the owner, the use's `set_at` and the key ID of its MAC; the basis of its verdict is bound by the MAC (section 3).
-Each list row carries the organization's log head, the platform log's head (only in the mode with the verified platform state: without it neither the rule nor a verdict depends on that log) and the number and newest `set_at` of the uses that name the organization or the pool.
+Each list row carries the organization's log head, the platform log's head (only in the mode with the verified platform state: without it neither the rule nor a verdict depends on that log) and the number and newest `set_at` of the uses that name the organization or the pool, together with the number and newest `updated_at` of the second program's subscriptions the organization holds.
 It also carries the number of rows the list was written with and a MAC over the organization, the mode, the versions and that number (`candidate_rows.list_mac_of`).
 The decision reads the organization's rows of its mode with the current versions in one statement (`agent_hub.models.candidate_rows.READ`), newest change first as the rule orders its releases.
 A row whose versions differ from the current ones or whose MAC does not verify, and every release the list does not hold while the list's versions differ, is judged through the current path in the request.
@@ -70,14 +74,14 @@ The notification worker builds those lists in a transaction of its own (`candida
 Rebuilding them in the writing transaction instead was measured at 1,000 candidates: a log entry, an epoch or a rotation took 80 to 400 ms instead of 1 to 55 ms, and `PUT` and `DELETE /v1/subscriptions/{id}` 52 to 95 ms instead of 5 to 13 ms (hub call inventory, V25), so it was not chosen.
 The window from the commit until the worker is done, and a decision inside it, which judges the moved candidates in the request, are measured and recorded in the hub call inventory (V7) as part of its known violation.
 
-The job `access.candidate_rows` reads every list and both modes of every organization a use names, outside any request, at the hub's start and then every minute, which builds every row whose versions or MAC do not hold; a failure of one organization is logged and leaves the others to it.
+The job `access.candidate_rows` reads every list and both modes of every organization a use names or that holds a subscription of the second program, outside any request, at the hub's start and then every minute, which builds every row whose versions or MAC do not hold; a failure of one organization is logged and leaves the others to it.
 What no write can build is left to it: every row after a rotation of the hub's key, and the first list of an organization and mode.
 Its first pass runs at start, before the hub serves its first request (`at_start`), so no request after a deploy, a restore or a restart judges a list the job could have built.
 The first plan made it a pass right after the start that never held the start up.
 Then the first `POST /v1/tasks` of an admin's private organization built the three lists of its 180 candidates in the request (180 signature checks and three lists written): 97 to 123 ms by the hub's measure, against 54 to 91 ms for the requests after it (tr-a09b0f6ef0fb, 2026-12-24).
 So the pass moved before the first request: work only the first request would pay belongs before the hub serves (ADR-1191 section 4).
 Only a pass that cannot read which lists exist stops the start, as every `at_start` job does.
-The pass finds the lists and the organizations the uses name page by page along their keys, at most 500 rows per statement (`candidate_rows.known`), so no statement of it grows with the number of lists or uses.
+The pass finds the lists, the organizations the uses name and those that hold a subscription of the second program page by page along their keys, at most 500 rows per statement (`candidate_rows.known`), so no statement of it grows with the number of lists or uses.
 One statement over all of them took 110.1 ms at 1,000 uses (tr-338c969c3cfa, 2026-12-24), and ADR-1191 holds every statement within 100 ms, a job's as well.
 
 ### 3. The stored signature verdict
@@ -113,7 +117,7 @@ Until 2026-12-27 it also read the token files of the device, which are no access
 The membership and the admin role a release depends on enter the list's versions through the organization's log head, and the release rule is judged again when it moved.
 The selection figure, the release of a used-up subscription and the deferral are computed from the live reading and limit with the request's time (`product`, `quotas.subscription_state`).
 The row of "My subscriptions" of a candidate (`summary.shared_row`) is made only for the log of a candidate that ends up excluded, as the log shows its figure.
-The decision log keeps every candidate as before (`hub.access_decision`), and the outage check of an organization (`access.org_outage`) reads the same list.
+The decision log keeps every candidate as before (`hub.access_decision`), and the outage check of an organization (`access.org_outage`) reads the same list, over the subscriptions of both agent programs.
 
 ### 6. Rule E-66
 

@@ -450,7 +450,7 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
   - Screen: the organization's list of repositories of the open pull request overview, one `owner/name` per line (ADR-1516 section 1)
   - Right: org:member (edit: admin)
 - Route: `/o/:org/settings/merge-rules`, `…/all`
-  - Screen: when the hub merges, per repository and target branch: the first ten stored rules, and the full list (`FullListPage`, list `merge-rules`) with, for an admin, the form that sets one rule, which offers the release gate for `main` alone (ADR-1153, amendments of 2026-12-26 and 2026-12-27)
+  - Screen: when the hub merges, per repository and target branch: the first ten stored rules, and the full list (`FullListPage`, list `merge-rules`) with, for an admin, the form that sets one rule, which offers the release gate for `main` alone and the repair of ignored test runs for every other branch (ADR-1153, amendments of 2026-12-26 and 2026-12-27; ADR-3374)
   - Right: org:member (edit: admin)
 - Route: `/o/:org/milestones`, `…/all`, `…/new`, `…/:milestone`, `…/:milestone/edit`, `…/:milestone/prs`, `…/:milestone/tasks`, `…/:milestone/items`
   - Screen: milestones: the overview, the full list, the form, one milestone and the full lists of its three sections (ADR-1049 §9; hidden while the feature `milestones` is off)
@@ -853,7 +853,7 @@ It shows, in this order, and nothing else:
 5. the cards "Waiting for you" (`home.card.waiting`) and "My tasks" (`home.card.mine`, `HomeCards.tsx`), each a table of the first tasks with "Show all";
 6. one quiet line (`home.links`): the link "Situations" (`home.situations`) to the sub-page `/o/:org/situation`, and the line of the milestones (`home.milestones`) while one is open.
 
-Between 3 and 4 stand the reader's open steps (`home.steps.card`, `OpenSteps.tsx`, [ADR-2911](../adr/2911-sessions-ask-nothing-open-steps-for-a-person.md)) while there is one: what only they can do, across every organization, in the hub's order of `GET /v1/me/open-steps` (the most urgent and within it the longest waiting first).
+Between 3 and 4 stand the tasks assigned to the reader (`home.steps.card`, `OpenSteps.tsx`, [ADR-2911](../adr/2911-sessions-ask-nothing-open-steps-for-a-person.md)) while there is one: what people assigned to them and older steps of sessions, across every organization, in the hub's order of `GET /v1/me/open-steps` (the most urgent and within it the longest waiting first).
 At most eight rows are shown, each with the title as the link to its task, the urgency, the organization and since when it waits, and only these eight are read.
 Measured on 2026-12-27: with ten rows the page without its charts is 1460 px high on the desktop size, with `start_net_free` on 1484 px, above the 1385 px of C2; eight rows take 117 px less.
 With more, "Show all {n}" names the hub's `total` and leads to `/o/:org/situation?show=steps` (`home.steps.page`), which brings the hub's next page while scrolling (section 12.4).
@@ -1539,7 +1539,7 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
   While the feature `start_net_free` is on, `/o/:org` shows the page `home.netfree` (`NetFreeScreen.tsx`) instead of Home above: the same Home in the form of the DFX Work prototype, without the composer.
   The page shows, in this order, and nothing else:
   1. the head `home.head`: the heading "Home", "Capture task" (`home.capture`) and "New task with agent" (`home.new.toggle`), a link to `/o/:org?new=1`, both while the user may write a workgroup;
-  2. the organization card (`home.org-card`) with the five task states as tiles, and below it the reader's open steps (`home.steps.card`) while there is one, as on Home;
+  2. the organization card (`home.org-card`) with the five task states as tiles, and below it the tasks assigned to the reader (`home.steps.card`) while there is one, as on Home;
   3. the card "Model availability" (`home.availability`), as on Home:
      - the figure of net free of "DFX Workspace" in the percentage of the locale, the usable subscriptions and the next release;
      - the two charts of "My subscriptions" one below the other in the full width (`home.availability.charts`, ADR-1189 §11): "Net free over time" and "Token use per hour";
@@ -2497,7 +2497,7 @@ The hub sends that `session` frame with every hold that begins or ends: it is th
 The urgency is the word of the ticket field, the figure is the hub's `figure.free_percent` with the time of `figure.measured_at`, and the threshold is the hub's, each formatted by locale.
 The hub's urgency and threshold are the task's current ones, the threshold that decides the release, also after the urgency was lowered or raised during the hold; the line never says that the figure is below the threshold, because a hold stands for its minimum time also at the threshold or above.
 "At once" is the raise itself: the hub ends the hold when the person raises the urgency to one whose threshold the figure reaches at that moment (ADR-1148 §3 point 3); a figure that reaches the threshold only later ends the hold after its minimum time, and a lowering never ends it.
-The words of the quota follow the variant of the hold: "free subscription quota" / "freie Abo-Kontingent" for `general`, the catalog's word of the other variant (`urgency.quota.fable`) for it.
+The words of the quota follow the variant of the hold: "free subscription quota" / "freie Abo-Kontingent" for `general`, the catalog's word of the variant for every other one (`urgency.quota.fable`; `urgency.quota.openai`: "free subscription quota of the second agent program").
 Without a figure the first sentence reads "Paused by its urgency “Normal”: the organization's free subscription quota is not measured right now; the threshold of this urgency is 6%." / "Pausiert wegen der Dringlichkeit „Normal“: Das freie Abo-Kontingent der Organisation ist gerade nicht gemessen; die Schwelle dieser Dringlichkeit ist 6 %."
 Without a hold, and while the switch `urgency_quota_pause` (`src/agent_hub/features.json`) is off and the field is absent, nothing is shown.
 Besides the moments of the model switch's line, the line reads the task again when the task's urgency changes (the live `task` frame: a raise that leaves the hold standing changes its threshold, not a state) and when its attention record changes (the live `attention` frame: a hold that ends, also of a session held while idle).

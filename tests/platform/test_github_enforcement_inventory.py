@@ -264,11 +264,35 @@ def test_no_command_and_no_finding_proposes_a_ruleset_or_the_removal_of_a_bypass
     admin = {"actor_type": "OrganizationAdmin", "actor_id": 1, "bypass_mode": "always"}
     develop = ok({"name": "develop", "rules": [{"type": "pull_request"}], "bypass_actors": [admin]})
     branches = {"develop": ok([{"type": "pull_request"}]), "staging": ok([{"type": "deletion"}]), "main": ok([])}
-    repo = {"ruleset_details": {"1": develop}, "branch_rules": branches}
+    off = ok([{"id": 1, "name": "develop", "enforcement": "disabled"}])
+    repo = {"rulesets": off, "ruleset_details": {"1": develop}, "branch_rules": branches}
     found = m.judge(snapshot_of(repo), m.Target(HUB_APP, TEAM, {}, TARGET.outage_admins))
-    gaps = ("bypass_actor", "update_restriction_missing", "update_rule_missing")
+    gaps = ("no_active_ruleset", "bypass_actor", "update_restriction_missing", "update_rule_missing")
     assert {f.code: f.action for f in found} == dict.fromkeys(
         (*gaps, "branch_unprotected", "no_pull_request_rule"), m.UNDECIDED
+    )
+
+
+def test_no_finding_asks_for_a_change_of_a_role_a_key_or_a_setting() -> None:
+    """The owner decided that no role, key or setting on GitHub changes for hub-only merges (the runbook)."""
+    org = {
+        "org": ok({"default_repository_permission": "write"}),
+        "workflow_permissions": ok({"default_workflow_permissions": "write", "can_approve_pull_request_reviews": True}),
+    }
+    repo = {
+        "repo": ok({"allow_auto_merge": True}),
+        "collaborators": ok([{"login": "p", "type": "User", "role_name": "write"}]),
+        "teams": ok([{"slug": "dev", "permission": "push"}]),
+        "keys": ok([{"id": 2, "read_only": False}]),
+        "ruleset_details": {"2": ok({**UPDATE, "bypass_actors": [HUB]})},
+    }
+    members = ok([{"login": "a"}, {"login": "b"}, {"login": "c"}])
+    snapshot = {**snapshot_of(repo, org), "outage_team": {"slug": "o", "team": ok({"id": TEAM}), "members": members}}
+    found = m.judge(snapshot, m.Target(HUB_APP, None, TARGET.exports))
+    of_org = ("base_permission", "actions_can_approve", "actions_token_write", "owner_not_outage_admin")
+    outage = ("outage_team_too_large", "outage_team_missing")
+    assert {f.code: f.action for f in found} == dict.fromkeys(
+        (*of_org, *outage, "native_auto_merge", "human_write", "team_write", "deploy_key_write"), m.KEPT
     )
 
 

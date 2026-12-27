@@ -52,7 +52,7 @@ from agent_hub import features
 from agent_hub.audit.chain import StoredAudit
 from agent_hub.audit.readwait import Waiting
 from agent_hub.audit.recorder import unchanged
-from agent_hub.automerge import metrics
+from agent_hub.automerge import hubdecide, metrics
 from agent_hub.automerge import store as automerge
 from agent_hub.automerge.models import ReportModel
 from agent_hub.contexts import involvement, same, store, watch, who
@@ -553,6 +553,7 @@ async def post_pr_watch(context: Context, principal: ActiveDevice, body: WatchRe
     effects.flush()
     for result in counted:
         metrics.count(result)  # after the commit (agent_hub.automerge.metrics)
+    hubdecide.wake_writers(counted)
     return answer
 
 

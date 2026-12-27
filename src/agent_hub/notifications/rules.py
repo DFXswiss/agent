@@ -73,13 +73,13 @@ A `notification` row is content-free: recipient, kind, org, workgroup, task, a r
   or parameter; written in the admitting transaction and sent after its commit (also as a push notification).
 - `model.access_none` (`no_access_rule`, 2026-12-14): to every admin of an organization when the hub's access decision
   orders a session a wait, or the periodic job finds a session of the organization waiting
-  (`agent_hub.models.occasions.outage`), while every subscription of the organization (its further subscriptions) is
-  used up as a whole or exhausted or blocked by a limit the hub keeps (`agent_hub.models.access.org_outage`, the
-  organization's state alone) - `ref` the earliest true release, none while one of them has no known release (a time of
-  the next try is no release). Once per outage: not again for an admin while no session of the organization got an order
-  on one of its subscriptions without a wait since the earlier row, so many waiting sessions and every next try notify
-  once; written in the deciding transaction or the job's transaction of that organization and sent after its commit
-  (also as a push notification).
+  (`agent_hub.models.occasions.outage`), while every subscription of the organization of every agent program (its
+  further subscriptions and the further programs' subscriptions it holds) is used up as a whole or exhausted or blocked
+  by a limit the hub keeps (`agent_hub.models.access.org_outage`, the organization's state alone) - `ref` the earliest
+  true release, none while one of them has no known release (a time of the next try is no release). Once per outage: not
+  again for an admin while no session of the organization got an order on one of its subscriptions without a wait since
+  the earlier row, so many waiting sessions and every next try notify once; written in the deciding transaction or the
+  job's transaction of that organization and sent after its commit (also as a push notification).
 - `message.direct` (`direct_message_rule`, ADR-1050 C5): to the recipient person of a new direct message, inside the
   transaction that stores it (`agent_hub.directmessages.store`); `ref` = `<sender person>:<message>`.
 - `deploy.attention` (`write_deploy`, ADR-849 section 7): to each person asked for an open deploy request who reads
@@ -573,15 +573,16 @@ _SERVED = (
     "SELECT d.decided_at FROM hub.access_decision d WHERE d.org_id = %s AND d.source IN ('shared', 'file')"
     " AND d.wait IS NULL ORDER BY d.decided_at DESC LIMIT 1"
 )
-"""The newest order of a session of the organization on one of its subscriptions without a wait: one row read
-backwards from the end of the partial index `access_decision_served`, at any size of the log (rule E-87)."""
+"""The newest order of a session of the organization on one of its subscriptions, of any agent program, without a wait:
+one row read backwards from the end of the partial index `access_decision_served`, at any size of the log (rule
+E-87)."""
 _TOLD = (
     "SELECT 1 FROM hub.notification n WHERE n.recipient_id = %(admin)s AND n.kind = %(kind)s AND n.org_id = %(org)s"
     " AND n.created_at >= %(since)s"
 )
 """An earlier notice of the same outage: no session of the organization got an order on one of its subscriptions
 without a wait (`_SERVED`; `hub.access_decision`, `agent_hub.models.access.record`) since it was written. The
-candidates of a decision (`agent_hub.models.access._shared`) read the same whole-subscription rule
+candidates of a decision (`agent_hub.models.access._shared`, `org_program_steps`) read the same whole-subscription rule
 (`agent_hub.models.quotas.subscription_state`) and the same limits the hub keeps as the state of the organization
 (`agent_hub.models.access.org_outage`), and a used-up or blocked candidate gives no such order. So while
 that state is an outage no new one is recorded, and the next one marks a moment the organization's subscriptions

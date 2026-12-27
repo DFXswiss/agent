@@ -1,7 +1,8 @@
 """U-HUB-models (timing, rule E-87, ADR-1191 section 6): the statements and routes the outage notice adds or changes
 answer within 100 ms each at a volume like production's - the newest order of the organization without a wait
 (`rules._SERVED`), the check whether a notice of the same outage exists (`rules._TOLD`, with `rules._ADMINS`) and the
-whole rule (`rules.no_access_rule`), the state of the organization's subscriptions (`access.org_outage`), a decision
+whole rule (`rules.no_access_rule`), the state of the organization's subscriptions of both agent programs
+(`access.org_outage`), a decision
 that writes or finds the notice, and the routes `GET /v1/orgs/{org}/quotas` and `GET /v1/me/subscriptions` - over a
 log of two million decisions of the organization, most of them orders without a wait as in production and the newest
 ones waiting, and an admin with many other notifications. The plans read one row backwards from the end of the partial
@@ -17,15 +18,18 @@ from uuid import UUID
 
 import pytest
 
-from agent_hub.models import access
+from agent_hub.db.pool import transaction
+from agent_hub.models import access, candidate_rows
 from agent_hub.notifications import rules
 from agent_hub.orgs.logs import platform_state
 from agent_hub.scheduler import settings
 from tests.platform.hub import statement_budget
 from tests.platform.hub.conftest import HubDatabase
+from tests.platform.hub.models.candidate_support import key_of
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_access import T0, _decide, _session, _settings
-from tests.platform.hub.models.test_access_none import _admins, _used_up
+from tests.platform.hub.models.test_access_none import PROGRAMS, _admins, _held, _used_up
+from tests.platform.hub.models.test_org_program_records import _announce
 from tests.platform.hub.quiet import quiet
 
 BOUND = 0.1
@@ -37,6 +41,8 @@ WAITING = 50_000
 """The newest of them wait (the outage); every older one is an order without a wait, as most decisions are."""
 OTHERS = 200_000
 """Decisions of other organizations."""
+SUBSCRIPTIONS = 20
+"""Used-up subscriptions of each agent program beside the one with the earliest release."""
 NOTIFICATIONS = 100_000
 """Other notifications of each admin."""
 SEEDED = ("hub.access_decision", "hub.notification", "hub.org_member")
@@ -75,9 +81,16 @@ def bound(keys: Keys) -> Iterator[None]:
 
 
 def _estate(keys: Keys) -> list[str]:
-    """The organization's only subscription used up, its log and its admins' notifications at production's size."""
+    """Every subscription of the organization of both agent programs used up, with the candidate list the job
+    prepares, its log and its admins' notifications at production's size."""
     _settings(keys, "subscription")
     record = _used_up(keys, T0 + timedelta(hours=1))
+    for program in PROGRAMS:
+        for _ in range(SUBSCRIPTIONS):
+            _held(keys, program, 100)
+    _announce(keys, keys.device)
+    config = keys.hub.config
+    candidate_rows.rebuild(lambda: transaction(keys.hub.pool), config.platform_root_key, key_of(keys), T0)
     admins = _admins(keys)
     values: dict[str, Any] = {
         "org": keys.org,
@@ -143,6 +156,9 @@ def test_the_outage_notice_answers_within_100_ms_at_production_volume(keys: Keys
     assert "notification_access_none" in plan, plan
     with keys.hub.pool.connection() as connection:
         platform = platform_state(connection, keys.hub.config.platform_root_key)
+        outage = access.org_outage(connection, org, T0, platform)
+        assert outage is not None
+        assert outage.until == T0 + timedelta(hours=1)
         figures = {
             "_SERVED": _slowest(lambda: connection.execute(rules._SERVED, (org,)).fetchone()),
             "_ADMINS": _slowest(lambda: connection.execute(rules._ADMINS, (org,)).fetchall()),

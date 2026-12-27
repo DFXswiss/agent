@@ -153,7 +153,7 @@ REFUSED_SENTENCES: Mapping[str, str] = {
     ),
     "hub_writer_unavailable": (
         "The hub cannot write to this organization's repositories now (no pull request writer is registered for it),"
-        " so it marks nothing ready; record an open step with person.request and the reason missing_access."
+        " so it marks nothing ready; say in your answer that the pull request stays a draft for this reason."
     ),
     "guard_sets_ready": (
         "The repository's trusted .github/pr-guard.json lets its A38 guard set Ready, so the hub marks nothing ready;"
@@ -162,7 +162,7 @@ REFUSED_SENTENCES: Mapping[str, str] = {
     "merge_blockers": "Records of this head name open merge blockers: fix them in the pull request first.",
     "no_checks": (
         "This repository runs no checks on this head, which never counts as green, so the hub neither marks it ready"
-        " nor merges it: a person marks Ready and merges, as before."
+        " nor merges it: say in your answer that it is not merged for this reason; ask nobody."
     ),
     "checks_not_green": "The checks of this head are not green yet; the pull request stays a draft until they are.",
     "conflict": "GitHub cannot merge this pull request into its base: resolve the conflict first.",

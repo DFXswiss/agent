@@ -3468,12 +3468,12 @@
     },
     "question_reason": {
       "type": "string",
-      "description": "ADR-2194 as amended by ADR-2911 (contracts/changes/QUESTION-RULE.md, contracts/changes/OPEN-STEPS.md): why only a person can do it - sign_in (a login, captcha or second factor), missing_access (a missing right, connection or secret), reserved_approval (an approval the rules reserve for a person, spending money or an irreversible step), order_conflict (a contradiction to an explicit order of the person or a change of its decided core) or security (a security message); while the hub names a question rule (question_rule of the device state, the switch work_through) a person.request of a main session whose reason is none of the rule's is refused with question_needs_reason; without a rule it is not checked, but it still travels with the operation and is shown to the person (pull request #2310); the same form as guest/objects.json#/$defs/question_reason",
+      "description": "ADR-2194 (contracts/changes/QUESTION-RULE.md): the name of a reason of human.question, human.approval or person.request; it changes nothing any more, since each is refused whatever its reason (ADR-2911, contracts/changes/NO-HANDOVER.md), and stays for older runners and guests and for the ones recorded before",
       "pattern": "^[a-z][a-z_]{0,31}$"
     },
     "params_human_approval": {
       "type": "object",
-      "description": "human.approval (KOR-39, ADR-076 section 3): refused as human.question (ADR-2911); an approval only a person gives is an open step, person.request with the reason reserved_approval",
+      "description": "human.approval (KOR-39, ADR-076 section 3): refused as human.question (ADR-2911); what needs an approval a protection reserves for a person the session leaves undone and reports",
       "properties": {
         "question": {
           "type": "string",
@@ -4134,7 +4134,7 @@
     },
     "params_person_request": {
       "type": "object",
-      "description": "person.request (ADR-351, ADR-2911): a main session records an open step only a person can do, for the task's own user or another person of the organization; the hub captures a task for that person (no agent), the person is notified, answers on the task's whiteboard or completes it, and the session is pinged; an idle session goes on once the person completed it",
+      "description": "person.request (ADR-351): refused with question_needs_reason, since no session hands anything to a person (ADR-2911, contracts/changes/NO-HANDOVER.md); the type stays for older runners and guests and for the tasks captured before, which are answered on their whiteboard or closed",
       "properties": {
         "person": {
           "$ref": "../common.json#/$defs/uuid",
@@ -4147,7 +4147,7 @@
         },
         "text": {
           "type": "string",
-          "description": "the open step: what to do, why only a person can do it, the link or command, and what is needed back, 1-4000 characters (line breaks allowed); sealed in operation.params and in the task.meta of the captured task",
+          "description": "the text of the request, 1-4000 characters (line breaks allowed); sealed in operation.params and in the task.meta of the captured task",
           "minLength": 1,
           "maxLength": 4000
         },

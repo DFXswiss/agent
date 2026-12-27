@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import threading
 from collections.abc import Iterable, Iterator
+from dataclasses import replace
 from datetime import datetime, timedelta
 from typing import Any
 from uuid import UUID
@@ -14,6 +15,7 @@ from uuid import UUID
 import pytest
 
 from agent_hub.crypto.encoding import format_time
+from agent_hub.features import Switches
 from agent_hub.models import access, limits, occasions, pending, quotas
 from agent_hub.models.access import READING, SHARED, Order, Outage
 from agent_hub.notifications import rules
@@ -26,6 +28,7 @@ from agent_hub.sessions.effects import Effects
 from agent_hub.subscriptions import summary
 from tests.platform.hub.events.support import Json
 from tests.platform.hub.lock_waits import until_waiting
+from tests.platform.hub.models.candidate_support import PROGRAM, ended, pin
 from tests.platform.hub.models.pending_support import left
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_access import (
@@ -42,13 +45,17 @@ from tests.platform.hub.models.test_access import (
     _session,
     _settings,
     _task,
+    org_further,
 )
 from tests.platform.hub.models.test_access import _read as _reading
 from tests.platform.hub.models.test_choice import _record
 from tests.platform.hub.models.test_logs_kept import _read
+from tests.platform.hub.models.test_org_program_records import _announce
 from tests.platform.hub.models.test_quotas import _grant_operator_subscriptions
 from tests.platform.hub.usage.support import window
 
+PROGRAMS = ("claude_subscription", PROGRAM)
+"""The kinds of a subscription of an organization: the first and the second agent program's."""
 SPREAD = access.SPREAD
 """The real bound: the hub suites set it to 0 (`waits_at_the_release` of `tests/platform/hub/conftest.py`)."""
 
@@ -63,6 +70,19 @@ def bound(keys: Keys) -> Iterator[None]:
     settings.bind(keys.hub.config)
     yield
     settings.unbind()
+
+
+def _held(
+    keys: Keys, program: str, used: float | None = None, *, windows: list[Any] | None = None, forged: bool = False
+) -> str:
+    """A subscription of the organization of either program with a reading: one a member released for it, or one of the
+    second program it holds (the first of them its primary record); `forged`: the hub does not verify it."""
+    scene = keys.bill.scene
+    if program != PROGRAM:
+        return _further(keys, scene.writer.id, used, windows=windows, forged=forged)
+    held = keys.rows("SELECT 1 FROM hub.credential WHERE owner_id = %s AND kind = %s AND is_primary", keys.org, program)
+    author = scene.reader if forged else scene.admin
+    return org_further(keys, author, used, program, primary=not held, windows=windows)
 
 
 def _only(keys: Keys, *windows: Json) -> str:
@@ -262,12 +282,15 @@ def test_a_used_up_week_of_one_model_is_no_outage(keys: Keys) -> None:
     assert _notices(keys) == []
 
 
-def test_the_state_of_the_organizations_subscriptions_as_a_whole(keys: Keys) -> None:
-    """`org_outage`: every further subscription of the organization used up as a whole or exhausted or blocked by a
-    limit the hub keeps; the earliest release when every one has a known release, else none. Those of the operator's
-    pool count once the organization is granted it, and a leftover snapshot of token files counts for nothing."""
+@pytest.mark.parametrize("program", PROGRAMS)
+def test_the_state_of_the_organizations_subscriptions_as_a_whole(keys: Keys, program: str) -> None:
+    """`org_outage`: every subscription of the organization used up as a whole or exhausted or blocked by a limit the
+    hub keeps; the earliest release when every one has a known release, else none - whichever agent program they are of.
+    Those of the operator's pool count once the organization is granted it, and a leftover snapshot of token files
+    counts for nothing."""
     writer = keys.bill.scene.writer.id
     session = _session(keys)
+    _announce(keys, keys.device)
 
     def outage(granted: bool = False) -> Outage | None:
         with keys.hub.pool.connection() as connection:
@@ -275,11 +298,11 @@ def test_the_state_of_the_organizations_subscriptions_as_a_whole(keys: Keys) -> 
             return access.org_outage(connection, UUID(keys.org), T0, platform)
 
     assert outage() is None  # no subscription at all
-    _further(keys, writer, 100, forged=True)  # the hub's verdict does not verify it: none of the organization's
+    held = [_held(keys, program, 100, forged=True)]  # the hub's verdict does not verify it: none of the organization's
     assert outage() is None
-    first = _further(keys, writer, 100)  # used up until LATER
+    first = _held(keys, program, 100)  # used up until LATER
     assert outage() == Outage(LATER)
-    second = _further(keys, writer, 5)
+    second = _held(keys, program, 5)
     assert outage() is None  # one is free
     # a deferral, a refused model and a refusal of a runner are no outage
     for kind in ("deferred", "refused_model", "runner_refused"):
@@ -292,31 +315,91 @@ def test_the_state_of_the_organizations_subscriptions_as_a_whole(keys: Keys) -> 
     _limit(keys, second, "exhausted", session, until=LATER + timedelta(hours=2))
     assert outage() == Outage(LATER + timedelta(hours=1))
     # a limit without an end, a block, or a window without a known reset: no known release
-    unknown = _further(keys, writer, windows=[window("seven_day", 100, None)])
+    unknown = _held(keys, program, windows=[window("seven_day", 100, None)])
     _limit(keys, unknown, "exhausted", session, until=LATER)
     assert outage() == Outage(None)
     keys.execute("UPDATE hub.access_limit SET ended_at = %s WHERE access_key = %s", T0, unknown)
     assert outage() == Outage(None)  # the window alone
-    keys.execute("DELETE FROM hub.subscription_use WHERE credential_id = %s", unknown)
+    ended(keys, program, UUID(unknown))
     _limit(keys, second, "blocked", session)
     assert outage() == Outage(None)
     keys.execute("UPDATE hub.access_limit SET ended_at = %s WHERE kind = 'blocked'", T0)
     _limit(keys, second, "exhausted", session)
     assert outage() == Outage(None)
-    keys.execute("DELETE FROM hub.subscription_use")
+    for record in (*held, first, second):
+        ended(keys, program, UUID(record))
+    assert outage() is None
     # what the operator releases for the pool counts while the organization is granted the pool
-    keys.execute("UPDATE hub.access_limit SET ended_at = %s WHERE ended_at IS NULL", T0)
     _grant_operator_subscriptions(keys, writer)
     assert (outage(), outage(granted=True)) == (None, None)
-    _further(keys, writer, 100, orgs=[], pool=True)
+    pooled = _further(keys, writer, 100, orgs=[], pool=True)
     assert (outage(), outage(granted=True)) == (None, Outage(LATER))
     # a snapshot of token files an earlier hub kept: a free one ends no outage, a used-up one makes none
     keys.bill.platform(keys.device)
     _files(keys, keys.device, _file("free", 5))
     assert outage(granted=True) == Outage(LATER)
-    keys.execute("DELETE FROM hub.subscription_use")
+    ended(keys, "claude_subscription", UUID(pooled))
     _files(keys, keys.device, _file("used", 100))
     assert outage(granted=True) is None
+
+
+@pytest.mark.parametrize("family_key", [False, True])
+def test_one_outage_over_the_subscriptions_of_both_programs(keys: Keys, family_key: bool) -> None:
+    """The organization is in an outage only when every subscription of either agent program is used up, with the
+    earliest true release of all; a limit of the primary record of the second program counts under its ID and under the
+    family's key of the organization alike. A further record of the second program no device of the organization opens
+    serves nobody, and neither does one while the switch `multi_agent` is off: neither hides nor makes an outage."""
+    session = _session(keys)
+
+    def outage() -> Outage | None:
+        with keys.hub.pool.connection() as connection:
+            return access.org_outage(connection, UUID(keys.org), T0, None)
+
+    _held(keys, "claude_subscription", 100)
+    primary = _held(keys, PROGRAM, 5)
+    assert outage() is None  # the second program's is free
+    release = T0 + timedelta(hours=1)
+    key = limits.own_key(UUID(keys.org), "openai") if family_key else primary
+    _limit(keys, key, "exhausted", session, until=release)
+    assert outage() == Outage(release)
+    _held(keys, PROGRAM, 5)
+    assert outage() == Outage(release)  # no device opens the free one
+    _announce(keys, keys.device)
+    assert outage() is None
+    settings.bind(replace(keys.hub.config, features=Switches("stg")))
+    assert outage() == Outage(LATER)  # the first program's alone
+
+
+@pytest.mark.parametrize("program", PROGRAMS)
+def test_the_outage_of_an_organization_with_one_program_alone_is_told_once_and_ends(keys: Keys, program: str) -> None:
+    """An organization that holds subscriptions of one agent program only: its admins are told once, whichever program
+    it is; the next order on it without a wait ends the outage, so the next one is told again."""
+    _settings(keys, "subscription")
+    record = _held(keys, program, 5)
+
+    def decided(at: datetime) -> Order | None:
+        session = _session(keys)
+        if program == PROGRAM:
+            pin(keys, session)
+        return _decide(keys, session, at)
+
+    def exhausted(at: datetime, until: datetime) -> None:
+        _limit(keys, record, "exhausted", _session(keys), at=at, until=until)
+
+    release = T0 + timedelta(hours=1)
+    exhausted(T0 - timedelta(minutes=1), release)
+    told = [(admin, keys.org, format_time(release)) for admin in _admins(keys)]
+    for minutes in range(3):
+        order = decided(T0 + timedelta(minutes=minutes))
+        assert order is not None
+        assert (order.key, order.wait_until is None) == (record, False)
+        assert _notices(keys) == told
+    served = release + timedelta(minutes=5)
+    assert decided(served) == Order("subscription", access.SHARED, record)
+    again = served + timedelta(hours=2)
+    exhausted(served + timedelta(minutes=1), again)
+    assert decided(served + timedelta(minutes=2)) is not None
+    assert _notices(keys) == [*told, *[(admin, keys.org, format_time(again)) for admin in _admins(keys)]]
 
 
 def test_a_further_subscription_used_up_without_a_known_reset_is_one_state_everywhere(keys: Keys) -> None:

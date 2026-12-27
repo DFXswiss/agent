@@ -183,7 +183,7 @@ session has an order without an access, which neither of them finds.
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from collections.abc import Set as AbstractSet
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -385,6 +385,15 @@ def states_in(held: dict[str, list[Limit]]) -> dict[str, Limit]:
     """`states` over the limits that hold, as `active` reads them (one read serves the states and the marks)."""
     found = {key: state(limits) for key, limits in held.items()}
     return {key: limit for key, limit in found.items() if limit is not None}
+
+
+def states_of(connection: Connection, keys: Mapping[str, Sequence[str]], now: datetime) -> dict[str, Limit]:
+    """`state` of each subscription of `keys` over the limits of every access key it is kept under (one read for all of
+    them): a record of an organization under its ID, the primary one of a further program under the family's key of the
+    organization as well (`own_key` with the family), as the access decision joins them."""
+    held = active(connection, [key for named in keys.values() for key in named], now)
+    found = {name: state([limit for key in named for limit in held.get(key, [])]) for name, named in keys.items()}
+    return {name: limit for name, limit in found.items() if limit is not None}
 
 
 def of(connection: Connection, key: str, now: datetime) -> Limit | None:

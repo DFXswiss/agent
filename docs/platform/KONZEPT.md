@@ -4571,6 +4571,12 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   A step with `reserved_approval` names the sentence of the rule that reserves it for a person; without such a sentence the session does it itself.
   Each person sees their open steps of every organization in one list until each is closed.
   A session started only to talk answers in the chat ([ADR-2911](adr/2911-sessions-ask-nothing-open-steps-for-a-person.md)).
+- **Amendment of 2026-12-27:** The open step of a session is gone as well.
+  A session hands nothing to a person and waits for none: the hub refuses `person.request` of a session like a question, and it sends a session back to work whose last answer offers a choice or parks work on a person.
+  The session works its order to the end by its own recommendation and records its decisions.
+  What a protection makes technically impossible for it (a merge grant, the release route into `main`, a passkey) stays undone; it finishes everything else and says in one plain sentence what it did not do and why.
+  Nothing waits for that sentence.
+  The list of a person shows the tasks people assign to them and the steps recorded before; no session adds one.
 
 <a id="e-99"></a>
 
