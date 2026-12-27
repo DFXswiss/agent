@@ -42,6 +42,9 @@ bounds that read them (`agent_hub.pulls.device_pull`, `agent_hub.supervision.fac
   current is marked not current (`mergeable_current` false; GitHub computes it again after a move of the base). It also
   keeps the branch's chain of pushes (`LINEAR`): the head the newest delivered push left and since when each push was
   not forced and started where the one before it ended, which proves that the branch was not rewritten since.
+- `pull_request_review` (every action), and `issue_comment` `edited` or `deleted` while the review comments decide (the
+  switch `records_decide` off): the open pull request's `changed_at` alone (`OUTDATED`), so the kept facts from before
+  the delivery decide nothing any more and no Ready keeps them (ADR-3487); what it says is read by the queued read.
 
 The derived fields (`class`, `counted`, `merge_ready`, `release`, `on_head` of the reviews) are computed again with
 every write (`agent_hub.pulls.derive`); no author is waived Review 2 for `merge_ready` (ADR-1153, `derive.reviewed`),
@@ -169,6 +172,13 @@ CHANGED = (
 )
 """Move `changed_at` of a row whose `read_at` stays (as `agent_hub.records.store.VISUAL_CHANGED`): the trigger takes
 `read_at` for a change of a column outside `QUIET` and keeps an own `changed_at` only in an update of none of them."""
+OUTDATED = (
+    "UPDATE hub.core_pull SET changed_at = GREATEST(%s, changed_at, read_at) + interval '1 microsecond'"
+    " WHERE repo_id = %s AND number = %s AND state = 'open'"
+)
+"""Move `changed_at` for a delivery that changes what the kept facts say but no column of the row (`_outdate`,
+ADR-3487). Always beyond the row's newest time, not only beyond the hub's: facts and a Ready's note compare with exactly
+these times, so whichever of them comes first, none of them can pass for one that knew the delivery."""
 NEW_PULL = {
     "mergeable": None,
     "mergeable_current": False,
@@ -669,16 +679,30 @@ def _pull_request(hand: Hand) -> list[Read]:
     return [Read(Key.pull(hand.repo.id, number), "pull_request", readied=readied[0] if readied else None)]
 
 
+def _outdate(hand: Hand, number: int) -> None:
+    """The kept facts of the open pull request miss what this delivery says (`OUTDATED`)."""
+    hand.connection.execute(OUTDATED, (hand.now, hand.repo.id, number))
+
+
 def _review(hand: Hand) -> list[Read]:
     number = pull_number(hand.payload)
-    return [] if number is None else [Read(Key.pull(hand.repo.id, number), "review")]
+    if number is None:
+        return []
+    if hand.event == "pull_request_review":  # every state counts: a mere remark replaces its author's approval
+        _outdate(hand, number)
+    return [Read(Key.pull(hand.repo.id, number), "review")]
 
 
 def _comment(hand: Hand) -> list[Read]:
+    from agent_hub.automerge import review_columns  # noqa: PLC0415 - auto-merge imports the pulls area
+
     issue = _obj(hand.payload.get("issue"))
     number = _int(issue.get("number"), NUMBER_MAX)
     if number is None or issue.get("pull_request") is None:
         return []
+    # a new comment shows in GitHub's count of them (`automerge.readied.digest`), an edited or deleted one may not
+    if hand.payload.get("action") in ("edited", "deleted") and not review_columns.records():
+        _outdate(hand, number)
     return [Read(Key.pull(hand.repo.id, number), "comment")]
 
 

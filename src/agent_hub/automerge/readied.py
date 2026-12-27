@@ -7,7 +7,8 @@ the hub included, ends in the whole build as before:
 
 - **Nothing else was delivered**: the delivery of the Ready changed only the draft (`pulls.told.Told.readied`), the kept
   facts knew the row's `changed_at` right before it, and the row still has the one right after it (`_SAME`). A check, a
-  review record, a push, a label or a text that came in between or since moved one of the two times.
+  review record, a push, a label or a text that came in between or since moved one of the two times, and so did a
+  GitHub review and, while the comments decide, an edited or deleted comment (`pulls.handoff.OUTDATED`).
 - **GitHub's own answer says the same**: the pull request is asked once more, which its merge state needs anyway - a
   draft has none -, and everything it says beside the draft and the merge state is what the build of the draft read
   (`digest`), so a change whose delivery is still on its way shows as well.
@@ -29,7 +30,7 @@ import json
 import threading
 from collections import OrderedDict
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Any
 from uuid import UUID
@@ -92,6 +93,14 @@ class Drafts:
                 self._kept[key] = drafted
                 if len(self._kept) > DRAFTED_MAX:
                     self._kept.popitem(last=False)
+
+    def renewed(self, key: Key, built: datetime, proven: datetime) -> None:
+        """The kept facts built at `built` got the time `proven` without a build (`unchanged.renew`): what they were
+        built from is still the same. A draft of another build stays as it is."""
+        with self._lock:
+            found = self._kept.get(key)
+            if found is not None and found.built_at == built:
+                self._kept[key] = replace(found, built_at=proven)
 
     def clear(self) -> None:
         with self._lock:

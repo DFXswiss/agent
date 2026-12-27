@@ -90,8 +90,8 @@ the device's rules (`agent_hub.automerge.rules`, each with a parity test against
   names), when it has no row yet,
   its head moved, the reader recorded a change since the build (`hub.core_pull.changed_at` - a change of the pull
   request's row, of a check run or status of its head or of an A38 review comment, by the reconciliation, a read or a
-  webhook delivery - after `source_read_at`; a reconciliation that changes nothing is none), or the build is older than
-  `REBUILD_S` (GitHub's merge commit and the workflow runs, which the reader does not follow; mostly `304`s) - never on
+  webhook delivery, or a delivered GitHub review (`pulls.handoff.OUTDATED`) - after `source_read_at`; a
+  reconciliation that changes nothing is none), or the build is older than `REBUILD_S` (GitHub's merge commit and the workflow runs, which the reader does not follow; mostly `304`s) - never on
   every pass; a pull request that cannot be merged as it is ages after `REBUILD_UNMERGEABLE_S` instead. The builds go
   by `_RANK`, the least recently built first within a rank: a live merge request, then a pull request that may be
   finished by the reader's own rows (both reviews clean at the head, no failed check) or was taken out of draft, a head
@@ -1942,7 +1942,8 @@ _TRIGGER = (
     f" WHEN {_CHANGED} THEN '{buildhours.CHANGED}' WHEN f.built_at < {_STALE} AND {_RENEWABLE}"
     f" THEN '{buildhours.RENEWAL}' WHEN f.built_at < {_STALE} THEN '{buildhours.AGED}' ELSE '{buildhours.ASKED}' END)"
 )
-"""Why the pull request is due (`Due.trigger`), for the count of the builds (`buildhours`); it decides nothing."""
+"""Why the pull request is due (`Due.trigger`), for the count of the builds (`buildhours`) and the coordinator's step
+after a repeated one (`REPEATS`); it decides nothing about the build."""
 _DUE = (
     f"SELECT p.repo_id, p.number, r.full_name, GREATEST(p.read_at, p.changed_at), {_COORDINATED},"
     f" COALESCE(p.changed_at, p.read_at), {_LAGGING}, f.repo_id IS NULL,"
@@ -1995,7 +1996,8 @@ class Due:
     changed (`_CONFLICTED`, ADR-1469); `changed_at` the reader's time of its newest change, `changed` whether the
     kept facts are older than it and no build failed since (`_LAGGING`) rather than only aged, and `unbuilt` whether it
     has no build at all, for the lag (`_take`); `first` whether it comes first on either turn (`_FIRST`);
-    `trigger` why it is due, in the words of `buildhours`, for the count of the builds alone."""
+    `trigger` why it is due, in the words of `buildhours`, for the count of the builds and to know a repeated one
+    (`REPEATS`)."""
 
     repo_id: UUID
     number: int
@@ -2323,6 +2325,9 @@ class _Pass:
     renewals: bool = True
     """Whether renewals take their turns (`_RENEW_TURN`): in the reader's builds not while the guard is slow; the job
     `pulls.ready` always renews."""
+    undecided: Exception | None = None
+    """The first failure of a decision after a build (`_decide`): it ends no build and is raised at the end of the
+    call."""
 
     def going(self, limit: int) -> bool:
         """Whether a builder takes another pull request: no failure ended the call, something may still be due, fewer
@@ -2343,7 +2348,8 @@ async def build_due(context: Any, app: GitHubApp, org_of: Mapping[UUID, UUID], *
     pull request is kept as its `failure`. Only pull requests of the repositories of `org_of` are due (the reader's
     repositories in its organization's scope, ADR-1778): any other is neither built nor kept, and takes no place of the
     pass. The links of a pull request a build found finished are decided by the hub right after that build
-    (`_follow`, `agent_hub.automerge.hubdecide`, ADR-695 section 10 point 9, ADR-3487), while the others still build.
+    (`_follow`, `agent_hub.automerge.hubdecide`, ADR-695 section 10 point 9, ADR-3487), while the others still build; a
+    decision that fails ends none of them and is raised at the end of the call (`_decide`).
     With `urgent` the call first measures what waits (`watch`). The number of builds kept."""
     if not org_of:
         return 0
@@ -2391,34 +2397,66 @@ async def build_due(context: Any, app: GitHubApp, org_of: Mapping[UUID, UUID], *
             read.held,
             _monotonic() - state.began,
         )
-    if state.stop is not None:
-        raise state.stop
-    return state.kept
+    return _ended(state)
 
 
-def _step(context: Any, job: _Job) -> None:
+REPEATS = frozenset({buildhours.RETRY, buildhours.ASKED})
+"""The words of `Due.trigger` for a build that only repeats the last one, which failed or left facts missing."""
+
+
+def _step(context: Any, job: _Job, *, repaired: bool) -> None:
     """The coordinator's step of the tasks that drive the pull request, right after the facts of its change were kept
-    and decided: its sweep comes only once a minute (`agent_hub.coordinator.jobs.step_pull`, ADR-3487)."""
+    and decided: its sweep comes only once a minute (`agent_hub.coordinator.jobs.step_pull`, ADR-3487). `repaired`: the
+    build repeated one that left them missing and has them now; the change itself is no news any more then
+    (`Due.changed`), but the step after the first build did not know its facts."""
     from agent_hub.coordinator import jobs as coordinator_jobs  # noqa: PLC0415 - the coordinator imports auto-merge
 
-    if job.pull.coordinated and job.pull.changed:
+    if job.pull.coordinated and (job.pull.changed or repaired):
         coordinator_jobs.step_pull(context, (job.pull.repo_id, job.pull.number))
+
+
+def _missed(state: _Pass, key: tuple[UUID, int]) -> bool:
+    """Whether the build left facts missing, which are then asked for once more (`agent_hub.pulls.told.again`)."""
+    if key not in state.missing:
+        return False
+    state.missing.remove(key)
+    again(key)
+    return True
+
+
+def _decide(context: Any, state: _Pass, job: _Job, **how: bool) -> None:
+    """The hub's decision of the pull request right after its build (`hubdecide.decide_finished` with `how`). One that
+    fails is logged and costs neither the coordinator's step nor another build; the call raises the first such failure
+    once every builder ended (`_ended`)."""
+    from agent_hub.automerge import hubdecide  # noqa: PLC0415 - it imports the store, which imports this module
+
+    pull = job.pull
+    try:
+        hubdecide.decide_finished(context.pool, context.clock, pulls=[(pull.repo_id, pull.number)], **how)
+    except Exception as error:  # whatever fails, the other pull requests are built and decided
+        LOG.exception("pulls.facts decision of %s#%d failed", pull.full_name, pull.number)
+        state.undecided = state.undecided or error
+
+
+def _ended(state: _Pass) -> int:
+    """The number of builds kept, once every builder ended; the failure that ended the builds is raised, else the first
+    one of a decision, so the job shows it."""
+    failure = state.stop or state.undecided
+    if failure is not None:
+        raise failure
+    return state.kept
 
 
 def _follow(context: Any, state: _Pass, job: _Job) -> None:
     """What follows one build of the reader at once (`build_due`): facts that are missing are asked for once more
-    (`agent_hub.pulls.told.again`), a finished pull request is decided, not at a device's next report, and the
-    coordinator takes its step (`_step`)."""
-    from agent_hub.automerge import hubdecide  # noqa: PLC0415 - it imports the store, which imports this module
-
+    (`_missed`), a finished pull request is decided, not at a device's next report (`_decide`), and the coordinator
+    takes its step (`_step`). All of it asks the hub's own database alone and waits for no lock."""
     key = (job.pull.repo_id, job.pull.number)
-    if key in state.missing:
-        state.missing.remove(key)
-        again(key)
+    missed = _missed(state, key)
     if key in state.finished:
         state.finished.remove(key)
-        hubdecide.decide_finished(context.pool, context.clock, pulls=[key])
-    _step(context, job)
+        _decide(context, state, job)
+    _step(context, job, repaired=not missed and job.pull.trigger in REPEATS)
 
 
 @dataclass(frozen=True)
@@ -2658,6 +2696,7 @@ def _renew(context: Any, state: _Pass, job: _Job) -> bool:
             return False
         waited = requests.facts_kept(connection, job.org_id, pull.full_name, pull.number)
     unchanged.UNCHANGED.renewed(key, seen, proven)
+    readied.DRAFTS.renewed(key, seen.built_at, proven)  # a Ready after it still finds these facts
     _renewed(state, key, waited=waited, finished=seen.finished)
     return True
 
@@ -2933,9 +2972,7 @@ async def build_told(context: Any, app: GitHubApp, org_of: Mapping[UUID, UUID], 
                     await _warm(read, job)
                     await _build_one(context, read, org_of, state, job, records=review_columns.records())
             TOLD.served(key, state.knew[key])
-            if key in state.missing:
-                state.missing.remove(key)
-                again(key)
+            missed = _missed(state, key)
         finally:
             asked += read.asked
             state.now_at.discard(key)
@@ -2943,8 +2980,8 @@ async def build_told(context: Any, app: GitHubApp, org_of: Mapping[UUID, UUID], 
         if state.kept > before:
             if key in state.asked:
                 wake(hubdecide.READY_JOB)  # a recorded Ready may have waited for these facts
-            hubdecide.decide_finished(context.pool, context.clock, pulls=[key], patient=True)
-            _step(context, job)
+            _decide(context, state, job, patient=True)
+            _step(context, job, repaired=not missed and (key in state.asked or job.pull.trigger in REPEATS))
 
     async def builder(first: bool) -> None:
         # the budget may shrink during the call: then only the first builder goes on
@@ -2964,9 +3001,7 @@ async def build_told(context: Any, app: GitHubApp, org_of: Mapping[UUID, UUID], 
             "pulls.ready built=%d renewed=%d at_once=%d requests=%d seconds=%.1f",
             state.kept, state.renewed, state.most, asked, _monotonic() - state.began,
         )  # fmt: skip
-    if state.stop is not None:
-        raise state.stop
-    return state.kept
+    return _ended(state)
 
 
 # ---------------------------------------------------------------------------------------------- decided on

@@ -16,6 +16,7 @@ import pytest
 
 from agent_doubles.github import webhooks as gh
 from agent_doubles.github.repos import CheckRun, CommitStatus, Pull, Repo
+from agent_hub.automerge import review_columns
 from agent_hub.pulls import device_pull, handoff, sync, told
 from agent_hub.pulls.core_repos import CoreRepo
 from agent_hub.pulls.handoff import Read
@@ -371,6 +372,50 @@ def test_reviews_comments_and_issues_queue_their_reads(writer: Connection) -> No
     assert hand(writer, "pull_request_review", no_number, 7) == []
     # the review payload carries the pull request, but only `pull_request` writes it
     assert writer.execute("SELECT count(*) FROM hub.core_pull").fetchone() == (0,)
+
+
+@pytest.mark.parametrize("state", ["approved", "changes_requested", "commented"])
+@pytest.mark.parametrize("action", ["submitted", "edited", "dismissed"])
+def test_every_review_moves_changed_at_beyond_every_known_time(writer: Connection, action: str, state: str) -> None:
+    """Review 1 of #3487, F1: the facts and a Ready's note compare with exactly these times, so a review moves the
+    time also when the hub's clock did not move or the row was read later than the delivery came."""
+    listed(writer)
+    opened(writer)
+    review = gh.pull_request_review(double(), pull(), action, 1100, state)
+    hand(writer, "pull_request_review", review, 2)  # at the very time of the row
+    first = row(writer)
+    assert first["changed_at"] == FIXED_NOW + timedelta(microseconds=1)
+    assert (first["read_at"], first["written_by"], first["delivery_seq"]) == (FIXED_NOW, "delivery", 1)
+    writer.execute("UPDATE hub.core_pull SET read_at = %s", (FIXED_NOW + timedelta(seconds=9),))
+    hand(writer, "pull_request_review", review, 3, at=5)
+    assert row(writer)["changed_at"] == FIXED_NOW + timedelta(seconds=9, microseconds=1)
+    hand(writer, "pull_request_review", review, 4, at=60)
+    assert row(writer)["changed_at"] == FIXED_NOW + timedelta(seconds=60, microseconds=1)
+
+
+def test_a_line_comment_and_a_review_of_a_closed_pull_request_move_nothing(writer: Connection) -> None:
+    listed(writer)
+    opened(writer)
+    line = gh.pull_request_review_comment(double(), pull(), "created", 1100)
+    hand(writer, "pull_request_review_comment", line, 2, at=5)  # its review is a delivery of its own
+    assert row(writer)["changed_at"] == FIXED_NOW
+    hand(writer, "pull_request", gh.pull_request(double(), pull(state="closed", closed=1200), "closed", 1200), 3, at=9)
+    ended = row(writer)["changed_at"]
+    hand(writer, "pull_request_review", gh.pull_request_review(double(), pull(), "submitted", 1300), 4, at=20)
+    assert row(writer)["changed_at"] == ended
+
+
+@pytest.mark.parametrize("records", [False, True])
+@pytest.mark.parametrize("action", ["created", "edited", "deleted"])
+def test_a_changed_comment_moves_changed_at_only_while_comments_decide(
+    writer: Connection, monkeypatch: pytest.MonkeyPatch, action: str, records: bool
+) -> None:
+    monkeypatch.setattr(review_columns, "_BOUND", [records])
+    listed(writer)
+    opened(writer)
+    hand(writer, "issue_comment", gh.issue_comment(double(), 12, action, 1100), 2, at=5)
+    moved = row(writer)["changed_at"] > FIXED_NOW
+    assert moved is (action != "created" and not records)
 
 
 def test_a_repository_that_is_not_listed_or_an_event_without_a_reader_hands_nothing(writer: Connection) -> None:
