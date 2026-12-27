@@ -7,6 +7,7 @@ webhook, with the reader's rows. `Lane` runs the real passes of builds (`hubfact
 from __future__ import annotations
 
 import asyncio
+import json
 from collections.abc import Callable
 from datetime import datetime
 from types import SimpleNamespace
@@ -15,12 +16,15 @@ from typing import Any
 import pytest
 
 from agent_hub.automerge import hubdecide, hubfacts, standing, unchanged
+from agent_hub.automerge.store import PROTECTED_PATHS
 from agent_hub.merging import requests
 from agent_hub.pulls.github_app import GitHubAppError
 from agent_hub.pulls.told import TOLD
 from tests.platform.hub.automerge import test_hubfacts_device_parity as parity
 from tests.platform.hub.automerge.test_hubfacts_requests import (
     BASE,
+    COMPARE,
+    FILE,
     HEAD,
     NUMBER,
     PULL,
@@ -45,7 +49,8 @@ from tests.platform.hub.automerge.test_mirrored import (
 from tests.platform.hub.ghmirror import test_checks as checks
 
 __all__ = ["stored"]
-NEXT = "b" * 40
+NEXT, OWN = "b" * 40, "1" * 40
+ACTIVITY = f"/repos/{REPO}/activity?ref=refs/heads/feature-x"
 
 
 @pytest.fixture(autouse=True)
@@ -61,6 +66,7 @@ class Lane:
         self.scene, self.stored, self.github = scene, scene.stored, GitHub(scene.state.world())
         self.decided: list[Any] = []
         monkeypatch.setattr(hubdecide, "decide_finished", lambda *_, pulls, **_named: self.decided.append(pulls))
+        monkeypatch.setattr(hubdecide, "finished_of", lambda *_, **_named: True)
         for name in ("develop", "main"):
             self.branch(name, BASE)
 
@@ -80,7 +86,7 @@ class Lane:
         self.changed()
 
     def changed(self) -> None:
-        self.scene.reader(changed_at=self.scene.clock(), read_at=self.scene.clock())
+        self.scene.execute("UPDATE hub.core_pull SET changed_at = changed_at + interval '1 second'")
 
     def build(self, *, told: bool = False) -> int:
         """One pass that keeps the facts once; every request it sent, the free ones included."""
@@ -108,15 +114,16 @@ def lane(stored: Desk, monkeypatch: pytest.MonkeyPatch) -> Lane:
 
 def test_a_build_whose_inputs_did_not_change_asks_nothing(lane: Lane) -> None:
     lane.ready()
-    facts, built, _read, _failure = lane.kept()
+    facts, built, knew, _failure = lane.kept()
     decided = len(lane.decided)
     for _ in range(3):
         lane.due()
         assert lane.build() == 0
         again, now, read, failure = lane.kept()
         assert (again, failure) == (facts, None)
-        assert built < now == read == lane.scene.clock()
-        built = now
+        assert built < now == lane.scene.clock()
+        assert read > knew
+        built, knew = now, read
     assert len(lane.decided) == decided + 3  # its links are decided as after a build
 
 
@@ -231,7 +238,7 @@ UNSURE: dict[str, Callable[[Lane], object]] = {
     "an unlisted default branch": lambda lane: lane.scene.execute(
         "UPDATE hub.core_branch SET unlisted_at = now() WHERE name = 'main'"
     ),
-    "no push named": lambda lane: lane.github.world.lists.update({f"/repos/{REPO}/activity": []}),
+    "no push named": lambda lane: lane.github.world.answers.update({ACTIVITY: []}),
     "a list the mirror cannot say": lambda lane: lane.scene.reader(comments=9),
     "a merge commit the mirror cannot say": lambda lane: lane.stored.deliver(
         ("check_run", failed("test", 9, sha=MERGE, suite=777, app=(15368, "github-actions")))
@@ -316,20 +323,117 @@ def test_a_merge_of_the_hub_builds_again_before_its_push_arrives(lane: Lane) -> 
 
 # ------------------------------------------------------------------------------------------------ the requests
 
-MEASURED = {"slices 1 and 2": [14, 1, 1, 1, 1], "slice 3": [14, 1, 0, 0, 0]}
-"""Every request, the free ones included, of five builds a minute apart of which no input changed."""
+STEPS = ("first", "settled", "again", "check runs", "check ended", "comment", "base pushed", "base settled", "re-read")
+MEASURED: dict[str, dict[str, tuple[int, int]]] = {
+    "before": {
+        "first": (26, 25),
+        "settled": (21, 3),
+        "again": (19, 0),
+        "check runs": (19, 3),
+        "check ended": (19, 4),
+        "comment": (19, 1),
+        "base pushed": (22, 7),
+        "base settled": (19, 0),
+        "re-read": (19, 0),
+    },
+    "now": {
+        "first": (14, 14),
+        "settled": (6, 3),
+        "again": (0, 0),
+        "check runs": (0, 0),
+        "check ended": (1, 0),
+        "comment": (3, 0),
+        "base pushed": (5, 4),
+        "base settled": (2, 0),
+        "re-read": (0, 0),
+    },
+}
+"""Of each build of one pull request every request and, behind it, the counted ones: as before #3107 and now.
+
+The builds: the first; one after the base's tip settled; one with nothing changed; a check that goes from queued to
+running; its end; a comment; a push to the base; one after that tip settled; the reader's re-read after the push."""
 
 
-def test_the_requests_of_builds_with_nothing_changed(lane: Lane, monkeypatch: pytest.MonkeyPatch) -> None:
-    found: dict[str, list[int]] = {}
-    for way in MEASURED:
-        hubfacts.reset()
-        lane.github = GitHub(lane.scene.state.world())
-        with monkeypatch.context() as patch:
-            if way != "slice 3":
-                patch.setattr(hubfacts, "_renew", lambda *_: False)
-            found[way] = []
-            for _ in range(5):
-                lane.due(30)
-                found[way].append(lane.build())
-    assert found == MEASURED
+class Before(hubfacts.AppRead):
+    """The read as it was: nothing shared about the repository, and every pair of a base and a head asked."""
+
+    def __init__(self, app: Any, clock: Any, *, settled: Any = None, stands: Any = None) -> None:
+        super().__init__(app, clock, settled=settled)
+
+    async def _moved_base(self, repo: str, base: str, head: str) -> None:
+        return None
+
+
+async def unmirrored(_context: Any, job: Any) -> Any:
+    return job
+
+
+def as_before(patch: pytest.MonkeyPatch) -> None:
+    """The builds before #3107, but for the second comparison of a pair, which is not put back."""
+    patch.setattr(hubfacts, "AppRead", Before)
+    patch.setattr(hubfacts, "_mirror", unmirrored)
+    patch.setattr(hubfacts, "_renew", lambda *_: False)
+    patch.setattr(hubfacts, "_fixed", lambda path, _query: hubfacts._SETTLED_RE.fullmatch(path) is not None)
+
+
+def compared(world: parity.World, tip: str, **changes: Any) -> None:
+    """GitHub's comparison of the base's `tip` with the head."""
+    world.answers[COMPARE.replace(BASE, tip)] = {
+        "status": "ahead", "behind_by": 0, "ahead_by": 1, "total_commits": 1, "commits": [{"sha": OWN}],
+        "merge_base_commit": {"sha": BASE}, "files": [{**FILE, "patch": "@@ -1 +1 @@"}], **changes,
+    }  # fmt: skip
+
+
+def told(lane: Lane, state: State, *, push: bool = False) -> None:
+    """GitHub answers `state`; after a `push` to the base with another merge commit and the new tip's comparisons."""
+    world = lane.github.world = state.world()
+    compared(world, BASE)
+    if push:
+        other = "9" * 40
+        world.answers[PULL] |= {"base": {**parity.base("develop"), "sha": NEXT}, "merge_commit_sha": other}
+        for kind in ("check-runs", "statuses"):
+            world.lists[f"/repos/{REPO}/commits/{other}/{kind}"] = []
+        world.lists[f"/repos/{REPO}/actions/runs?head_sha={other}"] = []
+        world.answers[f"/repos/{REPO}/commits/{other}/status"] = {"sha": other, "statuses": [], "total_count": 0}
+        world.answers[f"/repos/{REPO}/commits/{NEXT}"] = {"sha": NEXT}
+        compared(world, NEXT, behind_by=1, status="diverged")
+        between = {"status": "ahead", "behind_by": 0, "ahead_by": 1, "total_commits": 1, "commits": [{"sha": NEXT}]}
+        path = f"/repos/{REPO}/compare/{BASE}...{NEXT}"
+        world.answers[path] = {**between, "merge_base_commit": {"sha": BASE}, "files": []}
+
+
+@pytest.mark.parametrize("way", MEASURED)
+def test_the_requests_of_builds_as_before_and_now(stored: Desk, monkeypatch: pytest.MonkeyPatch, way: str) -> None:
+    if way == "before":
+        as_before(monkeypatch)
+    flow = checks.workflow_run(1, "in_progress", 2, suite=500)
+    state = State(runs=[checks.run(1, "queued", 2)], flows=[flow], comments=list(STATES["reviewed"].comments))
+    lane = Lane(Scene(stored, monkeypatch, state), monkeypatch)
+    found: dict[str, tuple[int, int]] = {}
+    push = False
+    for step in STEPS:
+        if step == "check runs":
+            state.runs = [checks.run(1, "in_progress", 3)]
+            stored.deliver(("check_run", state.runs[0]))
+        if step == "check ended":
+            state.runs = [checks.run(1, "completed", 4, conclusion="success")]
+            state.flows = [checks.workflow_run(1, "completed", 4, conclusion="success", suite=500)]
+            stored.deliver(("check_run", state.runs[0]), ("workflow_run", state.flows[0]))
+            lane.scene.reader(ci="success", ci_counts='{"success": 1}')
+        if step == "comment":
+            comment(lane)
+            state.comments.append({**HUMAN, "id": 90, "created_at": at(5), "updated_at": at(5)})
+        if step == "base pushed":
+            push = True
+            lane.branch("develop", NEXT)
+        told(lane, state, push=push)
+        lane.due()
+        lane.github.spent()
+        every = lane.build()
+        found[step] = (every, len(lane.github.spent()))
+        # the facts are those a build straight from GitHub's answers gives
+        github = GitHub(lane.github.world)
+        plain: Any = hubfacts.AppRead(github, lane.scene.clock)  # type: ignore[arg-type]
+        fresh = asyncio.run(hubfacts.build(plain, STORED, NUMBER, protected=PROTECTED_PATHS, now=lane.scene.clock()))
+        assert lane.kept()[0] == json.loads(json.dumps(fresh.facts))
+    assert found == MEASURED[way]

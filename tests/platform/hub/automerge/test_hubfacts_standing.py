@@ -229,6 +229,28 @@ def test_no_tip_is_proven_otherwise(stored: Desk, change: str) -> None:
     assert proven(stored) == {}
 
 
+@pytest.mark.parametrize(
+    ("merge", "seconds", "sure"),
+    [(NEXT, 0, False), (BASE, 0, True), (NEXT, -standing.SETTLES_S - 1, True)],
+    ids=["not-pushed-yet", "is-the-tip", "seen-since"],
+)
+def test_a_merge_of_the_hub_unproves_the_tip_until_it_shows(
+    stored: Desk, merge: str, seconds: float, sure: bool
+) -> None:
+    branch(stored, BASE, BASE)
+    stored.desk.execute(
+        "INSERT INTO hub.merge_request (id, org_id, wg_id, repo, number, base, head_sha, actor_kind, origin,"
+        " idempotency_key, state, merge_sha, created_at, updated_at, ended_at) SELECT gen_random_uuid(), r.org_id,"
+        " gen_random_uuid(), r.full_name, 8, 'develop', repeat('e', 40), 'hub', 'auto_merge', 'key-00001', 'merged',"
+        " %s, r.reconciled_at, r.reconciled_at, r.reconciled_at + make_interval(secs => %s) FROM hub.core_repo r"
+        " WHERE r.id = %s",
+        merge,
+        seconds,
+        str(stored.repo),
+    )
+    assert proven(stored) == ({"develop": BASE} if sure else {})
+
+
 # -------------------------------------------------------------------------------------------- a base that moved
 
 

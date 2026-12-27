@@ -12,7 +12,7 @@ import gc
 
 import pytest
 
-from agent_hub.automerge import mirrored
+from agent_hub.automerge import mirrored, standing
 from agent_hub.http import timing
 from tests.platform.hub.autofix.test_autofix_timing import BOUND_SECONDS
 from tests.platform.hub.automerge.test_hubfacts_requests import HEAD, NUMBER, STORED, stored
@@ -25,6 +25,18 @@ __all__ = ["stored"]
 OWNER = STORED.partition("/")[0]
 CALLS, WARM = 40, 5
 LAST = 1_000_000 + RAW
+MERGED, BRANCHES = 20_000, 300
+MERGES = f"""
+WITH b AS (INSERT INTO hub.core_branch (id, org_id, repo_id, name, listed_at, head_sha, pushed_sha, read_at, ci,
+  ci_counts) SELECT gen_random_uuid(), r.org_id, r.id, 'branch-' || n, now(), repeat('b', 40), repeat('b', 40), now(),
+  'none', '{{}}' FROM hub.core_repo r, generate_series(1, {BRANCHES}) n WHERE r.id = %(repo)s)
+INSERT INTO hub.merge_request (id, org_id, wg_id, repo, number, base, head_sha, actor_kind, origin, idempotency_key,
+  state, merge_sha, created_at, updated_at, ended_at) SELECT gen_random_uuid(), r.org_id, gen_random_uuid(),
+  r.full_name, 1000 + n, 'develop', repeat('a', 40), 'hub', 'auto_merge', 'key-' || lpad(n::text, 8, '0'), 'merged',
+  repeat('c', 40), r.reconciled_at - '1 day'::interval, r.reconciled_at, r.reconciled_at - '1 hour'::interval
+  FROM hub.core_repo r, generate_series(1, %(many)s) n WHERE r.id = %(repo)s
+"""
+"""The requests of a repository that ended, and its listed branches (`standing.tips`)."""
 
 
 @pytest.mark.timing
@@ -45,12 +57,15 @@ def test_each_statement_of_a_build_from_the_mirror_stays_below_100_ms(
         admin.execute(
             b"UPDATE hub.gh_position SET seq = %s, checks_through = %s WHERE name = 'projector'", (LAST, LAST)
         )
-    quiet(migrated_db, *(f"hub.{table}" for table in TABLES))
+        admin.execute(MERGES.encode(), {"repo": str(scene.stored.repo), "many": MERGED})
+    quiet(migrated_db, *(f"hub.{table}" for table in (*TABLES, "merge_request", "core_branch")))
     figures_now = timing.Timings()
     monkeypatch.setattr(timing, "TIMINGS", figures_now)
     base = f"/repos/{STORED}"
 
     def read() -> None:
+        with scene.stored.desk.hub.pool.connection() as connection:
+            assert len(standing.tips(connection, scene.stored.repo, scene.clock())) == BRANCHES
         held = scene.held()
         assert len(held.answer(f"{base}/issues/{NUMBER}/comments", ())) == OWN
         assert len(held.answer(f"{base}/pulls/{NUMBER}/reviews", ())) == OWN
@@ -69,5 +84,5 @@ def test_each_statement_of_a_build_from_the_mirror_stays_below_100_ms(
     for item in statements:
         print("statement ms largest", round(item.largest * 1000, 1), item.count, item.shape.text[:80])
     # every statement but the one of open gaps, which runs only while a gap is open
-    assert len({item.shape.text for item in statements}) >= len(mirrored.STATEMENTS) + 1
+    assert len({item.shape.text for item in statements}) >= len(mirrored.STATEMENTS) + 2
     assert [(item.shape.text[:80], item.largest) for item in statements if item.largest >= BOUND_SECONDS] == []
