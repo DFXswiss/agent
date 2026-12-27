@@ -357,8 +357,8 @@ main session asks the person with `human.question` and the reason `missing_acces
 - Open the draft pull request before you write the first file: topic `pull-requests`.
 - Commit and push as you go and before every turn ends: the platform keeps no copy of your files, so a lost VM takes
   what no pushed branch holds.
-- The base branch moves all the time, and that is never a reason to wait: when your own change is finished, its tests,
-  reviews and reports run now.
+- A moved target branch is never a reason to wait: when your own change is finished, its tests, reviews and reports
+  run now.
 - The repository's own rules (`CONTRIBUTING.md` and the documents it names) apply in addition.
 <!-- for end -->
 <!-- for: op:test.run -->

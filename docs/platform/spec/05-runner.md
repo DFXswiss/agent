@@ -3167,6 +3167,10 @@ registry of what a move closes is `agent_runner.sessions.moving`.
     `agent_guest.harness.Audience` derives them from the start request alone and names no profile of the hub (rule [E-76](../KONZEPT.md#e-76)).
     The working modes `monitor` and `coordinator` are terms that hide nothing: they reach the guest as text and change while a session runs.
   - A malformed mark, a file without its `when` line, a term of a type without an entry or a missing directory makes no rules, so no session starts with half of them (`sandbox_failed`).
+  - The process of a pull request stands in nine topics: `pull-requests`, `tests`, `ci`, `reviews`, `reviews-by-comment`, `merge`, `finish`, `asking-a-person` and `subagents`.
+    The core keeps the sentences a session needs before it looks one up; a topic is readable only for a session whose profile allows what it describes.
+    Rules of DFXswiss/agent alone stand in its `CONTRIBUTING.md`, and `tests/platform/images/test_harness_switch_states.py` holds that no topic states the rule of a switch that is off.
+  - [Where each statement of the earlier rules stands](../session-rules-mapping.md) lists what moved and what was deleted, with the reason.
   - Size: `tests/platform/images/test_harness_reference.py` holds the most lines and bytes the platform puts into a session of each role, in every combination of the switches; the numbers only go down.
 - Generated context block (`agent_guest.harness.render`): org/workgroup/task/session names and IDs, task owner
   display name, rights, parent session (subagents), limits, the MCP tool list with one example each, and – for

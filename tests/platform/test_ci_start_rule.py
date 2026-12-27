@@ -5491,7 +5491,6 @@ ORDER_DOCS = (
     "CONTRIBUTING.md",
     "docs/a38.md",
     "docs/pull-request-lifecycle.md",
-    "images/harness/RULES.md",
 )
 FALLBACK_DOCS = (
     "docs/platform/adr/902-no-ci-before-review-1.md",
@@ -5546,6 +5545,7 @@ def test_no_text_tells_to_post_the_review_1_comment_again() -> None:
     [
         *ORDER_DOCS,
         "docs/a38-guard.md",
+        "images/harness/RULES.md",
         "docs/platform/adr/889-one-ci-start-rule.md",  # Review 2 of #1145: its consequences named the old way out
         "docs/platform/adr/983-label-ci-only-after-a-defect-free-review-1.md",
         "docs/platform/adr/1145-one-review-comment-per-head.md",

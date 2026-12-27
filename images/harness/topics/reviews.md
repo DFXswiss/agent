@@ -16,11 +16,7 @@ A pull request needs Review 1 and Review 2 of exactly its current head, each wit
 - In a core repository a review is a record: `review.verdict` with `record`, and no review comment.
   A new head needs both reviews again, also one that only merged the base or changed only Markdown.
 - When the verdict answers `review_record` `not_kept`, the platform has not read the pull request yet, and no comment
-  counts either.
-  Once it has, a new review subagent gives the verdict.
-<!-- switch end -->
-<!-- switch: pull_records !pull_records_all_repositories -->
-- Outside the core repositories a review is a comment.
+  counts either; once it has, a new review subagent gives the verdict.
 <!-- switch end -->
 <!-- switch: pull_records pull_records_all_repositories -->
 - In a repository the organization does not list, a review is a record and no comment, when a session of your task
@@ -68,17 +64,14 @@ A pull request needs Review 1 and Review 2 of exactly its current head, each wit
 
 - `merge_blocker` holds the merge: after it, something that works or holds today is worse on the target branch.
   It names one harm:
-  - `build`: the build, tests or checks of the target branch fail.
-  - `regression`: something that works today no longer does.
+  - `build`, `regression`: the build, tests or checks fail; something else that works today no longer does.
   - `security`: an access, a secret or a boundary of trust or encryption is weakened.
-  - `data`: stored data is lost, corrupted or changed for good.
-  - `money`: a booking, balance, price or payout becomes wrong.
+  - `data`, `money`: stored data is lost or changed for good; a booking, balance, price or payout becomes wrong.
   - `rule`: running code breaks a binding rule of the platform, such as the limit of 100 ms for every call.
   - `false_rule`: a binding document states something false that others act on.
 - `task_todo`: the merge is a step forward, but the task is not finished with it.
   For example a missing part, test, measurement or evidence, or a defect of code behind a switch that stays off.
-- `hint`: neither, and without effect, such as wording.
-  A wrong sentence of the pull request text is corrected on the spot and is no finding.
+- `hint`: neither, such as wording; a wrong sentence of the pull request text is corrected at once and is no finding.
 
 Between the first two, `security`, `data` and `money` decide for `merge_blocker` and everything else for `task_todo`.
 Fix a `merge_blocker` in the same pull request and a `task_todo` in a later one of the same task.

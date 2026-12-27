@@ -121,6 +121,7 @@ Decisions of the build: [decisions/KOR-75.md](../decisions/KOR-75.md).
 - `images/harness/RULES.md` has the section "Working modes" (how a mode is chosen, quoted, refused and switched off)
   and one section per catalogue entry ("Working mode: test", "Working mode: auto_merge"); a test checks every entry
   has its section.
+  The section of `auto_merge` names the topic `merge` (`images/harness/topics/merge.md`), which holds its rules.
 - The runner adds to the context block of a session start the line "Working modes of this task: …" naming the
   sections (request amender `modes.brief`).
   Without a mode nothing is added.

@@ -19,6 +19,7 @@ A text, a platform job or a check that still asks for one does not change that.
 - These count as a whole suite: a test directory that is no run of the list, `agent a38 run`, `agent a38 job`, and a
   CI script that runs them.
 - When a check demands the report of a whole suite, name the missing report as a remaining point.
+  Never write or edit a local CI report yourself: it is only the unchanged output of `agent a38 run`.
 
 ## The two lists
 

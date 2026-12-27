@@ -169,22 +169,12 @@ def test_a_session_reads_the_section_of_its_role_and_no_other(rules: harness.Rul
         assert rendered.startswith(text.rstrip("\n") + "\n\n# Context of this session\n")
 
 
-def test_only_the_three_sections_are_marked(rules: harness.Rules) -> None:
-    """Nothing but the sections of one role each is hidden from anybody: the rest reads the same for every session."""
-    whole = harness_text.unmarked(rules.text)
-    for heading in SECTIONS.values():
-        start = whole.index(heading)
-        whole = whole[:start] + whole[whole.index("\n## ", start + 1) :]
-    for depth in (0, 1):
-        assert harness.addressed(rules.text, harness.Audience.of(depth, None)) == whole
-
-
 @pytest.mark.parametrize(("depth", "name"), SESSIONS)
 def test_every_session_reads_every_entry_of_the_reference(rules: harness.Rules, depth: int, name: str) -> None:
-    """The entries of this step are filtered by the switches alone: which types a session may request says the answer
-    itself (`allowed`), and with every switch on no entry is empty for anyone."""
+    """The entries of the operation types are filtered by the switches alone: which types a session may request says
+    the answer itself (`allowed`), and with every switch on no entry is empty for anyone."""
     audience = harness.Audience.of(depth, PROFILES[name])
-    for entry in (*rules.topics.values(), *rules.operations.values()):
+    for entry in rules.operations.values():
         assert harness.selected(entry.text, audience, harness.RULE_SWITCHES).strip(), entry.name
         if not entry.name.startswith("task.todo_"):
             assert harness.selected(entry.text, audience).strip(), entry.name
@@ -260,10 +250,7 @@ POINTERS = {
     "that something is one of the two above": "\nOnly two things wake a main session",
     "switched on `coordinator` as said below": "the hub itself switches `coordinator` on",
     'section "Working mode: <name>" below': "\n## Working mode: ",
-    "without a merge blocker alone, as above": "it merges on a clean Review 1 record",
-    "those that stay with a person below": "the auto-merge code) stay with a person.",
     "then the sections above": "\n## Your work VM\n",
-    "sentence on `draft` false below": "\n  `draft` false is refused",
 }
 NO_POINTERS = (
     "directory below",
@@ -316,18 +303,18 @@ def test_no_text_points_to_what_its_reader_does_not_have(rules: harness.Rules) -
             assert types <= readable, where
             assert lost == (), where
             used |= types
-    assert {"test.run", "github.comment", "github.list_identities", "host.exec", "review.verdict"} <= used
+    assert {"test.run", "github.comment", "github.list_identities", "host.exec", "github.merge_base"} <= used
 
 
 # ---------------------------------------------------------------------------------------------------------- the ratchet
 
 SIZES = {
     # role: (lines, bytes)
-    "main": (1270, 98111),
-    "subagent": (1270, 98156),
-    "analysis": (1303, 99779),
-    "hosted": (1407, 111457),
-    "orchestrator": (1310, 101423),
+    "main": (714, 51057),
+    "subagent": (713, 50982),
+    "analysis": (733, 51882),
+    "hosted": (833, 63212),
+    "orchestrator": (747, 53817),
 }
 """The most the platform may put into a session of each role: rules, context, tool list and brief, without the task
 owner's personal rules and the organization's skills, in the worst combination of switches. The end state is a core of

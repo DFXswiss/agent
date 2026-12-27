@@ -6,7 +6,6 @@ request GitHub operations even without a connection; KOR-46: only the platform's
 
 from __future__ import annotations
 
-import functools
 import itertools
 import json
 import re
@@ -801,7 +800,7 @@ def test_every_question_the_rules_ask_for_names_a_reason_of_the_closed_list(text
     # the clause up to its end; a dot inside a name such as `human.approval` does not end it
     pattern = r"(?<!did not )ask (?:the person |a person )?with (?:type )?`human\.question`((?:[^.;:]|\.(?=[a-z]))*)"
     asks = list(re.finditer(pattern, rest))
-    assert len(asks) >= 5
+    assert len(asks) >= 3
     for found in asks:
         if "only for one of its four reasons" in found.group(1):
             continue
@@ -879,9 +878,8 @@ def test_a_refusal_of_the_profile_names_who_is_asked_and_why(text: str) -> None:
 
 # ------------------------------------------------------------------------------- the switches of the review records
 # docs/platform/pull-request-records.md, "The one activation" point 2: the rules state the record of a review, the
-# classes of finding, the to-do list and the end of the review comments by the hub's switches; while a switch is off a
-# session reads exactly the rules before it (`harness.switched`, the fixture `text`), while it is on the new rules and
-# none of the old sentences they replace.
+# classes of finding, the to-do list and the end of the review comments by the hub's switches; what a session
+# reads of them in each state checks `test_harness_switch_states.py`.
 
 
 def raw() -> str:
@@ -901,7 +899,8 @@ def test_the_rules_name_exactly_the_switches_the_guest_knows() -> None:
         "hub_self_merge",
         "pull_records_outside_hub",
     }
-    assert names == harness.RULE_SWITCHES == set(SWITCHED)
+    assert names == harness.RULE_SWITCHES
+    assert {name.lstrip("!") for condition, _ in blocks_of(raw()) for name in condition.split()} == names
     schema = json.loads((REPO_ROOT / "contracts" / "guest" / "sessions-create.request.json").read_text("utf-8"))
     field = schema["properties"]["harness"]["properties"]["rule_switches"]
     assert set(field["items"]["enum"]) == harness.RULE_SWITCHES

@@ -6,7 +6,9 @@ This holds for a review that is a comment; topic `reviews` says when it is one, 
 - The review subagent writes nothing on GitHub: it answers with the text of the comment.
   You post that text unchanged with `github.comment` and `a38_review: true`, which checks the form before it posts.
 - The comment names the model the review ran with, only on its title and lane lines and in the machine block:
-  title `First review with <model>` (or `Second review …`), and per lane `Provider:`, `Model:` and `Model number:`.
+  the titles `First review with <model>` and `Erster Review mit <model>`, for the second run
+  `Second review with <model>` and `Zweiter Review mit <model>`, and per lane `Provider:`, `Model:` and
+  `Model number:`.
   The platform compares them with the model it recorded for the subagent.
 <!-- switch: finding_classes -->
 - `defects` counts the findings of the class `merge_blocker` only; Review 2 names that count as `merge_blockers`.
