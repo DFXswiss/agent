@@ -68,6 +68,10 @@ vi.mock('../../src/ui/screens/task/TaskScreen', async () => {
         <a href="/o/private-ada/t/01a23640-0acc-7a10-bd28-7c9c4c0abcfb?tab=git" data-testid="link.named">
           named
         </a>
+        {/* the page's own address, as the navigation names it */}
+        <a href="/orchestrator" data-testid="link.hosted">
+          orchestrator
+        </a>
         <p data-testid="link.none">no link</p>
       </div>
     ),
@@ -270,6 +274,12 @@ describe('OrchestratorScreen', () => {
     fireEvent.click(screen.getByTestId('link.none'));
     fireEvent.click(screen.getByTestId('link.own'), { button: 1 });
     expect(router.state.location.search).toBe('?tab=operations&op=o1');
+    // a link to the page's own address stays on the task page: it names the tab Details, no new start
+    fireEvent.click(screen.getByTestId('link.hosted'));
+    await waitFor(() => expect(router.state.location.search).toBe('?tab=details'));
+    expect(router.state.location.pathname).toBe('/orchestrator');
+    expect(screen.getByTestId('hosted.task')).toBeVisible();
+    expect(mocks.startHosted).toHaveBeenCalledTimes(1);
     // a link to another task keeps its address (an explicit click into that task's org)
     fireEvent.click(screen.getByTestId('link.other'));
     await waitFor(() => expect(router.state.location.pathname).toBe('/o/x/t/y'));
