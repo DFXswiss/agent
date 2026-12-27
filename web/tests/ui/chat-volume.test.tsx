@@ -70,6 +70,7 @@ describe('file groups', () => {
     expect(screen.getAllByTestId('chat.file.path')[0]).toHaveTextContent('src/f59.txt');
     expect(screen.getAllByTestId('chat.file.path')[1]).toHaveTextContent('src/f51.txt');
     const all = screen.getByTestId('chat.files.show-all');
+    expect(all).toHaveTextContent(/^Show all$/);
     expect(all).toHaveTextContent('Show all');
     expect(all.getAttribute('href')).toMatch(
       new RegExp(`^/o/${t.org}/t/${TASK}/sessions/${MAIN}/files\\?from=\\d+&to=\\d+$`),

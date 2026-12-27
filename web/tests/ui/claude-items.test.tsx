@@ -259,9 +259,11 @@ describe('platform operations in the form of a tool call', () => {
     expect(by('op-1').getAllByTestId('operation.entry.label')).toHaveLength(10);
     expect(by('op-1').getByRole('link', { name: 'All labels of #20' })).toBeVisible();
     const list = by('op-1').getByTestId('operation.listing.show-all');
+    expect(list).toHaveTextContent(/^Show all$/);
     expect(list.getAttribute('href')).toMatch(/\/operations\/op-1\/result$/);
     expect(by('op-2').getByTestId('operation.issue.comments')).not.toHaveTextContent('Comment 10');
     const comments = by('op-2').getByTestId('operation.issue.show-all');
+    expect(comments).toHaveTextContent(/^Show all$/);
     expect(comments.getAttribute('href')).toMatch(/\/operations\/op-2\/result$/);
   });
 

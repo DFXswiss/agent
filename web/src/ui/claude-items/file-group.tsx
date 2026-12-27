@@ -53,7 +53,7 @@ function FileGroup({ item }: ChatItemProps) {
           </ul>
           {to !== null && (
             <Link className={`${LINE_BUTTON} mt-5 inline-block`} to={to} data-testid="chat.files.show-all">
-              {t('calm.overview.show-all.unknown')}
+              {t('calm.overview.show-all.more')}
             </Link>
           )}
         </div>

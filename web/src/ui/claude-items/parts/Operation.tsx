@@ -80,7 +80,7 @@ function ShowAll({ to, testId }: { readonly to: string; readonly testId: string 
   return (
     <Branch first={false}>
       <Link className={`${LINE_BUTTON} inline-block`} to={to} data-testid={`${testId}.show-all`}>
-        {t('calm.overview.show-all.unknown')}
+        {t('calm.overview.show-all.more')}
       </Link>
     </Branch>
   );
