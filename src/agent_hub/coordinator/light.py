@@ -66,6 +66,11 @@ repository (`agent_hub.prflow.plan`, `agent_hub.prflow.dispatch`). DFXswiss/agen
 check as well, but its light workflows run on GitHub's runners, so it is not listed."""
 
 
+STATUS = "agent/ci"
+"""The status over the light checks of a head the CI controller posts once it took the head
+(`agent_runner.ci.aggregate.CONTEXT`)."""
+
+
 def platform_runs(repo: str) -> bool:
     """Whether the platform runs the light checks of `repo` itself (`PLATFORM`), its name in any case."""
     return repo.lower() in PLATFORM

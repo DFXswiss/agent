@@ -56,7 +56,8 @@ PULL = (
     " d.source_changed_at IS DISTINCT FROM p.changed_at,"
     # the coordinator's state of the pull request at this head: the driver state's own one or one of its `others`, which
     # only the one task that drives it keeps (`agent_hub.coordinator.store.SOLE`)
-    " (SELECT jsonb_build_object('job', k.state -> 'order' ->> 'kind', 'reason', k.state ->> 'wait_reason')"
+    " (SELECT jsonb_build_object('job', k.state -> 'order' ->> 'kind', 'reason', k.state ->> 'wait_reason',"
+    " 'late', k.state ->> 'late')"
     " FROM hub.core_pull_task dt JOIN hub.task o ON o.id = dt.task_id AND o.wg_id = w.id AND o.state <> 'closed'"
     " JOIN hub.task_mode tm ON tm.task_id = o.id AND tm.mode = 'coordinator' AND tm.state = 'on'"
     " CROSS JOIN LATERAL (SELECT tm.driver_state AS state UNION ALL"
@@ -247,7 +248,7 @@ def source(connection: Connection, wg: UUID, repo: str, number: int, now: dateti
         frozen=bool(frozen),
         base_busy=bool(busy),
         attempt=None if newest[0] is None else tree.Attempt(*newest),
-        driver=None if pull[28] is None else tree.Driver(pull[28]["job"], pull[28]["reason"]),
+        driver=None if pull[28] is None else tree.Driver(**pull[28]),
     )
 
 
