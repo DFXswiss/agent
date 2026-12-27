@@ -272,12 +272,17 @@ class Use:
         return records
 
     def _record(self, owner: UUID, kind: str) -> UUID:
+        """A further subscription of `owner`. A person holds no further one of the second program
+        (`credential_primary_check`), so the organization holds those; `listed` alone says what each is to the
+        caller."""
+        held = kind == "openai_subscription"
         record = UUID(new_id())
         self.meter.execute(
-            "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at,"
-            " created_at, is_primary) VALUES (%s, %s, %s, 1, 1, 'h', %s, %s, now(), now(), false)",
+            "INSERT INTO hub.credential (id, owner_id, owner_kind, kind, version, epoch, header_text, ct, sig,"
+            " updated_at, created_at, is_primary) VALUES (%s, %s, %s, %s, 1, 1, 'h', %s, %s, now(), now(), false)",
             record,
-            owner,
+            self.org if held else owner,
+            "org" if held else "user",
             kind,
             secrets.token_bytes(32),
             secrets.token_bytes(64),
