@@ -42,9 +42,6 @@ function scratch(): string {
   return mkdtempSync(join(base, 'shards-'));
 }
 
-/** `vitest list` takes every call of a function named `test…` for a test, so this one is called by another name. */
-const inventoryOf = testsOf;
-
 /** A report of one file with a describe block: `tests` are [project, title, results, status]. */
 function report(tests: [string, string, number, string?][]): Report {
   const spec = (title: string, project: string, results: number, status?: string) => ({
@@ -183,7 +180,7 @@ describe('the plan', () => {
 });
 
 describe('the test inventory', () => {
-  const whole = inventoryOf(
+  const whole = testsOf(
     report([
       ['desktop', 'one', 0],
       ['desktop', 'two', 0],
@@ -193,7 +190,7 @@ describe('the test inventory', () => {
 
   it('keys a test by project, place and title path, and knows whether it ran or failed', () => {
     expect(
-      inventoryOf(
+      testsOf(
         report([
           ['desktop', 'one', 1, 'unexpected'],
           ['mobile', 'two', 0],
@@ -203,7 +200,7 @@ describe('the test inventory', () => {
       { key: 'desktop › a.spec.ts:3:3 › group › one', ran: true, failed: true },
       { key: 'mobile › a.spec.ts:3:3 › group › two', ran: false, failed: false },
     ]);
-    expect(inventoryOf({})).toEqual([]);
+    expect(testsOf({})).toEqual([]);
   });
 
   it('passes when every test ran in exactly one shard', () => {
@@ -268,7 +265,8 @@ describe('the test inventory', () => {
         },
       ],
     };
-    expect(inventoryOf(stopped)).toEqual([
+    // not by its name alone: `vitest list` takes `testsOf(stopped)` for a test called "stopped"
+    expect(testsOf({ ...stopped })).toEqual([
       { key: 'desktop › a.spec.ts:3:3 › group › one', ran: true, failed: false },
       { key: 'desktop › a.spec.ts:3:3 › group › two', ran: false, failed: false },
     ]);

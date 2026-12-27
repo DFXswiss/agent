@@ -131,6 +131,7 @@ ROUTES: dict[str, tuple[str, dict[str, str]]] = {
     "summary": ("/summary", {}),
     "pulls": ("", {}),
     "pulls of one repository and class": ("", {"repo": "dfxswiss/repo-25", "class": "conflict"}),
+    "pulls of a count of the overview": ("", {"repo": "dfxswiss/repo-25", "counted_as": "review"}),
     "ignored pulls": ("", {"ignored": "1"}),
     # 501, not a multiple of `NO_TASK_EVERY`: it has a responsible task, so its statement reads the task's sessions
     "pull": ("/dfxswiss/repo-25/501", {}),
@@ -185,6 +186,7 @@ def test_every_route_stays_below_100_ms_at_the_95th_percentile(
     assert len(call(desk, *ROUTES["pulls"], contract=True)["pulls"]) == read.PULLS_MAX
     assert {item["class"] for item in call(desk, *ROUTES["pulls of one repository and class"])["pulls"]} == {"conflict"}
     assert len(call(desk, *ROUTES["ignored pulls"], contract=True)["pulls"]) == REPOS * IGNORED
+    assert len(call(desk, *ROUTES["pulls of a count of the overview"], contract=True)["pulls"]) > IGNORED
     one = call(desk, *ROUTES["pull"], contract=True)
     assert (len(one["checks"]), len(one["reviews"])) == (20, REVIEWS)
     assert one["task"] is not None  # its `living` read the newest main session of the task

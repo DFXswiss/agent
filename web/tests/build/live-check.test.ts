@@ -36,9 +36,8 @@ const read = (name: string) => readFileSync(join(WEB_DIR, name), 'utf8');
 const dir = mkdtempSync(join(tmpdir(), 'live-check-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
-/** The environment of a run with the test-only configuration `config`. No helper here is named `test…`: `vitest list`
- * takes its calls for tests. */
-function standInRun(config: object, name = 'stand-in') {
+/** The environment of a run with the test-only configuration `config`. */
+function testOnly(config: object, name = 'stand-in') {
   const file = join(dir, 'run.json');
   writeFileSync(file, JSON.stringify(config));
   return { E2E_RUN_ENVIRONMENT: name, E2E_ENVIRONMENT_TEST_CONFIG: file };
@@ -119,19 +118,19 @@ describe('web/allowed-requests.json', () => {
 
 describe('the run', () => {
   it('has no default environment and never mixes a test-only configuration with a real one', () => {
-    for (const env of [{}, { E2E_RUN_ENVIRONMENT: 'ci' }, { E2E_RUN_ENVIRONMENT: 'develop' }, standInRun(LOCAL, 'ci')])
+    for (const env of [{}, { E2E_RUN_ENVIRONMENT: 'ci' }, { E2E_RUN_ENVIRONMENT: 'develop' }, testOnly(LOCAL, 'ci')])
       expect(() => resolveEnvironmentRun(env)).toThrow('there is no default');
-    expect(() => resolveEnvironmentRun(standInRun(LOCAL, 'dev'))).toThrow('never runs as dev');
-    expect(() => resolveEnvironmentRun(standInRun({ origin: 'https://agent.dfx.swiss' }))).toThrow(
+    expect(() => resolveEnvironmentRun(testOnly(LOCAL, 'dev'))).toThrow('never runs as dev');
+    expect(() => resolveEnvironmentRun(testOnly({ origin: 'https://agent.dfx.swiss' }))).toThrow(
       /loopback origin\n.*specsDir.*\n.*outputDir.*\n.*specs/,
     );
     const dev = resolveEnvironmentRun({ E2E_RUN_ENVIRONMENT: 'dev' });
     expect([dev.origin, dev.pace]).toEqual(['https://dev-agent.dfx.swiss', { requests: 20, windowMs: 60_000 }]);
-    expect(resolveEnvironmentRun(standInRun({ ...LOCAL, specs: [] })).pace).toBeNull();
+    expect(resolveEnvironmentRun(testOnly({ ...LOCAL, specs: [] })).pace).toBeNull();
   });
 
   it('ends with exit code 3 and says so while nothing is switched on', async () => {
-    const env = { PATH: process.env.PATH, ...standInRun({ ...LOCAL, specs: [] }) };
+    const env = { PATH: process.env.PATH, ...testOnly({ ...LOCAL, specs: [] }) };
     const [code, stdout] = await new Promise<[unknown, string]>((resolve) =>
       execFile(process.execPath, CLI, { cwd: WEB_DIR, env }, (error, out) => resolve([error?.code, out])),
     );
@@ -199,14 +198,14 @@ describe('the reporter', () => {
 
   /** A reporter of a run on an address nobody answers, with what it prints. */
   function reporter() {
-    for (const [name, value] of Object.entries(standInRun({ ...LOCAL, specs: [] }))) vi.stubEnv(name, value);
+    for (const [name, value] of Object.entries(testOnly({ ...LOCAL, specs: [] }))) vi.stubEnv(name, value);
     const [out, err]: [string[], string[]] = [[], []];
     vi.spyOn(process.stdout, 'write').mockImplementation((text) => out.push(String(text)) > 0);
     vi.spyOn(process.stderr, 'write').mockImplementation((text) => err.push(String(text)) > 0);
     const lines = () => out.map((line) => JSON.parse(line) as { type: string } & Record<string, unknown>);
     return { subject: new EnvironmentReporter(), lines, err };
   }
-  const caseNamed = (title: string) =>
+  const testCase = (title: string) =>
     ({
       title,
       titlePath: () => ['', 'a.spec.ts', title],
@@ -220,7 +219,7 @@ describe('the reporter', () => {
 
   it('fails a run without its versions, with a test without a log and with one that never ended', async () => {
     const { subject, lines, err } = reporter();
-    const [logged, bare, skipped, lost] = ['logged', 'bare', 'skipped', 'lost'].map(caseNamed) as [
+    const [logged, bare, skipped, lost] = ['logged', 'bare', 'skipped', 'lost'].map(testCase) as [
       TestCase,
       TestCase,
       TestCase,
@@ -258,7 +257,7 @@ describe('the reporter', () => {
     const path = join(dir, 'error-context.md');
     for (const file of [versioned, path]) writeFileSync(file, 'token=hidden-value');
     const files = [versioned, path].map((file) => ({ name: 'a file', path: file }));
-    subject.onTestEnd(caseNamed('failed'), result([guardLog, ...files], 'failed'));
+    subject.onTestEnd(testCase('failed'), result([guardLog, ...files], 'failed'));
     expect([versioned, path].map((file) => existsSync(file))).toEqual([true, false]);
     rmSync(versioned);
   });
@@ -317,7 +316,7 @@ describe('the topics', () => {
   it('of every shared test are complete, in plain words and within the limits', () => {
     const report = execFileSync(process.execPath, [...CLI, '--list', '--reporter=json'], {
       cwd: WEB_DIR,
-      env: { PATH: process.env.PATH, ...standInRun({ ...LOCAL, specs: sharedSpecs() }) },
+      env: { PATH: process.env.PATH, ...testOnly({ ...LOCAL, specs: sharedSpecs() }) },
       encoding: 'utf8',
     });
     const specsOf = (suite: Listed): { title: string; annotations: { type: string; description?: string }[] }[] => [

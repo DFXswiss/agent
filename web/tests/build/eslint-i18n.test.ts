@@ -9,10 +9,9 @@ RuleTester.describe = describe;
 RuleTester.it = it;
 RuleTester.itOnly = it.only;
 
-// not named `test…`: `vitest list` takes its calls for tests
-const rules = new RuleTester({ languageOptions: { parserOptions: { ecmaFeatures: { jsx: true } } } });
+const tester = new RuleTester({ languageOptions: { parserOptions: { ecmaFeatures: { jsx: true } } } });
 
-rules.run('i18n/no-literal-text', noLiteralText, {
+tester.run('i18n/no-literal-text', noLiteralText, {
   valid: [
     '<p>{t("home.title")}</p>',
     '<span aria-hidden="true">·</span>',

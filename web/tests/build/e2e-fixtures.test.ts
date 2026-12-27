@@ -46,8 +46,8 @@ import { laneError } from '../../e2e/volume/completeness.ts';
 import { WEB_DIR } from '../helpers';
 
 const ORIGIN = 'http://localhost:8790';
-/** `vitest list` takes every call of a function named `test…` for a test, so the helper is called by another name. */
-const serverConfig = testConfig;
+/** Under a name without `test` in front: `vitest list` takes a call of such a function with a name for a test. */
+const servedConfig = testConfig;
 
 function dirs() {
   const base = join(WEB_DIR, 'node_modules', '.tmp');
@@ -483,7 +483,7 @@ describe('the switch of the start page of net free in the Playwright suites', ()
     // a file that takes a browser or a `test` from Playwright itself (not from the suites' fixtures, whose browser is
     // switched) sets the switch itself; the time to interactive reads its own server's configuration, which has no
     // features (`testConfig`), and a run against a running system shows that system as it is
-    expect(serverConfig(ORIGIN, 'K')).not.toHaveProperty('features');
+    expect(servedConfig(ORIGIN, 'K')).not.toHaveProperty('features');
     const own = /import \{[^}]*\b(test|chromium|firefox|webkit)\b[^}]*\} from '@playwright\/test'/;
     const roots = [join(WEB_DIR, 'e2e'), join(WEB_DIR, '..', 'e2e', 'platform')];
     const files = roots.flatMap((root) =>
@@ -520,8 +520,8 @@ describe('hub test server', () => {
   it('serves the configuration for its origin', () => {
     const response = get('/v1/config');
     expect(response.headers).toMatchObject({ ...SECURITY_HEADERS, 'Content-Type': 'application/json' });
-    expect(JSON.parse(response.body)).toEqual(serverConfig(ORIGIN, 'K'));
-    expect(serverConfig(ORIGIN, 'K').rp_id).toBe('localhost');
+    expect(JSON.parse(response.body)).toEqual(servedConfig(ORIGIN, 'K'));
+    expect(servedConfig(ORIGIN, 'K').rp_id).toBe('localhost');
   });
 
   it.each([
