@@ -148,6 +148,18 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             " 5-minute rollups (monitoring rollup pass, 20261214230136_device_capacity_step), kept by decision (E-66);"
             " every read is bounded by the org's devices, one step length and a window of at most 90 days",
         ),
+        "fleet_device_step": (
+            "record",
+            "one row per device, step length (300, 1800, 7200, 21600 s) and step with a load measurement: the sums of"
+            " its measurements (pass monitoring.fleet_steps, 20261226213000_fleet_steps), kept by decision (E-66);"
+            " every read is bounded by one device, one step length and a window of at most 360 steps",
+        ),
+        "fleet_platform_step": (
+            "record",
+            "one row per step length and step: the load and the work of the platform (pass monitoring.fleet_steps,"
+            " 20261226213000_fleet_steps), kept by decision (E-66); every read is bounded by one step length and a"
+            " window of at most 360 steps",
+        ),
         "runner_usage_entity": (
             "entity",
             "one row per session or work VM that measured CPU (monitoring rollup pass, 20261215032233_runner_usage),"
@@ -335,6 +347,10 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "fleet_answer": (
             "latest",
             "one row: the newest answer of the platform overview the hub built (20261226085904_fleet_answer)",
+        ),
+        "fleet_step_cursor": (
+            "latest",
+            "one row: how far the pass of the fleet's steps and its back-fill reached (20261226213000_fleet_steps)",
         ),
         "subscription_usage_hour_fill": (
             "latest",
@@ -691,6 +707,8 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "core_branch": ("entity", "one per listed branch of a core repository, an unlisted one kept (E-66)"),
         "core_list": ("entity", "at most four per core repository: two lists on two branches (ADR-2784)"),
         "core_list_row": ("entity", "one per row of such a list, a vanished one kept (E-66, ADR-2784)"),
+        "core_skip_read": ("entity", "at most one per core repository (ADR-3234)"),
+        "core_skip": ("entity", "one per line of a test file that ever skipped a test (E-66, ADR-3234)"),
         "core_pull": ("entity", "one per pull request of a core repository, its current state (ADR-1137)"),
         "core_check": ("record", "one per check run or commit status of a head of a core repository (ADR-1137)"),
         "core_pull_facts": (
@@ -1250,6 +1268,11 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "github_call_hour": (
             "record",
             "one row per identity, resource, hour, caller, endpoint and outcome reported (ADR-1914, E-66)",
+        ),
+        "core_pull_build_hour": (
+            "record",
+            "one row per hour, job, trigger, proof of the mirror and outcome of the builds of merge facts, all fixed"
+            " words, kept (ADR-2939, E-66)",
         ),
         "github_task_hour": (
             "record",

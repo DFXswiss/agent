@@ -15,7 +15,7 @@ from uuid import UUID
 import pytest
 
 from agent_hub.capacity import room as capacity_room
-from agent_hub.device.features import CAPACITY_MOVE
+from agent_hub.device.features import CAPACITY_MOVE, SUBAGENT_BESIDE
 from agent_hub.operations import placement
 from agent_hub.scheduler import load
 from agent_hub.scheduler.core import Candidate
@@ -43,8 +43,9 @@ def placed(monkeypatch: pytest.MonkeyPatch, anywhere: bool) -> Any:
         return load.Inputs(list(found))
 
     def announced(_connection: Any, device: Any, feature: str) -> bool:
-        assert feature == CAPACITY_MOVE
-        return str(device) not in older
+        assert feature in (CAPACITY_MOVE, SUBAGENT_BESIDE)
+        # no runner of these scenes starts a child placed beside its parent later (ADR-2928)
+        return feature == CAPACITY_MOVE and str(device) not in older
 
     def outdated(_connection: Any, devices: Any, feature: str) -> list[str]:
         assert feature == CAPACITY_MOVE

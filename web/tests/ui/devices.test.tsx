@@ -48,8 +48,6 @@ function mount(w: OrgWorld, routes: Parameters<typeof mountWorld>[1], path: stri
 const CAPACITY = {
   vm_memory_budget_mib: 8192,
   vm_memory_used_mib: 0,
-  vm_slots_total: 8,
-  vm_slots_free: 6,
   pool_ready: 1,
 };
 
@@ -66,7 +64,6 @@ const hubRow = (id: string, extra: Partial<HubDevice> = {}): HubDevice => ({
   capacity_reasons: [],
   memory_use: { used_mib: 0, budget_mib: 8192, share: 0, short: false, low_below_mib: 819.2 },
   load: null,
-  session_limit: null,
   assigned_wgs: [],
   ...extra,
 });
@@ -99,7 +96,7 @@ async function deviceWorld(options: { as?: 'ada' | 'bob'; private?: boolean; sel
   const { dev1, dev2, pdev } = w.others;
   const devices: HubDevice[] = [
     hubRow(dev1.id, {
-      capacity: { ...CAPACITY, vm_slots_free: 0, vm_memory_used_mib: 8192 },
+      capacity: { ...CAPACITY, vm_memory_used_mib: 8192 },
       ...OLD_RUNNER_SERVED,
       memory_use: { used_mib: 8192, budget_mib: 8192, share: 1, short: true, low_below_mib: 819.2 },
     }),
@@ -183,6 +180,33 @@ describe('device list', () => {
     expect(within(detail).getByTestId('devices.item.version')).toBeVisible();
     fireEvent.click(screen.getByTestId('devices.detail.dismiss'));
     expect(screen.queryByTestId('devices.detail')).toBeNull();
+  });
+
+  it('orders the devices by each column, one the hub reports nothing of last', async () => {
+    const { w, pdev } = await deviceWorld({ private: true });
+    const { dev1, dev2 } = w.others;
+    mount(w, at, `/o/${w.org}/devices`);
+    // the platform device has no row of the hub: neither memory nor a last contact
+    await waitFor(() => expect(within(deviceRow(dev1.id)!).getByTestId('devices.item.meter')).toBeVisible());
+    expect(within(deviceRow(pdev.id)!).queryByTestId('devices.item.meter')).toBeNull();
+    const order = (column: string) => {
+      const heads = screen.getAllByTestId('devices.table.sort');
+      fireEvent.click(heads.find((button) => button.dataset.column === column)!);
+      return screen.getAllByTestId('devices.item').map((node) => node.dataset.device);
+    };
+    // Own device before Platform device, and round
+    expect(order('kind').at(-1)).toBe(pdev.id);
+    expect(order('kind')[0]).toBe(pdev.id);
+    // limited, offline, unknown
+    expect(order('state')).toEqual([dev1.id, dev2.id, pdev.id]);
+    // the fullest first, then the emptiest; without a figure last both times
+    expect(order('capacity')).toEqual([dev1.id, dev2.id, pdev.id]);
+    expect(order('capacity')).toEqual([dev2.id, dev1.id, pdev.id]);
+    // "Default" twice before "Default, One"
+    expect(order('workgroups').at(-1)).toBe(dev1.id);
+    // dev2 was never seen
+    expect(order('seen')[0]).toBe(dev1.id);
+    expect(order('seen')[0]).toBe(dev1.id);
   });
 
   it('names a device without a label by its hardware name, a label always first', async () => {
@@ -645,6 +669,7 @@ describe('hub paging', () => {
 
   it('renders a bounded number of candidates however many are loaded, searchable by device ID', async () => {
     const { w, one, pdev } = await deviceWorld({ private: true });
+    w.world.add(pdev);
     const many = Array.from({ length: 25 }, (_, index) => ({
       device_id: `cand-${String(index).padStart(2, '0')}`,
       platform_seq: 2,
@@ -654,14 +679,30 @@ describe('hub paging', () => {
       capacity_low: false,
     }));
     w.client.on(`GET /v1/workgroups/${w.world.defaultWg}/device-candidates`, () => ({ candidates: [] }));
-    w.client.on(`GET /v1/workgroups/${one}/device-candidates`, () => ({ candidates: many, next_before: null }));
+    w.client.on(`GET /v1/workgroups/${one}/device-candidates`, () => ({
+      // the last one is certified in the platform log, so it can be chosen
+      candidates: [...many, { ...many[0]!, device_id: pdev.id }],
+      next_before: null,
+    }));
     mount(w, at, `/o/${w.org}/devices`);
     fireEvent.click(screen.getByTestId('devices.assign.open'));
     fireEvent.change(screen.getByTestId('devices.assign.scope'), { target: { value: one } });
-    await waitFor(() => expect(screen.getAllByTestId('devices.assign.candidate')).toHaveLength(20));
-    expect(screen.getByTestId('devices.assign.candidates.more')).toHaveTextContent('Showing 20 of 25');
-    fireEvent.change(screen.getByTestId('devices.assign.candidates.search'), { target: { value: 'cand-24' } });
+    await waitFor(() => expect(screen.getAllByTestId('devices.assign.candidate')).toHaveLength(10));
+    expect(screen.getByTestId('devices.assign.candidates.more')).toHaveTextContent('Showing 10 of 26');
+    const search = screen.getByTestId('devices.assign.candidates.search');
+    fireEvent.change(search, { target: { value: 'cand-24' } });
     expect(screen.getAllByTestId('devices.assign.candidate').map((row) => row.dataset.device)).toEqual(['cand-24']);
+    expect(screen.queryByTestId('devices.assign.candidates.chosen')).toBeNull();
+    // the chosen device stays named while the search hides it, and stays chosen
+    fireEvent.change(search, { target: { value: pdev.id } });
+    fireEvent.click(within(screen.getByTestId('devices.assign.candidate')).getByRole('radio'));
+    fireEvent.change(search, { target: { value: 'no such device' } });
+    expect(screen.queryAllByTestId('devices.assign.candidate')).toHaveLength(0);
+    expect(screen.getByTestId('devices.assign.candidates.chosen')).toHaveTextContent(
+      `Chosen (1): Device without a name · ID: ${pdev.id}`,
+    );
+    fireEvent.change(search, { target: { value: pdev.id } });
+    expect(within(screen.getByTestId('devices.assign.candidate')).getByRole('radio')).toBeChecked();
   });
 });
 
@@ -809,6 +850,59 @@ describe('admin controls', () => {
     );
   });
 
+  it('orders the open invitations by their workgroups and their expiry', async () => {
+    const { w, one } = await deviceWorld();
+    mount(w, at, `/o/${w.org}/devices`);
+    const add = async (count: number) => {
+      fireEvent.click(await screen.findByTestId('devices.add.submit'));
+      await screen.findByTestId('devices.add.code');
+      fireEvent.click(screen.getByTestId('devices.add.done'));
+      await waitFor(() => expect(screen.getAllByTestId('devices.invites.item')).toHaveLength(count));
+    };
+    fireEvent.click(screen.getByTestId('devices.add.open'));
+    await add(1);
+    fireEvent.click(screen.getByTestId('devices.add.open'));
+    fireEvent.click(screen.getByTestId(`devices.add.wg.${w.world.defaultWg}`));
+    fireEvent.click(screen.getByTestId(`devices.add.wg.${one}`));
+    fireEvent.change(screen.getByTestId('devices.add.expiry'), { target: { value: '72' } });
+    await add(2);
+    const labels = () => screen.getAllByTestId('devices.invites.label').map((node) => node.textContent);
+    // the newest first until a column is chosen
+    expect(labels()).toEqual(['One', 'Default']);
+    const orderBy = (column: string) =>
+      fireEvent.click(
+        screen.getAllByTestId('devices.invites.rows.sort').find((button) => button.dataset.column === column)!,
+      );
+    orderBy('invitation');
+    expect(labels()).toEqual(['Default', 'One']);
+    // the longest valid first
+    orderBy('expires');
+    expect(labels()).toEqual(['One', 'Default']);
+  });
+
+  it('names an open invitation by its workgroups, by "Workgroup" without a name and by none it no longer has', async () => {
+    const { w, one } = await deviceWorld();
+    mount(w, at, `/o/${w.org}/devices`);
+    fireEvent.click(screen.getByTestId('devices.add.open'));
+    fireEvent.click(screen.getByTestId('devices.add.submit'));
+    await screen.findByTestId('devices.add.code');
+    fireEvent.click(screen.getByTestId('devices.add.done'));
+    const text = () => screen.getByTestId('devices.invites.label').textContent;
+    await waitFor(() => expect(text()).toBe('Default'));
+    const entry = orgEntry(w.store.getState().orgs, w.org).log!;
+    const [invite] = [...w.hub.invites.values()];
+    const id = invite!.invite_id;
+    const known = entry.state.invites.get(id)!;
+    const unnamed = await idOf('wg without a name');
+    const show = (invites: typeof entry.state.invites) =>
+      act(() => setLog(w.store, w.org, { ...entry, state: entry.state.with({ invites }) } as never));
+    show(new Map(entry.state.invites).set(id, { ...known, wgs: { [one]: 'device', [unnamed]: 'device' } }));
+    expect(text()).toBe('One, Workgroup');
+    // a newer log that no longer holds it: the list still shows the row until it is read again
+    show(new Map([...entry.state.invites].filter(([other]) => other !== id)));
+    expect(text()).toBe('Not assigned to a workgroup');
+  });
+
   it('invites devices only once a workgroup is unlocked, but assigns to every workgroup (ADR-058)', async () => {
     const { w, one } = await deviceWorld({ private: true });
     w.store.update('orgs', (orgs) => ({
@@ -821,7 +915,7 @@ describe('admin controls', () => {
     expect(screen.getByTestId('devices.add.submit')).toBeDisabled();
     fireEvent.click(screen.getByTestId('devices.add.cancel'));
     fireEvent.click(screen.getByTestId('devices.assign.open'));
-    const choices = within(screen.getByTestId('devices.assign.wg')).getAllByRole('option');
+    const choices = within(screen.getByTestId('devices.assign.scope')).getAllByRole('option');
     expect(choices.map((option) => (option as HTMLOptionElement).value)).toEqual([w.world.defaultWg, one]);
     expect(screen.getByTestId('devices.assign')).toHaveTextContent('The device can then run tasks of this workgroup.');
     fireEvent.click(screen.getByTestId('devices.assign.cancel'));
@@ -872,7 +966,7 @@ describe('assigning', () => {
     expect(bad).toHaveTextContent('Offline');
     expect(within(bad!).getByRole('radio')).toBeDisabled();
     expect(within(bad!).getByTestId('devices.assign.candidate.low')).toHaveTextContent(/^VM starts queued$/);
-    expect(within(good!).getByTestId('devices.assign.candidate.low')).toHaveTextContent('All VM places promised');
+    expect(within(good!).getByTestId('devices.assign.candidate.low')).toHaveTextContent('All memory for VMs promised');
     expect(good).toHaveTextContent('0 of 8 GiB memory in use');
     expect(within(good!).getByRole('radio')).not.toBeChecked();
     expect(screen.getByTestId('devices.assign.confirm')).toBeDisabled();
@@ -929,8 +1023,6 @@ describe('assigning', () => {
 const BUSY = {
   vm_memory_budget_mib: 499_712,
   vm_memory_used_mib: 234_496,
-  vm_slots_total: 59,
-  vm_slots_free: 31,
   pool_ready: 0,
   cpus: 36,
   memory_total_mib: 524_288,
@@ -938,7 +1030,7 @@ const BUSY = {
 };
 
 /** The hub's figures of a capacity (`Capacity.fields`), written out per case: the client computes none of them. */
-type Served = Pick<HubDevice, 'capacity_low' | 'memory_use' | 'load' | 'session_limit'> & {
+type Served = Pick<HubDevice, 'capacity_low' | 'memory_use' | 'load'> & {
   readonly capacity_reasons: readonly string[];
 };
 type Load = NonNullable<HubDevice['load']>;
@@ -959,10 +1051,9 @@ const BUSY_SERVED: Served = {
   capacity_reasons: [],
   memory_use: { ...BUSY_MEMORY, short: false },
   load: loadOf(100, 47),
-  session_limit: null,
 };
 /** The same host with less than a tenth of its memory free: the warning names the memory. */
-const TIGHT = { ...BUSY, vm_slots_free: 0, memory_free_mib: 40_000 };
+const TIGHT = { ...BUSY, memory_free_mib: 40_000 };
 const TIGHT_SERVED: Served = {
   ...BUSY_SERVED,
   capacity_low: true,
@@ -970,20 +1061,19 @@ const TIGHT_SERVED: Served = {
   memory_use: { ...BUSY_MEMORY, short: true },
   load: loadOf(6, 92),
 };
-/** The figures of `BUSY_SERVED` with the reasons the hub names: its memory short exactly by the really free memory or
- *  the slots (the hub's `memory_use.short`). */
+/** The figures of `BUSY_SERVED` with the reasons the hub names: its memory short exactly by the really free memory
+ *  (the hub's `memory_use.short`). */
 const byReasons = (reasons: readonly string[]): Served => ({
   ...BUSY_SERVED,
   capacity_low: reasons.length > 0,
   capacity_reasons: reasons,
-  memory_use: { ...BUSY_MEMORY, short: reasons.includes('memory') || reasons.includes('slots') },
+  memory_use: { ...BUSY_MEMORY, short: reasons.includes('memory') },
 });
 const OLD_RUNNER_SERVED: Served = {
   capacity_low: true,
-  capacity_reasons: ['slots'],
-  memory_use: { used_mib: 0, budget_mib: 8192, share: 0, short: true, low_below_mib: 819.2 },
+  capacity_reasons: ['unreported'],
+  memory_use: { used_mib: 0, budget_mib: 8192, share: 0, short: false, low_below_mib: 819.2 },
   load: null,
-  session_limit: null,
 };
 
 describe('the load score with its two bars, and the reason of the warning (E-71, DEVICE-CPU)', () => {
@@ -1005,8 +1095,8 @@ describe('the load score with its two bars, and the reason of the warning (E-71,
     // the hub tests produce these rows and the agent tool prints them (one rule, one presentation each)
     const [busy, both, calm, old] = FIGURE_ROWS;
     const texts = async (row: HubDevice) => {
-      const { capacity_low, capacity_reasons, memory_use, load, session_limit } = row;
-      const served = { capacity_low, capacity_reasons: capacity_reasons ?? [], memory_use, load, session_limit };
+      const { capacity_low, capacity_reasons, memory_use, load } = row;
+      const served = { capacity_low, capacity_reasons: capacity_reasons ?? [], memory_use, load };
       cleanup();
       const node = await shown(row.capacity, served);
       const badge = within(node).queryByTestId('devices.item.capacity-low');
@@ -1048,15 +1138,15 @@ describe('the load score with its two bars, and the reason of the warning (E-71,
       badge: null,
       reasons: null,
     });
-    // an older runner: no load measurement (a dash) and low by its VM slots, named in the badge (CAPACITY-STATE)
+    // an older runner: no load measurement (a dash) and no free memory reported, which the badge says (VM-SLOTS)
     expect(await texts(old!)).toEqual({
       load: 'Load –',
       cpu: null,
       ram: null,
       memory: '32 of 32 GiB memory in use',
-      short: 'true',
-      badge: 'Capacity low: VM places',
-      reasons: 'slots',
+      short: 'false',
+      badge: 'Free memory not reported',
+      reasons: 'unreported',
     });
   });
 
@@ -1182,8 +1272,14 @@ describe('the load score with its two bars, and the reason of the warning (E-71,
     expect(sheet).toHaveAccessibleName('What is short');
     const text = screen.getByTestId('devices.item.capacity-low.why.text');
     expect(text).toHaveTextContent('The hub names what is short of the room for a new VM');
-    // the rule no longer names the CPU: the load is no reason of the warning (E-71)
-    expect(text).not.toHaveTextContent(/CPU/);
+    // the CPU is no reason of the warning (E-71); the rule names it only for where new sessions go
+    // a running VM is joined first; a strained device is chosen only without another one (ADR-3028)
+    expect(text).toHaveTextContent(
+      'a new session goes to a device where it joins a running VM of its workgroup, and only without one to a device with room for a new VM',
+    );
+    expect(text).toHaveTextContent('short of memory, CPU or disk takes the session only when no other is left');
+    expect(text).toHaveTextContent('enough free memory counts first, then enough disk, then the shorter queue');
+    expect(text.textContent!.match(/CPU/g)).toHaveLength(1);
     expect(screen.queryByTestId('devices.capacity-low.why.cpu')).toBeNull();
     expect(screen.getByTestId('devices.capacity-low.why.memory')).toHaveTextContent(
       'Memory: 39.1 of 488 GiB free for new VMs, less than 10 % (48.8 GiB) – low.',
@@ -1193,22 +1289,11 @@ describe('the load score with its two bars, and the reason of the warning (E-71,
     expect(screen.queryByTestId('devices.item.capacity-low.why.sheet')).toBeNull();
   });
 
-  it('reads a row that still names the removed reason `cpu` without it', async () => {
-    const row = await shown(TIGHT, { ...TIGHT_SERVED, capacity_reasons: ['cpu', 'memory'] });
+  it('reads a row that still names the removed reasons `cpu` and `slots` without them', async () => {
+    const row = await shown(TIGHT, { ...TIGHT_SERVED, capacity_reasons: ['cpu', 'memory', 'slots'] });
     const badge = within(row).getByTestId('devices.item.capacity-low');
     expect(badge).toHaveTextContent(/^Capacity low: memory$/);
     expect(badge).toHaveAttribute('data-reasons', 'memory');
-  });
-
-  it('joins two reasons of the host in one "Capacity low: …"', async () => {
-    // the contract allows every list of the four reasons (`capacity_reasons`, CAPACITY-STATE). Today's hub names
-    // `slots` only for a runner that reports no free memory and then nothing else; a list with both is read all the same
-    const row = await shown(TIGHT, ['memory', 'slots']);
-    const badge = within(row).getByTestId('devices.item.capacity-low');
-    expect(badge).toHaveTextContent(/^Capacity low: memory and VM places$/);
-    expect(badge).toHaveAttribute('data-reasons', 'memory slots');
-    expect(badge).toHaveAttribute('data-tone', 'bad');
-    expect(within(row).getByRole('button', { name: 'Why “Capacity low: memory and VM places”' })).toBeVisible();
   });
 
   it('keeps the open (i) when a poll ends the warning, then gives the focus to the device row', async () => {
@@ -1284,18 +1369,19 @@ describe('the load score with its two bars, and the reason of the warning (E-71,
     expect(within(row).getByTestId('devices.item.memory')).toHaveAttribute('data-short', 'true');
   });
 
-  it('keeps the memory bar and the plain badge for a runner that reports neither input', async () => {
-    const row = await shown({ ...CAPACITY, vm_slots_free: 0, cpus: 8 }, OLD_RUNNER_SERVED);
+  it('says that a runner reports no free memory, amber, and calls nothing short', async () => {
+    const row = await shown({ ...CAPACITY, cpus: 8 }, OLD_RUNNER_SERVED);
     expect(within(row).queryByTestId('devices.item.cpu')).toBeNull();
-    expect(within(row).getByTestId('devices.item.memory')).toHaveAttribute('data-short', 'true');
+    expect(within(row).getByTestId('devices.item.memory')).toHaveAttribute('data-short', 'false');
     expect(within(row).queryByTestId('devices.item.memory.promise')).toBeNull();
     expect(within(row).getByTestId('devices.item.details')).toHaveTextContent('CPUs: 8');
     const badge = within(row).getByTestId('devices.item.capacity-low');
-    expect(badge).toHaveTextContent(/^Capacity low: VM places$/);
-    expect(badge).toHaveAttribute('data-reasons', 'slots');
+    expect(badge).toHaveTextContent(/^Free memory not reported$/);
+    expect(badge).toHaveAttribute('data-reasons', 'unreported');
+    expect(badge).toHaveAttribute('data-tone', 'warn');
     fireEvent.click(within(row).getByTestId('devices.item.capacity-low.why'));
     expect(screen.getByTestId('devices.capacity-low.why.unknown')).toHaveTextContent(
-      'does not report its free memory yet',
+      'has not reported its free memory',
     );
     expect(screen.queryByTestId('devices.capacity-low.why.cpu')).toBeNull();
     expect(screen.queryByTestId('devices.capacity-low.why.memory')).toBeNull();
@@ -1305,7 +1391,7 @@ describe('the load score with its two bars, and the reason of the warning (E-71,
   it('says that the warning ended, not the old reason, when a poll ends it for such a runner while the (i) is open', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const { w, devices } = await deviceWorld({ as: 'bob' });
-    devices[0] = hubRow(w.others.dev1.id, { capacity: { ...CAPACITY, vm_slots_free: 0 }, ...OLD_RUNNER_SERVED });
+    devices[0] = hubRow(w.others.dev1.id, { capacity: { ...CAPACITY }, ...OLD_RUNNER_SERVED });
     mount(w, at, `/o/${w.org}/devices`);
     await waitFor(() => expect(within(item(w.others.dev1.id)).getByTestId('devices.item.capacity-low')).toBeVisible());
     fireEvent.click(within(item(w.others.dev1.id)).getByTestId('devices.item.capacity-low.why'));
@@ -1327,11 +1413,11 @@ describe('the load score with its two bars, and the reason of the warning (E-71,
 const M6 = (m6Fixture as { devices: HubDevice[] }).devices[0]!;
 
 /** The hub's figures of the M6 as its fixture serves them (`Capacity.fields`), for the reasons of `row`: the memory
- *  short exactly by the really free memory or the slots (a hub that names no reasons: by its warning), and the load of
- *  the fixture. The test builds these rows by the hub's rule; the client itself computes none of them. */
+ *  short exactly by the really free memory (a hub that names no reasons: by its warning), and the load of the
+ *  fixture. The test builds these rows by the hub's rule; the client itself computes none of them. */
 function m6Served(row: Partial<HubDevice>): Pick<HubDevice, 'memory_use' | 'load'> {
   const reasons = row.capacity_reasons ?? null;
-  const short = reasons === null ? row.capacity_low === true : reasons.includes('memory') || reasons.includes('slots');
+  const short = reasons === null ? row.capacity_low === true : reasons.includes('memory');
   return { memory_use: { ...M6.memory_use, short }, load: M6.load };
 }
 
@@ -1386,7 +1472,7 @@ describe('what is short, with its numbers (CAPACITY-STATE)', () => {
     expect(line('memory').textContent).toContain('10\u00a0%');
   });
 
-  it('says that every VM place is promised while the RAM is free', async () => {
+  it('says that all memory for VMs is promised while the RAM is free', async () => {
     const capacity = {
       ...M6.capacity,
       memory_free_mib: 0,
@@ -1397,11 +1483,11 @@ describe('what is short, with its numbers (CAPACITY-STATE)', () => {
     const row = await card({ capacity, capacity_low: true, capacity_reasons: ['promised'] });
     expect(within(row).getByTestId('devices.item.memory')).toHaveAttribute('data-short', 'false');
     const badge = within(row).getByTestId('devices.item.capacity-low');
-    expect(badge).toHaveTextContent(/^All VM places promised$/);
+    expect(badge).toHaveTextContent(/^All memory for VMs promised$/);
     expect(badge).toHaveAttribute('data-tone', 'warn');
     const line = why(row);
     expect(line('promised')).toHaveTextContent(
-      'Promises: 56 of at most 56 GiB promised to VMs, 0 GiB left for new VMs, less than 10 % (2.8 GiB) – all VM places promised.',
+      'Promises: 56 of at most 56 GiB promised to VMs, 0 GiB left for new VMs, less than 10 % (2.8 GiB) – all memory for VMs promised.',
     );
     expect(screen.queryByTestId('devices.capacity-low.why.queued')).toBeNull();
   });
@@ -1439,7 +1525,7 @@ describe('what is short, with its numbers (CAPACITY-STATE)', () => {
     const capacity = { ...M6.capacity, memory_free_mib: 0, memory_measured_free_mib: 1024 };
     const row = await card({ capacity, capacity_low: true, capacity_reasons: ['memory', 'promised'] });
     expect(within(row).getByTestId('devices.item.capacity-low')).toHaveTextContent(
-      /^Capacity low: memory · All VM places promised$/,
+      /^Capacity low: memory · All memory for VMs promised$/,
     );
   });
 
@@ -1557,14 +1643,10 @@ describe('the whole organization (ADR-075)', () => {
         disk_free_mib: 102912,
         vms_running: 2,
         sessions_active: 4,
-        sessions_per_vm: 16,
-        vms_max: 0,
       },
-      // the hub's session limit per VM of that capacity
-      session_limit: 16,
     });
     devices[1] = hubRow(w.others.dev2.id, {
-      capacity: { ...CAPACITY, sessions_per_vm: 0, vms_max: 4 },
+      capacity: { ...CAPACITY },
     });
     await w.world.batch(w.others.ada, [{ type: 'device_assign_org', device: dev1.id }]);
     await w.sync();
@@ -1575,14 +1657,7 @@ describe('the whole organization (ADR-075)', () => {
     expect(item(w.others.dev2.id)).toHaveAttribute('data-assigned-org', 'false');
     expect(within(row).getByTestId('devices.item.org')).toHaveTextContent('Whole organization');
     const details = within(row).getByTestId('devices.item.details');
-    for (const text of [
-      'CPUs: 8',
-      'Free disk: 100.5 GiB',
-      'Running VMs: 2',
-      'Active sessions: 4',
-      'Sessions per VM: up to 16',
-      'VMs: as many as the memory allows',
-    ]) {
+    for (const text of ['CPUs: 8', 'Free disk: 100.5 GiB', 'Running VMs: 2', 'Active sessions: 4']) {
       expect(details).toHaveTextContent(text);
     }
     // the installed memory stands beside the memory bar (8 of its 16 GiB above the reserve), not in the details
@@ -1594,8 +1669,8 @@ describe('the whole organization (ADR-075)', () => {
     expect(within(row).getByTestId('devices.item.vms-toggle')).toHaveTextContent('VMs of your workgroups (0)');
     expect(screen.queryByTestId('devices.vm')).toBeNull();
     const other = item(w.others.dev2.id);
-    expect(within(other).getByTestId('devices.item.details')).toHaveTextContent('Sessions per VM: no limit');
-    expect(within(other).getByTestId('devices.item.details')).toHaveTextContent('VMs: up to 4');
+    // no number of VM places and no sessions per VM on any card (VM-SLOTS)
+    expect(details).not.toHaveTextContent(/per VM|VMs: (up|as)/);
     expect(within(other).queryByTestId('devices.item.memory.reserve')).toBeNull();
     expect(screen.queryByTestId('devices.unassign-org')).toBeNull();
     expect(screen.queryByTestId('devices.item.assign-org')).toBeNull();

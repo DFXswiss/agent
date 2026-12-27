@@ -209,6 +209,22 @@ def test_con02_platform_log_valid() -> None:
         assert state.platform_access(case["org"], case["private"]) is case["access"]
 
 
+def test_a_device_certified_with_three_counters_verifies() -> None:
+    """Both forms of the signed capacity verify: the former one with the slot counters in the log above, the one
+    without them here; a mixed form is refused (contracts/changes/VM-SLOTS.md)."""
+    data = load("platform-log")
+    three = data["three_counters"]
+    log = platform.verify_platform_log(three["entries"], data["root"])
+    assert [{"seq": s.seq, "hash": s.head} for s in log.states] == three["heads"]
+    assert [s.projection() for s in log.states] == three["projections"]
+    now = {"vm_memory_budget_mib", "vm_memory_used_mib", "pool_ready"}
+    assert set(cast(dict[str, Any], log.entries[2]["body"])["capacity"]) == now
+    former = cast(dict[str, Any], data["logs"]["platform"][2]["body"])["capacity"]
+    assert set(former) == now | {"vm_slots_total", "vm_slots_free"}
+    refused = {case["name"]: case["error"] for case in data["invalid"]}
+    assert refused["certify_capacity_total_only"] == refused["certify_capacity_free_only"] == "header_invalid"
+
+
 def test_con02_rotation_cases_and_batches() -> None:
     data = load("log-rotation")
     ctx = context(data)

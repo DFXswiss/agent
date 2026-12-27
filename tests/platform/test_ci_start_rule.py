@@ -147,9 +147,9 @@ results of the heavy tests (ADR-2559) and the records of the head through the AP
 `release gate`, which main's ruleset requires, with every item in its run's job summary (a former
 `release gate / <item>` status already on a head is kept up to date)."""
 HEAVY_CHECK_FILE = "platform-heavy-results-check.yml"
-"""ADR-2559: the heavy results check of the release pull request develop -> staging. A person starts it; it reads the
-result file at the head and posts the status `heavy results check`, which no ruleset requires. It is pinned whole
-(`CONTROL_FILE_PINS`)."""
+"""ADR-2559: the heavy results check of the release pull request develop -> staging once more. A person starts it; it
+reads the result file at the head and posts the status `heavy results check`, which no ruleset requires and which the
+push run of develop posts by itself. It is pinned whole (`CONTROL_FILE_PINS`)."""
 CONTROL = frozenset({"platform-release-source.yml", "auto-release-pr.yaml", RELEASE_GATE_FILE})
 """Control workflows: no build and no test; their triggers and jobs are pinned exactly (`CONTROL_PINS`). The A38 guard
 (`a38-guard.yml`) and its release signal (`a38-pr-event.yml`) are no workflows of this repository any more: the approval
@@ -167,15 +167,15 @@ CONTROL_PINS = {
 runner or job fails until the owner's rule covers it and the pin is updated here."""
 CONTROL_SCRIPTS = {
     "scripts/release-ancestry.sh": "4c4beee89914e9cf149ad5b603d83dfab8402876c178db0bc32a364779b54d6c",
-    "scripts/heavy_results_check.py": "dac67212cc70c50c06a79a854fcc00395d93f535fcf6ea2ba9608b7d9479e2e9",
+    "scripts/heavy_results_check.py": "c4ff91e3555463d9f721cff351f93f0d8410f60d9ab5fbc1271522754cce6a27",
     "scripts/heavy_tests.py": "d74b82d9a50aa4b4917fe19ea4145044f6aa40dede17d17a6d3ef361e79f4b77",
     "scripts/last_test_results.py": "a2cc68ea5f1d878bfadb001751a3c13ef23bfdedb8e43b0f57815eab01720e0b",
     "scripts/list_entries.py": "2af739d52257af514aa60af42dbd1c3055983dba34f7cf82ce0f29a9acf11cdb",
     "scripts/measure_response_time.py": "e2b0fea77b1b418610f8cc5fdcec6255e2046bbc77409070cd516ff050ba0a66",
-    "scripts/response_times.py": "3c8208ca6b14f65daf486f0e862de90b056ec1ad497676ed5d27e01ed1984c38",
-    "scripts/response_times_check.py": "596dcfb8950e87a53fe486503a56ddcbebb662c00ff38f740607b36659027464",
+    "scripts/response_times.py": "2e85460fcae9de3700383f860926955c1b7b25c5f6937f57f9a25482c33b7d82",
+    "scripts/response_times_check.py": "61ae1e3c4d911c07d3118558f71c592c73cc4558bc0e4a9e0fbabe33c3b16593",
     "scripts/response_times_recorder.py": "29c0dc827adfc8fdb1283a9217da2361bede03b558ce17805e19436963decbb2",
-    "tests/platform/hub_call_inventory.py": "a2c7f131311035e4c2af899f091b4d363050bab5eb095dad7fb5cdc5d29e317f",
+    "tests/platform/hub_call_inventory.py": "8d8ee7e8d92ad339f0bf4b65df84bed44cab756d20d14119bd1e8b241665190e",
 }
 """SHA-256 of every repository script a control job runs, and of every script such a script names (Review 2 of #895):
 the pin of `CONTROL_PINS` covers the workflow file, not the script a control job runs from the pull request's head, so
@@ -204,8 +204,8 @@ CONTROL_FILE_PINS = {
     f"{WF}ci-cancel-platform-pr-check.yml": "efce5080f7d673c84c2d7a54b20146a6c45ee59a104abdda0c07023d1c7f1d87",
     f"{WF}ci-cancel-nothing.yml": "b14273d0af1bed28f763d0c98775c3f74dac1c1167a6db25c1655c0bc8b91a52",
     f"{WF}platform-release-source.yml": "57a715fc4cce8878337c4c01efe3e83272fbc3c88e9581af4b444413486efff8",
-    f"{WF}{RELEASE_GATE_FILE}": "fde20852a010134f629b67a7309fac28147f3cccc0ad2b79de457a4736452bd6",
-    f"{WF}{HEAVY_CHECK_FILE}": "ca53e60fe493f4f455df0bd0e4c4047d0baf69d756ea732b987e6e9a527bb321",
+    f"{WF}{RELEASE_GATE_FILE}": "f6895396e6b1ba171d883a077a311f41062a50622fe1a82aa8316d4c1af7474d",
+    f"{WF}{HEAVY_CHECK_FILE}": "c6a1cf8fc2b50582d081dc885aa63c4fb98a56c01f06553bcd82bb7b656606c5",
     "examples/a38-guard.yml": "1b447fbacd6c65908fcbd2cd3111800fa4661ee8aa28a19946f9e54be1aebef6",
     "examples/a38-pr-event.yml": "5fc82bf9d7abc319af7aae11bfa161c58d3bc026ca7f64423048dc64182c979a",
 }
@@ -1499,9 +1499,25 @@ def _light_job_breaches(where: str, job: dict[str, Any], condition: str) -> list
     for index, step in enumerate(steps[1:], start=1):
         if index == len(steps) - 1 and final is not None and step == final:
             continue
+        if _lists_step(where, steps, index):
+            continue
         if "if" in step and runs_after_failure(step["if"]):
             found.append(f"{where}: step {index} runs after a failure ({step.get('if')!r})")
     return found
+
+
+def _lists_step(where: str, steps: list[dict[str, Any]], index: int) -> bool:
+    """Whether this is the step of the two lists (ADR-2559, amendment of 2026-12-27) in its one place, with exactly its
+    condition. That condition needs the static checks to have passed, and they have no condition of their own, so none
+    of this runs after a failed head check."""
+    step, static = steps[index], [step for step in steps[:index] if step.get("id") == "static"]
+    return (
+        where == "platform-pr-check.yml/platform"
+        and index == len(steps) - 3
+        and step.get("name") == dispatch_status.LISTS_STEP
+        and step.get("if") == dispatch_status.LISTS_CONDITION
+        and [set(checks) for checks in static] == [{"name", "id", "run"}]
+    )
 
 
 def _light_final(where: str) -> dict[str, Any] | None:
@@ -1523,6 +1539,33 @@ FINAL_STEP_EDITS: tuple[tuple[str, Any], ...] = (
 )
 """Changes of the one step a light job may run after a failure (ADR-2111): each is a breach, since the step is allowed
 only exactly as pinned and only as the last step."""
+
+
+def _of(steps: list[dict[str, Any]], key: str, value: str) -> dict[str, Any]:
+    [found] = [step for step in steps if step.get(key) == value]
+    return found
+
+
+@pytest.mark.parametrize(
+    "edit",
+    [
+        lambda steps: steps[-3].update({"if": "${{ !cancelled() }}"}),
+        lambda steps: steps[-3].update({"name": "other"}),
+        lambda steps: steps.insert(1, steps.pop(-3)),
+        lambda steps: _of(steps, "id", "static").update({"if": "always()"}),
+        lambda steps: _of(steps, "id", "static").update({"continue-on-error": True}),
+        lambda steps: steps.insert(1, {"id": "static", "run": "true"}),
+    ],
+    ids=["any-failure", "other-step", "before-the-checks", "static-always", "static-may-fail", "two-static"],
+)
+def test_the_step_of_the_two_lists_runs_after_a_failed_test_only_exactly_as_pinned(edit: Any) -> None:
+    workflows = committed()
+    where = "platform-pr-check.yml/platform"
+    job = workflows["platform-pr-check.yml"]["jobs"]["platform"]
+    assert job["steps"][-3]["name"] == dispatch_status.LISTS_STEP
+    assert _light_job_breaches(where, job, light_condition(where)) == []
+    edit(job["steps"])
+    assert any("runs after a failure" in line for line in _light_job_breaches(where, job, light_condition(where)))
 
 
 @pytest.mark.parametrize(("name", "job"), sorted(LIGHT_JOBS & set(dispatch_status.LIGHT_CONTEXTS)))
@@ -6226,7 +6269,7 @@ CI_START_SENTENCES: dict[str, tuple[str, ...]] = {
 }
 """The CI start rule itself, pinned word for word in CONTRIBUTING and the ADR's summary: the label `ci` does not lift
 the gate, a new commit voids it, a draft also needs `ci`, heavy suites only by hand, a newer commit cancels the older
-one apart from the four cases of the cancellers' limits, and the release pull requests and the pull request of a
+one apart from the five cases of the cancellers' limits, and the release pull requests and the pull request of a
 measuring run (ADR-2852) are the two exceptions to the Review 1 hold."""
 EXCEPTION_WRONG = (
     "The only exception: the bot-opened",
@@ -7456,6 +7499,9 @@ def test_the_part_platform_runs_the_static_checks_and_platform_static_none() -> 
     assert platform[at - 1] == {"run": 'python3 -m pip install -q -e ".[platform,platform-test,login]"'}
     assert platform[at + 1]["name"] == "The fast consistency tests of the platform"
     assert [step.get("uses") for step in platform[at + 2 : at + 4]] == [CACHE_SAVE_ACTION, CACHE_SAVE_ACTION]
+    # after the saves, so that an old row on develop costs no later run its cache
+    assert platform[at + 4]["name"] == dispatch_status.LISTS_STEP
+    assert at + 5 == len(platform) - 2
     assert platform[-2]["name"] == "The time of this part"
     assert platform[-1] == dispatch_status.light_final("platform-pr-check.yml", "platform")
     assert [step for step in platform if "uses" in step and step["uses"] == SETUP_NODE_ACTION] == []

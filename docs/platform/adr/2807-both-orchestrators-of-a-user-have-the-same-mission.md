@@ -65,6 +65,11 @@ With write rights such a text could do harm, so the bound does not rest on the m
 - **What remains.**
   A deceived orchestrator could write a wrong or unwanted comment or issue, also one that carries text it read elsewhere into a public repository, or give a task a wrong prompt.
   The rules forbid carrying private content into another repository, no check can prove it, and the audit names each write.
+  It could also carry private text out in the address of a page it opens in the platform browser (`browser.open`, `browser_navigate`, `browser_tabs`: any http or https address of at most 4,096 characters) or in the words of a web search (`WebSearch`, where the session's model access offers it).
+  The profile allows both, because the orchestrator reads pages ([ADR-912](912-orchestrator-reads-code-and-web-pages.md)), and no check looks at what an address or a search carries.
+  What limits it: without the right `browser.input` it cannot click, type, submit, upload or run a script in a page, and the browser is a fresh VM without the user's sign-ins.
+  The task's record keeps each call afterwards, an address with its first 2,048 characters and a search with its first line of at most 256.
+  What does not limit it: the record stops nothing and may show a long text cut, and the rules on private content name comments and issues of other repositories, not addresses and searches.
   It could also write a standing instruction, the mission text, the repository list or the state (`mission instructions add`, `mission set`, `mission repositories add`).
   Such a write outlives the session and reaches the user's other orchestrator, which takes a stored standing instruction for an order of the user.
   The rules let it store as a standing instruction only what the user said in a prompt; no check can prove it, and no confirmation of the user comes first.
@@ -87,6 +92,21 @@ With write rights such a text could do harm, so the bound does not rest on the m
   So a user who only opened the page gets no passes and pays for none.
 - There is no feature switch for this: the watched task itself is the start, and `mission passes pause` stops the passes at any time.
 - Follow-up: a stored mission record starts the schedule as well, and the page "Orchestrator" shows the state and the cost of the passes.
+
+### 6. A pass that goes on after a pause for the model quota (2026-12-27)
+
+- The model quota can suspend the hosted orchestrator in the middle of a pass; the claim expires after 45 minutes, and another orchestrator may take it before the session goes on.
+- The session then runs `mission claim take` first and ends the pass without a further write when another orchestrator holds the claim (`409 claim_held`).
+  While nobody holds it, the command takes it, and while the session still holds it, the command renews it; so no other orchestrator starts passes next to the resumed one.
+  The prompt of the pass (`agent_hub.orchestration.delivery`) and the topic `hosted-orchestrator` say so.
+- The hub does not take the claim for a working session: the sweep only renews one that has not expired (`agent_hub.orchestration.passes`), and it takes the claim only with a new pass, which it never orders while the session works.
+- This is a rule for the session, and the hub does not enforce it: a session that ignores it can write on a task or a pull request nobody leads.
+- The hub does enforce the lead of a task and of a pull request on every write whose target it sees in the clear, before the write and again in its transaction, so such a write on what another orchestrator leads is refused in this case too.
+- What remains: the parameters of a GitHub operation of the hosted orchestrator's session, such as a comment or a change of a pull request, are sealed for the hub.
+  It cannot tell which pull request they name and refuses none of them for a lead; there only the session's rules hold, which tell it to leave alone what another orchestrator leads.
+- Why the hub does not refuse by the claim: it cannot tell a person's turn from the turn of a pass reliably.
+  A Telegram text of the user is signed with the key of the orchestrator's agent, a prompt over the relay can arrive before the device's report of that turn, and text typed while the session works makes no transition.
+  A refusal would therefore also hit what the person has just ordered, which weighs more than a rare second write of a pass.
 
 ## Consequences
 

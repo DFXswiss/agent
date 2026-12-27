@@ -423,6 +423,11 @@ def test_clean_reviews_wait_for_the_checks_and_close_once() -> None:
     asked = step(facts(**reviewed, ci="none"), waiting, machine.CHECKS_WAIT + timedelta(seconds=1))
     assert asked.order is not None
     assert (asked.order.kind, asked.order.reason) == ("ask", "checks")
+    # a fork's head, whose light checks the hub never starts: the reason stands, without a limit and without a job
+    fork = facts(**reviewed, ci="none", wait=(machine.FORK_HEAD, None, ()))
+    named = step(fork, waiting, machine.CHECKS_WAIT * 2)
+    assert (named.step, named.wait_reason, named.order) == ("checks", "fork_head", None)
+    assert step(fork, named, machine.CHECKS_WAIT * 9) == named
     closing = step(facts(**reviewed, ci="success"), waiting)
     assert closing.order is not None
     assert (closing.step, closing.closed_head, closing.order.kind, closing.order.comments) == (
@@ -434,6 +439,55 @@ def test_clean_reviews_wait_for_the_checks_and_close_once() -> None:
     done = step(facts(**reviewed, ci="success"), delivered(closing))
     assert (done.step, done.order) == ("done", delivered(closing).order)
     assert step(facts(**reviewed, ci="success"), done) == done  # one closing comment per head
+
+
+def _on_a_fork(**changes: object) -> Facts:
+    """A fork's head with both reviews clean, whose light workflows have no run unless `changes` say otherwise."""
+    waits: dict[str, object] = {"ci": "pending", "wait": (machine.FORK_HEAD, None, ())}
+    return facts(review1=clean(1), review2=clean(2), **{**waits, **changes})
+
+
+def test_the_wait_for_the_checks_of_a_fork_s_head_starts_with_their_run() -> None:
+    late = machine.CHECKS_WAIT * 3
+    named = step(_on_a_fork(), step(_on_a_fork(), State()), late)
+    assert (named.wait_reason, named.fork_wait, named.order) == ("fork_head", True, None)
+    assert State.of(named.json(NOW)) == named  # the wait outlives the pass
+    running = _on_a_fork(wait=(machine.CHECKS_PENDING, None, ()))
+    began = step(running, named, late)
+    assert (began.wait_reason, began.fork_wait, began.since, began.order) == ("checks_pending", False, NOW + late, None)
+    assert step(running, began, late + machine.CHECKS_WAIT) == began
+    asked = step(running, began, late + machine.CHECKS_WAIT + timedelta(seconds=1)).order
+    assert asked is not None
+    assert (asked.kind, asked.reason) == ("ask", "checks")
+
+
+def test_a_pass_without_facts_never_ends_the_wait_of_a_fork_s_head() -> None:
+    late = machine.CHECKS_WAIT * 3
+    named = step(_on_a_fork(), State())
+    unread = step(_on_a_fork(wait=("read_throttled", None, ())), named, late)
+    assert (unread.step, unread.wait_reason, unread.fork_wait, unread.order) == ("checks", "read_throttled", True, None)
+    # a turn of the session names its own reason meanwhile
+    turned = step(_on_a_fork(turn_ended=False), unread, late)
+    assert (turned.wait_reason, turned.fork_wait, turned.order) == ("turn_open", True, None)
+    again = step(_on_a_fork(), turned, late)
+    assert (again.wait_reason, again.order) == ("fork_head", None)
+    moved = step(facts(head="9" * 40), again, late)
+    assert (moved.step, moved.head, moved.fork_wait) == ("review_1", "9" * 40, False)  # a new head starts over
+
+
+@pytest.mark.parametrize("reason", ["read_throttled", machine.CHECKS_PENDING])
+def test_a_fork_s_wait_stored_before_its_field_is_kept(reason: str) -> None:
+    """The first pass after the deployment asks nobody, whether it reads no facts or the first run."""
+    late = machine.CHECKS_WAIT * 3
+    stored = {key: value for key, value in step(_on_a_fork(), State()).json(NOW).items() if key != "fork_wait"}
+    first = step(_on_a_fork(wait=(reason, None, ())), State.of(stored), late)
+    assert (first.step, first.wait_reason, first.order) == ("checks", reason, None)
+    assert first.fork_wait == (reason == "read_throttled")
+    # any other wait of that time keeps its limit
+    other = State.of({**stored, "wait_reason": machine.LIGHT_MISSING})
+    asked = step(_on_a_fork(wait=("read_throttled", None, ())), other, late).order
+    assert asked is not None
+    assert (asked.kind, asked.reason) == ("ask", "checks")
 
 
 def test_red_checks_are_fixed_once_per_head() -> None:

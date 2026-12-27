@@ -76,4 +76,6 @@ Ignoring a failure your own change causes is a defect that holds the merge.
 It needs every row of both lists renewed within the last 72 hours, without a margin, and every run green.
 Only an ignored row holds nothing back until its time.
 It starts nothing itself: rows no pull request renewed are run and measured one by one.
+A repository may judge both lists early, as a light check on every pull request and on `develop`.
+There a red, old or missing row holds `develop` -> `staging`, your pull request one it lacks, enters red or sets back.
 <!-- for end -->

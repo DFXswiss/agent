@@ -313,6 +313,7 @@
   "tree.found.driver_waits_checks_pending": "Waits for running checks",
   "tree.found.driver_waits_checks_held": "Waits: checks are neither green nor red",
   "tree.found.driver_waits_light_missing": "Waits for the start of the light checks",
+  "tree.found.driver_waits_fork_head": "Light checks never start: the branch is in a fork",
   "tree.found.driver_waits_auto_fix": "Waits for the automatic fix of the conflict",
   "tree.found.driver_waits_conflict_list": "Waits for the list of the files in conflict",
   "tree.found.driver_waits_rerun_pending": "Waits for the second run of the checks",

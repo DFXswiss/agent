@@ -202,7 +202,7 @@ describe('the deploy targets section', () => {
     show(t, true, [t.me.id, ...others]);
     await waitFor(() => expect(screen.getByTestId('release.targets.empty')).toBeVisible());
     // more members than the picker shows: a search field and the note how many there are
-    expect(screen.getAllByTestId('release.targets.field.ask')).toHaveLength(20);
+    expect(screen.getAllByTestId('release.targets.field.ask')).toHaveLength(10);
     expect(screen.getByTestId('release.targets.field.ask.picker.more')).toBeVisible();
     const search = screen.getByTestId('release.targets.field.ask.picker.search');
     fireEvent.change(search, { target: { value: others[20]! } });
@@ -214,8 +214,17 @@ describe('the deploy targets section', () => {
     expect(fireEvent.keyDown(search, { key: 'a' })).toBe(true);
     expect(fireEvent.keyDown(last!, { key: 'Enter' })).toBe(true);
     expect(screen.queryByTestId('release.targets.prepared')).toBeNull();
+    expect(screen.queryByTestId('release.targets.field.ask.picker.chosen')).toBeNull();
     fireEvent.click(last!);
     expect(last).toBeChecked();
+    // the chosen person stays named while the search hides the row, and stays chosen
+    fireEvent.change(search, { target: { value: 'no such person' } });
+    expect(screen.queryAllByTestId('release.targets.field.ask')).toHaveLength(0);
+    expect(screen.getByTestId('release.targets.field.ask.picker.chosen')).toHaveTextContent(
+      `Chosen (1): Name not known yet · ID: ${others[20]!}`,
+    );
+    fireEvent.change(search, { target: { value: others[20]! } });
+    expect(screen.getByTestId('release.targets.field.ask')).toBeChecked();
   });
 
   it('lists a target whose record does not open and offers a reader no control', async () => {

@@ -95,12 +95,16 @@ _LOCKED: LiteralString = (
     " WHERE org_id = %s AND repo = %s AND base = %s FOR UPDATE"
 )
 """The rule, locked for this save: a save of the same rule waits for this one's commit."""
+_NEW: LiteralString = "SELECT pg_catalog.pg_advisory_xact_lock(hashtextextended(%s::text, 1153))"
+"""The lock of the organization's new rules, held to the commit. While no row exists `_LOCKED` locks nothing, so two
+first saves of the organization meet here: the second one sees the first one's row, and the count holds `RULES_MAX`
+(as the open merge orders of a workgroup, `agent_hub.automerge.orders`)."""
+_COUNT: LiteralString = "SELECT count(*) FROM hub.core_merge_rule WHERE org_id = %s"
 _FIRST: LiteralString = (
     "INSERT INTO hub.core_merge_rule (org_id, repo, base, merge_after, pulls, repair_ignores, set_by, set_at)"
-    " VALUES (%s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT (org_id, repo, base) DO NOTHING RETURNING org_id"
+    " VALUES (%s, %s, %s, %s, %s, %s, %s, %s)"
 )
-"""The first row of a rule. While no row exists `_LOCKED` locks nothing, so two first saves of one rule meet here, as
-those of the overview setting (`agent_hub.pulls.overview._FIRST`)."""
+"""The first row of a rule, only under `_NEW`."""
 _CHANGE: LiteralString = (
     "UPDATE hub.core_merge_rule SET merge_after = %s, pulls = %s, repair_ignores = %s, set_by = %s,"
     " set_at = %s WHERE org_id = %s AND repo = %s AND base = %s"
@@ -196,13 +200,14 @@ def _write(connection: Connection, org_id: UUID, user: UUID, rule: Rule, now: da
         wanted: Stored = (rule.merge_after, rule.pulls, rule.repair_ignores is True)
         if wanted == DEFAULT:
             return None  # the default needs no row
-        count = connection.execute("SELECT count(*) FROM hub.core_merge_rule WHERE org_id = %s", (org_id,)).fetchone()
+        connection.execute(_NEW, (str(org_id),))
+        row = connection.execute(_LOCKED, key).fetchone()  # another first save of it may have committed meanwhile
+    if row is None:
+        count = connection.execute(_COUNT, (org_id,)).fetchone()
         if count is not None and count[0] >= RULES_MAX:
             raise _refused("")
-        if connection.execute(_FIRST, (*key, *wanted, user, now)).fetchone() is not None:
-            return DEFAULT, wanted
-        row = connection.execute(_LOCKED, key).fetchone()  # another first save committed meanwhile: its row, locked
-        assert row is not None
+        connection.execute(_FIRST, (*key, *wanted, user, now))
+        return DEFAULT, wanted
     before: Stored = (str(row[0]), str(row[1]), row[2] is True)
     wanted = (rule.merge_after, rule.pulls, before[2] if rule.repair_ignores is None else rule.repair_ignores)
     if before == wanted:
@@ -213,8 +218,8 @@ def _write(connection: Connection, org_id: UUID, user: UUID, rule: Rule, now: da
 
 def put(connection: Connection, org_id: UUID, user: UUID, rule: Rule, *, now: datetime) -> bool:
     """`PUT /v1/orgs/{org}/merge-rules` in the caller's transaction, after the caller checked the admin right and that
-    no session asks (module docstring); True when the rule changed. It waits only for another save of the same rule,
-    whose transaction takes no lock that waits."""
+    no session asks (module docstring); True when the rule changed. It waits only for another save of the same rule
+    or, for a new rule, of another new one of the organization, whose transactions take no other lock that waits."""
     _check(connection, org_id, rule)
     written = _write(connection, org_id, user, rule, now)
     if written is None:

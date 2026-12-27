@@ -1,7 +1,7 @@
 // PERF-06 (07-testing.md section 2.2; KONZEPT E-02, AUD-04 section 6 "Skalierung"; KOR-60): the capacity of one
 // execution device, measured with the model double. The load rises in steps until a fixed bound breaks or the device
-// has no VM slot left; the capacity is the last step within every bound, and the first bound that broke (or the slot
-// budget) names the bottleneck. The number is a capacity statement, not a target: the spec fails only when it could
+// has no RAM left for a VM; the capacity is the last step within every bound, and the first bound that broke (or the
+// free RAM) names the bottleneck. The number is a capacity statement, not a target: the spec fails only when it could
 // not measure (no step at all within the bounds, a session that never started).
 //
 // Part A - sessions in one workgroup VM: one workgroup, its first VM, then `E2E_PERF_CAPACITY_VM_STEP` further first
@@ -9,7 +9,7 @@
 // `E2E_PERF_CAPACITY_VM_MAX` sessions.
 // Part B - workgroup VMs on the device: after the VMs of part A are stopped (`/perf/quiesce`), steps of
 // `E2E_PERF_CAPACITY_STEP` new workgroups with one first task each, all sent at once, up to `E2E_PERF_CAPACITY_MAX`
-// VMs or until the device reports fewer free VM slots than the next step needs (05-runner.md section 3.4).
+// VMs or until the device reports less free RAM than the next step needs (05-runner.md section 3.4).
 //
 // Every session stays alive after its answer (idle Claude Code process in its sandbox), so the load of a step is all
 // sessions of the earlier steps plus the new ones. Per step: time to working and time to the first answer of the new
@@ -97,7 +97,7 @@ interface Sampled {
   readonly cpu_ratio: number | null;
   readonly mem_used_bytes: number | null;
   readonly mem_limit_bytes: number | null;
-  readonly free_vm_slots: number | null;
+  readonly free_mem_bytes: number | null;
 }
 
 export interface Step {
@@ -117,7 +117,7 @@ export interface Step {
   /** Samples taken after the step: device (0/1), VMs and sessions found / expected. */
   readonly samples: { device: number; vms: string; sessions: string };
   readonly device: { cpu_ratio: number | null; mem_used_gib: number | null; mem_ratio: number | null } | null;
-  readonly free_vm_slots: number | null;
+  readonly free_mem_gib: number | null;
   readonly vm_rss_gib: number | null;
   readonly session_mem_mib: { mean: number | null; max: number | null; sum_gib: number | null };
   readonly vm_mem_ratio: number | null;
@@ -154,7 +154,7 @@ async function answerSeconds(orchestrator: Orchestrator, tasks: readonly string[
 async function latest(orchestrator: Orchestrator, kind: string, entities: readonly string[], since: string) {
   if (entities.length === 0) return [];
   return orchestrator.hubQuery<Sampled>(
-    `SELECT DISTINCT ON (entity_id) entity_id, cpu_ratio, mem_used_bytes, mem_limit_bytes, free_vm_slots
+    `SELECT DISTINCT ON (entity_id) entity_id, cpu_ratio, mem_used_bytes, mem_limit_bytes, free_mem_bytes
        FROM hub.metric_sample
       WHERE entity_kind = '${kind}' AND entity_id IN (${entities.map((id) => `'${id}'`).join(', ')})
         AND ts > '${since}'::timestamptz
@@ -310,7 +310,7 @@ test('@PERF-06 @needs-vm the capacity of one device: sessions per VM and VMs per
               mem_used_gib: round(deviceSample.mem_used_bytes === null ? null : deviceSample.mem_used_bytes / GIB),
               mem_ratio: round(deviceRatio),
             },
-      free_vm_slots: deviceSample?.free_vm_slots ?? null,
+      free_mem_gib: round(deviceSample?.free_mem_bytes == null ? null : deviceSample.free_mem_bytes / GIB),
       vm_rss_gib: round(vmSamples.reduce((total, sample) => total + (sample.mem_used_bytes ?? 0), 0) / GIB),
       session_mem_mib: {
         mean: memories.length === 0 ? null : round(sum / memories.length / MIB, 1),
@@ -356,16 +356,18 @@ test('@PERF-06 @needs-vm the capacity of one device: sessions per VM and VMs per
   let stopB = `reached ${MAX} VMs`;
   for (let vms = 0; vms < MAX;) {
     const add = Math.min(STEP, MAX - vms);
-    // The pool VMs count as used slots but take the next first tasks (05-runner.md section 3.4).
-    const [capacity] = await orchestrator.hubQuery<{ free: number | null; total: number | null; ready: number | null }>(
-      `SELECT (capacity->>'vm_slots_free')::int AS free, (capacity->>'vm_slots_total')::int AS total,
-              (capacity->>'pool_ready')::int AS ready
+    // The free RAM counts what the warm pool VMs give back: they take the next first tasks (05-runner.md section 3.4).
+    const [capacity] = await orchestrator.hubQuery<{ free: number | null; budget: number | null }>(
+      `SELECT (capacity->>'memory_free_mib')::int AS free, (capacity->>'vm_memory_budget_mib')::int AS budget
          FROM hub.device WHERE id = '${uuid(device)}'`,
     );
-    expect(capacity?.free ?? null, "the device's free VM slots").not.toBeNull();
-    const { free, total, ready } = capacity!;
-    if (free! + (ready ?? 0) < add) {
-      stopB = `VM slots: ${free} free + ${ready ?? 0} pool of ${total} for ${add} more VMs`;
+    expect(capacity?.free ?? null, "the device's free RAM").not.toBeNull();
+    const { free, budget } = capacity!;
+    const { vms: onDevice } = await load(orchestrator, `before ${add} more VMs`);
+    expect(onDevice, 'Lima on the runner device').not.toBeNull();
+    const needed = add * onDevice!.vm_footprint_mib;
+    if (free! < needed) {
+      stopB = `RAM: ${free} MiB free of ${budget} MiB, ${needed} MiB for ${add} more VMs`;
       break;
     }
     const groups: { wg: string; prompts: string[] }[] = [];

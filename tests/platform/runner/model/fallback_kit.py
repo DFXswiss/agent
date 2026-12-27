@@ -24,6 +24,7 @@ from agent_runner.sessions import records
 from agent_runner.sessions.consume import VmJournal
 from agent_runner.sessions.records import time_text
 from agent_runner.sessions.start import Starter
+from agent_runner.subagents import guest_features
 from agent_runner.vm import records as vm_records
 
 from ..prompts.kit import PromptGuest
@@ -149,6 +150,11 @@ class FKit:
             await asyncio.sleep(0.005)
         stopping.set()
         await task
+
+    async def guest_knows(self, *changes: guest_features.Change) -> None:
+        """The guest of the kit's VM has exactly the named contract `changes` (none by default)."""
+        async with self.env.pool.connection() as conn:
+            await conn.execute("UPDATE runner.golden SET guest_changes = %s", ([change.name for change in changes],))
 
     async def limits(self) -> int:
         """The rows of `runner.access_limit`: this device writes none (ADR-818 section 10)."""

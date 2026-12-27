@@ -50,8 +50,10 @@ CODE = "decision_missing"
 SEARCH_URL_CHARS = 2048
 """The longest search URL template of the contract (`browser.search_url`)."""
 UNKNOWN_SLOTS = {"vm_slots_total": 0, "vm_slots_free": 0}
-"""The slot figures of a capacity report sent before the hub named `vm_size` (an enrollment): the device counts no
-slots in a size of its own; the hub computes them from the reported memory (`agent_hub.device.enroll`)."""
+"""The two former counters of the signed capacity of an enrollment, always 0: the signed bytes keep their former form
+until every verifier - each runner and each open web client - knows the form without them, since one refused entry
+breaks the verification of a whole log. The one place that still writes them; it goes with step 2 of
+contracts/changes/VM-SLOTS.md. The hub stores neither."""
 
 
 @dataclass(frozen=True)

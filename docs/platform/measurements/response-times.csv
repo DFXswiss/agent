@@ -451,17 +451,17 @@ GET /v1/device/github-identities/{id},3.5,2026-12-26T11:10:29.056Z,
 
 PUT /v1/device/github-identities/{id},5.4,2026-12-26T10:54:47.527Z,
 
-GET /v1/device/github-mirror/{owner}/{name}/actions/runs,8.5,2026-12-26T22:13:32.951Z,
+GET /v1/device/github-mirror/{owner}/{name}/actions/runs,8.1,2026-12-26T23:24:36.477Z,
 
-GET /v1/device/github-mirror/{owner}/{name}/checks,7.3,2026-12-26T22:13:37.666Z,
+GET /v1/device/github-mirror/{owner}/{name}/checks,9.7,2026-12-26T23:24:41.120Z,
 
-GET /v1/device/github-mirror/{owner}/{name}/issues/{number}/comments,8.1,2026-12-26T22:13:42.413Z,
+GET /v1/device/github-mirror/{owner}/{name}/issues/{number}/comments,8.6,2026-12-26T23:24:46.285Z,
 
-GET /v1/device/github-mirror/{owner}/{name}/pulls,7.1,2026-12-26T22:13:47.438Z,
+GET /v1/device/github-mirror/{owner}/{name}/pulls,7.1,2026-12-26T23:24:50.865Z,
 
-GET /v1/device/github-mirror/{owner}/{name}/pulls/{number},7.0,2026-12-26T22:13:52.159Z,
+GET /v1/device/github-mirror/{owner}/{name}/pulls/{number},7.5,2026-12-26T23:24:55.383Z,
 
-GET /v1/device/github-mirror/{owner}/{name}/pulls/{number}/reviews,8.4,2026-12-26T22:13:56.786Z,
+GET /v1/device/github-mirror/{owner}/{name}/pulls/{number}/reviews,8.5,2026-12-26T23:24:59.810Z,
 
 GET /v1/device/guest-links,6.2,2026-12-27T00:48:28.170Z,
 
@@ -537,7 +537,7 @@ GET /v1/device/pr-links/{wg}/{epoch}/{tag},299.5,2026-12-24T08:55:31.953Z,2027-0
 
 POST /v1/device/pr-outcomes,5.3,2026-12-25T20:02:02.298Z,
 
-GET /v1/device/pr-watch,4.8,2026-12-25T01:24:54.475Z,
+GET /v1/device/pr-watch,5.6,2026-12-26T23:20:02.896Z,
 
 POST /v1/device/pr-watch,482.6,2026-12-24T08:58:08.170Z,2027-01-24T00:00:00Z
 
@@ -929,7 +929,7 @@ GET /v1/orgs/{org}/measuring-runs,5.0,2026-12-27T02:38:57.849Z,
 
 POST /v1/orgs/{org}/measuring-runs,3.3,2026-12-27T08:48:25.680Z,
 
-POST /v1/orgs/{org}/measuring-runs/{id}/stop,9.7,2026-12-26T19:20:40.799Z,
+POST /v1/orgs/{org}/measuring-runs/{id}/stop,2.3,2026-12-27T11:03:31.236Z,
 
 PUT /v1/orgs/{org}/measuring-setting,7.5,2026-12-26T19:20:49.936Z,
 
@@ -1093,7 +1093,7 @@ GET /v1/orgs/{org}/task-handling,1.8,2026-12-26T11:11:07.391Z,
 
 PUT /v1/orgs/{org}/task-handling,2.6,2026-12-26T09:30:18.412Z,
 
-GET /v1/orgs/{org}/tasks,12.2,2026-12-27T11:00:35.936Z,
+GET /v1/orgs/{org}/tasks,7.6,2026-12-27T15:25:02.418Z,
 
 GET /v1/orgs/{org}/tasks/counts,20.5,2026-12-26T11:10:21.380Z,
 
@@ -1183,7 +1183,11 @@ PUT /v1/platform/devices/{device}/vm-class,8.4,2026-12-26T14:01:21.206Z,
 
 GET /v1/platform/enrollments,2.6,2026-12-25T07:40:59.564Z,
 
-GET /v1/platform/fleet,6.8,2026-12-27T07:10:10.206Z,
+GET /v1/platform/fleet,5.1,2026-12-27T12:41:57.607Z,
+
+GET /v1/platform/fleet/series,1.8,2026-12-27T12:42:07.671Z,
+
+GET /v1/platform/fleet/{device}/series,1.8,2026-12-27T12:42:18.377Z,
 
 GET /v1/platform/github-budgets,2.1,2026-12-26T11:04:28.284Z,
 

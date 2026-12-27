@@ -1,0 +1,26 @@
+{
+  "columns": [
+    ["org_id", "uuid"],
+    ["repo_id", "uuid"],
+    ["branch", "text"],
+    ["started_at", "timestamp with time zone"],
+    ["head_sha", "text"],
+    ["markers", "integer"],
+    ["read_at", "timestamp with time zone"],
+    ["failed_at", "timestamp with time zone"],
+    ["failure", "text"]
+  ],
+  "plaintext_allowed": [
+    "repo_id",
+    "branch"
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "plaintext_allowed": [
+      "a core repository and the listed branch its skipped tests are read on"
+    ],
+    "writer": [
+      "overwritten, never deleted (E-66, migration 20261227094500_core_skips)"
+    ]
+  }
+}

@@ -369,7 +369,8 @@ The second review of this ADR's first pull request found seven defects, and the 
   - Such an attempt uses up none of the attempts below, so an outage loses no write however long it lasts.
     The next one of the same kind and head waits instead (`plan.unsent_wait`): 1, 2, 4, 8 and 16 minutes, then 30 each time, about 48 rows a day of one kind of a head.
   - The planner reads the newest 500 intents of a head (`store.KEYS_LIMIT`), so the attempts of one kind end after about ten days without any connection, sooner with several kinds.
-  - A start of the light checks marked `records` is no write of this job: `prflow.dispatch` keeps its one key, recovers it once and then asks a person, as before.
+  - A start of the light checks marked `records` is no write of this job but of `prflow.dispatch`.
+    Since 2026-12-27 it follows the same rule: one that surely never left the hub is planned again under a new key, also while `hub_pr_live` is off (section "A lost start of the light checks").
 - The planner also records a next attempt of a live write that expired without a run or was `stale`, while it still wants it: at most 24 such attempts (`plan.TRIES`); a status and a draft hold have their own bounds.
   A lost re-run gets at most 3 (`plan.RERUN_TRIES`), then the red head is fixed; a re-run GitHub took is never planned again.
   The live job claims nothing in the last minute of an intent's hour, so an attempt and its successor never both run.
@@ -377,7 +378,7 @@ The second review of this ADR's first pull request found seven defects, and the 
   - In the first hour every open pull request gets its status once, and a hold, a cancellation or an approval that is due now is planned anew.
     The pace bounds them as at any time: 20 requests at once and 380 in the hour, every other kind before the statuses, so with more open pull requests than that the last statuses come later.
     A status that finds no room for an hour expires and is planned again.
-  - No start and no re-run is repeated: a start marked `records` keeps its one key, an unmarked one needs light checks that are missing, and a re-run takes only runs whose newest attempt in the mirror is the first.
+  - No start and no re-run is repeated: a start marked `records` gets another key only when it never left the hub, an unmarked one needs light checks that are missing, and a re-run takes only runs whose newest attempt in the mirror is the first.
     A cancellation names only runs that still go, so for a head left long ago it sends nothing.
 - When `hub_pr_live` goes off, `prflow.live` stops at once, and new intents are recorded `shadow`.
   A `live` intent that did not run expires after an hour and is never written when the switch stays off for that hour.
@@ -406,7 +407,7 @@ The second review of this ADR's first pull request found seven defects, and the 
     A recovery counts the attempts of the dispatch as its own, within the same head and open cycle (`live.START_KINDS`).
     With none left the write sends nothing and is `done`; while the mirror is off, behind or without the row, nothing is started.
     One planned in an earlier open cycle is `stale` before its claim, also when marked `records`, since the reopened pull request gets a dispatch of its own (`live.CYCLE_KINDS`).
-- A start marked `records` keeps its one key and its own recovery (`prflow.dispatch`), as before.
+- A start marked `records` of which a request was sent keeps its key and its own recovery (`prflow.dispatch`), as before.
 - **A Ready that never left the hub uses up none of its three attempts**; [ADR-1939](1939-the-hub-decides-and-writes-ready.md) says how it waits.
 - **A re-run and an approval are judged again right before the write** (`live.RECHECK`), on the hub's newest facts of the head, by what the planner asked of them.
   - A re-run needs failed light checks that may be re-run, a clean Review 1 and no hold; an approval needs `fork_approval_allowed`, no hold and the open cycle it was planned in.
@@ -423,6 +424,23 @@ The second review of this ADR's first pull request found seven defects, and the 
     When the switch goes off before the hub claimed the re-run, the coordinator orders the job; after the claim it does not, since the head had its re-run (`live.reran_at`).
   - When a session already got the job for the head, the hub's recorded re-run is `stale` (`coordinator.machine.ordered_rerun`).
   - A decision of the coordinator locks the driver state of its task, and the claim of a re-run holds the same rows, so of the two one is always first and the other one reads it; a claim that finds a row locked waits for the next pass.
+
+## A lost start of the light checks (2026-12-27)
+
+The clean Review 1 record of DFXswiss/agent#3218 came at 09:57:34Z while the hub waited out GitHub's rate limit until 10:00:56Z.
+The start of the light checks was refused before any request, counted as carried out and had one key for good; that repository gets no recovery (`light.manual_retry`), so the head stood until a person started the checks at 12:43Z.
+
+- `prflow.dispatch` holds a start as `held:throttled` while the provider waits out a rate limit, without a record, and tries it again every pass.
+- A start refused before its first request for a reason that passes by itself (`ready_writer.TRANSIENT`: a rate limit, no token, no connection) is recorded as `refused:unsent_<code>`.
+  A lasting refusal, such as `not_found` or `cross_tenant`, is recorded as `refused:<code>` and uses the start up although nothing was sent: another attempt would be refused as well.
+  An unsent start, a `stale` one and one held until `store.LIVE_WINDOW` ended are not carried out (`store.read_done`).
+- The planner then records the next start under a new key while the head still wants it (`plan.standing_key`), after the waits of `plan.unsent_wait` and with the limit `plan.TRIES` of every other write.
+- `prflow.dispatch` claims nothing in the last minute of a start's hour and judges each start at its own time, as the live job does, so a start and its successor never both run.
+  Both jobs read the time once more right before the claim is written, since the checks before it can take long.
+  The claim is recorded at that time, so the planner's wait for a run begins with it.
+- This is no retry of CI: no run of the head was ever asked for.
+  A start of which one request was sent, or that GitHub answered, is never sent again this way, so no head gets two starts.
+- "No CI before Review 1" stays as it is: every start is judged anew against the record of exactly its head.
 
 ## Addendum: the parity comparison (section 6 step 3, pull requests #3287 and #3354)
 

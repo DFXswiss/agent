@@ -602,6 +602,16 @@ class Estate:
                 (org, core_repo, now, now),
             ),
             (
+                # the read of the tests its code skips, with one marker (ADR-3234)
+                "INSERT INTO hub.core_skip_read (org_id, repo_id, branch, started_at, head_sha, markers, read_at)"
+                " VALUES (%s, %s, 'develop', %s, %s, 1, %s)",
+                (org, core_repo, now, "a" * 40, now),
+            ),
+            (
+                "INSERT INTO hub.core_skip (org_id, repo_id, path, line, kind) VALUES (%s, %s, 'tests/a', 3, 'skip')",
+                (org, core_repo),
+            ),
+            (
                 "INSERT INTO hub.core_pull (id, org_id, repo_id, number, title, author, draft, labels, state, base,"
                 " head, head_sha, created_at, updated_at, review_decision, mergeable, mergeable_head_sha, class,"
                 " counted, merge_ready, release, read_at, written_by) VALUES (%s, %s, %s, 7, 'Fix a typo', 'someone',"
@@ -1510,6 +1520,13 @@ class Estate:
             (
                 "INSERT INTO hub.device_capacity_step (device_id, step, ts, cpu_ratio, mem_used_bytes, mem_limit_bytes)"
                 " VALUES (%s, 1800, '2026-11-21T12:00:00Z', 0.25, NULL, 4096.5)",
+                (device.id,),
+            ),
+            # the sums of its load measurements per step of the fleet's charts (migration 20261226213000_fleet_steps)
+            (
+                "INSERT INTO hub.fleet_device_step (device_id, step, ts, measurements, figures, cpu_use_sum,"
+                " memory_use_sum, disk_use_milli_sum, use_milli_sum, cores)"
+                " VALUES (%s, 300, '2026-11-21T12:00:00Z', 20, 18, 900, 1200, 7200, 9900, NULL)",
                 (device.id,),
             ),
             # a read's first row that waited for its place in the audit chain (ADR-063 section 3 amendment of

@@ -253,6 +253,7 @@ For a change of the web client each of these is a defect:
   The same holds, by the owner's order of 2026-12-15, for the device charts on that start page while the feature switch `start_device_capacity` is on ([ADR-1291](docs/platform/adr/1291-device-capacity-on-the-start-page.md) section 6, ADR-796 section 9).
   These are the chart "Net free over time" of the devices and the two hourly charts of the used device capacity below it, open, and that page may be higher than C2 allows; that is no defect.
   The same holds, by the owner's order of 2026-12-19, for the chart "Open pull requests over time" open at the top of the open pull request overview (ADR-796 section 10, ADR-1516 section 8); that is no defect.
+  The same holds, by the owner's order of 2026-12-26, for the two charts of the platform overview `/platform/fleet` open at load ([ADR-3035](docs/platform/adr/3035-the-fleet-page-shows-one-state-and-one-load-figure.md) point 4, ADR-796 amendment "the charts of the platform overview"); that is no defect, the page keeps the height of C2, and the chart of one device's page stays closed.
 - A time for people shows milliseconds outside an opened technical detail, or a list shows only an absolute time, or
   the exact time is reachable by hover only (C7).
 - A raw state, type or action code is visible text (`running`, `pending`, an operation type, an audit action) instead

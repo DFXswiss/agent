@@ -1,4 +1,4 @@
-"""Which Claude subscriptions served a session (ADR-103 section 5; 03-api.md sections 4.6, 4.8 and 4.11).
+"""Which subscriptions served a session (ADR-103 section 5; 03-api.md sections 4.6, 4.8 and 4.11).
 
 `served(connection, sessions)` is the object `subscriptions` of a session in `GET /v1/sessions/{session}` and of every
 session row of `GET /v1/tasks/{task}/consumption`, from the rows of `hub.subscription_usage`
@@ -7,8 +7,9 @@ session row of `GET /v1/tasks/{task}/consumption`, from the rows of `hub.subscri
 - `access`: the session's `model_access` (`subscription`, `api_key`, `platform`; null before its first start). Only
   `subscription` is served by a subscription; any other access names the kind the session runs on instead.
 - `served`: every subscription record that served requests of the session, the latest use first (then most tokens,
-  then the ID): its `subscription_id`, `owner_id` and `primary`, `first_at` (the start of the first five-minute slot
-  with a request) and `last_at` (the end of the last one), so both are exact to five minutes, the requests and the four
+  then the ID): its `subscription_id`, `owner_id` and `primary`, its `provider` (the family of its kind, also for a
+  record of another owner, `store.provider_of`), `first_at` (the start of the first five-minute slot with a request)
+  and `last_at` (the end of the last one), so both are exact to five minutes, the requests and the four
   token counts with their sum `tokens`, `token_share`: those tokens over the session's tokens
   (`hub.usage_counter`, input + output + cache read + cache write; 0 without any), and `address`: the record's address
   sealed for the members of the session's organization, or why there is none (`agent_hub.subscriptions.addresses`,
@@ -35,6 +36,7 @@ import psycopg
 from agent_hub.crypto.encoding import format_time
 from agent_hub.subscriptions import addresses
 from agent_hub.subscriptions.outbox import COUNTS, SLOT
+from agent_hub.subscriptions.store import provider_of
 
 Connection = psycopg.Connection[Any]
 TOKENS = COUNTS[1:]
@@ -42,13 +44,13 @@ SERVED_MAX = 1000
 """The records listed per session, the latest use first (the contract's bound; a session is served by the few records
 that may serve it, so the cut is a guard, never expected; `unattributed_tokens` counts every record)."""
 SERVED = (
-    "SELECT u.session_id, u.credential_id, u.owner_id, c.is_primary, u.org_id, min(u.slot), max(u.slot), "
+    "SELECT u.session_id, u.credential_id, u.owner_id, c.is_primary, u.org_id, c.kind, min(u.slot), max(u.slot), "
     + ", ".join(f"sum(u.{name})" for name in COUNTS)
     + " FROM hub.subscription_usage u JOIN hub.credential c ON c.id = u.credential_id"
-    " WHERE u.session_id = ANY(%s) GROUP BY u.session_id, u.credential_id, u.owner_id, c.is_primary, u.org_id"
+    " WHERE u.session_id = ANY(%s) GROUP BY u.session_id, u.credential_id, u.owner_id, c.is_primary, u.org_id, c.kind"
 )
 """The records that served each session with their sums; `org_id` is the session's organization (one per session, so
-the grouping by it splits no record)."""
+the grouping by it splits no record), and `kind` the record's own."""
 
 
 def figures(values: tuple[Any, ...]) -> dict[str, int]:
@@ -70,15 +72,16 @@ def served(connection: Connection, sessions: Mapping[UUID, Of]) -> dict[UUID, di
     # three statements for every entry
     wanted = [addresses.Wanted(row[1], row[2], () if row[4] is None else (str(row[4]),)) for row in rows]
     for row, address in zip(rows, addresses.annotate(connection, wanted), strict=True):
-        session, record, owner, primary, _org, first, last = row[:7]
+        session, record, owner, primary, _org, kind, first, last = row[:8]
         found[session].append(
             {
                 "subscription_id": str(record),
                 "owner_id": str(owner),
                 "primary": bool(primary),
+                "provider": provider_of(kind),
                 "first_at": format_time(first),
                 "last_at": format_time(last + SLOT),
-                **figures(tuple(row[7:])),
+                **figures(tuple(row[8:])),
                 "address": address,
             }
         )
@@ -95,7 +98,7 @@ def served(connection: Connection, sessions: Mapping[UUID, Of]) -> dict[UUID, di
             "access": access,
             "current": None
             if newest is None
-            else {key: newest[key] for key in ("subscription_id", "owner_id", "primary")},
+            else {key: newest[key] for key in ("subscription_id", "owner_id", "primary", "provider")},
             "served": entries[:SERVED_MAX],
             "unattributed_tokens": max(tokens - sum(entry["tokens"] for entry in entries), 0),
         }

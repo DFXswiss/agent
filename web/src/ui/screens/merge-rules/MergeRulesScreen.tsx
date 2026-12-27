@@ -31,6 +31,7 @@ import { Page, PageHead } from '../../calm/Page';
 import { type Column, ResponsiveTable } from '../../calm/ResponsiveTable';
 import { TimeLabel } from '../../calm/TimeLabel';
 import { useI18n } from '../../i18n';
+import { PickerSelect } from '../../lists/PickerSelect';
 import type { RowProps } from '../../lists/WindowedList';
 import { useReason } from '../../settings/sections/github/reason';
 import { useAppEnv } from '../../shell/context';
@@ -197,7 +198,8 @@ function RuleForm({ org, value, put }: FormProps) {
   const { t } = useI18n();
   const reason = useReason();
   const id = useId();
-  const [repo, setRepo] = useState(value.repos[0] ?? '');
+  // the page shows the form only with a repository to choose
+  const [repo, setRepo] = useState(value.repos[0]!);
   const [base, setBase] = useState(BASE);
   // the choices of the admin; null: as stored for this repository and base
   const [choice, setChoice] = useState<Choice | null>(null);
@@ -242,20 +244,15 @@ function RuleForm({ org, value, put }: FormProps) {
     >
       <div className={FORM_LABEL}>
         <label htmlFor={`${id}-repo`}>{t('repos.rules.repo')}</label>
-        <select
+        <PickerSelect
           id={`${id}-repo`}
           className={FORM_FIELD}
+          options={value.repos.map((name) => ({ value: name, label: name }))}
           value={repo}
           disabled={busy}
-          onChange={(event) => target(() => setRepo(event.target.value))}
-          data-testid="merge-rules.repo"
-        >
-          {value.repos.map((name) => (
-            <option key={name} value={name}>
-              {name}
-            </option>
-          ))}
-        </select>
+          onChange={(next) => target(() => setRepo(next))}
+          testId="merge-rules.repo"
+        />
       </div>
       <div className={FORM_LABEL}>
         <label htmlFor={`${id}-base`}>{t('repos.rules.base')}</label>

@@ -1,0 +1,24 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/platform-fleet-series.request.json",
+  "title": "GET /v1/platform/fleet/series request",
+  "description": "query parameters: the range of the chart, one of the ranges of the capacity charts (agent_hub.monitoring.capacity.RANGES)",
+  "type": "object",
+  "properties": {
+    "range": {
+      "type": "string",
+      "enum": [
+        "1h",
+        "5h",
+        "24h",
+        "7d",
+        "30d",
+        "90d"
+      ]
+    }
+  },
+  "required": [
+    "range"
+  ],
+  "additionalProperties": false
+}

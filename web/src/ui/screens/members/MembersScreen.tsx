@@ -17,7 +17,7 @@
 // figures of each person's permanent access and sessions as one column of the same table and each person's details in a
 // read-only dialog from its row menu's "Show access"; a member who is no admin sees none of it and the page asks the hub for none of it.
 import '../../../core/i18n/lazy/members';
-import { type ReactNode, useCallback, useMemo, useState } from 'react';
+import { type ReactNode, useCallback, useId, useMemo, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { ASSIGNEE } from '../tasks/listAddress';
 import { directMessagesOn, workManagementOn } from '../../../core/work/features';
@@ -41,6 +41,7 @@ import type { PeopleCounts } from '../../../core/tasks/people';
 import type { OrgState } from '../../../core/log/state';
 import type { Directory } from '../../../core/tasks/directory';
 import { useI18n } from '../../i18n';
+import { PickerSelect } from '../../lists/PickerSelect';
 import { useAppEnv } from '../../shell/context';
 import { useDirectory, useOrgView } from '../tasks/hooks';
 import { usePeopleCounts } from '../tasks/usePeopleCounts';
@@ -97,6 +98,7 @@ interface GrantDialogProps {
 function GrantDialog({ member, state, directory, onClose, org }: GrantDialogProps) {
   const { app } = useAppEnv();
   const { t } = useI18n();
+  const id = useId();
   const choices = grantable(state, member.id);
   const [wg, setWg] = useState(choices[0]?.wg ?? '');
   const [access, setAccess] = useState<Access>('read');
@@ -115,21 +117,20 @@ function GrantDialog({ member, state, directory, onClose, org }: GrantDialogProp
         <p data-testid="members.grant.none">{t('members.grant.none')}</p>
       ) : (
         <div className="flex flex-col gap-4">
-          <label className={LABEL}>
-            {t('members.grant.workgroup')}
-            <select
+          <div className={LABEL}>
+            <label htmlFor={id}>{t('members.grant.workgroup')}</label>
+            <PickerSelect
+              id={id}
               className={FIELD}
+              options={choices.map((choice) => ({
+                value: choice.wg,
+                label: directory.workgroups.get(choice.wg) ?? t('members.wg.unnamed'),
+              }))}
               value={wg}
-              onChange={(event) => setWg(event.target.value)}
-              data-testid="members.grant.wg"
-            >
-              {choices.map((choice) => (
-                <option key={choice.wg} value={choice.wg}>
-                  {directory.workgroups.get(choice.wg) ?? t('members.wg.unnamed')}
-                </option>
-              ))}
-            </select>
-          </label>
+              onChange={setWg}
+              testId="members.grant.wg"
+            />
+          </div>
           <label className={LABEL}>
             {t('members.grant.access')}
             <select

@@ -398,19 +398,16 @@ def test_the_read_stays_within_100_ms_with_many_devices_and_overrides(fleet: Fle
     assert worst < BUDGET_S, worst
 
 
-def test_the_hub_counts_the_slots_of_an_enrollment() -> None:
-    """A runner of WP-00 reports no slots before `vm_size` (`agent_runner.decisions.UNKNOWN_SLOTS`): the hub counts them
-    from the reported memory in its size of a new session VM; an older runner's figures are replaced the same way."""
+def test_the_hub_keeps_no_number_of_vms_of_an_enrollment() -> None:
+    """contracts/changes/VM-SLOTS.md: the hub keeps the reported memory and pool of both signed forms alike and counts
+    nothing from them; one slot counter alone is no form."""
+    from pydantic import ValidationError  # noqa: PLC0415
+
     from agent_hub.device.enroll import Capacity, enrolled_capacity  # noqa: PLC0415
 
-    size = vm_size.memory_mib(vm_size.DEFAULT_SESSION_CPUS)
-    reported = Capacity(
-        vm_memory_budget_mib=4 * size + 100, vm_memory_used_mib=size, vm_slots_total=0, vm_slots_free=0, pool_ready=0
-    )
-    assert enrolled_capacity(reported) == {
-        "vm_memory_budget_mib": 4 * size + 100,
-        "vm_memory_used_mib": size,
-        "vm_slots_total": 4,
-        "vm_slots_free": 3,
-        "pool_ready": 0,
-    }
+    kept = {"vm_memory_budget_mib": 65536, "vm_memory_used_mib": 8192, "pool_ready": 0}
+    for former in ({}, {"vm_slots_total": 0, "vm_slots_free": 0}, {"vm_slots_total": 8, "vm_slots_free": 7}):
+        assert enrolled_capacity(Capacity.model_validate(kept | former)) == kept
+    for mixed in ({"vm_slots_total": 0}, {"vm_slots_free": 0}, {"sessions_per_vm": 1}):
+        with pytest.raises(ValidationError):
+            Capacity.model_validate(kept | mixed)

@@ -337,6 +337,19 @@ def test_a_run_without_a_result_fails(writer: psycopg.Connection[Any], repo: UUI
     assert not begin(writer, repo).joined
 
 
+def test_a_run_whose_pull_request_is_being_written_cannot_be_stopped(
+    writer: psycopg.Connection[Any], repo: UUID
+) -> None:
+    """GitHub is asked outside of any transaction, so a stop in between would leave a pull request without its run."""
+    run_id = entering(writer, repo)
+    assert store.finished(writer, take(writer), [], NOW)
+    assert state(writer, run_id) == ("publishing", None)
+    with pytest.raises(store.Publishing):
+        stop(writer, run_id)
+    assert store.published(writer, run_id, "b" * 40, 7, NOW)
+    assert stop(writer, run_id) is None
+
+
 def test_a_stopped_run_takes_nothing_any_more(writer: psycopg.Connection[Any], repo: UUID) -> None:
     run_id, jobs = measuring(writer, repo)
     waits = jobs["times"]

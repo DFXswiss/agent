@@ -1137,14 +1137,15 @@ def wait_of(
     """Why the checks of the head are `pending` (`Facts.wait`, item 6b of the second live test): without facts the hub
     may decide on (`kept` None), auto-merge's read reason of the task's pull request with its code and failed read
     (`start_reason_of`, the same reasons, read in the sweep only and only while the checks are pending); else
-    `light_missing` while a light workflow of the lifecycle has no run on the head; else `checks_held` when the checks
+    `fork_head` or `light_missing` while a light workflow of the lifecycle has no run on the head, the first when the
+    branch is in a fork, whose light checks the hub never starts; else `checks_held` when the checks
     of the head - those `checks_of` judges, the triage's with `triage` - are `failure` without a red check (a failed A38
     verdict status, a skipped or neutral run, the gate's hold: nothing turns green by itself), unless a re-run still
     goes (`going`, ADR-1467); else `checks_pending`."""
     if kept is None:  # the reason of exactly the pull request decided (`pull`), not of the task's newest
         return start_reason_of(connection, task_id, pull)
     if kept.get("light_missing") is not False:
-        return machine.LIGHT_MISSING, None, ()
+        return machine.FORK_HEAD if kept.get("fork") is True else machine.LIGHT_MISSING, None, ()
     judged = kept.get("triage") if triage else None
     if isinstance(judged, dict):
         state, going = judged.get("checks"), judged.get("going") is True

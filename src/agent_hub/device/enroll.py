@@ -31,9 +31,8 @@ from uuid import UUID
 
 import psycopg
 from psycopg.types.json import Jsonb
-from pydantic import BaseModel, ConfigDict, Field, StrictInt, StrictStr
+from pydantic import BaseModel, ConfigDict, Field, StrictInt, StrictStr, model_validator
 
-from agent_hub import vm_size
 from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.audit.recorder import unchanged
 from agent_hub.crypto import enroll as enroll_text
@@ -54,6 +53,8 @@ SYSTEM_PATTERN = r"^[a-z0-9_]{1,32}$"
 MAX_COUNT = 2**53 - 1
 ORG_FIELDS = frozenset({"entry"})
 PLATFORM_FIELDS = frozenset({"enroll_sig", "inv_sig"})
+FORMER_COUNTERS = frozenset({"vm_slots_total", "vm_slots_free"})
+"""The two counters of the former signed form of a capacity (`Capacity`)."""
 
 
 class Closed(BaseModel):
@@ -66,11 +67,22 @@ class Pub(Closed):
 
 
 class Capacity(Closed):
+    """The capacity of an enrollment in one of two forms (contracts/changes/VM-SLOTS.md): the three counters alone, or
+    the former form with both slot counters beside them. One slot counter without the other is no form."""
+
     vm_memory_budget_mib: StrictInt = Field(ge=0, le=MAX_COUNT)
     vm_memory_used_mib: StrictInt = Field(ge=0, le=MAX_COUNT)
-    vm_slots_total: StrictInt = Field(ge=0, le=MAX_COUNT)
-    vm_slots_free: StrictInt = Field(ge=0, le=MAX_COUNT)
     pool_ready: StrictInt = Field(ge=0, le=MAX_COUNT)
+    vm_slots_total: StrictInt = Field(default=0, ge=0, le=MAX_COUNT)
+    """Former form only: part of the signed body (`EnrollRequest.signed_body`), read by nobody."""
+    vm_slots_free: StrictInt = Field(default=0, ge=0, le=MAX_COUNT)
+    """As `vm_slots_total`."""
+
+    @model_validator(mode="after")
+    def _one_form(self) -> Capacity:
+        if len(self.model_fields_set & FORMER_COUNTERS) == 1:
+            raise ValueError("both former slot counters or neither")
+        return self
 
 
 class AcceptEntry(Closed):
@@ -150,16 +162,10 @@ def _same_keys(known: tuple[str, str | None, bytes, bytes], body: EnrollRequest)
 
 
 def enrolled_capacity(capacity: Capacity) -> dict[str, int]:
-    """The capacity the hub keeps for a device just enrolled: its reported memory, with the slots counted by the hub in
-    its size of a new session VM (`vm_size.DEFAULT_SESSION_CPUS` of the class sold) - a runner of WP-00 (ADR-820)
-    counts none before the hub named `vm_size`, and the heartbeats after it replace the figures. The signed request
-    stays as the device sent it (`hub.device_enrollment`)."""
-    found = capacity.model_dump()
-    size = vm_size.memory_mib(vm_size.DEFAULT_SESSION_CPUS)
-    room = max(found["vm_memory_budget_mib"] - found["vm_memory_used_mib"], 0)
-    found["vm_slots_total"] = found["vm_memory_budget_mib"] // size
-    found["vm_slots_free"] = room // size
-    return found
+    """The capacity the hub keeps for a device just enrolled: its reported memory and pool, without the counters of the
+    former form (`FORMER_COUNTERS`); the heartbeats after it replace the figures. The signed request stays as the
+    device sent it (`hub.device_enrollment`)."""
+    return capacity.model_dump(exclude=set(FORMER_COUNTERS))
 
 
 def _insert_device(connection: Connection, body: EnrollRequest, *, kind: str, org: UUID | None, now: datetime) -> None:

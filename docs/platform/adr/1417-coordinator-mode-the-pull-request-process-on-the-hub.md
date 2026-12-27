@@ -638,6 +638,19 @@ That held for a task without a pull request, and for a draft with changes whose 
 - Rejected: continuing every early stop of a driven draft.
   After a job the hub's next job is the continuation, and a second prompt would only hold it back.
 
+## Addendum 2026-12-27: A branch in a fork gets no light checks from the hub
+
+DFXswiss/agent#2927, whose branch is in a fork, waited six hours in `checks` as `light_missing`, from 02:19Z to 08:21Z, and then got the job `ask`.
+The hub never starts the light checks of a fork's head, since its workflow files would run with the repository's secrets, so nothing could end that wait.
+
+- While a light workflow has no run on the head of a fork, `checks` names the reason `fork_head` instead of `light_missing`.
+  It has no limit and leads to no job: the page of the pull request and the audit row name it, and nobody is asked.
+- The hub does not move the change into a branch of the repository by itself.
+  `CONTRIBUTING.md` leaves that to a person with write access, and a rule of security is not loosened for a report.
+- Once the light checks have a run on the head, the step goes on as for every other pull request, and its limit of six hours begins then.
+- The driver state keeps the wait (`fork_wait`): a pass whose facts cannot be read names that reason, but neither ends the wait nor asks.
+  A state stored before that field has the wait when it names `fork_head` in `checks`.
+
 ## Addendum 2026-12-27: A session leaves the mode on
 
 On 2026-12-26 a session switched the coordinator of its task off while the hub drove more than twenty open pull requests of it.

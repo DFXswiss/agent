@@ -113,7 +113,6 @@ def test_every_column_and_its_edge_values_are_stored_alike(outbox: Outbox, write
         "cpu_ratio": 1.234567,
         "mem_used_bytes": MAX_COUNT,
         "mem_limit_bytes": 0,
-        "free_vm_slots": 2**31 - 1,
         "cpus": 1024,
         "guest_mem_total_bytes": 8 * 2**30,
         "guest_mem_available_bytes": 2**30,
@@ -142,7 +141,7 @@ def test_every_column_and_its_edge_values_are_stored_alike(outbox: Outbox, write
         sample("workvm", "wvm-0000f002", ts, session_id=session, **bare, mem_state="ok", mem_alarms=[]),
         sample("workvm", "wvm-0000f003", ts, session_id=session, cpu_ratio=None, mem_used_bytes=None),
         sample("vm", vm, ts, cpus=1, **bare, mem_state="tight", mem_alarms=["pressure"]),
-        sample("device", outbox.device.id, ts, free_vm_slots=0, free_mem_bytes=MAX_COUNT),
+        sample("device", outbox.device.id, ts, free_mem_bytes=MAX_COUNT),
         sample("session", session, ts, state="idle"),
         # the same key again with other values: the first one is kept
         sample("workvm", "wvm-0000f001", ts, session_id=session, cpu_ratio=0.5, state="running"),

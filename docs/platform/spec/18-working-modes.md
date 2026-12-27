@@ -103,8 +103,8 @@ Decisions of the build: [decisions/KOR-75.md](../decisions/KOR-75.md).
   A `hand_back` job that stays unconfirmed gets its `undelivered` row too (ADR-1417, "The hand-back").
   The row of the job `hand_back` names `head` only where the hub keeps its pull request's head (ADR-1417, "The hand-back").
   While it waits in a step without a job it writes `reason` once per new reason or code (`checks_pending`, `checks_held`,
-  `light_missing`, `auto_fix`, `conflict_list`, `rerun_pending`, `turn_open`, or in `checks` auto-merge's read reason with the
-  failed read; ADR-1417, addendum "Every silent wait names its reason").
+  `light_missing`, `fork_head`, `auto_fix`, `conflict_list`, `rerun_pending`, `turn_open`, or in `checks` auto-merge's read
+  reason with the failed read; ADR-1417, addendum "Every silent wait names its reason").
   A head that adds nothing to its base waits in `observe` with the reason `no_change_yet` (ADR-1417, addendum of
   2026-12-22).
   The reason `merge_unknown` names a wait without a review job while GitHub's merge state of the head is not current,

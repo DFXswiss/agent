@@ -57,6 +57,13 @@ ADR-013, ADR-016 and ADR-027 were silent or ambiguous.
    `resync {buffer_overflow}` for an event before the first one it saw or more than 100 events ahead.
    Of what lies between, the database leaves out an event of a watched kind whose session no local stream watches, so
    its content is not read there either (13-work-vm.md, 13.6).
+   A batch the bus cannot send is logged; its event notifications are sent again, 0.2 s doubling to 5 s apart, until
+   they are out, and the other frames of the batch are dropped (since #3347).
+   At an orderly shutdown the streams and sockets close first and the bus stops last, after the jobs, so it also sends
+   the notifications of the events they stored last; what a job that outlives the stop stores is notified on a
+   connection of its own.
+   What that connection cannot send either is lost and logged; the event is stored, and the next event of its scope
+   closes the gap.
    All other frames and hints are
    delivered locally at once and sent as JSON on `hub_stream` (`{"i","a","f","d","w"}`); a process skips its own
    messages by its instance ID.
