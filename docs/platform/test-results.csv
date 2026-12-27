@@ -125,9 +125,9 @@ hub/main agents and me,2026-12-26T20:06:23Z,80.296,2,pass,
 
 hub/measuring runs,2026-12-27T09:55:19Z,50.657,4,fail,2027-01-10T00:00:00Z
 
-hub/merging,2026-12-27T09:14:29Z,308.274,4,pass,
+hub/merging,2026-12-27T12:05:43Z,439.418,4,pass,
 
-hub/merging: merge managers,2026-12-25T02:47:11Z,113.112,4,pass,
+hub/merging: merge managers,2026-12-27T12:03:35Z,114.789,4,pass,
 
 hub/messages,2026-12-27T07:56:24Z,97.607,4,pass,
 
@@ -183,7 +183,7 @@ hub/platform,2026-12-27T09:08:37Z,87.713,4,pass,
 
 hub/profiles and reports,2026-12-27T09:28:48Z,142.247,4,pass,
 
-hub/pull request flow,2026-12-27T11:20:41Z,295.198,4,pass,
+hub/pull request flow,2026-12-27T11:47:55Z,264.348,4,pass,
 
 hub/pulls,2026-12-27T07:52:44Z,236.755,4,pass,
 
@@ -419,7 +419,7 @@ web core/account and organization,2026-12-27T07:36:38Z,6.988,4,pass,
 
 web core/agents and chat,2026-12-27T01:27:24Z,6.088,4,pass,
 
-web core/basics,2026-12-27T12:01:05Z,4.632,4,pass,
+web core/basics,2026-12-27T12:05:27Z,4.655,4,pass,
 
 web core/costs and subscriptions,2026-12-27T06:32:24Z,10.761,4,pass,
 
@@ -429,7 +429,7 @@ web core/monitoring and release,2026-12-27T12:01:24Z,1.731,4,pass,
 
 web core/net and store,2026-12-27T08:53:09Z,1.049,8,pass,
 
-web core/pulls and records,2026-12-27T04:11:13Z,6.208,4,pass,
+web core/pulls and records,2026-12-27T12:05:34Z,4.766,4,pass,
 
 web core/tasks,2026-12-26T15:23:01Z,6.648,4,pass,
 
