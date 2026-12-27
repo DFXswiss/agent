@@ -438,6 +438,28 @@ def test_the_wait_for_the_tools_ends_with_the_orchestrator_and_with_its_session(
     assert not orch.awaits_tools(SESSION_ID)
 
 
+def test_the_wait_for_the_tools_ends_with_a_reload_that_never_found_a_moment(
+    orch: Orchestrator, context: ControlContext, reloads: Reloads, *, session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A turn that outlasts the whole wait for a reload: no reload follows, so no later prompt waits for its listing.
+    A newer import keeps its own wait."""
+    monkeypatch.setattr(orchestrator, "RELOAD_MAX_SECONDS", 3 * orchestrator.RELOAD_POLL_SECONDS)
+    set_state(context, "working")
+    orch.import_state(SESSION_ID, STATE)
+    assert reloads.calls == []
+    assert SESSION_ID not in orch._unlisted
+    assert not orch.awaits_tools(SESSION_ID)
+    assert errors(context) == []
+    former = orch.record()
+    assert former is not None
+    orch._save(None)
+    orch.spawn = lambda _target: None
+    orch.import_state(SESSION_ID, STATE)
+    monkeypatch.setattr(orchestrator, "RELOAD_MAX_SECONDS", 0.0)
+    orch._reload_when_idle(dataclasses.replace(former, phase="failed"))  # the wait of an orchestrator replaced since
+    assert orch.awaits_tools(SESSION_ID)
+
+
 def test_a_waiting_resumed_subagent_and_inactive_sessions_stay_refused(
     orch: Orchestrator, context: ControlContext, depths: dict[str, int | None], resumed: set[str], session: Session
 ) -> None:

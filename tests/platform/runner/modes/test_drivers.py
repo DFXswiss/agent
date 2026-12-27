@@ -484,6 +484,49 @@ def test_a_wake_waits_while_the_orchestrators_tools_are_not_back(
     _run(store_dsn, body)
 
 
+@pytest.mark.parametrize(("code", "handed"), [(gate.RESTORING, False), ("guest_unreachable", True)])
+def test_a_prompt_the_gate_refuses_after_its_binding_is_not_handed_over(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch, code: str, handed: bool
+) -> None:
+    """The hold began after `deliver` asked for it: the gate's refusal sends nothing, so a bound continuation is
+    refused and tried again; a failure that leaves the guest's answer unknown still counts as handed over."""
+
+    async def body(pool: AsyncConnectionPool[Any]) -> None:
+        env = Env(pool)
+        bound: list[str] = []
+
+        async def bind(_conn: Any, vm_id: str) -> bool:
+            bound.append(vm_id)
+            return True
+
+        async def holds(*_args: Any) -> bool:
+            return False
+
+        async def passed(*_args: Any, **_limit: Any) -> str | None:
+            raise RunnerError(code)
+
+        async def current_guest(*_args: Any) -> bool:
+            return True
+
+        async def vm_running(_env: Any, _session: Any) -> Any:
+            return SimpleNamespace(id="vm-00000001")
+
+        monkeypatch.setattr(gate, "holds", holds)
+        monkeypatch.setattr(gate, "passed", passed)
+        monkeypatch.setattr(drivers, "current_guest", current_guest)
+        monkeypatch.setattr(prompts_wake, "vm_running", vm_running)
+        monkeypatch.setattr(drivers, "deliverer_for", lambda _c: Deliverer(env))
+        async with pool.connection() as conn:
+            await session(conn)
+        prompt_id = "0193000c-0000-7000-8000-000000000036"
+        line = "agent.dfx.swiss instruction from: the platform (not a person): test."
+        assert await drivers.deliver(None, MAIN, prompt_id, "Go on.", line=line, turn=3, bind=bind) is handed
+        assert bound == ["vm-00000001"]
+        assert env.prompts == []
+
+    _run(store_dsn, body)
+
+
 def test_the_wake_up(store_dsn: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     ref = "0193000c-0000-7000-8000-000000000030"
 

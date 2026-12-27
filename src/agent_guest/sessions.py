@@ -36,11 +36,12 @@ records directly; it does not use tmux delivery, Claude hooks/transcripts or pro
 runs every session kind of the first one (the owner's decision of 2026-12-14, ADR-1027): a subagent, a session with a
 rights profile (its platform tools narrowed like the first program's ``--disallowedTools``,
 ``codex_runtime.enabled_tools``), the claimed main orchestrator (the second MCP server in its configuration, rewritten
-before every launch, ``_write_codex_config``; ``reload`` runs it again on its thread) and a resume or restore: the
-thread ID the program answered is the session's ``claude_session_id`` (``_codex_thread``), its rollout is the
-conversation of a checkpoint (``contexts``), and a start with ``resume`` continues that thread (``thread/resume``) and
-hands the pending session notice to the model with the first prompt (``_codex_turn``). Its own subagents, command
-execution and sandbox stay off (``codex_runtime.DISABLED_FEATURES``). Only the third program still refuses what it does
+before every launch, ``_write_codex_config``; ``reload`` runs it again on its thread, or on a new one while that thread
+has had no turn; its worker holds a prompt until the program listed an imported orchestrator's tools,
+``_orchestrator_listed``) and a resume or restore: the thread ID the program answered is the session's
+``claude_session_id`` (``_codex_thread``), its rollout is the conversation of a checkpoint (``contexts``),
+and a start with ``resume`` continues that thread (``thread/resume``) and hands the pending session notice to the
+model with the first prompt (``_codex_turn``). Its own subagents, command execution and sandbox stay off (``codex_runtime.DISABLED_FEATURES``). Only the third program still refuses what it does
 not run yet (``further_limit``).
 The piped programs get the platform tools from the guest's MCP server like Claude Code, and the worker delivers no
 prompt before the program listed them with its run's token (``_piped_tools``, HOT-09; else ``guest.error
@@ -163,6 +164,7 @@ from agent_guest import (
     codex_runtime,
     contexts,
     early_stop,
+    files,
     fscrypt,
     harness,
     journalseal,
@@ -614,7 +616,7 @@ class _CodexRunning:
     protocol: PipedSession | None = None
     thread: threading.Thread | None = None
     noticed: bool = False
-    """The session notice of a continued thread was handed to the program (``_codex_turn``)."""
+    """The session notice of a continued thread or of a reload was handed to the program (``_codex_turn``)."""
     handed: list[tuple[str, str]] = field(default_factory=list)
     """Registered prompts this worker did not run because a reload told it to stop: for the next worker
     (``_hand_over``)."""
@@ -1344,8 +1346,9 @@ class SessionManager:
             if prompt is None:
                 return False
             try:
-                # a worker told to stop meanwhile hands the prompt on under the lock (`_codex_turn`, `_hand_over`)
-                self._codex_turn(session_id, protocol, prompt, running)
+                if self._orchestrator_listed(session_id, running, process):
+                    # a worker told to stop meanwhile hands the prompt on under the lock (`_codex_turn`, `_hand_over`)
+                    self._codex_turn(session_id, protocol, prompt, running)
             finally:
                 with self._lock:
                     running.queued.discard(prompt[0])
@@ -1357,6 +1360,20 @@ class SessionManager:
             if process.poll() is not None:
                 return True
         return False
+
+    def _orchestrator_listed(
+        self, session_id: str, running: _CodexRunning, process: codex_runtime.RunningProcess
+    ) -> bool:
+        """Hold a taken prompt while the session's imported orchestrator has not reached the program
+        (``orchestrator.Orchestrator.awaits_tools``, which bounds the wait), as ``delivery`` holds it for the first
+        program; ``False`` when the process ended meanwhile (the loop then ends with it). The wait holds no lock and the
+        session stays ``idle``, so the reload it waits for goes on: it tells this worker to stop, and ``_codex_turn``
+        hands the prompt to the next worker."""
+        tools = orchestrator.orchestrator(self.context)
+        while tools.awaits_tools(session_id) and not running.stop.wait(self.watch_interval):
+            if process.poll() is not None:
+                return running.stop.is_set()
+        return True
 
     def _finish_codex_worker(self, session_id: str, running: _CodexRunning, failed: bool) -> None:
         if running.protocol is not None:
@@ -1432,12 +1449,12 @@ class SessionManager:
         running: _CodexRunning | None = None,
     ) -> None:
         """One registered prompt as a turn. The first accepted prompt of a run that continues a thread (``resume``:
-        a resume or a restore) carries the pending session notice first (``take_notice``: the runner's restore note
-        and the current facts) - the piped program has no hook that would hand it over, as the first program's
-        ``notice`` hook does. The check that the worker still serves the session and the prompt's acceptance (which
-        makes the session ``working``) happen under the lock, so a ``reload`` either sees the session ``working`` and
-        refuses, or has told this worker to stop before: then the prompt goes to the session's next worker
-        (``_hand_over``) instead of a turn on a protocol the reload tears down."""
+        a resume or a restore) or of a reload carries the pending session notice first (``take_notice``: the runner's
+        restore note and the current facts, or the reload's sentence) - the piped program has no hook that would hand
+        it over, as the first program's ``notice`` hook does. The check that the worker still serves the session and
+        the prompt's acceptance (which makes the session ``working``) happen under the lock, so a
+        ``reload`` either sees the session ``working`` and refuses, or has told this worker to stop
+        before: then the prompt goes to the session's next worker (``_hand_over``) instead of a turn on a protocol the reload tears down."""
         prompt_id, text = prompt
         with self._lock:
             if running is not None and running.stop.is_set():
@@ -1456,7 +1473,9 @@ class SessionManager:
         turn_rules.prompt_accepted(self.context, self._meta(session_id), session_id, submitted, speaker)
         if speaker is not None:
             submitted = f"{submitted}\n\n{speaker}"
-        if running is not None and running.start.resume is not None and not running.noticed:
+        # only a reload names further MCP configurations: its sentence is told on a new thread as well
+        told = running is not None and (running.start.resume is not None or bool(running.start.mcp_configs))
+        if running is not None and told and not running.noticed:
             running.noticed = True
             # every text at once: a prompt has no limit like that of a hook's context
             submitted = "\n\n".join([*iter(partial(self.take_notice, session_id), None), submitted])
@@ -1624,7 +1643,9 @@ class SessionManager:
         (``thread/resume``) with the configuration of this launch (``_write_codex_config``: the orchestrator's second
         server); the first prompt carries the notice with ``sentence``. Like the first program's: a new token, the
         state stays ``idle`` (nothing journaled), ``agent_ended`` and ``agent_starting`` are emitted. ``False`` when
-        the session is not idle, has no thread yet, is being stopped or its worker is unknown."""
+        the session is not idle, has no thread yet, is being stopped or its worker is unknown. A thread that has had no
+        turn has no rollout, and the program refuses to resume it (a moved orchestrator, whose prompt the runner holds
+        until the import): the new unit then starts a new thread, whose ID replaces the old one (``_codex_thread``)."""
         with self._lock:
             session = self.context.state.session(session_id)
             running = self._codex.get(session_id)
@@ -1646,13 +1667,16 @@ class SessionManager:
             start = replace(
                 running.start,
                 token=new_token(),
-                resume=session.claude_session_id,
+                resume=session.claude_session_id if self._codex_has_rollout(session) else None,
                 mcp_configs=mcp_configs,
                 prompt=None,
             )
         if protocol is not None:
             protocol.teardown()
         self.system.stop_unit(unit.UNIT_PREFIX + session_id)
+        if running.thread is not None:
+            # a prompt it held (`_orchestrator_listed`) is handed back before the next worker takes a later one
+            running.thread.join(5)
         self._emit("agent_ended", session_id)
         with self._lock:
             session = self.context.state.session(session_id)
@@ -1678,6 +1702,18 @@ class SessionManager:
             if started is not None:
                 started.begin.set()
         return True
+
+    def _codex_has_rollout(self, session: Session) -> bool:
+        """Whether the thread of ``session`` can be resumed: its rollout is on disk (``contexts.rollout``). A session
+        directory that cannot be read counts as one with it, so a conversation is never dropped for a read error."""
+        try:
+            base = os.open(self.paths.session_dir(session.id), files.DIR_FLAGS)
+            try:
+                return contexts.rollout(base, str(session.claude_session_id), session.uid) is not None
+            finally:
+                os.close(base)
+        except OSError:
+            return True
 
     def _rerun(
         self,

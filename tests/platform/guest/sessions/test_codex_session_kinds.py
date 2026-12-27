@@ -8,32 +8,39 @@ nothing real runs (``test_codex_lifecycle.py`` holds the rest of the program's l
 from __future__ import annotations
 
 import json
+import os
 import queue
 import threading
 import tomllib
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, cast
 
 import pytest
 
-from agent_guest import harness, orchestrator, relay, sessions
+from agent_guest import contexts, harness, orchestrator, relay, sessions
 from agent_guest.control import ControlContext
+from agent_guest.orchestrator import Orchestrator
 from agent_guest.prompts import PromptRegistry
 from agent_guest.sandbox import unit
+from agent_guest.state import Session
+from tests.platform.guest.orchestrator.conftest import PAIRING_ID, FakeTool
 from tests.platform.guest.sessions.conftest import SESSION
 from tests.platform.guest.sessions.test_codex_lifecycle import (
     FOLLOW_UP,
     FakeTransport,
     codex_request,
-    enable,
     records,
     state_of,
     wait_for,
 )
+from tests.platform.guest.sessions.test_codex_lifecycle import enable as enable_program
 
 THREAD = "019b1e2a-7c00-7000-8000-00000000c0de"
+RENEWED = "019b1e2a-7c00-7000-8000-00000000c0df"
+"""The thread a later process of the fake program starts."""
+STATE = {"pairing_id": PAIRING_ID, "files": {"state.json": "e30"}}
 PARENT = "01a1ee56-5e00-7001-8f1b-340691d99f01"
 REVIEW = {"name": "review", "operations": ["github.comment"], "reads": "task"}
 SENTENCE = "Your orchestrator tools are ready."
@@ -47,21 +54,47 @@ def relay_upstream(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(relay, "relay_upstream", lambda: True)
 
 
-class ThreadTransport(FakeTransport):
-    """The lifecycle's fake program on a thread with a UUID: ``thread/start`` answers ``THREAD``, ``thread/resume`` the
-    thread it names (or ``answer`` when set: a program that answers with another thread)."""
+@pytest.fixture(autouse=True)
+def rollouts_of_this_user(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The fake system gives the session a UID of its own but changes no owner: the fake program's files are this
+    user's."""
+    real = contexts.rollout
+    monkeypatch.setattr(contexts, "rollout", lambda base, thread, _uid: real(base, thread, os.getuid()))
 
-    def __init__(self, listed: Any = None, answer: str | None = None) -> None:
+
+def rollout_file(home: Path, thread: str) -> Path:
+    return home / "sessions/2026/12/26" / f"rollout-2026-12-26T10-00-00-{thread}.jsonl"
+
+
+def had_a_turn(home: Path, thread: str) -> None:
+    """The program writes the rollout of a thread with its first turn, never before."""
+    path = rollout_file(home, thread)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("{}\n")
+
+
+class ThreadTransport(FakeTransport):
+    """The lifecycle's fake program on a thread with a UUID: ``thread/start`` answers ``fresh``, ``thread/resume`` the
+    thread it names (or ``answer`` when set: a program that answers with another thread). Like the pinned program it
+    refuses to resume a thread that has had no turn: that one has no rollout in its state directory ``home``."""
+
+    def __init__(self, home: Path, listed: Any = None, answer: str | None = None, fresh: str = THREAD) -> None:
         super().__init__(listed=listed)
+        self.home = home
         self.answer = answer
-        self.thread = THREAD
+        self.fresh = fresh
+        self.thread = fresh
 
     def write(self, data: bytes) -> None:
         value = json.loads(data)
         method = value.get("method")
         if method in ("thread/start", "thread/resume"):
             self.requests.append(value)
-            asked = value["params"].get("threadId", THREAD)
+            asked = value["params"].get("threadId", self.fresh)
+            if method == "thread/resume" and not rollout_file(self.home, asked).is_file():
+                refused = {"code": -32600, "message": f"no rollout found for thread id {asked}"}
+                self._send({"id": value["id"], "error": refused})
+                return
             self.thread = self.answer or asked
             if self.listed is not None:
                 self.listed()
@@ -69,6 +102,7 @@ class ThreadTransport(FakeTransport):
             return
         if method == "turn/start":
             self.requests.append(value)
+            had_a_turn(self.home, self.thread)
             self.turn += 1
             turn = f"turn-{self.turn}"
             self._send({"id": value["id"], "result": {"turn": {"id": turn}}})
@@ -98,9 +132,12 @@ class ThreadLauncher:
     answer: str | None = None
     listed: Any = None
     processes: list[ThreadProcess] = field(default_factory=list)
+    home: Path = field(default_factory=Path)
+    """The program's state directory (``enable``)."""
 
     def __call__(self, argv: Sequence[str], env: Mapping[str, str]) -> ThreadProcess:
-        process = ThreadProcess(ThreadTransport(self.listed, self.answer))
+        fresh = RENEWED if self.processes else THREAD
+        process = ThreadProcess(ThreadTransport(self.home, self.listed, self.answer, fresh))
         self.processes.append(process)
         return process
 
@@ -108,9 +145,14 @@ class ThreadLauncher:
         return self.processes[index].transport.requests
 
 
+def enable(manager: sessions.SessionManager, launcher: ThreadLauncher) -> None:
+    launcher.home = Path(manager.paths.sessions_root, SESSION, unit.CODEX_STATE_DIR)
+    enable_program(manager, launcher)  # type: ignore[arg-type]
+
+
 def started(manager: sessions.SessionManager, context: ControlContext, **changes: Any) -> ThreadLauncher:
     launcher = ThreadLauncher()
-    enable(manager, launcher)  # type: ignore[arg-type]
+    enable(manager, launcher)
     manager.create(codex_request(**changes))
     assert manager.start(SESSION) is True
     wait_for(lambda: state_of(context) == "idle")
@@ -154,7 +196,7 @@ def test_a_subagent_with_a_rights_profile_runs_and_its_thread_is_its_conversatio
 def test_a_thread_that_is_no_uuid_is_not_recorded(manager: sessions.SessionManager, context: ControlContext) -> None:
     manager._codex_thread(SESSION, THREAD)  # no session yet: nothing to record
     assert context.state.session(SESSION) is None
-    enable(manager, ThreadLauncher(answer="not-a-uuid"))  # type: ignore[arg-type]
+    enable(manager, ThreadLauncher(answer="not-a-uuid"))
     manager.create(codex_request())
     manager._codex_thread(SESSION, "thread-1")
     manager._codex_thread(SESSION, None)
@@ -172,8 +214,9 @@ def test_a_resume_continues_the_thread_and_the_first_prompt_carries_the_notice(
     manager: sessions.SessionManager, context: ControlContext
 ) -> None:
     launcher = ThreadLauncher()
-    enable(manager, launcher)  # type: ignore[arg-type]
+    enable(manager, launcher)
     manager.create(codex_request(resume_claude_session_id=THREAD))
+    had_a_turn(launcher.home, THREAD)
     assert manager.start(SESSION) is True
     wait_for(lambda: len(records(context, "session.output")) == 1)
     [resume] = [value for value in launcher.requests() if value.get("method") == "thread/resume"]
@@ -198,9 +241,10 @@ def test_the_first_prompt_carries_every_text_of_a_long_notice(
 ) -> None:
     """Review 2 of #2945: only the first prompt hands the notice to this program, so it carries all of its texts."""
     launcher = ThreadLauncher()
-    enable(manager, launcher)  # type: ignore[arg-type]
+    enable(manager, launcher)
     facts = [f"- fact {i:03d} " + "f" * 90 for i in range(200)]
     manager.create(codex_request(resume_claude_session_id=THREAD, harness={"context_markdown": "\n".join(facts)}))
+    had_a_turn(launcher.home, THREAD)
     assert manager.start(SESSION) is True
     wait_for(lambda: len(records(context, "session.output")) == 1)
     [first] = turns(launcher)
@@ -216,7 +260,7 @@ def test_the_first_prompt_ends_when_a_fact_line_is_repeated(
 ) -> None:
     """Review 1 of #3045: a line that stands again after a very long one repeated the same text without an end."""
     launcher = ThreadLauncher()
-    enable(manager, launcher)  # type: ignore[arg-type]
+    enable(manager, launcher)
     take, handed = manager.take_notice, list[str | None]()
 
     def bounded(session_id: str) -> str | None:
@@ -226,6 +270,7 @@ def test_the_first_prompt_ends_when_a_fact_line_is_repeated(
     monkeypatch.setattr(manager, "take_notice", bounded)
     facts = ["- fact", "- " + "f" * 9000, "- fact"]
     manager.create(codex_request(resume_claude_session_id=THREAD, harness={"context_markdown": "\n".join(facts)}))
+    had_a_turn(launcher.home, THREAD)
     assert manager.start(SESSION) is True
     wait_for(lambda: len(records(context, "session.output")) == 1)
     [first] = turns(launcher)
@@ -238,8 +283,10 @@ def test_the_first_prompt_ends_when_a_fact_line_is_repeated(
 def test_a_resume_the_program_answers_with_another_thread_fails_the_start(
     manager: sessions.SessionManager, context: ControlContext
 ) -> None:
-    enable(manager, ThreadLauncher(answer="019b1e2a-7c00-7000-8000-0000000000ff"))  # type: ignore[arg-type]
+    launcher = ThreadLauncher(answer="019b1e2a-7c00-7000-8000-0000000000ff")
+    enable(manager, launcher)
     manager.create(codex_request(resume_claude_session_id=THREAD))
+    had_a_turn(launcher.home, THREAD)
     assert manager.start(SESSION) is True
     wait_for(lambda: state_of(context) == "failed")
     assert records(context, "session.state")[-1]["reason"] == "agent_start_failed"
@@ -293,7 +340,7 @@ def test_a_launch_while_the_session_is_the_claimed_orchestrator_carries_the_seco
 def test_a_reload_of_the_second_program_needs_an_idle_session_with_a_thread(
     manager: sessions.SessionManager, context: ControlContext
 ) -> None:
-    enable(manager, ThreadLauncher(answer="not-a-uuid"))  # type: ignore[arg-type]
+    enable(manager, ThreadLauncher(answer="not-a-uuid"))
     assert manager.reload(SESSION, (orchestrator.MCP_CONFIG,), SENTENCE) is False  # no session
     manager.create(codex_request())
     assert manager.reload(SESSION, (orchestrator.MCP_CONFIG,), SENTENCE) is False  # not started, no worker
@@ -408,7 +455,7 @@ def test_a_prompt_that_meets_a_stopped_worker_goes_to_the_current_one(
 
 
 def test_the_hand_over_keeps_every_prompt_once(manager: sessions.SessionManager) -> None:
-    enable(manager, ThreadLauncher())  # type: ignore[arg-type]
+    enable(manager, ThreadLauncher())
     manager.create(codex_request())
     start = manager._starts[SESSION]
     first, second = sessions._CodexRunning(start, [], {}), sessions._CodexRunning(start, [], {})
@@ -431,7 +478,7 @@ def test_a_reload_hands_the_old_workers_prompts_to_the_new_one(
     """A prompt the old worker had not taken yet and one it handed back after its stop both run on the new worker,
     in that order of hand-over, the first with the reload's notice."""
     launcher = ThreadLauncher()
-    enable(manager, launcher)  # type: ignore[arg-type]
+    enable(manager, launcher)
     manager.create(codex_request())
     session = context.state.session(SESSION)
     assert session is not None
@@ -463,7 +510,7 @@ def test_a_prompt_the_stopped_worker_had_taken_runs_before_the_drained_ones(
     drained the other two; the worker hands its prompt back while the reload ends the unit. The new worker runs them
     in the order they were queued, the first with the reload's notice."""
     launcher = ThreadLauncher()
-    enable(manager, launcher)  # type: ignore[arg-type]
+    enable(manager, launcher)
     manager.create(codex_request())
     session = context.state.session(SESSION)
     assert session is not None
@@ -544,7 +591,7 @@ def test_the_old_workers_get_during_the_drain_takes_the_end_mark_and_the_order_s
     in one step: that ``get`` takes the end mark, and the new worker runs the three prompts in their order. A drain of
     one prompt per step would let the worker take the second one, hand it back first, and run it before the first."""
     launcher = ThreadLauncher()
-    enable(manager, launcher)  # type: ignore[arg-type]
+    enable(manager, launcher)
     manager.create(codex_request())
     session = context.state.session(SESSION)
     assert session is not None
@@ -587,7 +634,7 @@ def test_a_prompt_handed_back_to_a_running_new_worker_goes_in_front_of_its_queue
 ) -> None:
     """Review 2 of #1138: a hand-over after the reload moved the drained prompts to the new worker puts the prompt
     the old worker had taken in front of them."""
-    enable(manager, ThreadLauncher())  # type: ignore[arg-type]
+    enable(manager, ThreadLauncher())
     manager.create(codex_request())
     start = manager._starts[SESSION]
     old, new = sessions._CodexRunning(start, [], {}), sessions._CodexRunning(start, [], {})
@@ -638,7 +685,7 @@ def test_a_reload_hands_over_only_prompts_never_the_old_workers_end_mark(
     """The old queue may already hold the end mark ``None`` (a stop put it there): the drain hands over the prompt
     behind it and leaves the mark, so the new worker runs that prompt and keeps running."""
     launcher = ThreadLauncher()
-    enable(manager, launcher)  # type: ignore[arg-type]
+    enable(manager, launcher)
     manager.create(codex_request())
     session = context.state.session(SESSION)
     assert session is not None
@@ -683,3 +730,147 @@ def test_a_worker_told_to_stop_leaves_the_unit_to_the_one_that_stopped_it(
     manager._finish_codex_worker(SESSION, running, failed=True)
     assert unit.UNIT_PREFIX + SESSION not in fake_system.stopped
     assert state_of(context) == "idle"  # a stopped worker's end is no exit of the agent
+
+
+# -- the hosted orchestrator after a move to another VM (ADR-320 section 4) --------------------------------------------
+
+
+@dataclass
+class Moved:
+    """A moved orchestrator: its session resumed without its prompt, so it is ``idle`` on a thread that has had no turn;
+    the real orchestrator over the real session manager with a fake agent tool, its background kept in ``pending``."""
+
+    manager: sessions.SessionManager
+    context: ControlContext
+    launcher: ThreadLauncher
+    pending: list[Callable[[], None]] = field(default_factory=list)
+    now: float = 0.0
+
+    def __post_init__(self) -> None:
+        enable(self.manager, self.launcher)
+        body = codex_request()
+        body.pop("initial_prompt")
+        self.manager.create(body)
+        assert self.manager.start(SESSION) is True
+        wait_for(lambda: state_of(self.context) == "idle")
+        self.orch = orchestrator.install(
+            self.context,
+            Orchestrator(
+                self.context,
+                FakeTool(),
+                spawn=self.pending.append,
+                sleep=lambda _seconds: None,
+                monotonic=lambda: self.now,
+            ),
+        )
+
+    def session(self) -> Session:
+        found = self.context.state.session(SESSION)
+        assert found is not None
+        return found
+
+    def submit(self, prompt_id: str, text: str) -> None:
+        PromptRegistry(self.context.journal, self.context.state).register(SESSION, prompt_id, text, None)
+        assert self.manager.submit_codex(SESSION, prompt_id, text) is True
+
+    def held(self, waiting: int = 0) -> sessions._CodexRunning:
+        """The current worker once it took a prompt and holds it, with ``waiting`` more behind it."""
+        worker = self.manager._codex[SESSION]
+        wait_for(lambda: worker.prompts.qsize() == waiting)
+        assert len(worker.queued) == waiting + 1
+        return worker
+
+
+@pytest.fixture
+def moved(manager: sessions.SessionManager, context: ControlContext) -> Moved:
+    return Moved(manager, context, ThreadLauncher())
+
+
+def test_a_moved_orchestrator_without_a_turn_runs_again_on_a_new_thread_and_keeps_its_prompts(moved: Moved) -> None:
+    """The program refuses ``thread/resume`` for a thread without a rollout, so the reload after the import starts a
+    new one. The prompts handed over before it wait for the new run's listing of the orchestrator's tools and run in
+    their order, the first with the reload's sentence. Red before: the resume was refused, the session ``failed``."""
+    launcher = moved.launcher
+    assert moved.session().claude_session_id == THREAD
+    before = moved.session().token_sha256
+    moved.orch.import_state(SESSION, STATE)
+    moved.submit(FOLLOW_UP, "Held.")
+    moved.submit(QUEUED, "Queued.")
+    old = moved.held(waiting=1)
+    assert turns(launcher) == []
+    moved.pending.pop()()  # the reload between turns: the held prompt keeps the session `idle`
+    assert old.thread is not None
+    assert not old.thread.is_alive()
+    wait_for(lambda: moved.session().claude_session_id == RENEWED)
+    methods = [value.get("method") for value in launcher.requests()]
+    assert "thread/start" in methods
+    assert "thread/resume" not in methods
+    assert set(config_of(moved.manager)["mcp_servers"]) == {"platform", "orchestrator"}
+    assert moved.held(waiting=1) is not old
+    moved.orch.tools_listed(SESSION, before)  # the run before the reload
+    assert moved.orch.awaits_tools(SESSION)
+    assert turns(launcher) == []
+    moved.orch.tools_listed(SESSION, moved.session().token_sha256)
+    wait_for(lambda: len(turns(launcher)) == 2)
+    first, second = turns(launcher)
+    assert orchestrator.SENTENCE in first
+    assert first.endswith("Held.")
+    assert second == "Queued."
+    wait_for(lambda: len(records(moved.context, "session.output")) == 2 and state_of(moved.context) == "idle")
+    assert turns(launcher, 0) == []
+    assert records(moved.context, "session.state")[-1]["claude_session_id"] == RENEWED
+    # the new thread has had a turn: the next reload continues it
+    assert moved.manager.reload(SESSION, (orchestrator.MCP_CONFIG,), SENTENCE) is True
+    wait_for(lambda: len(launcher.processes) == 3 and bool(launcher.requests()[2:]))
+    assert launcher.requests()[2]["method"] == "thread/resume"
+    assert launcher.requests()[2]["params"]["threadId"] == RENEWED
+    moved.manager.stop(SESSION)
+
+
+def test_a_held_prompt_of_the_second_program_runs_at_the_latest_after_the_limit(moved: Moved) -> None:
+    """Tools that are never listed hold a prompt as long as for the first program; the end is journaled once."""
+    moved.orch.import_state(SESSION, STATE)
+    moved.pending.pop()()
+    moved.submit(FOLLOW_UP, "Go on.")
+    moved.held()
+    moved.now += moved.context.config.tools_seconds - 1
+    assert moved.orch.awaits_tools(SESSION)
+    assert turns(moved.launcher) == []
+    moved.now += 1
+    wait_for(lambda: len(turns(moved.launcher)) == 1)
+    assert records(moved.context, "guest.error") == [{"code": "tools_unavailable"}]
+    moved.manager.stop(SESSION)
+
+
+def test_an_interrupt_and_a_stop_reach_a_session_whose_prompt_is_held(moved: Moved) -> None:
+    moved.orch.import_state(SESSION, STATE)
+    moved.submit(FOLLOW_UP, "Go on.")
+    worker = moved.held()
+    with pytest.raises(sessions.SessionError) as raised:
+        moved.manager.interrupt_codex(SESSION)  # no turn runs: as for every idle session
+    assert raised.value.code == "state_conflict"
+    moved.manager.stop(SESSION)
+    assert worker.thread is not None
+    worker.thread.join(5)
+    assert not worker.thread.is_alive()
+    assert state_of(moved.context) == "stopped"
+    assert turns(moved.launcher) == []
+
+
+def test_a_program_that_ends_while_a_prompt_is_held_fails_the_session(moved: Moved) -> None:
+    moved.orch.import_state(SESSION, STATE)
+    moved.submit(FOLLOW_UP, "Go on.")
+    moved.held()
+    moved.launcher.processes[-1].transport.close()
+    wait_for(lambda: state_of(moved.context) == "failed")
+    assert records(moved.context, "session.state")[-1]["reason"] == "agent_exited"
+    assert turns(moved.launcher) == []
+
+
+def test_whether_a_thread_can_be_resumed_is_read_from_the_disk(moved: Moved) -> None:
+    """The fact outlives the control process; a directory that cannot be read never drops a conversation."""
+    assert not moved.manager._codex_has_rollout(moved.session())
+    had_a_turn(moved.launcher.home, THREAD)
+    assert moved.manager._codex_has_rollout(moved.session())
+    assert moved.manager._codex_has_rollout(replace(moved.session(), id=PARENT))  # no directory
+    moved.manager.stop(SESSION)

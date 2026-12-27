@@ -350,7 +350,7 @@ def test_a_resume_for_a_prompt_that_waited_for_another_one_keeps_the_hold(rig: R
         pk, _orch, sid = await _switched(env)
         stale = await pk.session(sid)
         resumer = pk.deliverer.resumer
-        assert await asyncio.gather(resumer.resume(stale), resumer.resume(stale)) == ["resumed", "retry"]
+        assert list(await asyncio.gather(resumer.resume(stale), resumer.resume(stale))) == ["resumed", "retry"]
         assert pk.guest.names().count("create_session") == 1
         session = await pk.session(sid)
         assert (session.state, session.resume_reason) == ("resuming", records.PLATFORM_WAKE)

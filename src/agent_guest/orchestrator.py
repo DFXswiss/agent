@@ -87,8 +87,8 @@ session users (and Claude Code) can neither read the key nor start the tool.
   The import creates the state directory when a fresh VM has none yet (``LinuxTool.import_state``). It also takes a
   main session whose new conversation still waits for its first prompt (``_fresh``: a move without a checkpoint of the
   conversation), because the runner holds that prompt until the import. The import answers before the agent runs again,
-  so ``delivery`` types no prompt until the new run listed the orchestrator's tools (``awaits_tools``,
-  ``tools_listed``), at most ``AGENT_GUEST_TOOLS_SECONDS`` after the reload.
+  so ``delivery`` types no prompt, and the worker of a piped program runs none, until the new run listed the
+  orchestrator's tools (``awaits_tools``, ``tools_listed``), at most ``AGENT_GUEST_TOOLS_SECONDS`` after the reload.
 
 ``Tool`` is the boundary to the operating system (``LinuxTool``: ``runuser``, ``systemd-run``, ``systemctl``); the
 tests replace it.
@@ -661,7 +661,8 @@ class Orchestrator:
         """Run the session's agent again with the second MCP server once it is between turns: ``idle``, or resumed and
         waiting in its terminal without a prompt (``WAITING_STATE``, ``_runs``) - a wake without input brings no turn
         whose end would make it ``idle``. A ``working`` session is waited for. After an import the wait for the new
-        run's tools (``awaits_tools``) is bound from the first moment between turns, and anew from the reload."""
+        run's tools (``awaits_tools``) is bound from the first moment between turns, and anew from the reload; without
+        such a moment within ``RELOAD_MAX_SECONDS`` it ends with this wait."""
         deadline = self.monotonic() + RELOAD_MAX_SECONDS
         while self.monotonic() < deadline:
             with self._lock:
@@ -685,6 +686,10 @@ class Orchestrator:
                     with self._lock:
                         self._reloading.discard(record.session_id)
             self.sleep(RELOAD_POLL_SECONDS)
+        with self._lock:
+            # never between turns until the end: no reload follows any more, so no prompt waits for its listing
+            if self.record() == record and self._unlisted.get(record.session_id, 0.0) is None:
+                del self._unlisted[record.session_id]
 
     def _bound_listing(self, session_id: str, *, anew: bool) -> None:
         """(Under the lock.) The time until which a prompt waits for the listing of the imported orchestrator's tools:
@@ -704,8 +709,9 @@ class Orchestrator:
     def awaits_tools(self, session_id: str) -> bool:
         """Whether a prompt must still wait because the session's imported orchestrator (``import_state``) has not
         reached its agent: the agent runs again with the second MCP server only after the import answered, and connects
-        it in the background. ``delivery`` asks before it types. A listing that does not come in time ends the wait and
-        is journaled ``guest.error tools_unavailable`` (the runner shows it in the task)."""
+        it in the background. ``delivery`` asks before it types, the worker of a piped program before a turn. A
+        listing that does not come in time ends the wait and is journaled ``guest.error tools_unavailable`` (the
+        runner shows it in the task)."""
         if session_id not in self._unlisted:
             return False
         with self._lock:
