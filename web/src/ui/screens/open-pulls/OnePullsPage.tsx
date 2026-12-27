@@ -8,7 +8,8 @@
 //    ones, not the lookup, the link and the release; beside it the filter "Age" (section 11). An address that names no
 //    person and no age means "Mine" and "> 24h" (`filters.ts`), so everybody starts with their own pull requests older
 //    than 24 hours; an address with `#people` or with "No task" (`otask=none`) that names no person means "All", so it
-//    shows what it promises; the controls show that choice, the address stays as it was opened, and "All" is written as `all`;
+//    shows what it promises; the controls show that choice, the address stays as it was opened, and "All" is written
+//    as `all`;
 // 3. directly below the filter, on every width, with every choice and in every state, the chart of the open pull
 //    requests over time with its range switch (`OpenPullHistory`): nothing stands between the two; directly below the
 //    chart, when nothing matches the filters, one sentence with "Show all" (`NothingMatches`);

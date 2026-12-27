@@ -3,8 +3,8 @@
 // An address that names no person means "Mine" and one that names no age "> 24h", each for itself; the controls show it
 // and no read of the page goes out without both. "All" is `all` in the address, so it stays with a reload, back and a
 // link. An address with `#people` or with "No task" (`otask=none`) that names no person starts with everyone. When
-// nothing matches, one sentence below the chart offers "Show all", never while the workgroup is locked. Every link of the page names both choices, and an address that promises everything names
-// `all`.
+// nothing matches, one sentence below the chart offers "Show all", never while the workgroup is locked. Every link of
+// the page names both choices, and an address that promises everything names `all`.
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { HubError } from '../../src/core/net/signedFetch';
