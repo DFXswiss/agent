@@ -2198,6 +2198,8 @@ describe('calm pages (WP-6): the landing page and the full list', () => {
     const figure = (id: string) => screen.getByTestId(`pulls.summary.figure.${id}`);
     await waitFor(() => expect(figure('open')).toHaveTextContent(/Open\s*40/));
     expect(figure('stale')).toHaveTextContent(/Older than 24 h\s*1/);
+    // the row's menu opens above where below the phone's bottom navigation would cover "Unlink" (`flipUp`)
+    expect(within(item(A)).getByTestId('pulls.actions')).toHaveAttribute('data-flips-up', 'true');
     fireEvent.click(within(item(A)).getByTestId('pulls.actions.more'));
     fireEvent.click(await screen.findByTestId('pulls.unlink'));
     await waitFor(() => expect(figure('open')).toHaveTextContent(/Open\s*39/));

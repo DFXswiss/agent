@@ -553,6 +553,8 @@ export function PullRow({
               ...destructive.map((item) => ({ ...item, danger: true })),
             ]}
             testId="pulls.actions"
+            // the last row of a short list on a phone stands just above the bottom navigation, which covered "Unlink"
+            flipUp
           />
         </div>
         {detail && (
