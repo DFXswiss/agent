@@ -21,7 +21,8 @@
 //   (version + 1, author the user), `PUT /v1/subscriptions/{id}` with the mirror of its sealed use; one retry after a
 //   concurrent write. `renameSubscription`, `noteSubscription`, `logoutSubscription` (drops the token) and
 //   `setSubscriptionUse` (`null` = measure only) build on it. The primary record is never changed here
-//   (`invalid_argument`).
+//   (`invalid_argument`). All of them take a record of either program: its signed header names the kind it is sealed
+//   under again (ADR-1882 as amended on 2026-12-27).
 // - `removeSubscription`: `DELETE /v1/subscriptions/{id}` (`404` counts as done).
 // - KOR-73 (ADR-100): a further subscription may hold its own `mailbox` (the body of `credentials/mailbox.json`,
 //   sealed like the rest; only its address leaves this module). A device that announced `subscriptions.parallel`
@@ -44,11 +45,21 @@ import { formatTime } from '../encoding/time';
 import { newHeader, openCredential, sealCredential, verifyCredential } from '../crypto/credential';
 import type { Fields } from '../crypto/fields';
 import type { Identity } from '../crypto/keys';
-import { currentKey, isHeaderTime, listOwnKeys, type OwnKey, ownKeys, sealingKey } from './records';
+import {
+  currentKey,
+  isHeaderTime,
+  isProgramSubscriptionBody,
+  listOwnKeys,
+  type OwnKey,
+  ownKeys,
+  sealingKey,
+} from './records';
 import { type OrgKey, orgAuthorKey, orgDeviceKeys, orgKeys } from './orgkeys';
+import { isContractUse, MAX_ORGS, type SubscriptionUse } from './use';
 import { authorKey, connectDevices, type DeviceChoice } from '../github/connection';
 import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
+import { PROGRAM_KIND, programEmail } from '../subscriptions/addresses';
 import { type Consent, EMAIL_RE, isLabel } from '../requests/bodies';
 import {
   type Capability,
@@ -66,17 +77,16 @@ import { meOrgs } from '../account/session';
 import { need as listedNeed } from '../subscriptions/subscriptions';
 import type { LoginMode } from './login';
 
+export { MAX_ORGS, type SubscriptionUse };
 export const KIND = 'claude_subscription';
 /** A device that runs the login of a subscription (`can`, which the hub computes from `subscriptions`). */
 export const LOGIN: Capability = 'subscription_login';
 /** A device that runs logins side by side, each with the subscription's own mailbox (KOR-73, ADR-100). */
 export const PARALLEL: Capability = 'subscription_parallel';
-export const MAX_ORGS = 50;
 /** Where the user revokes a token at the provider (the platform cannot). */
 export const REVOKE_URL = 'https://claude.ai/settings';
 const CONCURRENT = new Set(['version_conflict', 'epoch_stale']);
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-const UUID7_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const TOKEN_RE = /^[!-~]{1,4096}$/;
 const MAILBOX_KEYS = ['imap_host', 'imap_port', 'imap_user', 'imap_password', 'email'];
 const HOST_RE = /^[A-Za-z0-9.-]{1,253}$/;
@@ -85,11 +95,6 @@ const KINDS = ['setup_token', 'login_token', 'oauth_login'];
 const PLAN_RE = /^[A-Za-z0-9_.-]{1,64}$/;
 const SCOPE_RE = /^[a-z_:]{1,64}$/;
 const MAX_SCOPES = 32;
-
-export interface SubscriptionUse {
-  readonly pool: boolean;
-  readonly orgs: readonly string[];
-}
 
 /** The subscription's own mailbox (`contracts/credentials/mailbox.json`, KOR-73). */
 export interface Mailbox {
@@ -204,17 +209,6 @@ const isContractMailbox = (value: unknown): boolean =>
   isText(1, 1024)(value.imap_password) &&
   isAddress(value.email);
 
-/** `use` of the contract: exactly `pool` (a boolean) and `orgs` (at most `MAX_ORGS` UUIDv7, each at most once:
- *  `uniqueItems`). */
-const isContractUse = (value: unknown): boolean =>
-  isRecord(value) &&
-  Object.keys(value).length === 2 &&
-  typeof value.pool === 'boolean' &&
-  Array.isArray(value.orgs) &&
-  value.orgs.length <= MAX_ORGS &&
-  value.orgs.every(matches(UUID7_RE)) &&
-  new Set(value.orgs).size === value.orgs.length;
-
 /** The check of each field of `contracts/credentials/claude_subscription.json`: its type, pattern, lengths (code
  *  points), enum (never coerced), bounds and, for `use` and `mailbox`, their own fields. */
 const CONTRACT: Readonly<Record<string, (value: unknown) => boolean>> = {
@@ -303,8 +297,16 @@ export async function fetchSubscription(context: RequestsContext, id: string): P
   }
 }
 
+/** The check of the sealed body of a subscription of `kind`, null for any other kind. */
+function bodyCheck(kind: unknown): ((value: unknown) => boolean) | null {
+  if (kind === KIND) return isSubscriptionRecord;
+  return kind === PROGRAM_KIND ? isProgramSubscriptionBody : null;
+}
+
 export interface OpenedSubscription {
   readonly header: Fields;
+  /** The kind the signed header names: `KIND` or `PROGRAM_KIND`. */
+  readonly kind: string;
   readonly primary: boolean;
   readonly body: Record<string, unknown>;
 }
@@ -325,7 +327,8 @@ export async function openSubscription(
   const found = isRecord(answer) ? answer : {};
   const record = found.record;
   const header = isRecord(record) && isRecord(record.header) ? (record.header as Fields) : {};
-  if (found.owner_id !== owner || header.id !== id || header.owner !== owner || header.kind !== KIND)
+  const check = bodyCheck(header.kind);
+  if (found.owner_id !== owner || header.id !== id || header.owner !== owner || check === null)
     refuse('header_invalid');
   const sigKey =
     (org === undefined
@@ -334,8 +337,9 @@ export async function openSubscription(
   const checked = await verifyCredential(record, sigKey);
   const secret = keys.find((item) => item.epoch === checked.epoch)?.key ?? refuse('epoch_stale');
   const body = parseJson(await openCredential(secret, record, sigKey));
-  if (!isSubscriptionRecord(body)) refuse('params_invalid');
-  return { header: checked, primary: found.primary === true, body };
+  if (!check(body)) refuse('params_invalid');
+  const kind = checked.kind as string;
+  return { header: checked, kind, primary: found.primary === true, body: body as Record<string, unknown> };
 }
 
 const errorCode = (error: unknown): string =>
@@ -741,10 +745,20 @@ async function changeKeys(
   return { opening: owned.keys, latest: sealingKey(context.store, owned) };
 }
 
+/** The mirror of the sealed use a write sends: the use the body names; a person's record without one serves nobody (the
+ *  empty use), an organization's without one keeps the mirror the hub holds (it serves that organization). */
+export function useMirror(
+  body: Readonly<Record<string, unknown>>,
+  org: string | undefined,
+): { readonly use?: SubscriptionUse } {
+  if (isUse(body.use)) return { use: body.use };
+  return org === undefined ? { use: { pool: false, orgs: [] } } : {};
+}
+
 async function changeOnce(
   context: RequestsContext,
   id: string,
-  edit: (body: Record<string, unknown>) => void,
+  edit: Edit,
   org?: string,
 ): Promise<boolean> {
   const { userId, identity } = context.store.getState().me;
@@ -754,24 +768,24 @@ async function changeOnce(
   const opened = await openSubscription(context, id, answer, keys.opening, org);
   if (opened.primary || (answer as Record<string, unknown>).primary !== false) refuse('invalid_argument');
   const body = { ...opened.body };
-  edit(body);
+  edit(body, opened.kind);
+  // an edit the kind's contract does not allow (a mailbox of the second program's login) is never sealed
+  if (bodyCheck(opened.kind)?.(body) !== true) refuse('invalid_argument');
   const latest = keys.latest;
-
   const version = opened.header.version as number;
   const header = newHeader({
     id,
     owner: org ?? userId,
-    kind: KIND,
+    kind: opened.kind,
     version: version + 1,
     epoch: latest.epoch,
     author: userId,
     ts: formatTime(context.now()),
   });
   const record = await sealCredential(latest.key, header, bodyJson(body), identity.sig.privateKey);
-  const use = isUse(body.use) ? body.use : { pool: false, orgs: [] };
   try {
     await context.client.request('PUT', `/v1/subscriptions/${encodeURIComponent(id)}`, {
-      body: { record, expected_version: version, use },
+      body: { record, expected_version: version, ...useMirror(body, org) },
     });
     return true;
   } catch (error) {
@@ -785,15 +799,32 @@ async function changeOnce(
 export async function changeSubscription(
   context: RequestsContext,
   id: string,
-  edit: (body: Record<string, unknown>) => void,
+  edit: Edit,
   org?: string,
 ): Promise<void> {
   if (await changeOnce(context, id, edit, org)) return;
   if (!(await changeOnce(context, id, edit, org))) refuse('version_conflict');
 }
 
-/** A change of a subscription's sealed body. */
-export type Edit = (body: Record<string, unknown>) => void;
+/** A change of a subscription's sealed body; `kind` is the kind of its record. */
+export type Edit = (body: Record<string, unknown>, kind?: string) => void;
+
+/** What the owner set and the login did not: a logged-out record of the second program keeps it. */
+const OWNER_FIELDS = ['name', 'note', 'use'];
+
+/** Drops everything of a login of the second program but what its owner set, with why there is no token. */
+export const refusedLogin: Edit = (body) => {
+  for (const key of Object.keys(body)) if (!OWNER_FIELDS.includes(key)) delete body[key];
+  body.relogin = 'logged_out';
+};
+
+/** The body of a logged-out login of the second program: what its owner set and the account's address stay (the tool's
+ *  `subscriptions logout`). */
+export const loggedOut: Edit = (body) => {
+  const email = programEmail(body);
+  refusedLogin(body);
+  if (email !== null) body.email = email;
+};
 
 /** The edit of a new name (both programs' records hold it alike); `invalid_argument` for one the contract refuses. */
 export function nameEdit(name: string): Edit {
@@ -826,7 +857,8 @@ export function logoutSubscription(context: RequestsContext, id: string, org?: s
   return changeSubscription(
     context,
     id,
-    (body) => {
+    (body, kind) => {
+      if (kind === PROGRAM_KIND) return loggedOut(body);
       // nothing left that a device could renew (ADR-092)
       delete body.token;
       delete body.refresh_token;

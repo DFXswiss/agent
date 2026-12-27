@@ -2,7 +2,7 @@
 // section 4, ADR-1882 as amended on 2026-12-25; the twin of `agent-platform subscriptions transfer`, one subscription
 // at a time):
 //
-// - `moveToOrg`: a further subscription of the first program of the user, or its own login of the second program, moves
+// - `moveToOrg`: a further subscription of the user of either program, or its primary login of the second program, moves
 //   to an organization the user is an active admin of. `moveBack`: one of the organization's subscriptions the user
 //   moved there moves back to the user (the hub refuses any other one, `not_moved_by_you`).
 // - The browser opens the record with its present owner's key before anything is sent - a record that does not open
@@ -26,7 +26,7 @@ import type { Identity } from '../crypto/keys';
 import type { Secret } from '../crypto/secret';
 import { ensureOrgKey, orgKeys } from '../credentials/orgkeys';
 import { currentKey, fetchRecord, openRecord, ownKeys } from '../credentials/records';
-import { fetchSubscription, KIND, openSubscription, type Program } from '../credentials/subscriptions';
+import { fetchSubscription, KIND, openSubscription, type Program, useMirror } from '../credentials/subscriptions';
 import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
 import { RequestError, type RequestsContext, requestErrorCode } from '../requests/client';
@@ -49,6 +49,12 @@ interface OpenedLogin {
   readonly body: Record<string, unknown>;
 }
 
+/** What moves to an organization: a subscription by its ID; the second program's without one is the user's primary
+ *  login. */
+export type MoveTarget =
+  | { readonly program: Program; readonly id: string }
+  | { readonly program: 'openai'; readonly id?: undefined };
+
 interface Move {
   readonly org: string;
   readonly program: Program;
@@ -56,6 +62,8 @@ interface Move {
   readonly userId: string;
   readonly identity: Identity;
 }
+
+const kindOf = (move: Move): string => (move.program === 'openai' ? PROGRAM_KIND : KIND);
 
 const base = (org: string): string => `/v1/orgs/${encodeURIComponent(org)}/subscription-transfers`;
 
@@ -65,7 +73,7 @@ function moveOf(context: RequestsContext, org: string, program: Program, directi
   return { org, program, direction, userId, identity };
 }
 
-/** The user's own login of the second program (`program_missing` without one). */
+/** The user's own primary login of the second program (`program_missing` without one). */
 async function openOwnProgram(context: RequestsContext, move: Move): Promise<OpenedLogin> {
   const record = await fetchRecord(context, PROGRAM_KIND);
   if (record === null) throw new RequestError('program_missing');
@@ -80,19 +88,11 @@ async function openOwnProgram(context: RequestsContext, move: Move): Promise<Ope
 /** Opens the record `id` at its present owner (module comment). */
 async function open(context: RequestsContext, move: Move, id: string): Promise<OpenedLogin> {
   const toOrg = move.direction === 'to_org';
-  if (toOrg && move.program === 'openai') {
-    const found = await openOwnProgram(context, move);
-    if (found.id !== id) throw new RequestError('program_missing');
-    return found;
-  }
   const answer = await fetchSubscription(context, id);
   if (answer === null) throw new RequestError('not_found');
   const keys = toOrg ? await ownKeys(context, move.userId, move.identity) : await orgKeys(context, move.org);
-  const found =
-    move.program === 'openai'
-      ? await openProgramRecord(context, move.org, isRecord(answer) ? answer.record : null, keys)
-      : await openSubscription(context, id, answer, keys, toOrg ? undefined : move.org);
-  if (found.header.id !== id) throw new RequestError('header_invalid');
+  const found = await openSubscription(context, id, answer, keys, toOrg ? undefined : move.org);
+  if (found.kind !== kindOf(move)) throw new RequestError('header_invalid');
   return { id, version: found.header.version as number, body: { ...found.body } };
 }
 
@@ -165,7 +165,7 @@ async function startJob(context: RequestsContext, move: Move, id: string): Promi
 }
 
 /** A `conflict` in the words of the direction: the new owner holds a login of the second program and takes no other -
- *  a person never, an organization while further ones are switched off. */
+ *  an organization while further ones are switched off, a person at a hub from before 2026-12-27. */
 function exists(error: HubError, move: Move): unknown {
   if (error.code === 'conflict' && detailOf(error).reason === 'exists')
     return new RequestError(move.direction === 'to_org' ? 'program_further_off' : 'program_exists');
@@ -179,13 +179,19 @@ async function targetKey(context: RequestsContext, move: Move): Promise<{ epoch:
     : currentKey(context, move.userId, move.identity);
 }
 
+/** Whether the hub refused the field `use` of a request. */
+function namesUse(error: HubError): boolean {
+  const { pointers } = detailOf(error);
+  return error.code === 'request_invalid' && Array.isArray(pointers) && pointers.includes('/use');
+}
+
 /** Seals the opened record for its new owner and stores it as the job's item; false when a newer version is stored. */
 async function store(context: RequestsContext, move: Move, job: string, login: OpenedLogin): Promise<boolean> {
   const { epoch, key } = await targetKey(context, move);
   const header = newHeader({
     id: login.id,
     owner: move.direction === 'to_org' ? move.org : move.userId,
-    kind: move.program === 'openai' ? PROGRAM_KIND : KIND,
+    kind: kindOf(move),
     version: login.version + 1,
     epoch,
     author: move.userId,
@@ -193,8 +199,16 @@ async function store(context: RequestsContext, move: Move, job: string, login: O
   });
   const record = await sealCredential(key, header, bodyJson(login.body), move.identity.sig.privateKey);
   const path = `${base(move.org)}/${encodeURIComponent(job)}/items/${encodeURIComponent(login.id)}`;
+  const item = { record, expected_version: login.version };
+  // the mirror of the sealed use, as every write of a record sends it
+  const use = useMirror(login.body, move.direction === 'to_org' ? move.org : undefined);
+  const put = (body: unknown): Promise<unknown> => context.client.request('PUT', path, { body });
   try {
-    const answer = await context.client.request('PUT', path, { body: { record, expected_version: login.version } });
+    const answer = await put({ ...item, ...use }).catch((error: unknown) => {
+      // a hub from before 2026-12-27 knows no `use` here
+      if (use.use !== undefined && error instanceof HubError && namesUse(error)) return put(item);
+      throw error;
+    });
     if (!isRecord(answer) || answer.state !== 'done') throw new HubError('unavailable', 200);
     return true;
   } catch (error) {
@@ -203,37 +217,44 @@ async function store(context: RequestsContext, move: Move, job: string, login: O
   }
 }
 
-async function run(context: RequestsContext, move: Move, login: OpenedLogin): Promise<void> {
+/** Opens what moves, where it lies now: again after a newer version was stored. */
+type Open = () => Promise<OpenedLogin>;
+
+async function run(context: RequestsContext, move: Move, login: OpenedLogin, open: Open): Promise<void> {
   // the organization's first key is made before the job, as the agent tool makes it
   if (move.direction === 'to_org') await ensureOrgKey(context, move.org);
   const job = await startJob(context, move, login.id);
   if (await store(context, move, job, login)) return;
   // a renewal or another change stored a newer version meanwhile: opened and sealed again, once
-  const newest = await open(context, move, login.id);
+  const newest = await open();
+  if (newest.id !== login.id) throw new RequestError('program_missing');
   checkRenewal(context, move, newest);
   if (!(await store(context, move, job, newest))) throw new RequestError('version_conflict');
 }
 
-/** Moves a further subscription of the first program (`id`), or the user's own login of the second program, to the
- *  organization (module comment). The answer names the organization's records the login was not compared with. */
+/** Moves a further subscription of the user (`id`, of either program), or without an `id` the user's own primary login of
+ *  the second program, to the organization (module comment). The answer names the organization's records the login was
+ *  not compared with. */
 export async function moveToOrg(
   context: RequestsContext,
   org: string,
-  target: { readonly program: 'claude'; readonly id: string } | { readonly program: 'openai' },
+  target: MoveTarget,
 ): Promise<readonly NotCompared[]> {
   const move = moveOf(context, org, target.program, 'to_org');
-  const login =
-    target.program === 'claude' ? await open(context, move, target.id) : await openOwnProgram(context, move);
+  const { id } = target;
+  const present: Open = () => (id === undefined ? openOwnProgram(context, move) : open(context, move, id));
+  const login = await present();
   checkRenewal(context, move, login);
   const notCompared = target.program === 'openai' ? await checkAccount(context, org, login) : [];
-  await run(context, move, login);
+  await run(context, move, login, present);
   return notCompared;
 }
 
 /** Moves one of the organization's subscriptions back to the user who moved it there (module comment). */
 export async function moveBack(context: RequestsContext, org: string, program: Program, id: string): Promise<void> {
   const move = moveOf(context, org, program, 'to_user');
-  const login = await open(context, move, id);
+  const present: Open = () => open(context, move, id);
+  const login = await present();
   checkRenewal(context, move, login);
-  await run(context, move, login);
+  await run(context, move, login, present);
 }

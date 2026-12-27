@@ -7,7 +7,7 @@
 import { type ReactNode, useCallback, useState } from 'react';
 import type { Program } from '../../core/credentials/subscriptions';
 import type { NotCompared } from '../../core/subscriptions/orgmanage';
-import { moveBack, moveToOrg } from '../../core/subscriptions/transfer';
+import { moveBack, type MoveTarget, moveToOrg } from '../../core/subscriptions/transfer';
 import { useI18n } from '../i18n';
 import { BUTTON, PRIMARY } from '../settings/sections/credentials/DevicePicker';
 import { useAppEnv } from '../shell/context';
@@ -104,14 +104,14 @@ interface MoveProps {
   readonly onClose: () => void;
 }
 
-/** "Move to an organization" of an own subscription: one of the first program by its ID, or the own login of the second
- *  program. */
+/** "Move to an organization" of an own subscription: a further one of either program by its ID, or the primary login of
+ *  the second program. */
 export function MoveToOrg({
   target,
   onMoved,
   onClose,
 }: MoveProps & {
-  readonly target: { readonly program: 'claude'; readonly id: string } | { readonly program: 'openai' };
+  readonly target: MoveTarget;
 }) {
   const { app } = useAppEnv();
   const { t } = useI18n();
@@ -157,7 +157,7 @@ export function MoveBack({
       text={t('subscription-login.move.back.confirm')}
       label={t('subscription-login.move.back')}
       ready
-      // a person holds one login of the second program, so there is nothing to compare
+      // the hub compares the accounts of a person's subscriptions of either program alike (`account_ref`)
       work={() => moveBack(app.tasks, org, program, id).then(() => [])}
       onMoved={onMoved}
       onClose={onClose}

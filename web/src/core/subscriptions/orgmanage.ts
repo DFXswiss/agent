@@ -12,7 +12,7 @@
 //   `refuseSameAccount` compares it and takes a second login of one account back (ADR-1882, "One account, one record");
 //   the records that do not open here were not compared, and it names them (`NotCompared`).
 // - A change of the sealed body: for the first program `changeSubscription` of `credentials/subscriptions.ts`, for the
-//   second one `changeProgram`, the same steps without a use (its primary record included, which is managed by its ID
+//   second one `changeProgram`, the same steps (its primary record included, which is managed by its ID
 //   like a further one), one retry after a concurrent write. `renameManaged`, `noteManaged` and `logoutManaged` build
 //   on it for an own subscription and an organization's of either program alike.
 import { newHeader, sealCredential } from '../crypto/credential';
@@ -23,6 +23,7 @@ import {
   type Edit,
   fetchSubscription,
   isMailbox,
+  loggedOut,
   logoutSubscription,
   nameEdit,
   noteEdit,
@@ -30,11 +31,13 @@ import {
   openSubscription,
   type Program,
   readingOf,
+  refusedLogin,
   removeSubscription,
   renameSubscription,
   REVOKE_URL,
   type Subscription,
   type SubscriptionStatus,
+  useMirror,
 } from '../credentials/subscriptions';
 import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
@@ -214,7 +217,7 @@ async function changeProgramOnce(context: RequestsContext, org: string, id: stri
   const sealed = await sealCredential(latest.key, header, bodyJson(body), identity.sig.privateKey);
   try {
     await context.client.request('PUT', `/v1/subscriptions/${encodeURIComponent(id)}`, {
-      body: { record: sealed, expected_version: version },
+      body: { record: sealed, expected_version: version, ...useMirror(body, org) },
     });
     return true;
   } catch (error) {
@@ -245,28 +248,12 @@ export function noteManaged(context: RequestsContext, item: Managed, note: strin
     : noteSubscription(context, item.id, note, item.owned?.org);
 }
 
-/** The body of a logged-out login of the second program: only the owner's words and the account's address stay, with
- *  why there is no token (`logged_out`; the tool's `subscriptions logout`). */
-export const loggedOut: Edit = (body) => {
-  const email = programEmail(body);
-  for (const key of Object.keys(body)) if (key !== 'name' && key !== 'note') delete body[key];
-  body.relogin = 'logged_out';
-  if (email !== null) body.email = email;
-};
-
 /** Drops the login and keeps the record. */
 export function logoutManaged(context: RequestsContext, item: Managed): Promise<void> {
   return programOf(item) === 'openai'
     ? changeProgram(context, item.owned!.org, item.id, loggedOut)
     : logoutSubscription(context, item.id, item.owned?.org);
 }
-
-/** The logged-out form of a record whose new login was refused: only the owner's words stay, not the address, which is
- *  the other record's. */
-const refusedLogin: Edit = (body) => {
-  for (const key of Object.keys(body)) if (key !== 'name' && key !== 'note') delete body[key];
-  body.relogin = 'logged_out';
-};
 
 /** A subscription of the organization whose account is unknown here, since its record does not open, and why: it may be
  *  of the compared account. */
