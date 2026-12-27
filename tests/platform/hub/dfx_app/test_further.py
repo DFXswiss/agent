@@ -751,7 +751,9 @@ def test_a_graphql_limit_and_reading_of_the_further_account_go_to_its_own_guard(
     rate = {"remaining": 321, "resetAt": "2027-01-15T09:00:00Z"}
     world.gifts.answers[("POST", "/graphql")] = (200, {"data": {"rateLimit": rate, "repository": {"id": "R"}}}, {})
     asyncio.run(reader.graphql(QUERY, {"owner": "gift-org", "name": "shop"}))
-    assert (made.guard_of(7373).remaining, made.guard.remaining) == (321, None)
+    now = world.own.clock[0]
+    assert made.guard_of(7373).reading("graphql", now).remaining == 321
+    assert made.guard.reading("graphql", now).remaining is None
     world.gifts.answers[("POST", "/graphql")] = (200, {"errors": [{"type": "RATE_LIMITED", "message": "limit"}]}, {})
     with pytest.raises(GitHubAppError) as raised:
         asyncio.run(reader.graphql(QUERY, {"owner": "gift-org", "name": "shop"}))
