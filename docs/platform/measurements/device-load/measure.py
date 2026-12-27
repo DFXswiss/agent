@@ -56,7 +56,8 @@ sys.path.insert(0, str(HERE.parent / "device-lane"))
 import importlib.util  # noqa: E402
 
 _spec = importlib.util.spec_from_file_location("device_lane", HERE.parent / "device-lane" / "measure.py")
-assert _spec is not None and _spec.loader is not None
+assert _spec is not None
+assert _spec.loader is not None
 lane = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(lane)
 base = lane.base
@@ -199,7 +200,8 @@ class Mix:
         ticket, step = divmod(self.polls, TICKET_POLLS + 1)
         self.polls += 1
         action = "close" if step == TICKET_POLLS else "poll"
-        body = {"session_id": self.session, "ticket": f"{ticket + 1:016x}", "cpus": 2, "kind": "work", "action": action}
+        size = {"cpus": 1, "kind": "work"}  # a work VM has one core
+        body = {"session_id": self.session, "ticket": f"{ticket + 1:016x}", **size, "action": action}
         return self.auth, {"method": "POST", "url": "/v1/device/work-start", "json": body}
 
     def github_budgets(self) -> tuple[Any, Json]:
