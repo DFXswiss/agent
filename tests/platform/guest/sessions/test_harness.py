@@ -209,7 +209,7 @@ def test_the_operation_types_come_from_the_reference(
 def test_a_long_list_of_types_is_wrapped_between_two_types() -> None:
     names = [f"family.type_{number}" for number in range(40)]
     rules = harness.Rules("R\n", "", operations={name: harness.Entry(name, "to do", "- Do.\n") for name in names})
-    lines = harness.operations_block(rules, harness.Audience())[len(harness.OPERATIONS_LINES) + 3 :]
+    lines = harness.operations_block(rules, harness.Audience())[len(harness.OPERATIONS_LINES) + 4 :]
     assert len(lines) > 1
     assert max(map(len, lines)) <= harness.LINE_CHARS
     assert " ".join(lines) == "`family`: " + ", ".join(name.removeprefix("family.") for name in names)

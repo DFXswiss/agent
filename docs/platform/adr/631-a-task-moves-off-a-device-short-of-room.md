@@ -921,8 +921,10 @@ open, it is recorded here; the sections above stay as accepted.
       may come 5 minutes later; the simple rule is kept, since what caused the answer seldom goes sooner.
       The time is its own and not `MOVE_COOLDOWN` (30 minutes), which the balancing step uses after the same answer:
       balancing only evens out the load and can wait, while a short device needs its room back soon.
+      Those 30 minutes count from the answer as well, also for one that came while the job listed its sessions.
       A subagent that worked on the device and has not ended keeps its task there, idle or not (`subagent_files`): its
       files exist only in its own workspace (ADR-1452, 05-runner.md section 6.7).
+      The same holds for one on another device than its parent: the hub counts it itself (`remote_child_busy`).
     - A person's stop ends the hold (section 3 step 1): while the session is `stopping` with `device_short`, the hub
       holds back its prompts (whatever the switch says) and, behind the switch, refuses its task's operations only as
       long as no person asked to stop it

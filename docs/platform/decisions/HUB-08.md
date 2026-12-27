@@ -76,6 +76,7 @@ Decisions taken where `03-api.md` sections 1, 3, 6.1 and 6.2, `04-crypto.md` sec
    The hub then counts all these lists in one statement, and a list without rows takes no statement of its own.
    A read every device needs, with values known before any area runs, is named in `Section(..., ahead=...)`: these reads go out together beside that count.
    Neither may name rows the state read writes before it reads them.
+   Which lists an area names follows the device's kind and the hub's switches alone, so the count is one statement per kind and is prepared for every device before the hub listens.
 10. **`rotation_pending`** (contract: list of UUIDs) = the scope IDs (org or workgroup) of `org.rotation_pending` of
     the device's orgs that the device reads.
     Devices never rotate; the list tells the runner that the admin still

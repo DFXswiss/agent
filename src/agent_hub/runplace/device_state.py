@@ -9,9 +9,10 @@ runs never does: a device it cannot use as a source (`agent_hub.runplace.store.e
 and workgroup the VM is billed to, the source to stream from and seal the result to, the cores, the attempt's state and
 its lease. The device carries each out (`agent_runner.runplace.target`) and stops one the list no longer names
 (cancelled, lost, ended). Never the command, the workspace or a credential: those come sealed from the source over the
-stream. Absent for any other device. One statement (`store.announced_orders`): the device's feature by its primary key
-and its live attempts over the partial index of the live attempts of a target - the device state, violation V1 of the
-hub call inventory, must not grow slower by the section (ADR-1191).
+stream. Absent for any other device. The feature comes from the kept row of the device, and a device without a live
+attempt takes no statement (`Section.lists`): its attempts are counted with the other lists, over the partial index of
+the live attempts of a target - the device state, violation V1 of the hub call inventory, must not grow slower by the
+section (ADR-1191).
 
 Only while the switch `placed_test_runs` is on (`agent_hub.features.PLACED_TEST_RUNS`): off, the section is absent
 for every device and no statement runs, so every runner keeps its test runs on its own path, as with a hub before it.
