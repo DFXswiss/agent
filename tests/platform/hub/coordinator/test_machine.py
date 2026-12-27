@@ -283,8 +283,9 @@ def test_work_on_the_pull_request_is_no_missing_head(
 ) -> None:
     """A run whose result the session pushes worked longer than `FIX_WAIT` after the fix job, and the coordinator
     stopped with "no new head came": the work goes on, `DELIVERY_BOUND` after its end is left for the push (a subagent's
-    end wakes the session at once), and an end that never comes is bounded by `CHECKS_WAIT`."""
-    found = facts(review1=clean(1), review2=Review(machine.DEFECTS, 41, NOW), leads=leads)
+    end wakes the session at once), and an end that never comes is bounded by `CHECKS_WAIT`. Then the session gets the
+    job `ask`, or, while the hub leads, the same fix job once more (ADR-3364)."""
+    found = facts(review1=clean(1), review2=Review(machine.DEFECTS, 41, NOW), leads=leads, helpers_read=True)
     fixing = delivered(step(found, State()))
     late = machine.FIX_WAIT + timedelta(minutes=1)
     running = step(replace(found, **work), fixing, late)  # type: ignore[arg-type]
@@ -295,13 +296,25 @@ def test_work_on_the_pull_request_is_no_missing_head(
         over = replace(found, **{ended: NOW + late})  # type: ignore[arg-type]
         pushing = step(over, running, late + DELIVERY_BOUND)
         assert (pushing.order, pushing.wait_reason) == (fixing.order, "work_running")
-    for stuck in (
-        step(over, pushing, late + DELIVERY_BOUND + timedelta(seconds=1)),
-        step(replace(found, **work), running, machine.CHECKS_WAIT + timedelta(seconds=1)),  # type: ignore[arg-type]
+    endless = replace(found, **work)  # type: ignore[arg-type]
+    for facts_then, before, at in (
+        (over, pushing, late + DELIVERY_BOUND + timedelta(seconds=1)),
+        (endless, running, machine.CHECKS_WAIT + timedelta(seconds=1)),
     ):
+        stuck = step(facts_then, before, at)
         assert stuck.order is not None
-        assert (stuck.order.kind, stuck.order.reason, stuck.wait_reason) == ("ask", "no_push", None)
-        assert "Ask nothing and decide yourself" in texts.text(stuck.order, REPO, 7)
+        assert fixing.order is not None
+        text = texts.text(stuck.order, REPO, 7)
+        if leads:
+            again = (stuck.order.kind, stuck.order.reason, stuck.order.rested, stuck.order.delivered_at)
+            assert (*again, stuck.wait_reason) == ("fix_review", None, 1, None, None)
+            assert (stuck.order.id != fixing.order.id, stuck.rounds) == (True, fixing.rounds)
+            assert texts.AGAIN in text
+        else:
+            assert (stuck.order.kind, stuck.order.reason, stuck.wait_reason) == ("ask", "no_push", None)
+            assert "Ask nothing and decide yourself" in text
+        # once: the next pass keeps the job that waits for its delivery
+        assert step(facts_then, stuck, at + timedelta(minutes=1)).order == stuck.order
 
 
 def test_review_2_names_review_1_the_label_and_the_report() -> None:
@@ -1564,6 +1577,32 @@ def test_the_conflict_job_with_the_hub_s_list() -> None:
     plain = texts.text(_order("conflict"), REPO, 7)
     assert all(line in plain for line in texts.CONFLICT_STEPS)
     assert "the hub's read" not in plain
+
+
+@pytest.mark.parametrize(
+    "values",
+    [
+        {},
+        {"paths": ("src/a.py",), "overlap": 1},
+        {"paths": (), "overlap": 0},
+        {"reason": machine.MERGE_UNKNOWN},
+    ],
+    ids=["plain", "listed", "clean", "unknown"],
+)
+def test_every_conflict_job_merges_at_once_and_tests_after_the_push(values: dict[str, object]) -> None:
+    """ADR-1088, amendment of 2026-12-27: the session merges itself, a workspace with other work goes to a new subagent,
+    and the merge is pushed before any test."""
+    job = texts.text(_order("conflict", **values), REPO, 7)
+    assert job.count(texts.MERGE_SELF) == 1
+    assert "never leave the merge to a subagent whose turn still runs" in job
+    assert job.count(texts.DIRTY) == 1
+    assert "neither wait nor discard anything" in job
+    assert "start a new subagent (subagent.request) at once, whose empty workspace" in job
+    assert "which never merges, closes or force-pushes the pull request" in job
+    assert "a subagent started for this merge reports the pushed SHA to the session that started it" in job
+    assert job.count("the targeted tests") == job.count(texts.PUSH_FIRST) == 1
+    assert "before any test: the base moves while a test run waits" in job
+    assert job.index("push to the same branch") < job.index("Run the targeted tests")
 
 
 def test_the_round_after_the_limit_asks_the_person() -> None:

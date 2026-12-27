@@ -263,10 +263,12 @@ def test_no_command_and_no_finding_proposes_a_ruleset_or_the_removal_of_a_bypass
         assert words not in source
     admin = {"actor_type": "OrganizationAdmin", "actor_id": 1, "bypass_mode": "always"}
     develop = ok({"name": "develop", "rules": [{"type": "pull_request"}], "bypass_actors": [admin]})
-    repo = {"ruleset_details": {"1": develop}, "branch_rules": {"develop": ok([{"type": "pull_request"}])}}
+    branches = {"develop": ok([{"type": "pull_request"}]), "staging": ok([{"type": "deletion"}]), "main": ok([])}
+    repo = {"ruleset_details": {"1": develop}, "branch_rules": branches}
     found = m.judge(snapshot_of(repo), m.Target(HUB_APP, TEAM, {}, TARGET.outage_admins))
+    gaps = ("bypass_actor", "update_restriction_missing", "update_rule_missing")
     assert {f.code: f.action for f in found} == dict.fromkeys(
-        ("bypass_actor", "update_restriction_missing", "update_rule_missing"), m.UNDECIDED
+        (*gaps, "branch_unprotected", "no_pull_request_rule"), m.UNDECIDED
     )
 
 

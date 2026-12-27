@@ -176,7 +176,7 @@ def test_a_session_that_goes_idle_with_a_conflict_gets_the_job_again(ops: Ops) -
     _sweep(ops, now + timedelta(minutes=20))
     order = _state(ops, task).order
     assert order is not None
-    assert (order.kind, order.reoffered, order.delivered_at) == ("conflict", 1, None)
+    assert (order.kind, order.rested, order.delivered_at) == ("conflict", 1, None)
     [again] = _jobs(ops)
     assert again["id"] == str(order.id) != first["id"]
     ordered = [row[3] for row in audit_rows(ops.desk, "task.mode_driver") if row[3].get("job") == "conflict"]
@@ -288,23 +288,196 @@ def test_only_a_review_or_a_subagent_of_this_pull_request_holds_its_review(ops: 
     assert not store.work_on(found, store.key_of(REPO, NUMBER + 1)).helping
 
 
-def test_a_review_holds_only_the_pull_request_it_reads(ops: Ops) -> None:
+def test_a_review_without_a_job_holds_every_pull_request_it_read(ops: Ops) -> None:
     """ADR-3364: a review started on the session's own order wrote no head, so the hub could tie it to no pull request
-    and it held every one of the task. Red on the old state: `helping` for both."""
+    and it held every one of the task. It holds those it read, and so does its test run: the device registers only the
+    first read of each, so the newest one tells nothing."""
     now = _now(ops)
     task, session = _two_pulls(ops, now)
     reviewer = _helper(ops, session, now - timedelta(minutes=5))
+    ops.desk.execute(
+        "UPDATE hub.session h SET device_id = m.device_id FROM hub.session m WHERE m.id = %s AND h.id = %s",
+        *(session, reviewer),
+    )
+    _test_run(ops, reviewer, now)
     [(repo,)] = ops.desk.rows("SELECT repo_id::text FROM hub.core_pull WHERE number = %s", NUMBER)
     _wrote(ops, task, reviewer, repo, number=NUMBER, at=now - timedelta(minutes=4), role="read")
 
-    def helping() -> list[bool]:
+    def held() -> list[tuple[bool, bool]]:
         with transaction(ops.hub.pool) as connection:
             found = store.working_of(connection, UUID(task), now)
-        return [store.work_on(found, store.key_of(REPO, number)).helping for number in (NUMBER, NUMBER + 1)]
+        works = [store.work_on(found, store.key_of(REPO, number)) for number in (NUMBER, NUMBER + 1)]
+        return [(work.helping, work.operating) for work in works]
 
-    assert helping() == [True, False]
+    assert held() == [(True, True), (False, False)]
     _wrote(ops, task, reviewer, repo, number=NUMBER + 1, at=now - timedelta(minutes=3), role="reviewed")
-    assert helping() == [False, True]  # the newest one counts
+    assert held() == [(True, True), (True, True)]
+
+
+def test_a_review_of_a_job_stays_on_its_pull_request_whatever_it_reads(ops: Ops) -> None:
+    """The hub ordered a review and its subagent read its own pull request, then a companion. Tied to the newest read,
+    the reviewed one counted as having no work, and the same review was ordered beside the running one."""
+    now = _now(ops)
+    task, session = _two_pulls(ops, now)
+    person_waits.wait(ops.desk, number=NUMBER + 1)
+    for minute in (0, 1):  # the quick checks, then Review 1
+        _sweep(ops, now + timedelta(minutes=minute))
+        [job] = _jobs(ops)
+        _post(ops, job["id"], session)
+        _turn(ops, session)
+    [older] = _driver(ops, task)["others"].values()
+    given = older["order"]
+    assert (older["number"], given["kind"]) == (NUMBER, "review_1")
+    began = datetime.fromisoformat(given["delivered_at"])
+    reviewer = _helper(ops, session, began + timedelta(seconds=1))
+    [(repo,)] = ops.desk.rows("SELECT repo_id::text FROM hub.core_pull WHERE number = %s", NUMBER)
+    for second, number in ((2, NUMBER), (3, NUMBER + 1)):
+        _wrote(ops, task, reviewer, repo, number=number, at=began + timedelta(seconds=second), role="read")
+    later = max(now, began) + timedelta(minutes=30)
+    with transaction(ops.hub.pool) as connection:
+        found = store.working_of(connection, UUID(task), later)
+    works = [store.work_on(found, store.key_of(REPO, number)) for number in (NUMBER, NUMBER + 1)]
+    assert [work.helping for work in works] == [True, False]
+    _sweep(ops, later)
+    [older] = _driver(ops, task)["others"].values()
+    assert (older["order"]["id"], older["wait_reason"]) == (given["id"], "review_running")
+
+
+@pytest.mark.parametrize(("newer", "other"), [(997, False), (999, True)])
+def test_a_read_of_links_that_reached_its_bound_is_not_taken_for_complete(ops: Ops, newer: int, other: bool) -> None:
+    """A review without a job read its pull request, then another one that is not the task's. With 997 newer links of
+    another session the hub reads fewer than `store.LINKS_MAX` and ties it to what it read. With 999 its first read is
+    cut off: it holds every pull request, so the hub orders no second review beside it. Red on the old state: only the
+    second read counted, and the pull request it reviews had no work."""
+    now = _now(ops)
+    task, session = _two_pulls(ops, now)
+    person_waits.wait(ops.desk, number=NUMBER + 1)
+    for minute in (0, 1):  # the quick checks, then Review 1
+        _sweep(ops, now + timedelta(minutes=minute))
+        [job] = _jobs(ops)
+        _post(ops, job["id"], session)
+        _turn(ops, session)
+    [older] = _driver(ops, task)["others"].values()
+    given = older["order"]
+    assert (older["number"], given["kind"]) == (NUMBER, "review_1")
+    began = datetime.fromisoformat(given["delivered_at"])
+
+    def at(second: int) -> datetime:
+        return began + timedelta(seconds=second)
+
+    [(repo,)] = ops.desk.rows("SELECT repo_id::text FROM hub.core_pull WHERE number = %s", NUMBER)
+    _wrote(ops, task, session, repo, number=NUMBER + 1, at=at(1))  # so no job is the newest turn: the review has none
+    reviewer = _helper(ops, session, at(2))
+    for second, number in ((3, NUMBER), (4, NUMBER + 2)):
+        _wrote(ops, task, reviewer, repo, number=number, at=at(second), role="read")
+    ops.desk.execute(
+        "INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, session_id, operation_id, role, source,"
+        " at) SELECT v.id, %s, %s, 1000 + v.n, %s, %s, v.id, 'read', 'operation', %s"
+        " FROM (SELECT gen_random_uuid() AS id, n FROM generate_series(1, %s) n) v",
+        *(ops.desk.org, repo, task, session, at(5), newer),
+    )
+    later = max(now, began) + timedelta(minutes=30)
+    with transaction(ops.hub.pool) as connection:
+        found = store.working_of(connection, UUID(task), later)
+    works = [store.work_on(found, store.key_of(REPO, number)) for number in (NUMBER, NUMBER + 1)]
+    assert [work.helping for work in works] == [True, other]
+    _sweep(ops, later)
+    [older] = _driver(ops, task)["others"].values()
+    assert (older["order"]["id"], older["wait_reason"]) == (given["id"], "review_running")
+
+
+@pytest.mark.parametrize("case", ["no_push", "pushed_another", "its_test_run", "own_test_run", "own_earlier_run"])
+def test_a_conflict_is_not_ordered_again_beside_the_fix_that_runs(ops: Ops, case: str) -> None:
+    """The hub ties a fix to its pull request only by its push: a fixer without one counted for none, and one that had
+    pushed another pull request of the task for that one, as did their test runs and those of the main session. So the
+    same conflict was ordered a second time after 15 minutes. A run the main session started for uncommitted work before
+    the job came counts as well. `CHECKS_WAIT` stays the bound."""
+    now = _now(ops)
+    task, session = _two_pulls(ops, now)
+    [(repo,)] = ops.desk.rows("SELECT repo_id::text FROM hub.core_pull WHERE number = %s", NUMBER)
+    person_waits.wait(ops.desk, number=NUMBER + 1)
+    ops.desk.execute("UPDATE hub.core_pull SET mergeable = 'conflict' WHERE number = %s", NUMBER)
+    if case == "own_earlier_run":
+        _test_run(ops, session, now - timedelta(minutes=1))  # after its push of the other one
+    _sweep(ops, now)
+    [job] = _jobs(ops)
+    assert _post(ops, job["id"], session).status_code == 200
+    _turn(ops, session)
+    later = _now(ops) + timedelta(minutes=2)
+    if case == "own_test_run":
+        _wrote(ops, task, session, repo, number=NUMBER + 1, at=later)
+        _test_run(ops, session, later + timedelta(seconds=1))
+    elif case != "own_earlier_run":
+        began = later if case == "no_push" else now - timedelta(minutes=30)
+        state = "idle" if case == "its_test_run" else "working"
+        fixer = _helper(ops, session, began, state=state, profile="development")
+        if case != "no_push":
+            _wrote(ops, task, fixer, repo, number=NUMBER + 1, at=now - timedelta(minutes=5))
+        if case == "its_test_run":
+            ops.desk.execute(
+                "UPDATE hub.session h SET device_id = m.device_id FROM hub.session m WHERE m.id = %s AND h.id = %s",
+                *(session, fixer),
+            )
+            _test_run(ops, fixer, later)
+
+    def order() -> dict[str, Any]:
+        [older] = _driver(ops, task)["others"].values()
+        found: dict[str, Any] = older["order"]
+        return found
+
+    for minutes in (20, 90, 300):
+        _sweep(ops, now + timedelta(minutes=minutes))
+        assert (order()["kind"], order()["id"]) == ("conflict", job["id"])
+    _sweep(ops, now + machine.CHECKS_WAIT + timedelta(minutes=5))
+    assert (order()["kind"], order()["rested"]) == ("conflict", 1)
+
+
+def test_what_may_be_the_work_on_a_delivered_job() -> None:
+    now = datetime(2026, 12, 27, 12, tzinfo=UTC)
+    main = UUID(int=1)
+
+    def at(minute: int) -> datetime:
+        return now + timedelta(minutes=minute)
+
+    job = store.Touch(main, "o/r#1", at(-60), job=True)
+    pushed = store.Touch(main, "o/r#2", at(-50))
+    after = store.Touch(main, "o/r#2", at(-40), job=True)
+
+    def may(items: list[store.Item], *touches: store.Touch, moved: datetime | None = None) -> bool:
+        working = store.Working(items, store.Touches(list(touches), {}), now)
+        return store.work_on(working, "o/r#1", (main, "idle", None, moved)).may_work
+
+    def subagent(runs: bool, moved: int | None = None, reviews: bool = False) -> store.Item:
+        found = store.Subagent(at(-90), runs, reviews, None if moved is None else at(moved))
+        return store.Item("o/r#2", subagent=found, reviews=reviews)
+
+    def operation(began: int, ended: int | None = None, by: store.Item | None = None) -> store.Item:
+        end = None if ended is None else at(ended)
+        return store.Item("o/r#2", ended=end, subagent=None if by is None else by.subagent, began=at(began))
+
+    running, review = subagent(True), subagent(True, reviews=True)
+    for item, expected in (
+        (running, True),
+        (subagent(False, -15), True),
+        (subagent(False, -16), False),
+        (subagent(False), False),
+        (review, False),
+        (operation(-30), True),
+        (operation(-30, by=subagent(False)), True),
+        (operation(-30, ended=-15), True),
+        (operation(-30, ended=-16), False),
+        (operation(-61), True),  # it began before the job, or before the job's repeat
+        (operation(-61, ended=-15), True),
+        (operation(-30, by=review), False),
+    ):
+        assert may([item], job, pushed) is expected, item
+        assert not may([item], pushed), item  # no delivered job
+    # the last turn of the main session, also after its push to another one, until the task got a newer job
+    assert may([], job, pushed, moved=at(-15))
+    assert not may([], job, pushed, moved=at(-16))
+    assert not may([], job, pushed)
+    assert not may([], job, pushed, after, moved=at(-15))
+    assert may([running], job, pushed, after)
 
 
 def test_a_helper_of_another_pull_request_delays_no_second_start_of_a_review(ops: Ops) -> None:
@@ -365,6 +538,39 @@ def test_work_belongs_to_the_pull_request_its_session_turned_to_last() -> None:
     asked = store.Touches([*touches, plain], subagents)
     assert (asked.on(fresh, None), asked.reviews(fresh)) == ("o/r#1", True)
     assert not asked.reviews(writer)
+    # what a review read counts only without a job, and then all of it; a main session's reads count for nothing
+    read = {reviewer: {"o/r#5", "o/r#4"}, main: {"o/r#4"}}
+    assert store.Touches([*touches, *jobs], subagents, read).every(reviewer, None) == ["o/r#1"]
+    without = store.Touches(touches, subagents, read)
+    assert without.every(reviewer, None) == ["o/r#4", "o/r#5"]
+    assert without.every(main, at(0)) == written.every(reviewer, None) == [None]
+
+
+def test_writes_that_may_be_missing_leave_the_hub_unable_to_tell() -> None:
+    """The read of the task's writes reached its bound, its oldest one at minute 5: an earlier one may be missing."""
+    now = datetime(2026, 12, 27, 12, tzinfo=UTC)
+    main, early, late, writer = UUID(int=1), UUID(int=2), UUID(int=3), UUID(int=4)
+
+    def at(minute: int) -> datetime:
+        return now + timedelta(minutes=minute)
+
+    subagents = {
+        early: store.Subagent(at(4), runs=True, reviews=True),
+        late: store.Subagent(at(8), runs=True, reviews=True),
+        writer: store.Subagent(at(4), runs=True, reviews=False),
+    }
+    touches = [
+        store.Touch(main, "o/r#1", at(3), job=True),
+        store.Touch(main, "o/r#3", at(5)),
+        store.Touch(main, "o/r#2", at(7), job=True),
+    ]
+    whole, cut = store.Touches(touches, subagents), store.Touches(touches, subagents, cut=at(5))
+    assert (whole.every(early, None), cut.every(early, None)) == (["o/r#1"], [None])
+    assert (whole.on(main, at(4)), cut.on(main, at(4))) == ("o/r#1", None)
+    for found in (whole, cut):  # what happened since then is all known
+        assert found.every(late, None) == ["o/r#2"]
+        assert (found.on(main, at(6)), found.on(main, None)) == ("o/r#3", "o/r#2")
+        assert found.on(writer, None) == store.ELSEWHERE  # `_may_work` counts it wherever it is
 
 
 def test_a_push_that_runs_names_no_pull_request(ops: Ops) -> None:

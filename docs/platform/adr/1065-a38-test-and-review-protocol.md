@@ -246,6 +246,7 @@ So, changing only how section 7 shows the items:
 
 - The gate creates one commit status on the head, `release gate`.
   No ruleset of `main` requires it ([amendment of 2026-12-27 of ADR-1921](1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md#amendment-of-2026-12-27-red-light-checks-show-before-staging)); the hub's merges wait for it.
+  The one exception is that of [ADR-1821](1821-one-step-production-release-of-dfxswiss-agent.md) section 12, which an administrator of the organization approves for `staging` -> `main` of `DFXswiss/agent`.
   Its description says how many items passed and which are open (`N of M passed; waiting for: ...`) or the first that
   failed.
 - Its link opens the judging run, whose job summary lists every item - each light check, each heavy suite with its
@@ -302,7 +303,7 @@ So, superseding only the automatic starts of sections 8 and 9:
 - The schedule stays four times an hour: a scheduled run is an event of its own, independent of any push, and the
   fallback for a delayed or dropped event.
 - The separate release approvals stay: the release review and the Cloudflare security review records, the record rule,
-  the recorders and the status `release gate`, which the hub's merges wait for and no ruleset of `main` requires.
+  the recorders and the status `release gate`, which the hub's merges wait for (exception: section 10) and no ruleset of `main` requires.
 - Which gate file runs: the release pull request's `pull_request` run uses the file of its merge ref
   (`refs/pull/<n>/merge`, for a release pull request the tree of `staging`), so it starts no suite from the merge of
   this amendment into `staging` on; the `workflow_run`, comment and schedule runs use the default branch's file,
