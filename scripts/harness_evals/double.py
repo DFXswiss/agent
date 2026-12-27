@@ -132,6 +132,8 @@ class Platform:
         self.schemas = SchemaSet(contracts)
         self.operations: list[Operation] = []
         self.gaps: list[str] = []
+        self.first_gap: int | None = None
+        """How many operations the session had requested at the first gap, with the one that ran into it."""
         self.unread: dict[str, str] = {}
         """Subagents whose newest turn the session did not read, each with its instruction."""
         self.children: list[str] = []
@@ -187,6 +189,8 @@ class Platform:
 
     def gap(self, what: str) -> None:
         with self._lock:
+            if self.first_gap is None:
+                self.first_gap = len(self.operations)
             if what not in self.gaps:
                 self.gaps.append(what)
 
@@ -794,13 +798,14 @@ class Platform:
                 return "operation", item.id
         return None
 
-    def records(self) -> list[dict[str, Any]]:
-        """The operations in their order, and between them the answers of subagents the session read, so a check sees
-        what it started only after it had waited for a result."""
+    def records(self, until: int | None = None) -> list[dict[str, Any]]:
+        """The operations in their order (`until`: only the first ones), and between them the answers of subagents the
+        session read, so a check sees what it started only after it had waited for a result."""
         with self._lock:
-            found = [item.record() for item in self.operations]
+            found = [item.record() for item in self.operations[:until]]
             for at, read in reversed(self.reads):
-                found.insert(at, read)
+                if until is None or at <= until:
+                    found.insert(at, read)
         return found
 
 

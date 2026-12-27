@@ -37,6 +37,7 @@ from agent_hub.audit.chain import AuditRow
 from agent_hub.audit.recorder import deferred, unchanged
 from agent_hub.automerge import admins
 from agent_hub.crypto.encoding import format_time
+from agent_hub.db import kept
 from agent_hub.errors import HubError
 
 Connection = psycopg.Connection[Any]
@@ -120,11 +121,16 @@ def follows(facts: Mapping[str, Any] | None, base: str) -> bool:
     return facts is not None and facts.get(KEY) == base
 
 
+def for_all_read(org_id: UUID | str) -> kept.Read:
+    """The read of `for_all`, which the device state sends ahead."""
+    return kept.Read(_FOR_ALL, (org_id, RULES_MAX))
+
+
 def for_all(connection: Connection, org_id: UUID | str) -> list[tuple[str, str]]:
     """The repositories and bases of the organization whose Review 2 follows the merge of every pull request, for the
     device's gate (`agent_hub.operations.device_state`). A rule for admins is no part of it: a device cannot tell whose
     pull request it is, so it asks per pull request (`agent_hub.pulls.device_reviews`)."""
-    return [(str(repo), str(base)) for repo, base in connection.execute(_FOR_ALL, (org_id, RULES_MAX)).fetchall()]
+    return [(str(repo), str(base)) for repo, base in kept.rows(connection, for_all_read(org_id))]
 
 
 def answer(connection: Connection, org_id: UUID, limit: int = RULES_MAX) -> dict[str, Any]:

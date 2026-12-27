@@ -10,8 +10,10 @@ import pytest
 from psycopg.types.json import Jsonb
 
 from agent_hub import features
+from agent_hub.automerge import mergerules
 from agent_hub.config import SubagentLimits
 from agent_hub.contexts import device_state as contexts_state
+from agent_hub.db import kept
 from agent_hub.device import state
 from agent_hub.device.access import device_view
 from agent_hub.device.state import Section, StateRequest
@@ -266,14 +268,22 @@ def test_the_limits_name_the_switch_finding_classes_as_the_hub_runs_it(fleet: Fl
 
 
 def test_the_limits_name_the_pairs_whose_review_2_follows_by_the_core_organizations_setting(
-    world: World, fleet: Fleet
+    world: World, fleet: Fleet, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The hub merges by itself (`agent_hub.automerge.selfmerge`): `limits.hub_self_merge` is the hub's switch and
     `limits.review2_after` names, only while it is on and only to a device of the core organization, the listed
     coordinated repositories and bases whose rule names Review 1 for every pull request
     (`agent_hub.automerge.mergerules.for_all`), as the setting is at the read; a rule for admins is asked per pull
-    request."""
+    request. The rules are read in the pipeline of the areas' reads, only where they are named."""
     scene = org_device_scene(world)
+    ahead: list[kept.Read] = []
+    foresee = kept.foresee
+
+    def noted(connection: Any, lists: Any, reads: Any = ()) -> None:
+        ahead.extend(reads)
+        foresee(connection, lists, reads)
+
+    monkeypatch.setattr(kept, "foresee", noted)
     outsider, _ = fleet.platform_device()
     app_state = fleet.hub.app.state
     original = app_state.hub
@@ -310,9 +320,12 @@ def test_the_limits_name_the_pairs_whose_review_2_follows_by_the_core_organizati
 
     one = {"repo": "example-org/one", "base": "develop"}
     assert limits(scene.device) == (True, [one])
+    rules_read = mergerules.for_all_read(str(scene.org))
+    assert ahead.count(rules_read) == 1
     assert limits(scene.device, on=False) == (False, [])
     assert limits(scene.device, core=None) == (True, [])
     assert limits(outsider) == (True, [])
+    assert ahead.count(rules_read) == 1
     # a change of the setting is in the next answer
     fleet.execute("UPDATE hub.core_merge_rule SET merge_after = 'review1' WHERE repo = 'example-org/three'")
     assert limits(scene.device) == (True, [one, {"repo": "example-org/three", "base": "develop"}])

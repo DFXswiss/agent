@@ -42,8 +42,10 @@ from agent_hub.credentials.eligibility import eligible_users
 from agent_hub.device import row as device_row
 from agent_hub.device.state import Section, StateRequest
 from agent_hub.features import ADMIN_PRIVATE_ACCESSES, MULTI_AGENT, Switches
+from agent_hub.log.platform import PlatformState
 from agent_hub.orgs.logs import platform_state
-from agent_hub.subscriptions.accounts import duplicate_owners
+from agent_hub.subscriptions.accounts import duplicate_owners, duplicates_read
+from agent_hub.subscriptions.shared import released_read
 from agent_hub.subscriptions.store import shared_for
 
 API = 9
@@ -62,14 +64,19 @@ def api_of(switches: Switches) -> int:
     return API if switches.enabled(MULTI_AGENT) else FIRST_PROGRAM_API
 
 
-def provide(request: StateRequest) -> Mapping[str, Any]:
-    """The field of this area."""
+def _asked(request: StateRequest) -> tuple[list[str], PlatformState | None]:
+    """What the releases are read for: the organizations the device serves, and the verified platform state for a
+    platform device alone (the operator's pool reaches no other)."""
     orgs = sorted({org for org, _wg in request.view.assigned()})
     row = device_row.of(request.connection, request.device_id)  # kept for the request (`agent_hub.device.row`)
-    # the operator's pool reaches platform devices only
-    platform = None
-    if row is not None and row.kind == "platform":
-        platform = platform_state(request.connection, request.config.platform_root_key)
+    if row is None or row.kind != "platform":
+        return orgs, None
+    return orgs, platform_state(request.connection, request.config.platform_root_key)
+
+
+def provide(request: StateRequest) -> Mapping[str, Any]:
+    """The field of this area."""
+    orgs, platform = _asked(request)
     # the users of the device in the request's one read of them, not one read per duplicate of the whole hub (ADR-1191)
     found = duplicate_owners(request.connection)
     eligible = eligible_users(request.connection, request.device_id) if found else set()
@@ -85,4 +92,9 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
     return {"subscriptions": section}
 
 
-SECTION = Section(("subscriptions",), provide)
+SECTION = Section(
+    ("subscriptions",),
+    provide,
+    lists=lambda _request: (duplicates_read(),),
+    ahead=lambda request: (released_read(*_asked(request)),),
+)

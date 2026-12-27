@@ -19,10 +19,11 @@ from decimal import Decimal
 from typing import Any
 
 from agent_hub.central.store import MEASUREMENT, executor_facts
+from agent_hub.db.kept import Read
 from agent_hub.device.state import Section, StateRequest
 from agent_hub.usage import binding
 from agent_hub.usage.budget import MICRO, utc_day
-from agent_hub.usage.polling import poll_owners, subscription_kinds
+from agent_hub.usage.polling import candidates_read, poll_owners, subscription_kinds
 
 
 def usd(micro: int) -> float:
@@ -62,4 +63,9 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
     return {"quota_poll_owners": [str(owner) for owner in owners], "platform_budget": platform_budget(request)}
 
 
-SECTION = Section(("quota_poll_owners", "platform_budget"), provide)
+def lists(request: StateRequest) -> tuple[Read, ...]:
+    """The read of the owners the device can poll for."""
+    return (candidates_read(request.device_id, subscription_kinds(request.config.features)),)
+
+
+SECTION = Section(("quota_poll_owners", "platform_budget"), provide, lists)

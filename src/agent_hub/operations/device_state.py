@@ -47,6 +47,7 @@ from collections.abc import Mapping
 from typing import Any
 
 from agent_hub.automerge import mergerules
+from agent_hub.db.kept import Read
 from agent_hub.device.features import SUBAGENT_RETRY
 from agent_hub.device.state import OMIT, Section, StateRequest
 from agent_hub.features import (
@@ -102,13 +103,27 @@ also takes the query `follows` of `GET /v1/device/core-reviews/{owner}/{name}/{h
 it (ADR-1153, amendment of 2026-12-26)."""
 
 
+def _rules_org(request: StateRequest) -> str | None:
+    """The core organization while `review2_after` names its rules: the switch is on and the device belongs to it."""
+    org = request.config.core_repos_org if request.config.features.enabled(HUB_SELF_MERGE) else None
+    return None if org is None or request.view.org(org) is None else org
+
+
+def _ahead(request: StateRequest) -> tuple[Read, ...]:
+    """The read of `review2_after`, sent with those of the other areas, only where it is asked."""
+    org = _rules_org(request)
+    return () if org is None else (mergerules.for_all_read(org),)
+
+
 def _self_merge(request: StateRequest) -> dict[str, Any]:
     """`hub_self_merge` and `review2_after` of `limits` (module docstring): the pairs only while the switch is on, one
-    statement by the key of the organization."""
-    on, org = request.config.features.enabled(HUB_SELF_MERGE), request.config.core_repos_org
-    asked = on and org is not None and request.view.org(org) is not None
-    pairs = mergerules.for_all(request.connection, org) if asked and org is not None else []
-    return {"hub_self_merge": on, "review2_after": [{"repo": repo, "base": base} for repo, base in pairs]}
+    statement by the key of the organization, which `_ahead` names."""
+    org = _rules_org(request)
+    pairs = [] if org is None else mergerules.for_all(request.connection, org)
+    return {
+        "hub_self_merge": request.config.features.enabled(HUB_SELF_MERGE),
+        "review2_after": [{"repo": repo, "base": base} for repo, base in pairs],
+    }
 
 
 def provide(request: StateRequest) -> Mapping[str, Any]:
@@ -145,4 +160,9 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
     }
 
 
-SECTION = Section(("limits", "remote_children", "refused_children"), provide)
+SECTION = Section(
+    ("limits", "remote_children", "refused_children"),
+    provide,
+    lists=lambda r: (remote.listing_read(r.device_id, r.now),),
+    ahead=_ahead,
+)
