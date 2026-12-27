@@ -29,6 +29,8 @@ the names in code; renaming requires an ADR.
    Decided by the owner on 2026-12-15 ([ADR-111](../adr/111-bounded-hub-storage.md) addendum 2026-12-15 on event contents, migration `20261215135002_event_contents_cleanup`), run only by `storage-cleanup --apply --class event-contents-2026-12`:
    a row of kind `session.tool`, `operation.result`, `workvm.run` or `session.file` stored before 2026-12-14 with more than 8192 sealed bytes, through `hub.prune_event_contents`, which writes its placeholder into `event_removed` in the same statement.
    With the owner's decisions there are three such exceptions for `hub.event` (terminal, browser pictures, event contents), each only through its own owner's function and each accounted for in `event_pruned`.
+   A fourth is a retention ([ADR-3022](../adr/3022-what-the-hub-stops-keeping.md), migration `20261226200100_bounded_retention`): `session.hook` and `platform.read` go 14 days after the hub stored them through `hub.prune_expired_events`, once the audit counted them, accounted for in `event_pruned` as well.
+   The archive `context_chunk_removed` has one too: a chunk goes 72 hours after its removal through `hub.prune_context_archive`.
    The row trigger of `audit` runs its own guard `hub.refuse_audit_change()` (ADR-063 §6, migration `20261215135608_audit_anchor`): the legacy read rows of §2.9 may go until the audit has its anchor.
    Every other UPDATE, DELETE or TRUNCATE of an [AO] row is
    refused.
@@ -234,18 +236,19 @@ The community tables (`community_*`, migration 0014) are specified in `14-commun
   - Notes: `UPDATE … SET seq = seq + 1 RETURNING seq` inside the insert transaction ⇒ gapless per scope
 - Table: `event` [AO]
   - Columns: (`scope_id`,`scope_seq`) PK; `id` UNIQUE; `scope`, `org_id`, `wg_id` NULL, `task_id` NULL, `session_id` NULL, `author_id`, `author_kind` (`user`,`device`,`agent`: an own-identity agent, ADR-082), `kind`, `ref` text, `epoch`, `ts` (header), `lh` int, `header_text` text (canonical), `ct` bytea, `sig` bytea(64), `size` int, `origin_device_id` NULL, `origin_seq` bigint NULL, `received_at`
-  - Notes: indexes: (`task_id`,`scope_seq`), (`session_id`,`kind`,`scope_seq`), (`session_id`,`scope_seq`) WHERE `session_id` IS NOT NULL (newest-first pages of a session, KOR-35), (`kind`,`ref`), (`received_at`), (`scope_id`,`epoch`,`scope_seq`) (the first event of a held epoch for the device pull, migration 0063_device_pull_epochs);
+  - Notes: indexes: (`task_id`,`scope_seq`), (`session_id`,`kind`,`scope_seq`), (`kind`,`ref`), (`received_at`), (`scope_id`,`epoch`,`scope_seq`) (the first event of a held epoch for the device pull, migration 0063_device_pull_epochs);
     the exceptions to [AO] (principle 2):
     - `session.terminal` rows go through `hub.prune_terminal`
     - `browser.action` rows go through `hub.prune_browser`
     - the event contents of before 2026-12-14 that the owner's decision of 2026-12-15 names go through `hub.prune_event_contents`
+    - `session.hook` and `platform.read` rows go through `hub.prune_expired_events` after 14 days ([ADR-3022](../adr/3022-what-the-hub-stops-keeping.md)); their partial index `event_expiry` is (`received_at`,`scope_id`,`scope_seq`)
 
     Two further indexes: (`task_id`,`scope_seq` DESC) WHERE `kind` = 'task.meta' (a task's newest `task.meta`, migration `20261211110549_task_meta_newest`) and (`task_id`,`scope_id`,`scope_seq`) WHERE `kind` = 'task.meta' (a task's first `task.meta` in its workgroup: the responsible person of the cost monitoring and the AI value overview, migration `20261214162345_event_task_meta_scope`).
     Two for the pages of events of named kinds, in page order from the index alone (ADR-1191, migration `20261224191918_event_kind_order`, built concurrently): (`scope_id`,`kind`,`scope_seq`) INCLUDE (`epoch`) and (`task_id`,`scope_id`,`kind`,`scope_seq`) INCLUDE (`epoch`).
     One for the topics of an organization by their ID (ADR-1191, #2893, migration `20261226201844_event_topics`, built concurrently): (`scope_id`,`ref`) WHERE `kind` = `topic.profile`.
 - Table: `event_pruned` **(new, HOT-37, ADR-111 §2)**
   - Columns: `scope_id` PK, `events` bigint, `seq_xor` bigint, `bytes` bigint, `updated_at`
-  - Notes: what the event cleanups removed per scope (count, XOR of the `scope_seq`, sealed bytes), written only by `hub.prune_terminal`, `hub.prune_browser` and `hub.prune_event_contents`;
+  - Notes: what the event cleanups removed per scope (count, XOR of the `scope_seq`, sealed bytes), written only by `hub.prune_terminal`, `hub.prune_browser`, `hub.prune_event_contents` and `hub.prune_expired_events`;
     writer `SELECT, INSERT, UPDATE` (no DELETE: the counts only grow); exported; the restore accepts exactly the gaps it accounts for (hub migration 0051)
 - Table: `event_removed` [AO] **(new, owner decision of 2026-12-15, ADR-111 addendum 2026-12-15 on event contents)**
   - Columns: (`scope_id`,`scope_seq`) PK; `id`, `org_id`, `wg_id` NULL, `task_id` NULL, `session_id` NULL, `author_id`, `kind`, `ts`, `size` int, `received_at`, `reason` (`cleanup-2026-12`), `removed_at`
@@ -533,6 +536,8 @@ Size limits from `04-crypto.md` E8.
   - Partial indexes of that migration: `operation_task_asked` on `operation` (`task_id`,`created_at` DESC,`id` DESC) WHERE `state` = `succeeded` AND `type` IN (`human.approval`,`human.question`), and `session_transition_typed` on `session_transition` (`session_id`,`received_at`) WHERE `state` = `working` AND `reason` = `typed_prompt`.
   - Partial indexes of hub migration `20261222232441_attention_inputs_open` (ADR-1191, built concurrently): `pr_link_task_open` on `pr_link` (`task_id`,`created_at`) WHERE `session_id` IS NOT NULL AND `outcome` IS NULL, and `operation_task_running` on `operation` (`task_id`,`created_at` DESC,`id` DESC) WHERE `state` IN (`accepted`,`executing`).
     The refresh asks for one row of each in that order, so neither lookup scans the table however few tasks hold most rows.
+  - Partial index `task_attention_step` (`ref_id`,`since`,`task_id`) WHERE `reason` = `assigned` (ADR-2911, hub migration `20261226140000_open_steps`): the open steps of a person across organizations, read by `GET /v1/me/open-steps`.
+    The migration also removes the records of open requests derived otherwise before, which `attention.backfill` derives again.
   - Notes: projection, ADR-076 (KOR-39); derived from task, session and operation metadata; written by `agent_hub.attention.store.refresh`, and by `agent_hub.attention.store.announce`, which only raises `updated_at` and resends the record after a change of the task's chosen device (contracts/changes/ATTENTION-STATE.md); exported with the org
   - Column `count_xid` bigint NULL (ADR-108 section 1b, #2196, hub migration `20261223094944_task_counts_kept`): the transaction that last inserted the record or changed its `category`, `reason` or `since`, set by the trigger `task_attention_count_mark` before the row is written; the trigger `task_attention_count_unmark` marks the task of a deleted record.
     The partial index `task_attention_count_xid` (`count_xid`) WHERE `count_xid` IS NOT NULL (migration `20261223094946_task_counts_kept_index`, built concurrently) reads the records marked since the watermark of the kept counts.
@@ -1755,7 +1760,8 @@ The backup exports none of them: a restored hub projects its audit again.
     `closing` boolean (only when `ended`: its task is still to be closed), `created_at`, `updated_at`,
     `posted_at` timestamptz NULL (only with a record; hub migration `20261226121000_release_review_posted`);
     unique (`repo_id`, `number`, `head_sha`, `type`) WHERE `state` = `running` (`release_review_running`), index (`repo_id`, `number`, `type`, `created_at` DESC, `task_id` DESC),
-    partial index `release_review_run_closing` (`updated_at`, `task_id`) of the `closing` ones
+    partial index `release_review_run_closing` (`updated_at`, `task_id`) of the `closing` ones,
+    partial index `release_review_run_head` (`repo_id`, `head_sha`, `type`, `updated_at` of a failed and `created_at` of a passed one DESC, `state`, `task_id` DESC) of the `passed` and `failed` ones (hub migration `20261227000500_release_review_run_head`)
   - Notes: a release or security review of a release pull request `staging` -> `main` a person started (hub migration `20261226105959_release_review_run`, `agent_hub.release.review_runs`, [pull request records](../pull-request-records.md), "How a release is recorded"); not `release_review`, the GitHub approval of a release approval.
     At most one of a type runs per head; its result is the release record of its main session, stored in the same transaction.
     `posted_at` is the time of the pass in which GitHub took the status with its result; the job `release.records` writes it (`agent_hub.release.record_status`).
@@ -2765,6 +2771,7 @@ may only read and insert; 08-monitoring.md section 4.1).
     `main_agent`/`subagent`: ADR-095 §4), `action` text, `result` CHECK in (`ok`,`denied`,`rejected`,`duplicate`,`failed`), `org_id`, `wg_id`, `task_id`, `session_id`, `device_id`, `target_kind`, `target_id`, `detail` jsonb, `event_id` NULL, `prev_hash` text, `hash` text, `agent_id` NULL (KOR-24: the agent whose request wrote the row;
     part of the hashed row only when set), `on_behalf_of` NULL (KOR-52: the person a `main_agent`/`subagent` actor acted for; part of the hashed row only when set)
   - Notes: `hash = sha256_hex("agent-audit-v1\n" ‖ seq ‖ "\n" ‖ canonical(row without hash fields) ‖ "\n" ‖ (prev_hash or "-"))`
+    `hash` has no unique constraint and no index since [ADR-3022](../adr/3022-what-the-hub-stops-keeping.md): the hashed text holds `seq`, the primary key, and no read looks a row up by its hash.
     The partial index `audit_session_action` (`session_id`, `action`, `at`) holds the rows of the actions `session.prompt_refused`, `session.control`, `task.moved` and `task.queue_wait`.
     The prompt routing and the checks around it read these rows by session through it (`agent_hub.sessions.prompts`, `.failover`, `.retry`, `agent_hub.capacity.marks`), never a session's other audit rows.
     The partial index `audit_link_outcome` (`task_id`, `target_id`) holds the rows `pr.outcome` (`agent_hub.tasks.completion`).
@@ -2842,6 +2849,7 @@ counts and a closed code only), context checkpoints (ADR-072: `session.context_s
 the object size the chunk declared, ADR-111 addendum "a refused checkpoint stores nothing") written by the hub for a commit and for a chunk refused for a quota, `session.context_restored {object_id,workspace,stale}` and `session.context_fallback {reason}` sent by the runner), `platform.<entry type>`, `read.<resource>` (every authenticated read endpoint and
 every session platform read reported by a runner).
 Since 2026-12-15 `event.append_batch` also counts the device's records `workvm.run`, `workvm.state`, `operation.params` and `operation.result` (ADR-063 section 4, addendum of 2026-12-15).
+Since [ADR-3022](../adr/3022-what-the-hub-stops-keeping.md) no `workvm.run` or `workvm.state` is stored, so it counts none of them.
 `detail` schemas per action list only metadata fields.
 
 ### 2.10 Kept history (E-66)
@@ -2997,6 +3005,7 @@ has the column `received_through` too, and `outbox_receipt` and `request_nonce` 
 `20261215011719_empty_six_archives` emptied the six archives once (DFXswiss/agent#1256, the owner's decision of
 2026-12-15; on production on 2026-12-15, before this narrowing); the rows archived since stay until a cleanup class
 removes them.
+Since [ADR-3022](../adr/3022-what-the-hub-stops-keeping.md) the rows of `context_chunk_removed` go after 72 hours (job `storage.context_archive`, `hub.prune_context_archive`, the only way through its append-only guard).
 The index
 `<table>_removed_export` is the export key (`org_id` of the objects, `object_id` of the chunks, `device_id` of
 receipts, samples and rollups).
@@ -3108,6 +3117,7 @@ of an expired agent handover (a secret), the restore (it writes only into an emp
 seeded rows) and the one-time data changes of the past migrations 0022, 0054, 0065, 0076, 0089, 0092 and `0102_github_delivery_sealed` (it drops plaintext columns `04-crypto.md` §7 does not allow the hub).
 Outside the tables as well, by the owner's decision of 2026-12-15: the event contents of before 2026-12-14
 (`hub.prune_event_contents`, each with a placeholder in `event_removed`).
+And by [ADR-3022](../adr/3022-what-the-hub-stops-keeping.md): `session.hook` and `platform.read` events after 14 days (`hub.prune_expired_events`) and the archived context chunks after 72 hours (`hub.prune_context_archive`).
 
 **Export** (`agent_hub.backup.tables`): every keep table is in the backup; `request_nonce` and
 `request_nonce_removed` by the owner of their key (`NONCE_ROWS`); `ceremony` for the org's users (without a user:
@@ -3225,7 +3235,7 @@ wipe never changes the identity (legacy rule).
     Since #2335 `reasons` becomes the rule the runner stored with the start the guest acknowledged (`session_question_attempt`), only an attempt of the form the acknowledgement has: a guest with the change `WORK-THROUGH-HANDOVER` names that start's attempt, a guest with `WORK-THROUGH-ACCEPTED` alone names a rule, an older guest names neither.
     `pending` stays only while a start prepared later is still outstanding; it is never promoted by itself, and an acknowledgement that matches no outstanding attempt in its form changes nothing and is logged (`runner.rules question_ack_unmatched`).
     A record that names neither acknowledges the newest outstanding attempt only when that one is of the form `none` (a documented limit of a guest with `WORK-THROUGH` alone: a lost answer followed by a changed retry can promote the newer rule, in both directions).
-    The pre-check of `human.question`, `human.approval` and `person.request` (`agent_runner.rules.questions.check`) refuses a question whose `reason` is none of these reasons and checks nothing for a session with NULL or without a row; the row holds no content of the session.
+    The pre-check of `person.request` (`agent_runner.rules.questions.check`) refuses an open step whose `reason` is none of these reasons and checks no reason for a session with NULL or without a row; it refuses `human.question` and `human.approval` whatever the row says (ADR-2911); the row holds no content of the session.
 - Table: `session_turn` (#2310, runner migration `20261223165530_session_turn`)
   - Columns: `session_id` uuid PK, `turn` bigint CHECK >= 1, `updated_at` timestamptz default `now()`
   - Notes: per main session of this device, the number of prompts the guest accepted (`prompt_accepted`, typed text and platform prompts included); `session.stopped_early` names it as `turn`, and the delivery of an early-stop continuation hands it only while the session is still at that turn.

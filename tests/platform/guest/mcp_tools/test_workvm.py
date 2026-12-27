@@ -138,7 +138,7 @@ def test_every_work_vm_tool_is_registered_with_a_description() -> None:
     assert "workvm_output" in tools["workvm_exec"].description
     assert "from_vm" in tools["workvm_sync"].description
     assert "automatically" in tools["workvm_exec"].description
-    assert "kept and visible to the user" in tools["workvm_exec"].description
+    assert "The command is not logged" in tools["workvm_exec"].description  # ADR-3022
     assert "the output itself reaches only you" in tools["workvm_exec"].description  # never stored (2026-12-12)
     assert 'target "mac"' in tools["workvm_exec"].description  # the dedicated Mac (ADR-325)
     assert "mac.request" in tools["workvm_exec"].description
@@ -203,7 +203,7 @@ def test_every_browser_tool_is_forwarded_with_the_shared_answer_text() -> None:
         assert text in shared, text
     assert "recorded and watched live" in shared
     navigate = tools["browser_navigate"].description
-    for text in ("human.question", "workvm_browse", "browser.open", "cannot reach your work VM", "like a person"):
+    for text in ("person.request", "workvm_browse", "browser.open", "cannot reach your work VM", "like a person"):
         assert text in navigate, text
     assert "masked" in tools["browser_type"].description
     assert ".browser/downloads/<file name>" in tools["browser_download"].description
