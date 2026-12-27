@@ -595,13 +595,7 @@ export async function writeRuleProfile(
   allowed: () => boolean = () => true,
 ): Promise<void> {
   // the shared writer as it is, with a client that refuses each request once the access is gone
-  const guarded: TasksContext = {
-    store: context.store,
-    client: guardedClient(context.client, allowed),
-    refreshLog: (owner) => context.refreshLog(owner),
-    ingest: (owner, scopeId, items) => context.ingest(owner, scopeId, items),
-    now: () => context.now(),
-  };
+  const guarded: TasksContext = { ...context, client: guardedClient(context.client, allowed) };
   try {
     await changeOrgEvent(guarded, org, RULE_KIND, ref, () => ({ name, ...(description !== '' && { description }) }));
   } catch (error) {
