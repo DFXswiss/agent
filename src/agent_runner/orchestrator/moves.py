@@ -36,6 +36,9 @@ state, measures the claim in the session's VM and reports it to the hub, which o
   switch moves such a paused session although it has no context checkpoint (`contexts.vm_retire`); the orchestrator's
   retire hook holds every other `handed_over` session (`vm_retire.checkpoints`).
 
+A claim read in the session's VM and a state put into it confirm that VM (`store.confirm`): until then no prompt is
+handed to the session there (`gate`).
+
 A report (`_report`) is the outbox item `orchestrator_claim` (`{session_id, pairing_id, claim, kept, outcome, at}`),
 written with the row's `claim` and `claim_outcome` in one transaction and only when one of the two changed, so the
 background sync carries each change once.
@@ -165,7 +168,9 @@ async def _keep(
 ) -> str:
     """Seal `state` under the owner's newest credential key and keep it with its VM and digest; the outcome. Only while
     the session's row is still `handed_over` with this pairing (`withdrawn` else): a state read just before the pairing
-    was revoked is never written back after `store.ended` or `store.forget` deleted it."""
+    was revoked is never written back after `store.ended` or `store.forget` deleted it. The same transaction confirms
+    `vm` (`store.confirm`), also before the claim was ever reported: on another VM the session is then no first
+    connection, and its prompts are held there (`gate`)."""
     owner = str(session.owner_id)
     cred = await _newest_cred(env, owner)
     if cred is None:
@@ -182,6 +187,7 @@ async def _keep(
             " vm_id = EXCLUDED.vm_id, saved_at = EXCLUDED.saved_at, state_sha256 = EXCLUDED.state_sha256",
             (session.id, row.pairing_id, owner, epoch, ct, vm.id, env.now(), state_sha256(state)),
         )
+        await store.confirm(conn, session.id, row.pairing_id, vm.id)
     return "saved"
 
 
@@ -230,6 +236,7 @@ async def restore(
     if sealed_for is not None:
         return cast(dict[str, Any], state)
     async with env.sessions.transaction() as conn:
+        await store.confirm(conn, session.id, saved["pairing_id"], vm.id)  # its row first, as in `_keep`
         await conn.execute("UPDATE runner.orchestrator_state SET vm_id = %s WHERE session_id = %s", (vm.id, session.id))
     return RESTORED
 
@@ -289,6 +296,8 @@ async def adopt(env: OrchestratorEnv, session_id: str, pairing_id: str) -> str:
             vm = await _running_vm(env, session)
             moved = store.Pairing(session_id=session_id, pairing_id=pairing_id, state="handed_over")
             if vm is not None:
+                async with env.sessions.transaction() as conn:
+                    await store.confirm(conn, session_id, pairing_id, vm.id)
                 await _keep(env, session, moved, vm, opened)
             env.line(f"orchestrator_adopted session_id={session_id} from_session={parked.session_id}")
             await _report(env, moved, CLAIMED, kept=vm is not None, outcome=RESTORED)
@@ -370,6 +379,8 @@ async def measure(env: OrchestratorEnv, row: store.Pairing) -> str | None:
         outcome = await _keep(env, session, row, vm, state)
         env.line(f"orchestrator_state {outcome} session_id={row.session_id}")
         kept = kept or outcome == "saved"
+    async with env.sessions.transaction() as conn:
+        await store.confirm(conn, row.session_id, row.pairing_id, vm.id)  # its prompts may go on (`gate`)
     await _report(env, row, CLAIMED, kept=kept, outcome=row.claim_outcome)
     return outcome
 
