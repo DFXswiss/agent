@@ -218,7 +218,8 @@ describe('TelegramView', () => {
     expect(screen.queryByTestId('telegram.status.since')).toBeNull();
     // a bot waiting for its check asks for no new token
     expect(screen.queryByTestId('telegram.notice')).toBeNull();
-    expect(screen.getByTestId('telegram.accounts.empty')).toBeVisible();
+    expect(screen.getByTestId('telegram.accounts.empty')).toHaveTextContent(/^No Telegram account is linked yet\.$/);
+    expect(screen.getByTestId('telegram.accounts.about')).toHaveTextContent('Only linked accounts reach');
     noToken();
   });
 

@@ -197,16 +197,34 @@ def test_the_harness_block_bounds_names_and_descriptions_only() -> None:
     assert len(skills.block(skills.check(many))) <= skills.MAX_BLOCK_CHARS
 
 
-def test_64_paths_of_the_longest_length_fit_the_first_page_and_longer_ones_are_refused(tmp_path: Path) -> None:
-    """The first page of a `SKILL.md` always names every file of the skill (`MAX_PATHS_BYTES`)."""
+@pytest.mark.parametrize("char", ["p", "\u00e9", '"', "\U0001f600"], ids=["ascii", "latin", "escaped", "wide"])
+def test_64_paths_of_the_longest_length_are_installed_and_listed_in_pages(tmp_path: Path, char: str) -> None:
+    """Review 2 of #2945: no set is refused for the length of its paths. The first page of a `SKILL.md` names as many
+    files as `FIRST_PATHS_BYTES` holds and still has text; every answer stays within `PAGE_BYTES`."""
     base = home(tmp_path)
-    longest = {f"{i:02d}/" + "p" * 252: b"x" for i in range(63)}
-    skills.install(str(base), [skill(files=longest)])
+    longest = {"/".join([f"{i:02d}", *[char * 62] * 4]): b"x" for i in range(63)}
+    body = {"SKILL.md": md("review-rules", body="t" * 60_000), **longest}
+    skills.install(str(base), [skill(files=body)])
     page = skills.page(str(base), "review-rules")
-    assert page["files"] == sorted(["SKILL.md", *longest])
     assert skills.encoded(page) <= skills.PAGE_BYTES
-    with pytest.raises(ValueError, match="size"):
-        skills.check([skill(files={f"{i:02d}/" + "é" * 252: b"x" for i in range(63)})])
+    assert len(page["text"]) > 15_000
+    listed, offset, answers = list(page["files"]), page["next_files_offset"], 1
+    assert (offset is None) == (char == "p")
+    while offset is not None:
+        assert offset == len(listed)
+        found = skills.paths(str(base), "review-rules", offset)
+        assert skills.encoded(found) <= skills.PAGE_BYTES
+        assert found["files"]
+        listed, offset, answers = listed + found["files"], found["next_files_offset"], answers + 1
+    assert listed == sorted(body)
+    assert answers == {"p": 1, "\u00e9": 2, '"': 3, "\U0001f600": 3}[char]
+    again = skills.paths(str(base), "review-rules", 0)["files"]
+    assert len(again) > len(page["files"]) or char == "p"
+    assert again == listed[: len(again)]
+    beyond = skills.paths(str(base), "review-rules", 64)
+    assert beyond == {"skill": "review-rules", "files": [], "next_files_offset": None}
+    with pytest.raises(skills.Unknown):
+        skills.paths(str(base), "other", 0)
 
 
 @pytest.mark.parametrize(
