@@ -297,7 +297,7 @@ A new session took the job at 09:45:52Z (audit seq 16890399).
 - **The delivery wait.**
   A job not confirmed within `DELIVERY_BOUND` (15 minutes, the bound the hub's supervision gives a wake for its delivery, `agent_hub.supervision.rules`, ADR-1490, reused) no longer holds the machine silently (`machine._unconfirmed`).
   - When the head carries the job's result - a review comment of its run posted after the job - that counts as the delivery, at the job's own time, and the machine decides on.
-  - Otherwise the job becomes `overdue` once: the hub audits it and tells the device of the newest main session again; it stays listed for every newest main session whose turn has ended, as before (one prompt per job and session, so the same session takes it once).
+  - Otherwise the job becomes `overdue` once: the hub audits it and tells the device of the newest main session again; it stays listed for every newest main session whose turn has ended, and while the hub leads also for one whose turn runs (one prompt per session with every due job, ADR-3486; the same session takes a job once).
 - **The wake.**
   A job that is not delivered while the task's newest main session ended (`stopped`, `failed`; not `stopping`) or the task has none starts one main session per job (`store.wake`, `Order.woken`).
   The start is ADR-1517's (`agent_hub.openpulls.store.start_main`, reason `platform_open_pull`, which takes over the prompts its predecessor did not deliver); ADR-1517's own guard leaves a task in this mode to this driver (its rule 2), so no pull request gets two starts.

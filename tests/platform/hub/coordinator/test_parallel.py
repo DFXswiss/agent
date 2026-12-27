@@ -14,6 +14,7 @@ from agent_hub.coordinator import machine, store, texts
 from agent_hub.crypto.ids import uuid7
 from agent_hub.db.pool import transaction
 from agent_hub.notices import coordinator as notices
+from agent_hub.supervision.rules import DELIVERY_BOUND
 from tests.platform.hub.coordinator.test_coordinator import (
     NUMBER,
     REPO,
@@ -214,6 +215,10 @@ def test_a_job_after_a_prompt_whose_turn_has_not_begun_says_that_the_first_goes_
     [second] = _jobs(ops)  # the hub still sees the session idle
     assert second["covers"] == [_states(ops, task)[NEWEST]["order"]["id"]]
     assert second["text"].endswith(texts.MID_TURN)
+    states = [machine.State.of(state) for state in _states(ops, task).values()]
+    [taken] = [state.order.delivered_at for state in states if state.order and state.order.delivered_at]
+    assert notices._begins(states, UUID(session), None, taken + DELIVERY_BOUND - MINUTE)
+    assert not notices._begins(states, UUID(session), None, taken + DELIVERY_BOUND)  # no turn came of it
     _turn(ops, session)
     [after] = _jobs(ops)
     assert not after["text"].endswith(texts.MID_TURN)

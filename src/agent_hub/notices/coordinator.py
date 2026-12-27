@@ -44,6 +44,7 @@ from agent_hub.coordinator import store, texts
 from agent_hub.coordinator.machine import CLOSED, HANDED_BACK, QUICK, Order, State, outdated
 from agent_hub.earlystop import store as earlystop
 from agent_hub.errors import HubError, busy
+from agent_hub.supervision.rules import DELIVERY_BOUND
 
 KIND = "coordinator"
 LINE = "the coordinator of the task's pull requests has work for this session."
@@ -64,7 +65,7 @@ _BEGAN = (
 )
 """When the hub received the session's newest `working`, through the index `session_transition_working`."""
 _LISTED = (
-    f"SELECT s.state, tm.driver_state, s.id, {_BEGAN}"
+    f"SELECT s.state, tm.driver_state, s.id, {_BEGAN}, now()"
     f" FROM hub.task_mode tm JOIN hub.task t ON t.id = tm.task_id {_NEWEST}"
     " WHERE tm.mode = %s AND tm.state = 'on' AND t.state <> 'closed' AND s.device_id = %s AND s.state = ANY(%s)"
     f" AND ({_UNDELIVERED.format(state='tm.driver_state')} OR EXISTS (SELECT 1 FROM"
@@ -111,7 +112,7 @@ def listed(
     rows = connection.execute(_LISTED, (store.MODE, device, turns, max(limit, 0))).fetchall()
     waiting = set() if continued is None else earlystop.pending(connection, [row[2] for row in rows], continued)
     found: list[tuple[datetime, dict[str, Any]]] = []
-    for turn, value, session, began in rows:
+    for turn, value, session, began, at in rows:
         mid = turn == store.WORKING
         states = () if session in waiting else _states(value)
         jobs = [
@@ -124,7 +125,7 @@ def listed(
         several = sum(state.step not in (CLOSED, HANDED_BACK) for state in states) > 1 or len(jobs) > 1
         # only a hub that leads waits for a subagent that writes a head (`machine._authored`)
         parallel = several and any(order.leads for order, _text in jobs)
-        busy = mid or _begins(states, session, began)
+        busy = mid or _begins(states, session, began, at)
         for orders, text in _prompts(jobs, parallel=parallel, mid=busy):
             item = {
                 "id": str(orders[0].id),
@@ -148,11 +149,14 @@ def _due(state: State, *, mid: bool, records: bool) -> Order | None:
     return None if mid and (order.parked or not order.leads) else order
 
 
-def _begins(states: Iterable[State], session: UUID, began: datetime | None) -> bool:
-    """Whether the session took a job of the task whose turn the hub has not seen begin (as `store._running`)."""
+def _begins(states: Iterable[State], session: UUID, began: datetime | None, at: datetime) -> bool:
+    """Whether the session took a job of the task within `DELIVERY_BOUND` before `at` whose turn the hub has not seen
+    begin (as `store._running`)."""
     orders = [state.order for state in states if state.order is not None and state.order.session_id == session]
     return any(
-        order.delivered_at is not None and (began is None or order.delivered_at >= store.in_ms(began))
+        order.delivered_at is not None
+        and order.delivered_at > at - DELIVERY_BOUND
+        and (began is None or order.delivered_at >= store.in_ms(began))
         for order in orders
     )
 
