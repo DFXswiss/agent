@@ -1126,20 +1126,19 @@ def views(connection: Connection, wg_id: UUID, keys: Iterable[tuple[int, str]]) 
     return found
 
 
-_UNMET = "NOT EXISTS (SELECT 1 FROM hub.merge_obligation_step m WHERE m.obligation_id = o.id AND m.kind = 'met')"
-UNMET = _UNMET
+UNMET = "NOT EXISTS (SELECT 1 FROM hub.merge_obligation_step m WHERE m.obligation_id = o.id AND m.kind = 'met')"
 """SQL that holds for an obligation `hub.merge_obligation o` that is not `met` (`agent_hub.tasks.completion.
 pulls_ended` leaves such a task to the reports that settle it)."""
-OPEN_FILTER = (
-    " AND (pr_link.epoch, pr_link.tag) IN (SELECT o.epoch, o.tag FROM hub.merge_obligation o WHERE o.wg_id = %s"
-    f" AND o.tag IS NOT NULL AND {_UNMET} UNION ALL SELECT s.epoch, s.tag FROM hub.merge_obligation o"
-    f" JOIN hub.merge_obligation_step s ON s.obligation_id = o.id AND s.kind = 'linked' WHERE o.wg_id = %s"
-    f" AND {_UNMET})"
+OPEN_LINKS = (
+    "(SELECT l.* FROM (SELECT DISTINCT q.epoch, q.tag FROM hub.merge_obligation_open q WHERE q.wg_id = %s) k"
+    " CROSS JOIN LATERAL (SELECT * FROM hub.pr_link p WHERE p.wg_id = %s AND p.epoch = k.epoch AND p.tag = k.tag"
+    " LIMIT 1) l) pr_link"
 )
-"""The links whose obligation is open (`GET .../pr-links?state=obligation`), its own link or the attached one: the
-set of the workgroup's open obligations is read once per page (the parameters: the workgroup, twice), instead of a
-test of every obligation of the workgroup for every link (ADR-1191). `merge_obligation_step_met` finds the closed
-ones."""
+"""The links whose obligation is open (`GET .../pr-links?state=obligation`), its own link or the attached ones, as the
+source `pr_link` of a list (the parameters: the workgroup, twice). `hub.merge_obligation_open` holds exactly these links
+(migration `20261226171500_merge_obligation_open`), so the read costs one probe of a primary key per open obligation,
+however many the workgroup ever had (ADR-1191); `LIMIT 1` keeps the planner from reading every link of the workgroup
+instead."""
 
 
 def core_repo(connection: Connection, org_id: UUID, full_name: str) -> UUID | None:

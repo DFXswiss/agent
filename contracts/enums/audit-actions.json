@@ -986,6 +986,10 @@
       "group": "read"
     },
     {
+      "action": "read.org.tasks",
+      "group": "read"
+    },
+    {
       "action": "read.org.tasks.counts",
       "group": "read"
     },
@@ -2194,6 +2198,10 @@
       "group": "read"
     },
     {
+      "action": "read.org.merge_rules",
+      "group": "read"
+    },
+    {
       "action": "read.org.pull_records",
       "group": "read"
     },
@@ -2207,6 +2215,10 @@
     },
     {
       "action": "org.unique_name",
+      "group": "org"
+    },
+    {
+      "action": "org.merge_rule",
       "group": "org"
     },
     {

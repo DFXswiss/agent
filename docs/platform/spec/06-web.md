@@ -439,6 +439,9 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
 - Route: `/o/:org/settings/pull-overview`
   - Screen: the organization's list of repositories of the open pull request overview, one `owner/name` per line (ADR-1516 section 1)
   - Right: org:member (edit: admin)
+- Route: `/o/:org/settings/merge-rules`, `…/all`
+  - Screen: when the hub merges, per repository and target branch: the first ten stored rules, and the full list (`FullListPage`, list `merge-rules`) with, for an admin, the form that sets one rule (ADR-1153, amendment of 2026-12-26)
+  - Right: org:member (edit: admin)
 - Route: `/o/:org/milestones`, `…/all`, `…/new`, `…/:milestone`, `…/:milestone/edit`, `…/:milestone/prs`, `…/:milestone/tasks`, `…/:milestone/items`
   - Screen: milestones: the overview, the full list, the form, one milestone and the full lists of its three sections (ADR-1049 §9; hidden while the feature `milestones` is off)
   - Right: org:member (a workgroup milestone: wg:read)
@@ -1835,8 +1838,7 @@ One quiet control, "Situation"
 (`?situation=`, below), then the ten tasks with the newest activity and "Show all {n}" with the hub's total.
 With a situation chosen, the page shows the whole list of that situation in their place: the shared windowed list, without
 first ten entries and without "Show all".
-Present state: its "Load more" reads the hub's next page.
-Target (§12.3c C4): the next page comes by itself while scrolling.
+Its next page comes by itself while scrolling (§12.4).
 An address of the landing page that names a saved
 view, the grouping by responsible person or "My tasks" (`?view=`, `?group=person`, `?mine=`) opens the full list, so
 older links keep working.
@@ -1844,7 +1846,7 @@ older links keep working.
 **While the feature `start_net_free` is on** ([ADR-1189](../adr/1189-start-page-net-free.md) §5 and §6), whose start page lists no task, the landing page also holds what only the start page offered:
 
 - the badge of the tasks that wait for a decision of the user (`needs_decision_mine`, `shell.badge.attention`) on the navigation entry "Tasks" in the sidebar, on the icon rail and in the phone's bottom bar; "Home" keeps the red count of its card "Waiting for you";
-- below the list, `tasks.start-views`, which shows no situation: the numbers of the situations and the links to their sub-pages have their one place on the start page (§4.0, rule E-61);
+- above the list, because it reads on while scrolling and nothing stands below it, `tasks.start-views`, which shows no situation: the numbers of the situations and the links to their sub-pages have their one place on the start page (§4.0, rule E-61);
 - the link "By person" (`tasks.people`) to the sub-page `/o/:org/people`;
 - for a user who may write a workgroup, the closed control "Process analysis" (`tasks.org-analysis`) with "Optimize processes" of scope `org` (§4.0b), what it is behind the i symbol beside its label (C15);
 - for a user who may write no workgroup, in its place the note of the situation view (`home.read-only`);
@@ -2464,6 +2466,8 @@ There is no timer, and a failed read keeps what is shown.
 The page "Monitors" shows the monitors of the tasks the user reads (`ui/screens/monitors/`, a calm page of §12.3c,
 ADR-796), all from `GET /v1/monitors`: at most 100 monitors, newest change first, with the hub's `total`, its number
 per state (`by_state`) and `truncated`, figures and items from one snapshot of the hub.
+The hub also answers page by page (`before`, `limit`) and for one state (`state`, 03-api.md §4.15); this page does not
+use that yet.
 The client computes no figure
 of its own (rule E-58): it shows the hub's figures, and the open hits as the number of digests the hub answers (the
 complete set of the last report, at most 50); an answer without the figures is read as `unavailable`.
@@ -3557,7 +3561,7 @@ Every frame `pulls` of the org reads the pages again; the pages compute no figur
   The hub sends the same frame when it writes a closed task's link from its own reader (ADR-608 amendment of 2026-12-22); the row takes it like any other.
   This holds also over an older answer of the hub's row: a kept state of another `checked_at`, from the frame or a reloaded list, wins over the answer (`supersede`), and the row reads anew only as above.
 - **Fix conflicts** (users with `task:write`, only for a conflict in the same repository) posts the fixed platform
-  instruction v2 without its reason line (ADR-1088 section 9: `core/pulls/instruction.ts`, one text with the hub's
+  instruction v3 without its reason line (ADR-1088 section 9: `core/pulls/instruction.ts`, one text with the hub's
   `agent_hub/autofix/instruction.py` and the tool's `agent_runner/github/fix_instruction.py`, kept equal by
   `tests/platform/test_fix_instruction_twins.py`) as an ordinary prompt to the linked task (`POST /v1/tasks/{task}/prompts`), so the task's own conversation resumes (ADR-072).
   After the send it
@@ -3840,7 +3844,7 @@ Every frame `pulls` of the org reads the pages again; the pages compute no figur
   Only an organization that links or names the pull request says that its read failed.
   Each note shows its class, its head, a link to its author's task, its time and its text; a text longer than its first line, or than 280 characters, shows its beginning and folds the whole.
   The card reads and shows the newest five (C2: the page holds other sections too); with more, "Show all {n}" with the hub's total ("Show all, more than 1,000 notes" beyond the 1000 the hub counts) leads to the list page `/github/:owner/:repo/pull/:number/notes/:org` (`ui/records/PullNotesAll.tsx`).
-  That page lists every note in the shared sub-page shell (list `pulls.notes`), 20 a page from the hub (`limit`, `before`) while scrolling (the form `byScroll` of the shared list), newest or oldest first, filtered by class and searched by text, class, head and task number.
+  That page lists every note in the shared sub-page shell (list `pulls.notes`), 20 a page from the hub (`limit`, `before`) while scrolling, newest or oldest first, filtered by class and searched by text, class, head and task number.
   The texts are sealed and the hub filters no notes, so "oldest first" reads every further page by itself, one at a time, and a search or the filter goes on while scrolling; both say how many notes are read (§12.4).
   A further page that fails keeps the notes read so far and says so at their end with "Try again".
   The text is the `operation.params` event with `ref` = the note's ID of the author's workgroup, read by that reference and opened in the browser; one of a workgroup the person does not read, or that does not open, is said in words.
@@ -3898,7 +3902,7 @@ Every frame `pulls` of the org reads the pages again; the pages compute no figur
   What holds a release stands in plain words (`holds.tsx`), one line per kind and all items of the gate in one, each number a link to its rows on the branch the release is judged on; an item of the gate the client does not know is shown with its name and state.
   From 1181 px two cards stand side by side, below one under the other; a single card takes the whole width.
 - Lists: `/github/:owner/tests`, `/github/:owner/endpoints` and `/github/:owner/ignored` in the shared sub-page shell (list `github-owner.entries`), filtered by the hub by repository (`?repo=`), state (`?state=`) and branch (`?branch=`), 100 a page while scrolling (§12.4).
-  They take the form `byScroll` of the shared list: no control brings rows, and a failed read of a further page keeps the rows and says so at their end with "Try again".
+  No control brings rows (§12.4), and a failed read of a further page keeps the rows and says so at their end with "Try again".
   A live frame reads as many rows again as are shown; one read is under way at a time, and a frame or a further page asked for meanwhile comes after or with it.
   A failed read keeps the rows and says so above them with "Read again"; when only a page after the rows shown fails, the rows read before it still count and the end of the list says it.
   On the overview the last page of the organization stays in the same way, with a notice that names the organization directly above its figures; the notice of an organization without a page stands above all.
@@ -4061,8 +4065,9 @@ Both pages are calm pages (ADR-796): a landing page (the newest ten conversation
   Target (§12.3c C3): a page that shows anything else as well reads at most ten members and the hub's total, and only the list page reads larger pages.
 - Hub paging (ADR-086 §2, `core/org/pages.ts`), present state: the open invitations (§7.1, §7.3), the devices (§7.3), the platform
   candidates (§7.3) and the platform invitations (§7.4) read the hub's list page by page (`before`/`limit`; 100 rows,
-  devices 200) – the first page, the next one only with the list's "Load more" (also when a page holds no row the
-  verified log keeps open).
+  devices 200) – the first page, the next one only with the control "Load more" below the list (also when a page holds no
+  row the verified log keeps open).
+  That control is an open place of the rule of §12.3c and no form of its own: each of these lists stands in the lists of open places (`web/tests/scripts/ten-entries/`), and the control goes when its area is brought to the rule.
   Target (§12.3c C3, C4): on a page that shows anything else as well each of these lists asks the hub for at most ten rows and the total; only its list page reads pages of 100 or 200 rows, the next one while scrolling.
   A re-read (log change, creation, revocation, the device presence poll) reads the loaded
   range again: the same number of pages from the newest one.
@@ -4358,6 +4363,8 @@ all still shown, in these places:
   Beside them a row says "Outdated" / "Veraltet" in red for a device whose `runner_version` the hub judged `below_minimum_version` (KONZEPT E-89, ADR-1299), also while it is online, followed by the running and the minimum version: "Runner 4, minimum version 5 – gets no new work" / "Runner 4, Mindestversion 5 – bekommt keine neuen Aufträge".
   A runner that reported no valid version reads "Runner version unknown, minimum version 5 – gets no new work" / "Runner-Version unbekannt, Mindestversion 5 – bekommt keine neuen Aufträge".
   The page compares no numbers: the state is the hub's, and a device whose `runner_version` is missing (an older hub) or malformed shows no badge.
+  A row says "Differs from the other devices" / "Weicht von den anderen Geräten ab" for a device the hub names a `feature_difference` for (rule E-78, contracts/changes/FEATURE-DIFFERENCE.md), followed by the features it has more and those it lacks: "only here: ci.checks · missing here: vnc" / "nur hier: ci.checks · fehlt hier: vnc".
+  The page compares no devices; without the field, or with a malformed one, it shows no badge.
   Each row also shows its active work, the hub's `active` as "n sessions" and "n active VMs", and a dash where the hub sent none.
   Below the number of its VMs a row names the groups that hold any in words, for example "1 agent VM · 4 reserve VMs · 2 stopped"; a device without VMs reads "0".
   A pool, stopped, set-aside or stale VM counts in the inventory only, never as active work: what is active the hub decides (`03-api.md` §4.11).
@@ -7128,6 +7135,8 @@ list then reads the further pages by itself, one request at a time, and says how
 A search in sealed texts goes on by itself while scrolling, in bounded steps, and says how far it has searched (§5.1a).
 This is the one way for the whole client: there are no numbered pages and no control such as "4 812 more entries – show",
 "Load more", "Load all" or "Search further"; "Jump to the newest" stays, because it leads back and brings no further entries.
+Until its area is brought to the rule, a list with other content below it names the form `byHand`: it moves and loads only on its buttons, so what stands below stays in place and in reach.
+Each such place stands as `form` in the lists of open places (`web/tests/scripts/ten-entries/`), which only shrink; the form goes with the last one, and no new list uses it.
 A page is shown when it arrives – its rows may land anywhere in the list (a chat ordered by time is paged by scope seq;
 rows of one millisecond), so the window is always taken from the rows actually shown, never from an index of the page.
 While a page is read the list says so at its end; a failed read shows its error there with "Try again" (at least

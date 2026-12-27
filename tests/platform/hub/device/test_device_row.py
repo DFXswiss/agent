@@ -80,3 +80,19 @@ def test_a_kept_row_serves_only_its_own_device_and_only_inside_the_block(world: 
         assert runner_version.device_below(connection, device) is (
             row.runner_version is None or row.runner_version < runner_version.MINIMUM
         )
+
+
+def test_a_row_read_inside_the_block_is_kept_until_the_block_ends(world: World) -> None:
+    """The registration of a `subagent.request` opens the block before it reads the row (`row.keep`, V33)."""
+    desk = Desk(org_device_scene(world))
+    device = UUID(desk.scene.device.id)
+    with desk.hub.pool.connection() as connection:
+        own = features.features_and_version(connection, device)
+        with device_row.kept(None):
+            assert device_row.kept_for(device) is None
+            row = device_row.sent(connection, device)()
+            assert row is not None
+            device_row.keep(row)
+            assert device_row.kept_for(device) is row
+            assert features.features_and_version(connection, device) == own == (row.features, row.runner_version)
+        assert device_row.kept_for(device) is None

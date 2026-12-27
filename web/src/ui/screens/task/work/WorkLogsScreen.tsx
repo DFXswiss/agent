@@ -1,7 +1,7 @@
 // The full list of the work logs of a task (ADR-906 sections 9 and 10; calm pages C4; work package WM-17): route
 // `/o/:org/t/:task/worklogs`, the sub-page of the task page, whose detail column shows the newest logs and "Show all
 // work logs" to here (`TimeField.tsx`). Every log the hub holds - live, voided and replaced alike, nothing is ever
-// removed - newest first, read in pages of 200 ("Load more" on request), each as the row of the task page with its
+// removed - newest first, read in pages of 200 as the list is scrolled, each as the row of the task page with its
 // sealed note and, where allowed, "Correct" and "Void". The notes are read for the rows the windowed list renders, as
 // they come into view (`useNotes`: the newest page of notes once, an older note by its log's ID), so an older log never
 // reads "no note" while one is stored. The search covers the person, the duration and the note of every loaded log:
@@ -85,7 +85,7 @@ function WorkLogsPage({ row }: { readonly row: TaskRow }) {
   const writer = state !== null && userId !== null && state.canWriteWg(userId, row.wg_id);
   const admin = state !== null && userId !== null && state.isAdmin(userId);
   const failedFirst = pages.status === 'error' && pages.logs.length === 0;
-  // a further page that failed: said above the list, "Read again" (or "Load more") reads it again
+  // a further page that failed: said above the list, "Read again" there or "Try again" at the end reads it again
   const moreFailed =
     pages.status === 'error' && !failedFirst ? (
       <FailedRead
@@ -137,6 +137,7 @@ function WorkLogsPage({ row }: { readonly row: TaskRow }) {
         ready={pages.logs.length > 0 || pages.status === 'ready'}
         hasMore={pages.next !== null}
         loading={pages.status === 'loading'}
+        failed={pages.status === 'error'}
         onLoadMore={readOn}
         testId="task.worklogs.page"
         rowAttributes={(item) => ({ 'data-testid': 'task.worklogs.item', 'data-worklog-row': item.worklog_id })}

@@ -47,7 +47,7 @@ Builds on [ADR-100](100-parallel-subscription-logins.md) §1 (an own mailbox per
 
 ### 2. `subscriptions mailbox --from-kas`
 
-- Only the user's own identity runs it (`vnc.human_only`, reason `owner_only`): it replaces passwords at the provider.
+- Only the user's own identity runs it (`account.user_identity_only`, reason `owner_only`): it replaces passwords at the provider.
 - Targets: `--id <subscription_id>` or `--all-missing` (every further subscription); a candidate is a further
   subscription that opens, has an address to sign in with and no own mailbox.
   Every other one is `unchanged` with its

@@ -134,7 +134,6 @@ function AllKeys({ scope }: { readonly scope: PullsScope }) {
       items={items}
       getKey={itemId}
       Row={ChoosableRow}
-      byScroll
       rowAttributes={itemAttributes}
       text={keyText}
       sorts={sorts}

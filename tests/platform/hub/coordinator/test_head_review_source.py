@@ -20,7 +20,9 @@ other source until the head moved, and the pages showed them as the state."""
 
 from __future__ import annotations
 
-from datetime import datetime
+import asyncio
+from dataclasses import replace
+from datetime import datetime, timedelta
 from types import SimpleNamespace
 from typing import Any, cast
 from uuid import UUID
@@ -34,8 +36,13 @@ from agent_hub.coordinator import carry, machine, store
 from agent_hub.ghmirror import compare
 from agent_hub.glance import read as glance_read
 from agent_hub.openpulls import store as openpulls
-from agent_hub.pulls import read, reader, review_carry, review_source
+from agent_hub.operations import readying
+from agent_hub.prflow import facts as prflow_facts
+from agent_hub.pulls import device_reviews, read, reader, review_carry, review_source
 from agent_hub.pulls import store as pulls_store
+from agent_runner.github import approval_gate, review_records, review_rule
+from tests.platform.hub.automerge.test_conditions import NOW as DECIDED_AT
+from tests.platform.hub.automerge.test_conditions import PASSING
 from tests.platform.hub.coordinator.test_coordinator import (
     HEAD,
     NUMBER,
@@ -51,6 +58,7 @@ from tests.platform.hub.coordinator.test_coordinator import (
     comments_decide,
 )
 from tests.platform.hub.operations.support import Ops
+from tests.platform.hub.pulls.test_review_carry import CONFLICTS, App, take_in
 
 __all__ = ["comments_decide"]  # the fixture of the hub whose comments decide
 
@@ -228,6 +236,86 @@ def test_a_review_carried_over_counts_for_the_new_head_and_a_lapsed_one_does_not
     after = facts()
     assert (after.comparing, after.review2) == (frozenset(), None)
     assert after.review1 is not None
+
+
+def _asks(ops: Ops, repo: str) -> dict[str, Any]:
+    """What each place that acts on the reviews still asks of the head: the hub's Ready, the merge conditions, and what
+    a device makes of the hub's answer for `github.merge`, the label `ci` and the CI start (a clean Review 1) and the
+    status `agent/approval`."""
+    view: Any = SimpleNamespace(org=lambda _org: SimpleNamespace(wgs=("wg",)), orgs=())
+    asked = (REPO, HEAD, NUMBER)
+    with ops.hub.pool.connection() as connection:
+        row = connection.execute(f"SELECT {review_columns.COLUMNS} FROM hub.core_pull p WHERE p.repo_id = %s", [repo])
+        columns = cast(tuple[Any, ...], row.fetchone())
+        answer = device_reviews.device_reviews(
+            connection, view, str(ops.desk.org), asked, switches=_switches(ops, records=True)
+        )
+    merge = prflow_facts.assessment_of(prflow_facts.from_records(PASSING, (None,) * 13 + columns), DECIDED_AT)
+    ready = replace(merge, review2_model_read=True, ready_hold={"state": "none"})
+    device = review_records._parsed(answer, HEAD, NUMBER)
+    assert device is not None
+    rule = review_rule.from_records(device)
+    assert rule is not None
+    return {
+        "ready": readying.refusal_of(ready),
+        "merge": merge.merge_allowed,
+        "device": (rule.review1, rule.review2),
+        "start": device.clean(1),
+        "approval": approval_gate.record_reasons(device),
+    }
+
+
+@pytest.mark.parametrize("conflict", [None, *CONFLICTS])
+def test_nothing_asks_for_a_review_of_a_head_that_only_resolved_a_conflict_in_a_csv_file(
+    ops: Ops, monkeypatch: pytest.MonkeyPatch, conflict: str | None
+) -> None:
+    """ADR-2930: develop was taken in and conflicted in nothing but a CSV file. Every reader takes both reviews of the
+    head before as reviews of the new one - the page and the glance, the coordinator, the start of the checks, the
+    guard, Ready, the merge and what a device decides on - and the hub orders no review. A file resolved or edited by
+    hand beside it, or a row of neither side, makes each of them ask for a new Review 1."""
+    monkeypatch.setattr(pulls_store, "review2_model", lambda repo, base: None)
+    task, session = _on(ops)
+    repo, old = _pull(ops, task, merge_ready=conflict is None), "e" * 40
+    # a stored review reads again whether the pull request goes into the working branch
+    ops.desk.execute("UPDATE hub.core_repo SET default_branch = 'develop' WHERE id = %s", repo)
+    author = ops.desk.rows("SELECT author FROM hub.core_pull WHERE repo_id = %s", repo)[0][0]
+    for run in (1, 2):
+        given = {"comment": None, "record": (task, session), "author": author}
+        _review(ops, repo, run, "no_defect", at=_now(ops), head=old, **given)
+    app: Any = App()
+    app.number = NUMBER
+    with ops.hub.pool.connection() as connection:
+        due = review_carry.due(connection, [UUID(repo)])
+    assert [found.run for found in due] == [1, 2]
+    app.repo = due[0].repo
+    take_in(app, old, HEAD, **({} if conflict is None else CONFLICTS[conflict]))
+    for found in due:
+        judged = asyncio.run(review_carry.judge(app, found))
+        with ops.hub.pool.connection() as connection, connection.transaction():
+            review_carry.keep(connection, found, judged, switches=_switches(ops, True), now=_now(ops))
+    _set(ops, repo, merge_ready=conflict is None)
+    reads, asks = _reads(ops, task, repo, records=True), _asks(ops, repo)
+    now = _now(ops)
+    _session(ops, session, "working")
+    assert _sweep(ops, now) == 0
+    _session(ops, session, "idle")
+    for at in (now, now + machine.CARRY_WAIT + timedelta(minutes=1)):  # it waits for the reviewed head to name first
+        _sweep(ops, at)
+    order = _state(ops, task).order
+    kind = None if order is None else order.kind
+    if conflict is None:
+        assert {key: reads[key] for key in REVIEWED_READS} == REVIEWED_READS
+        assert reads["words"] == ("clean", "clean")
+        assert asks == {"ready": None, "merge": True, "device": ("ok", "clean"), "start": True, "approval": ()}
+        assert kind not in ("review_1", "review_2")
+    else:
+        lapsed = {"facts": (False, False), "own": set(), "review2": False, "held": False}
+        assert {key: reads[key] for key in lapsed} == lapsed
+        assert (reads["page"], reads["glance"], reads["words"]) == ((False,) * 3, (False,) * 3, ("missing", "missing"))
+        assert (asks["ready"], asks["merge"], asks["start"]) == ("review1_missing", False, False)
+        assert asks["device"] == ("missing", "missing")
+        assert approval_gate.RECORD1_MISSING in asks["approval"]
+        assert kind == "review_1"
 
 
 def test_a_pull_request_open_at_the_activation_with_clean_review_comments_reads_as_not_reviewed(ops: Ops) -> None:

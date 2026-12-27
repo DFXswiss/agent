@@ -52,7 +52,7 @@ the fields): the tool prints them as the hub serves them (contracts/changes/PR-L
   decides no state. `--fresh` reads nothing more: the hub has no read on request, its answer is the current row with
   its read time and the note `fresh` (`pullstate.FRESH_NOTE`). `--no-status` skips the read. A link the hub knows as
   merged or closed (`outcome`) is not read: its `merge_state` is that outcome and its `pull` null.
-- `pr fix-conflicts` sends the fixed platform instruction (`instruction`, version `INSTRUCTION_VERSION`, v2 of
+- `pr fix-conflicts` sends the fixed platform instruction (`instruction`, version `INSTRUCTION_VERSION`, v3 of
   ADR-1088 section 9 from `agent_runner.github.fix_instruction` without its reason line; the same text as
   `web/src/core/pulls/instruction.ts`) as an ordinary prompt to the linked task (`tasks.task_prompt`), so the
   task's own session resolves the conflicts with a merge commit. It needs a conflict in the hub's row
@@ -97,7 +97,7 @@ from agent_runner.github import fix_instruction
 
 INSTRUCTION_VERSION = fix_instruction.INSTRUCTION_VERSION
 INSTRUCTION = fix_instruction.INSTRUCTION
-"""The platform instruction v2 (ADR-1088 section 9) as a person sends it, without the reason line that only the hub's
+"""The platform instruction v3 (ADR-1088 section 9) as a person sends it, without the reason line that only the hub's
 order carries; held by `agent_runner.github.fix_instruction` and imported here, so the tool, the hub and the web send
 one text."""
 PAGE = 200
