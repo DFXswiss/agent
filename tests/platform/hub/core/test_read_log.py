@@ -362,8 +362,8 @@ def test_read_cursor_is_declared_with_the_route() -> None:
 
 
 def test_the_feeds_declare_their_positions(hub_config: HubConfig) -> None:
-    """The polled feeds of ADR-063 section 3 (addendum of 2026-12-14), the pages a device reads of the GitHub mirror, the
-    three routes whose answer is ordered and fetched (addendum of 2026-12-27) and nothing else name a position."""
+    """The polled feeds of ADR-063 section 3 (addendum of 2026-12-14), the pages a device reads of the GitHub mirror,
+    the three routes whose answer is ordered and fetched (addendum of 2026-12-27) and nothing else name a position."""
     app = create_app(hub_config, run_jobs=False)
     declared = {
         str(getattr(route, "path", "")): spec.read_cursor
