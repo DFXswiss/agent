@@ -249,12 +249,10 @@ export function TreeList(props: { readonly view: MonitoringView; readonly testId
         maxRows={TREE_MAX_ROWS}
         testId={props.testId}
         testIds={{
-          older: 'monitoring.tree.more',
-          newer: 'monitoring.tree.above',
           newest: 'monitoring.tree.top',
           status: 'monitoring.tree.status',
         }}
-        labels={{ older: 'monitoring.tree.more', newer: 'monitoring.tree.above', newest: 'monitoring.tree.top' }}
+        newestLabel="monitoring.tree.top"
         className="flex flex-col gap-4"
         rowAttributes={treeRowAttributes}
         rowHeight="lg"
