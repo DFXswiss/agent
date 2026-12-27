@@ -25,11 +25,13 @@ from agent_hub.jobs import Job, JobRunner, check_jobs
 from agent_hub.jobs import runner as job_runner
 from agent_hub.jobs.runner import (
     JOB_WORKERS_MAX,
-    OFFSET_MAX_SECONDS,
+    OFFSET_STEP_SECONDS,
+    OFFSET_WINDOW_MIN_SECONDS,
     THREAD_PREFIX,
     job_workers,
     no_offsets,
     spread_offsets,
+    start_window,
 )
 from agent_hub.registry import JOBS, SIGNAL_SUBSCRIBERS, RegistryError, concat_sequences, discover
 from agent_hub.stream.publish import (
@@ -323,17 +325,17 @@ def test_a_loop_waiting_for_admission_ends_with_the_stop(caplog: pytest.LogCaptu
     assert {thread.name.startswith(THREAD_PREFIX) for thread in began} == {True}
 
 
-def test_no_two_jobs_start_together() -> None:
-    """The start offsets of the hub's jobs (`spread_offsets`), each below `min(interval, OFFSET_MAX_SECONDS)` and the
-    same for the same jobs in any order: no two first passes (`initial_delay_seconds` plus offset) of all registered
-    jobs begin within 50 ms of each other, never more than two within 150 ms, and the jobs of one interval keep their
-    passes 50 ms apart or more after the first one too (their starts modulo the interval). Before, jobs of different
-    intervals shared a start: `automation.rules` (every 5 s) and `ciplace.place` (every 2 s) both at 0.1818 s."""
-    found = [job for job in concat_sequences(JOBS) if isinstance(job, Job)]
+def registered_jobs() -> list[Job]:
+    return [job for job in concat_sequences(JOBS) if isinstance(job, Job)]
+
+
+def assert_spread(found: list[Job]) -> dict[str, float]:
+    """The offsets of `found`, which keep the rules of `test_no_two_jobs_start_together`."""
     offsets = spread_offsets(found)
-    assert JobRunner(found, None).offsets == offsets == spread_offsets(list(reversed(found)))
+    assert offsets == spread_offsets(list(reversed(found)))
     assert set(offsets) == {job.name for job in found}
-    assert all(0 <= offsets[job.name] < min(job.interval_seconds, OFFSET_MAX_SECONDS) for job in found)
+    window = start_window(found)
+    assert all(0 <= offsets[job.name] < min(job.interval_seconds, window) for job in found)
     firsts = sorted((job.initial_delay_seconds + offsets[job.name], job.name) for job in found)
     close = [(a, b) for a, b in itertools.pairwise(firsts) if b[0] - a[0] < 0.05]
     assert close == [], "first passes within 50 ms"
@@ -344,17 +346,83 @@ def test_no_two_jobs_start_together() -> None:
         phases = sorted((job.initial_delay_seconds + offsets[job.name]) % interval for job in members)
         gaps = [later - earlier for earlier, later in itertools.pairwise(phases)] + [phases[0] + interval - phases[-1]]
         assert len(phases) == 1 or min(gaps) >= 0.05, interval
+    return offsets
+
+
+def test_no_two_jobs_start_together() -> None:
+    """The start offsets of the hub's jobs (`spread_offsets`), each below `min(interval, start_window(jobs))` and the
+    same for the same jobs in any order: no two first passes (`initial_delay_seconds` plus offset) of all registered
+    jobs begin within 50 ms of each other, never more than two within 150 ms, and the jobs of one interval keep their
+    passes 50 ms apart or more after the first one too (their starts modulo the interval). Before, jobs of different
+    intervals shared a start: `automation.rules` (every 5 s) and `ciplace.place` (every 2 s) both at 0.1818 s."""
+    found = registered_jobs()
+    offsets = assert_spread(found)
+    assert JobRunner(found, None).offsets == offsets
     assert no_offsets(found) == dict.fromkeys(offsets, 0.0)
 
 
-def test_the_places_of_the_start_window_are_all_used() -> None:
-    """Jobs fill the window of 5 s place by place, `OFFSET_STEP_SECONDS` apart, before any gap is cut below a step: 66
-    equal jobs keep the bound of two first passes within 150 ms. Halving the widest gap cut one to 39 ms at the 66th,
-    and with the hub's jobs of several intervals to 62 ms at the 90th."""
-    offsets = spread_offsets([Job(f"test.place.n{number}", 60, lambda _context: None) for number in range(66)])
-    starts = sorted(offsets.values())
-    assert min(later - earlier for earlier, later in itertools.pairwise(starts)) >= 0.075
-    assert max(sum(1 for later in starts if start <= later < start + 0.15) for start in starts) == 2
+def equal_jobs(count: int, interval: float, delay: float = 0.0, name: str = "place") -> list[Job]:
+    return [Job(f"test.{name}.n{number}", interval, lambda _context: None, delay) for number in range(count)]
+
+
+@pytest.mark.parametrize(("count", "grown"), [(1, 0), (65, 0), (66, 1), (80, 15), (130, 65)])
+def test_the_start_window_grows_with_the_jobs(count: int, grown: int) -> None:
+    """The window is 5 s up to 65 jobs without a delay and one place longer for each further one, and the jobs use
+    every place of it, `OFFSET_STEP_SECONDS` apart. In the fixed window of 5 s the 67th of equal jobs began 38 ms
+    after another one."""
+    found = equal_jobs(count, 60)
+    assert start_window(found) == pytest.approx(OFFSET_WINDOW_MIN_SECONDS + grown * OFFSET_STEP_SECONDS)
+    starts = sorted(assert_spread(found).values())
+    if count >= 65:
+        assert starts == pytest.approx([place * OFFSET_STEP_SECONDS for place in range(count)])
+
+
+@pytest.mark.parametrize("undelayed", [66, 80, 130])
+@pytest.mark.parametrize("intervals", [(60,), (10, 15, 30, 60, 300, 600, 3600)])
+def test_more_jobs_without_a_delay_keep_the_hubs_jobs_apart(undelayed: int, intervals: tuple[int, ...]) -> None:
+    """The hub's own jobs, delayed ones among them, with new jobs up to `undelayed` without a delay: nobody sets a
+    delay by hand, and the rules of `test_no_two_jobs_start_together` hold."""
+    found = registered_jobs()
+    missing = undelayed - sum(1 for job in found if job.initial_delay_seconds == 0)
+    found += [
+        Job(f"test.new.n{number}", intervals[number % len(intervals)], lambda _context: None)
+        for number in range(missing)
+    ]
+    assert start_window(found) > OFFSET_WINDOW_MIN_SECONDS
+    assert_spread(found)
+
+
+@pytest.mark.parametrize("new", [10, 11, 12, 13, 57, 60, 62, 117, 119, 121])
+def test_the_window_makes_room_beside_the_delayed_jobs(new: int) -> None:
+    """The counts at which the end of the window lies just before the end of the short windows of the hub's delayed
+    jobs (6 s, 10 s): with the jobs without a delay placed first, such a job found no place."""
+    assert_spread(registered_jobs() + equal_jobs(new, 60, name="new"))
+
+
+def test_a_delayed_job_that_begins_in_the_start_window_takes_a_place() -> None:
+    """Two jobs every second, 5 s delayed, begin before 6 s. 80 jobs without a delay need a window of 6.15 s, which
+    holds both: it grows by two places more. A delayed job that finds a place after it adds none."""
+    late = equal_jobs(2, 1, 5, "late")
+    found = equal_jobs(80, 60) + late
+    assert start_window(found) == pytest.approx(OFFSET_WINDOW_MIN_SECONDS + 17 * OFFSET_STEP_SECONDS)
+    assert_spread(found)
+    assert start_window(found + equal_jobs(20, 60, 5, "after")) == start_window(found)
+    assert_spread(found + equal_jobs(20, 60, 5, "after"))
+    assert start_window(equal_jobs(65, 60) + late) == OFFSET_WINDOW_MIN_SECONDS
+
+
+def test_a_job_starts_within_its_own_interval_however_wide_the_window_is() -> None:
+    """The limit that stays: a job that runs every 5 s or more often cannot start later than its own interval. 65 jobs
+    every 5 s fill their places; with 67 two begin within 50 ms, and a wider window would not help them, so it stays."""
+    assert_spread(equal_jobs(65, 5))
+    found = equal_jobs(67, 5)
+    assert start_window(found) == OFFSET_WINDOW_MIN_SECONDS
+    starts = sorted(spread_offsets(found).values())
+    assert starts[-1] < 5
+    assert min(later - earlier for earlier, later in itertools.pairwise(starts)) < 0.05
+    mixed = equal_jobs(65, 5) + equal_jobs(40, 60, name="slow")  # the slower ones take the places behind them
+    offsets = assert_spread(mixed)
+    assert all(offsets[job.name] >= 5 for job in mixed if job.interval_seconds == 60)
 
 
 def test_the_first_pass_waits_its_offset() -> None:

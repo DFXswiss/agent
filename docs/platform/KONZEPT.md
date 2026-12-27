@@ -4980,6 +4980,13 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     Sie bewertet die Regeln des Pull Requests und die hubweiten Sperren des Merge-Executors, nicht die Bedingungen eines einzelnen Merge-Auftrags (Herkunft des Auftrags, eigene Merge-Kriterien der Arbeitsgruppe, Berechtigung, Sperre, gebundener Commit).
     Kein Verbraucher liest sie, die Agent-API bietet sie nur hinter dem Schalter `pull_decision_read` an, und die Repositories nur der Übersicht haben keine.
   - Schließt: die Arbeitspakete S0 bis S12 von [ADR-2032](adr/2032-webhook-deliveries-replace-github-reads.md), je ein eigener Pull Request, der keine Kontrolle schwächt und die Grenzen von [E-87](#e-87) hält (die Zuordnung der offenen Punkte von Teil 1 steht in ADR-1869 Abschnitt 4), und das Einschalten des Schalters `e93_agent_db_authority` durch eine Person
+- Regel / Stelle: [E-93](#e-93) Punkt 9, Prüfungen eines Commits aus dem Spiegel der Webhook-Meldungen
+  - Gebauter Stand nach #3107: Die Fakten eines Merges nehmen die Prüfungen des Heads und des Merge-Commits von GitHub aus dem Spiegel (`agent_hub.ghmirror.ci.head_checks`, `agent_hub.automerge.mirrored`), und was folgt, ist eine Lücke, keine Ausnahme.
+    Der Hub speichert eine Meldung einer Prüfung, kann sie aber nicht einarbeiten, wenn ihr Inhalt kein JSON-Objekt ist oder keinen lesbaren Commit oder keine lesbare Repository-ID nennt.
+    Eine solche Meldung macht keinen Commit `unknown`: Die eine Prüfung fehlt an ihrem Commit, bis eine neuere Meldung von ihr eintrifft.
+    Am Head zeigt der Vergleich mit den Zahlen des Pull-Lesers die fehlende Prüfung, und der Bau fragt GitHub.
+    Am Merge-Commit zeigt sie nur eine Zeile in `hub.core_check`, die der Spiegel nicht hat; kennt auch der Hub die Prüfung nicht, bleibt sie bis zum nächsten vollen Bau mit GitHubs Antwort unbemerkt.
+  - Schließt: Paket S6 von [ADR-2032](adr/2032-webhook-deliveries-replace-github-reads.md) (eine Lesung bei GitHub gleicht den Spiegel ab)
 - Regel / Stelle: [E-94](#e-94) Jede Webhook-Meldung annehmen und speichern
   - Gebauter Stand nach W1 (#1964): Die Regel ist teilweise umgesetzt, und was folgt, ist eine Lücke, keine Ausnahme.
     Gebaut: Der Hub nimmt jedes Ereignis an, auch eines mit Ziffern im Namen (`projects_v2_item`) und eines, das der Code nicht kennt (`deliveries.EVENT_RE`), und speichert jede angenommene Meldung vollständig, unverändert und im Klartext: Kopfzeilen samt Signatur, Inhalt Byte für Byte, Größe und SHA-256 (`hub.github_delivery_raw`, nur Anfügen).
