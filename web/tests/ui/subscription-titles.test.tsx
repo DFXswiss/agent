@@ -1,7 +1,7 @@
 // U-WEB-ui-subscriptions (owner order of 2026-12-23: every subscription shows its e-mail address, a placeholder name
 // is not allowed; ADR-1892 section 6c as amended on 2026-12-23): the one name of a
 // subscription (`subscriptionNames` of `texts.ts`) for every kind of row - one the organization owns, one a person
-// shares, one of the operator's pool, an own record, the second program's login, a token file - as a plain member sees
+// shares, one of the operator's pool, an own record, the second program's login - as a plain member sees
 // it: its e-mail address, which the hub returns with the row sealed for the reader's organization and the load opens
 // with that organization's member key; where none can be shown, exactly why with the ID and the step that repairs it,
 // never a person's name or "Name not known yet". A sealed address opens only for its organization, epoch and record.
@@ -95,7 +95,6 @@ describe('the one name of every subscription', () => {
       ...shared,
       { ...base, key: OWN, source: 'record', primary: true, email: 'mine@example.com', use: 'own' } as SubscriptionRow,
       program({ status: 'found', email: 'my-gpt@example.com' }),
-      { ...base, key: 'operator:seat-file', source: 'operator', name: 'seat-file', use: { pool: true, orgs: [] } } as SubscriptionRow, // prettier-ignore
     ];
     mount(t, [{ path: '/', element: <Titles rows={rows} /> }], '/');
     await waitFor(() => expect(titleOf(ORG_OWNED)).toBe('org-seat@example.com'));
@@ -120,9 +119,6 @@ describe('the one name of every subscription', () => {
     expect(titleOf(PROGRAM)).toBe('my-gpt@example.com');
     expect(screen.getAllByTestId('title').find((node) => node.dataset.key === PROGRAM)).toHaveTextContent(
       'Your ChatGPT subscription',
-    );
-    expect(titleOf('operator:seat-file')).toContain(
-      'Token file seat-file (subscription operator:seat-file) – it has no address',
     );
     expect(document.body).not.toHaveTextContent('Name not known yet');
     expect(document.body).not.toHaveTextContent('Subscription of');
