@@ -367,6 +367,9 @@ def test_a_binding_to_a_shared_subscription_is_seen_after_a_restart(
 
 
 def test_a_listed_record_that_cannot_serve_is_no_entry(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A person's record without a use is read like one with the empty use: it opens, and serves no organization, also
+    when the hub's list names one."""
+
     async def body(env: Env, hub: SubscriptionHub) -> None:
         context = env.context
         use = {"pool": False, "orgs": [ORG]}
@@ -391,10 +394,13 @@ def test_a_listed_record_that_cannot_serve_is_no_entry(store_dsn: str, monkeypat
         listing(monkeypatch, rows)
         pool = await operator.refreshed(context)
         assert pool is not None
-        assert pool.entries() == {}
+        assert set(pool.entries()) == {"sub-" + unused}
+        assert pool.lists("sub-" + unused, ORG)
+        assert not pool.seals("sub-" + unused, ORG)
+        assert not pool.serves(ORG)
+        assert pool.ended("sub-" + unused, ORG)
         log = context.log.getvalue()
         assert f"shared_unusable id={logged_out} reason=unused" in log
-        assert f"shared_unusable id={unused} reason=unused" in log
         assert f"shared_unusable id={broken} reason=invalid" in log
         assert f"shared_unusable id={missing} reason=fetch" in log
         asked = hub.asked.count(missing)

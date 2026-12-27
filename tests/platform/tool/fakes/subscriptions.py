@@ -146,7 +146,9 @@ def list_rows(hub: HubFake, user: str, kinds: tuple[str, ...] = (KIND,)) -> list
         if primary is not None:
             listed.append((primary["record"], True, found.readings.get(user)))
     for record_id, row in found.records.items():
-        if row["owner_id"] == user and row["record"]["header"]["kind"] in kinds:
+        # a record whose header names another kind is listed as one of the first program, for the client to refuse
+        program = PROGRAM_KIND if row["record"]["header"]["kind"] == PROGRAM_KIND else KIND
+        if row["owner_id"] == user and program in kinds:
             listed.append((row["record"], False, found.readings.get(record_id)))
     listed.sort(key=lambda item: str(item[0]["header"]["id"]), reverse=True)
     changed = now_ms_text()
