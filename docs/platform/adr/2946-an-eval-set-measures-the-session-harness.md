@@ -69,3 +69,8 @@ Status: Proposed (2026-12-26); accepted with the merge of its pull request.
    The judge's answers are reported beside the pass rate and are not counted in it.
 6. A trial that fails after a gap of the double also counts when the check names a wrong act of the session that no gap led to: it was wrong already with the operations up to the first gap, the one that ran into it included.
    What is only missing at the end stays excused, because the gap may be why it is missing.
+
+## Amendment of 2026-12-27: one question may ask for several points
+
+1. Point 2 of the amendment above asks that every meaning is covered by a question of the judge, not that each has a question of its own.
+   A question may ask for several points that belong together; the answer is yes only when the text holds all of them.

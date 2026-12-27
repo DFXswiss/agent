@@ -930,6 +930,7 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "measuring_run": ("record", "one per core repository and night, and one per start by hand (ADR-2852)"),
         "measuring_job": ("record", "one per VM of a measuring run: per test run or batch of endpoints (ADR-2852)"),
         "measuring_row": ("record", "one per row of the two lists a measuring run renews (ADR-2852)"),
+        "measuring_source": ("record", "one per VM of a measuring run that asked for its source (ADR-2852)"),
         "measuring_setting": ("record", "one per organization that measures (ADR-2852)"),
         "pull_note": ("entity", "one per note a session wrote about a pull request (ADR-2925)"),
         "release_canary": ("entity", "at most one per release request: its canary task (ADR-1821 section 13)"),

@@ -68,6 +68,12 @@ Built in steps: the state of a run, its start and stop by hand, the placement of
 17. The light checks of such a head start without a review, by the hub's own dispatch, so they can turn green while every model provider is down.
     That holds for checks that are workflows on GitHub; the platform's own CI checks of a repository (`.agent/ci.json`) still wait for a Review 1 record, so a repository that has them needs an exemption there before it joins.
 18. A value of production over 100 ms stays when the VM was faster, together with its ignore: the repository's script leaves the row as it was, and the text names it under "Production value kept" with both values.
+19. A VM downloads its source itself, the measured commit and the repositories its entry names in `beside`, each at the head of develop at the start of the run.
+    Those stand in directories of their own at the root of the VM, `/<alias>` or `/<name>`, so a page can be measured with the backend it calls.
+    The device asks for the links once the VM is there, and a job of the hub gets them from GitHub with the App's operation `measuring.source`, which only reads: no request waits for GitHub, and no link is old when the VM uses it.
+    This is a read of GitHub outside the central synchronizer, as are the reads of `measuring.publish`: both are gaps of [E-93](../KONZEPT.md#e-93), listed under its [open deviations](../KONZEPT.md#d-offen), and no exception.
+    A link of a private repository lets whoever holds it download that commit for some minutes, so only the device that started the VM gets it, the hub empties it after two minutes, and neither its history, its export nor a log holds it.
+    A hub without the App, as every one but production, gives the public address of a repository and none for one it knows by an alias alone.
 
 ## Consequences
 
