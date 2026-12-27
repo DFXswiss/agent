@@ -39,6 +39,7 @@ import psycopg
 from psycopg.types.json import Jsonb
 
 from agent_hub import vm_size
+from agent_hub.db.kept import Read, rows
 
 Connection = psycopg.Connection[Any]
 CURRENCY = "USD"
@@ -356,13 +357,18 @@ def customer_prices(prices: PriceList) -> dict[str, Any]:
     return found
 
 
-def in_force(connection: Connection, at: datetime) -> Version | None:
-    """The version in force at `at` (module docstring)."""
-    row = connection.execute(
+def in_force_read(at: datetime) -> Read:
+    """The read of `in_force`."""
+    return Read(
         "SELECT version, valid_from, document FROM hub.price_list WHERE valid_from <= %s"
         " ORDER BY valid_from DESC, version DESC LIMIT 1",
         (at,),
-    ).fetchone()
+    )
+
+
+def in_force(connection: Connection, at: datetime) -> Version | None:
+    """The version in force at `at` (module docstring)."""
+    row = next(iter(rows(connection, in_force_read(at))), None)
     if row is None:
         return None
     return Version(version=int(row[0]), valid_from=row[1], prices=parse(row[2]))

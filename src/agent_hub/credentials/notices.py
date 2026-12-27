@@ -33,6 +33,8 @@ from uuid import UUID
 import psycopg
 
 from agent_hub.credentials.eligibility import holder_ids, owners_held
+from agent_hub.db import kept
+from agent_hub.db.kept import Read
 from agent_hub.stream.publish import hint
 
 Connection = psycopg.Connection[Any]
@@ -81,12 +83,17 @@ def clear(connection: Connection, device_id: UUID, owner_id: UUID, kind: str, re
     )
 
 
+def owners_read(device_id: UUID) -> Read:
+    """The read of the owners with a notice for the device (`owners_for`)."""
+    return Read(
+        "SELECT DISTINCT owner_id FROM hub.credential_notice WHERE device_id = %s ORDER BY owner_id", (device_id,)
+    )
+
+
 def owners_for(connection: Connection, device_id: UUID, root_key: bytes) -> list[str]:
     """The owners with a notice for the device for whom the device is still eligible (`holder_ids`, for all of them at
     once: `owners_held`), sorted; read in the device state's repeatable-read snapshot."""
-    rows = connection.execute(
-        "SELECT DISTINCT owner_id FROM hub.credential_notice WHERE device_id = %s ORDER BY owner_id", (device_id,)
-    ).fetchall()
+    rows = kept.rows(connection, owners_read(device_id))
     held = owners_held(connection, device_id, [owner for (owner,) in rows], root_key)
     return [str(owner) for (owner,) in rows if owner in held]
 
