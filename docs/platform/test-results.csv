@@ -35,11 +35,11 @@ hub/autofix,2026-12-26T23:47:23Z,151.511,4,fail,2027-01-10T00:00:00Z
 
 hub/automation,2026-12-25T00:17:37Z,125.786,4,pass,
 
-hub/automerge,2026-12-27T04:45:55Z,267.499,4,fail,2027-01-10T00:00:00Z
+hub/automerge,2026-12-27T09:07:59Z,343.147,2,pass,
 
 hub/automerge: decided and handover reports,2026-12-25T02:23:28Z,126.377,4,pass,
 
-hub/automerge: decisions of the hub,2026-12-27T05:20:41Z,234.775,4,fail,2027-01-10T00:00:00Z
+hub/automerge: decisions of the hub,2026-12-27T09:12:04Z,304.805,2,pass,
 
 hub/automerge: read reasons,2026-12-26T18:23:51Z,233.771,2,pass,
 
@@ -71,7 +71,7 @@ hub/ci start,2026-12-27T03:57:11Z,194.936,2,pass,
 
 hub/community and invites,2026-12-26T16:52:48Z,55.358,2,pass,
 
-hub/contexts,2026-12-27T04:31:14Z,263.012,2,pass,
+hub/contexts,2026-12-27T06:26:56Z,191.115,2,pass,
 
 hub/contexts: core reads and reviews,2026-12-27T08:52:23Z,150.248,4,fail,2027-01-10T00:00:00Z
 
@@ -83,7 +83,7 @@ hub/contexts: merge obligations,2026-12-27T03:19:49Z,319.610,2,pass,
 
 hub/contexts: pull request links and people,2026-12-26T11:57:58Z,387.933,2,pass,
 
-hub/contexts: pull request watch,2026-12-27T00:58:13Z,439.562,4,pass,
+hub/contexts: pull request watch,2026-12-27T09:15:25Z,436.820,2,pass,
 
 hub/coordinator,2026-12-27T09:04:30Z,586.729,4,pass,
 
@@ -125,7 +125,7 @@ hub/main agents and me,2026-12-26T20:06:23Z,80.296,2,pass,
 
 hub/measuring runs,2026-12-27T08:01:10Z,64.354,4,pass,
 
-hub/merging,2026-12-27T07:02:34Z,388.701,4,fail,2027-01-10T00:00:00Z
+hub/merging,2026-12-27T06:28:01Z,282.659,4,pass,
 
 hub/merging: merge managers,2026-12-25T02:47:11Z,113.112,4,pass,
 
