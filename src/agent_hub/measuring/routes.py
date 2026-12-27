@@ -29,7 +29,7 @@ from datetime import datetime
 from typing import Annotated, Any, Literal, cast
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, StrictInt, StrictStr
+from pydantic import BaseModel, ConfigDict, Field, StrictFloat, StrictInt, StrictStr
 
 from agent_hub.audit import recorder
 from agent_hub.audit.chain import AuditRow, append_audit
@@ -85,6 +85,16 @@ class JobRow(Closed):
     entry: StrictStr
     line: StrictStr
     verdict: StrictStr
+    milliseconds: StrictFloat | StrictInt | None = None
+
+
+class JobChange(Closed):
+    """A line of a list the VM changed when it entered the results: as it was at the commit, and as it is."""
+
+    list: ListName
+    entry: StrictStr
+    was: StrictStr
+    becomes: StrictStr
 
 
 class JobEnd(Closed):
@@ -92,6 +102,7 @@ class JobEnd(Closed):
     outcome: Literal["done", "refused", "lost"]
     reason: Reason | None = None
     rows: Annotated[list[JobRow], Field(max_length=MAX_ROWS)] = Field(default_factory=list)
+    changes: Annotated[list[JobChange], Field(max_length=MAX_ROWS)] = Field(default_factory=list)
 
 
 async def _run[T](context: HubContext, work: Callable[[Any], T]) -> T:
@@ -236,7 +247,8 @@ async def start_job(id: str, body: JobStart, context: Context, principal: Active
 async def end_job(id: str, body: JobEnd, context: Context, principal: ActiveDevice) -> dict[str, Any]:
     now = context.clock()
     placement = store.Placement(path_id(id), device_id(principal), body.placement)
-    rows = [store.Report(row.list, row.entry, row.line, row.verdict) for row in body.rows]
+    rows = [store.Report(row.list, row.entry, row.line, row.verdict, row.milliseconds) for row in body.rows]
+    changes = [store.Change(one.list, one.entry, one.was, one.becomes) for one in body.changes]
 
     def work(connection: Any) -> dict[str, Any]:
         if body.outcome == "refused":
@@ -244,7 +256,7 @@ async def end_job(id: str, body: JobEnd, context: Context, principal: ActiveDevi
         elif body.outcome == "lost":
             taken = store.lost(connection, placement, body.reason or "vm_lost", now, rows)
         else:
-            taken = store.finished(connection, placement, rows, now)
+            taken = store.finished(connection, placement, rows, now, changes)
         return {"taken": taken}
 
     return await _run(context, work)

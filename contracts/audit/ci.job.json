@@ -33,7 +33,7 @@
       ]
     },
     "reason": {
-      "description": "the reason of the row; a central image build (event central_build, ADR-538 section 4c point 3) ends with exit, timeout, oversized, error or refused (the device refused its VM before it existed, ADR-1774 section 1.4) as its report names them, or withdrawn when the hub no longer ordered it on the device and the device cancelled it (agent_runner.ci.central_build); a VM of a measuring run (event measuring, ADR-2852) ends with the reasons of a check (agent_runner.ci.measuring)",
+      "description": "the reason of the row; a central image build (event central_build, ADR-538 section 4c point 3) ends with exit, timeout, oversized, error or refused (the device refused its VM before it existed, ADR-1774 section 1.4) as its report names them, or withdrawn when the hub no longer ordered it on the device and the device cancelled it (agent_runner.ci.central_build); a VM of a measuring run (event measuring, ADR-2852) ends with the reasons of a check, or withdrawn as such a build does (agent_runner.ci.measuring)",
       "anyOf": [
         {
           "type": "string",

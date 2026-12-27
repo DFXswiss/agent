@@ -178,7 +178,6 @@
       "RETRY_S": "transport"
     },
     "agent_runner.ci.measuring_program": {
-      "BOUND_MS": "format",
       "RESERVE_S": "transport"
     },
     "agent_runner.ci.placed": {
