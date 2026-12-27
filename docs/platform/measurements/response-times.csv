@@ -765,7 +765,7 @@ GET /v1/me/subscriptions/summary,32.6,2026-12-27T01:09:51.450Z,
 
 GET /v1/me/subscriptions/usage,4.0,2026-12-25T07:40:27.345Z,
 
-GET /v1/me/subscriptions/usage/hours,3.6,2026-12-25T07:40:44.640Z,
+GET /v1/me/subscriptions/usage/hours,1.6,2026-12-26T15:36:31.389Z,
 
 GET /v1/me/tasks/counts,12.2,2026-12-26T11:00:03.492Z,
 
@@ -967,9 +967,9 @@ POST /v1/orgs/{org}/pulls/ignores,4.6,2026-12-26T10:17:59.271Z,
 
 POST /v1/orgs/{org}/pulls/ignores/{id}/remove,2.6,2026-12-26T09:30:42.682Z,
 
-GET /v1/orgs/{org}/pulls/open-all,3.6,2026-12-26T10:18:20.823Z,
+GET /v1/orgs/{org}/pulls/open-all,9.3,2026-12-27T00:39:31.247Z,
 
-GET /v1/orgs/{org}/pulls/open-counts,12.5,2026-12-26T11:02:42.442Z,
+GET /v1/orgs/{org}/pulls/open-counts,9.1,2026-12-27T00:39:54.429Z,
 
 GET /v1/orgs/{org}/pulls/open-history,5.1,2026-12-26T10:18:44.751Z,
 
@@ -1089,7 +1089,7 @@ GET /v1/orgs/{org}/topics/{topic}/workflow/move,4.5,2026-12-26T11:11:24.109Z,
 
 POST /v1/orgs/{org}/topics/{topic}/workflow/move/retry,5.0,2026-12-26T11:11:24.122Z,
 
-GET /v1/orgs/{org}/usage/hours,3.3,2026-12-26T11:11:08.310Z,
+GET /v1/orgs/{org}/usage/hours,7.6,2026-12-26T15:35:28.008Z,
 
 GET /v1/orgs/{org}/workflows,5.3,2026-12-26T11:03:30.655Z,
 
@@ -1139,7 +1139,7 @@ PUT /v1/platform/devices/{device}/vm-class,8.4,2026-12-26T14:01:21.206Z,
 
 GET /v1/platform/enrollments,2.6,2026-12-25T07:40:59.564Z,
 
-GET /v1/platform/fleet,11.4,2026-12-26T21:54:02.194Z,
+GET /v1/platform/fleet,9.6,2026-12-26T21:59:05.765Z,
 
 GET /v1/platform/github-budgets,2.1,2026-12-26T11:04:28.284Z,
 

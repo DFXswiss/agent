@@ -368,7 +368,12 @@ def test_a_log_query_answered_after_an_unreached_hub_leaves_nothing(monkeypatch:
 
 @pytest.mark.parametrize("path", ["/refused", "/broken"])
 def test_a_refused_read_of_a_rule_leaves_nothing(path: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    reads = 0
+
     async def read(client: GitHubClient, _repo: str, _ref: str) -> tuple[Any, str]:
+        nonlocal reads
+        reads += 1
+        await asyncio.sleep(0)  # the other rounds start and wait for this read
         await client.request("GET", path)
         raise AssertionError("the refusal passed")
 
@@ -376,9 +381,11 @@ def test_a_refused_read_of_a_rule_leaves_nothing(path: str, monkeypatch: pytest.
     kept: Any = SimpleNamespace(rules={}, rules_asked=set())
 
     async def call(client: GitHubClient) -> None:
-        rounds = [watch._rule_of(kept, client, "o/r", "develop", "tip") for _ in range(3)]  # one reads, two wait
+        before = reads
+        rounds = [watch._rule_of(kept, client, "o/r", "develop", "tip") for _ in range(3)]
         kinds = {type(answer) for answer in await asyncio.gather(*rounds, return_exceptions=True)}
         assert kinds == {GitHubError}
+        assert reads == before + 1  # one round read, two waited
         await asyncio.sleep(0.001)  # the loop ends the futures of the rounds
 
     async def body() -> None:

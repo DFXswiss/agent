@@ -160,6 +160,8 @@ def test_every_request_of_every_route_of_the_overview_stays_below_100_ms(
         )
         durations: dict[str, list[float]] = {
             "open-counts": measure(lambda: reader.get(counts)),
+            # the preview of the page: 10 repositories and the figures of all (contracts/changes/LISTS-OPEN-PULLS.md)
+            "open-counts of a preview": measure(lambda: reader.get(counts, params={"limit": "10"})),
             # the filter by responsible person over 9,000 claimed open pull requests (ADR-1516 section 6)
             "open-counts by person": measure(lambda: reader.get(counts, params=mine)),
             "open-list by person": measure(lambda: reader.get(listed, params={"repo": "example-org/repo-1", **mine})),
