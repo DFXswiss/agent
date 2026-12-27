@@ -203,7 +203,8 @@ def test_every_browser_tool_is_forwarded_with_the_shared_answer_text() -> None:
         assert text in shared, text
     assert "recorded and watched live" in shared
     navigate = tools["browser_navigate"].description
-    for text in ("person.request", "workvm_browse", "browser.open", "cannot reach your work VM", "like a person"):
+    assert "say in your answer what you did not do" in navigate
+    for text in ("workvm_browse", "browser.open", "cannot reach your work VM", "like a person"):
         assert text in navigate, text
     assert "masked" in tools["browser_type"].description
     assert ".browser/downloads/<file name>" in tools["browser_download"].description

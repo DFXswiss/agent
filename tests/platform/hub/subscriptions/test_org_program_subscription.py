@@ -392,7 +392,7 @@ def test_the_moved_login_is_shown_as_a_subscription_of_the_organization(desk: An
         assert (entry["via"], entry["owner_id"]) == ({"pool": False, "orgs": [studio.org]}, studio.org)
         assert entry["provider"] == "openai"
     # who used how much of it (`GET /v1/me/subscriptions/usage`) names the provider in the same field;
-    # the row is written here, because the hub keeps the use of the first program's records only (`outbox._UPSERT`)
+    # the row is written here as a device's report would write it (`outbox._UPSERT`)
     studio.execute(
         "INSERT INTO hub.subscription_usage (credential_id, owner_id, user_id, org_id, session_id, slot, requests,"
         " input_tokens, output_tokens, cache_read_tokens, cache_write_tokens)"
@@ -985,6 +985,17 @@ def test_a_release_ends_only_an_item_that_is_still_pending(desk: Any) -> None:
     # the item names the provider of its record (SUB-PROVIDER), and none once the record is gone
     assert [item["provider"] for item in view["items"]] == ["openai"]
     studio.execute("DELETE FROM hub.credential WHERE id = %s", record_id)
+    view = admin.browser.get(f"/v1/orgs/{studio.org}/subscription-transfers/{job}").json()
+    assert [(item["subscription_id"], item["provider"]) for item in view["items"]] == [(record_id, None)]
+    # also while a record of another kind has its ID
+    studio.execute(
+        "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at, created_at,"
+        " is_primary) VALUES (%s, %s, 'github', 1, 1, 'h', %s, %s, now(), now(), false)",
+        record_id,
+        admin.id,
+        bytes(40),
+        bytes(64),
+    )
     view = admin.browser.get(f"/v1/orgs/{studio.org}/subscription-transfers/{job}").json()
     assert [(item["subscription_id"], item["provider"]) for item in view["items"]] == [(record_id, None)]
 

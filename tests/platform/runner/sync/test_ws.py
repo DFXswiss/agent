@@ -331,6 +331,7 @@ def test_every_hint_that_only_wakes_a_task_is_run_as_it_arrives() -> None:
         "notice_now",
         "fix_order_now",
         "request",
+        "work.call",
     }
     context = SimpleNamespace(identity=None, sync_runtime=None, log=io.StringIO(), config=None)
     for name in sorted(waking):

@@ -414,7 +414,8 @@ def _program_entry(record_id: str, version: int, body: dict[str, Any], now: floa
     """What a dry run and an answer show of the login: its kind, ID and version and whether it may move now - never a
     token."""
     due = _renewal_due(body, now)
-    entry: dict[str, Any] = {"id": record_id, "kind": PROGRAM_KIND, "version": version, "renewal_due": due is not None}
+    entry: dict[str, Any] = {"id": record_id, "kind": PROGRAM_KIND, "provider": PROGRAM_PROVIDER, "version": version}
+    entry["renewal_due"] = due is not None
     if due is not None:
         entry["retry_after"] = format_time(datetime.fromtimestamp(due, UTC))
     return entry
@@ -669,23 +670,24 @@ def _domain(value: str) -> str:
 
 
 def _matching(account: Account, domain: str) -> list[dict[str, Any]]:
-    """The caller's own further subscriptions whose address ends in `@domain`, opened with its `CK` (label and
-    address only are kept)."""
+    """The caller's own further subscriptions whose address ends in `@domain`, opened with its `CK` (provider, label
+    and address only are kept)."""
     found = []
     for meta in subscriptions.listed(account):
         if meta["primary"]:
             continue
+        shown = {"id": meta["id"], "provider": meta.get("provider", subscriptions.FIRST_PROVIDER)}
         try:
             _version, body = _open(account, meta["id"], None)
         except subscriptions.Unverifiable as error:
-            found.append({"id": meta["id"], "unverifiable": error.code})
+            found.append({**shown, "unverifiable": error.code})
             continue
         email = body.get("email")
         name = body.get("name")
         body.pop("mailbox", {}).clear()
         body.clear()
         if isinstance(email, str) and email.lower().endswith(f"@{domain}"):
-            found.append({"id": meta["id"], "name": name, "email": email})
+            found.append({**shown, "name": name, "email": email})
     return found
 
 
@@ -832,7 +834,9 @@ def _transfer_one(account: Account, org: str, record_id: str, *, dry_run: bool) 
         _header_of, body = subscriptions.open_own(account, record_id, answer, account.cred_keys())
     except subscriptions.Unverifiable as error:
         raise unverified(error.code) from None
-    entry = {"id": record_id, "name": body.get("name"), "email": body.get("email")}
+    # `open_own` takes a record of the first program's kind only
+    entry: dict[str, Any] = {"id": record_id, "provider": subscriptions.FIRST_PROVIDER}
+    entry.update(name=body.get("name"), email=body.get("email"))
     body.pop("mailbox", {}).clear()
     body.clear()
     if dry_run:
@@ -876,7 +880,9 @@ def _stored(moved: list[dict[str, Any]], items: list[Any]) -> list[dict[str, Any
     """`moved` with the reason the hub stored for each failed item (the job's final read): the hub leaves an item that
     had already failed - for example released by a new start (`released`) - as it is when a late `PUT {failed}` names
     another reason (`orgowned.fail_item`), so the local error of that late write is not the item's reason (Review 2
-    of #2266, finding 10)."""
+    of #2266, finding 10). Each entry names its `provider` as the hub's item does (ADR-1882 as amended on 2026-12-27),
+    null when the hub names none: an older one, or a record that is gone."""
+    providers = {str(item.get("subscription_id")): item.get("provider") for item in items if isinstance(item, dict)}
     reasons = {
         str(item.get("subscription_id")): item.get("reason")
         for item in items
@@ -885,7 +891,8 @@ def _stored(moved: list[dict[str, Any]], items: list[Any]) -> list[dict[str, Any
     found: list[dict[str, Any]] = []
     for entry in moved:
         stored = reasons.get(entry["id"]) if entry.get("state") == "failed" else None
-        found.append(entry if stored is None else {**entry, "reason": stored})
+        reason = {} if stored is None else {"reason": stored}
+        found.append({**entry, "provider": providers.get(entry["id"]), **reason})
     return found
 
 

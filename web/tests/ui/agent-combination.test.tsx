@@ -571,7 +571,11 @@ describe('the agent on the task page', () => {
     ['feature_off', 'Further agent programs are switched off on this platform'],
     // ADR-1027 section 13: what the further programs do not run yet
     ['subagents', 'This agent program cannot start subagents yet.'],
-    ['profile', 'This agent program cannot run with a rights profile yet.'],
+    // the first and the second program both run with a profile (`FULL_PROGRAMS` of the hub)
+    [
+      'profile',
+      'This agent program cannot run with a rights profile yet. Remove the profile or pin the task to Claude Code or Codex.',
+    ],
     ['restore', 'This agent program cannot yet continue a session from its saved state'],
     [null, 'The combination of agent, provider and access this task is pinned to cannot run now.'],
   ])('says what is missing when the main session failed combination_unavailable (%s)', async (detail, text) => {

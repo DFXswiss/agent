@@ -230,6 +230,10 @@ jobs:
       - name: Drop the image's packages.microsoft.com apt sources
         run: "{ grep -rlZ packages.microsoft.com /etc/apt/sources.list.d || true; } | xargs -0r sudo rm -f"
       - run: sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends openssh-server tmux
+      # The disk's queue stays short, so no COMMIT waits behind a burst of other writes. No script of the checkout, which
+      # may be an older revision without it (tests/platform/test_ci_small_writeback.py).
+      - name: Write out file changes in small amounts
+        run: sudo sysctl -w vm.dirty_background_bytes=4194304
       - name: The terminal and the installation block (root)
         run: |
           status=0

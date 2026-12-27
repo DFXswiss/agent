@@ -52,7 +52,7 @@ from agent_hub import features
 from agent_hub.audit.chain import StoredAudit
 from agent_hub.audit.readwait import Waiting
 from agent_hub.audit.recorder import unchanged
-from agent_hub.automerge import metrics
+from agent_hub.automerge import hubdecide, metrics
 from agent_hub.automerge import store as automerge
 from agent_hub.automerge.models import ReportModel
 from agent_hub.contexts import involvement, same, store, watch, who
@@ -553,6 +553,7 @@ async def post_pr_watch(context: Context, principal: ActiveDevice, body: WatchRe
     effects.flush()
     for result in counted:
         metrics.count(result)  # after the commit (agent_hub.automerge.metrics)
+    hubdecide.wake_writers(counted)
     return answer
 
 
@@ -1049,13 +1050,15 @@ async def get_core_reviews(
     head: str,
     number: str | None = None,
     follows: str | None = None,
+    base: str | None = None,
 ) -> dict[str, Any]:
     """The review facts of the head `head` of a pull request of a core repository as the hub counts them - while
     `pull_records_all_repositories` is on also of one outside the core list the hub keeps a row of -, the one read
     of every place of a device that waits for Review 1 or Review 2 (`pulls.device_reviews`, switch `records_decide`):
     a malformed owner, name or head names nothing (`404 not_found`), as for the device's pull route; a malformed
     `number` is `400 request_invalid`; without `number` the pull request whose current head is `head`. `follows=1` asks
-    for `review2_follows` as well, any other value is `400 request_invalid`."""
+    for `review2_follows` as well, any other value is `400 request_invalid`; `base` beside it is the base the device
+    judges, 1 to 255 characters."""
     if not (pull_routes.OWNER_RE.fullmatch(owner) and pull_routes.NAME_RE.fullmatch(name)):
         raise HubError("not_found")
     if device_reviews.SHA_RE.fullmatch(head) is None:
@@ -1067,12 +1070,15 @@ async def get_core_reviews(
         asked = int(number)
     if follows not in (None, "1"):
         raise HubError("request_invalid", detail={"pointers": ["/follows"]})
+    if base is not None and not 1 <= len(base) <= device_reviews.BASE_MAX:
+        raise HubError("request_invalid", detail={"pointers": ["/base"]})
+    after = None if follows is None else device_reviews.Follows(base)
     core_org, switches = context.config.core_repos_org, context.config.features
     return await _device_read(
         context,
         principal,
         lambda connection, view, _device: device_reviews.device_reviews(
-            connection, view, core_org, (f"{owner}/{name}", head, asked), switches=switches, follows=follows is not None
+            connection, view, core_org, (f"{owner}/{name}", head, asked), switches=switches, follows=after
         ),
     )
 

@@ -1,7 +1,7 @@
 <!-- when: to start an allowed GitHub Actions workflow on the branch of a pull request of the task -->
 - `github.workflow_dispatch` – start a GitHub Actions workflow on the head branch of an open pull request of this task,
-  for an artefact only a workflow produces (visual baselines, goldens), or for the light checks a Review 1 job of the
-  working mode `coordinator` names.
+  for an artefact only a workflow produces (visual baselines, goldens).
+  It starts no light check and no heavy run (topic `run-order`).
   The operation's contract lists the workflows per repository that may be started, never one that deploys, releases or
   publishes and never on a release or default branch; a refusal names its reason.
   A workflow your branch changed or added is started by a person, and a branch cut from a commit of a merged branch

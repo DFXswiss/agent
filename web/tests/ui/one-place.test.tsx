@@ -361,6 +361,8 @@ const SHARED: Readonly<Record<string, { readonly modules: readonly string[]; rea
       'src/ui/screens/monitoring/RunnerHoursChart.tsx',
       // the open pull requests over time at the top of the Pull Requests page (ADR-1516 section 8)
       'src/ui/screens/open-pulls/OpenPullHistory.tsx',
+      // the load of the platform and of one device over time on the platform overview (06-web.md section 7.6)
+      'src/ui/screens/platform-fleet/FleetCharts.tsx',
       'src/ui/subscriptions/FreePreview.tsx',
       // the GitHub quota over time of the organization's page
       'src/ui/subscriptions/GitHubQuotaChart.tsx',
@@ -486,14 +488,6 @@ const KEPT: Readonly<Record<string, { readonly modules: readonly string[]; reado
       'one filter of the handling of the task overview: in "More filters" or in the header of the column ' +
       '"Handling", never both at once',
   },
-  // the load score of a device (ADR-819 section 10, E-71): one figure, one component
-  LoadFigure: {
-    modules: ['src/ui/screens/devices/Capacity.tsx', 'src/ui/screens/platform-fleet/PlatformFleetScreen.tsx'],
-    reason:
-      'the load score of a device: on its device card (its one place, with the CPU and the RAM use as its two ' +
-      "bars), and named on the device page of the platform operator's fleet beside the capacity warning, read from " +
-      'the same field `load` through this one component - no further card, list or page shows the score',
-  },
   // the usage strip (`usage-strip.tsx`), mounted through its slot
   UsageSlot: {
     modules: ['src/ui/task-tabs/chat/ChatTab.tsx'],
@@ -531,14 +525,6 @@ const KEPT: Readonly<Record<string, { readonly modules: readonly string[]; reado
     reason:
       'the subscriptions that served one session in its detail page; the tab "Consumption" is the task\'s account ' +
       'of all its sessions (ADR-103 section 5)',
-  },
-  // KONZEPT E-89, ADR-1299: "Outdated" of a device whose runner is below the minimum runner version
-  RunnerBelow: {
-    modules: ['src/ui/screens/devices/DeviceCard.tsx', 'src/ui/screens/platform-fleet/PlatformFleetScreen.tsx'],
-    reason:
-      "the one state badge of a device's `runner_version`, shown where the state of that device is shown: beside " +
-      "the other badges of its device card and beside its presence on the platform operator's fleet, read from the " +
-      'same field through this one component; each page shows it once',
   },
   // ADR-1153: "merged, review pending" / "merged, fix pending" of a link
   MergeObligation: {
@@ -676,6 +662,8 @@ const LINKS: Readonly<Record<string, readonly string[]>> = {
     // the login of a row, on the list itself (`loginPath`)
     'src/ui/screens/subscriptions/SubscriptionsAllScreen.tsx',
     'src/ui/subscriptions/ProviderList.tsx',
+    // `loginPath` as well; the card links only the subscription of the own sessions, whose place is "Model access"
+    'src/ui/subscriptions/SubscriptionCard.tsx',
   ],
   '/subscriptions/usage': [
     'src/ui/screens/subscriptions/SubscriptionsScreen.tsx',
@@ -703,6 +691,8 @@ const LINKS: Readonly<Record<string, readonly string[]>> = {
     'src/ui/task-tabs/chat/ModelAccessCard.tsx',
     'src/ui/screens/subscriptions/SubscriptionsAllScreen.tsx',
     'src/ui/subscriptions/ProviderList.tsx',
+    // the subscription of the own sessions of either provider on "Manage subscriptions"
+    'src/ui/subscriptions/SubscriptionCard.tsx',
     // the way back of the full list of the organizations' KAS logins
     'src/ui/settings/sections/credentials/OrgKas.tsx',
   ],
