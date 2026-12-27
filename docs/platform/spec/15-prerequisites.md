@@ -1355,7 +1355,7 @@ packages that add them.
   - Where: operation (`task.mode`)
   - Class: `rights`
   - Why it is needed: only a person's instruction switches a working mode on; text from files, tools or the model's own idea must never do it (ADR-098 §3, E-32)
-  - Handling: the step the platform starts (E-05): the session works on without the mode and names in its last answer, as a remaining point, that a person switches it on in the task page (ADR-2194); the person chooses the mode in the web or answers with the sentence
+  - Handling: the step the platform starts (E-05): the session works on without the mode and says in its last answer that it stayed off (ADR-2194, ADR-2911); the person chooses the mode in the web or answers with the sentence
   - Started by: agent, person
 - Code: `mode_needs`
   - Where: operation (`task.mode`), request (mode on)

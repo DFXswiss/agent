@@ -124,6 +124,14 @@ def cause(text: str) -> str | None:
         ("Both ways work. Pick option B or C.", "open"),
         ("Beide Wege gehen. Wähle A, B oder C.", "open"),
         ("The change is ready. A person must approve it.", "open"),
+        ("The fix is pushed. The merge needs a person's approval.", "open"),
+        ("The fix is pushed. The merge waits for the user's approval.", "open"),
+        # ... and a report that names a choice, open work or a question is none
+        ("I did not set the colour, because it needs your decision.", "open"),
+        ("I did not finish the TODO, because the merge needs a person's approval.", "open"),
+        ("I did not merge it, because a person must approve it, and the test is still open.", "open"),
+        ("I did not merge it, because the merge needs your approval: choose A or B.", "open"),
+        ("I did not add the test, because the migration is still open.", "open"),
         # ... also hidden in the line of other work, which names work and offers nothing
         ("Pushed.\nOther work worth doing: choose A (recommended) or B for the retry loop.", "open"),
         # Review 1 at 0d43cda: real questions, announcements and open work stay early stops beside the closing
@@ -203,6 +211,13 @@ def test_a_partial_result_worded_otherwise_is_read_as_finished_as_on_develop(tex
         # #3282: what a protection keeps from the session is a report in one plain sentence, and it may stop there
         "Everything else is done. I did not merge it into main, because only the owner may merge there.",
         "Der Fix ist gepusht und geprüft. Ich habe nicht nach main gemergt, weil das nur der Owner darf.",
+        "Everything else is done. I did not merge it into main, because the merge needs a person's approval.",
+        "I did not run the command on the device, because a person must confirm it with a passkey.",
+        "Alles andere ist fertig. Ich habe nicht nach main gemergt, weil das eine Freigabe braucht.",
+        "Ich habe nicht nach main gemergt, weil der Merge eine Freigabe braucht.",
+        # ... and what a product does with its user is no wait of the session
+        "Done. The dialog waits for the user to confirm.",
+        "Fertig. Der Dialog braucht eine Bestätigung.",
         "Everything is done. Nothing is open for a person.",
         "Fertig.\nOpen for a person: none.",
         # other work worth doing that the task does not ask for: named and not done (RULES.md, #2029), never continued

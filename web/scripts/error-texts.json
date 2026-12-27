@@ -2162,12 +2162,12 @@
   "question_needs_reason": {
     "en": {
       "title": "Not passed to a person",
-      "body": "A session does not interrupt its work with questions. It decides itself, consistent with what exists, and records the decision with its reason. What only a person can do it records as an open step with its reason; that step stands on this person's start page.",
+      "body": "A session does not interrupt its work with questions. It decides itself, consistent with what exists, and records the decision with its reason. It hands nothing to a person: what is technically impossible for it stands as one sentence in its last answer.",
       "action": "No action needed. The session goes on with its work."
     },
     "de": {
       "title": "Nicht an eine Person weitergegeben",
-      "body": "Eine Session unterbricht ihre Arbeit nicht mit Fragen. Sie entscheidet selbst, konsistent zum Bestehenden, und hält die Entscheidung mit ihrem Grund fest. Was nur eine Person kann, hält sie als offenen Schritt mit seinem Grund fest; er steht auf der Startseite dieser Person.",
+      "body": "Eine Session unterbricht ihre Arbeit nicht mit Fragen. Sie entscheidet selbst, konsistent zum Bestehenden, und hält die Entscheidung mit ihrem Grund fest. Sie gibt nichts an eine Person ab: Was ihr technisch unmöglich ist, steht als ein Satz in ihrer letzten Antwort.",
       "action": "Keine Aktion nötig. Die Session arbeitet weiter."
     }
   }
