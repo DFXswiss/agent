@@ -1,4 +1,4 @@
-<!-- when: a review that is a comment on the pull request, or a reduced review of a later head -->
+<!-- when: a review that is a comment on the pull request, also the reduced one of a later head -->
 # Reviews by comment
 
 This holds for a review that is a comment; topic `reviews` says when it is one, and its other rules hold as well.

@@ -44,7 +44,8 @@ A repository may keep one row per test run
 - It touches a test run when it changes one of its test files or code of the run's own topic; an import from another
   topic does not count.
 - A central file (configuration, shared helpers, dependencies, the database layer), Markdown and a merge of the base
-  touch no row; in a conflict of a list the newer run of each row stays.
+  touch no row; in a conflict of the list of test runs the side that changed a row stays, and the newer run when
+  both did.
 - What it does not touch is not its concern, also when it is old, missing or red.
 
 ## A failure your change did not cause

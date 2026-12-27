@@ -187,7 +187,7 @@ SECTIONS = {
     "orchestrator": "\n## You coordinate this task and write no code\n",
 }
 """The sections of the rules that hold for one role only; what else a role reads stands in its topic."""
-EVERYONE = frozenset({"reference", "ci", "reviews", "reviews-by-comment"})
+EVERYONE = frozenset({"reference", "ci", "reduced-review", "reviews", "reviews-by-comment"})
 MAIN = frozenset({"finish", "merge", "working-modes", "mode-coordinator", "mode-monitor"})
 VM = frozenset({"browser", "mac", "tests", "work-vm"})
 WRITE = frozenset({"migrations", "pull-requests"})
@@ -472,11 +472,11 @@ def test_no_text_points_to_what_its_reader_does_not_have(rules: harness.Rules) -
 
 SIZES = {
     # role: (lines, bytes)
-    "main": (472, 37066),
-    "subagent": (457, 35918),
-    "analysis": (408, 31471),
-    "hosted": (426, 32859),
-    "orchestrator": (438, 33737),
+    "main": (473, 37169),
+    "subagent": (458, 36021),
+    "analysis": (409, 31574),
+    "hosted": (427, 32962),
+    "orchestrator": (439, 33840),
 }
 """The most the platform may put into a session of each role: rules, index of topics, context with the lines the
 runner adds (`context`) and tool list, without the task owner's personal rules and the organization's skills, in the

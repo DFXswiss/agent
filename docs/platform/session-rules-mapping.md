@@ -435,7 +435,7 @@ The lines are those of commit `e83726b99`.
 | 577-579 | Never set a label to start a heavy suite, and never start … | topic `ci` | |
 | 580-582 | The platform's own CI checks of a pull request head, light and … | deleted | enforced: `src/agent_runner/ci/area.py` `Area.review` holds them until Review 1 |
 | 583-584 | Only the release pull request of a repository's release rule (for example … | topic `ci` | as for lines 568-569 |
-| 585-586 | A later head that only merged the base or only changed Markdown … | topic `reviews-by-comment` | records know no reduced review |
+| 585-586 | A later head that only merged the base or only changed Markdown … | topic `reviews-by-comment` | for a record since #3099: topic `reduced-review` |
 | 587-588 | In a clone of the head from `github.bundle` (with the base and … | topic `reviews-by-comment` | |
 | 589-591 | When it prints the class `merge` or `markdown`, start one review subagent … | topic `reviews-by-comment` | |
 | 592 | For the class `full`, run Review 1 and Review 2 in full … | topic `reviews-by-comment` | |
