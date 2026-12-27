@@ -2,6 +2,6 @@
   "source": "web/src/ui/composer/Composer.tsx",
   "why": "The composer offers something for one program only.",
   "found": {
-    "Composer | provider | claude-code": 2
+    "provider": 2
   }
 }

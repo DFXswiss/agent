@@ -2,10 +2,7 @@
   "source": "src/agent_platform/subaddresses.py",
   "why": "The addresses of the records are opened by a constant for each kind.",
   "found": {
-    "CLAUDE_KIND | kind | claude_subscription": 1,
-    "PROGRAM_KIND | kind | openai_subscription": 1,
-    "_org_program | alias | PROGRAM_KIND": 1,
-    "_own_emails | alias | CLAUDE_KIND": 1,
-    "_own_emails | alias | PROGRAM_KIND": 1
+    "kind": 2,
+    "alias": 3
   }
 }

@@ -2,7 +2,7 @@
 
 Status: Accepted (2026-12-27).
 
-- [KONZEPT](../KONZEPT.md): [E-31](../KONZEPT.md#e-31)
+- [KONZEPT](../KONZEPT.md): [E-100](../KONZEPT.md#e-100)
 - Deviates from DESIGN.md: no
 - Summary: `contracts/subscriptions/kinds.json` is the only place that names a kind of subscription, and hub, runner, agent tool and web read it.
   `scripts/subscription_kinds.py` fails on every other place that names or singles out a kind; what is still to be repaired stands in an allow-list that only shrinks, and the subscription suites run for every registered kind.
@@ -11,7 +11,7 @@ Status: Accepted (2026-12-27).
 
 ## Context
 
-- Owner order of 2026-12-27: a subscription of one provider and a subscription of another are treated the same in every part of the platform.
+- Owner order of 2026-12-27 ([E-100](../KONZEPT.md#e-100)): the subscriptions of all agent programs are treated the same in every part of the platform.
   No path, right, limit, state, text or figure may exist for one and not the other, and a technical difference of a provider is hidden behind the same commands, routes, states and screens.
 - [ADR-1027](1027-agent-programs-provider-families-and-access-kinds.md) already said on 2026-12-14 that the second program runs exactly like the first.
   Nothing checked it: at the start of this change about 580 places in 130 files of the platform's code named or singled out a kind.
@@ -36,15 +36,18 @@ Status: Accepted (2026-12-27).
    Applied SQL migrations, raise files and records of contract changes are immutable history; generated files follow their source; `contracts/` and its shipped copies have to list the values of a schema.
    Comments and docstrings decide nothing.
    The legacy packages know no subscription record, and `agent_doubles` imitates the providers.
-5. **The allow-list only shrinks.**
-   `tests/platform/subscription_kinds/<owner>/` has one small file per source file with the reason, the places and how often each stands there.
-   A key names the function or constant, the shape and what was found, but no line, so moved code keeps it.
-   There is no total anywhere, so two repairs never change the same line.
-   A new place and a repaired one that is still listed both fail; `--shrink` takes repaired places off and never adds one.
-   `test_subscription_kinds_ceiling.py` compares the list with the one of the merge base, so a new place fails even when somebody lists it.
+5. **The allow-list only shrinks, and a repair never breaks the check.**
+   `tests/platform/subscription_kinds/<owner>/` has one small file per source file with the reason and the number of places of each shape of a finding.
+   The check fails on more places in a file than its entry allows and on a place in a file without an entry.
+   It counts per file and shape and not per function or constant: with names in the key, a pull request of somebody else that moved or renamed a listed place turned develop red without a conflict and without a new difference.
+   Fewer places than listed are no failure but a hint with the command that shortens the list (`--shrink`, which never adds a place): two pull requests that are each green would otherwise turn develop red together when one repairs a place the other lists.
+   The price is that a new place in a file with a repaired one stays unseen until the list is shortened, and that a new place that replaces another of the same shape is not told apart; the review sees both.
+   `test_subscription_kinds_ceiling.py` compares the list with the one of the merge base: no entry may be raised.
+   A file the base does not list takes only what other entries give up, so a renamed or split file keeps its places and anything beyond fails even though it is listed.
+   There is no total in the list, so two repairs of different files never change the same line.
    The list is empty when the order is carried out.
 6. **It runs in `make platform-lint`.**
-   The light consistency tests stand at 319.8 of their 320 planned seconds, and the lint runs beside the type check on every pull request, as the checks of migrations and Markdown do.
+   The light consistency tests have no planned second left (`PLANNED_SECONDS` of `tests/platform/test_light_consistency.py`), and the lint runs beside the type check on every pull request, as the checks of migrations and Markdown do.
    A run takes about 8 s on one core.
 7. **The suites run for every kind.**
    A test takes `subscription_kind` through `each_kind` of `tests/platform/kind_cases.py`.

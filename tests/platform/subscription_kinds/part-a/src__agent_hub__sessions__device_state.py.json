@@ -2,6 +2,6 @@
   "source": "src/agent_hub/sessions/device_state.py",
   "why": "The device state names the program by comparing with one.",
   "found": {
-    "_program | provider | codex-app-server": 1
+    "provider": 1
   }
 }

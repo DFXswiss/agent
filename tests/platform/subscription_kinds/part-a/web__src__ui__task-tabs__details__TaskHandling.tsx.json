@@ -2,6 +2,6 @@
   "source": "web/src/ui/task-tabs/details/TaskHandling.tsx",
   "why": "The handling of a task is offered for one program only.",
   "found": {
-    "TaskHandling | provider | claude-code": 1
+    "provider": 1
   }
 }

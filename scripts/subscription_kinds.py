@@ -17,12 +17,14 @@ so in their first lines; and the shipped copies of a contract. `contracts/` itse
 to list its values.
 
 What is still to be repaired stands in the allow-list `tests/platform/subscription_kinds/<owner>/`, one file per
-source file, so a repair deletes or shortens a file nobody else changes. The list only shrinks:
+source file with the number of places of each shape. The names of functions and constants do not count, so a move or a
+rename inside a file changes nothing. More places than listed, or one in a file without an entry, fail. Fewer are only
+a hint: a repair by somebody else never fails the check. The list only shrinks:
 `tests/platform/test_subscription_kinds_ceiling.py` compares it with the one of develop.
 
 `make platform-lint` runs this script, so it is part of the static checks of every pull request.
 
-    python3 scripts/subscription_kinds.py            # what is neither repaired nor listed, or listed but gone
+    python3 scripts/subscription_kinds.py            # what is not listed fails; what is listed but gone is a hint
     python3 scripts/subscription_kinds.py --all      # every place found, with its line
     python3 scripts/subscription_kinds.py --shrink   # takes repaired places off the allow-list; it never adds one
 """
@@ -53,6 +55,7 @@ ROOTS = ("src/agent_hub", "src/agent_runner", "src/agent_platform", "src/agent_g
 `agent_doubles` imitates the providers for tests."""
 SUFFIXES = frozenset({".py", ".ts", ".tsx", ".json", ".md", ".sql"})
 ALLOW_LIST = "tests/platform/subscription_kinds"
+SHRINK = "python3 scripts/subscription_kinds.py --shrink"
 OWNERS = {
     "part-a": "choosing, placing and running sessions, and quota",
     "part-b": "personal subscriptions, login, renewal and the shape of the API",
@@ -76,6 +79,8 @@ TEXT = re.compile(
 )
 STATEMENT = re.compile(r"\s*(?:SELECT|INSERT|UPDATE|DELETE|WITH)\b")
 """A whole SQL statement: naming the kind there is the finding, and running the statement is none of its own."""
+SHAPES = ("kind", "built", "alias", "provider", "term", "text")
+"""The shapes of a finding (module docstring), which an entry of the allow-list counts."""
 HISTORY = ("/migrations/", "/runner_raises/", "/contract_changes/")
 """Folders of files that are never changed after their merge."""
 GENERATED = re.compile(r"generated[^\n]{0,40}do not edit", re.IGNORECASE)
@@ -127,10 +132,8 @@ class Found:
     what: str
     line: int
 
-    @property
-    def key(self) -> str:
-        """What an entry of the allow-list names: no line, so moved lines keep it."""
-        return f"{self.where} | {self.shape} | {self.what}"
+    def __str__(self) -> str:
+        return f"{self.source}:{self.line}: {self.where} | {self.shape} | {self.what}"
 
 
 def load_registry(root: Path = ROOT) -> Registry:
@@ -686,10 +689,10 @@ def scan(registry: Registry, texts: Mapping[str, str]) -> list[Found]:
 
 
 def counted(found: Iterable[Found]) -> dict[str, Counter[str]]:
-    """Source -> how often each key was found there."""
+    """Source -> how many places of each shape were found there."""
     counts: dict[str, Counter[str]] = {}
     for place in found:
-        counts.setdefault(place.source, Counter())[place.key] += 1
+        counts.setdefault(place.source, Counter())[place.shape] += 1
     return counts
 
 
@@ -713,7 +716,7 @@ def load_allow_list(root: Path = ROOT) -> dict[str, dict[str, Any]]:
 def list_problems(entries: Mapping[str, Mapping[str, Any]]) -> list[str]:
     """What breaks the form of the allow-list."""
     problems: list[str] = []
-    seen: dict[tuple[str, str], str] = {}
+    seen: dict[str, str] = {}
     for name, entry in entries.items():
         owner, _, file = name.partition("/")
         if owner not in OWNERS:
@@ -727,30 +730,29 @@ def list_problems(entries: Mapping[str, Mapping[str, Any]]) -> list[str]:
             problems.append(f"{name}: no reason")
         if not entry["found"]:
             problems.append(f"{name}: no place left, delete the file")
-        for key, count in entry["found"].items():
+        for shape, count in entry["found"].items():
+            if shape not in SHAPES:
+                problems.append(f"{name}: {shape} is no shape of a finding")
             if type(count) is not int or count < 1:
-                problems.append(f"{name}: {key}: {count!r} is no count")
-            place = (entry["source"], key)
-            if place in seen:
-                problems.append(f"{name}: {key} stands in {seen[place]} as well")
-            seen[place] = name
+                problems.append(f"{name}: {shape}: {count!r} is no count")
+        if entry["source"] in seen:
+            problems.append(f"{name}: {entry['source']} stands in {seen[entry['source']]} as well")
+        seen[entry["source"]] = name
     return problems
 
 
 def listed(entries: Mapping[str, Mapping[str, Any]]) -> dict[str, Counter[str]]:
-    counts: dict[str, Counter[str]] = {}
-    for entry in entries.values():
-        counts.setdefault(entry["source"], Counter()).update(entry["found"])
-    return counts
+    """Source -> how many places of each shape its entry allows."""
+    return {entry["source"]: Counter(entry["found"]) for entry in entries.values()}
 
 
-def more(left: Mapping[str, Counter[str]], right: Mapping[str, Counter[str]]) -> list[str]:
-    """What `left` holds more often than `right`, as `source: key (n, m)`."""
+def more(left: Mapping[str, Counter[str]], right: Mapping[str, Counter[str]]) -> list[tuple[str, str, int, int]]:
+    """What `left` holds more often than `right`: source, shape and both numbers."""
     return [
-        f"{source}: {key} ({count}, {right.get(source, Counter())[key]})"
-        for source, keys in sorted(left.items())
-        for key, count in sorted(keys.items())
-        if count > right.get(source, Counter())[key]
+        (source, shape, count, right.get(source, Counter())[shape])
+        for source, shapes in sorted(left.items())
+        for shape, count in sorted(shapes.items())
+        if count > right.get(source, Counter())[shape]
     ]
 
 
@@ -759,7 +761,7 @@ def shrink(root: Path, found: Mapping[str, Counter[str]]) -> list[str]:
     changed: list[str] = []
     for name, entry in load_allow_list(root).items():
         here = found.get(entry["source"], Counter())
-        kept = {key: min(count, here[key]) for key, count in entry["found"].items() if here[key]}
+        kept = {shape: min(count, here[shape]) for shape, count in entry["found"].items() if here[shape]}
         if kept == entry["found"]:
             continue
         path = root / ALLOW_LIST / name
@@ -783,23 +785,26 @@ def main(argv: Sequence[str], root: Path = ROOT) -> int:
     places = scan(load_registry(root), sources(root))
     if "--all" in argv:
         for place in places:
-            print(f"{place.source}:{place.line}: {place.key}")
+            print(place)
         return 0
     found = counted(places)
     if "--shrink" in argv:
         for name in shrink(root, found):
             print(f"shortened {ALLOW_LIST}/{name}")
     entries = load_allow_list(root)
-    new, gone = more(found, listed(entries)), more(listed(entries), found)
-    problems = [
-        *registry_problems(root),
-        *(f"new: {place}" for place in new),
-        *(f"repaired, take it off the list: {place}" for place in gone),
-        *list_problems(entries),
-    ]
-    for problem in problems:
-        print(problem)
-    return 1 if problems else 0
+    problems = registry_problems(root) + list_problems(entries)
+    if problems:  # the numbers of a broken list say nothing
+        print(*problems, sep="\n")
+        return 1
+    for source, shape, count, there in more(listed(entries), found):
+        print(f"hint: {source}: {there} places of the shape {shape}, {count} listed; shorten the list with {SHRINK}")
+    new = more(found, listed(entries))
+    for source, shape, count, allowed in new:
+        print(f"{source}: {count} places of the shape {shape}, {allowed} allowed:")
+        for place in places:
+            if (place.source, place.shape) == (source, shape):
+                print(f"  {place}")
+    return 1 if new else 0
 
 
 if __name__ == "__main__":  # pragma: no cover

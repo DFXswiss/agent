@@ -1,9 +1,0 @@
-{
-  "source": "src/agent_runner/model/served.py",
-  "why": "The record that served a request is found for one kind; #3329 repairs it.",
-  "found": {
-    "KIND | kind | claude_subscription": 1,
-    "_own_record | alias | KIND": 1,
-    "subscription | provider | claude": 1
-  }
-}

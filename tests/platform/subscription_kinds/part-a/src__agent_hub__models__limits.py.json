@@ -2,12 +2,8 @@
   "source": "src/agent_hub/models/limits.py",
   "why": "Limits and replaced logins are judged with the kind of one program.",
   "found": {
-    "FIRST_SUBSCRIPTION | kind | claude_subscription": 1,
-    "_own_replaced | alias | FIRST_SUBSCRIPTION": 1,
-    "_own_replaced | built | _subscription": 1,
-    "_renewed_since | alias | FIRST_SUBSCRIPTION": 1,
-    "_renewed_since | built | _subscription": 1,
-    "read | alias | FIRST_SUBSCRIPTION": 1,
-    "read | built | _subscription": 1
+    "kind": 1,
+    "built": 3,
+    "alias": 3
   }
 }

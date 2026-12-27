@@ -2,6 +2,6 @@
   "source": "src/agent_platform/modelaccess.py",
   "why": "The text of an access is made for one provider.",
   "found": {
-    "access_text | provider | claude": 1
+    "provider": 1
   }
 }

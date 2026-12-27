@@ -2,21 +2,6 @@
   "source": "src/agent_hub/subscriptions/orgowned.py",
   "why": "The records of an organization follow rules of their own for each kind.",
   "found": {
-    "KIND | alias | SUBSCRIPTION": 1,
-    "MAX_ROTATED | alias | ORG_SINGLE_KINDS": 1,
-    "MOVABLE | alias | KIND": 1,
-    "MOVABLE | alias | PROGRAM_KINDS": 1,
-    "PROGRAM_KINDS | alias | ORG_PRIMARY_KINDS": 1,
-    "_item_owners | alias | KIND": 2,
-    "_item_owners | alias | PROGRAM_KINDS": 2,
-    "_kind_of | alias | KIND": 1,
-    "asked_records | alias | KIND": 1,
-    "manageable | alias | KIND": 1,
-    "movable | alias | KIND": 1,
-    "movable | alias | PROGRAM_KINDS": 1,
-    "org_sealed | alias | KIND": 1,
-    "program_rows | alias | KIND": 1,
-    "put_item | alias | KIND": 1,
-    "put_item | alias | PROGRAM_KINDS": 1
+    "alias": 18
   }
 }

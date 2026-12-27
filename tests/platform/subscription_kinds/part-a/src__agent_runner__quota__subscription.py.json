@@ -2,9 +2,7 @@
   "source": "src/agent_runner/quota/subscription.py",
   "why": "The quota of one kind is measured by a task of its own.",
   "found": {
-    "KIND | kind | claude_subscription": 1,
-    "SubscriptionPoller._token | alias | KIND": 2,
-    "SubscriptionPoller.eligible | alias | KIND": 3,
-    "SubscriptionPoller.facts_of | alias | KIND": 2
+    "kind": 1,
+    "alias": 7
   }
 }

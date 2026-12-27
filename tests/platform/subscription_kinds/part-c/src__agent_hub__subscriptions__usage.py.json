@@ -2,6 +2,6 @@
   "source": "src/agent_hub/subscriptions/usage.py",
   "why": "The use by others is read for one kind only.",
   "found": {
-    "FOREIGN | kind | claude_subscription": 1
+    "kind": 1
   }
 }

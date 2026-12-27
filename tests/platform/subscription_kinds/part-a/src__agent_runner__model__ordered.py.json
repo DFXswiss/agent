@@ -2,8 +2,6 @@
   "source": "src/agent_runner/model/ordered.py",
   "why": "An ordered access is provided by comparing with one provider.",
   "found": {
-    "key_of | provider | claude": 1,
-    "label_of | provider | claude": 1,
-    "provide | provider | claude": 1
+    "provider": 3
   }
 }

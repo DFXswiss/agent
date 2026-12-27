@@ -2,7 +2,6 @@
   "source": "src/agent_guest/sandbox/selftest.py",
   "why": "The self test finds the program by comparing with one.",
   "found": {
-    "ThrowawaySessions.create | provider | codex": 1,
-    "program_binary | provider | codex": 1
+    "provider": 2
   }
 }

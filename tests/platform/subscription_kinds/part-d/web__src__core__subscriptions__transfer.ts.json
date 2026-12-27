@@ -2,15 +2,8 @@
   "source": "web/src/core/subscriptions/transfer.ts",
   "why": "A move into an organization has a path of its own for each kind.",
   "found": {
-    "checkAccount | term | program_records": 1,
-    "checkRenewal | provider | openai": 1,
-    "moveToOrg | provider | claude": 1,
-    "moveToOrg | provider | openai": 1,
-    "open | provider | openai": 2,
-    "openOwnProgram | alias | PROGRAM_KIND": 2,
-    "startJob | provider | openai": 1,
-    "store | alias | KIND": 1,
-    "store | alias | PROGRAM_KIND": 1,
-    "store | provider | openai": 1
+    "alias": 4,
+    "provider": 7,
+    "term": 1
   }
 }

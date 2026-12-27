@@ -2,6 +2,6 @@
   "source": "src/agent_guest/control_routes/context.py",
   "why": "The context is exported by comparing with one program instead of asking its driver.",
   "found": {
-    "export_context | provider | codex": 1
+    "provider": 1
   }
 }

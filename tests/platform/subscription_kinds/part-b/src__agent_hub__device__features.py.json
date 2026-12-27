@@ -2,6 +2,6 @@
   "source": "src/agent_hub/device/features.py",
   "why": "A feature name of the device protocol means the records of one program.",
   "found": {
-    "PROGRAM_RECORDS | term | program_records": 1
+    "term": 1
   }
 }

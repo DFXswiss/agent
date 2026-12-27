@@ -2,22 +2,6 @@
   "source": "src/agent_guest/sessions.py",
   "why": "A session is prepared, started and reloaded by comparing with one program.",
   "found": {
-    "SessionManager._capability | provider | codex": 1,
-    "SessionManager._check | provider | claude": 1,
-    "SessionManager._command | provider | codex": 1,
-    "SessionManager._layout | provider | claude": 1,
-    "SessionManager._prepare | provider | claude": 1,
-    "SessionManager._resume_prepared | provider | claude": 1,
-    "SessionManager._run_codex_worker | provider | codex": 1,
-    "SessionManager._seed_runtime | provider | claude": 1,
-    "SessionManager._write_codex_config | provider | codex": 1,
-    "SessionManager.fail_running | provider | claude": 1,
-    "SessionManager.reattach | provider | claude": 1,
-    "SessionManager.reload | provider | codex": 1,
-    "SessionManager.start | provider | claude": 2,
-    "SessionManager.stop | provider | claude": 1,
-    "SessionManager.submit_codex | provider | claude": 1,
-    "SessionManager.waits_fresh | provider | claude": 1,
-    "SessionManager.waits_resumed | provider | claude": 1
+    "provider": 18
   }
 }

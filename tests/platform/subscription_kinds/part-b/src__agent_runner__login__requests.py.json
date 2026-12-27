@@ -2,9 +2,7 @@
   "source": "src/agent_runner/login/requests.py",
   "why": "The login requests check and store one kind only.",
   "found": {
-    "CHECK_KINDS | kind | claude_subscription": 1,
-    "_probe | alias | CHECK_KINDS": 1,
-    "_store | kind | claude_subscription": 1,
-    "credential_check | alias | CHECK_KINDS": 1
+    "kind": 2,
+    "alias": 2
   }
 }

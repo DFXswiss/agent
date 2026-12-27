@@ -2,7 +2,6 @@
   "source": "src/agent_hub/agents/combinations.py",
   "why": "The runtime features and the further accesses of a combination are looked up for one program.",
   "found": {
-    "Combination.further | provider | openai": 1,
-    "RUNTIME_FEATURES | provider | codex-app-server": 1
+    "provider": 2
   }
 }

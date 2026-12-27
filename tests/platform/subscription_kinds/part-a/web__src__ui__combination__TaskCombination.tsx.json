@@ -2,6 +2,6 @@
   "source": "web/src/ui/combination/TaskCombination.tsx",
   "why": "The choice of a task's program starts from the name of one.",
   "found": {
-    "TaskCombination | provider | claude-code": 1
+    "provider": 1
   }
 }

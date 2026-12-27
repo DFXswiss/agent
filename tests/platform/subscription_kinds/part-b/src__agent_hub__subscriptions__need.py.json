@@ -2,8 +2,6 @@
   "source": "src/agent_hub/subscriptions/need.py",
   "why": "The need for a login is kept for the primary record of one kind.",
   "found": {
-    "PRIMARY | kind | claude_subscription": 1,
-    "UPSERT | kind | claude_subscription": 1,
-    "UPSERT | kind | openai_subscription": 1
+    "kind": 3
   }
 }

@@ -40,7 +40,7 @@ PACKAGE = r"(?:KOR|AUTH)-\d+"
 GAP_RE = re.compile(rf"\bgap ({PACKAGE})\b")
 GAP_HEADING_RE = re.compile(rf"^### ({PACKAGE}) ", re.MULTILINE)
 KM_RE = re.compile(r"\bKM-\d{2}\b")
-CONCEPT_ANCHOR_RE = re.compile(r'<a id="((?:k-(?:gp|\d+|idee-\d+))|e-\d{2}|a-\d)"></a>')
+CONCEPT_ANCHOR_RE = re.compile(r'<a id="((?:k-(?:gp|\d+|idee-\d+))|e-\d{2,3}|a-\d)"></a>')
 CONCEPT_LINK_RE = re.compile(r"\]\(KONZEPT\.md#([a-z0-9-]+)\)")
 # The points of the concept that bear on keys and therefore need a row of their own (whole sections are found above).
 KEY_POINTS = (

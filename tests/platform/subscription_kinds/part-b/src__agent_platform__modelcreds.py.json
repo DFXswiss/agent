@@ -2,8 +2,6 @@
   "source": "src/agent_platform/modelcreds.py",
   "why": "The commands of the executor's credentials know one subscription kind.",
   "found": {
-    "KINDS | alias | KINDS": 1,
-    "_credential | alias | KINDS": 1,
-    "register | alias | KINDS": 1
+    "alias": 3
   }
 }

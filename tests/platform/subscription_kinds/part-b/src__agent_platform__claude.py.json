@@ -2,7 +2,7 @@
   "source": "src/agent_platform/claude.py",
   "why": "The command stores a login of one kind.",
   "found": {
-    "KIND | kind | claude_subscription": 1,
-    "store | alias | KIND": 1
+    "kind": 1,
+    "alias": 1
   }
 }

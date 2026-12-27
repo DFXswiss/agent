@@ -2,7 +2,7 @@
 treats one of them apart from the others.
 
 `make platform-lint` runs the script on the repository; this suite tests the script on trees of its own: each shape it
-finds and each it leaves alone, the allow-list that only takes what is found, and that a made-up third provider in the
+finds and each it leaves alone, the allow-list, which a repair never breaks, and that a made-up third provider in the
 registry is covered by the scan, by the readers of the hub and the runner and by the parametrised suites without any
 further change. The tree is a repository of two files where nothing else is needed.
 """
@@ -13,7 +13,6 @@ import importlib.util
 import json
 import shutil
 import sys
-from collections import Counter
 from collections.abc import Mapping
 from importlib import resources
 from pathlib import Path
@@ -86,12 +85,14 @@ def tree(root: Path, files: Mapping[str, str], *entries: Mapping[str, str]) -> P
 
 
 def found(root: Path) -> list[str]:
-    """What the scan finds, as `source: key`."""
-    return [f"{place.source}: {place.key}" for place in TOOL.scan(TOOL.load_registry(root), TOOL.sources(root))]
+    """What the scan finds, as `source: where | shape | what`."""
+    places = TOOL.scan(TOOL.load_registry(root), TOOL.sources(root))
+    assert {place.shape for place in places} <= set(TOOL.SHAPES)
+    return [f"{place.source}: {place.where} | {place.shape} | {place.what}" for place in places]
 
 
 def python(root: Path, code: str, **others: str) -> list[str]:
-    """The keys found in the module `agent_hub.rule` of `code`, beside the modules `others` of the package."""
+    """The places found in the module `agent_hub.rule` of `code`, beside the modules `others` of the package."""
     files = {f"src/agent_hub/{name}.py": text for name, text in others.items()}
     tree(root, {**files, "src/agent_hub/rule.py": code})
     start = "src/agent_hub/rule.py: "
@@ -99,7 +100,7 @@ def python(root: Path, code: str, **others: str) -> list[str]:
 
 
 def script(root: Path, code: str, **others: str) -> list[str]:
-    """The keys found in the module `web/src/rule.ts` of `code`, beside the modules `others`."""
+    """The places found in the module `web/src/rule.ts` of `code`, beside the modules `others`."""
     files = {f"web/src/{name}.ts": text for name, text in others.items()}
     tree(root, {**files, "web/src/rule.ts": code})
     start = "web/src/rule.ts: "
@@ -408,44 +409,69 @@ def test_a_shipped_document_is_scanned_by_its_headings(tmp_path: Path) -> None:
 # --- the allow-list ---------------------------------------------------------------------------------------------------
 
 RULE = "src/agent_hub/rule.py"
-KEY = "use | kind | claude_subscription"
+PLACE = "use | kind | claude_subscription"
 CODE = 'def use(kind: str) -> bool:\n    return kind in ("claude_subscription", "claude_subscription")\n'
+HALF = CODE.replace('"claude_subscription")', "kind)")
 
 
-def entry(root: Path, count: int = 2, owner: str = "part-a", source: str = RULE, **more: object) -> Path:
-    path = root / TOOL.ALLOW_LIST / owner / str(TOOL.entry_name(source))
-    TOOL.write_entry(path, {"source": source, "why": "still there", "found": {KEY: count}, **more})
+def entry(root: Path, **found: int) -> Path:
+    path = root / TOOL.ALLOW_LIST / "part-a" / str(TOOL.entry_name(RULE))
+    TOOL.write_entry(path, {"source": RULE, "why": "still there", "found": found})
     return path
 
 
-def test_the_check_passes_only_while_the_list_is_exactly_what_is_found(
+def check(root: Path, capsys: pytest.CaptureFixture[str], *argv: str) -> tuple[int, str]:
+    code = TOOL.main(list(argv), root)
+    return code, capsys.readouterr().out
+
+
+def test_more_places_than_listed_fail_and_are_named(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    tree(tmp_path, {RULE: CODE})
+    places = f"  {RULE}:2: {PLACE}\n" * 2
+    assert check(tmp_path, capsys) == (1, f"{RULE}: 2 places of the shape kind, 0 allowed:\n{places}")
+    entry(tmp_path, kind=1)
+    assert check(tmp_path, capsys) == (1, f"{RULE}: 2 places of the shape kind, 1 allowed:\n{places}")
+    # another shape has room of its own only
+    entry(tmp_path, kind=1, alias=5)
+    assert check(tmp_path, capsys)[0] == 1
+    entry(tmp_path, kind=2)
+    assert check(tmp_path, capsys) == (0, "")
+    assert check(tmp_path, capsys, "--all") == (0, f"{RULE}:2: {PLACE}\n" * 2)
+
+
+def test_a_move_and_a_rename_inside_a_file_change_nothing(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    tree(tmp_path, {RULE: CODE})
+    entry(tmp_path, kind=2)
+    first, second = HALF, HALF.replace("def use", "def other")
+    write(tmp_path, {RULE: "\n\n\n" + second + "\n\n" + first})
+    assert check(tmp_path, capsys) == (0, "")
+
+
+def test_a_repaired_place_is_a_hint_and_the_tool_shortens_the_list(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    tree(tmp_path, {RULE: CODE})
-    assert TOOL.main([], tmp_path) == 1
-    assert capsys.readouterr().out == f"new: {RULE}: {KEY} (2, 0)\n"
-    path = entry(tmp_path)
-    assert TOOL.main([], tmp_path) == 0
-    assert TOOL.main(["--all"], tmp_path) == 0
-    assert capsys.readouterr().out == f"{RULE}:2: {KEY}\n" * 2
-    # moved lines change nothing
-    write(tmp_path, {RULE: "\n\n\n" + CODE})
-    assert TOOL.main([], tmp_path) == 0
-    # one of two repaired: the list says so until it is shortened, and the tool shortens it
-    write(tmp_path, {RULE: CODE.replace('"claude_subscription")', "kind)")})
-    assert TOOL.main([], tmp_path) == 1
-    assert capsys.readouterr().out == f"repaired, take it off the list: {RULE}: {KEY} (2, 1)\n"
-    assert TOOL.main(["--shrink"], tmp_path) == 0
-    assert capsys.readouterr().out == f"shortened {TOOL.ALLOW_LIST}/part-a/{path.name}\n"
-    assert json.loads(path.read_text(encoding="utf-8"))["found"] == {KEY: 1}
+    tree(tmp_path, {RULE: HALF})
+    path = entry(tmp_path, kind=2)
+    hint = f"hint: {RULE}: 1 places of the shape kind, 2 listed; shorten the list with {TOOL.SHRINK}\n"
+    assert check(tmp_path, capsys) == (0, hint)
+    assert check(tmp_path, capsys, "--shrink") == (0, f"shortened {TOOL.ALLOW_LIST}/part-a/{path.name}\n")
+    assert json.loads(path.read_text(encoding="utf-8"))["found"] == {"kind": 1}
     # nothing to shorten, and nothing new is ever added
     write(tmp_path, {RULE: CODE})
-    assert TOOL.main(["--shrink"], tmp_path) == 1
-    assert capsys.readouterr().out == f"new: {RULE}: {KEY} (2, 1)\n"
-    # the last place repaired: the file goes
-    write(tmp_path, {RULE: "def use(kind: str) -> bool:\n    return bool(kind)\n"})
-    assert TOOL.main(["--shrink"], tmp_path) == 0
+    assert check(tmp_path, capsys, "--shrink")[0] == 1
+    assert json.loads(path.read_text(encoding="utf-8"))["found"] == {"kind": 1}
+    # the source file is gone: still a hint, and the entry goes with the tool
+    (tmp_path / RULE).unlink()
+    assert check(tmp_path, capsys)[0] == 0
+    assert check(tmp_path, capsys, "--shrink")[0] == 0
     assert not path.exists()
+
+
+def test_a_broken_list_fails_before_its_numbers_are_read(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    tree(tmp_path, {RULE: CODE})
+    path = entry(tmp_path, places=2)
+    name = f"part-a/{path.name}"
+    assert check(tmp_path, capsys) == (1, f"{name}: places is no shape of a finding\n")
 
 
 @pytest.mark.parametrize("argv", [["--add"], ["--all", "--shrink"]])
@@ -454,8 +480,8 @@ def test_the_tool_explains_itself_for_any_other_argument(argv: list[str], capsys
     assert "--shrink" in capsys.readouterr().out
 
 
-def test_the_form_of_the_allow_list(tmp_path: Path) -> None:
-    good = {"source": RULE, "why": "still there", "found": {KEY: 1}}
+def test_the_form_of_the_allow_list() -> None:
+    good = {"source": RULE, "why": "still there", "found": {"kind": 1}}
     name = TOOL.entry_name(RULE)
     assert name == "src__agent_hub__rule.py.json"
     assert TOOL.list_problems({f"part-a/{name}": good}) == []
@@ -468,18 +494,14 @@ def test_the_form_of_the_allow_list(tmp_path: Path) -> None:
         f"part-a/{name}: no reason",
         f"part-a/{name}: no place left, delete the file",
     ]
-    assert TOOL.list_problems({f"part-a/{name}": {**good, "found": {KEY: True}}}) == [
-        f"part-a/{name}: {KEY}: True is no count"
+    assert TOOL.list_problems({f"part-a/{name}": {**good, "found": {"kind": True, "alias": 0}}}) == [
+        f"part-a/{name}: kind: True is no count",
+        f"part-a/{name}: alias: 0 is no count",
     ]
+    # a source file has one entry, so its number stands in one place
     assert TOOL.list_problems({f"part-a/{name}": good, f"part-b/{name}": good}) == [
-        f"part-b/{name}: {KEY} stands in part-a/{name} as well"
+        f"part-b/{name}: {RULE} stands in part-a/{name} as well"
     ]
-    # two owners may share a source file, each with its own places
-    entry(tmp_path, 1)
-    entry(tmp_path, 1, "part-b", found={"other | kind | claude_subscription": 3})
-    assert TOOL.listed(TOOL.load_allow_list(tmp_path)) == {
-        RULE: Counter({KEY: 1, "other | kind | claude_subscription": 3})
-    }
 
 
 # --- a third provider -------------------------------------------------------------------------------------------------

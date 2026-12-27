@@ -2,29 +2,7 @@
   "source": "src/agent_hub/subscriptions/shared.py",
   "why": "Released records are read by rules of their own for each kind.",
   "found": {
-    "ADMIN_FURTHER | alias | COUNTED": 1,
-    "ADMIN_RECORDS | alias | COUNTED": 1,
-    "CANDIDATES | alias | FURTHER": 2,
-    "COUNTED | alias | CANDIDATES": 1,
-    "FIRST_KIND | kind | claude_subscription": 1,
-    "FURTHER | kind | claude_subscription": 1,
-    "ORG_PROGRAM_FAMILIES | kind | openai_subscription": 1,
-    "OWN_RECORD | alias | FIRST_KIND": 1,
-    "PROGRAM_KIND | alias | PROGRAM_KINDS": 1,
-    "PROGRAM_KINDS | alias | ORG_PROGRAM_FAMILIES": 1,
-    "RELEASED | alias | RELEASED_FROM": 1,
-    "RELEASED_BOUNDED | alias | COUNTED": 1,
-    "RELEASED_BOUNDED | alias | RELEASED_FROM": 1,
-    "RELEASED_FROM | kind | claude_subscription": 1,
-    "SERVING_KIND | alias | FIRST_KIND": 1,
-    "_bounded_names | alias | PROGRAM_KINDS": 1,
-    "admin_within_bound | alias | CANDIDATES": 1,
-    "candidates_of | alias | CANDIDATES": 1,
-    "candidates_of | alias | PROGRAM_KINDS": 1,
-    "released_in | alias | RELEASED": 1,
-    "released_read | alias | RELEASED": 1,
-    "usable_by | alias | ORG_PROGRAM_FAMILIES": 2,
-    "withheld_sets | alias | CANDIDATES": 1,
-    "withheld_sets | alias | PROGRAM_KINDS": 1
+    "kind": 4,
+    "alias": 22
   }
 }

@@ -2,9 +2,7 @@
   "source": "src/agent_hub/subscriptions/verdict.py",
   "why": "The verdict on a login names its kinds by hand and checks the identity of one.",
   "found": {
-    "KINDS | alias | SUBSCRIPTION": 1,
-    "KINDS | kind | openai_subscription": 1,
-    "_identities | alias | SUBSCRIPTION": 1,
-    "of_records | alias | SUBSCRIPTION": 1
+    "kind": 1,
+    "alias": 3
   }
 }

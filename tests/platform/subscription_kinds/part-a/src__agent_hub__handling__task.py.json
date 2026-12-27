@@ -2,6 +2,6 @@
   "source": "src/agent_hub/handling/task.py",
   "why": "The handling of a task is fixed for one program.",
   "found": {
-    "_fixed | provider | claude-code": 1
+    "provider": 1
   }
 }

@@ -2,7 +2,6 @@
   "source": "src/agent_runner/contexts/restore.py",
   "why": "A restore depends on one program instead of asking its adapter.",
   "found": {
-    "compatible | provider | claude-code": 1,
-    "parse_ref | provider | claude": 1
+    "provider": 2
   }
 }

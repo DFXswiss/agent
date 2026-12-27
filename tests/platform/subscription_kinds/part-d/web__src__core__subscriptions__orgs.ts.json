@@ -2,8 +2,7 @@
   "source": "web/src/core/subscriptions/orgs.ts",
   "why": "The answer holds the records of one kind in a field of its own.",
   "found": {
-    "openProgramRecord | alias | PROGRAM_KIND": 1,
-    "programItems | term | program_records": 2,
-    "sealedOf | term | program_records": 1
+    "alias": 1,
+    "term": 3
   }
 }

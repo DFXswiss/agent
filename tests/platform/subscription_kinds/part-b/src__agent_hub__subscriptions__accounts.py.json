@@ -2,10 +2,6 @@
   "source": "src/agent_hub/subscriptions/accounts.py",
   "why": "Duplicate accounts and names are found for one kind only.",
   "found": {
-    "DUPLICATES | kind | claude_subscription": 1,
-    "NAME | kind | claude_subscription": 1,
-    "SAME | kind | claude_subscription": 1,
-    "UPLOADED | kind | claude_subscription": 1,
-    "_ORG_HOLDS | kind | claude_subscription": 1
+    "kind": 5
   }
 }

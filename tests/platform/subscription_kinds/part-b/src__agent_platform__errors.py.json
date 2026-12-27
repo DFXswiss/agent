@@ -2,12 +2,7 @@
   "source": "src/agent_platform/errors.py",
   "why": "Next steps after an error speak of the first or the second program.",
   "found": {
-    "NEXT_FOR_REASON | term | first_program": 2,
-    "NEXT_FOR_REASON | term | org_program": 2,
-    "NEXT_FOR_REASON | term | second_program": 1,
-    "NEXT_FOR_REASON | text | first agent program": 3,
-    "NEXT_FOR_REASON | text | first program": 1,
-    "NEXT_FOR_REASON | text | second agent program": 7,
-    "NEXT_FOR_REASON | text | second program": 1
+    "term": 5,
+    "text": 12
   }
 }

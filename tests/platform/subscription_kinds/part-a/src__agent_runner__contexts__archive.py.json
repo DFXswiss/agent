@@ -2,7 +2,6 @@
   "source": "src/agent_runner/contexts/archive.py",
   "why": "A conversation is found by comparing with one program instead of asking its adapter.",
   "found": {
-    "conversation_of | provider | codex-app-server": 1,
-    "inspect | provider | codex-app-server": 1
+    "provider": 2
   }
 }

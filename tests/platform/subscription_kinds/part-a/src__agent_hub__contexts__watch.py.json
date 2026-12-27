@@ -2,6 +2,6 @@
   "source": "src/agent_hub/contexts/watch.py",
   "why": "A session counts as startable with the credentials of one kind only.",
   "found": {
-    "_startable | alias | MODEL_KINDS": 1
+    "alias": 1
   }
 }

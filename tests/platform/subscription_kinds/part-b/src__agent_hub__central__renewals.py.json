@@ -2,7 +2,6 @@
   "source": "src/agent_hub/central/renewals.py",
   "why": "The central renewal is bound to the records of one kind.",
   "found": {
-    "KIND | alias | SUBSCRIPTION": 1,
-    "hand_over | alias | KIND": 1
+    "alias": 2
   }
 }

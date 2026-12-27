@@ -2,12 +2,7 @@
   "source": "src/agent_runner/model/provision.py",
   "why": "Fields and the injection of a credential are written out for each kind.",
   "found": {
-    "CREDENTIAL_KINDS | kind | claude_subscription": 1,
-    "CREDENTIAL_KINDS | kind | openai_subscription": 1,
-    "SECRET_FIELDS | kind | claude_subscription": 1,
-    "SECRET_FIELDS | kind | openai_subscription": 1,
-    "_injection | provider | claude": 1,
-    "_injection | provider | openai": 1,
-    "further | kind | claude_subscription": 1
+    "kind": 5,
+    "provider": 2
   }
 }

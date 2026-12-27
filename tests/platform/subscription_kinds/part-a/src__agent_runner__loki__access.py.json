@@ -2,7 +2,6 @@
   "source": "src/agent_runner/loki/access.py",
   "why": "The refusal names the second program instead of what the session lacks.",
   "found": {
-    "NOT_PERMITTED | text | second agent program": 1,
-    "TASK_NOT_PERMITTED | text | second agent program": 1
+    "text": 2
   }
 }

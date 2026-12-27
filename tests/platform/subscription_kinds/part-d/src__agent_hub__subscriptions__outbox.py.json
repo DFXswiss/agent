@@ -2,7 +2,6 @@
   "source": "src/agent_hub/subscriptions/outbox.py",
   "why": "The record that served a request is accepted by the kind of its program.",
   "found": {
-    "_UPSERT | alias | OWN_RECORD": 1,
-    "_UPSERT | alias | SERVING_KIND": 1
+    "alias": 2
   }
 }

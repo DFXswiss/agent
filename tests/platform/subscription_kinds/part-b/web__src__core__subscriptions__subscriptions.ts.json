@@ -2,8 +2,7 @@
   "source": "web/src/core/subscriptions/subscriptions.ts",
   "why": "The client opens a person's records by a constant for each kind.",
   "found": {
-    "KIND | kind | claude_subscription": 1,
-    "openSubscription | alias | KIND": 1,
-    "syncOwnAddresses | alias | PROGRAM_KIND": 1
+    "kind": 1,
+    "alias": 2
   }
 }

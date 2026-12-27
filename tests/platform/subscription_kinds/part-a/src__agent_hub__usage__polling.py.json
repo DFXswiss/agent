@@ -2,9 +2,7 @@
   "source": "src/agent_hub/usage/polling.py",
   "why": "The quota is polled by a list of its own for the first program.",
   "found": {
-    "FIRST_PROGRAM_KINDS | kind | claude_subscription": 1,
-    "SUBSCRIPTION_KINDS | kind | claude_subscription": 1,
-    "SUBSCRIPTION_KINDS | kind | openai_subscription": 1,
-    "subscription_kinds | alias | FIRST_PROGRAM_KINDS": 1
+    "kind": 3,
+    "alias": 1
   }
 }

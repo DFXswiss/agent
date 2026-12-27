@@ -2,6 +2,6 @@
   "source": "src/agent_hub/agents/defaults.py",
   "why": "The default of a new agent asks only for the creator's subscription of one kind.",
   "found": {
-    "CREATOR | kind | claude_subscription": 1
+    "kind": 1
   }
 }

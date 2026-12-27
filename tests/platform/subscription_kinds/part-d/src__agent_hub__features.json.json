@@ -2,6 +2,6 @@
   "source": "src/agent_hub/features.json",
   "why": "An existing switch covers the organization records of one program; existing switches stay until ordered.",
   "found": {
-    "org_program_subscriptions | term | org_program": 1
+    "term": 1
   }
 }

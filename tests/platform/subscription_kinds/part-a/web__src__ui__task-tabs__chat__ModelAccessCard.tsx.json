@@ -2,6 +2,6 @@
   "source": "web/src/ui/task-tabs/chat/ModelAccessCard.tsx",
   "why": "The card of an access depends on one provider.",
   "found": {
-    "ModelAccessCard | provider | claude": 1
+    "provider": 1
   }
 }
