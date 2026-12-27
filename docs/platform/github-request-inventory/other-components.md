@@ -34,7 +34,7 @@ Top-level directories and files:
 - `images/`: no API request; the guest image build downloads two archives from `github.com` (rows X-234 and X-235); `P1` finds 1 file, the session rules text.
 - `native/`: no request (`P1`: 0 files; `Cargo.lock` names the crate index).
 - `pilots/`: no request (`P1`: 0 files; `browser_use/bench.py` opens public web pages, none of GitHub's API).
-- `scripts/`: calls GitHub at run time (rows X-175 to X-194, X-233 and X-251 to X-253 below).
+- `scripts/`: calls GitHub at run time (rows X-175 to X-194, X-233, X-251 and X-252 below).
 - `skills/`: no request (`P1`: 0 files).
 - `tests/`: excluded; tests run against doubles.
 - `web/`: no request; the proof is in section 2.4.
@@ -150,7 +150,6 @@ Hits that reach a GitHub host, each with its row:
 
 - `scripts/release/runner_update.py`, `program_login` through `_fetch`: the pinned release archive of the second agent program on `github.com`, named in `scripts/macos-package/lock.json` (row X-233).
 - `scripts/release/runner_update.py`, `update_service`: the script of the update service from `raw.githubusercontent.com` (row X-252).
-- `scripts/release/runner_update.py`, `install_python` through `_fetch`: the pinned Python build of the update service on `github.com` (row X-253).
 - `images/provision/install.sh`, `fetch`: the release archive of the second agent program on `github.com` (row X-234) and the source archive of the speech-to-text library by tag on `github.com` (row X-235), both pinned in `images/versions.json`.
 - `deploy/monitoring/test-stack/archive.sh`: the release archives of two monitoring programs on `github.com`, named in `versions.env` (row X-236).
 - `deploy/runner/Dockerfile`: the keyring and the package of the `gh` program from `cli.github.com` (row X-237).
@@ -165,8 +164,8 @@ Hits that reach no GitHub host and have no row:
 - `images/provision/install.sh`, its other `fetch` calls: the Node download site, the Node and Python package registries, a model file host and a cloud storage host.
 - `curl` in `images/workvm/*.sh` probes and in `deploy/monitoring/test-stack/provision.sh`: connection checks against a public trace address and the local stack.
 - `curl` in the two `agent-core` workflows: the identity token of the run and an endpoint of the operator, not GitHub's API.
-- `scripts/macos-package/lock.json` also names a Python build and a VM tool on `github.com`; no script of this part reads them there, `src/agent_runner/install/build.py` does and belongs to the runner part.
-  `runner_update.py` names the same Python build itself (row X-253).
+- `scripts/release/runner_update.py`, `install_python` through `_fetch`: the pinned Python build of the update service from its publisher's server `releases.astral.sh`; the word `github` in its address is a directory there.
+- `scripts/macos-package/lock.json` also names a Python build and a VM tool on `github.com`; no script of this part downloads them, `src/agent_runner/install/build.py` reads the file and belongs to the runner part.
 - `ghcr.io` and `codeload`: no hit outside tests.
 
 ## 3. The inventory
@@ -426,7 +425,6 @@ The one exception in substance is the guard code that the runner imports: sectio
 | X-250 | `scripts/response_times_check.py` | fetch of `--commit` | git | `git fetch --depth=1 --filter=blob:none {repository address} {sha}`, then the contents of the needed files | every judging run of the release gate | once per judged head | anonymous (public repository); not counted | the route files and the response times of the release head | immutable |
 | X-251 | `scripts/release/self_update.py` | fetch | git | `git fetch {repository address} {sha}`, then the needed files | the hub's order to install an approved release | once per device per release, repeated only when it fails | anonymous (public repository); not counted | the approved release commit, checked against the approval's signature | immutable |
 | X-252 | `scripts/release/runner_update.py` | update_service | HTTPS download | `raw.githubusercontent.com/{repository}/{sha}/scripts/release/self_update.py` | the release update of a Mac | once per device when the script, its settings or its service differ | unauthenticated, no API bucket; not counted | the update service's script, checked against its checksum | immutable |
-| X-253 | `scripts/release/runner_update.py` | install_python | HTTPS download | release archive of a Python build on `github.com`, pinned in the script | the release command on a Mac, never its own update | once per device when the pinned build differs or is damaged | unauthenticated, no API bucket; not counted | the update service's Python, checked against its digest | immutable |
 
 Notes:
 
@@ -455,7 +453,7 @@ Runs on the platform or in its CI today:
 - The workflows of rows X-201 to X-232 and X-239 to X-250; they are the CI and release automation of this repository.
 - `scripts/agent_ci_check.py` (row X-191): the commands of `.agent/ci.json`, run by the platform's CI controller in a test VM.
 - `scripts/light_consistency.py` (row X-192): run by `platform-pr-check`.
-- `scripts/release/runner_update.py` (rows X-193, X-194, X-233, X-252 and X-253): run on a device when a release is rolled out.
+- `scripts/release/runner_update.py` (rows X-193, X-194, X-233 and X-252): run on a device when a release is rolled out.
 - `scripts/release/self_update.py` (row X-251): run on a runner device when the rollout orders its update.
 - `images/provision/install.sh` (rows X-234 and X-235): run when a guest image is built.
 - The action downloads of the workflow jobs (row X-238).
@@ -602,7 +600,6 @@ Workflows:
 - X-230 to X-232: content read over Git.
 - X-233 to X-238: content read (a download of an archive or a package).
 - X-251: content read over Git; X-252: content read (a download of one file of the release).
-- X-253: content read (a download of an archive).
 - X-239: write.
 - X-240: `pull_request`.
 - X-241: write.
@@ -829,20 +826,19 @@ A range holds only rows of the same verdict, scope and reason.
 | X-250 | `c-content` | `outside` | a Git transfer of code | stays |
 | X-251 | `c-content` | `outside` | a Git transfer of code | stays |
 | X-252 | `c-content` | `outside` | a download of one file of the release from a GitHub host | stays |
-| X-253 | `c-content` | `outside` | a download of an archive or package from a GitHub host | stays |
 
 The runner rows are in [runner-operations.md](runner-operations.md) (R-043 to R-049: the guard's reads for a review or report comment) and in [runner-background.md](runner-background.md) (B-035, B-043, B-044 and B-062 with its notes 6 and 7: the review facts, the approval gate and Review 1 of the CI controller).
 The runner sends them through two bridges, `GuardApi` (`agent_runner/github/a38.py`) and its subclass `GateApi`; section 4 above names only the second.
 The verdicts those rows get are given there; the verdicts of X-001 to X-030 here say what each guard read asks for, so the two can be compared.
 The reads with a `c` verdict are the kinds the ADR lists under "What cannot be replaced": merge state, file lists and comparisons, file contents, parents of a commit, logs and evaluated branch rules, and three kinds the ADR does not list: the reactions of a comment, the kind of an owner and the account of a token; the effective permission of a person is `b`, read at the delivery that needs it.
 
-Counts per verdict (246 rows):
+Counts per verdict (245 rows):
 
 - `a`: 106 rows.
 - `b`: 18 rows.
 - `c-key`: 20 rows.
 - `c-event`: 5 rows.
-- `c-content`: 42 rows.
+- `c-content`: 41 rows.
 - `c-token`: 6 rows.
 - `write`: 49 rows.
 
@@ -850,7 +846,7 @@ Counts per scope:
 
 - `runner`: 30 rows (`a` 7, `b` 4, `c-key` 8, `c-content` 10, `c-token` 1).
 - `legacy`: 145 rows (`a` 80, `b` 4, `c-key` 8, `c-event` 5, `c-content` 14, `c-token` 5, `write` 29).
-- `outside`: 71 rows (`a` 19, `b` 10, `c-key` 4, `c-content` 18, `write` 20).
+- `outside`: 70 rows (`a` 19, `b` 10, `c-key` 4, `c-content` 17, `write` 20).
 
 Of the `outside` rows, 15 are candidates (`a`, and "a candidate if the platform takes the job over"): X-200, X-204, X-206 to X-208, X-212, X-214 to X-218, X-220, X-240, X-243 and X-247.
 

@@ -630,10 +630,11 @@ So the service never uses the Python of the release's virtual environments, whic
 - The release command installs one for it, the same on every Mac: the pinned CPython 3.12 build the runner's package ships, 25 MB to download and 69 MB on the disk, at `/Library/Application Support/DFXAgentRunner/update/python-<sha12>`, owned by root and writable by root alone.
   Its address and its SHA-256 stand in `runner_update.py` of the release (`UPDATE_PYTHON`), never in a file of the device.
 - No step by hand is needed on a Mac, no package is installed first, and no setting names this Python: `PYTHON` (§2) is for the virtual environments of new releases alone.
-  The Mac must reach `github.com` and the host GitHub sends its release files from.
+  The Mac must reach `releases.astral.sh`, the server of the build's publisher; the build never comes from GitHub, where a device gets nothing but its own release ([E-93](../KONZEPT.md#e-93) point 11).
 - The service needs Python 3.11 or later and the standard library, no other package; the release command proves that with the installed one before it loads the service (`UPDATE_PYTHON_CHECK`).
 - A release that pins another build brings it with the next run of the release command, which loads the service again and removes the older one.
-  An update the Mac installs by itself keeps the Python it runs with, because it gets nothing but its own release from GitHub ([E-93](../KONZEPT.md#e-93) point 11).
+  It stops the service first and changes nothing of it before launchd says it is gone.
+  An update the Mac installs by itself keeps the Python it runs with, because it gets nothing but its own release.
   So a release that needs a newer Python than the Macs have goes through the release command first.
 
 From then on every rollout updates the Macs without a command on them, and a release brings a new version of the service along.
@@ -849,11 +850,14 @@ The daily backup and the organization exports
     Find out who changed it, give it back to root with mode 0755, then release again, which installs the Python anew.
     When owner and mode are right, start `<directory>/python-<sha12>/bin/python3 -I -c 'import ssl, plistlib'` as an administrator for the error
 - Line: `reason=update_python_download` / `update_python_digest` (phase `images`, exit 4)
-  - Meaning: the pinned build of the service's Python did not come from GitHub, or what came is not that build; nothing of it was unpacked
-  - Action: the new runner runs, the update service stays as it was; check the device's way to `github.com`, then release again.
+  - Meaning: the pinned build of the service's Python did not come from its publisher's server, or what came is not that build; nothing of it was unpacked
+  - Action: the new runner runs, the update service stays as it was; check the device's way to `releases.astral.sh`, then release again.
     For `update_python_digest` find out what changed the download, and never put a Python there by hand
+- Line: `reason=update_bootout` (phase `images`, exit 4)
+  - Meaning: launchd still had the update service loaded 30 s after the release command stopped it; its files and its Python were not changed, so the older service goes on
+  - Action: the new runner runs; `sudo launchctl print system/swiss.dfx.agent-runner.update` shows what holds it, then release again
 - Line: `reason=update_install` (phase `images`, exit 4)
-  - Meaning: the files of the update service or its Python could not be written or unpacked (§2.4)
+  - Meaning: the files of the update service or its Python could not be written or unpacked (§2.4); a service that was loaded may be stopped until the next release command
   - Action: the new runner runs; check the free disk and the directory `/Library/Application Support/DFXAgentRunner/update`, then release again
 - Line: `reason=update_path` (phase `images`, exit 4)
   - Meaning: root does not look programs up in the daemon's `PATH` for the update service (§2.4): one of its directories, a link to it or a directory above it belongs to someone else than root or the signed-in administrator, or others can write there; a directory that does not exist is fine

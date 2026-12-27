@@ -323,6 +323,9 @@ class FakeDevice:
         self.service_checksum: str | None = None
         """The checksum the clone names for it: its own (None), another one, or none ("")."""
         self.service_loaded = False
+        self.service_takes = 0.0
+        """How long the update service stays loaded after its `bootout`."""
+        self.service_gone: float | None = None
         self.service_calls: list[str] = []
         """The `launchctl` actions on the update service that change something."""
         self.wrapper = base.parent / "wrapper"
@@ -600,6 +603,8 @@ class FakeDevice:
     def launch_service(self, action: str, args: list[str]) -> Any:
         """`launchctl` on the update service, never on the runner's daemon."""
         if action == "print":
+            if self.service_gone is not None and self.now >= self.service_gone:
+                self.service_loaded, self.service_gone = False, None
             return ru.Done(0 if self.service_loaded else 113)
         self.service_calls.append(action)
         if action == "bootstrap":
@@ -608,8 +613,9 @@ class FakeDevice:
             self.service_loaded = "service_bootstrap" not in self.fail
             return ru.Done(0 if self.service_loaded else 5)
         assert args == ["bootout", f"system/{ru.UPDATE_LABEL}"]
-        was, self.service_loaded = self.service_loaded, False
-        return ru.Done(0 if was else 3)
+        if self.service_loaded:
+            self.service_gone = self.now + self.service_takes
+        return ru.Done(0 if self.service_loaded else 3)
 
     def as_user(self, argv: list[str]) -> Any:  # noqa: PLR0911, PLR0912, PLR0915 - one branch per command
         word = Path(argv[0]).name
@@ -2664,7 +2670,9 @@ def test_the_real_download_takes_https_only_and_at_most_the_limit(monkeypatch: p
 
     opened: list[tuple[str, float]] = []
 
-    def urlopen(url: str, timeout: float) -> Response:
+    def urlopen(asked: Any, timeout: float) -> Response:
+        url = asked.full_url
+        assert asked.get_header("User-agent") == ru.FETCH_AGENT  # the server of a Python build refuses urllib's own
         opened.append((url, timeout))
         if "gone" in url:
             raise OSError("unreachable")
@@ -5311,6 +5319,82 @@ def test_a_release_command_brings_a_newer_python_and_removes_the_older(mac: Fake
     assert not (mac.service / ".python.killed").exists()
 
 
+@pytest.mark.parametrize("keys", [True, False], ids=["keys", "no keys"])
+@pytest.mark.parametrize("takes", [5.0, float("inf")], ids=["late", "never"])
+def test_the_older_python_stays_until_the_older_service_is_gone(mac: FakeDevice, takes: float, keys: bool) -> None:
+    """Review 2 of b3f3bf3: launchd still finds the older service for a while after `bootout`, or for good."""
+    assert main(mac, "all", "--commit", NEW) == 0
+    older, plist = mac.service_python, mac.service.with_suffix(".plist")
+    before = plist.read_bytes()
+    if not keys:
+        names(mac)
+    mac.python_tarball = python_build("3.12.17")
+    mac.python_pin = (PYTHON_URL, hashlib.sha256(mac.python_tarball).hexdigest())
+    mac.service_takes = takes
+    mac.service_calls.clear()
+    if takes == 5.0:
+        assert main(mac, "all", "--commit", OTHER) == 0
+    else:
+        assert main(mac, "all", "--commit", OTHER) == 4
+        assert "reason=update_bootout exit=4" in line(mac, "release.red ")
+        assert (mac.service_loaded, mac.service_calls) == (True, ["bootout"])
+        assert older.is_file()
+        assert plist.read_bytes() == before
+        mac.service_takes = 0.0
+        mac.service_calls.clear()
+        assert main(mac, "images", "--commit", OTHER) == 0
+    assert (mac.service_loaded, mac.service_calls) == (True, ["bootout", "bootstrap"])
+    assert mac.running_python() == str(mac.service_python)
+    assert not older.exists()
+
+
+def python_archive(name: str, kind: bytes, link: str = "") -> bytes:
+    """An archive with one entry."""
+    buffer = io.BytesIO()
+    with tarfile.open(fileobj=buffer, mode="w") as archive:
+        info = tarfile.TarInfo(name)
+        info.type, info.linkname = kind, link
+        archive.addfile(info)
+    return gzip.compress(buffer.getvalue(), mtime=0)
+
+
+def test_a_python_is_unpacked_without_the_filters_of_a_newer_tarfile(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of b3f3bf3: Python 3.11.0 to 3.11.3 have none, and the release command may run with one of them."""
+    monkeypatch.delattr(tarfile, "data_filter", raising=False)
+    for name in ("extract", "extractall"):
+        monkeypatch.delattr(tarfile.TarFile, name)
+    ru.unpack(python_build("3.12.16"), tmp_path)
+    assert (tmp_path / "python/bin/python3").read_text(encoding="utf-8") == "Python 3.12.16\n"
+    assert stat.S_IMODE((tmp_path / "python/bin/python3.12").stat().st_mode) == 0o755
+    assert (tmp_path / "python/bin/python3.12").stat().st_mtime == 0
+    ru.unpack(python_archive("python/share", tarfile.DIRTYPE), tmp_path)
+    ru.unpack(python_archive("python/plain", tarfile.REGTYPE), tmp_path)
+    assert stat.S_IMODE((tmp_path / "python/plain").stat().st_mode) == 0o644
+
+
+@pytest.mark.parametrize(
+    ("name", "kind", "link"),
+    [
+        ("../out", tarfile.REGTYPE, ""),
+        ("/out", tarfile.REGTYPE, ""),
+        ("python/out", tarfile.SYMTYPE, "/etc"),
+        ("python/out", tarfile.SYMTYPE, "../../out"),
+        ("python/out", tarfile.LNKTYPE, "python/bin/python3"),
+        ("python/out", tarfile.FIFOTYPE, ""),
+    ],
+)
+def test_an_archive_that_leads_out_of_its_directory_is_not_unpacked(
+    tmp_path: Path, name: str, kind: bytes, link: str
+) -> None:
+    folder = tmp_path / "folder"
+    folder.mkdir()
+    with pytest.raises(tarfile.TarError):
+        ru.unpack(python_archive(name, kind, link), folder)
+    assert [path.name for path in tmp_path.rglob("*")] == ["folder"]
+
+
 def test_an_update_of_the_device_itself_keeps_the_python_it_runs_with(mac: FakeDevice) -> None:
     """It gets nothing but its own release from GitHub (KONZEPT E-93 point 11)."""
     assert main(mac, "all", "--commit", NEW) == 0
@@ -5345,7 +5429,8 @@ def test_a_python_of_the_service_that_is_damaged_is_installed_again(mac: FakeDev
 
 def test_the_check_of_the_python_names_all_the_service_needs() -> None:
     """Both scripts run with it: every module they import is in the check, which a Python of this package passes and an
-    older one does not. The pin is the build the runner's package ships."""
+    older one does not. The pin is the build the runner's package ships, but never from GitHub: a device gets nothing
+    but its own release there (KONZEPT E-93 point 11)."""
     needed: set[str] = set()
     for script in (SCRIPT, SCRIPT.with_name("self_update.py")):
         for node in ast.walk(ast.parse(script.read_text(encoding="utf-8"))):
@@ -5362,4 +5447,6 @@ def test_the_check_of_the_python_names_all_the_service_needs() -> None:
     assert subprocess.run([python, "-I", "-S", "-c", older], check=False).returncode == 1
     assert 'requires-python = ">=3.11"' in (ROOT / "pyproject.toml").read_text(encoding="utf-8")
     pin = json.loads((ROOT / "scripts/macos-package/lock.json").read_text(encoding="utf-8"))["python"]
-    assert ru.System().update_python == (pin["url"], pin["sha256"])
+    url, digest = ru.System().update_python
+    assert (url.partition("/releases/")[2], digest) == (pin["url"].partition("/releases/")[2], pin["sha256"])
+    assert url.startswith("https://releases.astral.sh/")

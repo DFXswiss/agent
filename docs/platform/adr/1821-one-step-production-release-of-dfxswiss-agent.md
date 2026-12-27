@@ -561,6 +561,7 @@ There is no feature switch.
 - **Installed once by an operator.**
   A device gets the service with the first release command that names the approval keys (`RELEASE_APPROVERS`, [platform-release.md](../runbooks/platform-release.md) section 2.4); a device without it answers `service_missing`, and one whose service cannot read or trust its own files `service_not_ready`.
   That command also installs the Python the service runs with, a build pinned by its SHA-256 in the command's own script, in the service's root-owned directory (amendment of 2026-12-27, #3362).
+  The build comes from its publisher's server and not from GitHub, because rule [E-93](../KONZEPT.md#e-93) point 11 lets a device get nothing but its own release there.
   Before, the service took the Python of the runner's release, which on every production device belongs to the runner account, so root refused it and no device could get the service.
   An update the device installs by itself never downloads a Python; it keeps the one the service runs with.
   Every later release keeps the script current; whom a device trusts changes only with an operator's release command, never with a release the service installs.
