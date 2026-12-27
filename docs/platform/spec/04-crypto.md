@@ -2339,6 +2339,8 @@ needs a `write` release at `lh` (hub, and the runner for a `prompt`: also at rec
   - Purpose: keeping finished results across a restart, entering them in the repository's lists, the page of the runs
 - Data: The source of a VM of a measuring run (ADR-2852 point 19, `hub.measuring_source`): GitHub's download links of the commits it needs, for at most some minutes, in no history row and not in the export; whoever holds the link of a private repository can download that commit until GitHub ends it (after about five minutes)
   - Purpose: giving the links to the one device that started the VM without a request that waits for GitHub
+- Data: Of a note of a task about a pull request the hub keeps (ADR-2925, `hub.pull_note`): the pull request, the class, the head, the author's session and task, the time, the task it is told to and its delivery; never its text
+  - Purpose: the page of the pull request, the notice to the responsible task
 - Data: The routing metadata of handed-over operations (ADR-538 §4b): the routes and the record of the transfer relay (no item, seal or size), and the URL of each central executor's archive channel, an operator's address the executor reports (`hub.central_channel`)
   - Purpose: naming the executor and its channel to the session's device
 - Data: Resource metrics, token counters, cost, context-window percentage, subscription quota percentages; anonymous UI health counters per day, web client version and view type (`ui_health_daily`, `ui_health_slot`, ADR-081: no user, org, device or object ID)

@@ -62,6 +62,9 @@ def test_nothing_but_the_storage_names_the_new_tables() -> None:
     - The tree of the merge conditions reads the review records of the head and the harms of their merge blockers
       (`merging/conditions.py`, `REVIEWS`) only while `records_decide` is on
       (`tests/platform/hub/merging/test_merge_conditions.py`).
+    - The executor reads the recorded merge blockers of the pinned head last before its write (`merging/executor.py`,
+      `_BLOCKERS_AT_HEAD`) under no switch, by the owner's decision of 2026-12-27 (ADR-1153): without a record it finds
+      nothing and changes nothing (`tests/platform/hub/merging/test_merge_blockers.py`).
     - The operator's evidence report `agent-hub evaluation self-merge` reads the stored decisions and the review
       records in one read-only snapshot (`evaluation/cli.py`, `evaluation/replay.py`, `RECORDS`): a command a person
       runs by hand, under no switch, that writes nothing (`tests/platform/hub/evaluation/test_replay.py`)."""
@@ -81,6 +84,7 @@ def test_nothing_but_the_storage_names_the_new_tables() -> None:
         "mergepolicy/assess.py",
         "mergepolicy/engine.py",
         "merging/conditions.py",
+        "merging/executor.py",
         "operations/local_ci_records.py",
         "prflow/start.py",
         "pulls/store.py",

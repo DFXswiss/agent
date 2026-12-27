@@ -84,12 +84,12 @@ def test_the_reads_run_once_the_lock_is_held_and_an_overtaken_item_counts_once(
     outbox.ok(made(1, session))
     outbox.desk.execute("UPDATE hub.device SET vm_class = 'M5' WHERE id = %s", outbox.device.id)
     seen: list[str | None] = []
-    early = process.early_then_events
+    run_items = process._run_items
 
-    def noted(push: Any, *args: Any) -> Any:
+    def noted(push: Any, *args: Any, **kwargs: Any) -> Any:
         row = push.device_row()
         seen.append(None if row is None else row.vm_class)
-        return early(push, *args)
+        return run_items(push, *args, **kwargs)
 
     items = [made(2, session), made(3, session), made(4, session)]
     outbox.hub.clock.advance(0.3)
@@ -100,7 +100,7 @@ def test_the_reads_run_once_the_lock_is_held_and_an_overtaken_item_counts_once(
         # another push of the device holds the stream row and stores the first two of the items
         raw = [RawItem.model_validate(found) for found in items[:2]]
         process.process(connection, UUID(outbox.device.id), raw, now=outbox.hub.clock(), root_key=root)
-        monkeypatch.setattr(process, "early_then_events", noted)
+        monkeypatch.setattr(process, "_run_items", noted)
         pushing.start()
         until = time.monotonic() + 30
         while not _waiting(outbox):

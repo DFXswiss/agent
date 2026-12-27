@@ -89,6 +89,11 @@ Decisions taken where `03-api.md` sections 1, 4.4 and 12, `04-crypto.md` section
     Amended by #2742: an outbox push may check its events first (`check_events`: the org rows) and take the scope heads later, together with the insert of the events (`send_events`).
     It then holds no lock that comes after the scope heads in this order (HUB-10 decision 7).
     There is no second look for a concurrent identical event on that way: the unique ID refuses it, and the push runs once more through `append_events`.
+    Amended by #3075 (ADR-1191), which replaces the order above: org rows (`FOR SHARE`, sorted), the creation lock of a task, the global audit lock, the runs of `ci.check` events, then the scope heads (sorted).
+    No transaction waits for the audit lock while it holds a scope head: the audit lock is one for the whole hub, so a head held behind it made every append of its scope wait for the writers of all other scopes.
+    `append_events` takes the audit lock itself when one of its events gets an audit row; a caller that audits later although none of its events does says so (`audits`).
+    A registration checks its `operation.params` event first and stores it with its last statement (`agent_hub.operations.register`).
+    While a hub process of an earlier release runs beside this one, the two orders may meet in a deadlock, which PostgreSQL ends: pushes and registrations run once more.
     11b.
     **Post-processors inside the transaction.**
     Effects that must commit with the event (whiteboard projection and

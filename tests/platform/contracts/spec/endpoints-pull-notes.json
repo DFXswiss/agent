@@ -1,0 +1,19 @@
+{
+  "description": "The notes of tasks about a pull request (ADR-2925; 03-api.md section 4.20; contracts/changes/ADR-2925.md): the clear facts of each, with the membership of the organization.",
+  "rights": [
+    "org:member"
+  ],
+  "auth": [
+    "browser"
+  ],
+  "endpoints": [
+    {
+      "method": "GET",
+      "path": "/v1/orgs/{org}/pulls/{owner}/{name}/{number}/notes",
+      "rights": [
+        "org:member"
+      ],
+      "section": "4.20"
+    }
+  ]
+}

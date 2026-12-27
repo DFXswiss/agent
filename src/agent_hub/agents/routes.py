@@ -15,8 +15,9 @@
 - `POST /v1/agent/identity` (agent key, `active`): an agent that still holds its user's identity converts itself
   (ADR-082 section 5) with `{gen, cert, user_ct, batches, cred_wraps}`; one transaction, audit `agent.identity`.
 - `POST /v1/agent-accounts` (anon): an account of an agent alone through an invitation (`agents/accounts.py`).
-- `GET /v1/me/agents`, `DELETE /v1/me/agents/{id}`, `DELETE /v1/me/agents` (user: browser session or agent): list,
-  revoke one, revoke all. Account-changing actions of an agent notify the user (`agents/notify.py`).
+- `GET /v1/me/agents`, `DELETE /v1/me/agents/{id}`, `DELETE /v1/me/agents` (user: browser session or agent): list
+  (with `state`, `before` or `limit` one page and the total, `agents/listing.py`), revoke one, revoke all.
+  Account-changing actions of an agent notify the user (`agents/notify.py`).
 - `POST /v1/agent/claim` (agent key, `confirmed`): the agent proves the claim from the loopback (or from the
   handover of a remote pairing) and gets its keys.
 - `GET /v1/agent/handover` (agent key, `confirmed`): the handover of a confirmed remote pairing, sealed to the agent
@@ -50,7 +51,7 @@ from uuid import UUID
 from fastapi import Request
 from pydantic import Field, StrictInt, StringConstraints
 
-from agent_hub.agents import accounts, hosted, orchestrator, store
+from agent_hub.agents import accounts, hosted, listing, orchestrator, store
 from agent_hub.agents.identity import Batch, apply_batches
 from agent_hub.agents.notify import account_change, remote_notice
 from agent_hub.agents.revocation import revoke_agents
@@ -59,6 +60,7 @@ from agent_hub.auth.keys import Principal
 from agent_hub.db.pool import transaction
 from agent_hub.device.keys import ActiveDevice, device_id
 from agent_hub.errors import HubError
+from agent_hub.events import paging
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.pipeline import source_address
 from agent_hub.http.routing import EVENT_BATCH_BYTES, HubRouter
@@ -290,15 +292,29 @@ async def confirm_agent(body: AgentConfirm, principal: CurrentPrincipal, context
     return await asyncio.to_thread(_confirm, context, principal, body)
 
 
-def _list(context: HubContext, principal: Principal) -> dict[str, Any]:
-    user = _session_user(principal)
+def _list(context: HubContext, principal: Principal, state: str | None, window: paging.Window | None) -> dict[str, Any]:
+    user, now = _session_user(principal), context.clock()
     with context.pool.connection() as connection:
-        return {"agents": store.list_agents(connection, user, context.clock())}
+        if window is None:
+            return {"agents": store.list_agents(connection, user, now)}
+        return listing.page_agents(connection, user, now, state=state, window=window)
 
 
 @router.get("/v1/me/agents", auth="browser", right="user", read_resource="me.agents")
-async def list_agents(principal: CurrentPrincipal, context: Context) -> dict[str, Any]:
-    return await asyncio.to_thread(_list, context, principal)
+async def list_agents(
+    principal: CurrentPrincipal,
+    context: Context,
+    *,
+    state: str | None = None,
+    before: str | None = None,
+    limit: str | None = None,
+) -> dict[str, Any]:
+    """Without a parameter every agent of the user; with any of them one page and the total (`listing`)."""
+    if state is not None and state not in listing.STATES:
+        raise HubError("request_invalid", detail={"pointers": ["/state"]})
+    asked = state is not None or before is not None or limit is not None
+    window = paging.page(before, limit, UUID) if asked else None
+    return await asyncio.to_thread(_list, context, principal, state, window)
 
 
 def _revoke(context: HubContext, principal: Principal, agent_id: str) -> dict[str, Any]:
