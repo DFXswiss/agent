@@ -48,9 +48,9 @@ cut off after the hub's `go` but before its job ends `error` (`start_failed`, `C
 finds that the job it was to follow never began. One whose VM is gone before its end was kept ends `vm_lost` with the
 output kept last. Without a record an attempt the hub still lists `running` is not taken up (`follow`; the hub does not
 renew the lease of a running attempt on a repeated `accepted` either), so the hub's lease ends it `lost`. A started run
-is never started again; a kept result is reported `ended` again and offered until taken (`resume`), so a lost answer or acknowledgement
-never makes a command run twice. A report of `ended` the hub did not confirm (it was away) is sent again before every
-offer of the result (`_offer`).
+is never started again; a kept result is reported `ended` again and offered until taken (`resume`), so a lost answer or
+acknowledgement never makes a command run twice. A report of `ended` the hub did not confirm (it was away) is sent again
+before every offer of the result (`_offer`).
 """
 
 from __future__ import annotations
