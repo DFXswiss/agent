@@ -19,7 +19,7 @@
 //   (`device_runtime`, `credential`, `relay`, `feature_off`; `subagents`, `profile`, `restore` for a session the further
 //   programs do not run yet, ADR-1027 section 13) from a refused send (the error's `detail.reason`) or a session row
 //   that waits or failed with that reason (`combination_detail`); a refused send may also name `owner_decision_open`.
-// - `missingAccess`: the credential whose storing lets a task that found no model access continue, of either program.
+// - `missesAccess`: a task that found no model access and continues once its owner logs in, of either program.
 // - `offered` / `heldFor`: whether the hub lets a row be chosen now (its `held`, e.g. `owner_decision_open` for the
 //   subscription logins awaiting the owner's decision) - the client keeps no list of such rows.
 // - The migrated default (`currentAccess`): Claude Code with the creator's current access, which the hub resolves at
@@ -190,25 +190,21 @@ export function combinationBody(combination: Combination): Combination {
 /** The pinned combination of a task row (null from a hub without ADR-1027 or a malformed value). */
 export const taskCombination = (row: TaskRow): Combination | null => combinationOf(row.combination);
 
-/** The owner's credential kind of each pinned combination whose record a runner opens (the twin of the hub's
- *  `agent_hub.sessions.model_kinds`): what the owner stores so that a task which found no access continues. */
-const ACCESS_KINDS = {
-  'claude/subscription': 'claude_subscription',
-  'claude/api_key': 'anthropic_api_key',
-  'openai/subscription': 'openai_subscription',
-  'openai/api_key': 'openai_api_key',
-} as const;
-export type AccessKind = (typeof ACCESS_KINDS)[keyof typeof ACCESS_KINDS];
+/** The pinned accesses a login of the task's owner gives, of either agent program (`agent_hub.sessions.model_kinds`). */
+const LOGIN_FAMILIES: readonly string[] = ['claude', 'openai'];
+const LOGIN_KINDS: readonly string[] = ['subscription', 'api_key'];
 
-/** The credential kind the task's failed main session is missing, null when no login of its owner helps it: a task
- *  without a usable pin takes the first program's subscription, `combination_unavailable` only its pinned kind and
- *  only with the detail `credential`. */
-export function missingAccess(task: TaskRow, main: Parameters<typeof sessionDetail>[0]): AccessKind | null {
+/** The task's failed main session found no model access, and the task continues once its owner stores one: without a
+ *  pinned combination `model_access_unavailable`, with one `combination_unavailable` with the detail `credential`. */
+export function missesAccess(task: TaskRow, main: Parameters<typeof sessionDetail>[0]): boolean {
+  if (main.state_reason === MODEL_ACCESS_UNAVAILABLE) return true;
   const pinned = taskCombination(task);
-  const key = pinned === null ? '' : `${pinned.provider_family}/${pinned.access_kind}`;
-  const kind = key in ACCESS_KINDS ? ACCESS_KINDS[key as keyof typeof ACCESS_KINDS] : null;
-  if (main.state_reason === MODEL_ACCESS_UNAVAILABLE) return kind ?? 'claude_subscription';
-  return sessionDetail(main) === 'credential' ? kind : null;
+  return (
+    sessionDetail(main) === 'credential' &&
+    pinned !== null &&
+    LOGIN_FAMILIES.includes(pinned.provider_family) &&
+    LOGIN_KINDS.includes(pinned.access_kind)
+  );
 }
 
 /** The task runs another program than Claude Code (only with a pinned combination that says so). */

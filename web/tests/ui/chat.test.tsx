@@ -536,9 +536,9 @@ describe('chat timeline and items', () => {
       task: { state: 'failed' },
     });
     const card = screen.getByTestId('chat.model-access');
-    expect(card).toHaveTextContent('Connect your Claude subscription');
+    expect(card).toHaveTextContent('Connect a subscription – the task continues by itself');
     expect(within(card).getByTestId('chat.model-access.connect')).toHaveAttribute('href', '/subscriptions/access');
-    expect(within(card).getByTestId('chat.model-access.connect')).toHaveTextContent('Connect Claude subscription');
+    expect(within(card).getByTestId('chat.model-access.connect')).toHaveTextContent(/^Connect a subscription$/);
     act(() => t.store.update('me', (me) => ({ ...me, userId: 'reader' })));
     expect(screen.getByTestId('chat.model-access')).toHaveTextContent('the owner has been asked');
     expect(screen.queryByTestId('chat.model-access.connect')).toBeNull();
@@ -550,19 +550,18 @@ describe('chat timeline and items', () => {
   });
 
   it.each([
-    ['claude', 'subscription', 'Claude subscription'],
-    ['claude', 'api_key', 'Anthropic API key'],
-    ['openai', 'subscription', 'ChatGPT plan (Codex login)'],
-    ['openai', 'api_key', 'OpenAI API key'],
-  ])('shows the same card for a task pinned to %s with %s that misses its access', async (family, kind, access) => {
+    ['claude', 'subscription'],
+    ['claude', 'api_key'],
+    ['openai', 'subscription'],
+    ['openai', 'api_key'],
+  ])('shows the same card for a task pinned to %s with %s that misses its access', async (family, kind) => {
     const program = family === 'claude' ? 'claude-code' : 'codex-app-server';
     const combination = { agent_program: program, provider_family: family, access_kind: kind, model_id: null };
     const failed = { state: 'failed', state_reason: 'combination_unavailable', combination_detail: 'credential' };
     const { t } = await taskPage({ session: failed, task: { state: 'failed', combination } });
     const card = screen.getByTestId('chat.model-access');
-    expect(card).toHaveTextContent(`Connect your ${access} – the task continues by itself`);
+    expect(card).toHaveTextContent('Connect a subscription – the task continues by itself');
     expect(within(card).getByTestId('chat.model-access.connect')).toHaveAttribute('href', '/subscriptions/access');
-    expect(within(card).getByTestId('chat.model-access.connect')).toHaveTextContent(`Connect ${access}`);
     act(() => t.store.update('me', (me) => ({ ...me, userId: 'reader' })));
     expect(screen.getByTestId('chat.model-access')).toHaveTextContent('the owner has been asked');
     // a combination that misses something else is no matter of a login
@@ -571,7 +570,7 @@ describe('chat timeline and items', () => {
     expect(screen.queryByTestId('chat.model-access')).toBeNull();
   });
 
-  it('shows no card for a pinned access no login of the owner gives, and names it in German', async () => {
+  it('shows no card for a pinned access no login of the owner gives, and says it in German', async () => {
     const failed = { state: 'failed', state_reason: 'combination_unavailable', combination_detail: 'credential' };
     const pinned = (agent_program: string, provider_family: string, access_kind: string) => ({
       state: 'failed',
@@ -582,9 +581,9 @@ describe('chat timeline and items', () => {
     cleanup();
     await taskPage({ session: failed, task: pinned('codex-app-server', 'openai', 'subscription'), locale: 'de' });
     expect(screen.getByTestId('chat.model-access')).toHaveTextContent(
-      'Verbinde deinen Zugang „ChatGPT-Plan (Codex-Login)“ – die Aufgabe läuft danach von selbst weiter.',
+      'Verbinde ein Abo – die Aufgabe läuft von selbst weiter, sobald eines verbunden ist, das ihr Agent nutzen kann.',
     );
-    expect(screen.getByTestId('chat.model-access.connect')).toHaveTextContent('ChatGPT-Plan (Codex-Login) verbinden');
+    expect(screen.getByTestId('chat.model-access.connect')).toHaveTextContent('Abo verbinden');
   });
 
   it('shows no model-access card without a main session', async () => {

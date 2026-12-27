@@ -9,8 +9,11 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
+import psycopg
+
 from agent_hub.db.arrays import uuid_array
 from agent_hub.device.features import AGENT_CODEX
+from tests.platform.hub.conftest import admin_params
 from tests.platform.hub.orgs.support import new_id
 from tests.platform.hub.tasks.support import Desk
 
@@ -62,10 +65,21 @@ def stored(desk: Desk, owner: str, kind: str, at: datetime) -> None:
     )
 
 
+def _unpinned(desk: Desk, task: str) -> None:
+    """The task as one from before the switch `multi_agent`: the hub pins every new task while it is on. The hub's own
+    role never removes a pin, so the test server's superuser does."""
+    with desk.hub.pool.connection() as connection:
+        name = connection.info.dbname
+    with psycopg.connect(**{**admin_params(), "dbname": name}, autocommit=True) as admin:
+        admin.execute("DELETE FROM hub.task_combination WHERE task_id = %s", (task,))
+
+
 def started(desk: Desk, case: Case) -> tuple[str, str]:
     """A task of the case and its main session; for a pinned one both devices run every program."""
     if case.pin is None:
-        return desk.started()
+        found = desk.started()
+        _unpinned(desk, found[0])
+        return found
     desk.execute(
         "UPDATE hub.device SET features = array_append(features, %s) WHERE NOT %s = ANY(features)",
         AGENT_CODEX,

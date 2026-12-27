@@ -155,8 +155,8 @@ operator's own key – never the hub's word) and `waiting` (now also organizatio
   When a session start still finds no model access – an explicit own-access preference without the
   credential, or an organization device without own credentials (DFX access on own hardware is KOR-50) – the start
   fails at once with `model_access_unavailable`.
-  The task's chat shows its owner a card that names the access to
-  connect and leads to it (others see that the owner was asked; the situation view's action opens the same settings).
+  The task's chat shows its owner a card that leads to the connection
+  of an access its agent can use (others see that the owner was asked; the situation view's action opens the same settings).
   When a model credential of either agent program (`claude_subscription`, `anthropic_api_key`, `openai_subscription`, `openai_api_key`) of the owner is stored – by the owner
   (`PUT /v1/me/credentials/{kind}`) or by a device answering the owner's request (`PUT /v1/device/credentials/…`, the
   subscription login of ADR-011) – the hub creates, in the same transaction, the next attempt of every open task of the

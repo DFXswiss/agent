@@ -3163,7 +3163,7 @@ The other task of a link row that the browser has not loaded is looked up once (
 - The usage of the task (`chat.usage`), the queue of waiting instructions and the read-only notice are quiet lines of the conversation in its inset, no boxes of their own.
 - When the main session failed with `model_access_unavailable`, or with `combination_unavailable` and the detail
   `credential` because its task is pinned to a combination of either agent program, the task's owner sees a card
-  "Connect your … – the task continues by itself once it is connected" that names the access and leads to the connection (§8.2); others see
+  "Connect a subscription – the task continues by itself once one its agent can use is connected" that leads to the connection (§8.2); others see
   that the owner was asked.
   The hub continues the task when a model credential that serves it is stored (ADR-079 §4, E-05).
 

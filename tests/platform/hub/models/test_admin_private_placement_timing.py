@@ -104,8 +104,9 @@ ROOM = {**CAPACITY, "vm_memory_budget_mib": 1 << 20, "vm_slots_total": 1000, "vm
 and the worker places exactly what each request left."""
 HIDDEN = timedelta(days=3650)
 """How far `not_before` holds a waiting session back until its request (`scheduler.reschedule` skips it until then)."""
-MODEL_KIND = "anthropic_api_key"
-"""The model credential the owner stores (`model_kinds.MODEL_KINDS`); the scene's owner holds no primary one."""
+MODEL_KIND = "claude_subscription"
+"""The model credential the owner stores (`model_kinds.MODEL_KINDS`); the scene's owner holds no primary one.
+It serves the tasks the hub pinned to the owner's subscription at their creation (`agent_hub.sessions.model_kinds`)."""
 WORKER = "signal scheduler"
 """The owner of the scheduler worker's statements (`agent_hub.scheduler.signals._queue`)."""
 SWITCHES = pytest.mark.parametrize("switches", [None, WITHOUT], ids=["admin-private-on", "admin-private-off"])
@@ -418,7 +419,7 @@ def test_a_model_credential_leaving_failed_tasks_of_the_private_organization_to_
     statements: timing.Timings,
     switches: Switches | None,
 ) -> None:
-    """`PUT /v1/me/credentials/anthropic_api_key` of the owner: in its transaction the hub creates the attempt of at
+    """`PUT /v1/me/credentials/claude_subscription` of the owner: in its transaction the hub creates the attempt of at
     most `model_retry.IN_REQUEST` of the owner's tasks that failed for want of model access, each waiting
     (`model_retry.after_credential`, `retry.start` with `later`), and marks the rest; right after the answer the worker
     creates the others (`model_retry.continue_later`) and places every attempt, each judged by the one rule while the
