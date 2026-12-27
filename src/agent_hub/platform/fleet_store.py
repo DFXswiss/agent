@@ -382,7 +382,9 @@ class Builds:
         """One step of the builder on a pooled connection (on its worker thread): the sign of a read or of the start,
         or a renewal while the span lasts, then under the lock the claim and the build; `built`, `wait` (the seconds),
         `fresh` (a renewal found the newest build younger than `REFRESH_SECONDS`: the seconds until it is that old),
-        `busy` (another process holds the lock), `again` (a sign came while the lock was held) or `idle` (no sign)."""
+        `busy` (another process holds the lock), `failed` (the unlock failed after a claim that found no row:
+        `advisory.unlock` closed the connection, so the lock ended with it, and the next step comes after
+        `TICK_SECONDS`), `again` (a sign came while the lock was held) or `idle` (no sign)."""
         with self._pool.connection() as connection:
             connection.autocommit = True
             try:
