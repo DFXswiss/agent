@@ -83,7 +83,7 @@ from typing import Any, cast
 
 import httpx
 
-from agent_runner.httpshare import tls_context
+from agent_runner.httpshare import AsyncClient, tls_context
 from agent_runner.quota.reader import retry_after as header_retry_after
 from agent_runner.telegram.forms import TOKEN_PATTERN
 
@@ -387,7 +387,7 @@ class TelegramClient:
         self.bot_id = int(token.split(":", 1)[0])
         """The bot's ID: the token's numeric prefix (the credential's `bot_id`)."""
         self._options = options or TelegramOptions()
-        self._client = httpx.AsyncClient(
+        self._client = AsyncClient(
             transport=self._options.transport,
             follow_redirects=False,
             timeout=self._options.timeout,
