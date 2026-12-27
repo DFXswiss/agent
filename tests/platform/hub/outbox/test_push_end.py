@@ -7,26 +7,37 @@ left for it (`ItemContext.together`).
   for the server once.
 - What the server refuses inside the pipeline is answered as before: a value it refuses as data rejects the item at
   fault alone, a deadlock runs the push once more, any other failure fails the push and stores nothing.
+- The run item by item, where each item writes its rows at once, takes the audit lock before the first of them.
+- A `usage` or `run_usage` item whose date does not exist is refused alone.
 """
 
 from __future__ import annotations
 
+import threading
+from datetime import UTC, datetime
+from types import SimpleNamespace
 from typing import Any
 from uuid import UUID
 
 import psycopg
 import pytest
 
+from agent_hub.audit.chain import AUDIT_LOCK, WAIT_AUDIT_LOCK
+from agent_hub.billing.outbox import measured
+from agent_hub.central import runs
 from agent_hub.consumption import outbox as consumption
 from agent_hub.costs import record
+from agent_hub.errors import HubError
 from agent_hub.http import timing
 from agent_hub.outbox import process, routes
+from agent_hub.outbox.base import session_facts
 from agent_hub.outbox.bodies import RawItem
 from agent_hub.subscriptions import tokens
 from agent_hub.usage import outbox as usage
 from tests.platform.hub.events.support import Json
+from tests.platform.hub.lock_waits import until_waiting
 from tests.platform.hub.orgs.support import new_id
-from tests.platform.hub.outbox.support import Outbox
+from tests.platform.hub.outbox.support import DELTA, Outbox, item
 from tests.platform.hub.outbox.test_early_items import Runtime, held, metrics
 
 TABLES = ("usage_counter", "usage_model_counter", "cost_hour", "usage_daily", "token_usage", "reservation_counter")
@@ -170,6 +181,68 @@ def test_a_value_the_database_refuses_in_the_pipeline_rejects_its_item_alone(
     assert outbox.desk.rows("SELECT requests FROM hub.usage_counter WHERE session_id = %s", other) == [(3,)]
     assert [detail["origin_seq"] for detail in outbox.rejected_audit()] == [3, 4]
     assert outbox.position() == 5
+
+
+def test_a_push_run_again_item_by_item_takes_the_audit_lock_before_its_first_counter_row(
+    outbox: Outbox, sent: Sent
+) -> None:
+    """The second run writes each item's rows at once and an audit row for the item at fault at its end. Another writer
+    holds the audit lock: the push waits for it without a counter row. Before, it held the rows of the first item by
+    then (`LockNotAvailable` here), which a push that holds a scope head may wait for, while the holder of the audit
+    lock waits for that head."""
+    session = outbox.session()[1]
+    outbox.ok(outbox.usage(1, session))
+    outbox.desk.execute(f"UPDATE hub.usage_counter SET requests = {FULL} WHERE session_id = %s", session)
+    sent.runs.clear()
+    items = [outbox.usage(2, session, requests=4), outbox.usage(3, session, requests=4)]  # no room for the second
+    answers: list[Any] = []
+    push = threading.Thread(target=lambda: answers.append(outbox.push(*items)))
+    row = "SELECT requests FROM hub.usage_counter WHERE session_id = %s FOR UPDATE NOWAIT"
+    with outbox.hub.pool.connection() as other, other.transaction():
+        other.execute(WAIT_AUDIT_LOCK, (AUDIT_LOCK,))
+        push.start()
+        until_waiting(outbox.hub.pool, what="the push (for the audit lock)")
+        with outbox.hub.pool.connection() as beside, beside.transaction():
+            try:
+                free = beside.execute(row, (session,)).fetchall()
+            except psycopg.errors.LockNotAvailable:
+                free = []
+    push.join(30)
+    assert free == [(FULL,)], "the push holds a counter row while it waits for the audit lock"
+    assert sent.runs == [True, False]
+    assert [result["status"] for result in answers[0].json()["results"]] == ["ok", "rejected"]
+    assert outbox.desk.rows("SELECT requests FROM hub.usage_counter WHERE session_id = %s", session) == [(FULL + 4,)]
+
+
+@pytest.mark.parametrize("kind", ["usage", "run_usage"])
+def test_a_usage_item_with_an_impossible_date_is_refused_alone(
+    outbox: Outbox, sent: Sent, monkeypatch: pytest.MonkeyPatch, kind: str
+) -> None:
+    """The form of `at` is right and its date does not exist. Before, the push failed, and every retry with it."""
+    session = outbox.session()[1]
+    # a placed run of the session whose grant this device issued (`agent_hub.central.runs.facts`)
+    monkeypatch.setattr(runs, "facts", lambda context, _placement: session_facts(context, session))
+    impossible = outbox.usage(2, session)
+    if kind == "run_usage":
+        run = {"placement_id": new_id(), "model": "m-1", "delta": DELTA, "cost_basis": "provider"}
+        impossible = item(2, kind, {**run, "access_origin": "platform"})
+    impossible["body"]["at"] = "2026-02-31T00:00:00.000Z"
+    items = [outbox.usage(1, session), impossible, outbox.usage(3, session)]
+    assert outbox.statuses(*items) == [(1, "ok", None), (2, "rejected", "request_invalid"), (3, "ok", None)]
+    assert sent.runs == [True]
+    assert outbox.desk.rows("SELECT requests FROM hub.usage_counter WHERE session_id = %s", session) == [(2,)]
+    assert outbox.rejected_audit() == [{"origin_seq": 2, "item_kind": kind, "code": "request_invalid"}]
+    assert outbox.statuses(*items) == [(seq, "replayed", None) for seq in (1, 2, 3)]
+
+
+def test_the_time_of_a_charge_refuses_an_impossible_date() -> None:
+    """The handlers of the billing and the subscriptions area read the same `at` behind the base handler."""
+    now = datetime(2026, 11, 20, tzinfo=UTC)
+    context: Any = SimpleNamespace(now=now)
+    assert measured(context, None) == measured(context, "2026-11-21T00:00:00.000Z") == now
+    with pytest.raises(HubError) as refused:
+        measured(context, "2026-02-31T00:00:00.000Z")
+    assert refused.value.code == "request_invalid"
 
 
 def _failing(monkeypatch: pytest.MonkeyPatch, sqlstate: str, times: int) -> list[int]:
