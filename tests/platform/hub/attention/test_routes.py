@@ -29,6 +29,7 @@ KINDS = (
     ("working", "working"),
     ("done", "idle"),
     ("done", "unstarted"),
+    ("done", "pull_draft"),
     ("done", "closed"),
 )
 """One record of every situation and the closed one."""

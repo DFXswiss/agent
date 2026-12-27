@@ -78,7 +78,7 @@ SELECT id, org, wg, owner,
 FROM seed CROSS JOIN LATERAL (SELECT CASE state WHEN 'closed' THEN 'closed' WHEN 'working' THEN 'working'
   WHEN 'failed' THEN (ARRAY['session_failed','quota_wait'])[1 + (i / 2) %% 2]
   ELSE CASE WHEN i %% 2 = 0 THEN (ARRAY['question','assigned','merge','credit_empty'])[1 + (i / 2) %% 4]
-    ELSE (ARRAY['idle','unstarted'])[1 + (i / 2) %% 2] END END AS reason) why;
+    ELSE (ARRAY['idle','unstarted','pull_draft'])[1 + (i / 2) %% 3] END END AS reason) why;
 INSERT INTO hub.pr_link (wg_id, epoch, tag, task_id, linked_by, created_at)
 SELECT wg, 1, rpad(md5(id::text || n), 42, 'x') || 'A', id, owner, at
 FROM seed CROSS JOIN LATERAL generate_series(1, CASE WHEN i = ANY(%(linked)s::int[]) THEN %(links)s ELSE 1 END) n
