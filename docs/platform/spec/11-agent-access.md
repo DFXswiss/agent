@@ -637,8 +637,9 @@ commands and options as `agent-platform <group> --help` lists them):
     Without `--return-code`: polls every 2 s for at most `--timeout` (default 120, max 600) and returns `"state":"waiting"` or `"state":"confirmed"` (next: ask the user for the code the page shows).
     With `--return-code`: fetches and opens the handover, checks the code, only then claims, stores the state and returns like `pair`; a pairing started without `--replace` that finds a pairing stored here meanwhile (the person confirmed it; the agent stored before stays active until it is revoked, ADR-432) is stored and journaled with a fixed reason (ADR-082 §9.14).
     Expired: `pairing_timeout`; a handover that does not open or a wrong code: `pairing_failed`
-- Command: `status`
-  - Effect: hub, agent, user, organizations, credentials (kind, version, expiry, origin), devices
+- Command: `status [--steps]`
+  - Effect: hub, agent, user, organizations, credentials (kind, version, expiry, origin), devices.
+    `--steps` lists the user's open steps across all their tasks instead, the most urgent and oldest first (ADR-2911)
 - Command: `mailbox signin [--id <mailbox_id>] [--provider microsoft|google] [--client-id] [--client-secret-stdin] [--authorize-url --token-url --scope] [--name --email --imap-host --imap-port --imap-user --purpose --wg]` **(ADR-904 S2c)**
   - Effect: the owner's one-time sign-in of a mailbox whose provider allows only its own sign-in (`agent_platform.mailsignin`): OAuth 2.0 authorization code with PKCE (`S256`) through a loopback redirect without a path (RFC 8252): `http://localhost:<free port>` for `--provider microsoft` (Entra ignores the port only of `localhost`;
     the listener answers on `127.0.0.1` and `::1`), `http://127.0.0.1:<free port>` for Google and any other provider; the listener is the pairing's (`pairing.serve_loopback`, loopback only, every connection bounded by the time left); the provider's page opened like `pair` (`AGENT_PLATFORM_BROWSER`) and printed on stderr, at most 300 s;
@@ -1055,6 +1056,7 @@ commands and options as `agent-platform <group> --help` lists them):
     `todo list` reads a to-do of origin `order` only from the event its `text_event_id` names (the hub's answer of every to-do, DFXswiss/agent#2412), with the to-do's `ref` and its `created_by` as author; an event that does not open, or an answer without `text_event_id`, gives no text, never another event.
 - Command: `task list|create|prompt|show|follow|close|operations|overview|charges|usage|github-identity|model-consent`, `task overview|list --order tokens|value|core_time|memory_peak|runtime|equivalent`
   - Effect: `usage --task` (ADR-477): what the task consumed (`GET /v1/tasks/{task}/consumption`) plus the work VM and Mac runtime and the test runs and jobs with their waiting and run time from the task's sealed events (`machines`;
+    since [ADR-3022](../adr/3022-what-the-hub-stops-keeping.md) the runtime of the work VMs is the measured one, and `machines` names the test runs alone;
     a run's cores and memory from the hub's `sizes`), the reserved capacity as the hub's `vcpu` and `memory` quantities of the USD equivalent (`total.equivalent.resources`), and the USD equivalent at market prices; per session also the Claude subscriptions that served it, named as in `session show` (ADR-103 §5);
     `--order` by a consumption figure lists the largest first with the six figures per row (`core_time` and `memory_peak` null when never measured, last).
     The category `stalled` (DFXswiss/agent#1258, `agent_platform.stalled`) is found by the person's own client, never by a device or the hub (ADR-820):

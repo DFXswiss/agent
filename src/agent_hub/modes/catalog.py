@@ -125,7 +125,7 @@ CATALOG: tuple[Mapping[str, Any], ...] = (
                 "github.commit",
                 "github.push",
                 "github.comment",
-                "human.question",
+                "person.request",
                 "github.workflow_dispatch",
                 "subagent.stop",
             ],

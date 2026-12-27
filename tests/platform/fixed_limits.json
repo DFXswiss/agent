@@ -440,8 +440,7 @@
    "MAX_LIST": "page"
   },
   "src/agent_guest/policy.py": {
-   "MAX_SYMLINKS": "integer",
-   "QUESTION_MAX": "size"
+   "MAX_SYMLINKS": "integer"
   },
   "src/agent_guest/routing.py": {
    "MAX_JSON_BODY": "size",
@@ -882,6 +881,9 @@
   "src/agent_hub/me/routes.py": {
    "MAX_HOLDERS": "time",
    "PREFERENCES_MAX": "answer"
+  },
+  "src/agent_hub/monitoring/capacity.py": {
+   "MISSING_MAX": "page"
   },
   "src/agent_hub/monitoring/read.py": {
    "MAX_POINTS": "page",
@@ -3957,6 +3959,9 @@
   "contracts/api/me-invitees.response.json": {
    "/properties/invitees/maxItems": "answer"
   },
+  "contracts/api/me-open-steps.response.json": {
+   "/properties/items/maxItems": "page"
+  },
   "contracts/api/me-orchestrator-get.response.json": {
    "/properties/orchestrators/maxItems": "page"
   },
@@ -3983,7 +3988,8 @@
    "/$defs/free_points/maxItems": "answer",
    "/properties/available/items/maxItems": "answer",
    "/properties/available/maxItems": "answer",
-   "/properties/devices/maxItems": "page"
+   "/properties/devices/maxItems": "page",
+   "/properties/total_missing/anyOf/0/properties/devices/maxItems": "page"
   },
   "contracts/api/monitoring-job.response.json": {
    "/properties/cores/items/anyOf/0/maximum": "integer",

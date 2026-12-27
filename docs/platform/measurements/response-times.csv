@@ -503,7 +503,7 @@ POST /v1/device/operations,10.5,2026-12-26T18:02:03.485Z,
 
 POST /v1/device/orchestrator-pairings,5.1,2026-12-26T11:05:25.061Z,
 
-POST /v1/device/outbox,53.2,2026-12-26T10:29:12.360Z,
+POST /v1/device/outbox,184.7,2026-12-27T00:14:14.418Z,2027-01-10T00:00:00Z
 
 GET /v1/device/personal-rules/{owner},2.4,2026-12-26T09:25:35.423Z,
 
@@ -527,7 +527,7 @@ GET /v1/device/pr-watch,4.8,2026-12-25T01:24:54.475Z,
 
 POST /v1/device/pr-watch,482.6,2026-12-24T08:58:08.170Z,2027-01-24T00:00:00Z
 
-GET /v1/device/pull,4.0,2026-12-25T07:38:54.786Z,
+GET /v1/device/pull,11.2,2026-12-26T22:26:21.891Z,
 
 POST /v1/device/relay-grants,3.8,2026-12-26T09:25:01.136Z,
 
@@ -601,7 +601,7 @@ POST /v1/device/work-placements/report,2.7,2026-12-26T09:25:00.329Z,
 
 POST /v1/device/work-start,54.1,2026-12-26T12:14:51.870Z,
 
-GET /v1/device/workgroups/{wg}/audit,135.1,2026-12-24T08:57:27.408Z,2027-01-24T00:00:00Z
+GET /v1/device/workgroups/{wg}/audit,12.6,2026-12-27T03:16:00.887Z,
 
 GET /v1/device/workgroups/{wg}/metrics,5.7,2026-12-26T10:17:00.011Z,
 
@@ -725,6 +725,8 @@ DELETE /v1/me/model-credentials/{kind},4.4,2026-12-26T10:59:08.635Z,
 
 PUT /v1/me/model-credentials/{kind},3.0,2026-12-26T09:29:13.062Z,
 
+GET /v1/me/open-steps,5.9,2026-12-27T00:09:39.477Z,
+
 GET /v1/me/orchestration,5.4,2026-12-26T14:05:19.780Z,
 
 POST /v1/me/orchestration/claim,4.4,2026-12-26T14:05:32.492Z,
@@ -777,7 +779,7 @@ GET /v1/me/vault-confirmations,1.9,2026-12-26T11:00:33.617Z,
 
 GET /v1/modes,1.8,2026-12-26T09:29:17.129Z,
 
-GET /v1/monitoring/capacity,3.5,2026-12-26T11:00:34.230Z,
+GET /v1/monitoring/capacity,7.4,2026-12-26T22:32:21.755Z,
 
 GET /v1/monitoring/job,3.2,2026-12-26T11:00:34.784Z,
 
