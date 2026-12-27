@@ -623,6 +623,30 @@ def test_scenario_golden_switch(store_dsn: str) -> None:
     run(store_dsn, body)
 
 
+def test_scenario_golden_switch_before_the_claim_was_ever_reported(store_dsn: str) -> None:
+    """The guest claimed after the last measurement, so only the retire hook read the claim: the session on the new VM
+    is no first connection, and its prompts wait there for the restore."""
+
+    async def body(k: Kit) -> None:
+        await k.add_vm()
+        await k.add_vm(OTHER_VM)
+        await _ck(k)
+        k.guest.claimed_on = {VM}
+        sid = await _claimed(k)
+        context = SimpleNamespace()
+        install(context, k.env)
+        assert await _serves(k, sid, OTHER_VM)  # nothing says yet that a claim was ever made: a first connection
+        assert await vm_retire.pause(context, await k.vm(), [sid]) == {}
+        assert _claims(k) == []
+        assert (await _row(k, sid)).claim is None
+        assert await _serves(k, sid, VM)
+        await _move(k, sid, VM, "suspended")
+        assert await vm_retire.checkpoints(context, await k.vm(), [sid]) == {sid: None}
+        await _to_the_new_vm(k, sid, k.guest.pairing_id)
+
+    run(store_dsn, body)
+
+
 def test_scenario_vm_made_anew_after_a_failed_restart(store_dsn: str) -> None:
     async def body(k: Kit) -> None:
         await k.add_vm()

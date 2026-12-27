@@ -189,7 +189,9 @@ async def _keep(
 
 
 async def save(env: OrchestratorEnv, session: LocalSession, row: store.Pairing) -> str:
-    """Read and keep the claimed orchestrator's state of the session's running VM (module docstring); the outcome."""
+    """Read and keep the claimed orchestrator's state of the session's running VM (module docstring); the outcome.
+    A kept state confirms that VM (`store.confirm`), also before the claim was ever reported: on another VM the session
+    is then no first connection, and its prompts are held there (`gate`)."""
     vm = await _running_vm(env, session)
     if vm is None:
         return "not_running"
@@ -198,7 +200,11 @@ async def save(env: OrchestratorEnv, session: LocalSession, row: store.Pairing) 
     state = await _export(env, vm, session.id, row.pairing_id)
     if isinstance(state, str):
         return state
-    return await _keep(env, session, row, vm, state)
+    outcome = await _keep(env, session, row, vm, state)
+    if outcome == "saved":
+        async with env.sessions.transaction() as conn:
+            await store.confirm(conn, session.id, row.pairing_id, vm.id)
+    return outcome
 
 
 async def restore(

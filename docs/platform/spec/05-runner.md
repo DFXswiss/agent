@@ -6777,7 +6777,7 @@ The hosted orchestrator's status is `connecting`, not `running`, while the claim
 
 No prompt reaches the hosted orchestrator before its tools are back (`orchestrator.gate`, ADR-320 §4, change of 2026-12-26).
 The hub names the rule in the device state, `orchestrator_gate` `{hold_s, since}` on the main session (03-api §4.5), and the runner applies it with its own measurement.
-`runner.orchestrator.confirmed_vm_id` is the VM in which this device last found or put the claim (`moves.measure`, `restore_ordered`, `adopt`; migration `20261226101959_orchestrator_gate`).
+`runner.orchestrator.confirmed_vm_id` is the VM in which this device last found or put the claim (`moves.measure`, `save`, `restore_ordered`, `adopt`; migration `20261226101959_orchestrator_gate`).
 While the session's present VM is another one, or its claim is `missing`, every prompt is refused with `orchestrator_restoring` before it goes to the guest, and its sender tries again with the same prompt ID.
 All senders go through `prompts.speaker.register`, and the one other hand-over (`github.autofix`) asks the same gate.
 A resume for such a prompt goes without it, with the reason `platform_wake`, so the session becomes `idle` and is measured and restored while the prompt waits.

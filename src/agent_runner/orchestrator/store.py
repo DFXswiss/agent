@@ -82,12 +82,14 @@ class Serving:
 
     def serves(self, vm_id: str) -> bool:
         """The VM `vm_id` serves the session's orchestrator, or nothing says that it should yet: a pairing not handed
-        over, or handed over and never reported claimed (a first connection)."""
+        over, or handed over with no claim reported or confirmed in any VM (a first connection)."""
         if self.state == "registered":
             return True
         if self.state != "handed_over":
             return False
-        return self.claim is None or (self.claim == "claimed" and self.confirmed_vm_id == vm_id)
+        if self.claim is None and self.confirmed_vm_id is None:
+            return True
+        return self.claim in (None, "claimed") and self.confirmed_vm_id == vm_id
 
 
 async def serving(conn: AsyncConnection[Any], session_id: str) -> Serving | None:

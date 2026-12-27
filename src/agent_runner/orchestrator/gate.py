@@ -9,8 +9,10 @@ lost (`hold_s` 0). Without the field - every other session, a first pairing, an 
 and nothing is read.
 
 - **Measured here**: whether the VM the session runs on now serves the claimed orchestrator (`Serving.serves`):
-  `moves.measure` read the claim there, or a restore or takeover put it there (`store.confirm`). A `claimed` the hub or
-  this device still stores from the former VM confirms nothing, so the order of the reports after a move never matters.
+  `moves.measure` or `moves.save` read the claim there, or a restore or takeover put it there (`store.confirm`). A
+  session whose claim was confirmed in a former VM is no first connection, also when it was never reported. A `claimed`
+  the hub or this device still stores from the former VM confirms nothing, so the order of the reports after a move
+  never matters.
   A session whose guest has no change `GUEST` is not held: such a guest takes no import while its session waits for its
   first prompt, so holding that prompt would only delay it. Before the first device state of this daemon the rule is not
   known: a handed-over orchestrator not confirmed in its VM waits for it.
