@@ -10,11 +10,11 @@ only, no content) inside the journal page's transaction, so a merged delta is ne
   one by one ("latest reported values") - and writes the outbox item at once when the first delta is `WINDOW_S` old.
   Only deltas of the same billing key merge: the hub charges an item under its `model` and `access_origin` (KOR-31,
   12-billing.md section 4), books it to the person in its `triggered_by` (KOR-46) and to the subscription in its
-  `subscription_id` (ADR-103), prices it with the price list in
+  `subscription_id` (ADR-103; `subscription_unknown` says that it is not known), prices it with the price list in
   force at its `at` and books it on the UTC day of its `at` (`hub.charge_daily`), so a delta whose `model`,
-  `access_origin`, `triggered_by`, `subscription_id` or UTC day of `at` differs from the pending row's writes that row
-  out first and
-  starts a new one (a delta or row without `at` has no day and merges with either). `at` (the time of the request)
+  `access_origin`, `triggered_by`, `subscription_id`, `subscription_unknown` or UTC day of `at` differs from the
+  pending row's writes that row out first and starts a new one (a delta or row without `at` has no day and
+  merges with either). `at` (the time of the request)
   is the newest merged request's time (a request without a valid time keeps the one before) - the time of the last
   request the item bills, never more than `WINDOW_S` after its first one and
   never on another UTC day. The runner does not know the hub's price list versions (the device state says only
@@ -54,10 +54,12 @@ WINDOW_S = 10.0
 TICK_S = 1.0
 
 
-def _key(item: Mapping[str, Any]) -> tuple[Any, Any, Any, Any]:
-    """The billing key besides the session and the day: deltas merge only within one (model, access_origin,
-    triggered_by, subscription_id)."""
-    return item.get("model"), item.get("access_origin"), item.get("triggered_by"), item.get("subscription_id")
+KEY = ("model", "access_origin", "triggered_by", "subscription_id", "subscription_unknown")
+
+
+def _key(item: Mapping[str, Any]) -> tuple[Any, ...]:
+    """The billing key besides the session and the day: deltas merge only within one `KEY`."""
+    return tuple(item.get(name) for name in KEY)
 
 
 def _day(item: Mapping[str, Any]) -> str | None:

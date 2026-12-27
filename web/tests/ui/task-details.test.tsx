@@ -515,7 +515,7 @@ describe('the tab Details', () => {
       consumption: () => {
         if (fail) throw new HubError('unavailable', 503);
         return consumptionBody(TASK, {
-          total: { ...(consumptionBody(TASK).total as object), cpu: null, memory: null },
+          total: { ...(consumptionBody(TASK).total as object), cpu: null, memory: null, sessions: 1 },
         });
       },
     });
@@ -524,8 +524,9 @@ describe('the tab Details', () => {
     fail = false;
     fireEvent.click(screen.getByTestId('task.details.consumption.reload'));
     expect(await screen.findByTestId('task.details.consumption.link')).toBeInTheDocument();
+    // a single session is counted in the singular
     expect(screen.getByTestId('task.details.consumption.quiet')).toHaveTextContent(
-      'CPU not measured · memory not measured',
+      /^CPU not measured · memory not measured · 1 session$/,
     );
   });
 

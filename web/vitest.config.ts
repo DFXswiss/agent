@@ -46,7 +46,7 @@ export default defineConfig({
     ],
     coverage: {
       provider: 'custom',
-      customProviderModule: 'vitest-monocart-coverage',
+      customProviderModule: './e2e/fixtures/coverage-provider.ts',
       include: ['src/**/*.{ts,tsx}'],
       exclude: ['src/**/*.d.ts'],
       thresholds: { 'src/core/**': FULL, 'src/ui/**': FULL },

@@ -190,7 +190,7 @@ class PlacedSource:
     given_up: set[str] = field(default_factory=set)
     """The VMs whose end this daemon began while their row may still say that they run, because the store failed: the
     pass ends one of `OWNED_SCOPES` (`_over`), which nobody else would. Marked before the first look at the store that
-    can fail, and dropped once the VM is held no more (`settle`)."""
+    can fail, and dropped once the VM is held no more (`settle`) or a new VM takes its ID (`_record`)."""
 
     # -- calls -------------------------------------------------------------------------------------------------
 
@@ -298,6 +298,7 @@ class PlacedSource:
                 raise OperationFailed(
                     "timeout", retryable=True, message="Another work VM of the scope started; try again."
                 ) from None
+            self.given_up.discard(placed.id)  # an earlier VM of the ID was given up, and its row is gone
             vms._allocate(placed.id, placed.scope)
         self.known.add(workvm_id)
         self.log(f"runner.workvm placed workvm_id={workvm_id} placement={placement} target={target}")
