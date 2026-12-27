@@ -312,13 +312,21 @@ def images_of(context: Any) -> Path:
     return root
 
 
-def channel_of(context: Any, kept: State) -> archive.Channel | None:
-    """The archive channel of this executor (module docstring, **The channel**), started on its first use; None while
-    it is not set up (`ARCHIVE_LISTEN`, `ARCHIVE_TLS`)."""
+def image_store(context: Any) -> archive.ImageStore:
+    """The executor's images of the VMs (`images_of`), the store its archive channel takes and serves them in."""
+    return archive.ImageStore(images_of(context))
+
+
+def set_up(config: Any) -> bool:
+    """The archive channel is set up (`ARCHIVE_LISTEN`, `ARCHIVE_TLS`)."""
+    return getattr(config, "archive_listen", None) is not None and getattr(config, "archive_tls", None) is not None
+
+
+def channel_of(context: Any, kept: State) -> archive.Channel:
+    """The archive channel of this executor (module docstring, **The channel**), started on its first use; the caller
+    checks that it is set up (`set_up`, `buildseams.channel_ready`)."""
     config = context.config
     if kept.channel is None:
-        if getattr(config, "archive_listen", None) is None or getattr(config, "archive_tls", None) is None:
-            return None  # no channel set up: `configured` announced nothing, so the hub ordered nothing to carry
         identity = context.identity
         devices = device_keys(context)
 
@@ -333,7 +341,7 @@ def channel_of(context: Any, kept: State) -> archive.Channel | None:
             devices=keys,
             spool=builds.Spool(spool_of(context)),
             verify_rule=functools.partial(buildseams.verify, context),
-            images=archive.ImageStore(images_of(context)),
+            images=image_store(context),
             host=archive.signed_host(getattr(config, "archive_url", None)),
         )
         host, port = config.archive_listen
@@ -347,9 +355,9 @@ def channel_of(context: Any, kept: State) -> archive.Channel | None:
 
 def serve(context: Any, kept: State, orders: list[Mapping[str, Any]]) -> None:
     """The archive channel of this executor (`channel_of`), handed the orders of every pass."""
-    channel = channel_of(context, kept)
-    if channel is not None:
-        channel.update(orders)
+    if kept.channel is None and not set_up(context.config):
+        return  # no channel set up: `configured` announced nothing, so the hub ordered nothing to carry
+    channel_of(context, kept).update(orders)
 
 
 async def builds_step(run: Run) -> None:

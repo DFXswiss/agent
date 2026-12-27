@@ -7,14 +7,17 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import io
 import json
 import os
 import ssl
 import time
 import uuid
+from collections.abc import Callable
 from email.message import Message
+from http.server import BaseHTTPRequestHandler
 from pathlib import Path
-from typing import Any
+from typing import IO, Any, cast
 
 import httpx
 import pytest
@@ -319,16 +322,36 @@ def fetch_headers(
     return found
 
 
+def message(values: dict[str, str]) -> Message:
+    found = Message()
+    for name, value in values.items():
+        found[name] = value
+    return found
+
+
+class Request:
+    """The parts of `BaseHTTPRequestHandler` that `serve_image` uses, without a socket."""
+
+    def __init__(self, target: str, headers: dict[str, str]) -> None:
+        self.path, self.headers = target, message(headers)
+        self.status = 0
+        self.sent: dict[str, str] = {}
+        self.wfile = io.BytesIO()
+        self.close_connection = False
+
+    def send_response(self, status: int) -> None:
+        self.status = status
+
+    def send_header(self, name: str, value: str) -> None:
+        self.sent[name] = value
+
+    def end_headers(self) -> None:
+        pass
+
+
 def test_a_fetch_is_signed_by_a_certified_device(tmp_path: Path) -> None:
     served = channel(tmp_path)
     target = f"{archive.IMAGES_PREFIX}{SHA}"
-
-    def message(values: dict[str, str]) -> Message:
-        found = Message()
-        for name, value in values.items():
-            found[name] = value
-        return found
-
     assert served.fetching(message(fetch_headers(target)), target) == DEVICE
     assert served.fetching(message(fetch_headers(target, at=NOW - 120)), target) == DEVICE
     refused = [
@@ -342,6 +365,7 @@ def test_a_fetch_is_signed_by_a_certified_device(tmp_path: Path) -> None:
         {**fetch_headers(target), "Agent-Nonce": "short"},
         {**fetch_headers(target), "Agent-Time": "yesterday"},
         {**fetch_headers(target), "Agent-Signature": "not base64!"},
+        {**fetch_headers(target), "Agent-Signature": signing.b64url_encode(bytes(63))},  # not 64 bytes
         {key: value for key, value in fetch_headers(target).items() if key != "Agent-Nonce"},
     ]
     unknown = str(uuid.UUID(int=7))
@@ -404,6 +428,46 @@ def test_both_ends_of_an_image_over_the_tls_front(tmp_path: Path) -> None:
     finally:
         server.stop()
     assert (tmp_path / "images" / SHA).read_bytes() == DATA
+
+
+def test_an_image_gone_or_unreadable_at_its_opening(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """An image removed between its size and its opening is `image_missing`; any other failure of the disk fails the
+    call as `handle` answers one (`request_invalid`), never as a missing image."""
+    served = channel(tmp_path)
+    target = f"{archive.IMAGES_PREFIX}{SHA}"
+    (tmp_path / "images" / SHA).write_bytes(DATA)
+    served_whole = Request(target, fetch_headers(target))
+    archive.serve_image(served, cast(BaseHTTPRequestHandler, served_whole))
+    assert (served_whole.status, served_whole.wfile.getvalue()) == (200, DATA)
+    cases = (
+        (FileNotFoundError(2, "gone"), 404, archive.IMAGE_MISSING),
+        (PermissionError(13, "denied"), 400, archive.REQUEST_INVALID),
+    )
+    for error, status, code in cases:
+        request = Request(target, fetch_headers(target))
+        with monkeypatch.context() as patched:
+            patched.setattr(Path, "open", opening(error))
+            archive.serve_image(served, cast(BaseHTTPRequestHandler, request))
+        assert (request.status, json.loads(request.wfile.getvalue())) == (status, {"error": code})
+        assert request.close_connection
+
+
+def opening(failure: OSError) -> Callable[..., IO[bytes]]:
+    """`Path.open` that fails with `failure`."""
+
+    def failing(*args: object, **kwargs: object) -> IO[bytes]:
+        del args, kwargs
+        raise failure
+
+    return failing
+
+
+def test_an_image_that_ends_before_its_size_fails_the_copy() -> None:
+    sent: list[bytes] = []
+    archive._copy(io.BytesIO(b"abcdef"), sent.append, 1, 4)
+    assert sent == [b"bcd"]
+    with pytest.raises(OSError, match="ended before its size"):
+        archive._copy(io.BytesIO(b"abc"), sent.append, 0, 5)
 
 
 def test_the_routes_take_the_image_of_the_vms() -> None:

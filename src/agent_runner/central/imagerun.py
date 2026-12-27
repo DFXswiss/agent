@@ -7,7 +7,9 @@ section 4c; `contracts/changes/ML-05.md`; the transfers: `agent_runner.central.a
   (`agent_hub.images.device_state`), and it lists stores and image addresses of an executor only while that executor
   announces `central.images` (`agent_hub.images.store.usable_channel`). No runner announces it yet
   (`agent_runner.sync.ws.features`), so this pass does nothing on any device today, and it starts no archive channel
-  before the desired state names the field and the channel is provisioned (`buildseams.channel_ready`).
+  before the desired state names the field and the channel is provisioned (`buildseams.channel_ready`). Its work on
+  the disk and under the channel's lock runs in a thread (`asyncio.to_thread`), never on the runner's loop: an upload
+  thread holds that lock while it opens, writes and renames a part, and an image removed may be 64 GiB.
 - **The uploads**: the entries of `stores` go to the archive channel (`archive.Channel.update_stores`), which takes the
   image of each entry only from the device the entry names, for its attempt, once that device reported it built, and
   keeps it under its SHA-256 (`archive.ImageStore`).
@@ -27,6 +29,7 @@ section 4c; `contracts/changes/ML-05.md`; the transfers: `agent_runner.central.a
 
 from __future__ import annotations
 
+import asyncio
 import time
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
@@ -111,14 +114,15 @@ async def send(context: Any, kept: Reports, build: str, body: Mapping[str, Any],
     kept.waits.pop(key, None)
 
 
-async def report(context: Any, channel: archive.Channel, stores: list[Mapping[str, Any]]) -> None:
-    """The reports of the stores of this pass (module docstring, **The reports**)."""
+async def report(
+    context: Any, channel: archive.Channel, images: archive.ImageStore, stores: list[Mapping[str, Any]]
+) -> None:
+    """The reports of the stores of this pass (module docstring, **The reports**); the channel's lock and the disk are
+    taken in a thread, never on the runner's loop."""
     kept = reports_of(context)
-    kept.refusals.update(channel.taken_refusals())
+    kept.refusals.update(await asyncio.to_thread(channel.taken_refusals))
     kept.prune({_attempt(store) for store in stores})
-    if channel.images is None:
-        return
-    for build, body in due(channel.images, stores, kept):
+    for build, body in await asyncio.to_thread(due, images, stores, kept):
         await send(context, kept, build, body, clock())
 
 
@@ -139,14 +143,20 @@ async def images_step(run: Run) -> None:
     if not isinstance(section, Mapping) or not role.acting(context, desired):
         existing = buildrun.existing(context)
         if existing is not None and existing.channel is not None:
-            existing.channel.update_stores([])  # no field, no executor: it takes no upload
+            await asyncio.to_thread(existing.channel.update_stores, [])  # no field, no executor: it takes no upload
         return
     if not buildseams.channel_ready(context):
         return  # the channel is not provisioned (`ARCHIVE_URL`, `ARCHIVE_LISTEN`, `ARCHIVE_TLS`): nothing to take
-    channel = buildrun.channel_of(context, buildrun.state_of(context))
-    if channel is None or channel.images is None:
-        return
     stores = [store for store in section.get("stores", []) if isinstance(store, Mapping)]
+    channel, images = await asyncio.to_thread(handed, context, stores)
+    await report(context, channel, images, stores)
+    await asyncio.to_thread(images.keep, kept_images(section, stores), [_attempt(store)[0] for store in stores])
+
+
+def handed(context: Any, stores: list[Mapping[str, Any]]) -> tuple[archive.Channel, archive.ImageStore]:
+    """The channel (started on its first use, `buildrun.channel_of`) handed the stores of this pass, and the store of
+    its images (made on first use); in a thread, since both take the disk and the channel's lock, which its upload
+    threads hold while they open, write and rename a part."""
+    channel = buildrun.channel_of(context, buildrun.state_of(context))
     channel.update_stores(stores)
-    await report(context, channel, stores)
-    channel.images.keep(kept_images(section, stores), [_attempt(store)[0] for store in stores])
+    return channel, buildrun.image_store(context)

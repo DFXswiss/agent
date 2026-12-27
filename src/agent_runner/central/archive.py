@@ -85,12 +85,12 @@ from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
 from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
 
-from agent_core import signing
+from agent_cli.keys import request_text as device_request_text
 from agent_runner.central import builds, handover
 from agent_runner.crypto.encoding import P, b64u_decode, b64u_encode, canonical
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.keys import ed25519_sign, ed25519_verify_b64u
-from agent_runner.sync.http import hub_origin
+from agent_runner.sync.http import SIGNATURE_BYTES, TIME_WINDOW_S, hub_origin, parse_time, sha256_hex
 
 PREFIX = "/archive/v1/builds/"
 IMAGES_PREFIX = "/archive/v1/images/"
@@ -271,6 +271,14 @@ def _one(headers: Message, name: str) -> str:
     """The value of a header the request carries exactly once, else the empty text."""
     values = headers.get_all(name) or []
     return str(values[0]) if len(values) == 1 else ""
+
+
+def _signature(text: str) -> bytes | None:
+    """The 64 bytes of an Ed25519 signature in canonical base64url, else None."""
+    try:
+        return b64u_decode(text, SIGNATURE_BYTES)
+    except CryptoError:
+        return None
 
 
 @dataclass
@@ -583,17 +591,17 @@ class Channel:
         device the executor's verified platform log certifies and a time within the hub's window; else `Refused` with
         `signature_invalid`."""
         key_id, agent_time = _one(headers, "Agent-Key"), _one(headers, "Agent-Time")
-        nonce, given = _one(headers, "Agent-Nonce"), signing.b64url_decode(_one(headers, "Agent-Signature"))
-        match, sent = KEY_ID.fullmatch(key_id), signing.parse_time(agent_time)
+        nonce, given = _one(headers, "Agent-Nonce"), _signature(_one(headers, "Agent-Signature"))
+        match, sent = KEY_ID.fullmatch(key_id), parse_time(agent_time)
         if match is None or sent is None or given is None or NONCE.fullmatch(nonce) is None or self.host is None:
             raise builds.Refused(SIGNATURE_INVALID)
         device = str(uuid.UUID(hex=match.group(1)))
         keys = self.devices(device)
-        if keys is None or abs(sent - self.clock()) > signing.TIME_WINDOW_SECONDS:
+        if keys is None or abs(sent - self.clock()) > TIME_WINDOW_S:
             raise builds.Refused(SIGNATURE_INVALID)
-        text = signing.request_text(key_id, "GET", self.host, target, agent_time, nonce, signing.sha256_hex(b""))
+        text = device_request_text(key_id, "GET", self.host, target, agent_time, nonce, sha256_hex(b""))
         try:
-            Ed25519PublicKey.from_public_bytes(keys.sig).verify(given, text)
+            Ed25519PublicKey.from_public_bytes(keys.sig).verify(given, text.encode("utf-8"))
         except (InvalidSignature, ValueError):
             raise builds.Refused(SIGNATURE_INVALID) from None
         return device
@@ -732,8 +740,11 @@ def serve_image(channel: Channel, request: BaseHTTPRequestHandler) -> None:
     except builds.Refused as refused:
         _refuse(request, refused.code)
         return
-    except OSError:
+    except FileNotFoundError:  # removed between its size and its opening
         _refuse(request, IMAGE_MISSING)
+        return
+    except OSError:  # any other failure of the disk fails the call, as `handle` answers one
+        _refuse(request, REQUEST_INVALID)
         return
     with source:
         request.send_response(206 if partial else 200)

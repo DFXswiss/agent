@@ -4998,7 +4998,7 @@ judges only the newest of each device, the one with the highest `seq`.
       The signature covers the host line of `ARCHIVE_URL`, the request target as received and the SHA-256 of the empty body.
       It answers the whole image (`200`) or one range `Range: bytes=<first>-[<last>]` (`206`); the bytes are not signed, and the device checks size and SHA-256.
     - It keeps the images `vm_images` names `current` or `previous` and those of its stores, and removes every other file of its directory only while the field is there.
-    - Refusals (JSON `{error}`): `403` `signature_invalid`; `404` `image_missing`; `416` `range_invalid`; `400` `request_invalid` (another path, or a body).
+    - Refusals (JSON `{error}`): `403` `signature_invalid`; `404` `image_missing`; `416` `range_invalid`; `400` `request_invalid` (another path, a body, or a failure of the disk other than a missing image).
 
 A valid central executor takes a function once its runner announces the feature of it (`Agent-Features`):
 `requests` (`central.requests`: `GET /v1/me/devices?purpose=` prefers it for every purpose but `request`, §4.1),
