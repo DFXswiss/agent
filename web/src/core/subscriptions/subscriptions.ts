@@ -71,7 +71,7 @@ export const PROVIDERS: Readonly<Record<string, { readonly name: string }>> = {
 export const providerName = (provider: string): string => PROVIDERS[provider]?.name ?? provider;
 
 export interface QuotaWindow {
-  /** `five_hour`, `seven_day`, `weekly:<model>` or `FULLEST`. */
+  /** `five_hour`, `seven_day` or `weekly:<model>`. */
   readonly window: string;
   readonly usedPercent: number;
   /** Unix ms, null when unknown. */

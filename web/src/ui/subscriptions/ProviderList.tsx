@@ -486,7 +486,6 @@ export function Account({
               <Fact name="note">{row.note ?? '—'}</Fact>
               <Fact name="use">{sharing({ t, locale }, row)}</Fact>
               <Fact name="listed">{t(`subscriptions.source.${row.source}`)}</Fact>
-              <Fact name="plan">{row.state ?? '—'}</Fact>
               <Fact name="changed">{row.changedAt === null ? '—' : age(row.changedAt, now)}</Fact>
             </dl>
             {row.source === 'shared' && (

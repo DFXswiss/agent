@@ -14,7 +14,6 @@ import { type AddressOutcome, type OpenedRecord, reloadAfter } from '../../core/
 import {
   listedRows,
   listSubscriptions,
-  opening,
   openSubscriptions,
   type SubscriptionList,
   type SubscriptionRow,
@@ -72,7 +71,7 @@ export function useSubscriptions(hold = false): SubscriptionsState {
       live = false;
       clearInterval(timer);
     };
-  }, [app, round, signal, wanted]);
+  }, [app, round, signal]);
   useEffect(() => {
     if (list === null || hold) return;
     let live = true;
