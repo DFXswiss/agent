@@ -1,12 +1,12 @@
 """U-HUB-prflow parity (timing, ADR-1191): every statement of the job `prflow.parity` stays within 100 ms on each single
 call, on a real PostgreSQL, at a volume above the core repositories' real one.
 
-Seeded: `ENDED` closed pull requests of which `RECENT` ended within the days a pass goes back, `OPEN` open ones, and one
-pull request with nearly as many rows as a statement reads (`parity_store.ROWS`): intents of the hub with their runs
-beside its statuses, changes, reviews with their records, auto-fix orders, GitHub's events, and `HEADS` heads with their
-workflow runs; a task with more
-rows of the coordinator than are read among `AUDIT` other audit rows, and a repository with a long record of
-comparisons.
+Seeded: `ENDED` closed pull requests of which `RECENT` ended within the days a pass goes back, `OPEN` open ones, each
+with a wait for a person that ended and as many earlier pull requests as its text can name, and one pull request with
+nearly as many rows as a statement reads (`parity_store.ROWS`): intents of the hub with their runs beside its statuses,
+changes, reviews with their records, auto-fix orders, GitHub's events, and `HEADS` heads with their workflow runs; a
+task with more rows of the coordinator than are read among `AUDIT` other audit rows, and a repository with a long record
+of comparisons.
 Measured: each of `parity_store.STATEMENTS`, the mirror's position and repository and the trusted workflows the job
 reads as well, and the insert of a day's rows with every list full - every call, never an average.
 """
@@ -24,6 +24,7 @@ import psycopg
 import pytest
 
 from agent_hub.audit.chain import append_audits
+from agent_hub.automerge import holds
 from agent_hub.crypto.ids import uuid7
 from agent_hub.ghmirror import ci
 from agent_hub.ghmirror import runs as mirror_runs
@@ -46,6 +47,7 @@ SEEDED = (
     "hub.core_pull",
     "hub.core_pull_facts",
     "hub.measuring_run",
+    "hub.pull_person_wait",
     "hub.core_pull_intent",
     "hub.core_pull_intent_run",
     "hub.core_pull_change",
@@ -106,9 +108,15 @@ def _seed(database: HubDatabase, clock: FixedClock) -> UUID:
         )
         run(
             "INSERT INTO hub.core_pull_facts (repo_id, number, org_id, head_sha, base_ref, facts, checks_read,"
-            f" built_at, source_read_at) SELECT %s, n, %s, {_sha('n')}, 'develop', '{{\"fork\": false}}', true, %s, %s"
+            f" built_at, source_read_at) SELECT %s, n, %s, {_sha('n')}, 'develop', jsonb_build_object('fork', false,"
+            " 'after_pulls', (SELECT jsonb_agg(k) FROM generate_series(1, %s::integer) k)), true, %s, %s"
             " FROM generate_series(1, %s::integer) n",
-            (repo, ORG, now, now, ENDED + OPEN),
+            (repo, ORG, holds.NUMBERS_MAX, now, now, ENDED + OPEN),
+        )
+        run(
+            "INSERT INTO hub.pull_person_wait (pull_id, org_id, login, set_at, ended_at, ended_by)"
+            " SELECT id, org_id, 'dev-one', %s, %s, gen_random_uuid() FROM hub.core_pull",
+            (now, now),
         )
         run(
             "INSERT INTO hub.measuring_run (id, org_id, repo_id, head, started_by, state, commit_sha, number,"
@@ -249,7 +257,8 @@ def test_every_statement_of_the_comparison_stays_within_100_ms(
     now = clock()
     pull, most = (repo, NUMBER), parity_store.ROWS + 1
     light = [".github/workflows/platform-static.yml", ".github/workflows/platform-pr-check.yml"]
-    heads = [f"{number:040x}" for number in range(parity_store.HEADS)]
+    every = [f"{number:040x}" for number in range(HEADS)]
+    heads = every[: parity_store.HEADS]
     pull_id = writer.execute(parity_store.PULL, pull).fetchall()[0][2]
     back = now - timedelta(days=parity_store.BACK + 1)
     page = parity_store.PAGE
@@ -261,7 +270,7 @@ def test_every_statement_of_the_comparison_stays_within_100_ms(
         ("ended pull requests", parity_store.ENDED, (back, repo, 0, repo, now, page), page),
         ("pull request", parity_store.PULL, pull, 1),
         ("intents", parity_store.INTENTS, (*pull, most), ROWS),
-        ("statuses", parity_store.STATUSES, (*pull, most), ROWS),
+        ("statuses", parity_store.STATUSES, (*pull, every, most), ROWS),
         ("changes", parity_store.CHANGES, (*pull, most), ROWS),
         ("reviews", parity_store.REVIEWS, (*pull, most), ROWS),
         ("tasks", parity_store.TASKS, (*pull, most), ROWS - ROWS // 50 + 1),

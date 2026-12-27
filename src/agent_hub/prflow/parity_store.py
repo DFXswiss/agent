@@ -30,6 +30,7 @@ from __future__ import annotations
 import logging
 from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import replace
 from datetime import UTC, date, datetime, time, timedelta
 from typing import Any, NamedTuple, cast
 from uuid import UUID
@@ -88,12 +89,18 @@ ENDED = (
 PULL = (
     "SELECT p.head_sha, p.responsible_task, p.id, p.base, p.head, r.alias, (SELECT (f.facts ->> 'fork')::boolean"
     " FROM hub.core_pull_facts f WHERE f.repo_id = p.repo_id AND f.number = p.number),"
-    f" {measured.IS_ONE} FROM hub.core_pull p JOIN hub.core_repo r ON r.id = p.repo_id"
-    " WHERE p.repo_id = %s AND p.number = %s"
+    f" {measured.IS_ONE}, ARRAY(SELECT w.ended_at FROM hub.pull_person_wait w WHERE w.pull_id = p.id"
+    " AND w.ended_at IS NOT NULL UNION ALL SELECT e.closed_at FROM hub.core_pull_facts f"
+    " CROSS JOIN LATERAL jsonb_array_elements_text(CASE WHEN jsonb_typeof(f.facts -> 'after_pulls') = 'array'"
+    " THEN f.facts -> 'after_pulls' ELSE '[]'::jsonb END) n"
+    " JOIN hub.core_pull e ON e.repo_id = p.repo_id AND e.number = n::integer"
+    " WHERE f.repo_id = p.repo_id AND f.number = p.number AND e.closed_at IS NOT NULL)"
+    " FROM hub.core_pull p JOIN hub.core_repo r ON r.id = p.repo_id WHERE p.repo_id = %s AND p.number = %s"
 )
-"""The pull request with what the planner decides its route by (`routes.classify`), and whether its head holds the
-results of a measuring run. The facts are those of the newest head they were built for; a pull request never changes its
-fork."""
+"""The pull request with what the planner decides its route by (`routes.classify`), whether its head holds the results
+of a measuring run, and when what it waited for ended: its wait for a person (`agent_hub.personwaits`) and each earlier
+pull request its text names (`agent_hub.automerge.holds`). The facts are those of the newest head they were built for; a
+pull request never changes its fork."""
 INTENTS = (
     "SELECT i.kind, i.head_sha, i.recorded_at, i.mode, i.detail, CASE WHEN i.mode = 'shadow' THEN NULL ELSE"
     " ARRAY(SELECT x.outcome FROM hub.core_pull_intent_run x WHERE x.org_id = i.org_id AND x.key = i.key) END"
@@ -103,10 +110,11 @@ INTENTS = (
 """The intents of a pull request but its statuses, by the index of the repository, number and head."""
 STATUSES = (
     "SELECT n.head_sha, n.recorded_at, n.detail ->> 'description' FROM hub.core_pull_intent n"
-    " WHERE n.repo_id = %s AND n.number = %s AND n.kind = 'status' LIMIT %s"
+    " WHERE n.repo_id = %s AND n.number = %s AND n.kind = 'status' AND n.head_sha = ANY(%s) LIMIT %s"
 )
-"""The recorded statuses: what the planner saw of each head and since when (`parity._views`); those of the day are
-counted as well (`parity.NO_FACT`)."""
+"""The recorded statuses of the heads the day can judge (`touched`), by the index of the repository, number and head:
+what the planner saw of each and since when (`parity._views`). A status stands until the next one of its head, so a time
+alone would leave out the one that stood then; the heads a long-lived pull request left before the day bring none."""
 CHANGES = (
     "SELECT c.kind, c.at, c.from_value, c.to_value FROM hub.core_pull_change c WHERE c.repo_id = %s AND c.number = %s"
     " AND c.kind IN ('head', 'draft', 'mergeable', 'closed', 'merged', 'reopened') ORDER BY c.at, c.id LIMIT %s"
@@ -229,6 +237,19 @@ def _runs(
     return tuple(found)
 
 
+def touched(history: parity.History, since: datetime) -> list[str]:
+    """The heads a case from `since` on can name or be judged by: those the pull request had since then, and those of
+    each row since then."""
+    moves = [change for change in history.changes if change.kind == "head" and change.at >= since]
+    heads = {history.head, parity.head_at(history, since)}
+    heads |= {value for move in moves for value in (move.old, move.new) if value is not None}
+    heads |= {intent.head for intent in history.intents if intent.at >= since}
+    heads |= {review.head for review in history.reviews if review.at >= since}
+    heads |= {head for _, head, at in history.jobs if at >= since}
+    heads |= {run.head for run in history.runs or () if run.ended >= since}
+    return sorted(heads)
+
+
 def _jobs(
     connection: Any, tasks: Sequence[UUID], responsible: UUID | None, number: int, since: datetime
 ) -> tuple[list[tuple[str, str, datetime]], bool, bool]:
@@ -259,7 +280,7 @@ def read(
     """What the hub kept of the pull request (`parity.History`); `TooMany` when a statement does not read it whole.
     `since` is the begin of the compared day, `known` the release chain of every repository (`jobs.chains`)."""
     pull = (repo.id, number)
-    head, responsible, pull_id, base, ref, alias, fork, measuring = connection.execute(PULL, pull).fetchone()
+    head, responsible, pull_id, base, ref, alias, fork, measuring, lifted = connection.execute(PULL, pull).fetchone()
     chain = known.get(repo.full_name.lower()) or known.get(f"alias:{alias}")
     route = None
     if chain is not None and fork is not None:
@@ -267,10 +288,6 @@ def read(
     intents = [
         parity.Intent(row[0], row[1], row[2], row[3], dict(row[4] or {}), frozenset(row[5] or ()))
         for row in _all(connection, INTENTS, pull)
-    ]
-    intents += [
-        parity.Intent("status", row[0], row[1], detail={"description": row[2] or ""})
-        for row in _all(connection, STATUSES, pull)
     ]
     changes = tuple(parity.Change(*row) for row in _all(connection, CHANGES, pull))
     reviews = tuple(parity.Review(*row) for row in _all(connection, REVIEWS, pull))
@@ -290,7 +307,7 @@ def read(
         actors = tuple((row[1] == "converted_to_draft", row[2], row[3]) for row in events if row[1] is not None)
         runs = _runs(connection, mirror, number, sorted(heads), files) if files else ()
     merged = _all(connection, MERGED, (repo.org_id, repo.full_name.lower(), number))
-    return parity.History(
+    history = parity.History(
         head=str(head),
         intents=tuple(intents),
         changes=changes,
@@ -309,7 +326,11 @@ def read(
         actors=actors,
         merged_by=events[0][0] if events else None,
         requests=tuple((str(row[0]), str(row[1])) for row in merged),
+        lifted=tuple(lifted),
     )
+    seen = _all(connection, STATUSES, (*pull, touched(history, since - parity.LEFT_WITHIN)))
+    statuses = [parity.Intent("status", row[0], row[1], detail={"description": row[2] or ""}) for row in seen]
+    return replace(history, intents=(*history.intents, *statuses))
 
 
 def due(next_day: date | None, now: datetime) -> date | None:
