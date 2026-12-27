@@ -151,6 +151,16 @@ The community tables (`community_*`, migration 0014) are specified in `14-commun
 - Table: `org`
   - Columns: `id` PK, `private` bool, `platform_access` bool [P] (true for private orgs created from a platform invitation; else from the latest `org_platform_access` platform-log entry, ADR-026, and without one from the switch `open_platform_access`, ADR-079), `platform_access_grant` bool NULL [P] (the latest `org_platform_access` of the org;
     migration 0023), `default_wg` uuid, `created_by`, `created_at`, `log_head_seq` int, `log_head_hash` text, `rotation_pending` jsonb (list of `{scope,scope_id}`)
+- Table: `org_current_name` **(new, ADR-2813)**
+  - Columns: `org_id` uuid PK (no FK), `unique_name` text NULL UNIQUE CHECK (`^[a-z0-9][a-z0-9-]{0,38}[a-z0-9]$`, not the form of a UUID), `set_by` uuid, `set_at`; FK (`unique_name`,`org_id`) → `org_unique_name` (`name`,`org_id`); writer grants SELECT, INSERT, UPDATE; history trigger `org_current_name_history`
+  - Notes: the unique name links carry in place of the organization's ID (`/o/<name>`), at most one row per organization, none by default and null after a removal, written by `PUT /v1/orgs/{org}/unique-name` (hub migration `20261226234000_org_unique_name`); an admin's change overwrites the row and `hub.keep_row()` keeps the old one.
+    It is part of addresses and readable by the hub, unlike the display name, which stays sealed in the event `org.profile`.
+    It is no column of `org` and does not refer to it: an append to the log holds the row of `org` `FOR UPDATE` and may wait for the global audit lock meanwhile, and a change of the name must not wait for it (ADR-1191).
+- Table: `org_unique_name` [AO] **(new, ADR-2813)**
+  - Columns: `name` text PK CHECK (the form of `org_current_name.unique_name`), `org_id` uuid NOT NULL (no FK, for the same reason), `set_by` uuid, `set_at`; UNIQUE (`name`,`org_id`); index `org_unique_name_org` (`org_id`,`set_at` DESC,`name`)
+  - Notes: every unique name an organization ever had, one row per name at its first use, at most 20 per organization (`agent_hub.orgs.unique_name.MAX_NAMES`).
+    A name belongs to its organization for ever, so an old link never leads to another one: the primary key decides also when two organizations take a name at once, and the current name can only name a row of its own organization.
+    The writer reads and inserts; the triggers `org_unique_name_no_change` and `org_unique_name_no_truncate` refuse every other change.
 - Table: `membership_entry` [AO]
   - Columns: (`org_id`,`seq`) PK, `entry_text` text (canonical JSON of the entry), `entry_hash` text UNIQUE, `type`, `by_id`, `subject_id` NULL, `received_at`
   - Notes: appended under `SELECT … FOR UPDATE` of `org` row
@@ -522,6 +532,8 @@ Size limits from `04-crypto.md` E8.
   - Partial indexes of that migration: `operation_task_asked` on `operation` (`task_id`,`created_at` DESC,`id` DESC) WHERE `state` = `succeeded` AND `type` IN (`human.approval`,`human.question`), and `session_transition_typed` on `session_transition` (`session_id`,`received_at`) WHERE `state` = `working` AND `reason` = `typed_prompt`.
   - Partial indexes of hub migration `20261222232441_attention_inputs_open` (ADR-1191, built concurrently): `pr_link_task_open` on `pr_link` (`task_id`,`created_at`) WHERE `session_id` IS NOT NULL AND `outcome` IS NULL, and `operation_task_running` on `operation` (`task_id`,`created_at` DESC,`id` DESC) WHERE `state` IN (`accepted`,`executing`).
     The refresh asks for one row of each in that order, so neither lookup scans the table however few tasks hold most rows.
+  - Partial index `task_attention_step` (`ref_id`,`since`,`task_id`) WHERE `reason` = `assigned` (ADR-2911, hub migration `20261226140000_open_steps`): the open steps of a person across organizations, read by `GET /v1/me/open-steps`.
+    The migration also removes the records of open requests derived otherwise before, which `attention.backfill` derives again.
   - Notes: projection, ADR-076 (KOR-39); derived from task, session and operation metadata; written by `agent_hub.attention.store.refresh`, and by `agent_hub.attention.store.announce`, which only raises `updated_at` and resends the record after a change of the task's chosen device (contracts/changes/ATTENTION-STATE.md); exported with the org
   - Column `count_xid` bigint NULL (ADR-108 section 1b, #2196, hub migration `20261223094944_task_counts_kept`): the transaction that last inserted the record or changed its `category`, `reason` or `since`, set by the trigger `task_attention_count_mark` before the row is written; the trigger `task_attention_count_unmark` marks the task of a deleted record.
     The partial index `task_attention_count_xid` (`count_xid`) WHERE `count_xid` IS NOT NULL (migration `20261223094946_task_counts_kept_index`, built concurrently) reads the records marked since the watermark of the kept counts.
@@ -2776,11 +2788,13 @@ may only read and insert; 08-monitoring.md section 4.1).
     `hub.prune_audit_reads(seqs)` (owner rights, granted to nobody) sets the setting for its own DELETE and refuses to run once the anchor exists; the writer has no DELETE right on `audit`.
     From the anchor on the chain is gapless as above; before it the kept rows are those the anchor sealed (`agent_hub.audit.anchor`).
 - Table: `audit_read_wait`
-  - Columns: `id` bigint identity PK, the columns of `audit` without `seq`, `prev_hash` and `hash` (`action` only `read.*`, `audit.repeat`, `org.pull_overview`, `device.launcher_order`, `pr.release_approval`, or `request.write` and `request.refused` whose detail names exactly the method and route of one of `readwait.ROUTES`), `chained_seq` bigint NULL UNIQUE
+  - Columns: `id` bigint identity PK, the columns of `audit` without `seq`, `prev_hash` and `hash`, `chained_seq` bigint NULL UNIQUE.
+    `action` is only `read.*`, `audit.repeat`, `org.pull_overview`, `org.unique_name`, `github.head_read_installation`, `device.launcher_order`, `pr.release_approval`, or `request.write` and `request.refused` whose detail names exactly the method and route of one of `readwait.ROUTES`
   - Notes: the first row of a read's read-log key while another transaction holds the global audit lock (ADR-063 §3 amendment of 2026-12-18, ADR-1191, `agent_hub.audit.readwait`, migration `20261218173012_audit_read_wait`), and the read log's `audit.repeat` row its sweeper cannot append at once (amendment of 2026-12-19, migration `20261219160000_audit_read_wait_repeat`).
     The read's own transaction stores the prepared row (acting agent and placement filled in) and commits before the answer leaves, so the read never waits for a writer of the chain; when the lock is free the read is appended to `audit` at once as before and no row is stored here.
-    One write route takes the same way for its rows, proposed for the owner's decision (ADR-1191 V51, migration `20261221090500_audit_wait_writes`, index `audit_read_wait_open_action` of `20261221094500_audit_wait_open_action`, built concurrently).
+    The write routes of `readwait.ROUTES` take the same way for their rows; the first one was proposed for the owner's decision (ADR-1191 V51, migration `20261221090500_audit_wait_writes`, index `audit_read_wait_open_action` of `20261221094500_audit_wait_open_action`, built concurrently).
     `PUT /v1/orgs/{org}/pull-overview` stores its `org.pull_overview` in the save's transaction, behind any row of its organization that still waits, and the write log's first row of a key of that route.
+    `PUT /v1/orgs/{org}/unique-name` does the same with its row `org.unique_name` (ADR-2813, `readwait.UNIQUE_NAME_ROUTE`, migration `20261226234000_org_unique_name`).
     The minimal VM launcher takes the same way (ADR-2020, ML-03, migrations `20261222201830_launcher_orders` and `20261222201831_audit_wait_open_target`, index `audit_read_wait_open_target` (`action`,`target_id`) WHERE `chained_seq` IS NULL, built concurrently).
     Every row `device.launcher_order` is stored in its writer's transaction behind any waiting row of the same order (`readwait.record_targeted`), and so is the write log's first row of a key of `POST /v1/device/launcher/orders/{id}/result` and `POST /v1/device/launcher/report`.
     The five routes of a placed CI check (`POST /v1/device/ci-placements`, `/room`, `/poll`, `/cancel`, `/report`, ML-20, migration `20261222210500_audit_wait_ci_placement`, whose check is the union of develop's launcher check and these routes) store the write log's first row of a key here the same way; they write no row of their own.
@@ -2960,6 +2974,7 @@ overwritten by their next change, `20261211180655_workflows`), `task` again (tri
 w `status_id`, `resolution_id`: also overwritten by the row's trigger and by a change of configuration),
 `org_task_handling` (ADR-1012 §4: overwritten by an admin's next change, `20261212092241_task_handling`),
 `core_pull_overview` (ADR-1516 §1: overwritten by an admin's next change, `20261217195912_pull_overview`),
+`org_current_name` (ADR-2813: overwritten by an admin's next change, `20261226234000_org_unique_name`),
 `issue_type`, `topic_type`, `task_key` (ADR-906 §2: an own type archived, a type of a topic hidden, a key ended,
 `20261212172315_issue_types`), `task` again (trigger `task_history_tree`, w `issue_type`, `type_id`, `parent_id`,
 `color`, `topic_id`: also changed by the row's triggers - a sub-task follows its parent's topic, a colour stays only on
@@ -3213,7 +3228,7 @@ wipe never changes the identity (legacy rule).
     Since #2335 `reasons` becomes the rule the runner stored with the start the guest acknowledged (`session_question_attempt`), only an attempt of the form the acknowledgement has: a guest with the change `WORK-THROUGH-HANDOVER` names that start's attempt, a guest with `WORK-THROUGH-ACCEPTED` alone names a rule, an older guest names neither.
     `pending` stays only while a start prepared later is still outstanding; it is never promoted by itself, and an acknowledgement that matches no outstanding attempt in its form changes nothing and is logged (`runner.rules question_ack_unmatched`).
     A record that names neither acknowledges the newest outstanding attempt only when that one is of the form `none` (a documented limit of a guest with `WORK-THROUGH` alone: a lost answer followed by a changed retry can promote the newer rule, in both directions).
-    The pre-check of `human.question`, `human.approval` and `person.request` (`agent_runner.rules.questions.check`) refuses a question whose `reason` is none of these reasons and checks nothing for a session with NULL or without a row; the row holds no content of the session.
+    The pre-check of `person.request` (`agent_runner.rules.questions.check`) refuses an open step whose `reason` is none of these reasons and checks no reason for a session with NULL or without a row; it refuses `human.question` and `human.approval` whatever the row says (ADR-2911); the row holds no content of the session.
 - Table: `session_turn` (#2310, runner migration `20261223165530_session_turn`)
   - Columns: `session_id` uuid PK, `turn` bigint CHECK >= 1, `updated_at` timestamptz default `now()`
   - Notes: per main session of this device, the number of prompts the guest accepted (`prompt_accepted`, typed text and platform prompts included); `session.stopped_early` names it as `turn`, and the delivery of an early-stop continuation hands it only while the session is still at that turn.

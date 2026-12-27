@@ -327,8 +327,9 @@ def test_refused_vms_without_a_device_cost_one_try(scene: Moves, monkeypatch: py
 def test_one_pass_places_a_bounded_number_and_the_next_one_goes_on(
     scene: Moves, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """The bound holds for the whole pass, also over VMs of two sizes, which `store.waiting` counts apart."""
     monkeypatch.setattr(place, "PER_PASS", 1)
-    run_of(scene, vm(4, UNIT), vm(4, OTHER))
+    run_of(scene, vm(4, UNIT), vm(2, OTHER))
     assert [placed(scene), placed(scene), placed(scene)] == [1, 1, 0]
 
 

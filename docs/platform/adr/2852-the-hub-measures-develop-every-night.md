@@ -2,7 +2,7 @@
 
 Status: Accepted (2026-12-26), on the owner's order of that day.
 It amends points 1 and 2 of [ADR-2559](2559-releases-need-fresh-results-of-the-heavy-tests.md): the measuring run is the one start of heavy tests without a person's order for each time; no push, pull request, label or workflow starts one.
-Built in steps: the state of a run, its start and stop by hand, the placement of its VMs and its pull request are there; the entries of the repositories, the page and the nightly start follow in pull requests of their own.
+Built in steps: the state of a run, its start and stop by hand, the placement of its VMs, the program they run and its pull request are there; the entries of the repositories, the page and the nightly start follow in pull requests of their own.
 
 - [KONZEPT](../KONZEPT.md): [E-66](../KONZEPT.md#e-66), [E-67](../KONZEPT.md#e-67), [E-76](../KONZEPT.md#e-76), [E-87](../KONZEPT.md#e-87), [E-88](../KONZEPT.md#e-88)
 - Deviates from DESIGN.md: no
