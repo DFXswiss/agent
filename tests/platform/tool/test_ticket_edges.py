@@ -50,6 +50,9 @@ class Hub:
         found: dict[str, Any] = self.answer(method, path, body)
         return found
 
+    def unique_name(self, _org: str) -> None:
+        """No unique name: the links carry the organization's ID."""
+
     def keys(self, _org: str) -> None:
         """No keys: the tests that read events open them themselves."""
         return None

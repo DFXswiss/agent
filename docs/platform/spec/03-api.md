@@ -316,7 +316,9 @@ The hub is operated as exactly one process
     Rule E-40, [ADR-102](../adr/102-stay-signed-in.md)
 - Endpoint: `GET /v1/me`
   - Right: user
-  - Request → Response: → `{user_id,identity:{kem_pub,sig_pub},settings,orgs:[{org_id,role,private,default_wg,log_head:{seq,hash}}],platform_roles,unread_notifications,passkeys:[{credential_id,created_at,last_used_at,prf_seen}],cred_holders:{epoch,devices},access_decisions:{pending,oldest_requested_at,failed}}`
+  - Request → Response: → `{user_id,identity:{kem_pub,sig_pub},settings,orgs:[{org_id,role,private,default_wg,log_head:{seq,hash},unique_name,former_names}],platform_roles,unread_notifications,passkeys:[{credential_id,created_at,last_used_at,prf_seen}],cred_holders:{epoch,devices},access_decisions:{pending,oldest_requested_at,failed}}`
+  - `orgs[].unique_name`: the name links carry in place of the organization's ID, null without one; `orgs[].former_names`: every other name it ever had, the one first used last first ([ADR-2813](../adr/2813-unique-name-of-an-organization.md)); both are always there.
+    This is the only answer that resolves a name, and only for the caller's own organizations: a client looks the first segment after `/o/` up here, and a name it does not find is an unknown organization, whether another one has it or nobody.
   - `cred_holders`: the devices holding a wrap of the user's current `CK` epoch (KOR-04).
   - `cred_holders` names IDs only.
   - `access_decisions`: the model access decisions concerning the user's live sessions that the hub makes right after the answers of the changes and has not made yet, the time of the oldest one's change and how many failed and wait for their next try (ADR-1191 section 4, `agent_hub.models.pending`)
@@ -576,6 +578,15 @@ The platform never writes an allowed-signers list: a retired key's line is remov
   - Privacy: the times of a credential or a session tell when a person was active anywhere on the platform, so they are given only for the reader's own account; for every other member they are null and `restricted` names `times`.
     `registered_at` is given for the own account and for an account registered with an invitation of this organization, else null with `registered_at` in `restricted`.
     No credential, key, session or pairing ID, no address and no token is in the answer; the items are numbered per member in the order they were set up.
+- Endpoint: `PUT /v1/orgs/{org}/unique-name` **([ADR-2813](../adr/2813-unique-name-of-an-organization.md))**
+  - Right: org:admin, checked in the transaction of the change, and again once the name's row is locked; an agent of an admin like the admin
+    A right that ended while the request waited for another change of the name is `403 forbidden`, and nothing of the request is kept.
+  - Request → Response: `{unique_name}` (a text, or null to remove the current name) → `{org_id,unique_name,former_names}` as in `GET /v1/me`; `{org}` is always the ID
+  - Form: `A` to `Z` are lowered, then the name is 2 to 40 characters of `a` to `z`, `0` to `9` and `-`, neither first nor last a `-`, and never the form of a UUID; anything else is `400 params_invalid` at `/unique_name`, never repaired (no trimming).
+  - `409 conflict` with `{"reason":"name_taken"}`: another organization has or had the name; a name is never given to a second organization.
+  - `409 conflict` with `{"reason":"names_limit"}`: a new name beyond 20 different ones over time, decided before any name of another organization is looked at; one of its own former names an organization may always take again.
+  - The current name again writes nothing; every change writes the audit row `org.unique_name` (`before`, `after`) in the same transaction and sends the frame `org` (section 5) after the commit.
+  - The change waits neither for an append to the organization's log, which holds the row of `hub.org`, nor for any holder of the global audit lock, only for another change of a name that is being committed: its audit row and the write log's first row of a key of this route take the way of `PUT /v1/orgs/{org}/pull-overview` (`hub.audit_read_wait`, ADR-1191 V51).
 - Endpoint: `POST /v1/orgs/{org}/log`
   - Right: per entry type (`04-crypto.md` §4.7)
   - Request → Response: `{expected_seq,entries[],wraps[],events[],session_vm_cpus?}` (`expected_seq` = the `seq` of the first entry in the batch = current head + 1) → `{head}`; atomic;
@@ -710,9 +721,9 @@ The platform never writes an allowed-signers list: a retired key's line is remov
     The same key with the same fields answers the first request unchanged; the requesting person or an admin cancels (a queued request ends at once; a running one, and a queued one that waits in its base's merge queue, is marked `cancel_requested`); audit `pr.merge_request {event, origin, state, reason, attempts}`; read audit `read.workgroup.merge_requests`.
     A refused request names every blocker in `blockers`, `[{code, text}]` in the order of the assessment, null otherwise ([ADR-1822](../adr/1822-an-authorized-agent-tells-the-hub-to-merge-now.md); the agent tool's `pr merge` asks and follows in one step)
     Since ADR-1821 a request into `main` of `dfxswiss/agent` is refused `403 forbidden` reason `release_approval_required`, whoever asks and whatever grant they hold: only its release approval orders it (next endpoint).
-- Endpoint: `GET /v1/workgroups/{wg}/ci-starts?repo=&number=&before=` / `POST /v1/workgroups/{wg}/ci-starts` **(docs/platform/pull-request-records.md "The comments end"; only while the switch `ci_start_action` is on)**
+- Endpoint: `GET /v1/workgroups/{wg}/ci-starts?repo=&number=&before=&limit=` / `POST /v1/workgroups/{wg}/ci-starts` **(docs/platform/pull-request-records.md "The comments end"; only while the switch `ci_start_action` is on)**
   - Right: wg:read / wg:write
-  - Request → Response: → `{starts:[ci_start], cut}` (a page of 20 of the pull request, newest first; `before` a start of the page before, the next page ends before it, another value `400 request_invalid`) / `{repo, number, head_sha, checks}` → `ci_start`.
+  - Request → Response: → `{starts:[ci_start], cut, total}` (a page of the pull request, newest first, `limit` 1 to 50, 20 without it; `before` a start of the page before, the next page ends before it; another value of either `400 request_invalid`; `total` the starts of every page, at most 10,001, which means more than 10,000) / `{repo, number, head_sha, checks}` → `ci_start`.
     `ci_start` is `{id, repo, number, head_sha, checks, actor_id, state, reason, created_at, ended_at, device_id}`: a start of the checks `checks` of exactly `head_sha`, 0-20 names of `.agent/ci.json`, light or heavy, none for every heavy check.
     It starts them as the comment `/agent-ci run <head sha> [<check> ...]` does (ADR-889 section 2 point 5); the hub stores it `open` and answers at once (`hub.ci_start`).
     Refusals: `403 forbidden` without write rights; a session `403 mode_needs_instruction`; `404 not_found` for a pull request of a repository the organization does not keep and coordinate, or one no task of the workgroup is linked to.
@@ -4034,6 +4045,7 @@ row a reader does not see.
     Since ADR-1191 V51 it also includes the waiting audit rows of `PUT /v1/orgs/{org}/pull-overview` (its `org.pull_overview` and its write log's `request.write` and `request.refused`).
     Since the ADR-063 amendment of 2026-12-25 it also includes those of the write log for the pieces of a checkpoint and of an attachment (`readwait.PIECE_ROUTES`).
     Since ADR-1191 V23 and V66 it also includes those of the write log for a work start and for a placed test run's report and cancel (`readwait.WORK_START_ROUTES`).
+    Since ADR-2813 it also includes those of `PUT /v1/orgs/{org}/unique-name` (its `org.unique_name` and the same two of its write log).
     `readwait.ROUTES` names every write route whose rows wait there.
     `waiting` is counted up to 10,000 (`readwait.STATUS_LIMIT`) and `more` is true when more wait, so the statement reads at most 10,001 waiting rows however many wait; `oldest_at` is the `at` of the oldest of them: a read's time, or for a repeat row the end of its window.
     Like `head`, `reads_waiting` covers the whole chain of the hub, the reads of every organization: a count and a time, no row and no organization of another.
@@ -5144,22 +5156,30 @@ Every read is the caller's (ADR-1035 amendment 1): the pull requests the caller 
     records, so a blocker both runs name counts once in each, and the merge condition reads only whether it is above 0.
     The records are those of the `head_sha` of the same answer, the head the route's own read returned: a push that
     moves the head between the two reads never mixes the records of the new head into the answer of the old one.
-- Method and path: `GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}/records?before` **(pull request records, switch `pull_records`)**
+- Method and path: `GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}/records?before&limit&heads` **(pull request records, switch `pull_records`)**
   - Auth, right: browser, `org:member`, members only also for a public repository (read resource `org.pull_records`; histogram label `records`)
-  - Answer: `{records:[pull_record], next}` the records of the pull request, newest first, 50 a page; three rows by key and one range of `pull_record_by_pull`.
+  - Answer: `{records:[pull_record], next, total}` the records of the pull request, newest first, `limit` a page (1 to 50, 50 without it, anything else `400 request_invalid` at `/limit`); three rows by key, one range of `pull_record_by_pull` for the page and one for the total.
+    `total` counts the records of every page, at most 10,001 of them, which means more than 10,000 (absent from an older hub).
     The `review` of a review record names `automerge_class`, the auto-merge class the review confirms, null for none (absent from a hub before `limits.api` 14).
+  - `heads=earlier` answers only the records of the other heads than the pull request's current one, and `total` counts only those; without it every head, any other value `400 request_invalid` at `/heads`.
+    Its page is the same range, passing over the records of the current head, and its total reads two bounded ranges of `pull_record_head`, the heads below and above the current one (outside the core repositories of `pull_record_outside_head`).
   - `before` is the `next` of the page before: `<time>,<id>` of its last record, any other form `400 request_invalid` at `/before`.
     The time has microseconds (`YYYY-MM-DDTHH:MM:SS.ffffffZ`), the exact stored time the range compares, so a record of the same millisecond is never skipped.
   - An unknown pull request, or one of another organization, is `404 not_found`.
-  - While `pull_records_all_repositories` is on as well, a pull request of a repository the organization does not list at all is read through its row of `hub.pull_record_pull` (`pull_record_pull_key`, one row by key, then one range of `pull_record_outside_by_pull`); a repository listed for the overview only, also one whose row from before is kept, and one without a row stay `404 not_found`.
+  - While `pull_records_all_repositories` is on as well, a pull request of a repository the organization does not list at all is read through its row of `hub.pull_record_pull`: one row by key (`pull_record_pull_key`), then one range of `pull_record_outside_by_pull` for the page and one for the total.
+    A repository listed for the overview only, also one whose row from before is kept, and one without a row stay `404 not_found`.
     The first page of such a pull request adds `pull` (`api/objects.json#/$defs/pull_record_pull`): `owner/name` in lower case, number, `head_sha`, `task_id`, `counts` (`open_blockers`, `todos_left`) and its times.
     It adds `head_records` as well: the review record of each run and the newest record of every other kind at that head, at most 8, whatever page of the history holds them (one bounded range of `pull_record_outside_head` each).
     A later page and a core repository's answer carry neither `pull` nor `head_records`.
     With that switch off such a pull request is `404 not_found`, as before.
   - With the switch off it answers as an unknown route.
-- Method and path: `GET /v1/orgs/{org}/records/{record}/findings` **(pull request records, switch `pull_records`)**
+- Method and path: `GET /v1/orgs/{org}/records/{record}/findings?after&limit&order` **(pull request records, switch `pull_records`)**
   - Auth, right: browser, `org:member`, members only also for a public repository (read resource `org.pull_record_findings`; histogram label `findings`)
-  - Answer: `{record, findings:[{record_id, position, class, harm, todo_id}]}` the record and its findings by position, at most 50; a record of another organization, or of a repository the hub no longer lists or does not coordinate (the repositories of the route `…/records`), `404 not_found`; three rows by key and one range of the key of `hub.pull_finding`
+  - Answer: `{record, findings:[{record_id, position, class, harm, todo_id}], next, total}` the record and its findings by position, `limit` a page (1 to 50, 50 without it, the most a record has); three rows by key and one range of the key of `hub.pull_finding`.
+    A record of another organization, or of a repository the hub no longer lists or does not coordinate (the repositories of the route `…/records`), is `404 not_found`.
+  - `order=class` answers the merge blockers first, then the to-dos and the hints, each by position; `order=position` is the order without it.
+    `after` is the `next` of the page before under the same `order`, the position of its last finding, and `next` is null at the end; `total` counts the findings of the record (`next` and `total` absent from an older hub).
+    A `limit`, an `order` or an `after` of another form, also an `after` that is the position of no finding of the record, is `400 request_invalid` at its name.
   - With the switch off it answers as an unknown route.
 - Method and path: `GET /v1/orgs/{org}/pulls/ignores` **(ADR-1035 amendment 1)**
   - Auth, right: browser, `org:member`
@@ -5372,6 +5392,8 @@ A refused client waits the
   - Data: operation row after a change
 - Frame: `log`
   - Data: `{org_id,head}`
+- Frame: `org`
+  - Data: `{org_id}`: the unique name of the organization changed (ADR-2813), to its browsers after the commit; content-free, the client reads `GET /v1/me` again
 - Frame: `wraps`
   - Data: `{}` (new wraps for me; pull `GET /v1/wraps`)
 - Frame: `notification`
@@ -5513,6 +5535,8 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     `review2_models:{<base>:<model>}` (ADR-1882) – the hub's decision of the Review 2 model of each base of the approval policy that names a preferred one; the device's gates take it, and without it for such a base they refuse with `decision_missing review2_models`.
     `review2_fallbacks:{<task_id>:{reason,model,preferred,at}}` (ADR-1882 amendment of 2026-12-23) – per task of the device's sessions whose Review 2 fell back to the base's `review2_model`, the newest reason (`logs_read`, `credential`, `quota`, `start_failed`, `no_device`), the model the reviewer ran on, the preferred model and the time; visible only, no gate of the device reads it.
     `review2_task_models:{<task_id>:{<preferred>:<model>}}` (ADR-1882 second amendment of 2026-12-23) – per task of the device's sessions none of whose accesses can start a preferred Review 2 model in effect, the base's `review2_model` the hub decided for the task's pull requests; `github.get_pull_request` of a session of the task names it as `review2_model`.
+    `org_names?:[{org_id,unique_name,former_names}]` ([ADR-2813](../adr/2813-unique-name-of-an-organization.md)) – the names of the organizations whose content the device reads (`device:org`) and that have or had one, as in `GET /v1/me`; left out while there is none.
+    The runner's CI controller puts the current name, or the ID after a removal, in place of the organization its configured task link names (`16-ci-runners.md` §18); without the field the link stays as configured.
     `mac_bookings:[{booking_id,wg_id,minimum_hours,minimum_until,ends_at,holder_session_id,holder_seq}]` – only while the switch `mac_booking` is on (ADR-1106): the live bookings of a dedicated Mac whose box is in this device's stock.
     The runner books a box for a member's booking that has none, gives the Mac to the holder whose `holder_seq` is above the one it carried out, ends a booked Mac at `ends_at`, never before `minimum_until`, and one the list no longer names once its minimum period passed.
     A booking a member cancelled while it waited for its box is no longer listed: the runner books no box for it, and a box it already handed to the holder before the cancel reached it stays until its minimum period passed and is charged at the Mac hour as a Mac of no booking (`12-billing.md` §4).
