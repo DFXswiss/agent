@@ -79,8 +79,8 @@ def refusal(criteria: MergeCriteria, separate: bool, facts: Facts) -> str | None
     if criteria.github_approvals > len(facts.approvals):
         return (
             f"{criteria.github_approvals} approving GitHub review(s) of this head are required, {len(facts.approvals)}"
-            " found. Record an open step with person.request and the reason reserved_approval: a person approves the"
-            " pull request at GitHub."
+            " found, and a session gives none. Finish everything else and say in your answer that you did not merge it,"
+            " and why."
         )
     return None
 

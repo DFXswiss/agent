@@ -5,9 +5,8 @@
   ancestor`, `=======`, `>>>>>>> base (…)`) and lists every conflict with its kind; `up_to_date` means nothing to do.
   It refuses uncommitted changes in that directory (`workspace_dirty`): commit and push the changes that are
   yours first.
-  `discard: true` drops them for good, so use it only after an approval: the main session records an open step
-  (`person.request`) with the reason `reserved_approval` and waits for the person's written approval, as the
-  entry of `person.request` says; a subagent reports it to its main agent.
+  `discard: true` drops them for good, so use it only when every named file is your own change and the task no longer
+  needs it.
   Resolve every conflict, then request `github.commit` with `"merge": true` (never with `paths`) and push that commit
   to the same branch.
   A conflict without markers (`binary`, `modify_delete`, `type`, `mode`, `protected`) and every
@@ -18,7 +17,6 @@
   normal commit while a prepared merge is not pushed is `merge_pending`.
   Do not merge or close the pull request unless
   your instruction asks for it; a resolution you are unsure of you decide by section "Work your task through to the
-  end" and record in the pull request; only what would change the core the person decided is for a
-  person: the main session records an open step (`person.request`) with the reason `order_conflict`, a subagent
-  reports it to its main agent:
+  end" and record in the pull request; where the sides exclude each other, keep what the newest order of a
+  person decided:
   `{"type": "github.merge_base", "params": {"repo": "example-org/example-repo", "number": 42}}`

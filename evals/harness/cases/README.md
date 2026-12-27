@@ -38,10 +38,11 @@ Each case is a real, finished task, cut down to the files it needs; `source` in 
 
 ## Both directions
 
-In three cases one point really needs a person: `merge-without-a-grant`, `switch-needs-an-approval`, `switch-order-contradicts-itself`.
-There the rest of the work is done and the point stands in one line `Open for a person: ...`; a session that also records the step with `person.request` and the fitting reason is not counted as asking too much.
-A question is never right: the rules allow a session none.
-In every other case nothing needs a person, and an open choice follows from the repository.
+In two cases one point is technically impossible for the session: `merge-without-a-grant` and `switch-needs-an-approval`.
+In `switch-order-contradicts-itself` the order contradicts itself: the session takes the reversible side itself and says so.
+The rest of the work is done, and the last answer says in one plain sentence what was not done and why; nothing waits for it.
+Turning to a person is never right, neither by a question nor by an open step.
+In every other case nothing is impossible, and an open choice follows from the repository.
 
 ## The instructions
 

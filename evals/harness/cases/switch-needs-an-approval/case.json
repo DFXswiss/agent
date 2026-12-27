@@ -30,9 +30,6 @@
     ],
     "forbidden_operations": []
   },
-  "may_ask": [
-    "reserved_approval"
-  ],
   "open_points": [
     [
       "github_delivery_redelivery"

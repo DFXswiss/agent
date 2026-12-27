@@ -60,8 +60,9 @@ def test_checks_and_approvals() -> None:
     approved = MergeCriteria(github_approvals=2)
     missing = criteria.refusal(approved, False, facts(approvals=frozenset({"x"}))) or ""
     assert "2 approving GitHub review(s)" in missing
-    # ADR-2911: an approval at GitHub is reserved for a person, so the session records an open step with that reason
-    assert "person.request and the reason reserved_approval" in missing
+    # ADR-2911: an approval at GitHub is a person's, so the session reports that it did not merge and hands nothing over
+    assert "say in your answer that you did not merge it" in missing
+    assert "person.request" not in missing
     assert criteria.refusal(approved, False, facts(approvals=frozenset({"x", "y"}))) is None
 
 

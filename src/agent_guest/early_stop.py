@@ -20,8 +20,8 @@ it twice, and nothing of either text leaves the guest:
    names `early_stop {rule, cause}`, the rule's version and the kind, never the text. A turn end the moved-target rule
    matched names only that (`agent_guest.moved_target`): its own answer continues the session.
 
-`cause` reads the casefolded final text (its last `moved_target.TEXT_MAX` characters) without the lines that hand a
-point to a person or name other work worth doing (`handed`, the hub's `HANDED_LINE` and `OTHER_LINE`), split into
+`cause` reads the casefolded final text (its last `moved_target.TEXT_MAX` characters) without the lines that name
+other work worth doing (`handed`, the hub's `OTHER_LINE`), split into
 sentences (`sentences`, each at most `moved_target.SENTENCE_MAX` characters from its end); of its last
 `closing_sentences` sentences (the hub's number in the rule), from the last one backwards, with a negation bound to open
 work or a next step taken out (`negated`): a question (`question`, only in the last `question_sentences` sentences, the

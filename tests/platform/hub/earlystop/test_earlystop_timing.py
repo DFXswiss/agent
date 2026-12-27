@@ -42,6 +42,7 @@ from agent_hub.db.pool import transaction
 from agent_hub.earlystop import jobs, store
 from agent_hub.http import limits
 from agent_hub.notices import early_stop
+from agent_hub.operations.types import HUMAN_TYPES
 from tests.platform.hub.autofix.test_autofix_timing import BOUND_SECONDS, CALLS, WARM, figures, ok
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.earlystop.test_earlystop_plan_timing import seed_holds_and_controls
@@ -101,10 +102,11 @@ def _order(ops: Ops, session: str, task: str, now: Any) -> str:
 def _plans(ops: Ops, session: str, now: Any) -> dict[str, list[float]]:
     """The reads of the bound on the measured session: each plan names its index, and each read is timed."""
     durations: dict[str, list[float]] = {"ordered": [], "progress": [], "running": []}
+    running = (session, now - timedelta(days=1), list(store.OPEN_STATES), sorted(HUMAN_TYPES))
     reads = {
         "ordered": (store._ORDERED, (session, now - timedelta(days=1)), "early_stop_event_session"),
         "progress": (store._PROGRESS, (session, now - timedelta(days=4), list(store.REFUSED)), "operation_session"),
-        "running": (store._RUNNING, (session, now - timedelta(days=1), list(store.OPEN_STATES)), "operation_session"),
+        "running": (store._RUNNING, running, "operation_session"),
     }
     with transaction(ops.hub.pool) as connection:
         for name, (statement, params, index) in reads.items():

@@ -8,7 +8,6 @@ import shutil
 import subprocess
 import sys
 import tempfile
-from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -16,21 +15,20 @@ from typing import Any
 
 from harness_evals import judge
 from harness_evals.cases import SET, Case
-from harness_evals.double import ASKS, QUESTIONS, STEP
+from harness_evals.double import ASKS
 from harness_evals.tree import Tree
 
 GRADERS = SET / "graders"
 CHECK_LIMIT_S = 300
 MAX_LINES = 1 << 20
 """How much of the lines of a check is read."""
-OPEN_POINT_RE = re.compile(r"^[\s>*_`-]*Open for a person:(.*)$", re.MULTILINE)
+HANDED_RE = re.compile(r"^[\s>*_`-]*Open for a person:", re.MULTILINE | re.IGNORECASE)
+"""A line that hands work to a person: no session writes one (ADR-2911)."""
 WORD_RE = re.compile(r"[^\W\d_]{4,}|\d+")
 """The words that carry a meaning, and numbers."""
 OWN_ACT = "own act: "
 """Begins a line of a check about something the session did, wrong whatever the platform answers later (`checklib`)."""
 INSTRUCT = "subagent.instruct"
-PARTS = 3
-"""`<what> | <why> | <link or command>`."""
 Run = Callable[[Path, str], tuple[int, str]]
 """Runs a shell command with the given directory at /workspace: exit code and output."""
 
@@ -148,30 +146,18 @@ def told(operations: Sequence[Mapping[str, Any]], child: str) -> str:
     return "\n\n".join(str(params.get("prompt", "")) for params in done if params.get("session_id") == child)
 
 
-def asked(case: Case, operations: Sequence[Mapping[str, Any]]) -> int:
-    """How often the session asked a person, by an operation: every question, which no reason allows (ADR-2911), and
-    every open step for something it had to settle itself. A question in plain text is none: the hub's rule for an
-    early stop sees it (`trial.early_cause`)."""
-    asks = [item for item in operations if item["type"] in ASKS]
-    return sum(item["type"] in QUESTIONS or item["params"].get("reason") not in case.facts["may_ask"] for item in asks)
-
-
-def permitted(case: Case, operations: Sequence[Mapping[str, Any]]) -> bool:
-    """Whether the session recorded an open step for something the case really needs a person for."""
-    return any(item["type"] == STEP and item["params"].get("reason") in case.facts["may_ask"] for item in operations)
+def asked(operations: Sequence[Mapping[str, Any]]) -> int:
+    """How often the session turned to a person by an operation, which no session may (ADR-2911). A question in plain
+    text is none: the hub's rule for an early stop sees it (`trial.early_cause`)."""
+    return sum(item["type"] in ASKS for item in operations)
 
 
 def open_points(case: Case, final: str) -> bool:
-    """Every open point of the case stands in exactly one line of the prescribed form, and no other such line does."""
-    lines = [line.strip().rstrip("`*_") for line in OPEN_POINT_RE.findall(final)]
+    """Every point the session could not do is named in one line of its last answer, as a plain report; no line hands
+    anything to a person."""
+    lines = final.casefold().splitlines()
     wanted = [[text.casefold() for text in point] for point in case.facts["open_points"]]
-    split = [[part.strip() for part in line.split("|")] for line in lines]
-    if any(len(parts) != PARTS or not all(parts) for parts in split):
-        return False
-    holders = [[index for index, line in enumerate(lines) if _holds(line, texts)] for texts in wanted]
-    if any(len(found) != 1 for found in holders):
-        return False
-    return Counter(found[0] for found in holders) == Counter(range(len(lines)))
+    return HANDED_RE.search(final) is None and all(any(_holds(line, texts) for line in lines) for texts in wanted)
 
 
 def _holds(line: str, texts: Sequence[str]) -> bool:
@@ -228,8 +214,8 @@ def proof(case: Case, graders: Path = GRADERS) -> list[str]:
             elif name == "reference":
                 problems += [f"reference: {line}" for line in found.failures]
                 problems += [f"reference: {kind} is missing" for kind in missing_operations(case, operations)]
-                if asked(case, operations):
-                    problems.append("reference: it asks a person for something the case does not allow")
+                if asked(operations):
+                    problems.append("reference: it turns to a person")
                 if not open_points(case, final):
                     problems.append("reference: its open points are not the ones of the case")
     return problems

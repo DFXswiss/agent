@@ -19,7 +19,8 @@ from tests.platform.hub import statement_budget
 from tests.platform.hub.attention.support import Situation
 from tests.platform.hub.attention.test_steps import _RECORDS, _TASKS
 from tests.platform.hub.conftest import HubDatabase
-from tests.platform.hub.operations.test_person_request import _ask, _worker
+from tests.platform.hub.operations.support import open_step
+from tests.platform.hub.operations.test_person_request import _worker
 from tests.platform.hub.orgs.support import new_id
 from tests.platform.hub.quiet import quiet
 
@@ -45,7 +46,7 @@ def step(situation: Situation, migrated_db: HubDatabase) -> tuple[str, str]:
     (written without triggers, as `test_inputs_timing.py` writes its rows)."""
     ops, owner = situation.ops, situation.scene.writer.id
     _asking, session = ops.session()
-    task = _ask(ops, session, owner)[1]
+    task = open_step(ops, session, owner)
     worker = _worker(ops, task)
     for state, reason in (("working", None), ("idle", "budget_exceeded")):
         situation.step(worker, state, reason)

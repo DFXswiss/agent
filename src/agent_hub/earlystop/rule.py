@@ -1,8 +1,10 @@
 """The text rule of the early-stop check as the hub sends it (pull request #2194, the owner's order of 2026-12-23).
 
-A main session works its task through: it ends its turn only when everything it can do itself is done, and names each
-point only a person can do in one line of its own (`HANDED_LINE`). A session that ends its turn earlier - with a
-question in plain text, an announced next step or known open work - is continued by the platform within a bound. The
+A main session works its task through: it hands nothing to a person and waits for none (ADR-2911 as amended by #3282),
+so it ends its turn only when everything it can do itself is done, and reports what is technically impossible for it as
+a plain sentence that asks nothing (`REPORT_LINE`). A session that ends its turn earlier - with a question in plain
+text, an announced next step, known open work or a point it parks on a person - is continued by the platform within a
+bound. The
 reason stands in the session's final text, which the hub must not read (sealed content, 04-crypto.md), as for the
 moved-target check (ADR-1316 D-5): the hub writes the rule and sends it; the guest of the session's VM applies it to the
 final text of each turn of a main session (`agent_guest.early_stop`) and passes on nothing but the rule's version and
@@ -14,14 +16,15 @@ audit `session.stopped_early`). Whether to continue - the legitimate reasons to 
 expression. The guest's algorithm (`agent_guest.early_stop`) names what each one does:
 
 - `sentences`: where the casefolded final text falls into sentences;
-- `handed`: a line that hands a point to a person in the form of `HANDED_LINE`, or names other work worth doing that the
-  task does not ask for in the form of `OTHER_LINE`, taken out of the text before it is read: such a point is reported
-  as the rules ask, never an early stop;
+- `handed`: a line that names other work worth doing that the task does not ask for in the form of `OTHER_LINE`, taken
+  out of the text before it is read, unless it parks a point on a person (`_PARKED`): no form of a line hands a point to
+  a person any more, so the pattern keeps its name only for the contract of the guest;
 - `negated`: a negation bound to open work or a next step ("nothing is open", "no remaining steps", "I will not"), open
   work named as finished, a status line whose value is none and a closing courtesy, taken out of a sentence before it
   is read;
 - `question`, `announced`, `open`: the three causes - a question to the reader in the closing sentences, an announced
-  next step of the session itself, and work the text names as still open;
+  next step of the session itself, and work the text names as still open or parks on a person: a line "Open for a
+  person", a choice between variants, a decision, approval or act it waits for (`_PARKED`);
 - `platform`: the sender line of a prompt the platform writes itself (`agent_runner.prompts.speaker.PLATFORM`), matched
   against the sender line the guest holds for an accepted prompt: such a prompt is no instruction of a person;
 - `only`: an instruction of a person that asks only for an answer, a plan or a stop (casefolded, white space collapsed),
@@ -98,32 +101,54 @@ from __future__ import annotations
 import re
 from typing import Any
 
-VERSION = 4
+VERSION = 5
 """The version of `RULE`: raised with every change of a pattern or number (module docstring). 2 since #2310 (Review 2
 of #2194, findings 4 to 6): a released hub may have sent version 1 while the switch `work_through` was on, and a rule
 already sent changes only with its version (as `agent_hub.movedtarget.rule.VERSION`). 3 since #2335 (the first review
 of #2310's merged head): a hub built after #2310 may have sent version 2, and a runner fetches the rule only for a
 version it does not hold (`agent_runner.rules.early_stop.take`), so changed patterns under the number 2 would never
 reach it and a report naming 2 would not say which patterns matched. 4 since #2454 (German answer verbs only as verb
-forms in a request form): #2335 is merged, so a hub built from it may have sent version 3, for the same reason."""
+forms in a request form): #2335 is merged, so a hub built from it may have sent version 3, for the same reason. 5 since
+#3282: a line "Open for a person: ..." is an early stop, no longer taken out unread."""
 VERSIONS = frozenset(range(1, VERSION + 1))
 """Every version of the rule this hub wrote, the current one and each earlier one: a report that names another one was
 matched with no rule of the hub and is refused (`agent_hub.earlystop.outbox`)."""
 
-HANDED_LINE = "Open for a person: <what> | <why only a person can do it> | <link or command>"
-"""The one form of a line that names a point only a person can do (images/harness/RULES.md): `handed` takes such a line
-out of the final text, so a turn that ends with it is no early stop."""
+REPORT_LINE = "I did not <what>, because <why>."
+"""The one way a session names what is technically impossible for it, such as a merge into `main` or a passkey: a report
+in one plain sentence (images/harness/RULES.md). It asks nothing, names no step for a person and nothing waits for it,
+so it matches no cause."""
 
 _SENTENCES = re.compile(r"(?<=[.!?])\s+|\n+")
 OTHER_LINE = "Other work worth doing: <what>"
 """The form of a line that names other work worth doing, which the task does not ask for and the session names and does
 not do (images/harness/RULES.md, "Work your task through to the end"): `handed` takes
 such a line out as well, so naming it is no early stop and no continuation asks for it."""
-_HANDED = re.compile(
-    r"(?m)^[ \t>*+\-]*(?:open\s+for\s+a\s+person|offen\s+für\s+eine\s+person|other\s+work\s+worth\s+doing"
-    r"|weitere\s+lohnende\s+arbeit)\s*:[^\n]*$"
+_PARKED = (
+    r"\bopen\s+for\s+(?:a\s+person|you|the\s+(?:owner|user|person))\b|\boffen\s+für\s+(?:eine\s+person|dich|den\s+owner)\b"
+    r"|\b(?:choose|pick|select|decide|wähle?|entscheide?)\s+(?:between|zwischen|one\s+of|eine[sr]?\s+der"
+    r"|(?:the\s+)?(?:option|variant)|(?:die\s+)?variante)\b"
+    r"|\b(?:choose|pick|select|wähle?)\s+\(?[a-z0-9]\)?\s*(?:\([^)]*\)\s*)?(?:,|:|\bor\b|\boder\b)"
+    r"|\b(?:needs?|requires?|awaits?|awaiting|pending|braucht|benötigt)\s+(?:(?:your|the\s+owner's|a\s+person's|deine|eine)"
+    r"\s+)(?:decision|choice|approval|confirmation|go-ahead|entscheidung|wahl|freigabe|bestätigung)\b"
+    r"|\b(?:waits?|waiting)\s+(?:for|on)\s+(?:you|your|a\s+person|the\s+(?:owner|user|person))\b"
+    r"|\bwartet\s+auf\s+(?:dich|dein\w*|eine\s+person|den\s+owner)\b"
+    r"|\b(?:is|are)\s+up\s+to\s+(?:you|the\s+owner)\b|\b(?:is|remains)\s+your\s+(?:decision|choice|call)\b"
+    r"|\bliegt\s+bei\s+dir\b|\b(?<!only\s)(?:you|the\s+owner|a\s+person)\s+(?:must|should|needs?\s+to|has\s+to|have\s+to)"
+    r"\s+(?:now\s+|still\s+)?(?:decide|choose|confirm|approve)\b"
+    r"|\bdu\s+(?:musst|müsstest|solltest)\s+(?:\w+\s+){0,4}?(?:entscheiden|wählen|bestätigen|freigeben)\b"
 )
-"""A line in the form of `HANDED_LINE` or `OTHER_LINE` (also in German), after list marks or a quote mark."""
+"""A point the text parks on a person: the line "Open for a person: ..." of the rules before #3282 in both languages, a
+choice between variants it lays out ("choose A (recommended), B or C"), and a decision, a confirmation, an approval or a
+person it waits for. What a session reports as impossible for it matches none of them ("I did not merge it into main,
+because only the owner may merge there."), and neither does a variant it took itself ("I chose A"). Phrases, not
+meaning: a park worded otherwise is missed, as with every cause (module docstring)."""
+_HANDED = re.compile(
+    r"(?m)^[ \t>*+\-]*(?:other\s+work\s+worth\s+doing|weitere\s+lohnende\s+arbeit)\s*:"
+    f"(?![^\\n]*?(?:{_PARKED}))[^\\n]*$"
+)
+"""A line in the form of `OTHER_LINE` (also in German), after list marks or a quote mark, that parks nothing on a person
+(`_PARKED`): such a line is read like every other sentence."""
 
 
 _EN_NOT = r"(?<!\bnot\s)(?<!n't\s)(?<!\byet\s)(?<!\bnever\s)"
@@ -221,8 +246,10 @@ _OPEN = re.compile(
     r"|todo|to-do"
     r"|noch\s+(?:offen|zu\s+tun|nicht\s+(?:erledigt|fertig|umgesetzt|gemacht|begonnen))|fehlt\s+noch"
     r"|steht\s+noch\s+aus|offene\s+punkte)\b"
+    f"|{_PARKED}"
 )
-"""Work the text names as still to do ("still open", "remaining steps", "not yet done", "TODO", "noch offen"). A state
+"""Work the text names as still to do ("still open", "remaining steps", "not yet done", "TODO", "noch offen") or parks
+on a person (`_PARKED`). A state
 is no open work: "the pull request is open and ready for review" names where a thing stands, so "open" counts only with
 "still" ("the timing test is still open"). The plural "TODOs" is not a recognised wording of open work, as on develop.
 So "there are no TODOs in the diff" is no early stop, and neither is "not all TODOs are done yet" (#2310, Review 1)."""

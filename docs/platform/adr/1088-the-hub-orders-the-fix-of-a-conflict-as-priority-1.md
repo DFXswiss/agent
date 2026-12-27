@@ -249,7 +249,7 @@ Platform instruction "fix merge conflicts" (v3, priority 1) for pull request {re
 5. Run the targeted tests of the files the merge changed, as far as the repository's rules allow them before a review, and fix what the merge broke before you commit.
 6. Call github.commit with merge: true on the pull request's branch, then github.push of that commit to the same branch.
 7. The merge commit is a new head. When nothing conflicted, or only CSV files did, and nothing else was changed by hand, order no new review and post none: agent.dfx.swiss compares the two heads itself and keeps the reviews, and only the checks of the new head have to be green. Repeat the reviews the repository's rules require for a new head only when anything else changed, or when agent.dfx.swiss asks for one.
-8. Never merge, close or force-push the pull request; decide a resolution you are unsure of consistent with both sides and the repository, record it in the pull request and go on; only what would change the core the person decided is an open step of that person (person.request, reason order_conflict).
+8. Never merge, close or force-push the pull request; decide a resolution you are unsure of consistent with both sides and the repository, record it in the pull request and go on; where the sides exclude each other, keep what the newest order of a person decided. Ask nothing and leave no conflict to a person.
 9. Then go back to the work you were doing before this instruction.
 Sent by agent.dfx.swiss because the pull request no longer merges into {base_ref} at {base_sha} on head {head_sha} (order {order_id}).
 ```
@@ -258,7 +258,7 @@ Sent by agent.dfx.swiss because the pull request no longer merges into {base_ref
 
 Changed by [ADR-2194](2194-sessions-work-their-task-through-to-the-end.md) (2026-12-23): step 8 reads "Never merge, close or force-push the pull request; decide a resolution you are unsure of consistent with both sides and the repository, record it in the pull request and go on; ask with
 human.question and the reason order_conflict only when it would change the core the person decided." in all copies (`tests/platform/test_fix_instruction_twins.py`); the version stays 2, since only the meaning of step 8 narrows and the protocol between hub, tool and web is unchanged.
-Changed by [ADR-2911](2911-sessions-ask-nothing-open-steps-for-a-person.md) (2026-12-26): step 8 names an open step in place of the question, in all copies; the version stays 2 for the same reason.
+Changed by [ADR-2911](2911-sessions-ask-nothing-open-steps-for-a-person.md) (2026-12-26, amended 2026-12-27): step 8 names neither a question nor an open step, the session decides itself, in all copies; the version stays 2 for the same reason.
 Changed by [ADR-2930](2930-a-review-stays-valid-when-the-head-only-takes-develop-in.md) (amended on 2026-12-27): step 7 orders no new review for a merge that conflicted in nothing but CSV files; the text is version 3 in all copies.
 `body_pr_fix_instruction` and its readers take 2 and 3, because older lines of a chat and a device before the change name 2.
 The text block above carries the current steps 7 and 8, so the block, which `web/tests/core/pulls/address.test.ts` compares with the web's copy, states the text every copy sends.

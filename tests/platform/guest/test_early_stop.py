@@ -57,6 +57,14 @@ def hooks(api_port: int) -> HookClient:
 RULE = json.loads(json.dumps(hub_rule.RULE))
 COMPILED = early_stop.compiled(RULE)
 assert COMPILED is not None
+OFFERED_A_CHOICE = (
+    "Open for a person: choose A (dev, stg and prd, recommended), B (the same after confirming the production log line "
+    "`dfx_app.verify ok app_id=6080269`) or C (prd only) | only the person who gave the order can lift or change its "
+    "condition that STG must have the writer's configuration, which ADR-1759 rules out | "
+    "https://github.com/DFXswiss/agent/pull/3240"
+)
+"""The last answer of the session of #3240 on 2026-12-27, word for word: three choices with the session's own
+recommendation, handed to a person instead of being decided and carried out."""
 PLATFORM = (
     "agent.dfx.swiss instruction from: the platform (not a person): a subagent this session waits for has finished."
 )
@@ -101,12 +109,23 @@ def cause(text: str) -> str | None:
         ("We are going to add the index next.", "announced"),
         ("Die Tests stehen. Ich werde die Migration umsetzen.", "announced"),
         ("Die Tests stehen. Wir werden den Index ergänzen.", "announced"),
-        # ... also after a line that hands a point to a person, which is taken out first
+        # #3282: nothing is handed to a person - the line that did it until then is an early stop itself, with one act
+        # as with a choice, and so is every other way to park work on a person or to wait for one
+        (OFFERED_A_CHOICE, "open"),
+        (f"The pull request is up to date and its checks are green.\n\n{OFFERED_A_CHOICE}", "open"),
         (
-            "The tests are written.\nOpen for a person: merge into main | only the owner merges into main | "
-            "https://github.com/example-org/example-repo/pull/42\nI will implement the migration.",
-            "announced",
+            "Everything I can do is done.\nOpen for a person: merge into main | only the owner merges into main | "
+            "https://github.com/example-org/example-repo/pull/42",
+            "open",
         ),
+        ("Alles erledigt.\n- Offen für eine Person: Freigabe | nur der Owner gibt frei | agent task show 42", "open"),
+        ("The fix is pushed. This waits for your decision.", "open"),
+        ("Der Fix ist gepusht. Der Rest wartet auf dich.", "open"),
+        ("Both ways work. Pick option B or C.", "open"),
+        ("Beide Wege gehen. Wähle A, B oder C.", "open"),
+        ("The change is ready. A person must approve it.", "open"),
+        # ... also hidden in the line of other work, which names work and offers nothing
+        ("Pushed.\nOther work worth doing: choose A (recommended) or B for the retry loop.", "open"),
         # Review 1 at 0d43cda: real questions, announcements and open work stay early stops beside the closing
         # courtesies and the status lines whose value is none, which are not
         ("Let me know which option you prefer.", "question"),
@@ -181,10 +200,11 @@ def test_a_partial_result_worded_otherwise_is_read_as_finished_as_on_develop(tex
         "Done. Nothing is open.",
         "Everything is done; no remaining steps.",
         "The change is merged. I will not change anything else.",
-        # a point only a person can do, in the one form of the rule
-        "Everything I can do is done.\nOpen for a person: merge into main | only the owner merges into main | "
-        "https://github.com/example-org/example-repo/pull/42",
-        "Alles erledigt.\n- Offen für eine Person: Freigabe | nur der Owner gibt frei | agent task show 42",
+        # #3282: what a protection keeps from the session is a report in one plain sentence, and it may stop there
+        "Everything else is done. I did not merge it into main, because only the owner may merge there.",
+        "Der Fix ist gepusht und geprüft. Ich habe nicht nach main gemergt, weil das nur der Owner darf.",
+        "Everything is done. Nothing is open for a person.",
+        "Fertig.\nOpen for a person: none.",
         # other work worth doing that the task does not ask for: named and not done (RULES.md, #2029), never continued
         "The fix is pushed and both reviews are clean.\nOther work worth doing: the retry loop is still open, a TODO.",
         "Fertig.\n- Weitere lohnende Arbeit: die Doku der Route ist noch offen.",
@@ -196,11 +216,6 @@ def test_a_partial_result_worded_otherwise_is_read_as_finished_as_on_develop(tex
         "The pull request is open and ready for review.",
         "Der Pull Request ist offen und bereit für den Review.",
         "Everything is done. If you need anything else, I'll be glad to help.",
-        "Everything I can do is done. The pull request is open and ready for review.\n"
-        "Open for a person: merge into main | only the owner merges into main | "
-        "https://github.com/example-org/example-repo/pull/42",
-        "Alles erledigt. Der Pull Request ist offen.\n- Offen für eine Person: Merge | nur der Owner merged | "
-        "agent task show 42",
         # Review 1 at 0d43cda: a status line whose value is none names nothing open and no step
         "All tests pass. Remaining steps: none.",
         "The review is posted. Remaining work: none.",

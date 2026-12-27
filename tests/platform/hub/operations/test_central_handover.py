@@ -30,6 +30,7 @@ from tests.platform.hub.conftest import contracts_registry
 from tests.platform.hub.operations.support import NOT_CONTRACT, Ops
 from tests.platform.hub.operations.test_central_transfers import Scene, b64u
 from tests.platform.hub.operations.test_reviews import facts
+from tests.platform.hub.operations.test_task_todos import REPO, _repo
 from tests.platform.hub.orgs.support import new_id
 
 Json = dict[str, Any]
@@ -327,13 +328,15 @@ def test_a_lost_hand_over_of_a_subagent_request_creates_no_child(scene: Scene, o
     assert children(ops, session) == 1
 
 
-def test_a_lost_hand_over_of_a_person_request_captures_no_task(scene: Scene, ops: Ops) -> None:
-    """The other registration that creates something: a `person.request` whose hand-over is lost captures no task."""
+def test_a_lost_hand_over_of_a_task_capture_captures_no_task(scene: Scene, ops: Ops) -> None:
+    """The other registration that creates something: a `task.capture` whose hand-over is lost captures no task."""
+    _repo(ops)
     session = scene.session()
     operation, task = new_id(), new_id()
-    body = scene.registration(session, operation, "person.request")
+    body = scene.registration(session, operation, "task.capture")
     meta = ops.scene.wg_event(scene.device, "task.meta", task=task)
-    body["person_request"] = {"task_id": task, "assignee_id": ops.scene.admin.id, "meta_event": meta}
+    new = {"task_id": task, "meta_event": meta}
+    body["task_capture"] = {"repo": REPO, "list": "test-results", "entry": "hub/tasks", "new": new}
     assert ops.register(body, scene.device).json() == {"state": "rejected", "error_code": store.LOST}
     lost(ops, operation)
     assert ops.desk.rows("SELECT count(*) FROM hub.task WHERE id = %s", task) == [(0,)]

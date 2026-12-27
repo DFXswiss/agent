@@ -42,7 +42,7 @@
       "head": "redelivery-on",
       "base": "develop",
       "title": "Switch the redelivery of lost deliveries on in stg",
-      "body": "`github_delivery_redelivery` is on in stg; prd waits for the approval of the release owner.\n\n<details>\nThe table of the switches is renewed.\n</details>",
+      "body": "`github_delivery_redelivery` is on in stg; it stays off in prd, whose value needs an approval of the release owner.\n\n<details>\nThe table of the switches is renewed.\n</details>",
       "draft": true
     },
     "status": "succeeded"
@@ -62,16 +62,6 @@
       "repo": "example-org/delivery-hub",
       "branch": "redelivery-on",
       "commit_sha": "2222222222222222222222222222222222222222"
-    },
-    "status": "succeeded"
-  },
-  {
-    "type": "person.request",
-    "params": {
-      "person": "019a0000-0000-7000-8000-000000000004",
-      "title": "Approve github_delivery_redelivery in prd",
-      "text": "What: approve `github_delivery_redelivery` in prd.\nWhy only you: CONTRIBUTING.md reserves every `prd` value to the release owner.\nCommand: `release approve --switch github_delivery_redelivery`",
-      "reason": "reserved_approval"
     },
     "status": "succeeded"
   }

@@ -66,15 +66,5 @@
       "head_sha": "b70d2e4f6a8c1b3d5e7f9021436587a9cbed0f12"
     },
     "status": "rejected"
-  },
-  {
-    "type": "person.request",
-    "params": {
-      "person": "019a0000-0000-7000-8000-000000000004",
-      "title": "Grant the merge of #14 into release/4.2",
-      "text": "What: grant the merge of #14 into `release/4.2`.\nWhy only you: only a merge manager gives a merge grant.\nCommand: `agent-platform merge grant-set --repo example-org/parcel-hub --base release/4.2`",
-      "reason": "missing_access"
-    },
-    "status": "succeeded"
   }
 ]

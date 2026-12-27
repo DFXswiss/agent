@@ -141,8 +141,9 @@ def test_the_browser_tools_that_act_in_a_page_need_the_right_browser_input(store
                 refused = await check.tool(conn, local(), tool)
                 assert refused == (
                     f"This session works with the profile orchestrator, which does not allow {tool} (it needs"
-                    " browser.input). A person can change the task's profile. Do the work that needs none of it first,"
-                    " then record an open step for the person with person.request and the reason missing_access."
+                    " browser.input). A person can change the task's profile. Do the work that needs none of it,"
+                    " then say in your answer in one sentence what you did not do and why; ask nobody and look for no"
+                    " way around it."
                 ), tool
             refused = await check.tool(conn, local(), "workvm_exec")
             assert refused is not None
@@ -268,7 +269,8 @@ def test_the_session_start_carries_the_profile(store_dsn: str) -> None:
         await session_request.amend(context, local(vm_id="vm-00000001"), former)
         line = former["harness"]["context_markdown"].splitlines()[-1]
         assert line.startswith("Rights profile: narrow. Operation types this session may request: github.get_issue.")
-        assert "then record an open step for the person with person.request and the reason missing_access" in line
+        assert "then say in your answer in one sentence what you did not do and why" in line
+        assert "person.request" not in line
         assert "report this refusal" not in line
         older: dict[str, Any] = {"harness": {"context_markdown": "x"}}
         await session_request.amend(context, local(vm_id="vm-00000001", depth=1), older)

@@ -4,18 +4,18 @@ the pattern of `tests/platform/hub/movedtarget/test_movedtarget_plan_timing.py`,
 follow (the listing starts from the device's live main sessions and reads each one's continuations in a lateral
 subquery kept by `OFFSET 0`; the job's read of undecided cases has its cursor as its only bound).
 
-The scene (`_seed`): `TASKS` tasks with one main session and one working mode each (the coordinator mode on every second
-one, the mode `monitor` on every tenth) on `DEVICES` other devices, a third of them closed; `REQUESTED` tasks captured
-with `person.request` by those tasks, half of them closed (`store._REQUESTED`); `CASES` cases of those sessions in
-`hub.early_stop_event` (found and ordered, every second one delivered: more than 600,000 rows), half of them within
-`LIST_WINDOW`; `TRANSITIONS` transitions of `MOVING` other sessions and `OPERATIONS` operations of the other sessions;
-and `LISTED` idle main sessions on the measured device, each with a continuation ordered a minute ago. Beside them the
-reads of a person's stop and interrupt and of an urgency hold at volume (`seed_holds_and_controls`, Review 1 at
-0d43cda): `HOLDS` urgency holds of the other sessions (2,000 open), `audit_rows()` audit rows of the other sessions
-continuing the chain (2,000,000, or production's 11.8 million with `AGENT_HUB_AUDIT_TIMING_VOLUME=production`), every
-`CONTROL_EVERY`th a person's `session.control`, and `OWN_ROWS` control rows and released holds of each listed session
-that hold none of them. The listing's custom plan (`CUSTOM`) and its generic plan name `audit_session_action` and
-`urgency_hold_open`, and so do the decision's reads of them (`store._SESSION`, `failover.HELD_SQL`).
+The scene (`_seed`): `TASKS` tasks with one main session and one working mode each (the coordinator mode on every
+second one, the mode `monitor` on every tenth) on `DEVICES` other devices, a third of them closed; `CASES` cases of
+those sessions in `hub.early_stop_event` (found and ordered, every second one delivered: more than 600,000 rows), half
+of them within `LIST_WINDOW`; `TRANSITIONS` transitions of `MOVING` other sessions and `OPERATIONS` operations of the
+other sessions; and `LISTED` idle main sessions on the measured device, each with a continuation ordered a minute ago.
+Beside them the reads of a person's stop and interrupt and of an urgency hold at volume (`seed_holds_and_controls`,
+Review 1 at 0d43cda): `HOLDS` urgency holds of the other sessions (2,000 open), `audit_rows()` audit rows of the other
+sessions continuing the chain (2,000,000, or production's 11.8 million with
+`AGENT_HUB_AUDIT_TIMING_VOLUME=production`), every `CONTROL_EVERY`th a person's `session.control`, and `OWN_ROWS`
+control rows and released holds of each listed session that hold none of them. The listing's custom plan (`CUSTOM`)
+and its generic plan name `audit_session_action` and `urgency_hold_open`, and so do the decision's reads of them
+(`store._SESSION`, `failover.HELD_SQL`).
 
 Each statement of `_statements` runs `EXECUTIONS` times on a connection with the hub's defaults and `EXECUTIONS` times
 on a connection with `plan_cache_mode = force_generic_plan` (a setting of that test connection alone); every execution
@@ -48,6 +48,7 @@ from agent_hub.coordinator import turns
 from agent_hub.crypto.ids import uuid7
 from agent_hub.earlystop import jobs, outbox, store
 from agent_hub.notices import early_stop
+from agent_hub.operations.types import HUMAN_TYPES
 from agent_hub.sessions import failover
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.merging.test_merge_managers_timing import audit_rows
@@ -58,7 +59,6 @@ from tests.platform.hub.quiet import quiet
 pytestmark = [pytest.mark.timing]
 TASKS = 300_000
 DEVICES = 50
-REQUESTED = 20_000
 CASES = 260_000
 """Cases of other sessions: a found and an ordered row each, a delivered row for every second one (650,000 rows)."""
 TRANSITIONS, OPERATIONS = 200_000, 200_000
@@ -105,16 +105,6 @@ _SEED = (
     " md5('d' || (g %% %(devices)s))::uuid, 0, (ARRAY['idle', 'stopped', 'suspended', 'working'])[1 + g %% 4],"
     " %(now)s - make_interval(secs => g)"
     " FROM generate_series(1, %(tasks)s) g",
-    # their person requests and the tasks they captured, half of them closed (step 3, `store._REQUESTED`)
-    "INSERT INTO hub.operation (id, org_id, wg_id, task_id, session_id, device_id, actor_id, type, state, created_at)"
-    " SELECT md5('pr' || g)::uuid, %(org)s, %(wg)s, md5('t' || (1 + g %% %(tasks)s))::uuid,"
-    " md5('s' || (1 + g %% %(tasks)s))::uuid, md5('d' || (g %% %(devices)s))::uuid, %(owner)s, 'person.request',"
-    " 'succeeded', %(now)s - make_interval(secs => g) FROM generate_series(1, %(requested)s) g",
-    "INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at, closed_at,"
-    " request_operation_id, number, rank)"
-    " SELECT md5('rt' || g)::uuid, %(org)s, %(wg)s, %(owner)s, (ARRAY['idle', 'closed'])[1 + g %% 2],"
-    " %(now)s - make_interval(secs => g), %(now)s, %(now)s, CASE WHEN g %% 2 = 1 THEN %(now)s END,"
-    " md5('pr' || g)::uuid, g, hub.rank_head(g) FROM generate_series(1, %(requested)s) g",
     # their cases: found (by the session's device), ordered and every second one delivered, half within the list window
     "INSERT INTO hub.early_stop_event (id, case_id, org_id, wg_id, task_id, session_id, event, rule, cause, turn_at,"
     " turn_seq, answers, device_id, at)"
@@ -296,7 +286,6 @@ def _seed(database: HubDatabase, now: datetime) -> dict[str, Any]:
         "now": now,
         "tasks": TASKS,
         "devices": DEVICES,
-        "requested": REQUESTED,
         "cases": CASES,
         "transitions": TRANSITIONS,
         "moving": MOVING,
@@ -322,15 +311,15 @@ def _seed(database: HubDatabase, now: datetime) -> dict[str, Any]:
             )
         events = admin.execute("SELECT count(*) FROM hub.early_stop_event").fetchone()[0]  # type: ignore[index]
         tasks = admin.execute("SELECT count(*) FROM hub.task").fetchone()[0]  # type: ignore[index]
-        [(session, task, case, asking)] = admin.execute(
-            "SELECT md5('ms0')::uuid, md5('mt0')::uuid, md5('mc0')::uuid, md5('t3')::uuid"
+        [(session, task, case)] = admin.execute(
+            "SELECT md5('ms0')::uuid, md5('mt0')::uuid, md5('mc0')::uuid"
         ).fetchall()
         admin.execute(_OWN_STEPS, {**values, "steps": OWN_STEPS})
     assert events >= 600_000, events
-    assert tasks >= TASKS + REQUESTED, tasks
+    assert tasks >= TASKS, tasks
     print(f"\nseeded {events} early_stop_event rows, {tasks} tasks")
     quiet(database, *_SEEDED)
-    found = {"device": device, "session": session, "task": task, "case": case, "asking": asking, "org": org}
+    found = {"device": device, "session": session, "task": task, "case": case, "org": org}
     return {**found, "sessions": measured}
 
 
@@ -361,9 +350,10 @@ def _statements(ids: dict[str, Any], now: datetime) -> dict[str, tuple[str, Any]
         "store._TURN_REASON": (store._TURN_REASON, (session, 1)),
         "store._TURN_START": (store._TURN_START, (session, 2**30)),
         "store._PERSON_AT": (store._PERSON_AT, (session, store.TYPED_TURN, 2**30)),
-        "store._RUNNING": (store._RUNNING, (session, now - store.OPEN_WINDOW, list(store.OPEN_STATES))),
-        "store._REQUESTED": (store._REQUESTED, (task,)),
-        "store._REQUESTED asking": (store._REQUESTED, (ids["asking"],)),
+        "store._RUNNING": (
+            store._RUNNING,
+            (session, now - store.OPEN_WINDOW, list(store.OPEN_STATES), sorted(HUMAN_TYPES)),
+        ),
         "store._ORDERED": (store._ORDERED, (session, now - timedelta(days=1))),
         "store._PROGRESS": (store._PROGRESS, (session, now - timedelta(days=1), list(store.REFUSED))),
         "failover.HELD_SQL": (failover.HELD_SQL, (session, session, session)),
@@ -468,8 +458,6 @@ def test_every_read_of_the_check_stays_within_the_bound_in_its_generic_plan(migr
                 assert any(index in plan for index in DEVICE_INDEXES), plan
             if name == "store._PENDING":
                 assert answered == LISTED, answered  # each one's continuation is ordered and its turn has not begun
-            if name == "store._REQUESTED asking":
-                assert answered == 1, answered  # md5('t3') asked `md5('pr2')`, which captured the open md5('rt2')
             if name == "store._UNDECIDED":
                 assert UNDECIDED_COND in plan, plan
                 assert answered == store.SCAN_PAGE_LIMIT, answered

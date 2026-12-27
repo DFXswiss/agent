@@ -671,9 +671,8 @@ def refusal_of(platform: Platform, kind: str, /, **params: Any) -> str:
 def test_the_plain_operations_answer_by_contract(bench: Bench, make_case: Make) -> None:
     platform = bench.platform(make_case(prompt="Correct it and use the test mode."))
     person = {"person": TASK, "title": "Help", "text": "Please look.", "reason": "sign_in"}
-    assert request(platform, "person.request", **person)["status"] == "succeeded"
-    assert refusal_of(platform, "person.request", **person | {"reason": "other"}) == "question_needs_reason"
-    # no reason lets a session ask (ADR-2911)
+    # nothing lets a session hand anything to a person (ADR-2911)
+    assert refusal_of(platform, "person.request", **person) == "question_needs_reason"
     for kind in ("human.question", "human.approval"):
         assert refusal_of(platform, kind, question="May I?", reason="reserved_approval") == "question_needs_reason"
     mode = {"mode": "test", "on": True}

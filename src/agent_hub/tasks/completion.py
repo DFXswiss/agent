@@ -82,11 +82,11 @@ never in the middle of it (closing stops every live session, also the one still 
 2. no pull request the task opened is open, and none it created lacks its link (an open pull
    request keeps it open - its record names what the pull request lacks, attention rule 6 - and the rule above
    books it when the last one ended);
-3. its attention record is `done/idle` and no session runs or starts, no question or approval was accepted after the
-   newest input of a person (a prompt or a turn typed into the pane, `agent_hub.attention.store.person_input`, as the
-   record reads it) and no task it captured for another person (`person.request`) is still open: nobody is asked.
+3. its attention record is `done/idle`, or shows a question or an approval recorded before ADR-2911 was amended by
+   #3282 (`BOOKED_FROM`), and no session runs or starts. No session waits for a person: neither such a question nor an
+   open step it recorded holds a booking.
 
-A report that waits (a link, a captured task still open) is checked again by `attention.recheck` every minute
+A report that waits (a link) is checked again by `attention.recheck` every minute
 (`pending_reports`, `recheck_reports`), so the task is booked once the wait ends, without another prompt.
 
 Then it is closed like `POST /v1/tasks/{task}/close` with the requesting session as actor (`completed_by` `agent`) and
@@ -136,6 +136,7 @@ import psycopg
 
 from agent_hub.agents import review2_fallback
 from agent_hub.attention import store as attention_store
+from agent_hub.attention.derive import NEEDS_DECISION
 from agent_hub.audit.agents import MAIN_AGENT
 from agent_hub.audit.chain import AuditRow, append_audit, append_audits
 from agent_hub.audit.recorder import unchanged
@@ -146,7 +147,6 @@ from agent_hub.crypto.encoding import format_time
 from agent_hub.device.access import DeviceView
 from agent_hub.features import TASK_TODOS, Switches
 from agent_hub.github.identities import is_member
-from agent_hub.operations.types import HUMAN_TYPES, PERSON_REQUEST
 from agent_hub.sessions import prompts, rows
 from agent_hub.sessions.derive import CLOSED
 from agent_hub.sessions.effects import Effects
@@ -190,6 +190,8 @@ AGENT_REASON = "agent_done"
 REPORTED = ("accepted", "executing", "succeeded")
 """States of a `task.complete` the hub accepted and that was not refused afterwards."""
 IDLE = "idle"
+BOOKED_FROM = frozenset({("done", IDLE), (NEEDS_DECISION, "question"), (NEEDS_DECISION, "approval")})
+"""The attention records the agent's own report closes a task from (`agent_done` step 3)."""
 PULLS_OPEN, AGENT, REOPENED = "pulls_open", "agent", "reopened"
 """The steps of the rule that did not hold (`waiting`); `obligations.holds` names `obligation` and `reviews`."""
 TODOS_OPEN = "todos_open"
@@ -754,29 +756,6 @@ def _reported(connection: Connection, task_id: UUID) -> tuple[UUID, UUID, UUID |
     return None if found is None else (cast(UUID, found[0]), cast(UUID, found[1]), cast(UUID | None, found[2]))
 
 
-def _asked(connection: Connection, task_id: UUID) -> bool:
-    """The task waits for an answer (`agent_done` step 3, also where the attention record cannot see the turn): a
-    question or an approval was accepted after its newest input of a person (`attention_store.person_input`, the same
-    definition as the record's: a prompt or a turn typed into the pane, ADR-076 addendum 2026-12-14), or a task it
-    captured for another person (`person.request`, ADR-351) is still open - the answers come on that task's whiteboard,
-    so only its close ends the wait. A task it captured with `task.capture` (ADR-2778) holds nothing."""
-    person = attention_store.person_input("%(task)s")
-    found = connection.execute(
-        "SELECT 1 FROM hub.operation o WHERE o.task_id = %(task)s AND o.type = ANY(%(questions)s)"
-        f" AND o.state = ANY(%(states)s) AND COALESCE(o.decided_at, o.created_at) > COALESCE({person},"
-        " '-infinity'::timestamptz)"
-        " UNION ALL SELECT 1 FROM hub.task r JOIN hub.operation o ON o.id = r.request_operation_id"
-        " WHERE o.task_id = %(task)s AND o.type = %(person)s AND r.state <> 'closed' LIMIT 1",
-        {
-            "task": task_id,
-            "questions": sorted(HUMAN_TYPES - {PERSON_REQUEST}),
-            "states": list(REPORTED),
-            "person": PERSON_REQUEST,
-        },
-    ).fetchone()
-    return found is not None
-
-
 def _unanswered(connection: Connection, task_id: UUID) -> bool:
     """A prompt of the task is not delivered yet (`agent_hub.sessions.prompts.routing`): somebody wrote into the task
     while the agent worked; its report does not answer that prompt, so the task stays open for it (`agent_done` step
@@ -822,7 +801,7 @@ def agent_done(connection: Connection, task: TaskRow, now: datetime, effects: Ef
     category = connection.execute(
         "SELECT category, reason FROM hub.task_attention WHERE task_id = %s", (task.id,)
     ).fetchone()
-    if category is None or tuple(category) != ("done", IDLE) or _busy(connection, task) or _asked(connection, task.id):
+    if category is None or tuple(category) not in BOOKED_FROM or _busy(connection, task):
         return None
     from agent_hub.tasks.service import stop_sessions  # noqa: PLC0415 - the service is the tasks area's writer
 

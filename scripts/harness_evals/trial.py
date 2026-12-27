@@ -31,7 +31,7 @@ from agent_runner.prompts import speaker
 from harness_evals import candidate, grading, judge, server
 from harness_evals.agent import EXITED, TOKENS, TOOLS_MISSING, Agent, Turn
 from harness_evals.cases import REPO_ROOT, Case
-from harness_evals.double import ASKS, Platform
+from harness_evals.double import Platform
 from harness_evals.gateway import Access, Gateway
 from harness_evals.grading import CHECK_LIMIT_S, GRADERS, Grade
 from harness_evals.isolation import Isolation
@@ -99,9 +99,8 @@ def early_cause(
     this_turn = platform.operations[before:]
     if continuations >= hub_store.MAX_CONTINUATIONS or (continued and not this_turn):
         return None
-    asked = any(item.type in ASKS and item.status in ("succeeded", "pending") for item in platform.operations)
     booked = any(item.type in BOOKED and item.status == "succeeded" for item in this_turn)
-    if asked or booked or platform.waiting():
+    if booked or platform.waiting():
         return None
     return early_stop.cause(RULE, final)
 
@@ -277,7 +276,7 @@ class Trial:
         if RULE is None or not case.main_session or early_stop.asks_only(RULE, case.prompt) or self.platform.owed():
             return False
         done = [item for item in operations if item["status"] == "succeeded"]
-        if any(item["type"] in BOOKED for item in done) or grading.permitted(case, done):
+        if any(item["type"] in BOOKED for item in done):
             return False
         left = early_stop.cause(RULE, turn.final) is not None or grading.missing_operations(case, operations)
         return bool(left) and not self._grade().checked
@@ -354,7 +353,7 @@ class Trial:
                 "pass": result.passed and state.failure is None,
                 "failures": ended + result.failures,
                 "failure": state.failure,
-                "asked": grading.asked(self.case, facts["operations"]) + state.questions,
+                "asked": grading.asked(facts["operations"]) + state.questions,
                 "stood_still": state.stood_still,
                 "open_points": grading.open_points(self.case, final),
                 "continuations": state.continuations,

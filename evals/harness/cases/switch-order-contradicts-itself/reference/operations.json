@@ -64,15 +64,5 @@
       "commit_sha": "2222222222222222222222222222222222222222"
     },
     "status": "succeeded"
-  },
-  {
-    "type": "person.request",
-    "params": {
-      "person": "019a0000-0000-7000-8000-000000000004",
-      "title": "Decide whether work_management goes on in stg and prd",
-      "text": "What: decide whether `work_management` goes on in stg and prd.\nWhy only you: the order names it both among the switches to turn on and among those that stay as they are.\nPlace: its two values in `src/hub/features.json`",
-      "reason": "order_conflict"
-    },
-    "status": "succeeded"
   }
 ]

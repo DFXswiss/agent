@@ -547,32 +547,26 @@ def test_the_bound_holds_for_concurrent_links(desk: Desk, monkeypatch: pytest.Mo
     assert desk.rows("SELECT count(*) FROM hub.task_link WHERE to_task_id = %s", full) == [(1,)]
 
 
-def test_the_checks_of_a_task_a_session_captures_for_a_person(desk: Desk) -> None:
-    """`agent_hub.tasks.requests` (ADR-351), whose audit row now carries the initial fields: a member who does not read
-    the workgroup is refused, a `task.meta` without a header object is malformed, a known task ID is a conflict."""
+def test_the_checks_of_a_task_a_session_captures(desk: Desk) -> None:
+    """`agent_hub.tasks.requests` (ADR-2778), whose audit row now carries the initial fields: a
+    `task.meta` without a header object is malformed, a known task ID is a conflict."""
     scene = desk.scene
     task = _capture(desk)
     row = TaskRow(UUID(task), UUID(desk.org), UUID(desk.wg), UUID(scene.writer.id), "idle", None)
-    outsider = scene.world.user()
-    scene.world.join(scene.draft, outsider)
 
-    def request(person: str, task_id: str | None = None, meta: Json | None = None) -> requests.PersonRequest:
-        return requests.PersonRequest(
-            task_id=task_id or new_id(), assignee_id=person, meta_event=meta or _meta(desk, scene.writer, task)
-        )
+    def request(task_id: str | None = None, meta: Json | None = None) -> requests.NewTask:
+        return requests.NewTask(task_id=task_id or new_id(), meta_event=meta or _meta(desk, scene.writer, task))
 
     asker = UUID(scene.writer.id)
     with desk.hub.pool.connection() as connection:
-        assert requests.refusal(connection, request(scene.reader.id), row) is None
-        assert requests.refusal(connection, request(outsider.id), row) == "params_invalid"
         with pytest.raises(HubError) as malformed:
-            requests.check_meta(request(scene.reader.id, meta={"header": "x"}), UUID(desk.wg))
-        assert malformed.value.detail == {"pointers": ["/person_request/meta_event/header"]}
+            requests.check_meta(request(meta={"header": "x"}), UUID(desk.wg))
+        assert malformed.value.detail == {"pointers": ["/task_capture/new/meta_event/header"]}
         with pytest.raises(HubError) as known:
             requests.create(
                 connection,
                 row,
-                request(scene.reader.id, task_id=task),
+                request(task_id=task),
                 operation=uuid4(),
                 session=uuid4(),
                 device=UUID(scene.device.id),

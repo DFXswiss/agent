@@ -17,9 +17,8 @@ time the transitions were received (`received_at`), as `hub.operation.created_at
    (`idle` or `suspended`) and has no `working` transition after the reported turn's end; else `final` `task_closed`,
    `superseded` or `newer_turn`. So a person's prompt that came first leaves the case unanswered, and of several cases
    of one session only the newest can be answered.
-2. **No legitimate reason** (the runner's `LEGITIMATE` before P9b, from the hub's operations and sessions): a
-   `human.question`, `human.approval` or `person.request` of the session since the last prompt of a person (its newest
-   `working` transition without a reason, `agent_hub.sessions.prompts`); a `task.complete` or `review.verdict` of the
+2. **No legitimate reason** (the runner's `LEGITIMATE` before P9b, from the hub's operations and sessions; waiting for a
+   person is none, ADR-2911 as amended by #3282): a `task.complete` or `review.verdict` of the
    task that succeeded since the turn began (the hub keeps no verdict's outcome in the clear, so every succeeded
    verdict counts - a case is rather left alone than answered wrongly); a `test.run` of the task that has not ended; a
    subagent of the task at work. Operations that were refused, denied, duplicates, failed or expired count for nothing.
@@ -86,7 +85,6 @@ DECIDE_WINDOW = timedelta(hours=1)
 SCAN_WINDOW = timedelta(hours=2)
 """How far back a pass reads undecided cases: every case older than `DECIDE_WINDOW` is decided by the pass that sees
 it, so none older than this is left."""
-ASKED = ("human.question", "human.approval", "person.request")
 FINISHED = ("task.complete", "review.verdict")
 REFUSED = ("rejected", "denied", "duplicate", "failed", "expired")
 TEST_OPEN = ("received", "accepted", "executing")
@@ -206,17 +204,6 @@ _NEWEST_TURN = (
     "SELECT seq FROM hub.session_transition WHERE session_id = %s AND state = 'working' ORDER BY seq DESC LIMIT 1"
 )
 """The session's newest `working` transition: a turn that began after the reported turn's end makes the case past."""
-_PERSON_AT = (
-    "SELECT received_at FROM hub.session_transition WHERE session_id = %s AND state = 'working' AND reason IS NULL"
-    " AND seq < %s ORDER BY seq DESC LIMIT 1"
-)
-"""The last delivered prompt of a person before the turn's end in the hub's order (`agent_hub.sessions.prompts`: only
-a `working` transition without a reason is one), with the hub's time it was received: the bound of the operations of
-step 2, whose `created_at` is the hub's as well."""
-_ASKED = (
-    "SELECT 1 FROM hub.operation WHERE session_id = %s AND created_at >= %s AND type = ANY(%s)"
-    " AND state <> ALL(%s) LIMIT 1"
-)
 _FINISHED = (
     "SELECT 1 FROM hub.operation WHERE task_id = %s AND created_at >= %s AND type = ANY(%s) AND state = 'succeeded'"
     " LIMIT 1"
@@ -410,19 +397,9 @@ def _session_reason(connection: Connection, case: Case) -> _Session:
     return _Session(None, device, bool(unanswered))
 
 
-def legitimate(
-    connection: Connection, case: Case, turn_start: datetime | None, now: datetime, person: datetime | None = None
-) -> bool:
+def legitimate(connection: Connection, case: Case, turn_start: datetime | None, now: datetime) -> bool:
     """Step 2: the turn ended for a legitimate reason. Every bound of the operations is the hub's time: the reception of
-    the person's prompt and of the turn's start (`turn_start`), or the case's own record (`case.at`) without one.
-    `person`: the reception of the person's last instruction when the caller read it with its own rule (the early-stop
-    check counts text typed into the pane as well, `agent_hub.earlystop.store.person_at`); else read here."""
-    if person is None:
-        found = connection.execute(_PERSON_AT, (case.session_id, case.turn_seq)).fetchone()
-        person = None if found is None else found[0]
-    since_person = person if person is not None else case.at - TEST_WINDOW
-    if connection.execute(_ASKED, (case.session_id, since_person, list(ASKED), list(REFUSED))).fetchone():
-        return True
+    the turn's start (`turn_start`), or the case's own record (`case.at`) without one."""
     began = turn_start if turn_start is not None else case.at
     if connection.execute(_FINISHED, (case.task_id, began, list(FINISHED))).fetchone():
         return True

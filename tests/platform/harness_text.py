@@ -17,7 +17,7 @@ from agent_guest import harness
 ROOT = Path(__file__).resolve().parents[2]
 RULES = ROOT / "images" / "harness" / "RULES.md"
 
-REFUSED = ("human.question", "human.approval")
+REFUSED = ("human.question", "human.approval", "person.request")
 """The types every session is refused (ADR-2911): the contract keeps them for older runners, and the rules offer them
 to nobody, so they have no entry."""
 

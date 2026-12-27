@@ -111,7 +111,7 @@ Amended by [ADR-820](820-a-device-decides-nothing.md) (2026-12-21, rule E-76, wo
   interception, pictures inline in the tool answer (the screenshot goes into the workspace and is read with `Read`).
 - The browser VM reaches the internet, not the session's work VM (outside boundary): an app the session runs in its
   work VM is looked at with `workvm_browse` there.
-  A captcha or second factor goes to a person as an open step (`person.request` with the reason `sign_in`), which names the session's Browser tab as its link (ADR-2911).
+  A captcha or second factor stops the session at that page: it finishes everything else and reports the page as not done (ADR-2911).
 - `workvm_browse` stays for the work VM and stays unwatched (E-09); its description and the harness say that only
   the platform browser is live and recorded.
 

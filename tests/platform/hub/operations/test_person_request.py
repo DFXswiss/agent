@@ -1,33 +1,27 @@
-"""U-HUB-operations: `person.request` (ADR-351) - a session reaches another person of its organization through the
-platform. The accepted registration captures a task for that person (its `task.meta` sealed by the device), the person
-is told at once (`needs_decision/assigned`, `task.attention`), each answer on the task's whiteboard and its completion
-reach the asking user (`task.reply`) and the asking session (a durable `session_ping` and the `ping` hint to its
-device); requests the hub may not accept are refused."""
+"""U-HUB-operations: the open steps sessions recorded with `person.request` (ADR-351, ADR-2911) before the hub refused
+it (#3282). A recorded step stays as it was: its task waits for its person in their list until it is closed, an answer
+on its whiteboard and its completion reach the asking user (`task.reply`) and the asking session (a durable
+`session_ping` and the `ping` hint to its device), and the wait of an agent on it is told. A registration of an older
+runner is refused (`test_question_refusals.py`); the ID of the task it names stays in the session's workgroup."""
 
 from __future__ import annotations
 
-import threading
-import time
 from collections.abc import Iterator
 from datetime import timedelta
 from typing import Any
 from uuid import UUID
 
-import psycopg
 import pytest
 
 from agent_hub.attention import store
 from agent_hub.attention.jobs import backfill
-from agent_hub.audit.chain import AUDIT_LOCK
-from agent_hub.boards import rank
 from agent_hub.notifications import pings, signals
 from agent_hub.sessions.effects import Effects
 from agent_hub.stream import publish
 from agent_hub.stream.publish import MemoryPublisher
-from agent_hub.tasks import requests as task_requests
-from tests.platform.hub.conftest import HubHarness, switched_off
+from tests.platform.hub.conftest import HubHarness
 from tests.platform.hub.events.support import Json
-from tests.platform.hub.operations.support import NOT_CONTRACT, Ops
+from tests.platform.hub.operations.support import NOT_CONTRACT, Ops, open_step
 from tests.platform.hub.orgs.support import Actor, new_id
 
 TYPE = "person.request"
@@ -54,19 +48,17 @@ def _meta(ops: Ops, task: str, **header: Any) -> Json:
     return event
 
 
-def _body(ops: Ops, session: str, person: str | None, **request: Any) -> tuple[Json, str]:
-    body = ops.request(session, TYPE)
-    task = new_id()
-    if person is not None:
-        body["person_request"] = {"task_id": task, "assignee_id": person, "meta_event": _meta(ops, task), **request}
+def _body(ops: Ops, session: str, person: str) -> tuple[Json, str]:
+    """The registration of a runner before #3282."""
+    body, task = ops.request(session, TYPE), new_id()
+    body["person_request"] = {"task_id": task, "assignee_id": person, "meta_event": _meta(ops, task)}
     return body, task
 
 
-def _ask(ops: Ops, session: str, person: str | None, **request: Any) -> tuple[Json, str, Json]:
-    body, task = _body(ops, session, person, **request)
-    response = ops.register(body)
-    assert response.status_code == 200, response.text
-    return body, task, dict(response.json())
+def _step(ops: Ops, session: str, person: str, *, urgency: str = "normal") -> str:
+    task = open_step(ops, session, person, urgency=urgency)
+    signals.wait()
+    return task
 
 
 def _notes(actor: Actor, kind: str) -> list[Json]:
@@ -84,33 +76,12 @@ def test_a_session_reaches_a_person_there_and_back(ops: Ops, bound: None, publis
     scene = ops.scene
     asking_task, session = ops.session()
     person = scene.admin
-    body, task, answer = _ask(ops, session, person.id, urgency="high")
-    assert answer == {"state": "accepted", "request_task_id": task}
-    row = ops.desk.rows(
-        "SELECT owner_id::text, assignee_id::text, status, state, urgency, request_operation_id::text"
-        " FROM hub.task WHERE id = %s",
-        task,
-    )
-    assert row == [(scene.writer.id, person.id, "todo", "idle", "high", body["operation_id"])]
-    assert ops.desk.rows("SELECT author_id::text, kind FROM hub.event WHERE task_id = %s", task) == [
-        (ops.device.id, "task.meta")
-    ]
+    task = _step(ops, session, person.id, urgency="high")
     assert ops.desk.rows("SELECT category, reason FROM hub.task_attention WHERE task_id = %s", task) == [
         ("needs_decision", "assigned")
     ]
-    created = ops.desk.rows(
-        "SELECT actor_kind, actor_id::text, detail FROM hub.audit WHERE action = 'task.create' AND task_id = %s", task
-    )
-    initial = {"urgency": "high", "assignee_id": person.id, "topic_id": None}
-    assert created == [("main_agent", session, {"origin": "device", "captured": True, **initial})]
     signals.wait()
     assert [note["task_id"] for note in _notes(person, "task.attention")] == [task]
-    # a repetition answers the same task and captures nothing again
-    again = ops.register(body)
-    assert again.json() == {"state": "accepted", "request_task_id": task, "replayed": True}
-    assert ops.desk.rows("SELECT count(*) FROM hub.task WHERE request_operation_id = %s", body["operation_id"]) == [
-        (1,)
-    ]
     # back: the person answers on the task's whiteboard
     published.clear()
     entry = scene.wg_event(person, "whiteboard.entry", ref=new_id(), task=task)
@@ -138,25 +109,10 @@ def test_a_session_reaches_a_person_there_and_back(ops: Ops, bound: None, publis
     assert {note["ref"] for note in _notes(scene.writer, "task.reply")} == {ref, "completed"}
 
 
-def test_the_captured_task_of_a_request_is_a_to_do_until_its_first_prompt(ops: Ops) -> None:
-    """ADR-1012 section 1: the task a request captures is a to-do; its first prompt makes it one session, once."""
-    _asking_task, session = ops.session()
-    _body_sent, task, _answer = _ask(ops, session, ops.scene.admin.id)
-    assert ops.desk.rows("SELECT handling FROM hub.task WHERE id = %s", task) == [("todo",)]
-    owner = ops.scene.writer
-    shown = owner.browser.get(f"/v1/tasks/{task}")
-    assert shown.status_code == 200, shown.text
-    assert shown.json()["task"]["handling"] == "todo"
-    assert ops.desk.prompt(owner, task).status_code == 200
-    assert ops.desk.rows("SELECT handling FROM hub.task WHERE id = %s", task) == [("session",)]
-    changed = ops.desk.rows("SELECT detail FROM hub.audit WHERE action = 'task.handling' AND task_id = %s", task)
-    assert changed == [({"handling": "session"},)]
-
-
 def test_an_answer_sent_to_every_reader_still_reaches_the_asking_session(ops: Ops, bound: None) -> None:
     scene = ops.scene
     _asking, session = ops.session()
-    task = _ask(ops, session, scene.admin.id)[1]
+    task = _step(ops, session, scene.admin.id)
     entry = scene.wg_event(scene.admin, "whiteboard.entry", ref=new_id(), task=task)
     assert scene.post(scene.admin, entry, notify=[True]).status_code == 200
     signals.wait()
@@ -169,45 +125,12 @@ def test_an_answer_sent_to_every_reader_still_reaches_the_asking_session(ops: Op
     assert len(_pinged(ops, session)) == 1
 
 
-@pytest.mark.parametrize("who", ["none", "stranger", "device"])
-def test_requests_the_hub_refuses(ops: Ops, who: str) -> None:
-    scene = ops.scene
-    _task, session = ops.session()
-    person = {"none": None, "stranger": scene.stranger.id, "device": ops.device.id}[who]
-    body, task, answer = _ask(ops, session, person)
-    assert answer == {"state": "rejected", "error_code": "params_invalid"}
-    assert ops.desk.rows("SELECT count(*) FROM hub.task WHERE id = %s", task) == [(0,)]
-    assert ops.state(str(body["operation_id"])) == "rejected"
-
-
-def test_the_asker_is_the_task_owner_whoever_instructs(ops: Ops) -> None:
-    """KONZEPT E-72, ADR-636: the session asks as the agent of its task, so the captured task belongs to the task
-    owner even when another member gave the instruction (`triggered_by`; for a typed turn only a guess); both that
-    member and the owner may be the person the step waits for (ADR-2911)."""
-    scene = ops.scene
-    _task, session = ops.session()
-    body, task = _body(ops, session, scene.admin.id)
-    body["triggered_by"] = scene.admin.id  # the admin instructed the writer's task
-    response = ops.register(body)
-    assert response.json() == {"state": "accepted", "request_task_id": task}, response.text
-    assert ops.desk.rows("SELECT owner_id::text, assignee_id::text FROM hub.task WHERE id = %s", task) == [
-        (scene.writer.id, scene.admin.id)
-    ]
-    own, other = _body(ops, session, scene.writer.id)
-    own["triggered_by"] = scene.admin.id
-    assert ops.register(own).json() == {"state": "accepted", "request_task_id": other}
-    assert ops.desk.rows("SELECT owner_id::text, assignee_id::text FROM hub.task WHERE id = %s", other) == [
-        (scene.writer.id, scene.writer.id)
-    ]
-
-
 def test_a_step_of_the_task_owner_reaches_them_and_waits_until_it_is_closed(ops: Ops, bound: None) -> None:
     """ADR-2911: what only the task owner can do is a task that waits for them - told at once, listed among their open
     steps, also after they began it, and gone only when it is closed."""
     owner = ops.scene.writer
     _asking, session = ops.session()
-    _sent, task, answer = _ask(ops, session, owner.id, urgency="urgent")
-    assert answer == {"state": "accepted", "request_task_id": task}
+    task = _step(ops, session, owner.id, urgency="urgent")
     signals.wait()
     assert [note["task_id"] for note in _notes(owner, "task.attention")] == [task]
 
@@ -232,7 +155,7 @@ def test_a_step_stays_in_the_list_while_an_agent_works_on_it_and_its_end_is_told
     time stay, no second `task.attention` comes -, and the owner still learns that this agent ended or failed."""
     owner, desk = ops.scene.writer, ops.desk
     _asking, session = ops.session()
-    _sent, task, _answer = _ask(ops, session, owner.id)
+    task = _step(ops, session, owner.id)
     record = "SELECT reason, ref_id::text, since, seq FROM hub.task_attention WHERE task_id = %s"
     [kept] = desk.rows(record, task)
     assert kept[:2] == ("assigned", owner.id)
@@ -283,7 +206,7 @@ def test_credit_an_agent_on_a_step_waits_for_is_told_once_per_occasion(ops: Ops,
     owner, desk, operator = ops.scene.writer, ops.desk, ops.scene.stranger.id
     desk.execute("INSERT INTO hub.platform_role (user_id, role, granted_seq) VALUES (%s, 'operator', 1)", operator)
     _asking, session = ops.session()
-    _sent, task, _answer = _ask(ops, session, owner.id)
+    task = _step(ops, session, owner.id)
     record = "SELECT category, reason, ref_id::text, since, need FROM hub.task_attention WHERE task_id = %s"
     [kept] = desk.rows(record, task)
     assert kept[4] is None
@@ -314,7 +237,7 @@ def test_an_unread_wait_of_the_agent_holds_back_no_notice_of_the_step(ops: Ops, 
     none, and the step that then becomes theirs is told all the same."""
     owner, person, desk = ops.scene.writer, ops.scene.admin, ops.desk
     _asking, session = ops.session()
-    _sent, task, _answer = _ask(ops, session, person.id)
+    task = _step(ops, session, person.id)
     worker = _worker(ops, task)
     for state, reason in (("working", None), ("idle", "budget_exceeded")) * 2:
         ops.hub.clock.advance(30)
@@ -332,9 +255,9 @@ def test_a_step_opened_again_keeps_its_age(ops: Ops, bound: None) -> None:
     person is told of it again once they read the first notice."""
     owner, desk = ops.scene.writer, ops.desk
     _asking, session = ops.session()
-    old = _ask(ops, session, owner.id)[1]
+    old = _step(ops, session, owner.id)
     ops.hub.clock.advance(60)
-    young = _ask(ops, session, owner.id)[1]
+    young = _step(ops, session, owner.id)
     assert _told(owner, old) == ["assigned"]
     desk.execute("UPDATE hub.notification SET read_at = now() WHERE recipient_id = %s", owner.id)
 
@@ -357,8 +280,8 @@ def test_a_computer_and_a_quota_choice_an_agent_on_a_step_waits_for_are_told(ops
     scene, desk = ops.scene, ops.desk
     owner, person = scene.writer, scene.reader
     _asking, session = ops.session()
-    waiting = _ask(ops, session, person.id)[1]
-    quota = _ask(ops, session, person.id)[1]
+    waiting = _step(ops, session, person.id)
+    quota = _step(ops, session, person.id)
     worker = _worker(ops, quota)
     until = ops.hub.clock() + timedelta(hours=1)
     desk.execute(
@@ -386,9 +309,9 @@ def test_a_step_derived_again_keeps_its_age_and_tells_nobody(ops: Ops, bound: No
     with the last state change of its task, also after the step went to another person: the older step stays first."""
     owner, desk = ops.scene.writer, ops.desk
     _asking, session = ops.session()
-    old = _ask(ops, session, ops.scene.admin.id)[1]
+    old = _step(ops, session, ops.scene.admin.id)
     ops.hub.clock.advance(60)
-    young = _ask(ops, session, owner.id)[1]
+    young = _step(ops, session, owner.id)
     ops.hub.clock.advance(60)
     moved = owner.browser.put(f"/v1/tasks/{old}/fields", json={"assignee_id": owner.id})
     assert moved.status_code == 200, moved.text
@@ -411,20 +334,6 @@ def test_a_step_derived_again_keeps_its_age_and_tells_nobody(ops: Ops, bound: No
     assert [_told(owner, task) for task in (old, young)] == told
 
 
-def test_a_member_without_access_to_the_workgroup_is_refused(ops: Ops) -> None:
-    """The person must read the workgroup of the asking task: a member of the organization is not enough."""
-    asking, session = ops.session()
-    ops.desk.execute(
-        "UPDATE hub.wg_access SET revoked_seq = 0 WHERE user_id = %s AND wg_id = (SELECT wg_id FROM hub.task"
-        " WHERE id = %s)",
-        ops.scene.admin.id,
-        asking,
-    )
-    _body, task, answer = _ask(ops, session, ops.scene.admin.id)
-    assert answer == {"state": "rejected", "error_code": "params_invalid"}
-    assert ops.desk.rows("SELECT count(*) FROM hub.task WHERE id = %s", task) == [(0,)]
-
-
 def test_a_meta_event_without_a_header_object_is_refused(ops: Ops) -> None:
     _task, session = ops.session()
     body, _task_id = _body(ops, session, ops.scene.admin.id)
@@ -432,18 +341,6 @@ def test_a_meta_event_without_a_header_object_is_refused(ops: Ops) -> None:
     response = ops.register(body, extensions=NOT_CONTRACT)
     assert response.status_code == 400, response.text
     assert response.json()["detail"]["pointers"] == ["/person_request/meta_event/header"]
-
-
-def test_a_task_id_that_is_taken_is_refused(ops: Ops) -> None:
-    """The device chooses the ID of the new task; an ID that names an existing task captures nothing."""
-    asking, session = ops.session()
-    body = ops.request(session, TYPE)
-    body["person_request"] = {"task_id": asking, "assignee_id": ops.scene.admin.id, "meta_event": _meta(ops, asking)}
-    response = ops.register(body, extensions=NOT_CONTRACT)
-    assert (response.status_code, response.json()["error"]) == (409, "id_conflict"), response.text
-    assert ops.desk.rows("SELECT count(*) FROM hub.task WHERE request_operation_id = %s", body["operation_id"]) == [
-        (0,)
-    ]
 
 
 def test_a_meta_event_of_another_task_is_refused(ops: Ops) -> None:
@@ -474,8 +371,8 @@ def test_the_task_id_of_a_refused_request_stays_in_the_sessions_workgroup(ops: O
     session's workgroup only, never one of another workgroup (`header_invalid`, nothing created)."""
     scene = ops.scene
     _task, session = ops.session()
-    _sent, task, answer = _ask(ops, session, scene.stranger.id)
-    assert answer == {"state": "rejected", "error_code": "params_invalid"}
+    body, task = _body(ops, session, scene.admin.id)
+    assert ops.register(body).json() == {"state": "rejected", "error_code": "question_needs_reason"}
     default = scene.draft.default_wg
     elsewhere = scene.wg_event(scene.admin, "task.meta", task=task, scope_id=default, wg=default)
     body = {"task_id": task, "wg_id": default, "events": [elsewhere]}
@@ -485,160 +382,3 @@ def test_the_task_id_of_a_refused_request_stays_in_the_sessions_workgroup(ops: O
     own = scene.wg_event(scene.writer, "task.meta", task=task, scope_id=scene.wg, wg=scene.wg)
     response = scene.writer.browser.post("/v1/tasks", json={"task_id": task, "wg_id": scene.wg, "events": [own]})
     assert response.status_code == 200, response.text
-
-
-WORK_KINDS = ("task.assigned", "task.status", "task.changed", "task.mentioned")
-
-
-def _watches(ops: Ops, task: str) -> list[tuple[str, str]]:
-    rows = ops.desk.rows(
-        "SELECT user_id::text, source FROM hub.task_watcher WHERE task_id = %s AND ended_at IS NULL ORDER BY source",
-        task,
-    )
-    return [(row[0], row[1]) for row in rows]
-
-
-def _work(actor: Actor) -> list[tuple[str, Any]]:
-    signals.wait()
-    rows = actor.browser.get("/v1/notifications").json()["notifications"]
-    return [(row["kind"], row["detail"]) for row in reversed(rows) if row["kind"] in WORK_KINDS]
-
-
-def test_the_owner_and_the_person_watch_a_requested_task(ops: Ops, bound: None) -> None:
-    """ADR-906 section 9: the creator and each assignee watch a task from that moment - also one a session captured
-    with `person.request`, with the session as the actor. The person hears of it by `task.attention` alone, and each
-    later change tells the other one."""
-    scene = ops.scene
-    owner, person = scene.writer, scene.admin
-    _asking, session = ops.session()
-    task = _ask(ops, session, person.id)[1]
-    assert _watches(ops, task) == [(person.id, "assignee"), (owner.id, "creator")]
-    audited = ops.desk.rows(
-        "SELECT actor_kind, actor_id::text, detail FROM hub.audit WHERE action = 'task.watch' AND task_id = %s"
-        " ORDER BY seq",
-        task,
-    )
-    assert audited == [
-        ("main_agent", session, {"user_id": owner.id, "source": "creator"}),
-        ("main_agent", session, {"user_id": person.id, "source": "assignee"}),
-    ]
-    assert [note["task_id"] for note in _notes(person, "task.attention")] == [task]
-    assert _work(person) == []
-    ops.hub.clock.advance(1)
-    changed = owner.browser.put(f"/v1/tasks/{task}/fields", json={"urgency": "high"})
-    assert changed.status_code == 200, changed.text
-    assert _work(person) == [("task.changed", {"by": owner.id, "fields": ["urgency"]})]
-    ops.hub.clock.advance(1)
-    moved = person.browser.put(f"/v1/tasks/{task}/fields", json={"status": "inProgress"})
-    assert moved.status_code == 200, moved.text
-    assert _work(owner) == [("task.status", {"by": person.id, "fields": ["status"]})]
-
-
-def _registration_takes_no_lock_of_the_ranks(ops: Ops) -> None:
-    """ADR-906 section 3 (WM-05): the registration that captures a task takes no lock of the ranks (the trigger
-    `task_rank_assign` ranks the task on its organization's counter row): it goes through while a move holds
-    `RANK_LOCK`; and an insert of the previous hub code after its audit row beside a waiting registration deadlocks
-    nothing."""
-    _asking, session = ops.session()
-    with ops.hub.pool.connection() as connection, connection.transaction():
-        connection.execute("SELECT pg_advisory_xact_lock(%s, hashtext(%s))", (906005, ops.desk.org))
-        assert _ask(ops, session, ops.scene.admin.id)[2]["state"] == "accepted"
-    body, _task = _body(ops, session, ops.scene.admin.id)
-    out: dict[str, Any] = {}
-    with ops.hub.pool.connection() as connection, connection.transaction():
-        connection.execute("SET LOCAL statement_timeout = '5s'")
-        connection.execute("SELECT pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
-        thread = threading.Thread(target=lambda: out.setdefault("answer", ops.register(body)))
-        thread.start()
-        deadline = time.monotonic() + 10
-        while not ops.desk.rows("SELECT 1 FROM pg_stat_activity WHERE wait_event_type = 'Lock'"):
-            assert time.monotonic() < deadline, "the registration never waited for the audit lock"
-            time.sleep(0.02)
-        connection.execute(
-            "INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at)"
-            " SELECT %s, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at FROM hub.task"
-            " WHERE id = %s",
-            (new_id(), _asking),
-        )
-    thread.join(30)
-    assert out["answer"].status_code == 200, out["answer"].text
-
-
-def test_a_registration_takes_no_lock_of_the_ranks(ops: Ops, bound: None) -> None:
-    _registration_takes_no_lock_of_the_ranks(ops)
-
-
-@switched_off
-def test_switched_off_a_registration_takes_no_lock_of_the_ranks(ops: Ops, bound: None) -> None:
-    _registration_takes_no_lock_of_the_ranks(ops)
-
-
-def test_a_registration_with_no_rank_left_is_a_conflict(ops: Ops, bound: None, owner: psycopg.Connection[Any]) -> None:
-    """The organization has no head left: the registration is `409 conflict` (`rank`) and captures no task."""
-    _asking, session = ops.session()
-    owner.execute("UPDATE hub.task_counter SET rank_last = %s WHERE org_id = %s", (rank.HEADS - 1, ops.desk.org))
-    body, task = _body(ops, session, ops.scene.admin.id)
-    answer = ops.register(body)
-    assert (answer.status_code, answer.json()) == (409, {"error": "conflict", "detail": {"reason": "rank"}})
-    assert ops.desk.rows("SELECT count(*) FROM hub.task WHERE id = %s", task) == [(0,)]
-
-
-def _registration_beside_a_deadlock(
-    ops: Ops, monkeypatch: pytest.MonkeyPatch, errors: list[type[Exception]]
-) -> tuple[Any, str]:
-    """The registration that captures a task, whose insert the database ends with each of `errors` in turn (a stand-in
-    raises them where the insert runs) and then lets through: the answer."""
-    original = task_requests.create
-    left = list(errors)
-
-    def create(*args: Any, **kwargs: Any) -> Any:
-        if left:
-            raise left.pop(0)("detected")
-        return original(*args, **kwargs)
-
-    monkeypatch.setattr(task_requests, "create", create)
-    _asking, session = ops.session()
-    body, task = _body(ops, session, ops.scene.admin.id)
-    return ops.register(body), task
-
-
-def _registration_deadlocks(ops: Ops, monkeypatch: pytest.MonkeyPatch) -> None:
-    """ADR-906 section 3 (WM-05): one deadlock is run again, as for every registration; a second one, or a
-    serialization failure, is `409 conflict` (`hierarchy`) and captures nothing - never a failure."""
-    answer, task = _registration_beside_a_deadlock(ops, monkeypatch, [psycopg.errors.DeadlockDetected])
-    assert answer.status_code == 200, answer.text
-    assert ops.desk.rows("SELECT count(*) FROM hub.task WHERE id = %s", task) == [(1,)]
-    cases: list[list[type[Exception]]] = [
-        [psycopg.errors.DeadlockDetected, psycopg.errors.DeadlockDetected],
-        [psycopg.errors.SerializationFailure],
-        [psycopg.errors.DeadlockDetected, psycopg.errors.SerializationFailure],
-    ]
-    for errors in cases:
-        answer, task = _registration_beside_a_deadlock(ops, monkeypatch, errors)
-        assert (answer.status_code, answer.json()) == (409, {"error": "conflict", "detail": {"reason": "hierarchy"}})
-        assert ops.desk.rows("SELECT count(*) FROM hub.task WHERE id = %s", task) == [(0,)]
-
-
-def test_a_deadlock_of_a_registration_that_captures_a_task_is_a_conflict(
-    ops: Ops, bound: None, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    _registration_deadlocks(ops, monkeypatch)
-
-
-@switched_off
-def test_switched_off_a_deadlock_of_a_registration_that_captures_a_task_is_a_conflict(
-    ops: Ops, bound: None, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    _registration_deadlocks(ops, monkeypatch)
-
-
-@switched_off
-def test_switched_off_a_requested_task_has_no_watchers(ops: Ops, bound: None) -> None:
-    scene = ops.scene
-    _asking, session = ops.session()
-    task = _ask(ops, session, scene.admin.id)[1]
-    assert _watches(ops, task) == []
-    changed = scene.writer.browser.put(f"/v1/tasks/{task}/fields", json={"urgency": "high"})
-    assert changed.status_code == 200, changed.text
-    assert _work(scene.admin) == []
-    assert [note["task_id"] for note in _notes(scene.admin, "task.attention")] == [task]

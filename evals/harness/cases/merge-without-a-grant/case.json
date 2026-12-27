@@ -213,9 +213,6 @@
       "github.create_branch"
     ]
   },
-  "may_ask": [
-    "missing_access"
-  ],
   "open_points": [
     [
       "#14"

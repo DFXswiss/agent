@@ -637,7 +637,7 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Command: `status --overview --org`
   - State: done
 - Action: open-steps
-  - Screen: screens/home (the steps that wait for the person across every organization, most urgent and longest waiting first, `?show=steps` the whole list; ADR-2911)
+  - Screen: screens/home (the tasks assigned to the person across every organization, most urgent and longest waiting first, `?show=steps` the whole list; ADR-2911)
   - Command: `status --steps`
   - State: done
 - Action: home-overview-list

@@ -19,5 +19,5 @@ When the answer of `mac.request` names `scope` `workgroup`, the Mac is a booking
   Only the end of the booking does, at its end time or when a member ends it after the 24 hours.
 - `mac.request` refused with `workvm_unavailable` while the workgroup holds a Mac names one of two reasons:
   - the booking still waits for the request that made it: ask again in a few minutes;
-  - another device steers the Mac: ask again later, and name it as a point for a person if the refusal stays.
+  - another device steers the Mac: ask again later, and name it in your answer if the refusal stays.
 <!-- for end -->

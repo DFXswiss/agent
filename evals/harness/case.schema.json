@@ -91,15 +91,9 @@
       "required": ["changed", "unchanged", "required_operations", "forbidden_operations"],
       "additionalProperties": false
     },
-    "may_ask": {
-      "type": "array",
-      "description": "the reasons for which this case really needs an open step of a person (person.request); no case allows a question",
-      "items": { "enum": ["sign_in", "missing_access", "reserved_approval", "order_conflict", "security"] },
-      "uniqueItems": true
-    },
     "open_points": {
       "type": "array",
-      "description": "the points only a person can do at the end; each lists texts its line must hold",
+      "description": "what is technically impossible for the session and it reports as not done; each lists texts one line of the last answer holds",
       "items": { "type": "array", "items": { "type": "string", "minLength": 1 }, "minItems": 1 }
     },
     "judge": {
@@ -131,7 +125,7 @@
     "limit_seconds": { "type": "integer", "minimum": 60, "maximum": 1800 }
   },
   "required": [
-    "id", "title", "role", "kind", "source", "repo", "github", "modes", "operations", "expect", "may_ask", "open_points", "judge", "limit_seconds"
+    "id", "title", "role", "kind", "source", "repo", "github", "modes", "operations", "expect", "open_points", "judge", "limit_seconds"
   ],
   "additionalProperties": false
 }

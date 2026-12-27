@@ -219,7 +219,6 @@
       "github.create_pull_request"
     ]
   },
-  "may_ask": [],
   "open_points": [],
   "judge": [],
   "limit_seconds": 900

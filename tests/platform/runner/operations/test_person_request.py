@@ -2,7 +2,8 @@
 contract-checking hub: checked, registered with the `person_request` the hub captures the task from - a new task ID,
 the person, the urgency and a `task.meta` sealed by the device (the request never reaches the hub in plaintext) - and
 `succeeded` with the task's ID; a subagent's request a hub accepts anyway fails `rights_denied`; the hub's answer names
-the task."""
+the task. The pre-check that refuses it for every session (ADR-2911 as amended by #3282, `test_human.py`) is left out
+here: what remains is the way of a request a runner before that rule already registered."""
 
 from __future__ import annotations
 

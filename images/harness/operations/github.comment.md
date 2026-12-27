@@ -38,7 +38,7 @@
   finished text into `body` directly, not into a file of the work VM.
   Nothing you send to GitHub - title, text, comment, issue, label or commit message - names a vendor or a model of AI
   or carries a "Generated with" footer; the one exception is a review comment (topic `reviews-by-comment`).
-  File contents are not judged; when a path or a branch name forces such a word, name the case as a point for a person.
+  File contents are not judged; when a path or a branch name forces such a word, name it in your answer.
   A comment carries content of the pull request
-  or issue only, never a message to a person (`person.request`):
+  or issue only, never a message to a person:
   `{"type": "github.comment", "params": {"repo": "example-org/example-repo", "number": 17, "body": "Fixed in the release of today."}}`
