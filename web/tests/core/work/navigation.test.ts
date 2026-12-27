@@ -224,6 +224,10 @@ describe('type and parent of a capture', () => {
       captureFields({ issue_type: 'epic', type_id: null }, null, { start: '2027-01-04', due: '2027-01-31' }),
     ).toEqual({ issue_type: 'epic', start_date: '2027-01-04', due_date: '2027-01-31' });
     expect(captureFields(TASK_TYPE, null, { start: null, due: null })).toEqual({});
+    // WM-21: the sprint and the story points the form names, each alone and zero points as well
+    const none = { start: null, due: null };
+    expect(captureFields(TASK_TYPE, null, none, { sprint: TOPIC, points: null })).toEqual({ sprint_id: TOPIC });
+    expect(captureFields(TASK_TYPE, null, none, { sprint: null, points: 0 })).toEqual({ points: 0 });
   });
 
   it('asks for the tasks one level above without a task to leave out', () => {

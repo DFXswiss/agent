@@ -6,6 +6,7 @@
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { HubError } from '../../src/core/net/signedFetch';
+import { putEvents } from '../../src/core/store/slices/events';
 import type { PullRef } from '../../src/core/pulls/address';
 import { deepLinkPath, type DeepLinkFound, type DeepLinkHit } from '../../src/core/pulls/deeplink';
 import { pullPath } from '../../src/core/records/api';
@@ -383,7 +384,10 @@ describe('the answers and the texts', () => {
     putText(t, 1, 'Right');
     putText(t, 2, 'Another repository', { repo: 'example-org/other' });
     putText(t, 3, 'Another task');
-    const rows = [note(t, 1), note(t, 2), note(t, 3, { task_id: id(77) }), note(t, 4)];
+    // an event the reader could not verify gives no text
+    const entry = putText(t, 5, 'Not verified');
+    putEvents(t.store, t.wg, [{ ...entry, status: 'unverifiable' }]);
+    const rows = [note(t, 5), note(t, 1), note(t, 2), note(t, 3, { task_id: id(77) }), note(t, 4)];
     const found = await readNoteTexts(t.context, t.org, REPO, rows);
     expect([...found]).toEqual([[id(1), 'Right']]);
   });

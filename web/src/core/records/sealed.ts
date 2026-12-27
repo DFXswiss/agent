@@ -162,8 +162,9 @@ function held(
 /** Whether the reader opened `entry`; any other entry is unopened (`locked`, `unverifiable`, `pending`). */
 const opened = (entry: EventEntry): boolean => entry.status === 'verified';
 
-/** The header fields of `entry` that are readable without opening it: the checked header, else the header received. */
-const clear = (entry: EventEntry): Fields => entry.header ?? (entry.event as { header?: Fields }).header ?? {};
+/** The header fields of `entry` that are readable without opening it: the checked header, else the header received (an
+ *  entry of `held` has one of them: its kind stands there). */
+const clear = (entry: EventEntry): Fields => entry.header ?? (entry.event as { header: Fields }).header;
 
 /**
  * Reads newest-first pages of `query` of the workgroup `wg` into the event reader until the start of the query's events

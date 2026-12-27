@@ -88,14 +88,11 @@ function useOrgSubscriptions(orgs: readonly string[]): {
           // hub refused as stale (a login stored a newer version meanwhile) reads the organizations again, every other
           // record that was not stored is counted in its organization's section with the step and says why on its row
           const opened = new Map<string, OpenedAddress>();
-          void syncOrgAddresses(app.tasks, found, () => current, opened).then(
-            (addresses) => {
-              if (!current) return;
-              setStates((before) => new Map(before).set(org, { kind: 'ready', found, addresses, opened }));
-              if (reloadAfter(addresses)) reload();
-            },
-            () => undefined,
-          );
+          void syncOrgAddresses(app.tasks, found, () => current, opened).then((addresses) => {
+            if (!current) return;
+            setStates((before) => new Map(before).set(org, { kind: 'ready', found, addresses, opened }));
+            if (reloadAfter(addresses)) reload();
+          });
         },
         (error: unknown) =>
           current && setStates((before) => new Map(before).set(org, { kind: 'error', code: requestErrorCode(error) })),

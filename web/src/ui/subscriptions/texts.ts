@@ -65,7 +65,7 @@ export function subscriptionNames(t: ReturnType<typeof useI18n>['t']) {
       return titleById(row.key, row.program ?? { status: 'missing', reason: 'loading' }, providerName(row.provider));
     }
     if (opening(row)) return missingText('loading', row.key);
-    if (unloaded(row)) return missingText('unloaded', row.key, { code: row.code ?? '' });
+    if (unloaded(row)) return missingText('unloaded', row.key, { code: row.code! });
     return recordTitle(
       row.key,
       unverifiable(row) ? null : shownEmail(row),

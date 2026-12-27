@@ -333,7 +333,8 @@ function Availability({
 }) {
   const { t } = useTexts();
   const { now, fable, onLogin } = state;
-  const at = state.read.summary?.at ?? null;
+  // the card stands only while the page has its figures
+  const at = state.read.summary!.at;
   const shown = useMemo(
     () => ({ entries: found, order: 'name' as SortOrder, orders: variant.orders, query: '', asking }),
     [found, variant, asking],

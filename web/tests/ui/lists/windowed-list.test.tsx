@@ -431,6 +431,16 @@ describe('a list by hand', () => {
     expect(document.activeElement).toBe(rows()[0]);
   });
 
+  it('moves no focus when the list empties with the control that was to bring rows', () => {
+    const view = mount({ items: newestFirst(20), byHand: true });
+    act(() => {
+      button('older').click();
+      view.update({ items: [], byHand: true, empty: <p>None</p> });
+    });
+    expect(screen.getByText('None')).toBeVisible();
+    expect(document.activeElement).toBe(document.body);
+  });
+
   it('asks no second time for a page without a row, and says a failed read with "Try again"', () => {
     vi.useFakeTimers();
     onTestFinished(() => void vi.useRealTimers());

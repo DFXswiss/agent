@@ -13,7 +13,7 @@ import { epochKey, ORG } from '../../src/core/log/state';
 import { HubError } from '../../src/core/net/signedFetch';
 import { addKeys } from '../../src/core/store/slices/orgs';
 import type { AddressOutcome } from '../../src/core/subscriptions/addresses';
-import { issueLines } from '../../src/ui/subscriptions/AddressOutcomes';
+import { AddressOutcomes, issueLines } from '../../src/ui/subscriptions/AddressOutcomes';
 import { OrgSubscriptions, type OrgView } from '../../src/ui/subscriptions/OrgSubscriptions';
 import { ORG_MAILBOX, orgDevices, orgPrograms, orgWorld } from '../core/credentials/org-hub';
 import { A, B, body, C } from '../core/credentials/sub-hub';
@@ -283,6 +283,25 @@ describe('the subscriptions of an organization on My subscriptions (ADR-1892)', 
     }
   });
 
+  it('reads nothing again when the page is closed before the hub refuses an address write', async () => {
+    const { t, answer } = await orgWorld();
+    memberKey(t.store, t.org);
+    const entry = { id: B, kind: 'claude_subscription', version: 1, sealed: [], due: [t.org] };
+    t.client.on(list(t), () => ({ ...answer, addresses: [entry] }));
+    let refuse: () => void = () => undefined;
+    const write = `PUT /v1/subscriptions/${B}/addresses`;
+    t.client.on(
+      write,
+      () => new Promise((_, reject) => (refuse = () => reject(new HubError('version_conflict', 409)))),
+    );
+    mount(t, page(), '/subscriptions');
+    await waitFor(() => expect(t.client.of(write)).toHaveLength(1));
+    cleanup();
+    refuse();
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 10)));
+    expect(t.client.of(list(t))).toHaveLength(1);
+  });
+
   it('reads the list again when the hub refuses an address write of an opened version a login replaced', async () => {
     // Review 1 of #2355: the answer names version 2 of B while its record in the same answer is version 1 (a login
     // stored the new one between the hub's statements); the write names 1, the hub refuses it, and the page reads the
@@ -423,6 +442,21 @@ describe('the subscriptions of an organization on My subscriptions (ADR-1892)', 
     // the eight reasons that fit, then one line for the four beyond them
     expect(lines[9]).toEqual({ kind: 'failed', code: null, count: 4 });
     expect(issueLines(outcomes.slice(12, 15))).toEqual([{ kind: 'unreadable', code: null, count: 1 }]);
+  });
+
+  it('says that the hub refused further ones for other reasons on the last line', async () => {
+    const { t } = await orgWorld();
+    const outcomes = Array.from({ length: 11 }, (_, index) => ({
+      id: `r${index}`,
+      status: 'failed' as const,
+      code: `code_${index}`,
+    }));
+    mount(t, [{ path: '/', element: <AddressOutcomes outcomes={outcomes} testId="written" /> }], '/');
+    const lines = await screen.findAllByTestId('written.line');
+    expect(lines).toHaveLength(10);
+    expect(lines[9]).toHaveAttribute('data-count', '2');
+    expect(lines[9]).not.toHaveAttribute('data-code');
+    expect(lines[9]).toHaveTextContent('other reasons');
   });
 
   it('names a record unwritable in one organization and refused in another once on its row', async () => {
