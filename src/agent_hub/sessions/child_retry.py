@@ -639,6 +639,7 @@ def place(
     parent: str | None,
     now: datetime,
     effects: Effects,
+    ahead: access.Ahead | None = None,  # as `sessions.lifecycle.place` takes it
 ) -> None:
     """Place a waiting child - an attempt or a first child that waited since its registration - on `device`
     (`agent_hub.scheduler.reschedule`), as `start` places one: the hub decides its model access as for a child, the
@@ -646,7 +647,7 @@ def place(
     under the global audit lock (the switch `child_anywhere` on); None while it is off, and the parent's device of the
     attempt is read here as `develop` reads it (`parent_device`)."""
     connection.execute("UPDATE hub.session SET device_id = %s, placed_at = %s WHERE id = %s", (device, now, session_id))
-    access.decide_placed(connection, session_id, now, trigger=access.CHILD, effects=effects)
+    access.decide_placed(connection, session_id, now, trigger=access.CHILD, effects=effects, ahead=ahead)
     effects.hint(device, START_HINT, {"session_id": str(session_id)})
     found = parent if parent is not None else cast(str, parent_device(connection, session_id))  # an attempt has one
     effects.hint(UUID(found), RECONCILE_HINT, {})

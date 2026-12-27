@@ -106,6 +106,7 @@ alone (`held`, in `inputs` and in `agent_hub.scheduler.reschedule`).
 from __future__ import annotations
 
 from collections.abc import Iterable
+from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from typing import Any
@@ -749,9 +750,43 @@ def _marked(
     """`found` with `reaches` False for every usable candidate that opens none of `subscriptions`, while a usable
     candidate opens one (`with_reach`)."""
     lacking = reach.lacking(connection, [item.device_id for item in found if usable(item)], subscriptions, now)
+    return without(found, lacking)
+
+
+def without(found: list[Candidate], lacking: AbstractSet[str]) -> list[Candidate]:
+    """`found` with `reaches` False for the devices `lacking`, while a usable candidate is none of them."""
     if not lacking or not any(usable(item) and item.device_id not in lacking for item in found):
         return found
     return [replace(item, reaches=False) if item.device_id in lacking else item for item in found]
+
+
+@dataclass(frozen=True)
+class Reached:
+    """Which devices open a subscription a session may run on, judged before the placement lock (`reached_ahead`)."""
+
+    judged: frozenset[str]
+    """The devices asked: the usable candidates of then."""
+    lacking: frozenset[str]
+    """Those of them that open none (none at all for a session whose reach is not judged, `_reached`)."""
+
+
+def reached_ahead(
+    connection: Connection,
+    found: list[Candidate],
+    wg_id: UUID | str,
+    owner: UUID | str | None,
+    *,
+    task: UUID | str | None,
+    now: datetime,
+) -> Reached:
+    """Point 2a (`with_reach`) for every usable candidate of `found`, for a decision that follows under the placement
+    lock (`choose_reaching` with `ahead`)."""
+    subscriptions = _reached(connection, found, wg_id, owner, task)
+    devices = [item.device_id for item in found if usable(item)]
+    lacking: AbstractSet[str] = frozenset()
+    if subscriptions is not None:
+        lacking = reach.lacking(connection, devices, subscriptions, now)
+    return Reached(frozenset(devices), frozenset(lacking))
 
 
 def choose_reaching(
@@ -764,6 +799,7 @@ def choose_reaching(
     now: datetime,
     preferred: str | None = None,
     avoid: str | None = None,
+    ahead: Reached | None = None,
 ) -> Decision:
     """The placement of a new session (`agent_hub.scheduler.core.choose`) with point 2a judged as `with_reach` judges
     it, but only where it can change the choice: the device chosen without it is asked alone whether it opens a
@@ -772,10 +808,18 @@ def choose_reaching(
     (review 1 of #1992 at 7b2fefb2: the judgment of every candidate in every placement made `POST /v1/tasks` about 10 ms
     slower at the volume of `tests/platform/hub/scheduler/test_placement_routes_timing.py`). The chosen device opens a
     subscription whenever a usable candidate does, as over `with_reach`'s candidates; only the turn among equal devices
-    (`occupancy.turn`, ranked over the eligible devices) may fall on another of them."""
+    (`occupancy.turn`, ranked over the eligible devices) may fall on another of them.
+
+    `ahead`: the scheduler's worker asked every usable candidate before it took the placement lock (`reached_ahead`),
+    so nothing of it is read under the lock; a candidate that became usable since was not asked, and all are asked here
+    then."""
     decision = choose(found, now=now, preferred=preferred, avoid=avoid)
     if not isinstance(decision, Placement):
         return decision
+    if ahead is not None and all(item.device_id in ahead.judged for item in found if usable(item)):
+        if decision.device_id not in ahead.lacking:
+            return decision
+        return choose(without(found, ahead.lacking), now=now, preferred=preferred, avoid=avoid)
     subscriptions = _reached(connection, found, wg_id, owner, task)
     if subscriptions is None or not reach.lacking(connection, [decision.device_id], subscriptions, now):
         return decision

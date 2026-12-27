@@ -69,6 +69,10 @@ without a chosen device, on the device of the workgroup's booked Mac, as `load.d
 (`load.mac_preference`, ADR-1106). A main session that this pass leaves waiting for a device tells the author of each
 follow-up prompt it received since its creation, once per prompt, as the requests of those prompts did before
 (`_told_waiting`).
+
+Right before a session's transaction the worker reads, without a lock, which devices open a subscription of the session
+and the access inputs for the device it will probably get (`agent_hub.scheduler.ahead`, ADR-3361), so the locks are held
+only for what another placement can change; the decision is made under them.
 """
 
 from __future__ import annotations
@@ -85,7 +89,7 @@ import psycopg
 
 from agent_hub.audit.chain import AuditHeld, brief_audit_lock, try_audit_lock
 from agent_hub.db.pool import transaction
-from agent_hub.scheduler import health, load, occupancy
+from agent_hub.scheduler import ahead, health, load, occupancy
 from agent_hub.scheduler.core import CATEGORIES, WAITING_FOR_DEVICE, Candidate, Decision, NoPlacement, Placement
 from agent_hub.sessions import child_retry
 from agent_hub.sessions import jobs as sessions_jobs
@@ -176,6 +180,8 @@ def reschedule(context: Any, wg_ids: Iterable[UUID]) -> int:
             (context.clock(), groups),
         ).fetchall()
     online_seconds = context.config.device_online_seconds
+    # ADR-3361: each session's plan is read right before its turn takes a lock
+    waiting = cast(Any, ahead.Planned(context, waiting, online_seconds))
     placed = 0
     for session_id, task_id, wg, of_parent, *first_child in waiting:
         act = partial(_waiting, wg=wg, read=anywhere and bool(of_parent), online_seconds=online_seconds)
@@ -392,6 +398,9 @@ def _one(
         child = None  # a main session (`_waiting` reads only a child), or no child `child_retry.waiting` found
     else:
         child = child_retry.candidates(connection, session_id, running, now)  # an attempt, as before the switch
+    # what was read before the locks (ADR-3361): it saves reads here, the decision is made on what holds now
+    planned = ahead.of(session_id)
+    reached, looked = (None, None) if planned is None else (planned.reached, planned.access)
     decision: Decision
     if child is not None:
         decision = (
@@ -403,6 +412,7 @@ def _one(
                 task=task_id,
                 now=now,
                 avoid=health.avoided_child(connection, session_id),
+                ahead=reached,
             )
             if child
             else load.without_device(connection, wg)
@@ -410,7 +420,9 @@ def _one(
         if isinstance(decision, Placement):
             parent = None if waiting_child is None else waiting_child.parent_device  # read under the lock (`waiting`)
             device = UUID(decision.device_id)
-            child_retry.place(connection, task, session_id, device, parent=parent, now=now, effects=effects)
+            child_retry.place(
+                connection, task, session_id, device, parent=parent, now=now, effects=effects, ahead=looked
+            )
             return 1
         _log_waiting(session_id, decision, now)
         return 0
@@ -427,7 +439,7 @@ def _one(
         decision = load.no_runtime(cast(str, runtime))
     elif pick:
         decision = load.choose_reaching(
-            connection, pick, wg, task.owner_id, task=task_id, now=now, preferred=preferred, avoid=avoid
+            connection, pick, wg, task.owner_id, task=task_id, now=now, preferred=preferred, avoid=avoid, ahead=reached
         )
     else:
         decision = load.without_device(connection, wg)
@@ -437,7 +449,7 @@ def _one(
         _told_waiting(connection, session_id, decision, now, effects)
         _log_waiting(session_id, decision, now)
         return 0
-    place(connection, task, session_id, decision, now, actor=HUB, effects=effects)
+    place(connection, task, session_id, decision, now, actor=HUB, effects=effects, ahead=looked)
     if isinstance(decision, NoPlacement):
         _told_waiting(connection, session_id, decision, now, effects)
     return 1 if isinstance(decision, Placement) else 0

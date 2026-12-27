@@ -686,6 +686,8 @@ class Scope:
     """The organizations an admin's private organization is served for besides `org` (ADR-1907,
     `agent_hub.subscriptions.shared.admin_orgs`; empty for every other session): their releases and their operator's
     pool are candidates as well, with the same limits."""
+    ahead: Ahead | None = field(default=None, repr=False, compare=False)
+    """What a look before the placement's locks read already (`Pass.ahead`), None without one."""
 
     def orgs(self) -> list[str]:
         """`org` and `admin`: whose subscriptions are the candidates (`_org_reads`, `_files`)."""
@@ -707,6 +709,18 @@ class OrgReads:
     active: dict[str, list[limits.Limit]]
     stale: set[Any]
     readings: dict[UUID, dict[str, Any]]
+    versions: candidate_rows.Versions = field(default_factory=dict)
+    """The versions of the prepared lists read (`candidate_rows.Prepared.versions`)."""
+
+
+@dataclass(frozen=True)
+class Ahead:
+    """What `look_ahead` read for a session before its placement took any lock, at the hub time `now`: the reads and
+    drafts of the organizations' subscriptions under the keys of `Scope.shared`. The decision under the locks takes
+    them only while they still hold (`_taken`)."""
+
+    now: datetime
+    shared: dict[Any, Any] = field(repr=False)
 
 
 @dataclass(frozen=True)
@@ -878,12 +892,52 @@ def _org_reads(connection: Connection, scope: Scope) -> OrgReads:
         prepared = candidate_rows.read(connection, scope.org, scope.platform, scope.now, key)
     keys = [str(release.id) for release in prepared.releases]
     active = limits.active(connection, keys, scope.now)
-    return OrgReads(prepared.releases, keys, prepared.verdicts, active, prepared.stale, prepared.readings)
+    return OrgReads(
+        prepared.releases, keys, prepared.verdicts, active, prepared.stale, prepared.readings, prepared.versions
+    )
 
 
 def _org_key(scope: Scope) -> tuple[Any, ...]:
     """The key `_shared` keeps the organization's reads (`OrgReads`) under in `Scope.shared`."""
     return ("org", scope.org, scope.admin, scope.platform is None, scope.now)
+
+
+def _drafts_key(scope: Scope) -> tuple[Any, ...]:
+    """The key `_shared` keeps its drafts under: they depend on the session only by its device (eligibility) and its
+    model's family (`subscription_state`)."""
+    return ("drafts", *_org_key(scope), scope.device, scope.family)
+
+
+def _figures(kept: dict[Any, Any], scope: Scope) -> dict[str, float | None]:
+    """The selection figures (`product`) of the organization's further subscriptions by key, kept beside their drafts:
+    a figure depends on nothing else."""
+    found: dict[str, float | None] = kept.setdefault(("figures", *_drafts_key(scope)), {})
+    return found
+
+
+def _taken(connection: Connection, scope: Scope, kept: dict[Any, Any]) -> OrgReads | None:
+    """The organization's reads of the look before the locks (`look_ahead`), None when there is none for this scope or
+    a list moved since (`candidate_rows.versions_now`, one statement that reads no candidate): then everything is read
+    again. The limits are always read now - another session may have met one meanwhile -, and the drafts and figures
+    made from them are taken (into `kept`) only while the limits are the same. What the drafts hold besides is at most
+    as old as the look, a few milliseconds: a reading, a need mark and whether the device opens an owner's record. A
+    change of these that commits after the look does to this session what it does when it commits right after the
+    decision (ADR-3361)."""
+    if scope.ahead is None:
+        return None
+    before = replace(scope, now=scope.ahead.now)
+    found: OrgReads | None = scope.ahead.shared.get(_org_key(before))
+    if found is None or not found.versions:
+        return None
+    now = candidate_rows.versions_now(connection, found.versions, platform=scope.platform is not None)
+    if now != found.versions:
+        return None
+    active = limits.active(connection, found.keys, scope.now)
+    drafts = scope.ahead.shared.get(_drafts_key(before))
+    if active == found.active and drafts is not None:
+        kept[_drafts_key(scope)] = drafts
+        _figures(kept, scope).update(_figures(scope.ahead.shared, before))
+    return replace(found, active=active)
 
 
 def _active(connection: Connection, scope: Scope, keys: Sequence[str]) -> dict[str, list[limits.Limit]]:
@@ -913,10 +967,9 @@ def _shared(connection: Connection, scope: Scope) -> list[Draft]:
     org_key = _org_key(scope)
     reads = kept.get(org_key)
     if reads is None:
-        reads = kept[org_key] = _org_reads(connection, scope)
+        reads = kept[org_key] = _taken(connection, scope, kept) or _org_reads(connection, scope)
     releases, verdicts, stale, readings = reads.releases, reads.verdicts, reads.stale, reads.readings
-    # the drafts depend on the session only by its device (eligibility) and its model's family (`subscription_state`)
-    drafts_key = ("drafts", *org_key, scope.device, scope.family)
+    drafts_key = _drafts_key(scope)
     if drafts_key in kept:
         return list(kept[drafts_key])
     owners = [release.owner for release, verdict in zip(releases, verdicts, strict=True) if verdict == summary.VERIFIED]
@@ -1144,6 +1197,7 @@ def candidates(connection: Connection, scope: Scope) -> list[Candidate]:
     )
     limited = refused()
     live = placements(connection, scope.session, keys, unproven)
+    figures = _figures(kept, scope)
     judged = []
     for draft in drafts:
         # what excludes it for this session only counts before a deferral, which a session on it would keep
@@ -1167,7 +1221,12 @@ def candidates(connection: Connection, scope: Scope) -> list[Candidate]:
             reason, until = DEFERRED, tried
         if reason is None:
             # an eligible one is ranked by the selection figure (`product`)
-            free = product(draft.windows, scope.now, fable=scope.family == quotas.FABLE)
+            if draft.source == SHARED and draft.key in figures:
+                free = figures[draft.key]
+            else:
+                free = product(draft.windows, scope.now, fable=scope.family == quotas.FABLE)
+                if draft.source == SHARED:
+                    figures[draft.key] = free
             measured_at = None if free is None else draft.read_at
         else:
             # an excluded one is ranked by nothing: the log shows the figure "My subscriptions" shows of it
@@ -1393,6 +1452,8 @@ SESSION = (
     " FROM hub.session s JOIN hub.task t ON t.id = s.task_id JOIN hub.device d ON d.id = s.device_id"
     " LEFT JOIN hub.user_settings u ON u.user_id = s.owner_id" + BINDING_JOINS + PINNED_JOIN + " WHERE s.id = %s"
 )
+SESSION_ON = SESSION.replace("ON d.id = s.device_id", "ON d.id = %s")
+"""`SESSION` of a session as if it were placed on the device given before its ID (`look_ahead`)."""
 MODEL_OF = (
     "SELECT " + DECIDED_MODEL + ", " + SETTING_MODEL + " IS NOT NULL"
     " FROM hub.session s JOIN hub.task t ON t.id = s.task_id"
@@ -1445,6 +1506,8 @@ class Pass:
         with the owners the device may open (`_shared`), an owner's own record (`has_record`) and duplicate
         account (`_walked`), the limits and the records on probation of the same keys (`candidates`), and that the
         transaction holds the two locks of `pool`. None outside such a pass: every decision reads them itself."""
+        self.ahead: Ahead | None = None
+        """What a look before the placement's locks read for the one session of this pass (`look_ahead`)."""
 
     def __call__(self, connection: Connection) -> PlatformState | None:
         if not self._found:
@@ -1466,13 +1529,25 @@ def _pass(verified: Verified | None, root_key: bytes) -> Pass:
 
 
 def facts_of(
-    connection: Connection, session_id: UUID | str, now: datetime, root_key: bytes, verified: Verified | None = None
+    connection: Connection,
+    session_id: UUID | str,
+    now: datetime,
+    root_key: bytes,
+    verified: Verified | None = None,
+    *,
+    device: UUID | None = None,
 ) -> Facts | None:
     """The facts of a session that is placed on a device, None for any other. `verified`: the platform state of the
-    caller's pass instead of one verified for this session."""
-    row = connection.execute(SESSION, (MODEL_ACCESS_ORDER, PROGRAM_RECORDS, session_id)).fetchone()
+    caller's pass instead of one verified for this session. `device`: the facts of a session that waits for a device,
+    as if it were placed on this one (`look_ahead`)."""
+    names = (MODEL_ACCESS_ORDER, PROGRAM_RECORDS)
+    if device is None:
+        row = connection.execute(SESSION, (*names, session_id)).fetchone()
+    else:
+        row = connection.execute(SESSION_ON, (*names, device, session_id)).fetchone()
     if row is None:
         return None
+    on = row[2] if device is None else device
     # the operator's subscriptions reach platform devices only (`agent_hub.subscriptions.device_state`)
     read = _pass(verified, root_key)
     platform = read(connection) if row[10] else None
@@ -1490,7 +1565,7 @@ def facts_of(
         session=UUID(str(session_id)),
         org=row[0],
         owner=row[1],
-        device=row[2],
+        device=on,
         depth=row[3],
         # a pinned task's access kind and family hold whatever the owner's preference says (ADR-1027)
         preference=row[4] if pinned is None else pinned.kind,
@@ -1511,7 +1586,7 @@ def facts_of(
         pinned=pinned,
         unavailable=held.unavailable or limited,
         relay_record=relayed is not None and relay.has_record(connection, row[1], relayed, root_key),
-        relay_served=relayed is not None and relay.deployed(connection, relayed, row[2], root_key, relay_online(now)),
+        relay_served=relayed is not None and relay.deployed(connection, relayed, on, root_key, relay_online(now)),
         urgency=row[23],
         takes_further=bool(row[24]),
         admin_on=known is not None and known.features.enabled(ADMIN_PRIVATE_ACCESSES),
@@ -2173,6 +2248,7 @@ class Reader:
             facts.waiting,
             shared=None if facts.verified is None else facts.verified.shared,
             admin=self.admin,
+            ahead=None if facts.verified is None else facts.verified.ahead,
         )
         found, self.candidates = pool(self.connection, scope, locked=self.locked)
         return found
@@ -2977,6 +3053,24 @@ def changes(connection: Connection, session_id: UUID | str, now: datetime, verif
     return _judge(connection, facts, known.catalog, current, locked=False).changed
 
 
+def look_ahead(connection: Connection, session_id: UUID | str, device: UUID, now: datetime) -> Ahead | None:
+    """The decision of a waiting session as if it were placed on `device`, read before its placement takes any lock and
+    kept for it (`Ahead`, `decide_placed` with `ahead`). Like `changes` it is a look: it locks nothing and decides
+    nothing, the decision under the locks is made anew over the reads that still hold (`_taken`). The one thing it may
+    write are rows of the prepared candidate lists that no longer held (`candidate_rows.read`), as every reader does.
+    None without a bound configuration and for a session that is gone."""
+    known = bound.access()
+    if known is None:
+        return None
+    once = platform_once(known.root_key)
+    once.shared = {}
+    facts = facts_of(connection, session_id, now, known.root_key, once, device=device)
+    if facts is None:
+        return None
+    _judge(connection, facts, known.catalog, None, locked=False, defer=True)
+    return Ahead(now, once.shared)
+
+
 RUNS = "SELECT model_access, COALESCE(first_working_at, created_at) FROM hub.session WHERE id = %s"
 USED = (
     "SELECT input_tokens + output_tokens + cache_read_tokens + cache_write_tokens, updated_at"
@@ -3198,15 +3292,19 @@ def decide_placed(
     trigger: str,
     effects: Effects | None = None,
     after_answer: bool = False,
+    ahead: Ahead | None = None,
 ) -> Order | None:
     """`decide` for the callers that get no configuration, with what `agent_hub.scheduler.settings` bound; before
     the first binding no decision is made and the log line `access.undecided` says so. The notification rows of the
     decision go out after the caller's commit with its `effects`. `after_answer` as for `decide`: no caller of a
-    placement names it, so a placement never begins a hold itself (the decision after its answer does)."""
+    placement names it, so a placement never begins a hold itself (the decision after its answer does). `ahead`: what
+    the scheduler's worker read for this session before it took the locks (`look_ahead`)."""
     known = bound.access()
     if known is None:
         LOG.warning("access.undecided session=%s trigger=%s reason=unbound", session_id, trigger)
         return None
+    once = platform_once(known.root_key)
+    once.ahead = ahead
     return decide(
         connection,
         session_id,
@@ -3215,6 +3313,7 @@ def decide_placed(
         catalog=known.catalog,
         root_key=known.root_key,
         effects=effects,
+        verified=once,
         after_answer=after_answer,
     )
 

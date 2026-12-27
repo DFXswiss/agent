@@ -54,10 +54,12 @@ def place(
     effects: Effects,
     reopen: bool = False,
     created: bool = False,
+    ahead: access.Ahead | None = None,
 ) -> TaskRow:
     """Apply the scheduler's decision to a waiting session (module docstring); the task after the derivation
     (`reopen`: a follow-up prompt reopens a closed task; `created`: the session was just created, so the frame also
-    carries the task's `task_usage`)."""
+    carries the task's `task_usage`; `ahead`: what the caller read for the model access before its locks,
+    `access.look_ahead`)."""
     reason = None
     if isinstance(decision, Placement):
         connection.execute(
@@ -67,7 +69,7 @@ def place(
         effects.hint(decision.device_id, START_HINT, {"session_id": str(session_id)})
         LOG.info("scheduler.placed session=%s device=%s %s", session_id, decision.device_id, decision.detail)
         # the hub decides the model access of the session it places (ADR-818 section 1)
-        access.decide_placed(connection, session_id, now, trigger=access.START, effects=effects)
+        access.decide_placed(connection, session_id, now, trigger=access.START, effects=effects, ahead=ahead)
     else:
         # a session left for the scheduler's worker waits without a reason until the worker decides (`AFTER_ANSWER`)
         reason = decision.reason or None
