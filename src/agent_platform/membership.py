@@ -292,6 +292,35 @@ def member_access(account: Account, org: str) -> dict[str, Any]:
     return {**{name: first.get(name) for name in fields}, "members": members, "truncated": truncated}
 
 
+ACCESS_KINDS = {"passkeys": "passkey", "agents": "agent", "sessions": "session"}
+"""The lists `member access --user` reads, by the name it shows them with (`agent_hub.orgs.access_entries.KINDS`)."""
+
+
+def member_access_entries(account: Account, org: str, user: str) -> dict[str, Any]:
+    """`member access --org --user` (admins): every passkey, agent pairing and valid browser session of one member, each
+    list read to its end with the hub's `total` (`GET /v1/orgs/{org}/access/{user}/entries`); a list the hub does not
+    end within `ACCESS_PAGES` pages is `truncated`."""
+    member = segment(uuid_argument(user))
+    path = f"/v1/orgs/{segment(uuid_argument(org))}/access/{member}/entries"
+    shown: dict[str, Any] = {"user_id": user, "name": account.names(org).members.get(user)}
+    truncated = False
+    for name, kind in ACCESS_KINDS.items():
+        rows: list[dict[str, Any]] = []
+        before: str | None = None
+        for _ in range(ACCESS_PAGES):
+            query = f"?kind={kind}&limit={ACCESS_PAGE}" + ("" if before is None else f"&before={segment(before)}")
+            answer = account.call("GET", path + query)
+            rows.extend(rows_of(answer, "entries"))
+            before = answer.get("next_before")
+            if before is None:
+                break
+            if not isinstance(before, str):
+                raise unverified("response_invalid")
+        truncated = truncated or before is not None
+        shown |= {"restricted": answer.get("restricted"), name: {"total": answer.get("total"), "entries": rows}}
+    return {**shown, "truncated": truncated}
+
+
 def _require_user(state: OrgState, subject: str) -> None:
     found = state.member(subject)
     if found is None or found.kind != USER:
@@ -465,6 +494,8 @@ def _member_list(account: Account, args: argparse.Namespace, context: Context) -
 
 
 def _member_access(account: Account, args: argparse.Namespace, context: Context) -> dict[str, Any]:
+    if args.user is not None:
+        return member_access_entries(account, args.org, args.user)
     return member_access(account, args.org)
 
 
@@ -521,6 +552,7 @@ def register(tree: Tree) -> None:
         trim="first",
     )
     sub.add_argument("--org", required=True)
+    sub.add_argument("--user", help="only this member, with every entry of each list")
     sub = tree.command(
         group,
         "role",

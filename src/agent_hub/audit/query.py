@@ -37,6 +37,13 @@ holds only such rows (`history_count`, `audit_merge_history`). `action`, `target
 request; every other list of an org names no total, since its filters could throw away any number of rows. Here
 they throw away rows of one merge request alone, and the count reads at most the newest `HISTORY_SCAN` of them.
 
+**Total of a task.** A page (`before` or `limit`) filtered by `task` and at most `wg` and `action` gets the same
+`total`, counted in the statement of the page from the index `audit_task`, which carries every column of the count
+(`task_count`). It is named only when it is right: not when the newest `HISTORY_SCAN` rows of the task do not settle it,
+not when the task has more than `RANKS_SCAN` moves among the rows the filters keep (`task.rank`, whose hidden rows only
+the table tells), and for a member not when the task has rows of a workgroup the member does not read (of those the
+member sees the own actions alone).
+
 **Account.** `GET /v1/me/audit` (KOR-24) returns the caller's account audit in the same form and paging: the rows the
 user wrote outside any org (`actor_id` = the user and no `org_id`: sign-in, passkeys, recovery, agents) and every row
 written by a request of one of the user's agents (`agent_id`), in an org or not; the time window applies as for the
@@ -119,6 +126,9 @@ HISTORY_SCAN = 5000
 """At most this many of the newest rows of a history are read for its total: a member or a filter may throw most of them
 away. When they hold fewer than the bound and the history is longer, the answer names no total, never a wrong one;
 without this bound a reader of nothing took up to 115 ms at 24,000 rows, uncached."""
+RANKS_SCAN = 250
+"""At most this many rows `task.rank` of a task are read from the table for its total, as `TARGET_SCAN`."""
+_TASK_FILTERS = ({"task"}, {"task", "wg"}, {"task", "action"}, {"task", "wg", "action"})
 _HISTORY_FILTERS = ({"action", "target"}, {"action", "target", "wg"})
 TARGET_SCAN = 250
 """At most this many rows of a target one list with `target` reads (module docstring, "Target window"). On a cold cache
@@ -261,8 +271,9 @@ def list_audit(
     paged: bool = False,
 ) -> dict[str, Any]:
     """A page of the org's audit rows the user may read (module docstring); `window` from `parse_window`. `paged`: the
-    request names `before` or `limit`, so the page of a merge request's history gets its `total`."""
-    counted = paged and filters.get("action") == HISTORY and set(filters) in _HISTORY_FILTERS
+    request names `before` or `limit`, so the page of a merge request's history or of a task gets its `total`."""
+    of_task = paged and set(filters) in _TASK_FILTERS
+    counted = of_task or (paged and filters.get("action") == HISTORY and set(filters) in _HISTORY_FILTERS)
     role = org_role(connection, org, user)
     if role not in ("admin", "member"):
         raise HubError("not_found")
@@ -278,12 +289,14 @@ def list_audit(
         params.append(cursor)
     for name, value in filters.items():
         if name == "action":
-            clauses.append("(action = %s OR left(action, %s) = %s)")
-            params.extend([value, len(value) + 1, value + "."])
+            _of_action(value, clauses, params)
         else:
             clauses.append(f"{_FILTER_COLUMNS[name]} = %s")
             params.append(value)
     window.apply(clauses, params)
+    page = _PLAIN.format(clauses=" AND ".join(clauses))
+    if set(filters) in _TASK_FILTERS:
+        page, params = task_page(org, filters=filters, cursor=cursor, window=window, clauses=clauses, params=params)
     total: dict[str, int] = {}
     if "target" in filters:
         statement, values = target_window_statement(
@@ -292,8 +305,11 @@ def list_audit(
         count = history_count(org, member, filters=filters, window=window) if counted else None
         records, total = _target_records(connection, statement, values, count)
         found, full_window_low = _target_window(records, limit)
+    elif of_task:
+        count = task_count(org, member, filters=filters, window=window)
+        (found, total), full_window_low = _task_records(connection, page, params, limit, count), None
     else:
-        found, full_window_low = _plain(connection, clauses, params, limit), None
+        found, full_window_low = connection.execute(page, (*params, limit + 1)).fetchall(), None
     rows = [row(record) for record in found[:limit]]
     if len(found) > limit:
         next_before: str | None = encode_before(rows[-1]["seq"])
@@ -302,13 +318,107 @@ def list_audit(
     return {"rows": rows, "next_before": next_before, "actors": agents.actors(connection, rows), **total}
 
 
+def _of_action(value: str, clauses: list[str], params: list[Any]) -> None:
+    """The action itself or, as a dotted group, every action below it."""
+    clauses.append("(action = %s OR left(action, %s) = %s)")
+    params.extend([value, len(value) + 1, value + "."])
+
+
+_READABLE_WG = (
+    "wg_id IN (SELECT a.wg_id FROM hub.wg_access a JOIN hub.wg w ON w.id = a.wg_id"
+    " WHERE w.org_id = %s AND a.user_id = %s AND a.revoked_seq IS NULL)"
+)
+"""The rows of the workgroups a member of the organization reads."""
+
+
 def _readable(org: UUID, member: UUID, clauses: list[str], params: list[Any]) -> None:
     """What a member of the org who is no admin reads: the rows of the workgroups the member reads and own actions."""
-    clauses.append(
-        "(actor_id = %s OR wg_id IN (SELECT a.wg_id FROM hub.wg_access a JOIN hub.wg w ON w.id = a.wg_id"
-        " WHERE w.org_id = %s AND a.user_id = %s AND a.revoked_seq IS NULL))"
-    )
+    clauses.append(f"(actor_id = %s OR {_READABLE_WG})")
     params.extend([member, org, member])
+
+
+def _of_task(filters: Mapping[str, Any], window: Window) -> tuple[str, list[Any]]:
+    """The conditions a list of one task has besides the task, and their parameters: each names only columns of the
+    index `audit_task`."""
+    clauses, params = ["true"], list[Any]()
+    if "wg" in filters:
+        clauses.append("wg_id = %s")
+        params.append(filters["wg"])
+    if "action" in filters:
+        _of_action(filters["action"], clauses, params)
+    window.apply(clauses, params)
+    return " AND ".join(clauses), params
+
+
+def task_page(
+    org: UUID,
+    *,
+    filters: Mapping[str, Any],
+    cursor: int | None,
+    window: Window,
+    clauses: list[str],
+    params: list[Any],
+) -> tuple[str, list[Any]]:
+    """The statement of a page of one task and its parameters without the limit, as `_PLAIN` takes `clauses` and
+    `params`. The index `audit_task` alone tells which rows the filters keep, newest first, and only those are read from
+    the table, one by one until the page is full: a rare action of a task with 166,000 rows else read each of them
+    there, 1.7 s on a cold cache."""
+    kept, values = _of_task(filters, window)
+    older = "" if cursor is None else " AND seq < %s::bigint"
+    return (
+        f"SELECT {_ROW} FROM (SELECT seq AS picked FROM hub.audit WHERE task_id = %s AND org_id = %s"
+        f"{older} AND {kept} ORDER BY seq DESC OFFSET 0) AS k CROSS JOIN LATERAL"
+        f" (SELECT {COLUMNS} FROM hub.audit WHERE seq = k.picked AND {' AND '.join(clauses)} OFFSET 0) AS r"
+        " ORDER BY k.picked DESC LIMIT %s",
+        [filters["task"], org, *([] if cursor is None else [cursor]), *values, *params],
+    )
+
+
+def task_count(
+    org: UUID, member: UUID | None, *, filters: Mapping[str, Any], window: Window
+) -> tuple[str, list[Any]]:
+    """The `SELECT` of a task's `total` and its parameters (module docstring, "Total of a task"), NULL when it names
+    none. The newest rows are read from the index `audit_task` alone; of the moves the filters keep, at most
+    `RANKS_SCAN` + 1, the table tells which are hidden (`HIDDEN`)."""
+    kept, params = _of_task(filters, window)
+    seen, reader = ("true", list[Any]()) if member is None else (_READABLE_WG, [org, member])
+    judged = [*params, *reader, *params, *reader]
+    return (
+        "WITH newest AS MATERIALIZED (SELECT seq, wg_id, at, action FROM hub.audit WHERE task_id = %s AND org_id = %s"
+        " ORDER BY seq DESC LIMIT %s), moves AS MATERIALIZED (SELECT seq FROM newest WHERE action = 'task.rank'"
+        f" AND {kept} ORDER BY seq DESC LIMIT %s)"
+        " SELECT CASE WHEN f.counted > %s THEN %s WHEN f.scanned <= %s AND m.scanned <= %s AND f.other + m.other = 0"
+        " THEN least(f.counted + m.counted, %s) END AS total FROM"
+        " (SELECT count(*) AS scanned,"
+        f" count(*) FILTER (WHERE action <> 'task.rank' AND {kept} AND {seen}) AS counted,"
+        f" count(*) FILTER (WHERE action <> 'task.rank' AND {kept} AND ({seen}) IS NOT TRUE) AS other"
+        " FROM newest) AS f CROSS JOIN"
+        " (SELECT count(*) AS scanned,"
+        f" count(*) FILTER (WHERE {HIDDEN} AND {kept} AND {seen}) AS counted,"
+        f" count(*) FILTER (WHERE {HIDDEN} AND {kept} AND ({seen}) IS NOT TRUE) AS other"
+        " FROM (SELECT a.wg_id, a.at, a.action, a.detail FROM moves JOIN hub.audit a ON a.seq = moves.seq) AS h) AS m",
+        [
+            *(filters["task"], org, HISTORY_SCAN + 1, *params, RANKS_SCAN + 1),
+            *(HISTORY_MAX, HISTORY_MAX + 1, HISTORY_SCAN, RANKS_SCAN, HISTORY_MAX + 1),
+            *(*judged, *judged),
+        ],
+    )
+
+
+def _task_records(
+    connection: Connection, page: str, params: list[Any], limit: int, count: tuple[str, list[Any]]
+) -> tuple[list[tuple[Any, ...]], dict[str, int]]:
+    """The rows of the page (`task_page`) and the `total` of `count` (`task_count`), one statement."""
+    named = ", ".join(f"w.{name.strip()}" for name in COLUMNS.split(","))
+    records = connection.execute(
+        f"SELECT t.total, {named} FROM ({count[0]}) AS t LEFT JOIN ({page}) AS w"
+        " ON true ORDER BY w.seq DESC",
+        [*count[1], *params, limit + 1],
+    ).fetchall()
+    total = records[0][0]
+    return [tuple(record[1:]) for record in records if record[1] is not None], (
+        {} if total is None else {"total": int(total)}
+    )
 
 
 def history_count(
@@ -359,11 +469,7 @@ def with_total(statement: str, count: str) -> str:
     return f"SELECT t.total, {named} FROM ({statement}) AS w ({columns}) CROSS JOIN ({count}) AS t"
 
 
-def _plain(connection: Connection, clauses: list[str], params: list[Any], limit: int) -> list[tuple[Any, ...]]:
-    return connection.execute(
-        f"SELECT {COLUMNS} FROM hub.audit WHERE {' AND '.join(clauses)} ORDER BY seq DESC LIMIT %s",
-        (*params, limit + 1),
-    ).fetchall()
+_PLAIN = f"SELECT {COLUMNS} FROM hub.audit WHERE {{clauses}} ORDER BY seq DESC LIMIT %s"
 
 
 def _leaf(action: str) -> bool:
@@ -372,6 +478,7 @@ def _leaf(action: str) -> bool:
     return action in AUDIT_ACTIONS and not any(known.startswith(action + ".") for known in AUDIT_ACTIONS)
 
 
+_ROW = ", ".join(f"r.{name.strip()}" for name in COLUMNS.split(","))
 _PAGE_COLUMNS = ", ".join(f"page.{name.strip()}" for name in COLUMNS.split(","))
 """`COLUMNS` of the page of a target window, named one by one (no `*`, `tests/platform/migrations/test_positions`)."""
 

@@ -1,0 +1,10 @@
+{
+  "user_id": "019b76a3-b980-77c2-8fed-5568f16a1a1e",
+  "kind": "passkey",
+  "restricted": [
+    "times"
+  ],
+  "entries": [],
+  "next_before": null,
+  "total": 0
+}

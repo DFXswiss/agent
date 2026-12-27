@@ -116,6 +116,11 @@
               "type": "null"
             }
           ]
+        },
+        "windows_total": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "only with `limit`: every row of `windows`, exact"
         }
       },
       "required": [
@@ -139,6 +144,11 @@
           },
           "minItems": 0,
           "maxItems": 1000
+        },
+        "subscriptions_total": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "only with `limit`: every row of `subscriptions`, exact"
         }
       },
       "required": [
@@ -181,12 +191,70 @@
         "bound"
       ],
       "additionalProperties": false
+    },
+    "subscriptions": {
+      "type": "array",
+      "items": {
+        "$ref": "objects.json#/$defs/operator_subscription"
+      },
+      "minItems": 0,
+      "maxItems": 200,
+      "description": "one page of the operator's subscriptions; only in an answer to `part`"
+    },
+    "part": {
+      "type": "string",
+      "enum": [
+        "subscriptions"
+      ],
+      "description": "the list this page is of; only in an answer to `part`"
+    },
+    "next_before": {
+      "$ref": "../common.json#/$defs/next_before",
+      "description": "the `before` of the next page, null at the end; only in an answer to a page"
+    },
+    "total": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "only in an answer to `part`: every row of the list, exact, the same on every page"
     }
   },
-  "required": [
-    "own",
-    "operator",
-    "platform"
-  ],
-  "additionalProperties": false
+  "additionalProperties": false,
+  "anyOf": [
+    {
+      "type": "object",
+      "description": "the whole answer, with `limit` its lists cut to so many rows with their totals; each field is checked by the properties above",
+      "properties": {
+        "own": {},
+        "operator": {},
+        "platform": {},
+        "admin_private": {}
+      },
+      "required": [
+        "own",
+        "operator",
+        "platform"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "description": "one page of the part subscriptions, without the other lists and figures",
+      "properties": {
+        "subscriptions": {},
+        "part": {
+          "type": "string",
+          "const": "subscriptions"
+        },
+        "next_before": {},
+        "total": {}
+      },
+      "required": [
+        "part",
+        "subscriptions",
+        "next_before",
+        "total"
+      ],
+      "additionalProperties": false
+    }
+  ]
 }

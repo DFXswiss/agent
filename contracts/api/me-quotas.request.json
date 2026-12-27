@@ -2,8 +2,15 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/me-quotas.request.json",
   "title": "GET /v1/me/quotas request",
-  "description": "query parameters",
+  "description": "query parameters: `limit` (1 to 200) and `before` read one page of the windows (LISTS-ADMIN)",
   "type": "object",
-  "properties": {},
+  "properties": {
+    "before": {
+      "$ref": "../common.json#/$defs/q_before"
+    },
+    "limit": {
+      "$ref": "../common.json#/$defs/q_limit_list"
+    }
+  },
   "additionalProperties": false
 }

@@ -1,6 +1,6 @@
 """U-HUB-monitoring (the unassigned entries page by page): `GET /v1/monitoring/overview?part=unassigned` - the VMs of an
 unlisted device and the sessions without a listed VM, in the order and with the number the whole overview gives
-(03-api.md section 4.11)."""
+(03-api.md section 4.11) -, and in the same way the VMs of a device and the sessions of a VM."""
 
 from __future__ import annotations
 
@@ -20,6 +20,7 @@ from agent_hub.workgroups import read as workgroups_read
 from tests.platform.hub.monitoring.support import Watch
 from tests.platform.hub.monitoring.test_overview import USAGE, add_usage, overview
 from tests.platform.hub.orgs.support import new_id
+from tests.platform.hub.walking import walk
 
 ROUTE = "/v1/monitoring/overview"
 FIXTURES = Path(__file__).resolve().parents[4] / "contracts/fixtures/api"
@@ -250,10 +251,10 @@ def test_the_cursors_of_the_contract_fixtures_are_cursors_of_the_hub() -> None:
     asked = fixture("monitoring-runner-usage.request/valid/page.json")
     assert capacity.parse_page(asked["before"], asked["limit"]) is not None
     entry = fixture("monitoring-overview.response/valid/unassigned.json")
-    window = read.parse_part("unassigned", entry["next_before"], None)
-    assert window is not None
-    assert window.before is not None
-    assert str(window.before[1]) == entry["sessions"][-1]["session_id"]
+    part = read.parse_part("unassigned", entry["next_before"], None)
+    assert part is not None
+    assert part.page.before is not None
+    assert str(part.page.before[1]) == entry["sessions"][-1]["session_id"]
     asked = fixture("monitoring-overview.request/valid/unassigned-page.json")
     assert read.parse_part(asked["part"], asked["before"], asked["limit"]) is not None
 
@@ -274,6 +275,12 @@ def test_nothing_unassigned_is_one_empty_page(watch: Watch) -> None:
     ("params", "pointer"),
     [
         ({"part": "devices"}, "/part"),
+        ({"part": "device"}, "/device"),
+        ({"part": "device", "device": "x"}, "/device"),
+        ({"part": "vm", "vm": "x"}, "/vm"),
+        ({"part": "unassigned", "vm": "vm-0a1b2c3d"}, "/vm"),
+        ({"device": "01930001-0000-7000-8000-000000000002"}, "/device"),
+        ({"part": "vm", "vm": "vm-0a1b2c3d", "before": paging.encode_cursor(paging.EPOCH, "vm-0a1b2c3d")}, "/before"),
         ({"limit": "10"}, "/limit"),
         ({"before": paging.encode_cursor(paging.EPOCH, "vm-0a1b2c3d")}, "/before"),
         ({"before": ""}, "/before"),
@@ -320,3 +327,71 @@ def test_a_cursor_names_a_vm_or_a_session() -> None:
     session = new_id()
     assert read.entry_key("vm-0a1b2c3d") == "vm-0a1b2c3d"
     assert str(read.entry_key(session)) == session
+
+
+def test_the_vms_of_a_device_come_in_pages_with_their_sessions_counted(watch: Watch) -> None:
+    """The VMs of the device the reader sees, in the order of the whole overview; a deleted one, one of another
+    workgroup and one of another organization on a shared device are neither listed nor counted."""
+    wg, found = watch.mine.default_wg, []
+    for age in range(3):
+        vm = watch.vm(watch.shared, wg)
+        watch.desk.execute("UPDATE hub.vm SET created_at = %s WHERE id = %s", watch.now() - timedelta(hours=age), vm)
+        found.append(vm)
+    watch.vm(watch.shared, wg, "deleted")
+    watch.vm(watch.own, wg)
+    hidden = watch.vm(watch.shared, watch.hidden)
+    watch.vm(watch.shared, watch.other.default_wg)
+    active(watch, watch.session(watch.shared, wg)[1], 5, found[1])
+    params = {"org": watch.mine.id, "part": "device", "device": watch.shared.id}
+    rows, totals = walk(watch.member.browser, ROUTE, "vms", limit=2, **params)
+    assert ([item["vm_id"] for item in rows], totals) == (found, {3})
+    assert [item["sessions_total"] for item in rows] == [0, 1, 0]
+    whole = {item["vm_id"]: item for item in overview(watch, watch.member)["vms"]}
+    assert rows == [whole[vm] for vm in found]
+    seen, totals = walk(watch.admin.browser, ROUTE, "vms", limit=9, **params)
+    assert ({item["vm_id"] for item in seen}, totals) == ({*found, hidden}, {4})
+    first = get(watch, watch.member, part="device", device=watch.shared.id).json()
+    assert (first["sessions"], first["workvms"], first["devices"], first["truncated"]) == ([], [], [], False)
+
+
+def test_the_sessions_of_a_vm_come_in_pages_with_their_work_vms(watch: Watch) -> None:
+    """The visible sessions on the VM, the most recently active first, also one that ended a minute ago; every session
+    has its work VMs on its own page."""
+    wg = watch.mine.default_wg
+    vm, other = watch.vm(watch.own, wg), watch.vm(watch.own, wg)
+    found = [active(watch, watch.session(watch.own, wg)[1], age, vm) for age in range(4)]
+    watch.desk.execute(
+        "UPDATE hub.session SET ended_at = %s WHERE id = %s", watch.now() - timedelta(minutes=1), found[2]
+    )
+    old = active(watch, watch.session(watch.own, wg)[1], 9, vm)
+    watch.desk.execute("UPDATE hub.session SET ended_at = %s WHERE id = %s", watch.now() - timedelta(hours=1), old)
+    active(watch, watch.session(watch.own, wg)[1], 1, other)
+    watch.sample("workvm", "wvm-0a000001", watch.own, session=found[3], state="running")
+    params = {"org": watch.mine.id, "part": "vm", "vm": vm}
+    rows, totals = walk(watch.member.browser, ROUTE, "sessions", limit=3, **params)
+    assert ([item["session_id"] for item in rows], totals) == (found, {4})
+    assert [item["workvms_total"] for item in rows] == [0, 0, 0, 1]
+    first = get(watch, watch.member, part="vm", vm=vm, limit="3").json()
+    last = get(watch, watch.member, part="vm", vm=vm, limit="3", before=first["next_before"]).json()
+    assert (first["workvms"], [item["session_id"] for item in last["workvms"]]) == ([], [found[3]])
+
+
+def test_a_device_or_vm_the_reader_does_not_see_is_not_found(watch: Watch) -> None:
+    """A device of no or another organization, a deleted VM and one of a workgroup the member does not read; and nobody
+    outside the organization reads any of its devices and VMs."""
+    wg = watch.mine.default_wg
+    vm, gone, hidden = watch.vm(watch.own, wg), watch.vm(watch.own, wg, "deleted"), watch.vm(watch.own, watch.hidden)
+    foreign = watch.vm(watch.shared, watch.other.default_wg)
+    assert get(watch, watch.member, part="vm", vm=vm).status_code == 200
+    for params in (
+        {"part": "device", "device": new_id()},
+        {"part": "vm", "vm": "vm-ffffffff"},
+        {"part": "vm", "vm": gone},
+        {"part": "vm", "vm": hidden},
+        {"part": "vm", "vm": foreign},
+    ):
+        assert get(watch, watch.member, **params).status_code == 404, params
+    for params in ({"part": "device", "device": watch.own.id}, {"part": "vm", "vm": vm}):
+        assert get(watch, watch.other.founder, **params).status_code == 404
+    elsewhere = {"org": watch.other.id, "part": "device", "device": watch.own.id}
+    assert watch.other.founder.browser.get(ROUTE, params=elsewhere).status_code == 404

@@ -9,6 +9,8 @@ Additive change (ADR-027 section 3).
   `20261226085904_fleet_answer`); a request reads the stored answer with the right in one statement and never waits for
   a build, so every request stays within 100 ms (ADR-1191) and shows what the database holds
   (`agent_hub.platform.fleet_store`).
+- The same build stores the index of the answer's rows with it (`pages`, migration
+  `20261227124027_fleet_answer_pages`), so a request for a page of a list reads its rows alone (LISTS-ADMIN.md).
 - A hub that runs its jobs builds the answer once when it starts serving, outside every request: the answer is stored
   before the first reader comes, and the answer of an earlier release is replaced.
 - A platform admin's read asks for the next build and keeps the answer current for 20 seconds after it: a new build

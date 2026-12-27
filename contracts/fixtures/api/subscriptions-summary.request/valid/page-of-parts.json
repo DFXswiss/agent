@@ -1,0 +1,7 @@
+{
+  "part": "parts",
+  "variant": "general",
+  "section": "workspace",
+  "provider": "claude",
+  "limit": "10"
+}

@@ -24,17 +24,20 @@ Unknown, malformed and foreign IDs answer `404 not_found` alike (a write on a kn
 from __future__ import annotations
 
 import asyncio
+from functools import partial
 from typing import Any, cast
 from uuid import UUID
 
 from agent_hub.attention import store as attention
 from agent_hub.auth.fields import Empty, ModelId, Strict
+from agent_hub.db import snapshot
 from agent_hub.db.pool import transaction
+from agent_hub.events import ordered
 from agent_hub.features import ADMIN_PRIVATE_ACCESSES, MULTI_AGENT
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import HubRouter
 from agent_hub.models import access, choice, pending
-from agent_hub.models.quotas import org_quotas
+from agent_hub.models.quotas import PARTS, org_quotas
 from agent_hub.orgs import rights
 from agent_hub.orgs.logs import platform_state
 from agent_hub.sessions.effects import Effects
@@ -69,14 +72,25 @@ def consent(context: HubContext, user: UUID, task_id: UUID) -> tuple[dict[str, A
     return {"task_id": str(task.id), "model_consent": True}, effects
 
 
-def quotas(context: HubContext, user: UUID, org: UUID) -> dict[str, Any]:
+def quotas(context: HubContext, user: UUID, org: UUID, wanted: ordered.Wanted | None = None) -> dict[str, Any]:
     """`GET /v1/orgs/{org}/quotas` (module docstring)."""
     with context.pool.connection() as connection:
         rights.require(connection, user, rights.ORG_MEMBER, org_id=org)
         platform = platform_state(connection, context.config.platform_root_key)
-        window = context.config.device_online_seconds
-        admin = context.config.features.enabled(ADMIN_PRIVATE_ACCESSES)
-        return org_quotas(connection, org, user, now=context.clock(), window=window, platform=platform, admin=admin)
+        answer = partial(
+            org_quotas,
+            org=org,
+            user=user,
+            now=context.clock(),
+            window=context.config.device_online_seconds,
+            platform=platform,
+            admin=context.config.features.enabled(ADMIN_PRIVATE_ACCESSES),
+            wanted=wanted,
+        )
+        if wanted is None:
+            return answer(connection)
+    # a page and its total come from one snapshot, which the check of the right is no part of: it may write
+    return snapshot.read(context.pool, answer)
 
 
 @router.post("/v1/tasks/{task}/model-consent", auth="browser", right="task:write")
@@ -88,9 +102,18 @@ async def post_model_consent(context: Context, principal: CurrentPrincipal, task
 
 
 @router.get("/v1/orgs/{org}/quotas", auth="browser", right="org:member", read_resource="org.quotas")
-async def get_org_quotas(context: Context, principal: CurrentPrincipal, org: str) -> dict[str, Any]:
+async def get_org_quotas(
+    context: Context,
+    principal: CurrentPrincipal,
+    org: str,
+    *,
+    part: str | None = None,
+    before: str | None = None,
+    limit: str | None = None,
+) -> dict[str, Any]:
     user = cast(UUID, principal.principal_id)
-    return await asyncio.to_thread(quotas, context, user, path_id(org))
+    wanted = ordered.asked(PARTS, part=part, before=before, limit=limit)
+    return await asyncio.to_thread(quotas, context, user, path_id(org), wanted)
 
 
 class ModelBody(Strict):

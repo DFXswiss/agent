@@ -7,7 +7,11 @@
   "properties": {
     "period": {
       "type": "string",
-      "enum": ["five_hour", "week", "range"]
+      "enum": [
+        "five_hour",
+        "week",
+        "range"
+      ]
     },
     "since": {
       "$ref": "../common.json#/$defs/time"
@@ -26,55 +30,159 @@
     "people": {
       "type": "array",
       "description": "every person listed in any entry of `subscriptions` once, the most consumed first (`quota_percent` descending, null last), then the most tokens, then the user ID (the owner's decision of 2026-12-11: the use per person, the subscription is a detail)",
-      "items": { "$ref": "#/$defs/person_overall" },
+      "items": {
+        "$ref": "#/$defs/person_overall"
+      },
       "minItems": 0,
       "maxItems": 10000
     },
-    "people_total": { "$ref": "#/$defs/people_total" }
+    "people_total": {
+      "$ref": "#/$defs/people_total"
+    },
+    "subscriptions_total": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "only with `limit`: every row of `subscriptions`, exact"
+    },
+    "sessions": {
+      "type": "array",
+      "description": "only in an answer to `part=sessions`: the sessions of the asked person on the asked subscription in the span that the caller sees, the latest use first, then by the session ID",
+      "items": {
+        "$ref": "#/$defs/session_use"
+      },
+      "maxItems": 200
+    },
+    "part": {
+      "type": "string",
+      "enum": [
+        "subscriptions",
+        "people",
+        "sessions"
+      ],
+      "description": "the list this page is of; only in an answer to `part`"
+    },
+    "next_before": {
+      "$ref": "../common.json#/$defs/next_before",
+      "description": "the `before` of the next page, null at the end; only in an answer to a page"
+    },
+    "total": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "only in an answer to `part`: every row of the list, exact, the same on every page"
+    }
   },
-  "required": ["period", "subscriptions", "people", "people_total"],
+  "required": [
+    "period"
+  ],
   "additionalProperties": false,
   "$defs": {
     "quota_percent": {
       "description": "consumption in percent of one subscription's quota: the sum of the person's `estimated_percent` over the subscriptions with a measured window (100 = one full window of one subscription); null without a measured window (always for `range`)",
-      "oneOf": [{ "type": "number", "minimum": 0, "maximum": 6200000 }, { "type": "null" }]
+      "oneOf": [
+        {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 6200000
+        },
+        {
+          "type": "null"
+        }
+      ]
     },
     "person_subscription": {
       "type": "object",
       "description": "one subscription a person used, with that person's figures of its entry",
       "properties": {
-        "subscription_id": { "$ref": "../common.json#/$defs/uuid" },
-        "tokens": { "$ref": "#/$defs/count" },
-        "token_share": { "type": "number", "minimum": 0, "maximum": 1 },
+        "subscription_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "tokens": {
+          "$ref": "#/$defs/count"
+        },
+        "token_share": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
         "estimated_percent": {
-          "oneOf": [{ "$ref": "#/$defs/percent" }, { "type": "null" }]
+          "oneOf": [
+            {
+              "$ref": "#/$defs/percent"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
-      "required": ["subscription_id", "tokens", "token_share", "estimated_percent"],
+      "required": [
+        "subscription_id",
+        "tokens",
+        "token_share",
+        "estimated_percent"
+      ],
       "additionalProperties": false
     },
     "person_overall": {
       "type": "object",
       "description": "one person across every subscription of the answer: the sums of the entries' counts, the distinct sessions, the consumption in percent of one subscription's quota, its share of everybody's consumption, the share of everybody's tokens and the subscriptions used (the largest estimated share first)",
       "properties": {
-        "user_id": { "$ref": "../common.json#/$defs/uuid" },
-        "requests": { "$ref": "#/$defs/count" },
-        "input_tokens": { "$ref": "#/$defs/count" },
-        "output_tokens": { "$ref": "#/$defs/count" },
-        "cache_read_tokens": { "$ref": "#/$defs/count" },
-        "cache_write_tokens": { "$ref": "#/$defs/count" },
-        "tokens": { "$ref": "#/$defs/count" },
-        "sessions": { "$ref": "#/$defs/count" },
-        "quota_percent": { "$ref": "#/$defs/quota_percent" },
-        "quota_share": {
-          "oneOf": [{ "type": "number", "minimum": 0, "maximum": 1 }, { "type": "null" }]
+        "user_id": {
+          "$ref": "../common.json#/$defs/uuid"
         },
-        "token_share": { "type": "number", "minimum": 0, "maximum": 1 },
+        "requests": {
+          "$ref": "#/$defs/count"
+        },
+        "input_tokens": {
+          "$ref": "#/$defs/count"
+        },
+        "output_tokens": {
+          "$ref": "#/$defs/count"
+        },
+        "cache_read_tokens": {
+          "$ref": "#/$defs/count"
+        },
+        "cache_write_tokens": {
+          "$ref": "#/$defs/count"
+        },
+        "tokens": {
+          "$ref": "#/$defs/count"
+        },
+        "sessions": {
+          "$ref": "#/$defs/count"
+        },
+        "quota_percent": {
+          "$ref": "#/$defs/quota_percent"
+        },
+        "quota_share": {
+          "oneOf": [
+            {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "token_share": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
         "subscriptions": {
           "type": "array",
-          "items": { "$ref": "#/$defs/person_subscription" },
+          "items": {
+            "$ref": "#/$defs/person_subscription"
+          },
           "minItems": 1,
           "maxItems": 6200
+        },
+        "subscriptions_count": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "with `limit` or `part`: every subscription the person used, whatever `subscriptions` holds"
         }
       },
       "required": [
@@ -97,15 +205,33 @@
       "type": "object",
       "description": "the figures of `people` together: how many people, the sums of the counts, the distinct sessions of everybody and the sum of `quota_percent` (null when nobody has one)",
       "properties": {
-        "people": { "$ref": "#/$defs/count" },
-        "requests": { "$ref": "#/$defs/count" },
-        "input_tokens": { "$ref": "#/$defs/count" },
-        "output_tokens": { "$ref": "#/$defs/count" },
-        "cache_read_tokens": { "$ref": "#/$defs/count" },
-        "cache_write_tokens": { "$ref": "#/$defs/count" },
-        "tokens": { "$ref": "#/$defs/count" },
-        "sessions": { "$ref": "#/$defs/count" },
-        "quota_percent": { "$ref": "#/$defs/quota_percent" }
+        "people": {
+          "$ref": "#/$defs/count"
+        },
+        "requests": {
+          "$ref": "#/$defs/count"
+        },
+        "input_tokens": {
+          "$ref": "#/$defs/count"
+        },
+        "output_tokens": {
+          "$ref": "#/$defs/count"
+        },
+        "cache_read_tokens": {
+          "$ref": "#/$defs/count"
+        },
+        "cache_write_tokens": {
+          "$ref": "#/$defs/count"
+        },
+        "tokens": {
+          "$ref": "#/$defs/count"
+        },
+        "sessions": {
+          "$ref": "#/$defs/count"
+        },
+        "quota_percent": {
+          "$ref": "#/$defs/quota_percent"
+        }
       },
       "required": [
         "people",
@@ -133,13 +259,27 @@
     "figures": {
       "type": "object",
       "properties": {
-        "requests": { "$ref": "#/$defs/count" },
-        "input_tokens": { "$ref": "#/$defs/count" },
-        "output_tokens": { "$ref": "#/$defs/count" },
-        "cache_read_tokens": { "$ref": "#/$defs/count" },
-        "cache_write_tokens": { "$ref": "#/$defs/count" },
-        "tokens": { "$ref": "#/$defs/count" },
-        "sessions": { "$ref": "#/$defs/count" }
+        "requests": {
+          "$ref": "#/$defs/count"
+        },
+        "input_tokens": {
+          "$ref": "#/$defs/count"
+        },
+        "output_tokens": {
+          "$ref": "#/$defs/count"
+        },
+        "cache_read_tokens": {
+          "$ref": "#/$defs/count"
+        },
+        "cache_write_tokens": {
+          "$ref": "#/$defs/count"
+        },
+        "tokens": {
+          "$ref": "#/$defs/count"
+        },
+        "sessions": {
+          "$ref": "#/$defs/count"
+        }
       },
       "required": [
         "requests",
@@ -155,26 +295,51 @@
     "person": {
       "type": "object",
       "properties": {
-        "user_id": { "$ref": "../common.json#/$defs/uuid" },
-        "requests": { "$ref": "#/$defs/count" },
-        "input_tokens": { "$ref": "#/$defs/count" },
-        "output_tokens": { "$ref": "#/$defs/count" },
-        "cache_read_tokens": { "$ref": "#/$defs/count" },
-        "cache_write_tokens": { "$ref": "#/$defs/count" },
-        "tokens": { "$ref": "#/$defs/count" },
-        "sessions": { "$ref": "#/$defs/count" },
+        "user_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "requests": {
+          "$ref": "#/$defs/count"
+        },
+        "input_tokens": {
+          "$ref": "#/$defs/count"
+        },
+        "output_tokens": {
+          "$ref": "#/$defs/count"
+        },
+        "cache_read_tokens": {
+          "$ref": "#/$defs/count"
+        },
+        "cache_write_tokens": {
+          "$ref": "#/$defs/count"
+        },
+        "tokens": {
+          "$ref": "#/$defs/count"
+        },
+        "sessions": {
+          "$ref": "#/$defs/count"
+        },
         "token_share": {
           "type": "number",
           "minimum": 0,
           "maximum": 1
         },
         "estimated_percent": {
-          "oneOf": [{ "$ref": "#/$defs/percent" }, { "type": "null" }]
+          "oneOf": [
+            {
+              "$ref": "#/$defs/percent"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "by_session": {
           "type": "array",
           "description": "the sessions that used the subscription in the span, the latest use first (ADR-103 section 5)",
-          "items": { "$ref": "#/$defs/session_use" },
+          "items": {
+            "$ref": "#/$defs/session_use"
+          },
           "minItems": 0,
           "maxItems": 500
         },
@@ -182,6 +347,11 @@
           "type": "boolean",
           "const": true,
           "description": "more than 500 sessions: the oldest uses were cut"
+        },
+        "by_session_count": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "with `limit` or `part`: every session of the person in the entry, whatever `by_session` holds"
         }
       },
       "required": [
@@ -202,25 +372,66 @@
       "type": "object",
       "description": "one session's use of the subscription by one person in the span; readable: the caller reads the session's workgroup (its client may open the task's title), wg_id and org_id that workgroup and its organization (null when not readable); first_at/last_at exact to five minutes",
       "properties": {
-        "session_id": { "$ref": "../common.json#/$defs/uuid" },
-        "task_id": {
-          "oneOf": [{ "$ref": "../common.json#/$defs/uuid" }, { "type": "null" }]
+        "session_id": {
+          "$ref": "../common.json#/$defs/uuid"
         },
-        "readable": { "type": "boolean" },
+        "task_id": {
+          "oneOf": [
+            {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "readable": {
+          "type": "boolean"
+        },
         "wg_id": {
-          "oneOf": [{ "$ref": "../common.json#/$defs/uuid" }, { "type": "null" }]
+          "oneOf": [
+            {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "org_id": {
-          "oneOf": [{ "$ref": "../common.json#/$defs/uuid" }, { "type": "null" }]
+          "oneOf": [
+            {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
-        "first_at": { "$ref": "../common.json#/$defs/time" },
-        "last_at": { "$ref": "../common.json#/$defs/time" },
-        "requests": { "$ref": "#/$defs/count" },
-        "input_tokens": { "$ref": "#/$defs/count" },
-        "output_tokens": { "$ref": "#/$defs/count" },
-        "cache_read_tokens": { "$ref": "#/$defs/count" },
-        "cache_write_tokens": { "$ref": "#/$defs/count" },
-        "tokens": { "$ref": "#/$defs/count" }
+        "first_at": {
+          "$ref": "../common.json#/$defs/time"
+        },
+        "last_at": {
+          "$ref": "../common.json#/$defs/time"
+        },
+        "requests": {
+          "$ref": "#/$defs/count"
+        },
+        "input_tokens": {
+          "$ref": "#/$defs/count"
+        },
+        "output_tokens": {
+          "$ref": "#/$defs/count"
+        },
+        "cache_read_tokens": {
+          "$ref": "#/$defs/count"
+        },
+        "cache_write_tokens": {
+          "$ref": "#/$defs/count"
+        },
+        "tokens": {
+          "$ref": "#/$defs/count"
+        }
       },
       "required": [
         "session_id",
@@ -242,37 +453,80 @@
     "measured": {
       "type": "object",
       "properties": {
-        "used_percent": { "$ref": "#/$defs/percent" },
-        "resets_at": { "$ref": "../common.json#/$defs/time" },
-        "fetched_at": { "$ref": "../common.json#/$defs/time" }
+        "used_percent": {
+          "$ref": "#/$defs/percent"
+        },
+        "resets_at": {
+          "$ref": "../common.json#/$defs/time"
+        },
+        "fetched_at": {
+          "$ref": "../common.json#/$defs/time"
+        }
       },
-      "required": ["used_percent", "resets_at", "fetched_at"],
+      "required": [
+        "used_percent",
+        "resets_at",
+        "fetched_at"
+      ],
       "additionalProperties": false
     },
     "subscription_usage": {
       "type": "object",
       "properties": {
-        "subscription_id": { "$ref": "../common.json#/$defs/uuid" },
-        "owner_id": { "$ref": "../common.json#/$defs/uuid" },
-        "primary": { "type": "boolean" },
-        "own": { "type": "boolean" },
+        "subscription_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "owner_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "primary": {
+          "type": "boolean"
+        },
+        "own": {
+          "type": "boolean"
+        },
         "workspace": {
           "type": "boolean",
           "description": "a subscription of the caller's workspace (ADR-896): every person of the use by the sessions of the caller's organizations that may use it, and the total; false for an own one and for one outside the workspace"
         },
-        "since": { "$ref": "../common.json#/$defs/time" },
-        "until": { "$ref": "../common.json#/$defs/time" },
+        "since": {
+          "$ref": "../common.json#/$defs/time"
+        },
+        "until": {
+          "$ref": "../common.json#/$defs/time"
+        },
         "measured": {
-          "oneOf": [{ "$ref": "#/$defs/measured" }, { "type": "null" }]
+          "oneOf": [
+            {
+              "$ref": "#/$defs/measured"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "total": {
-          "oneOf": [{ "$ref": "#/$defs/figures" }, { "type": "null" }]
+          "oneOf": [
+            {
+              "$ref": "#/$defs/figures"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "people": {
           "type": "array",
-          "items": { "$ref": "#/$defs/person" },
+          "items": {
+            "$ref": "#/$defs/person"
+          },
           "minItems": 0,
           "maxItems": 10000
+        },
+        "people_count": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "with `limit` or `part`: every person of the entry, whatever `people` holds"
         }
       },
       "required": [
@@ -289,5 +543,97 @@
       ],
       "additionalProperties": false
     }
-  }
+  },
+  "anyOf": [
+    {
+      "type": "object",
+      "description": "the whole answer, with `limit` its lists cut to so many rows with their totals; each field is checked by the properties above",
+      "properties": {
+        "period": {},
+        "since": {},
+        "until": {},
+        "subscriptions": {},
+        "people": {},
+        "people_total": {},
+        "subscriptions_total": {}
+      },
+      "required": [
+        "subscriptions",
+        "people",
+        "people_total"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "description": "one page of the part subscriptions, without the other lists and figures",
+      "properties": {
+        "subscriptions": {},
+        "period": {},
+        "since": {},
+        "until": {},
+        "part": {
+          "type": "string",
+          "const": "subscriptions"
+        },
+        "next_before": {},
+        "total": {}
+      },
+      "required": [
+        "part",
+        "subscriptions",
+        "next_before",
+        "total"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "description": "one page of the part people with the figures of all of them, without the other lists",
+      "properties": {
+        "people": {},
+        "period": {},
+        "since": {},
+        "until": {},
+        "part": {
+          "type": "string",
+          "const": "people"
+        },
+        "next_before": {},
+        "total": {},
+        "people_total": {}
+      },
+      "required": [
+        "part",
+        "people",
+        "next_before",
+        "total",
+        "people_total"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "description": "one page of the part sessions, without the other lists and figures",
+      "properties": {
+        "sessions": {},
+        "period": {},
+        "since": {},
+        "until": {},
+        "part": {
+          "type": "string",
+          "const": "sessions"
+        },
+        "next_before": {},
+        "total": {}
+      },
+      "required": [
+        "part",
+        "sessions",
+        "next_before",
+        "total"
+      ],
+      "additionalProperties": false
+    }
+  ]
 }

@@ -886,6 +886,18 @@
       "group": "read"
     },
     {
+      "action": "read.me.passkeys",
+      "group": "read"
+    },
+    {
+      "action": "read.org.members_count",
+      "group": "read"
+    },
+    {
+      "action": "read.org.access_entries",
+      "group": "read"
+    },
+    {
       "action": "read.me.pr_involvement",
       "group": "read"
     },

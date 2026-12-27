@@ -2,12 +2,16 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/subscriptions-usage.request.json",
   "title": "GET /v1/me/subscriptions/usage request",
-  "description": "query parameters (03-api.md section 4.8, ADR-103): `period` five_hour (the running 5-hour window of each subscription), week (its running week) or range (`since` required, `until` default now, at most 92 days; only with range). Optional `session` and/or `task` keep only the use of that session or of that task's sessions in `by_session` and leave out every person and subscription without such use (ADR-103 section 5).",
+  "description": "query parameters (03-api.md section 4.8, ADR-103): `period` five_hour (the running 5-hour window of each subscription), week (its running week) or range (`since` required, `until` default now, at most 92 days; only with range). Optional `session` and/or `task` keep only the use of that session or of that task's sessions in `by_session` and leave out every person and subscription without such use (ADR-103 section 5). `limit` (1 to 200) at most that many rows of `people`, of `subscriptions` at most 20 and of the lists inside a row at most 10, with their numbers; `part` with `before` and `limit` one page of that list; `part=sessions` with `subscription` and `user` one page of all sessions of that person on that subscription, the latest use first, never with `session` or `task` (LISTS-ADMIN)",
   "type": "object",
   "properties": {
     "period": {
       "type": "string",
-      "enum": ["five_hour", "week", "range"]
+      "enum": [
+        "five_hour",
+        "week",
+        "range"
+      ]
     },
     "since": {
       "$ref": "../common.json#/$defs/time"
@@ -20,8 +24,41 @@
     },
     "task": {
       "$ref": "../common.json#/$defs/uuid"
+    },
+    "part": {
+      "type": "string",
+      "enum": [
+        "subscriptions",
+        "people",
+        "sessions"
+      ],
+      "description": "query parameter text: the list to read page by page"
+    },
+    "before": {
+      "$ref": "../common.json#/$defs/q_before"
+    },
+    "limit": {
+      "$ref": "../common.json#/$defs/q_limit_list"
+    },
+    "subscription": {
+      "$ref": "../common.json#/$defs/uuid",
+      "description": "with `part=people`: only the use of this subscription, so the figures of the people and `people_total` are those of it alone; `part=sessions` needs it"
+    },
+    "user": {
+      "$ref": "../common.json#/$defs/uuid",
+      "description": "only with `part=sessions`, which needs it: the person whose sessions on the subscription are listed"
+    },
+    "sort": {
+      "type": "string",
+      "enum": [
+        "share",
+        "tokens"
+      ],
+      "description": "only with `part=people`: by the share of the quota (default; then the tokens), or by the tokens, then by the ID"
     }
   },
-  "required": ["period"],
+  "required": [
+    "period"
+  ],
   "additionalProperties": false
 }

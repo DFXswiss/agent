@@ -203,8 +203,8 @@ BOUNDS: dict[str, str] = {
     "/v1/platform/build-rules": "structural: the operator's build rules, each signed by the root (administrative set)",
     "/v1/github-identities/{id}": ONE,
     "/v1/subscriptions/{id}": ONE,
-    # SUB-LIMITS: at most refusals.PAGE limits a page, the older ones with `next_cursor`
-    "/v1/subscriptions/{id}/limits": "capped:50",
+    # SUB-LIMITS: a page of refusals.PAGE limits, with `limit` at most 200, the older ones with `next_cursor`
+    "/v1/subscriptions/{id}/limits": "capped:200",
     "/v1/mailboxes/{id}": ONE,
     "/v1/personal-rules/{id}": ONE,
     "/v1/modes": "structural: the catalogue of working modes, fixed by the contract (at most 64 entries, ADR-098)",
@@ -223,6 +223,9 @@ BOUNDS: dict[str, str] = {
     # one line per pair of the hub's fixed words of cause and blocker (`agent_hub.health.subscriptions`)
     "/v1/health/subscriptions": "structural: one object (one count per cause and blocker of the hub's fixed words)",
     "/v1/me": "structural: the user's memberships and passkeys (administrative actions)",
+    "/v1/me/passkeys": "paged",  # contracts/changes/LISTS-ADMIN.md
+    "/v1/orgs/{org}/members/count": ONE,  # contracts/changes/LISTS-ADMIN.md
+    "/v1/orgs/{org}/access/{user}/entries": "paged",  # contracts/changes/LISTS-ADMIN.md
     "/v1/me/agents": (
         "structural: the user's agents (each one a confirmed pairing); with `state`, `before` or `limit` one page"
         " (contracts/changes/LISTS-ACCOUNT.md)"
@@ -237,8 +240,9 @@ BOUNDS: dict[str, str] = {
     "/v1/me/host": "structural: one switch and at most one release per workgroup of the user's private organization",
     # ADR-904 stages S2a/S2b: the held sends waiting for the caller's decision, newest first
     "/v1/me/vault-confirmations": "capped:100",  # agent_hub.vault.hold.MAX_CONFIRMATIONS, the query's LIMIT
-    # ADR-1750 G1: the caller's open step confirmations, `cut` beyond agent_hub.stepconfirm.person.LIST_LIMIT
-    "/v1/me/step-confirmations": "capped:50",
+    # ADR-1750 G1: the caller's open step confirmations, `cut` beyond agent_hub.stepconfirm.person.LIST_LIMIT; with
+    # `before` or `limit` a page of at most 200 (contracts/changes/LISTS-ADMIN.md)
+    "/v1/me/step-confirmations": "capped:200",
     # the leads and the watched tasks, each `cut` beyond agent_hub.orchestration.store.LIST_LIMIT
     "/v1/me/orchestration": "capped:500",
     "/v1/me/orchestration/passes": ONE,

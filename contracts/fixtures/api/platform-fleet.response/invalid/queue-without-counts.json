@@ -1,0 +1,21 @@
+{
+  "part": "queue",
+  "queue": {
+    "ts": "2026-12-27T10:05:00.000Z",
+    "stale": false,
+    "stale_at": "2026-12-27T10:06:00.000Z"
+  },
+  "entries": [
+    {
+      "kind": "work",
+      "task_id": null,
+      "memory_mib": 2048,
+      "cpus": 1,
+      "since": "2026-12-27T10:00:00.000Z",
+      "reason": "memory",
+      "hold": false
+    }
+  ],
+  "next_before": null,
+  "total": 1
+}

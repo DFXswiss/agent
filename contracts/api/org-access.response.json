@@ -42,6 +42,12 @@
           "type": "null"
         }
       ]
+    },
+    "total": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 10001,
+      "description": "with `after`, `limit` or `members`: the current user members of the organization, disabled accounts included, counted in the snapshot of the page, whatever it holds (`totals.accounts` is the job's count of the enabled ones); counted up to 10001, which means that many or more"
     }
   },
   "required": [

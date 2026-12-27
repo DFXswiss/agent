@@ -8,7 +8,7 @@ holds its share. Measured (the slowest of `TRIES` calls each): the scheduler's c
 `_rows`), `GET /v1/orgs/{org}/devices` (`workgroups.read.org_devices`), `GET /v1/platform/fleet` (`fleet._devices`),
 the executors of an operation (`central.store.candidates`, the query of the route of a pre-check and of the routing of a
 hand-over), `GET /v1/me/devices`
-(`requests.routes.my_devices`), the check of a new device request (`requests.store._require_device`), the child
+(`requests.device_list.answer`), the check of a new device request (`requests.store._require_device`), the child
 placement's lookup (`placement.below_minimum`), the shared check of the central executors over every device
 (`central.store.current`), the monitor work of the old device's resting tasks (`failover.outdated.monitor_work`), the
 device state of the old device (`GET /v1/device/state`, also announcing `run.placed`, ADR-1776), a

@@ -262,6 +262,23 @@
     },
     {
       "method": "GET",
+      "path": "/v1/me/passkeys",
+      "name": "me-passkeys",
+      "section": "4.1",
+      "auth": "browser",
+      "rights": [
+        "user"
+      ],
+      "path_params": {},
+      "request_kind": "query",
+      "request": "api/me-passkeys.request.json",
+      "response": "api/me-passkeys.response.json",
+      "read_resource": "me.passkeys",
+      "streaming": false,
+      "owner": "CTR-01"
+    },
+    {
+      "method": "GET",
       "path": "/v1/me/bundles/recovery",
       "name": "me-bundles-recovery",
       "section": "4.1",
@@ -584,6 +601,45 @@
       "read_resource": "org.access",
       "streaming": false,
       "owner": "ADR-1811"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/orgs/{org}/access/{user}/entries",
+      "name": "org-access-entries",
+      "section": "4.3",
+      "auth": "browser",
+      "rights": [
+        "org:admin"
+      ],
+      "path_params": {
+        "org": "uuid",
+        "user": "uuid"
+      },
+      "request_kind": "query",
+      "request": "api/org-access-entries.request.json",
+      "response": "api/org-access-entries.response.json",
+      "read_resource": "org.access_entries",
+      "streaming": false,
+      "owner": "CTR-01"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/orgs/{org}/members/count",
+      "name": "org-members-count",
+      "section": "4.3",
+      "auth": "browser",
+      "rights": [
+        "org:member"
+      ],
+      "path_params": {
+        "org": "uuid"
+      },
+      "request_kind": "query",
+      "request": "api/org-members-count.request.json",
+      "response": "api/org-members-count.response.json",
+      "read_resource": "org.members_count",
+      "streaming": false,
+      "owner": "CTR-01"
     },
     {
       "method": "PUT",

@@ -125,7 +125,12 @@
         "additionalProperties": false
       },
       "minItems": 0,
-      "maxItems": 100
+      "maxItems": 200
+    },
+    "passkeys_total": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "only with the query `passkeys`: every active passkey of the user, exact"
     },
     "cred_holders": {
       "description": "The user's current credential-key epoch (null before the first) and the devices holding a wrap of it, without the user's own self-wrap (KOR-04).",
