@@ -430,6 +430,13 @@ class ProgramQuotaPoller:
         return True
 
 
+def refused_version(context: Any, record_id: str) -> int | None:
+    """The version of the record whose login the usage endpoint refused, None without such an answer on this device."""
+    found = getattr(context, ATTRIBUTE, None)
+    state = found.records.get(record_id) if isinstance(found, ProgramQuotaPoller) else None
+    return None if state is None else state.unavailable_version
+
+
 def poller(context: Any) -> ProgramQuotaPoller:
     """The poller of this daemon (one per context)."""
     found = getattr(context, ATTRIBUTE, None)

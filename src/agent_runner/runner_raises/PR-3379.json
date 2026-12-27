@@ -1,0 +1,1 @@
+{"kind": "rule", "reason": "logs a subscription of the second agent program in with a mailbox, by itself again when it ran out, as those of the first one"}

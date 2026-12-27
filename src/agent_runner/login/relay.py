@@ -83,6 +83,9 @@ class LoginOptions:
     mail_from: str = "mail.anthropic.com"
     """The domain of the sign-in mail's sender address: only a mail whose `From` address is at exactly this domain
     counts, never its display name (`mailcode.newest_sign_in`)."""
+    program_mail_from: tuple[str, ...] = ("tm.openai.com", "tm1.openai.com")
+    """The same for the second agent program's sign-in mail: its provider names two sender addresses of the codes, one
+    at each domain (help.openai.com article 9889414, read on 2026-12-27)."""
     imap_factory: Callable[..., Any] = imaplib.IMAP4_SSL
     playwright: Callable[[], Callable[[], Any]] | None = None
     """Returns `playwright.async_api.async_playwright` (None: import it from the `login` extra)."""

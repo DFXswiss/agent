@@ -366,6 +366,12 @@ PROGRAM_LOGIN = "login.program"
 of 2026-12-14; `program_login_ready`, only where the first program's login is offered too): the hub offers the purpose
 `program_login` only to such a device and stores a `program.login` only for it
 (`agent_hub.device.features.PROGRAM_LOGIN`), a central executor included."""
+PROGRAM_OPTIONS = "login.program_options"
+"""Announced together with `PROGRAM_LOGIN`: that login takes every option of the first program's (`mode`, `email`,
+`account`, `extended`, `vnc`, `mailbox`, the follow-ups `click` and `relay`; the owner's order of 2026-12-27), and the
+mailbox check reads the mailbox of its records, so clients send those only to such a device
+(`agent_hub.device.features.PROGRAM_OPTIONS`)."""
+PROGRAM_FEATURES = (PROGRAM_LOGIN, PROGRAM_OPTIONS)
 PROGRAM_LOGIN_KIND = "program.login"
 
 
@@ -398,7 +404,7 @@ def features(context: Any) -> tuple[str, ...]:
     `agent_hub.ciplace`). While the login program is missing
     (`login_ready`) `LOGIN_FEATURES` give way to `LOGIN_CLI_MISSING`; the check runs at every connection and after
     every heartbeat (`WsClient._heartbeats`), so a device announces the logins again within one heartbeat after the
-    program was installed. `PROGRAM_LOGIN` follows while the second program's login runs here (`program_login_ready`,
+    program was installed. `PROGRAM_FEATURES` follow while the second program's login runs here (`program_login_ready`,
     checked at the same moments, only together with the logins of `LOGIN_FEATURES`, a central executor included).
     `CENTRAL_HOST` follows on the central executor's Linux host (`Config.container_host`), which the hub lists in no
     device list. `RELAY_FEATURES` follow while the
@@ -410,7 +416,7 @@ def features(context: Any) -> tuple[str, ...]:
     if not login_ready(context):
         found = [name for name in found if name not in LOGIN_FEATURES] + [LOGIN_CLI_MISSING]
     if program_login_ready(context):
-        found.append(PROGRAM_LOGIN)
+        found.extend(PROGRAM_FEATURES)
     oauth = getattr(config, "github_oauth_client_id", None)
     if oauth or getattr(config, "github_client_id", None):
         found.append(DEVICE_FLOW)

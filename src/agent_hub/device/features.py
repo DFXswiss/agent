@@ -128,6 +128,10 @@ login starts it: the absolute path of the pinned build the installation puts on 
 purpose `program_login` only to such a device and stores a `program.login` only for it (`409 peer_outdated` with that
 device otherwise), a central executor included.
 
+`login.program_options` (the owner's order of 2026-12-27): that login takes every option of the first program's - the
+automatic login with a mailbox, the registration, the check for humans and its screen (`PROGRAM_OPTIONS`). The hub
+offers the purposes `program_parallel` and `program_screen` only to such a device.
+
 `github.release_review` (ADR-1821 section 7): the runner submits the GitHub approval of a release through the approving
 person's own connected account (`RELEASE_REVIEW`). The hub offers the purpose `release_review` only to a central
 executor that announced it.
@@ -245,6 +249,12 @@ setting), announced only together with `subscriptions` (the login takes the firs
 program's twin of `subscriptions` without `login.cli_missing`. The hub offers the purpose `program_login` only to
 such a device (`agent_hub.requests.purposes`) and stores a `program.login` only for it (`409 peer_outdated` otherwise,
 `agent_hub.requests.store`): every login on another device would end at once."""
+PROGRAM_OPTIONS = "login.program_options"
+"""The runner's `program.login` takes every option of the first program's login (`mode`, `email`, `account`, `extended`,
+`vnc`, `mailbox`, the follow-ups `click` and `relay`; the owner's order of 2026-12-27, ADR-1027). Announced only together
+with `login.program`. The hub offers the purposes `program_parallel` and `program_screen` only to such a device
+(`agent_hub.requests.purposes`): an older runner refuses such a body (`upstream_error`), so clients send it the plain
+login only."""
 RELEASE_REVIEW = "github.release_review"
 """The runner carries out `github.release_review` (ADR-1821 section 7): it checks a release approval itself and submits
 the approving person's GitHub review of exactly the released commit through that person's own connected account, as a
@@ -345,7 +355,7 @@ LOKI_PENDING = "loki.pending"
 body (ADR-1191 section 4, contracts/changes/LOKI-PENDING.md): the hub then runs the query after the request
 (`agent_hub.loki.pending`). An older runner ends the operation at that answer, so its request waits for the log
 store."""
-MAX_FEATURES = 60
+MAX_FEATURES = 64
 """Room for every token a runner announces (its history: 44 with `central.revocation`, ADR-538 step P4,
 `code.runner_outdated` (`agent_hub.compat.KNOWS_CODE`), `subagent.retry`, the owner's order of 2026-12-15,
 `review.once`, ADR-1145, `capacity.move`, ADR-1284, `login.program`, `vm.cpus`, ADR-1085, `mac.booking`, ADR-1106,
@@ -417,7 +427,12 @@ tokens and 60 still leaves room for two. A hub of 56, 52 or 48 cuts one more tok
 
 Since `model.program_personal` (ADR-1882 as amended on 2026-12-27) `agent_runner.sync.ws.FEATURES` holds 42, so the
 largest valid announcement is 59 tokens and 60 still leaves room for one. A hub of 56, 52 or 48 cuts one more token
-each, again only of a fully configured central executor (`tests/platform/hub/device/test_features.py` names them)."""
+each, again only of a fully configured central executor (`tests/platform/hub/device/test_features.py` names them).
+
+64 since `login.program_options` (ADR-1027 as amended on 2026-12-27): the largest valid announcement is 60 tokens, the
+whole bound of before with no room left; 64 leaves room for four, at most 2,111 bytes of header value, and
+`devices[].features` of `GET /v1/me/devices` takes as many (`maxItems` 64). A hub of 60 keeps all 60 whole; one of 56,
+52 or 48 cuts one more token each, again only of a fully configured central executor."""
 _TOKEN_RE = re.compile(r"[a-z0-9][a-z0-9._-]{0,31}")
 
 
