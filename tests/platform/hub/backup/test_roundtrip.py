@@ -42,6 +42,7 @@ SEEDED_EXCLUDED_ROWS: dict[str, list[tuple[str]]] = {
     ],
     "subscription_step_fill": [("(1,,,f,,,,,f,,,f,,,f)",)],
     "org_member_span_fill": [("(1,,t,{})",)],
+    "fleet_step_cursor": [("(1,,,f)",)],
 }
 """The rows a restored hub holds of a table no export carries (`tables.EXCLUDED_SEEDED`): as its migration seeded them
 - the relay's position at 0, before any delivery (ADR-1937), and the positions of the mirror's projector and comparison
@@ -50,8 +51,9 @@ at their start (ADR-2032), with S4's columns `checks_since` and `checks_through`
 `cleared_attempt` 0 and `cleared_owner` empty (ADR-2032 S3b, migration `20261223224127_github_mirror_owner`), and the
 cursor of the step tables' backfill before its first step (migration `20261224093006_subscription_step_fill`; the
 place of its newest figures from `20261224221700_subscription_newest`), the cursor of the audit's counts before the
-first row (migration `20261226113000_audit_counts`), and the finished cursor of the fill of the membership spans
-(migration `20261227003000_org_member_span_fill_seed`)."""
+first row (migration `20261226113000_audit_counts`), the cursor of the fleet's steps before its first pass (migration
+`20261226213000_fleet_steps`), and the finished cursor of the fill of the membership spans (migration
+`20261227003000_org_member_span_fill_seed`)."""
 assert set(SEEDED_EXCLUDED_ROWS) == EXCLUDED_SEEDED
 RECOUNTED_EXCLUDED = ("session_open_count", "session_open_delta")
 """The tables no export carries that the triggers of a restored table count again while the restore inserts its rows:

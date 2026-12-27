@@ -705,7 +705,8 @@ describe('platform overview: the landing page', () => {
     fireEvent.change(screen.getByLabelText('Kind'), { target: { value: '' } });
     // no filter "needs attention": the state says it
     expect(screen.queryByLabelText('Notice')).toBeNull();
-    fireEvent.click(screen.getByTestId('calm.filter.reset'));
+    // no filter is set any more, so the bar offers no reset
+    expect(screen.queryByTestId('calm.filter.reset')).toBeNull();
     fireEvent.change(screen.getByTestId('platform-fleet.all.sort'), { target: { value: 'name' } });
     expect(within(devices()[0]!).getByTestId('platform-fleet.device.link')).toHaveTextContent('Device 00');
     for (const column of ['active', 'vms', 'load', 'state'])

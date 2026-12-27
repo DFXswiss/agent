@@ -179,6 +179,8 @@ describe('parseFleet', () => {
       active_sessions: null,
       test_vms: null,
       active_test_vms: null,
+      // ADR-3035: and no devices per state, which an older hub does not send
+      states: null,
     });
     // malformed values read as not known, the device stays
     for (const active of [null, {}, { sessions: -1, vms: 0 }, { sessions: 1, vms: 1.5 }, 'x']) {
