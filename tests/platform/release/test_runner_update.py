@@ -4037,6 +4037,26 @@ def test_a_newer_release_started_meanwhile_stops_an_update_the_device_began(mac:
     assert (mac.service / "floor").read_text(encoding="ascii") == OTHER
 
 
+@pytest.mark.parametrize("passes", [True, False])
+def test_git_without_an_answer_calls_no_release_older(
+    mac: FakeDevice, monkeypatch: pytest.MonkeyPatch, passes: bool
+) -> None:
+    assert main(mac, "all", "--commit", NEW) == 0
+    own_git = ru.own_git
+
+    def fatal(device: Any, *args: str, **kwargs: Any) -> Any:
+        return ru.Done(128) if args[0] == "merge-base" else own_git(device, *args, **kwargs)
+
+    if passes:
+        mac.fail["merge-base"] = 128
+        assert main(mac, "all", "--commit", OTHER, "--exact") == 0
+        return
+    monkeypatch.setattr(ru, "own_git", fatal)
+    assert main(mac, "all", "--commit", OTHER, "--exact") == 1
+    assert "reason=update_floor" in line(mac, "release.red ")
+    assert current(mac) == NEW
+
+
 def test_a_release_that_cannot_be_noted_changes_nothing(mac: FakeDevice) -> None:
     assert main(mac, "all", "--commit", NEW) == 0
     (mac.service / "floor").unlink()
@@ -4062,8 +4082,9 @@ def test_a_changed_key_list_alone_is_work_for_the_host(mac: FakeDevice) -> None:
     assert mac.service_loaded
 
 
-def test_a_key_of_another_form_stops_the_release_command(mac: FakeDevice) -> None:
-    names(mac, KEY, "SHA256:short")
+@pytest.mark.parametrize("keys", [[KEY, "SHA256:short"], [KEY] * 101], ids=["another form", "too many"])
+def test_keys_the_service_could_not_read_stop_the_release_command(mac: FakeDevice, keys: list[str]) -> None:
+    names(mac, *keys)
     assert main(mac, "all", "--commit", NEW) == 1
     assert "reason=conf_invalid" in line(mac, "release.red ")
     assert current(mac) == OLD

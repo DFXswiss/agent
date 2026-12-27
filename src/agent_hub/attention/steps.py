@@ -8,8 +8,8 @@ colleague assigned to them -, across all their organizations, in the workgroups 
 
 The page is one statement, so its rights and its rows are of one state of the database: no row is read after the right
 to it ended. It reads the caller's keys first, from their range of the index `task_attention_step` and the urgency of
-its tasks, counts them (`total`), and reads only the tasks of the page in full (ADR-1191). The cursor `next_before` names the urgency,
-the time and the task of the page's last row, so a page continues in the list order.
+its tasks, counts them (`total`), and reads only the tasks of the page in full (ADR-1191). The cursor `next_before`
+names the urgency, the time and the task of the page's last row, so a page continues in the list order.
 """
 
 from __future__ import annotations
