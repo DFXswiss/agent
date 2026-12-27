@@ -289,6 +289,8 @@ GET /subscriptions/manage,0.5,2026-12-26T09:30:36.601Z,
 
 GET /subscriptions/manage/all,0.6,2026-12-26T09:30:36.602Z,
 
+GET /subscriptions/orgs,0.6,2026-12-26T23:42:26.080Z,
+
 GET /subscriptions/usage,0.5,2026-12-26T09:30:36.597Z,
 
 GET /subscriptions/usage/all,0.5,2026-12-26T09:30:36.599Z,
@@ -699,7 +701,7 @@ POST /v1/me/approval-passkeys/register/finish,3.7,2026-12-26T10:17:01.040Z,
 
 DELETE /v1/me/approval-passkeys/{credential_id},2.5,2026-12-26T09:30:39.085Z,
 
-GET /v1/me/attention/summary,3.5,2026-12-25T05:17:08.669Z,
+GET /v1/me/attention/summary,2.7,2026-12-27T07:14:56.498Z,
 
 GET /v1/me/audit,1.5,2026-12-27T09:11:32.942Z,
 
@@ -781,11 +783,11 @@ POST /v1/me/step-confirmations/{confirmation_id}/decline,2.0,2026-12-26T09:30:05
 
 GET /v1/me/subscriptions,4.7,2026-12-27T04:21:58.786Z,
 
-GET /v1/me/subscriptions/summary,4.0,2026-12-27T04:22:06.530Z,
+GET /v1/me/subscriptions/summary,2.3,2026-12-27T08:06:59.558Z,
 
 GET /v1/me/subscriptions/usage,1.7,2026-12-27T11:43:39.295Z,
 
-GET /v1/me/subscriptions/usage/hours,12.2,2026-12-27T06:31:43.073Z,
+GET /v1/me/subscriptions/usage/hours,9.1,2026-12-27T12:35:20.353Z,
 
 GET /v1/me/tasks/counts,12.2,2026-12-26T11:00:03.492Z,
 
@@ -1125,7 +1127,7 @@ POST /v1/orgs/{org}/topics/{topic}/workflow/move/retry,5.0,2026-12-26T11:11:24.1
 
 PUT /v1/orgs/{org}/unique-name,2.4,2026-12-26T17:22:04.557Z,
 
-GET /v1/orgs/{org}/usage/hours,14.1,2026-12-27T06:31:01.789Z,
+GET /v1/orgs/{org}/usage/hours,9.8,2026-12-27T12:35:58.865Z,
 
 POST /v1/orgs/{org}/workflow-run-requests,3.5,2026-12-27T07:15:39.472Z,
 
@@ -1198,6 +1200,8 @@ POST /v1/platform/github-hooks/{id}/retire,2.7,2026-12-26T09:29:21.951Z,
 GET /v1/platform/github-mirror,3.1,2026-12-26T11:04:54.837Z,
 
 POST /v1/platform/github-owners/{owner}/confirm,3.6,2026-12-26T11:10:38.017Z,
+
+GET /v1/platform/github-quota,31.7,2026-12-27T12:48:58.756Z,
 
 POST /v1/platform/image-builds,3.6,2026-12-26T10:19:57.526Z,
 
