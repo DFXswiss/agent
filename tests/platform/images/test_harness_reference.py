@@ -260,7 +260,7 @@ POINTERS = {
     "that something is one of the three above": "\nOnly three things wake a main session",
     "switched on `coordinator` as said below": "the hub itself switches `coordinator` on",
     'section "Working mode: <name>" below': "\n## Working mode: ",
-    "without a merge blocker alone, as above": "it merges on a clean Review 1 record",
+    "none of Review 2, as above": "it merges on a clean Review 1 record",
     "those that stay with a person below": "the auto-merge code) stay with a person.",
     "then the sections above": "\n## Your work VM\n",
     "sentence on `draft` false below": "\n  `draft` false is refused",

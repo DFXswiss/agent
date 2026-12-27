@@ -31,10 +31,11 @@ state the link's own read stored counts only while its newest read did not fail 
     GitHub's merge state.
 
 Which reviews are asked for says the decision of the head; without one both are, except for a release pull request and a
-Review 2 that follows the merge (`agent_hub.automerge.selfmerge.review2_after`). A code of the decision that the newer
-row of the reader already answers (a review that arrived since, a label that is gone) names nothing missing: the next
-pass decides anew. A check of GitHub's merge commit does not move the row's time, so a decision whose facts are older
-than such a check that did not pass counts as none (as `agent_hub.merging.conditions` takes it).
+Review 2 that follows the merge (`agent_hub.automerge.selfmerge.review2_after`) and has no defects. A code of the
+decision that the newer row of the reader already answers (a review that arrived since, a label that is gone) names
+nothing missing: the next pass decides anew. A check of GitHub's merge commit does not move the row's time, so a
+decision whose facts are older than such a check that did not pass counts as none (as `agent_hub.merging.conditions`
+takes it).
 
 The hub merges a ready pull request by itself (`_hub_merges`) while the workgroup has a valid merge account and neither
 it nor a link of the pull request is set off: with the verdict `merge` while the switch `hub_self_merge` is on, and with
@@ -185,9 +186,10 @@ def _review(pull: Pull) -> str | None:
         both = "release_reviews" in pull.codes
         first, second = both or "review1" in pull.codes, both or "review2" in pull.codes
     asked = [result for wanted, result in ((first, pull.review1), (second, pull.review2)) if wanted]
-    blocked = "merge_blockers" in pull.codes and pull.blockers > 0
+    blocked = pull.blockers > 0 and ("merge_blockers" in pull.codes or pull.verdict is None)
     changes = "changes_requested" in pull.codes or (pull.verdict is None and pull.changes_requested)
-    if blocked or changes or DEFECTS in asked:
+    follows = pull.verdict is None and not pull.release and pull.review2 == DEFECTS  # it follows, but its defects hold
+    if blocked or changes or follows or DEFECTS in asked:
         return "pull_review_defects"
     return "pull_review_missing" if any(result != CLEAN for result in asked) else None
 

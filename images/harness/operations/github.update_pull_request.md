@@ -5,8 +5,8 @@
   The rules of its title and its text stand in the entry of `github.comment`: read it before you write them.
 <!-- switch: hub_self_merge -->
   Into `develop` of DFXswiss/agent Review 2 follows the merge (section "Working mode: auto_merge"): there the
-  sentence on `draft` false below asks for a valid Review 1 of exactly the current head alone; run Review 2 for that
-  head all the same.
+  sentence on `draft` false below asks for a valid Review 1 of exactly the current head and no recorded merge blocker
+  there; run Review 2 for that head all the same.
 <!-- switch end -->
 <!-- switch: records_decide -->
   Where records decide (section "Where records decide", case (a)), the Review 1 record and a Review 2 record without

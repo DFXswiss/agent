@@ -1122,7 +1122,8 @@ SWITCHED = {
         " checks alone, also while your session still works, and where records decide it merges on a clean Review 1"
         " record",
         'Into `develop` of DFXswiss/agent Review 2 follows the merge (section "Working mode: auto_merge"): there the'
-        " sentence on `draft` false below asks for a valid Review 1 of exactly the current head alone;",
+        " sentence on `draft` false below asks for a valid Review 1 of exactly the current head and no recorded merge"
+        " blocker there;",
         "The hub - not you and not a model - merges a pull request into an allowed base (`develop`) once every"
         " condition holds on exactly its current head:",
         "While the hub merges by itself, every finished pull request of an admin into `develop` of a listed,"
@@ -1348,12 +1349,15 @@ def test_every_replaced_sentence_stands_in_the_rules_while_its_switch_is_off() -
 
 
 SELF_MERGE_REVIEWS = (
-    "Into `develop` of DFXswiss/agent the hub's Ready needs Review 1 alone without an open merge blocker"
+    "Into `develop` of DFXswiss/agent the hub's Ready and, where records decide, its merge do not wait for Review 2,"
+    " but a merge blocker of either holds both"
 )
 """The finding classes' exception for the hub's own merge: its Ready reads the switch alone
 (`agent_hub.operations.readying.refusal_of`), its merge the records as well, beside the general sentence of
 `finding_classes` on merge and Ready."""
-LATER_HEADS = "Into `develop` of DFXswiss/agent the Review 2 record of a later head follows Ready and the merge as well"
+LATER_HEADS = (
+    "Into `develop` of DFXswiss/agent the Review 2 record of a later head may follow Ready and the merge as well"
+)
 """The records' exception for a later head while the hub merges by itself (review to-do of #2676)."""
 SELF_MERGE_STATES = [
     frozenset({"finding_classes"}),

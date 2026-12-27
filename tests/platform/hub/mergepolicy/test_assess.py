@@ -272,19 +272,32 @@ def test_the_hub_that_merges_by_itself_needs_no_class_but_every_rule() -> None:
     assert (held.verdict, held.first_failing) == ("wait", "review2")
 
 
-@pytest.mark.parametrize("review2", ["missing", "defects"])
-def test_a_review_2_that_follows_the_merge_is_not_applicable_and_never_passed(review2: str) -> None:
-    """ADR-1153, amendment of 2026-12-24 (`Conditions.review2_after`): only Review 1 and its blockers count."""
+def test_a_missing_review_2_that_follows_the_merge_is_not_applicable_and_never_passed() -> None:
+    """ADR-1153, amendment of 2026-12-24 (`Conditions.review2_after`)."""
     after = Conditions(self_merge=True, review2_after=True)
-    found = assess(_inputs(facts=feature_facts(APP, review2=review2), conditions=after, classes=True, open_blockers=1))
+    missing = feature_facts(APP, review2="missing")
+    found = assess(_inputs(facts=missing, conditions=after, classes=True, open_blockers=0))
     assert found.verdict == "merge"
     assert (_outcome(found, "review2"), _outcome(found, "merge_blockers")) == ("not_applicable", "pass")
     clean = assess(_inputs(conditions=after, classes=True, open_blockers=0))
     assert _outcome(clean, "review2") == "pass"
-    first = assess(_inputs(facts=feature_facts(APP, review1="defects", review2=review2), conditions=after, classes=True,
-                           open_blockers=1))  # fmt: skip
+    first = assess(_inputs(facts=feature_facts(APP, review1="defects", review2="missing"), conditions=after,
+                           classes=True, open_blockers=1))  # fmt: skip
     assert (first.verdict, first.first_failing) == ("wait", "review1")
     assert _outcome(first, "merge_blockers") == "fail"
+
+
+@pytest.mark.parametrize("review2", ["missing", "defects"])
+@pytest.mark.parametrize("classes", [False, True])
+def test_a_recorded_blocker_holds_also_where_review_2_follows_the_merge(review2: str, *, classes: bool) -> None:
+    """ADR-1153, amendment of 2026-12-27. Red before: the verdict was `merge` whatever Review 2 had found. A blocker the
+    facts do not know yet (`missing`) holds by the count of the records alone."""
+    after = Conditions(self_merge=True, review2_after=True)
+    facts = feature_facts(APP, review2=review2)
+    found = assess(_inputs(facts=facts, conditions=after, classes=classes, open_blockers=1))
+    failing = [rule.code for rule in found.rules if rule.outcome == "fail"]
+    expected = (["review2"] if review2 == "defects" else []) + (["merge_blockers"] if classes else [])
+    assert (found.verdict, failing) == ("wait" if expected else "merge", expected)
 
 
 def _outcome(found: Assessment, code: str) -> str:
