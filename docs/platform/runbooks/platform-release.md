@@ -848,12 +848,14 @@ The daily backup and the organization exports
 - Line: `reason=update_python` (phase `images`, exit 4)
   - Meaning: root does not start the update service's own Python (§2.4): the directory `/Library/Application Support/DFXAgentRunner/update`, one above it or the Python in it belongs to someone else than root or the signed-in administrator, or others can write there; or the Python does not start or lacks what the service needs.
     The line before it says which: `release.host update_python_output not_trusted` for owner and mode, else the last line the Python wrote, `exit=<code>` when it wrote none, or `not_started errno=<n>` when it could not be started at all.
-    The release command checks a new Python twice: before it replaces the old one, where a failure removes the new one and leaves the service as it was, and once more in its place, where a failure leaves the new one there and a service that ran stopped.
+    The release command checks a new Python twice: before it puts it in its place, where a failure removes it and leaves the service as it was, and once more in its place, where a failure leaves it there.
+    After the second failure a service that ran is stopped when a Python of the same build was replaced; with a newly pinned build it goes on with its older Python.
     The runner's own Python is never the reason; a release from before #3362 ends so when that one belongs to the runner account
   - Action: the new runner runs; for `not_trusted`, `ls -lde` of that directory and each one above it shows whose it is.
     Find out who changed it, give it back to root with mode 0755, then release again, which installs the Python anew.
     For any other line release again once: that repairs a fault that passed and starts a stopped service.
-    When the same line comes again, the pinned build does not fit this Mac: report the line and what `sudo launchctl print system/swiss.dfx.agent-runner.update` says, and leave the Mac as it is until a release repairs it; a stopped service only means that the Mac does not update itself
+    When the same line comes again, check the Mac's free disk and memory; when both are fine, the pinned build may not fit this Mac.
+    Report the line and what `sudo launchctl print system/swiss.dfx.agent-runner.update` says, and leave the Mac as it is until the cause is found; a stopped service only means that the Mac does not update itself
 - Line: `reason=update_python_download` / `update_python_digest` (phase `images`, exit 4)
   - Meaning: the pinned build of the service's Python did not come from its publisher's server, or what came is not that build; nothing of it was unpacked
   - Action: the new runner runs, the update service stays as it was; check the device's way to `releases.astral.sh`, then release again.
