@@ -123,6 +123,8 @@ describe('parseCapacity', () => {
       'x',
       7,
       { ...good, steps: -1 },
+      // at least one step, as the contract says, for the account and for each device
+      { ...good, steps: 0 },
       { ...good, steps: 1.5 },
       { ...good, all: 'yes' },
       { ...good, devices: null },
@@ -135,6 +137,7 @@ describe('parseCapacity', () => {
       { ...good, devices: [{ ...device, reason: 'gone' }] },
       { ...good, devices: [{ ...device, reason: null }] },
       { ...good, devices: [{ ...device, steps: -1 }] },
+      { ...good, devices: [{ ...device, steps: 0 }] },
     ])
       unavailable(() => parseCapacity(capacityWithoutTotal(missing)));
   });

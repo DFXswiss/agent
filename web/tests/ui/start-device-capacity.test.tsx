@@ -137,7 +137,7 @@ describe('the device capacity on the start page', () => {
     const capacity = await screen.findByTestId('monitoring.capacity');
     expect(await within(capacity).findByTestId('monitoring.capacity.total-missing')).toHaveTextContent(
       'Kein Gesamtwert in diesem Zeitraum: 4 Geräte liefern keinen Wert, zuerst Mac Studio M5 Ultra, das keine ' +
-        'Messwerte für CPU oder Speicher liefert.',
+        'brauchbaren Messwerte für CPU oder Speicher liefert.',
     );
     expect(within(capacity).queryByTestId('monitoring.chart.empty')).toBeNull();
     expect(within(capacity).queryByTestId('uplot')).toBeNull();

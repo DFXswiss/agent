@@ -315,7 +315,7 @@ describe('Net free over time', () => {
       [totalMissing('no_cores'), 'No total in this time range: Mac Studio M5 Ultra reports no CPU cores.'],
       [
         totalMissing('no_measurement'),
-        'No total in this time range: Mac Studio M5 Ultra sends no measurements of CPU or memory.',
+        'No total in this time range: Mac Studio M5 Ultra gives no usable measurements of CPU or memory.',
       ],
       [
         totalMissing('no_cores', 12),
@@ -323,10 +323,13 @@ describe('Net free over time', () => {
       ],
       [
         totalMissing('no_measurement', 2, false),
-        'No total in this time range: 2 devices give no figure, first a device without a name, which sends no ' +
-          'measurements of CPU or memory.',
+        'No total in this time range: 2 devices give no figure, first a device without a name, which gives no ' +
+          'usable measurements of CPU or memory.',
       ],
-      [totalMissing('no_cores', 1, false), 'No total in this time range: a device without a name reports no CPU cores.'],
+      [
+        totalMissing('no_cores', 1, false),
+        'No total in this time range: a device without a name reports no CPU cores.',
+      ],
     ];
     for (const [missing, text] of cases) {
       const t = open(
@@ -363,7 +366,8 @@ describe('Net free over time', () => {
       [totalMissing('no_cores'), 'Kein Gesamtwert in diesem Zeitraum: Mac Studio M5 Ultra meldet keine CPU-Kerne.'],
       [
         totalMissing('no_measurement', 1, false),
-        'Kein Gesamtwert in diesem Zeitraum: ein Gerät ohne Namen liefert keine Messwerte für CPU oder Speicher.',
+        'Kein Gesamtwert in diesem Zeitraum: ein Gerät ohne Namen liefert keine brauchbaren Messwerte für CPU oder ' +
+          'Speicher.',
       ],
       [
         totalMissing('no_cores', 3),
@@ -373,7 +377,7 @@ describe('Net free over time', () => {
       [
         totalMissing('no_measurement', 2),
         'Kein Gesamtwert in diesem Zeitraum: 2 Geräte liefern keinen Wert, zuerst Mac Studio M5 Ultra, das keine ' +
-          'Messwerte für CPU oder Speicher liefert.',
+          'brauchbaren Messwerte für CPU oder Speicher liefert.',
       ],
     ];
     for (const [missing, text] of cases) {
