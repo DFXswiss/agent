@@ -96,10 +96,8 @@ subscription of a member counts: it serves only its owner's sessions. No other m
 
 from __future__ import annotations
 
-import gc
 import hashlib
 import re
-import threading
 from bisect import bisect_left
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
@@ -110,6 +108,8 @@ from uuid import UUID
 
 import psycopg
 
+from agent_hub import collector
+from agent_hub.audit.period import query_time
 from agent_hub.credentials.records import MAX_SUBSCRIPTIONS, Identity
 from agent_hub.crypto.encoding import format_time, parse_time
 from agent_hub.errors import HubError
@@ -231,7 +231,7 @@ def checked(params: Mapping[str, str | None], now: datetime) -> Query:
     since, until, step = params.get("since"), params.get("until"), params.get("step")
     cursor = coursepages.cursor_of(params.get("cursor"))
     # a further page without `until` ends where its pass does, so a span at the upper limit stays within it
-    end = coursepages.end_of(cursor) or now
+    end = coursepages.end_of(cursor, query_time(params, "since"), step) or now
     span = None if since is None and until is None and step is None else history.checked(since, until, step, end)
     if cursor is not None and span is None:
         raise HubError("request_invalid", detail={"pointers": ["/cursor"]})
@@ -1555,40 +1555,12 @@ def org_figure(rows: Sequence[Row], now: datetime, *, fable: bool) -> OrgFigure 
     return OrgFigure(headline["free_percent"], parse_time(headline["measured_at"]), headline["accounts"])
 
 
-class _CollectorPause:
-    """The cyclic garbage collector paused while at least one summary is computed (`compute`), and on again after the
-    last one only if it was on before the first (another pause of the process is kept). A summary builds many small
-    objects that form no cycle - rows, windows, figures -, and each collection the allocations trigger walks the
-    objects of the process: about half of the summary's time in a test process, more in one that holds more. The
-    objects are freed by their reference counts as before; only the search for cycles waits until the summary ends.
-    `compute` runs in a thread of its own (`routes.py`), so the count is kept under a lock."""
-
-    def __init__(self) -> None:
-        self.lock = threading.Lock()
-        self.depth = 0
-        self.restore = False
-
-    def __enter__(self) -> None:
-        with self.lock:
-            if self.depth == 0:
-                self.restore = gc.isenabled()
-                gc.disable()
-            self.depth += 1
-
-    def __exit__(self, *_: object) -> None:
-        with self.lock:
-            self.depth -= 1
-            if self.depth == 0 and self.restore:
-                gc.enable()
-
-
-_PAUSE = _CollectorPause()
-
-
 def compute(inputs: Inputs, query: Query, now: datetime) -> dict[str, Any]:
     """`GET /v1/me/subscriptions/summary` from what `read` read (module docstring), with the collector of cycles paused
-    (`_CollectorPause`)."""
-    with _PAUSE:
+    (`agent_hub.collector.PAUSE`): a summary builds many small objects that form no cycle - rows, windows, figures -,
+    and each collection the allocations trigger walks the objects of the process: about half of the summary's time in a
+    test process, more in one that holds more. `compute` runs in a thread of its own (`routes.py`)."""
+    with collector.PAUSE:
         return _compute(inputs, query, now)
 
 

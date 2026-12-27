@@ -56,13 +56,13 @@ async function openList(page: Page, seed: WorkSeed): Promise<void> {
   await expect(row(page, seed.plain)).toBeVisible();
 }
 
-/** Groups the list by status (on a phone the choice stands in "More filters"). */
-async function groupByStatus(page: Page): Promise<void> {
+/** Groups the list by status (the choice stands in "More filters"); `close` false leaves "More filters" open. */
+async function groupByStatus(page: Page, close = true): Promise<void> {
   const select = page.getByTestId('tasks.group.by');
-  const sheet = !(await select.isVisible());
-  if (sheet) await openMoreFilters(page);
+  const more = !(await select.isVisible());
+  if (more) await openMoreFilters(page);
   await select.selectOption('status');
-  if (sheet) await closeMoreFilters(page);
+  if (more && close) await closeMoreFilters(page);
   await expect(page.getByTestId('tasks.groups')).toHaveAttribute('data-group-by', 'status');
 }
 
@@ -379,7 +379,9 @@ test('a refusal kept while the person was away is in view on return, and its dis
     await page.unroute(`**/v1/tasks/${seed.bug}/fields`);
     // back on the list: the kept refusal is shown, in view above a phone's bottom navigation
     await openList(page, seed);
-    if (regroup) await groupByStatus(page);
+    // "More filters" stays open: a press on its control above the list scrolls back up to it, and the refusal follows
+    // the page no longer once the person presses or scrolls
+    if (regroup) await groupByStatus(page, false);
     const refused = page.getByTestId('tasks.move.refused');
     await expect(refused).toHaveAttribute('data-reason', 'condition');
     await expectAboveBottomNav(page, refused);
