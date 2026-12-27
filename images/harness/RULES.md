@@ -645,7 +645,7 @@ Records decide only together with the switch `pull_records`, which the activatio
 <!-- switch end -->
 <!-- switch: hub_self_merge records_decide -->
 - Where Review 2 follows the merge, the Review 2 record of a later head follows Ready and the merge as well: its Review
-  1 record decides them (section "Working mode: auto_merge").
+  1 record decides them.
 <!-- switch end -->
 <!-- switch: finding_classes -->
 
@@ -683,8 +683,7 @@ Every finding of a review has exactly one class.
   names that count as `merge_blockers` in place of `blocks_merge`.
 <!-- switch end -->
 <!-- switch: finding_classes hub_self_merge -->
-- Where Review 2 follows the merge, the hub's Ready needs Review 1 alone without an open merge blocker, and where
-  records decide its merge as well; Review 2 of the same head follows (section "Working mode: auto_merge").
+- Where Review 2 follows the merge, the hub's Ready needs Review 1 alone without an open merge blocker (`auto_merge`).
 <!-- switch end -->
 <!-- switch: task_todos -->
 
