@@ -361,6 +361,26 @@ describe('the token use per hour', () => {
     expect(screen.queryByTestId('subscriptions.hours')).toBeNull();
   });
 
+  it.each(['result', 'failure'])('keeps the newer bars when the %s of the read before comes later', async (late) => {
+    vi.useFakeTimers({ now: NOW, toFake: ['Date', 'setInterval', 'clearInterval'] });
+    const t = await world();
+    const open: { resolve: (value: unknown) => void; reject: (failure: unknown) => void }[] = [];
+    t.client.on(HOURS, () => new Promise((resolve, reject) => open.push({ resolve, reject })));
+    mount(t, [{ path: '/subscriptions', element: <HoursChart range={historyRange('24h')} /> }], '/subscriptions');
+    const section = await screen.findByTestId('subscriptions.hours');
+    await waitFor(() => expect(open).toHaveLength(1));
+    act(() => vi.advanceTimersByTime(REFRESH_MS));
+    await waitFor(() => expect(open).toHaveLength(2));
+    await act(async () => open[1]!.resolve(hours(DAY, { 0: 99 })));
+    const first = async () => (await within(section).findByTestId('uplot')).getAttribute('data-values')!.split(',')[0];
+    expect(await first()).toBe('99');
+    await act(async () =>
+      late === 'result' ? open[0]!.resolve(hours(DAY, { 0: 11 })) : open[0]!.reject(new HubError('unavailable', 503)),
+    );
+    expect(await first()).toBe('99');
+    expect(within(section).queryByTestId('subscriptions.hours.failed')).toBeNull();
+  });
+
   it('keeps the positions and colours of the lines of the course', async () => {
     const t = await world();
     t.client.on(HOURS, () => hours(DAY, { 0: 1250 }, { 1: 5 }));

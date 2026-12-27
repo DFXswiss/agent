@@ -421,8 +421,9 @@ async def _build(read: Any, row: Any, now: datetime) -> tuple[hubfacts.Built | N
 
     repo, number = str(row[1]), int(row[2])
     try:
-        built = await hubfacts.build(read, repo, number, protected=PROTECTED_PATHS, now=now)
-        built = await merge_inputs.with_inputs(read, repo, built)
+        with hubfacts.one_build():  # the rows of a pass share the reader, never the checks of a commit
+            built = await hubfacts.build(read, repo, number, protected=PROTECTED_PATHS, now=now)
+            built = await merge_inputs.with_inputs(read, repo, built)
     except GitHubAppError as error:
         if is_holding(error):
             raise

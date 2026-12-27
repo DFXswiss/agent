@@ -263,6 +263,12 @@ def test_whether_review_2_follows_is_asked_only_of_a_hub_that_answers_it(monkeyp
     for answer in (NO_RECORD, {**after, "review2_follows": "true"}, {**after, "pull": None, "review1": None}):
         use(monkeypatch, {HEAD: answer}, switch=True, api=review_records.FOLLOWS_API)
         assert (read().unread, read().follows) == (review_records.BROKEN, None)
+    # said of a head that is not the current one, it contradicts itself; an earlier head is read as before
+    moved = {**after, "pull": {"number": 1, "head_sha": EARLIER}}
+    use(monkeypatch, {HEAD: moved}, switch=True, api=review_records.FOLLOWS_API)
+    assert (read().unread, read().follows) == (review_records.BROKEN, None)
+    use(monkeypatch, {HEAD: {**moved, "review2_follows": False}}, switch=True, api=review_records.FOLLOWS_API)
+    assert (read().unread, read().follows, read().clean(1)) == (None, False, True)
     # without a number and of an older hub the field is neither asked nor admitted
     hub = use(monkeypatch, {HEAD: NO_RECORD}, switch=True, api=review_records.FOLLOWS_API)
     assert (read(number=None).unread, read(number=None).follows) == (None, None)
