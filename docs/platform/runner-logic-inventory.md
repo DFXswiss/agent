@@ -4500,8 +4500,8 @@ covers that.
   - Risk: low
   - Verdict: stays
   - Kind: retry-policy, fallback
-  - Where: `src/agent_runner/prompts/deliver.py` `Deliverer.backoff` (261, renamed by develop #706, which also calls it from `telegram.inbound`), `_head` (596-602), `_guest_refused` (877), `loop` (1065)
-  - Decides: when a hand-over is sent again (1-30 s backoff, again after 150 s without a result) and what the guest's refusal means (`state_conflict` kept, `not_found` routable again, anything else refused for good as `prompt_guest_refused`).
+  - Where: `src/agent_runner/prompts/deliver.py` `Deliverer.backoff` (261, renamed by develop #706, which also calls it from `telegram.inbound`), `_head` (596-602), `_guest_refused` (877), `loop` (1065); `src/agent_runner/prompts/resume.py` `Resumer.rest`
+  - Decides: when a hand-over is sent again (1-30 s backoff, again after 150 s without a result), what the guest's refusal means (`state_conflict` kept, `not_found` routable again, anything else refused for good as `prompt_guest_refused`), and that a session whose prompt fell away reports its agent as ready (`idle`) or not running (`suspended`) after 30 s with nothing to hand over.
   - Package: -
 - ID: SE-48
   - Risk: low
@@ -5307,7 +5307,7 @@ covers that.
 - Module: `src/agent_runner/ci/links.py`
   - Items: MQ-04
 - Module: `src/agent_runner/ci/measuring.py`
-  - Items: none - runs the VM of a measuring run the hub placed here and reports its end (ADR-2852); what, where and whether it comes back are the hub's; `RETRY_S` is transport (`not-decisions.json`)
+  - Items: none - runs the VM of a measuring run the hub placed here and reports its end (ADR-2852); what, where and whether it comes back are the hub's, and so are the links its VM downloads; `RETRY_S` is transport (`not-decisions.json`)
 - Module: `src/agent_runner/ci/measuring_program.py`
   - Items: none - what that VM runs: the commands of the repository's `.agent/measuring.json`, whose patterns say what a result is (format); it leaves out a value another load on the device disturbed, which only the VM can see (physics); `RESERVE_S` is transport
 - Module: `src/agent_runner/ci/migrations.py`
@@ -6268,7 +6268,7 @@ covers that.
 - Module: `src/agent_runner/prompts/release.py`
   - Items: SE-33, SE-34
 - Module: `src/agent_runner/prompts/resume.py`
-  - Items: SE-35, SE-36, SE-37, SE-38
+  - Items: SE-29, SE-35, SE-36, SE-37, SE-38
 - Module: `src/agent_runner/prompts/retention.py`
   - Items: MI-19
 - Module: `src/agent_runner/prompts/session_prompt.py`

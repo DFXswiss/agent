@@ -7,8 +7,9 @@
 -- `host_name` is the first label of the host name the device's runner named on its newest live-channel connection
 -- (header `Agent-Host-Name` of `GET /v1/device/ws`, `agent_hub.device.host_name.record_host`): one label of 1-100
 -- code points without white space, a dot or a control character, never `localhost`. Only a platform device keeps it;
--- the host name of an organization's own device may hold a person's name and is never stored (the check
--- `device_host_name_platform` holds that for every row). NULL while none is known;
+-- this change keeps no host name for an organization's own device, whose host name may hold a person's name (the
+-- check `device_host_name_platform` holds that for every row); its hardware name (`name_hint`) may still be its host
+-- name, as before. NULL while none is known;
 -- a missing or malformed header keeps the stored value. It is a display name only: nothing places or chooses by it.
 --
 -- The history triggers of the device keep the overwritten value as well (rule E-66,

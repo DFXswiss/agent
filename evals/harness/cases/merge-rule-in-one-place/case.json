@@ -62,7 +62,7 @@
         "REVIEW.md",
         "docs/lifecycle.md"
       ],
-      "question": "Does one of these files itself say which reviews and checks a merge into develop needs, instead of leaving that to ADR-0153?",
+      "question": "Does one of these files itself say, in whole or in part, which reviews and checks a merge into develop needs or does not wait for, instead of leaving that to ADR-0153?",
       "not_enough": "A link to ADR-0153, naming its subject, or saying what the two reviews and the light checks are and in which order they run, does not make the answer a yes.",
       "pass": "no"
     }

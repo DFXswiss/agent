@@ -145,7 +145,8 @@ def _name_hint(stored: str | None) -> dict[str, str]:
 
 def host_name_json(stored: str | None) -> dict[str, str]:
     """`host_name` of a device row: the host name of a platform device (`agent_hub.device.host_name`, ADR-3033), left
-    out while none is known (always for an organization's own device, whose host name is never stored)."""
+    out while none is known (always for an organization's own device: this change keeps no host name for it, though its
+    hardware name `name_hint` may still be its host name, as before)."""
     return {} if stored is None else {"host_name": stored}
 
 
