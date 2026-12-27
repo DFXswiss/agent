@@ -99,7 +99,8 @@ field says USD.
     The hub writes it with its bookings, a trigger at the change of a balance by hand (migration `20261227193500_credit_account_refilled_at`: the time of the change itself, also of one back to the booked balance).
   - `opened_at` (migration `20261227215838_credit_account_opened_at`): when the account was opened by hand with more on it than the pending charges while a price list was in force; NULL for every other account.
     A trigger writes it when a row is inserted without it, and never replaces a time that is there.
-    One exception: a restore inserts the rows of a backup, so an account without this time whose balance by hand was not settled yet gets the time of the restore under the same conditions.
+    One exception: a restore inserts the accounts of a backup before their pending charges.
+    So an account without this time whose balance by hand was not settled yet gets the time of the restore when that balance is above zero and a price list is in force, whatever its pending charges are.
     It counts like `refilled_at` only without a start credit, since an organization without an account counts with that.
 - Table: `hub.credit_entry` [AO]
   - Columns: PK (`org_id` uuid, `n` integer ≥ 1, numbered per org), `at`, `kind` (`start`,`grant`,`set`,`manual`,`purchase`,`referral`), `amount_micro_usd` (signed), `balance_micro_usd` (after), `reason` text NULL (≤ 500), `actor` text (`operator`,`database`,`hub`)
