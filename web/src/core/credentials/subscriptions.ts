@@ -747,7 +747,7 @@ async function changeKeys(
 
 /** The mirror of the sealed use a write sends: the use the body names; a person's record without one serves nobody (the
  *  empty use), an organization's without one keeps the mirror the hub holds (it serves that organization). */
-export function useMirror(
+export function mirrorOfUse(
   body: Readonly<Record<string, unknown>>,
   org: string | undefined,
 ): { readonly use?: SubscriptionUse } {
@@ -755,12 +755,7 @@ export function useMirror(
   return org === undefined ? { use: { pool: false, orgs: [] } } : {};
 }
 
-async function changeOnce(
-  context: RequestsContext,
-  id: string,
-  edit: Edit,
-  org?: string,
-): Promise<boolean> {
+async function changeOnce(context: RequestsContext, id: string, edit: Edit, org?: string): Promise<boolean> {
   const { userId, identity } = context.store.getState().me;
   if (userId === null || identity === null) refuse('unauthorized');
   const answer = (await fetchSubscription(context, id)) ?? refuse('not_found');
@@ -785,7 +780,7 @@ async function changeOnce(
   const record = await sealCredential(latest.key, header, bodyJson(body), identity.sig.privateKey);
   try {
     await context.client.request('PUT', `/v1/subscriptions/${encodeURIComponent(id)}`, {
-      body: { record, expected_version: version, ...useMirror(body, org) },
+      body: { record, expected_version: version, ...mirrorOfUse(body, org) },
     });
     return true;
   } catch (error) {

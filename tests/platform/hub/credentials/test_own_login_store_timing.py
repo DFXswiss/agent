@@ -131,7 +131,7 @@ def _stores(desk: Desk, kind: str, key: str) -> dict[str, float]:
         def named(ref: str) -> None:
             with connection.transaction(force_rollback=True):
                 at = desk.hub.clock() + timedelta(seconds=1)
-                accounts.measured(connection, UUID(writer.id), None, ref, at, kind)
+                accounts.measured(connection, UUID(writer.id), None, ref, at, kind=kind)
 
         figures[f"accounts.NAME ({kind}, a measurement of the account the upload named)"] = slowest(lambda: named(same))
         figures[f"accounts.NAME ({kind}, a measurement of another account)"] = slowest(lambda: named(next(refs)))

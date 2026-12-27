@@ -26,6 +26,7 @@ from tests.platform.hub.credentials.test_own_login_store_timing import _NAMINGS
 from tests.platform.hub.github.support import Studio
 from tests.platform.hub.quiet import quiet
 from tests.platform.hub.subscriptions import test_org_owned as first_program
+from tests.platform.hub.subscriptions.test_org_owned import _online
 from tests.platform.hub.subscriptions.test_org_owned_timing import _header_text, _raw
 from tests.platform.hub.subscriptions.test_org_program_manage import (
     _ask,
@@ -41,7 +42,6 @@ from tests.platform.hub.subscriptions.test_org_program_manage_timing import (
     _NEEDS,
     _READINGS,
     Routes,
-    _online,
     _record,
 )
 from tests.platform.hub.subscriptions.test_org_program_subscription import KIND as SECOND

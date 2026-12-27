@@ -627,7 +627,9 @@ def test_a_released_record_opens_only_by_the_hubs_list_and_its_sealed_use(store_
 
 
 @pytest.mark.parametrize("case", ["gone", "primary", "elsewhere", "refused", "lost", "no_account"])
-def test_a_released_record_of_a_person_that_does_not_open_is_refused(store_dsn: str, case: str) -> None:
+def test_a_released_record_of_a_person_that_does_not_open_is_refused(
+    store_dsn: str, case: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """Never another record: `absent` when the hub does not know it, or it is a primary record or another owner's;
     `unreadable` when it could not be read or carries no login."""
 
@@ -647,7 +649,7 @@ def test_a_released_record_of_a_person_that_does_not_open_is_refused(store_dsn: 
             def lost(_record_id: str) -> tuple[int, dict[str, Any]]:
                 raise httpx.ReadError("connection lost")
 
-            hub.answer = lost  # type: ignore[method-assign]
+            monkeypatch.setattr(hub, "answer", lost)
         service = released(env, [(record, ALICE, [ORG_A])])
         with pytest.raises(ordered.Refused) as refused:
             await ordered._released_opened(service, session_of(ORG_A), PROGRAM_KIND, record)

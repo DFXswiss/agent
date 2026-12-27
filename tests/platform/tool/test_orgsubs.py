@@ -423,9 +423,9 @@ def test_one_subscription_moves_by_its_id_and_back(account: Account) -> None:
 @pytest.mark.parametrize("kind", [KIND, PROGRAM])
 @pytest.mark.parametrize("use", [None, {"pool": True, "orgs": []}])
 def test_a_further_subscription_moves_with_its_use(account: Account, kind: str, use: Json | None, known: bool) -> None:
-    """Owner order of 2026-12-27: a further subscription of either program moves by its ID, both ways, and its item names
-    the use its record holds sealed. Without one an organization's record names none (it serves that organization) and a
-    person's the empty one. An older hub refuses the field, and the record moves without it."""
+    """Owner order of 2026-12-27: a further subscription of either program moves by its ID, both ways, and its item
+    names the use its record holds sealed. Without one an organization's record names none (it serves that
+    organization) and a person's the empty one. An older hub refuses the field, and the record moves without it."""
     _with_key(account)
     words = {} if use is None else {"use": use}
     rid, other = account.own("seat@example.com", kind, **words), account.own("other@example.com", kind)
@@ -448,7 +448,12 @@ def test_a_further_subscription_moves_with_its_use(account: Account, kind: str, 
 
 def test_another_refusal_of_an_item_is_passed_on(account: Account) -> None:
     """`_put_item` leaves the use out only where the hub names that field."""
-    for detail, item in (({"pointers": ["/record"]}, {"use": {}}), ({"pointers": ["/use"]}, {}), ({}, {"use": {}})):
+    refusals: list[tuple[Json, Json]] = [
+        ({"pointers": ["/record"]}, {"use": {}}),
+        ({"pointers": ["/use"]}, {}),
+        ({}, {"use": {}}),
+    ]
+    for detail, item in refusals:
         calls: list[Json] = []
 
         def call(_method: str, _path: str, body: Any = None, *, seen: Any = calls, named: Any = detail) -> Json:

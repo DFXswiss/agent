@@ -73,7 +73,7 @@ def test_it_applies_on_the_previous_schema_and_names_the_organization_of_its_pro
     assert run_migrate(hub_db.migrate_env()) == (f"applied {len(load_migrations())}", 0)
     with hub_db.connect(hub_db.writer_role, autocommit=True) as writer:
         assert writer.execute(ROWS).fetchall() == stored
-        kept = (_id(4), ORG, True, [])
+        kept: tuple[Any, ...] = (_id(4), ORG, True, [])
         assert writer.execute(MIRRORS).fetchall() == [_of_org(1), _of_org(2), kept]
         _record(writer, 7, PERSON, "user", PROGRAM, primary=False)
         _record(writer, 8, PERSON, "user", PROGRAM, primary=False)

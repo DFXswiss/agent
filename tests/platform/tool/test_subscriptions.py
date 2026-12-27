@@ -871,8 +871,9 @@ def test_rename_note_logout_and_remove_seal_the_record_again(
         assert tool.run("subscriptions", *argv)[1]["error"] == "invalid_argument", argv
     primary = sealed(hub, account, login_of(kind), kind=kind)
     hub.credentials[(account.id, kind)] = {"record": primary, "version": 1}
-    for argv in (("logout",), ("use", "--measure"), ("rename", "--name", "x")):
-        assert tool.run("subscriptions", *argv, "--id", primary["header"]["id"])[1]["reason"] == "primary", argv
+    changes: list[tuple[str, ...]] = [("logout",), ("use", "--measure"), ("rename", "--name", "x")]
+    for change in changes:
+        assert tool.run("subscriptions", *change, "--id", primary["header"]["id"])[1]["reason"] == "primary", change
     assert tool.run("subscriptions", "logout", "--id", uuid7())[1]["error"] == "not_found"
     broken = add(hub, account.id, sealed(hub, account, login_of(kind), key=b"w" * 32, kind=kind))
     assert tool.run("subscriptions", "rename", "--id", broken, "--name", "x")[1]["reason"] == "decrypt_failed"

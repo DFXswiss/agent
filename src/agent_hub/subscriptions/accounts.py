@@ -121,7 +121,7 @@ def uploaded(connection: Connection, owner: UUID, ref: str | None, now: datetime
 
 
 def measured(
-    connection: Connection, owner: UUID, subscription: UUID | None, ref: str, at: datetime, kind: str = FIRST
+    connection: Connection, owner: UUID, subscription: UUID | None, ref: str, at: datetime, *, kind: str = FIRST
 ) -> None:
     """The naming of a record by the device that measured it (module docstring)."""
     _name(connection, owner, subscription, ref=ref, at=at, source="measured", kind=kind)

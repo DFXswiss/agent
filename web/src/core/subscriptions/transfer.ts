@@ -26,7 +26,7 @@ import type { Identity } from '../crypto/keys';
 import type { Secret } from '../crypto/secret';
 import { ensureOrgKey, orgKeys } from '../credentials/orgkeys';
 import { currentKey, fetchRecord, openRecord, ownKeys } from '../credentials/records';
-import { fetchSubscription, KIND, openSubscription, type Program, useMirror } from '../credentials/subscriptions';
+import { fetchSubscription, KIND, mirrorOfUse, openSubscription, type Program } from '../credentials/subscriptions';
 import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
 import { RequestError, type RequestsContext, requestErrorCode } from '../requests/client';
@@ -52,8 +52,7 @@ interface OpenedLogin {
 /** What moves to an organization: a subscription by its ID; the second program's without one is the user's primary
  *  login. */
 export type MoveTarget =
-  | { readonly program: Program; readonly id: string }
-  | { readonly program: 'openai'; readonly id?: undefined };
+  { readonly program: Program; readonly id: string } | { readonly program: 'openai'; readonly id?: undefined };
 
 interface Move {
   readonly org: string;
@@ -201,7 +200,7 @@ async function store(context: RequestsContext, move: Move, job: string, login: O
   const path = `${base(move.org)}/${encodeURIComponent(job)}/items/${encodeURIComponent(login.id)}`;
   const item = { record, expected_version: login.version };
   // the mirror of the sealed use, as every write of a record sends it
-  const use = useMirror(login.body, move.direction === 'to_org' ? move.org : undefined);
+  const use = mirrorOfUse(login.body, move.direction === 'to_org' ? move.org : undefined);
   const put = (body: unknown): Promise<unknown> => context.client.request('PUT', path, { body });
   try {
     const answer = await put({ ...item, ...use }).catch((error: unknown) => {

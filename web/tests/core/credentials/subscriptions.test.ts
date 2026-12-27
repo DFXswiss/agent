@@ -14,6 +14,7 @@ import {
   isUse,
   loadSubscriptions,
   logoutSubscription,
+  mirrorOfUse,
   newSubscriptionId,
   noteSubscription,
   openSubscription,
@@ -23,7 +24,6 @@ import {
   setSubscriptionUse,
   startSubscriptionLogin,
   subscriptionDevices,
-  useMirror,
 } from '../../../src/core/credentials/subscriptions';
 import { isLabel, validRequestBody } from '../../../src/core/requests/bodies';
 import { HubError } from '../../../src/core/net/signedFetch';
@@ -319,10 +319,10 @@ describe('changes', () => {
 
   it("mirrors the sealed use, and without one a person's record serves nobody", () => {
     const use = { pool: true, orgs: [ORG] };
-    expect([useMirror({ use }, undefined), useMirror({ use }, ORG)]).toEqual([{ use }, { use }]);
-    expect(useMirror({}, undefined)).toEqual({ use: { pool: false, orgs: [] } });
+    expect([mirrorOfUse({ use }, undefined), mirrorOfUse({ use }, ORG)]).toEqual([{ use }, { use }]);
+    expect(mirrorOfUse({}, undefined)).toEqual({ use: { pool: false, orgs: [] } });
     // the organization's keeps the mirror the hub holds
-    expect(useMirror({}, ORG)).toEqual({});
+    expect(mirrorOfUse({}, ORG)).toEqual({});
   });
 
   it('logs a full login out with both tokens and keeps its other fields when it is renamed', async () => {

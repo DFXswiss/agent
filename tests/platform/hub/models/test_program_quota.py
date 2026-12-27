@@ -234,7 +234,7 @@ def test_a_reading_names_the_account_of_its_own_program_alone(keys: Keys, org_re
     assert keys.rows(named, further) == [(account, "measured")]
     assert duplicates(SECOND) == []
     with keys.hub.pool.connection() as connection, connection.transaction():
-        accounts.measured(connection, UUID(writer), None, account, keys.hub.clock(), SECOND)
+        accounts.measured(connection, UUID(writer), None, account, keys.hub.clock(), kind=SECOND)
     assert keys.rows(named, own) == [(account, "measured")]
     assert (duplicates(SECOND), duplicates()) == ([writer], [])
     assert _of_record(keys, further, 61, seconds=1, account="b" * 64) == ("ok", None)  # another login since

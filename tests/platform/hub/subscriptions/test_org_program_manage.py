@@ -976,7 +976,7 @@ def _transfer(studio: Studio, person: Any, direction: str, *moved: str) -> tuple
     return job, person.browser.post(f"/v1/orgs/{studio.org}/subscription-transfers", json=body)
 
 
-def _item(studio: Studio, person: Any, job: str, record: Json, expected: int, use: Json | None = None) -> Any:
+def _item(studio: Studio, person: Any, job: str, record: Json, expected: int, *, use: Json | None = None) -> Any:
     url = f"/v1/orgs/{studio.org}/subscription-transfers/{job}/items/{record['header']['id']}"
     body: Json = {"record": record, "expected_version": expected}
     return person.browser.put(url, json=body if use is None else {**body, "use": use})
@@ -1384,7 +1384,7 @@ def test_a_device_stores_a_persons_further_login_the_request_names(desk: Any, mo
     assert answer.status_code == 200, answer.text
 
     def sealed(item: str, version: int = 1) -> Json:
-        return desk.record(admin, KIND, record_id=item, version=version, author=device, body=PROGRAM_LOGIN)
+        return dict(desk.record(admin, KIND, record_id=item, version=version, author=device, body=PROGRAM_LOGIN))
 
     _refused(_personal_write(studio, sealed(str(uuid7())), 0, request_id), 403, "forbidden")
     _refused(_personal_write(studio, sealed(record_id), 0, None), 403, "forbidden")

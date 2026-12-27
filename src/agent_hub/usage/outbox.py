@@ -287,7 +287,7 @@ def handle_quota(item: ItemContext, body: QuotaBody) -> None:
     if body.family is not None:
         if body.account_ref is not None:
             kind = FAMILY_KINDS[body.family]
-            accounts.measured(item.connection, UUID(body.owner_id), subscription, body.account_ref, fetched, kind)
+            accounts.measured(item.connection, UUID(body.owner_id), subscription, body.account_ref, fetched, kind=kind)
         windows = None if body.unavailable else [entry.model_dump() for entry in body.windows]
         store_family_reading(
             item.connection,

@@ -428,9 +428,11 @@ def read(
         held[record] = (release, verdict, reading)
     rows_found = len(found)
     moved = broken or stored != (*versions, rows_found)
-    releases = [held[record][0] for record in order]
-    if moved:
-        releases = released_in(connection, [str(org)], platform, kinds=FIRST_PROGRAM)
+    releases = (
+        released_in(connection, [str(org)], platform, kinds=FIRST_PROGRAM)
+        if moved
+        else [held[record][0] for record in order]
+    )
     asked = [
         release
         for release in releases

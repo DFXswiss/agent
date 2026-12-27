@@ -25,6 +25,7 @@ import {
   isMailbox,
   loggedOut,
   logoutSubscription,
+  mirrorOfUse,
   nameEdit,
   noteEdit,
   noteSubscription,
@@ -37,7 +38,6 @@ import {
   REVOKE_URL,
   type Subscription,
   type SubscriptionStatus,
-  useMirror,
 } from '../credentials/subscriptions';
 import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
@@ -217,7 +217,7 @@ async function changeProgramOnce(context: RequestsContext, org: string, id: stri
   const sealed = await sealCredential(latest.key, header, bodyJson(body), identity.sig.privateKey);
   try {
     await context.client.request('PUT', `/v1/subscriptions/${encodeURIComponent(id)}`, {
-      body: { record: sealed, expected_version: version, ...useMirror(body, org) },
+      body: { record: sealed, expected_version: version, ...mirrorOfUse(body, org) },
     });
     return true;
   } catch (error) {

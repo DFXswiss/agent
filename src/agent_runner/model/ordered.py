@@ -196,17 +196,17 @@ async def _program_org(env: Any, desired: Desired, order: Order, choice: selecti
     context = env.context
     if context is None:
         raise Refused(orders.ABSENT)
-    released = await _released_opened(env, desired, kind, str(record))
-    if released is not None:
-        return _program_resolved(env, desired, choice, family, str(record), *released)
-    try:
-        holder, (secret, account_id, version) = str(org), await _org_opened(context, str(org), kind, str(record))
-    except Refused as refused:
-        holder, opened = await _served_opened(env, desired, str(org), kind, str(record))
-        if opened is None:
-            raise refused from None
-        secret, account_id, version = opened
-    return _program_resolved(env, desired, choice, family, str(record), holder, (secret, account_id, version))
+    found = await _released_opened(env, desired, kind, str(record))
+    if found is None:
+        try:
+            found = str(org), await _org_opened(context, str(org), kind, str(record))
+        except Refused as refused:
+            holder, served = await _served_opened(env, desired, str(org), kind, str(record))
+            if served is None:
+                raise refused from None
+            found = holder, served
+    owner, opened = found
+    return _program_resolved(env, desired, choice, family, str(record), owner=owner, opened=opened)
 
 
 async def _released_opened(
@@ -255,17 +255,18 @@ def _program_resolved(
     choice: selection.Choice,
     family: str,
     record: str,
-    holder: str,
+    *,
+    owner: str,
     opened: tuple[str, str | None, int],
 ) -> Resolved:
-    """The provisioning of the opened record `record` of `holder` (`_program_org`)."""
+    """The provisioning of the opened record `record` of `owner` (`_program_org`)."""
     secret, account_id, version = opened
     found = access.Opened(secret, version, account_id)
     body = access.own_body(env, desired, "subscription", found, family)
     # the stamp names the record's owner and the record: a move between the session owner's own record and a released
     # one is a new provisioning, whatever their versions, and so is another record of the same owner at the same
     # version (a login moved back and another one moved in before this device renewed)
-    stamp = Stamp(access="subscription", owner_id=holder, version=version, record=record)
+    stamp = Stamp(access="subscription", owner_id=owner, version=version, record=record)
     return Resolved(choice=choice, credential=body, stamp=stamp, label="subscription", key=None)
 
 

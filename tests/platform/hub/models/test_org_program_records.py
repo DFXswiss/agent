@@ -737,7 +737,7 @@ def test_a_record_whose_use_was_taken_back_serves_nobody(keys: Keys) -> None:
         found = shared.usable_by(connection, UUID(keys.bill.scene.reader.id), None)
         assert [item for item in found if item.family is not None] == []
         assert shared.org_further(connection, org, KIND) == ()
-        assert access.org_record(connection, org, KIND) is None
+        assert access.org_record(connection, UUID(org), KIND) is None
     assert not _program_offered(keys, org)
 
 

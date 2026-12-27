@@ -1124,9 +1124,9 @@ def test_a_session_of_the_private_organization_runs_on_the_admins_organizations_
     asked: list[object] = []
     released = shared.released_in  # the function `access` imported from the one rule
 
-    def counted(*args: Any) -> Any:
+    def counted(*args: Any, **named: Any) -> Any:
         asked.append(args[1])
-        return released(*args)
+        return released(*args, **named)
 
     monkeypatch.setattr(access, "released_in", counted)
     assert _decide(keys, session, T0) == Order("subscription", SHARED, record)
