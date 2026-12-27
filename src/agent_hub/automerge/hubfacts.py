@@ -42,8 +42,8 @@ the device's rules (`agent_hub.automerge.rules`, each with a parity test against
   decision does not read it (`facts_of` takes only the fields of `Facts`).
 - **Merge assessment** (ADR-1688): while the switch `merge_executor` is on, every build adds the inputs of the merge
   assessment (`agent_hub.mergepolicy.inputs`, the key `merge_policy`: the trusted profile and the state of the
-  release gate the hub declares for the base and of every check its rulesets require); auto-merge's decision does not
-  read them either.
+  release gate the hub declares for the base or the organization's setting names, and of every check its rulesets
+  require); auto-merge's decision does not read them either.
 - **Fork approval** (ADR-1661 step 5): the build of a fork's head adds the fact `fork_approval` (`FORK_APPROVAL`,
   `fork_approval`): whether the trusted `.github/pr-guard.json` enables `workflow_approval`, whether the opener is
   listed in its `one_review_authors`, whether the guard's report waiver of a public repository holds

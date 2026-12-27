@@ -36,6 +36,7 @@ Amended on 2026-12-27 by [ADR-3234](3234-ignored-measurements-and-tests-per-repo
    A list that is not current holds a release as that alone: its last figures are of an older file, so the gate's own item is named beside it.
    An item without a text of its own keeps its name and its state, so none is dropped.
    A gate that did not pass and names no item stands for itself with its state, beside every other reason: only the gate knows all it waits for.
+   A gate the hub waits for, by its own declaration or by the organization's setting "When the hub merges" ([ADR-1153](1153-a-merge-never-waives-review-2-or-its-fixes.md#amendment-2026-12-27-a-release-waits-for-its-gate-by-the-setting)), is named as missing while the head has no such status.
    The gate and its items are commit statuses; the check run of the gate's own job is none of them and is not named.
    The hub does not say whether a release review is missing: the gate counts comments on GitHub, not the release records of the hub.
 9. A figure without data is null, never 0, and `missing` counts the repositories whose data is absent or not current.

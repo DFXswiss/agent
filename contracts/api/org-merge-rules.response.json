@@ -31,7 +31,7 @@
             ]
           },
           "pulls": {
-            "description": "for whose pull requests review1 holds: all, or admins, those whose creating task belongs to an admin of the organization; all with both",
+            "description": "for whose pull requests review1 holds: all, or admins, those whose creating task belongs to an admin of the organization; all with both and release_gate",
             "type": "string",
             "enum": [
               "all",

@@ -583,6 +583,30 @@ def test_a_declared_gate_without_items_is_named_beside_every_other_reason(
     assert of()[1] == gate
 
 
+def test_a_gate_the_setting_names_is_missing_without_its_status(desk: Desk, seed: Seed) -> None:
+    """The merge waits for the gate the organization's setting names for `main` (`agent_hub.automerge.mergerules`), so
+    the page says so; a rule taken back, of another repository or of another organization names none."""
+    one = repo(seed)
+    release(seed, one)
+    for name in lists.LISTS:
+        held(seed, one, name, "staging")
+    rule = {"base": "main", "pulls": "all", "set_at": seed.now}
+    for org, full_name, after in (
+        (seed.org, "invented/two", "release_gate"),
+        (seed.id(), "invented/one", "release_gate"),
+        (seed.org, "invented/one", "both"),
+    ):
+        seed.insert("core_merge_rule", {**rule, "org_id": org, "repo": full_name, "merge_after": after})
+    assert holds(desk) == []
+    seed.run(
+        "UPDATE hub.core_merge_rule SET merge_after = 'release_gate' WHERE org_id = %(org)s AND repo = 'invented/one'",
+        {"org": seed.org},
+    )
+    assert holds(desk) == [{"kind": "gate", "item": owner.GATE, "state": "missing"}]
+    check(seed, one, owner.GATE, "success")
+    assert holds(desk) == []
+
+
 @pytest.mark.parametrize("conclusion", [None, "failure"])
 def test_the_own_job_of_the_gate_is_no_item_of_it(desk: Desk, seed: Seed, conclusion: str | None) -> None:
     """The job that posts the gate is a check run of the workflow of that name: while it runs or after it broke, the
