@@ -347,7 +347,11 @@ export default function BrowserTab({ org, wg, task, session }: BrowserTabProps) 
           </select>
         </label>
       </div>
-      <TakeOver session={session} open={current !== null && currentStates(states).get(current)!.state !== 'starting'} />
+      <TakeOver
+        session={session}
+        browser={current}
+        open={current !== null && currentStates(states).get(current)!.state !== 'starting'}
+      />
       {refused && (
         <p role="alert" className="text-sm text-red-800" data-testid="browser.refused">
           {t('browser.tab.refused')}

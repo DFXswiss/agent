@@ -457,7 +457,8 @@ passkey is a WebAuthn `create()` ceremony; the agent tool opens the settings pag
 The client end of a VNC tunnel
 (`GET /v1/vnc/{request}`) is admitted and decided by its handler: only the user's own identity holds it (a browser
 session, or the agent tool that signs with the user's identity, ADR-106 section 1); an agent with its own identity -
-also the hosted orchestrator's, whose pairing is always of the new form - is closed before anything is relayed (E-39).
+also the hosted orchestrator's, whose pairing is always of the new form - is closed before anything is relayed (E-39),
+unless it presents the person's unused one-time pass to that one screen (ADR-106 section 3a).
 `POST /v1/vnc/{request}/passes` (the pass for the helper on the person's computer, ADR-106 section 3a) is refused to an agent like every other exception of this list.
 `POST /v1/me/agents` is admitted and decided by
 its handler (KOR-62): an agent of an account with a passkey gets `403 forbidden` (the concept requires the person's
@@ -814,7 +815,7 @@ commands and options as `agent-platform <group> --help` lists them):
     ADR-544 section "Files into the window"): such a file is uploaded as a prompt attachment of the task's workgroup (`task:write`, the limits of `task prompt --file`), named in a follow-up `{session, files}` of the window's `terminal.attach` request, and the pane gets its path in the VM;
     a refusal is one line on the terminal's last row: `Ctrl-b d` ends the window, a broken connection is made again by itself, an ended pane waits for the task's next session; a reader watches (`tmux attach -r`); without a terminal a Terminal window runs `open`, and without Terminal the command is named (`opened: none`);
     `url <link>` is what the handler runs for a link of the button: it takes only `dfx-agent://open?task=<task>&session=<session>` with two UUIDv7, or the screen link below (anything else `invalid_argument` `link_invalid`, nothing run), asks the hub nothing and opens a Terminal window with `window open <task> --session <session>`;
-    for the link of the button "Bildschirm übernehmen", `dfx-agent://screen?request=<request>&pass=<pass>&key=<key>` (ADR-106 section 3a), it opens the client end `GET /v1/vnc/{request}/helper` with the one-time pass and Screen Sharing on a loopback port, and the person types the one-time password of the page there;
+    for the link of the button "Bildschirm übernehmen", `dfx-agent://screen?request=<request>&pass=<pass>&key=<key>` (ADR-106 section 3a), it opens the client end `GET /v1/vnc/{request}`, signed with its own key and with the person's one-time pass, and Screen Sharing on a loopback port, and the person types the one-time password of the page there;
     `log <task>` prints the task's text log from its beginning and live (`task follow`, control characters removed, times in the computer's local time) and its situation in words.
     Errors `ssh_missing`, `install_failed` (the handler, see above), `terminal_refused` (`osascript` failed, mostly a refused macOS question whether the program may control Terminal; the handler's applet then shows an alert)
 - Command: `credentials list|set-api-key|set-mailbox|set-kas|show-kas|reveal-kas|move-kas|delete-kas|check|delete|rotate`, `credentials provider list|set|remove|check`, `claude login`, `program login`, `github status|connect|disconnect|accounts|primary|remove|rewrap`, `github default set`

@@ -12,7 +12,7 @@ import { TakeOver } from '../../src/ui/browser/TakeOver';
 import { I18nProvider } from '../../src/ui/i18n';
 import { AppEnvProvider } from '../../src/ui/shell/context';
 import { HANDLER_WAIT_MS } from '../../src/ui/window-link';
-import { state } from '../core/browser/world';
+import { BROWSER, state } from '../core/browser/world';
 import { type Actor, actor } from '../core/log/world';
 import { sessionRow, taskRow, type TaskWorld, taskWorld } from '../core/tasks/world';
 import { appStandIn } from './app-stand-in';
@@ -111,7 +111,7 @@ function page(t: TaskWorld, open = true, locale: 'en' | 'de' = 'en') {
   const tree = (now: boolean) => (
     <AppEnvProvider value={{ app, credentials: {} as never, origin: 'https://hub.example' }}>
       <I18nProvider value={createI18n(locale)}>
-        <TakeOver session={MAIN} open={now} />
+        <TakeOver session={MAIN} browser={BROWSER} open={now} />
       </I18nProvider>
     </AppEnvProvider>
   );
@@ -250,6 +250,21 @@ describe('taking the screen over', () => {
     expect(await screen.findByTestId('browser.takeover.ended')).toHaveTextContent(
       'Connection ended: the browser of the session was closed.',
     );
+    expect(screen.queryByTestId('browser.takeover.start')).toBeNull();
+  });
+
+  it('keeps the connection when the chat replaces the card, without opening the viewer again', async () => {
+    const d = await desk();
+    const first = page(d.t);
+    await offered(d);
+    await waitFor(() => expect(followed).toHaveLength(1));
+    first.unmount();
+    page(d.t, false); // the new card of the browser that closed
+    expect(await screen.findByTestId('browser.takeover.password')).toHaveTextContent('Ab3dEf7h');
+    expect(followed).toHaveLength(1);
+    expect(d.passes()).toBe(1);
+    await d.answer({ step: 'done', reason: 'ended' }, true);
+    expect(await screen.findByTestId('browser.takeover.ended')).toHaveAttribute('data-reason', 'ended');
     expect(screen.queryByTestId('browser.takeover.start')).toBeNull();
   });
 

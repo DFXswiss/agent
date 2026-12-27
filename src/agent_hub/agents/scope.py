@@ -16,7 +16,8 @@ idea 34), so an agent gets `403 forbidden` there; the agent of an account withou
 alone, rule E-27, KOR-62) confirms a further orchestrator itself (ADR-432: next to the user's other agents, none is
 replaced). The client end of a VNC tunnel
 (`GET /v1/vnc/{request}`) is admitted as well, and its handler (`agent_hub.vnc.routes`) closes it for an agent with
-its own identity: only the user's own identity takes over a screen (ADR-106 section 1, E-39). Where the web client
+its own identity unless it presents the person's one-time pass to that one screen (ADR-106 section 3a): only the user's
+own identity takes over a screen (ADR-106 section 1, E-39). Where the web client
 needs a passkey gesture (adding a passkey), the agent tool opens the page in the user's browser. A `confirmed` agent
 (paired, not yet claimed) may only claim and fetch the handover of a remote pairing (`CONFIRMED_ROUTES`, ADR-067);
 agents also have their own routes (authentication class `agent`). `tests/platform/hub/agents/test_scope.py` checks

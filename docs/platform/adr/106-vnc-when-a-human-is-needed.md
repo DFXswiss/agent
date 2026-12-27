@@ -102,17 +102,19 @@ Browser VMs of sessions keep their screen on the runner device; with the last st
   So `agent-platform vnc` refused every tool paired since then, while its guide still named it as the way.
 - **The button** "Bildschirm übernehmen" ("Take over the screen") stands in the Browser tab and on the chat card of an open platform browser; a question of a session with the reason `sign_in` links to that tab.
   It is shown only to the task owner, only while the browser is open.
-- **Who asks**: the person's own web session, signed in as always, sends `vnc.open {kind: "session", id}` itself, so the checks of section 1 at the device and the hub stay as they are; no new passkey is made.
+- **Who asks**: the person's own web session, signed in as always, sends `vnc.open {kind: "session", id, browser_id}` itself, so the checks of section 1 at the device and the hub stay as they are; no new passkey is made.
+  `browser_id` is the browser the person sees; when another one took its place before the device answers, the answer is `no_screen`, never the other screen.
   The page opens the device's answer and shows the one-time password beside the button, ready to copy.
 - **The pass**: the page then asks the hub for a pass, `POST /v1/vnc/{request}/passes`: 32 random bytes that only the user's own identity gets, for its own active `vnc.open`, valid for 60 s and for one use.
   The hub keeps only its hash, in its memory next to the pairing; a restart of the hub voids it.
-- **The helper** is the one of [ADR-544](544-window-ssh-tmux-attach.md), not a second one: the page follows `dfx-agent://screen?request=…&pass=…&key=…`, the applet of `agent-platform window install` hands it to `agent-platform window url`, and the tool opens `GET /v1/vnc/{request}/helper` at the hub it is paired with, with the pass in the header `Agent-Screen-Pass` and never in a URL of the hub.
-  The pass alone is the right to that end: the tool does not sign with its own key, because an agent's key gives no screen.
+- **The helper** is the one of [ADR-544](544-window-ssh-tmux-attach.md), not a second one: the page follows `dfx-agent://screen?request=…&pass=…&key=…`, the applet of `agent-platform window install` hands it to `agent-platform window url`, and the tool opens the client end of section 3, `GET /v1/vnc/{request}`, at the hub it is paired with, with the pass in the header `Agent-Screen-Pass` and never in a URL of the hub.
+  It signs with its own key, which the hub takes there only for the same user and only with the unused pass; the key alone gives no screen, and the pass alone opens nothing for another user.
+  So the button adds no channel to the open calls of rule [E-87](../KONZEPT.md#e-87).
   The hub spends the pass and joins the helper as the client end.
   The tool then opens Screen Sharing on its loopback port as in section 4.
 - **The password is never in the link** and never reaches the tool in the clear: the tool hands the device's own VNC challenge to Screen Sharing and the person's answer back to the device, whose server alone decides.
   A wrong password ends the attempt; the button starts it again.
-- **An agent on the same Mac** cannot use this by itself: the hub refuses its key a `vnc.open` and a pass; a pass it saw in a link is spent by the first use and dead after 60 s; and link and key open nothing without the password, which stands only on the person's page.
+- **An agent on the same Mac** cannot use this by itself: the device refuses its `vnc.open` and the hub refuses its key a pass; a pass it saw in a link is spent by the first use and dead after 60 s; and link and key open nothing without the password, which stands only on the person's page.
   Limit, as in section 1: a program that controls the person's own account on the Mac (its screen, its signed-in browser, its clipboard with the copied password) can do what the person can do there.
 - **Missing helper**: when no program takes the link, the page says so and names the one step, `agent-platform window install`.
   A tool older than this amendment refuses the link; the connection then ends `unpaired`, and the page says to update the tool.

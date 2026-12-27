@@ -7342,25 +7342,6 @@
     },
     {
       "method": "GET",
-      "path": "/v1/vnc/{request}/helper",
-      "name": "vnc-helper",
-      "section": "4.10",
-      "auth": "anon",
-      "rights": [
-        "anon"
-      ],
-      "path_params": {
-        "request": "uuid"
-      },
-      "request_kind": "stream",
-      "request": "ws/vnc/query.json",
-      "response": "ws/vnc/record.json",
-      "read_resource": null,
-      "streaming": true,
-      "owner": "ADR-106"
-    },
-    {
-      "method": "GET",
       "path": "/v1/device/vnc/{request}",
       "name": "device-vnc",
       "section": "6.1",

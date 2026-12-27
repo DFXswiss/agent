@@ -188,8 +188,9 @@ def test_vnc_takes_the_login_screen_over_through_the_tunnel(
     assert code == 0, login
     assert login["step"] == "needs_human"
     assert login["next"] == (
-        'a person answers the check for humans: in the picture in the web ("Meine Abos"), or, where this tool is '
-        f"signed in as the user, on its screen with `agent-platform vnc --login {login['request_id']}`"
+        f"a person answers the check for humans: `agent-platform subscriptions check --request {login['request_id']}` "
+        "brings its picture; where this tool is signed in as the user, also on its screen with "
+        f"`agent-platform vnc --login {login['request_id']}`"
     )
     relay(hub).script["vnc.open"] = [[(OFFER, False)]]
     device = Device(hub)

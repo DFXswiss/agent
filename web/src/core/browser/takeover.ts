@@ -1,9 +1,10 @@
 // A person takes the screen of a session's platform browser over with the VNC viewer of their own computer (ADR-106
 // section 3a; 06-web.md section 5.4b), the steps behind the button "Bildschirm übernehmen":
 //
-// 1. `offerScreen`: the device request `vnc.open {kind: "session", id}`, sealed to the session's device and signed with
-//    the person's own identity. The device answers the tunnel key and a one-time password; its final response names why
-//    the connection ended.
+// 1. `offerScreen`: the device request `vnc.open {kind: "session", id, browser_id}`, sealed to the session's device and
+//    signed with the person's own identity. It names the browser session the person sees, so the device never offers
+//    another one that took its place meanwhile. The device answers the tunnel key and a one-time password; its final
+//    response names why the connection ended.
 // 2. `screenPass`: the hub's pass to exactly this request (`POST /v1/vnc/{request}/passes`), for one use within a
 //    minute. The hub gives none to an agent.
 // 3. `screenLink`: the link the helper of `agent-platform window install` takes. It holds the pass and the tunnel key,
@@ -33,12 +34,17 @@ import {
   type RequestView,
   submitRequest,
 } from '../requests/client';
+import { BROWSER_ID_RE } from './shape';
 
 const PASSWORD_RE = /^[A-Za-z0-9]{8}$/;
 
 registerKind('vnc.open', {
   request: (body, followUp) =>
-    !followUp && keysAre(body, ['kind', 'id']) && body.kind === 'session' && isUuid7(body.id),
+    !followUp &&
+    keysAre(body, ['kind', 'id', 'browser_id']) &&
+    body.kind === 'session' &&
+    isUuid7(body.id) &&
+    matches(body.browser_id, BROWSER_ID_RE),
   response: (body) =>
     body.step === 'vnc'
       ? keysAre(body, ['step', 'key', 'password', 'idle_seconds']) &&
@@ -50,9 +56,14 @@ registerKind('vnc.open', {
         (VNC_ENDS as readonly unknown[]).includes(body.reason),
 });
 
-/** Asks `device` for the screen of the platform browser of `session`. */
-export async function offerScreen(context: RequestsContext, device: string, session: string): Promise<PreparedRequest> {
-  const body = { kind: 'session', id: session };
+/** Asks `device` for the screen of exactly the platform browser `browser` of `session`. */
+export async function offerScreen(
+  context: RequestsContext,
+  device: string,
+  session: string,
+  browser: string,
+): Promise<PreparedRequest> {
+  const body = { kind: 'session', id: session, browser_id: browser };
   const prepared = await prepareRequest(context, { device, kind: 'vnc.open', body, slot: session });
   await submitRequest(context, prepared);
   return prepared;

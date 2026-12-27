@@ -4,12 +4,12 @@
 |---|---|
 | `GET /v1/vnc/{request}` (WebSocket) | `owner`: the user of an active `vnc.open` root of the user's own identity |
 | `POST /v1/vnc/{request}/passes` | `owner`: the same, and never an agent (`agent_hub.agents.scope.EXCEPTIONS`) |
-| `GET /v1/vnc/{request}/helper` (WebSocket) | `anon`: whoever presents the unused pass of the request |
 | `GET /v1/device/vnc/{request}` (WebSocket) | `device_addressed`: the serving device of an active `vnc.open` root |
 
 The pass is how the person's web page hands exactly one screen to the helper on the same computer
-(`agent_hub.vnc.passes`, ADR-106 section 3a). The helper sends it in the header `PASS_HEADER`, never in the URL, so no
-access log holds it.
+(`agent_hub.vnc.passes`, ADR-106 section 3a). The helper opens the client end `GET /v1/vnc/{request}` with it: it signs
+with the key the computer is paired with, which must belong to the request's user, and sends the pass in the header
+`PASS_HEADER`, never in the URL, so no access log holds it. That key alone opens nothing.
 
 The device end is admitted by the rule every device request is kept by (`agent_hub.requests.store.serves`): a device
 eligible for the user's `CK`, or for an admin's `vnc.open` of an organization's login (ADR-1892) a device that holds
@@ -18,7 +18,7 @@ the organization's credential key while the sender is an active admin.
 The upgrade passes the signature gate like `GET /v1/device/ws`; a request that is unknown, of another user or device,
 of another kind, a follow-up, closed, or (for the client) sent by the user's agent instead of the user, and a client
 end whose key does not act with the user's own identity (an agent with its own identity, also the hosted
-orchestrator's, `agent_hub.agents.identity.actor`) are closed with a policy violation before anything is relayed: only
+orchestrator's, `agent_hub.agents.identity.actor`) and presents no unused pass of the person are closed with a policy violation before anything is relayed: only
 the person takes over a screen, never an agent (E-39). The work happens in `agent_hub.vnc.relay`.
 """
 
@@ -143,9 +143,17 @@ async def _tunnel(
 
 @router.hub_websocket("/v1/vnc/{request}", auth="browser", right="owner")
 async def client_tunnel(websocket: WebSocket, principal: CurrentPrincipal, request: str) -> None:
-    """The owner's end of a VNC tunnel."""
+    """The owner's end of a VNC tunnel: a key that acts with the user's own identity, or the helper on the person's
+    computer with the pass the person's web page gave it."""
     user, own = user_id(principal), actor(principal).kind == "user"
-    await _tunnel(websocket, relay.CLIENT, request, lambda c, r, now: client_row(c, user, r, now, own=own))
+    token = websocket.headers.get(PASS_HEADER)
+
+    def find(connection: Any, request_id: UUID | None, now: datetime) -> store.RequestRow:
+        if token is None:
+            return client_row(connection, user, request_id, now, own=own)
+        return passed_row(connection, user, request_id, token, now)
+
+    await _tunnel(websocket, relay.CLIENT, request, find)
 
 
 def _issue(context: HubContext, principal: Principal, request: str) -> dict[str, Any]:
@@ -161,9 +169,12 @@ async def issue_pass(_body: Empty, request: str, principal: CurrentPrincipal, co
     return await asyncio.to_thread(_issue, context, principal, request)
 
 
-def passed_row(connection: Any, request_id: UUID | None, token: str, now: datetime) -> store.RequestRow:
-    """The request whose unused pass is `token`; the pass is used up."""
+def passed_row(connection: Any, user: UUID, request_id: UUID | None, token: str, now: datetime) -> store.RequestRow:
+    """The user's request whose unused pass is `token` (only the person's own identity gets one, `_issue`); the pass is
+    used up."""
     row = open_root(connection, request_id, now)
+    if row.user_id != user:
+        raise HubError("not_found")
     try:
         presented = b64u_decode(token, PASS_BYTES)
     except CryptoError:
@@ -171,13 +182,6 @@ def passed_row(connection: Any, request_id: UUID | None, token: str, now: dateti
     if not PASSES.spend(row.id, presented, now):
         raise HubError("not_found")
     return row
-
-
-@router.hub_websocket("/v1/vnc/{request}/helper", auth="anon", right="anon")
-async def helper_tunnel(websocket: WebSocket, request: str) -> None:
-    """The owner's end of a VNC tunnel, held by the helper the person's web page gave the pass."""
-    token = websocket.headers.get(PASS_HEADER, "")
-    await _tunnel(websocket, relay.CLIENT, request, lambda c, r, now: passed_row(c, r, token, now))
 
 
 @router.hub_websocket("/v1/device/vnc/{request}", auth="device", right="device_addressed")

@@ -91,7 +91,7 @@ def test_entries_are_well_formed(index: dict[str, Any]) -> None:
         if e["auth"] == "anon":
             assert e["rights"] == ["anon"], e
     # ADR-106 and ADR-544: the ends of a VNC tunnel and of a terminal tunnel are WebSockets as well
-    tunnels = {"/v1/vnc/{request}", "/v1/vnc/{request}/helper", "/v1/device/vnc/{request}"}
+    tunnels = {"/v1/vnc/{request}", "/v1/device/vnc/{request}"}
     tunnels |= {"/v1/sessions/{session}/terminal/{request}", "/v1/device/terminal/{request}"}
     assert {e["path"] for e in endpoints(index) if e["streaming"]} == {"/v1/stream", "/v1/device/ws"} | tunnels
 

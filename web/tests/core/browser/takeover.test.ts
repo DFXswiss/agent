@@ -15,6 +15,7 @@ import type { RequestView } from '../../../src/core/requests/client';
 import { setLog } from '../../../src/core/store/slices/orgs';
 import { actor } from '../log/world';
 import { taskWorld } from '../tasks/world';
+import { BROWSER } from './world';
 
 const SESSION = '0190f000-0000-7000-8000-0000000000a1';
 const REQUEST = '0190f000-0000-7000-8000-0000000000b1';
@@ -24,14 +25,17 @@ const OFFER = { step: 'vnc', key: KEY, password: 'Ab3dEf7h', idle_seconds: 120 }
 
 describe('the bodies of vnc.open', () => {
   it("asks for the screen of a session's browser only, never as a follow-up", () => {
-    expect(validRequestBody('vnc.open', { kind: 'session', id: SESSION }, false)).toBe(true);
-    expect(validRequestBody('vnc.open', { kind: 'session', id: SESSION }, true)).toBe(false);
+    const asked = { kind: 'session', id: SESSION, browser_id: BROWSER };
+    expect(validRequestBody('vnc.open', asked, false)).toBe(true);
+    expect(validRequestBody('vnc.open', asked, true)).toBe(false);
     for (const body of [
-      { kind: 'login', id: SESSION },
-      { kind: 'mac', id: SESSION },
-      { kind: 'session', id: 'x' },
-      { kind: 'session' },
-      { kind: 'session', id: SESSION, owner: SESSION },
+      { ...asked, kind: 'login' },
+      { ...asked, kind: 'mac' },
+      { ...asked, id: 'x' },
+      { ...asked, browser_id: 'x' },
+      { kind: 'session', browser_id: BROWSER },
+      { kind: 'session', id: SESSION },
+      { ...asked, owner: SESSION },
     ])
       expect(validRequestBody('vnc.open', body, false)).toBe(false);
   });
@@ -64,13 +68,13 @@ describe('offerScreen', () => {
       request_id: (body as { envelope: { header: { id: string } } }).envelope.header.id,
       state: 'pending',
     }));
-    const prepared = await offerScreen(t.context, device.id, SESSION);
+    const prepared = await offerScreen(t.context, device.id, SESSION, BROWSER);
     expect(prepared.kind).toBe('vnc.open');
     expect(t.client.of('POST /v1/device-requests').map((call) => call.body)).toEqual([
       { envelope: prepared.envelope, slot: SESSION },
     ]);
     const opened = await openRequest(device.identity.kem, prepared.envelope, t.me.identity.sigPublic());
-    expect(JSON.parse(fromUtf8(opened))).toEqual({ kind: 'session', id: SESSION });
+    expect(JSON.parse(fromUtf8(opened))).toEqual({ kind: 'session', id: SESSION, browser_id: BROWSER });
   });
 });
 

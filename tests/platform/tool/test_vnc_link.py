@@ -101,6 +101,22 @@ def test_a_helper_that_opened_nothing_is_said(child: Child) -> None:
     assert (failed.value.code, failed.value.fields["reason"]) == ("invalid_argument", "screen_not_opened")
 
 
+class Pairing:
+    """The account of this computer's pairing: it signs the upgrade at its own hub."""
+
+    closed = False
+
+    def upgrade(self, path: str) -> tuple[str, dict[str, str]]:
+        return f"wss://hub.example{path}", {"Signature": "signed"}
+
+    def close(self) -> None:
+        self.closed = True
+
+
+def _pairing(home: Any) -> Any:
+    return Pairing()
+
+
 def test_the_helper_bridges_the_one_screen_with_the_pass() -> None:
     device = Device()
     urls: list[tuple[str, dict[str, str]]] = []
@@ -109,12 +125,16 @@ def test_the_helper_bridges_the_one_screen_with_the_pass() -> None:
 
     def connect(url: str, headers: Mapping[str, str]) -> Any:
         urls.append((url, dict(headers)))
-        return device.connect(url.removesuffix("/helper"), headers)
+        return device.connect(url, headers)
 
-    found = screenlink.serve(HOME, LINK, opener=viewer(seen), connect=connect, say=said.append)
+    pairing = Pairing()
+    found = screenlink.serve(
+        HOME, LINK, opener=viewer(seen), connect=connect, say=said.append, paired=lambda home: cast(Any, pairing)
+    )
     assert found == {"request_id": REQUEST, "local": "peer_closed"}
-    # the hub of the pairing, whatever a page wants; the pass is a header, so no access log holds it
-    assert urls == [(f"wss://hub.example/v1/vnc/{REQUEST}/helper", {"Agent-Screen-Pass": PASS})]
+    # the hub of the pairing, whatever a page wants, signed with its key; the pass is a header, so no access log holds it
+    assert urls == [(f"wss://hub.example/v1/vnc/{REQUEST}", {"Signature": "signed", "Agent-Screen-Pass": PASS})]
+    assert pairing.closed
     assert said == ["opened"]
     assert seen == [OK + b"hello"]
     assert device.authenticated
@@ -134,16 +154,17 @@ def test_a_refused_pass_an_unreachable_hub_and_a_missing_viewer_open_nothing() -
     for connect, opener in (
         (_raises(handshake), None),
         (_raises(OSError()), None),
-        (lambda url, headers: Device().connect(url.removesuffix("/helper"), headers), lambda port: None),
+        (lambda url, headers: Device().connect(url, headers), lambda port: None),
     ):
         with pytest.raises(PlatformError) as failed:
-            screenlink.serve(HOME, LINK, opener=opener, connect=connect, say=said.append)
+            screenlink.serve(HOME, LINK, opener=opener, connect=connect, say=said.append, paired=_pairing)
         assert failed.value.fields["reason"] == "screen_not_opened"
     assert said == []
 
 
 def test_a_damaged_tunnel_ends_as_broken() -> None:
-    found = screenlink.serve(HOME, LINK, connect=_raises(TunnelBroken("order")), say=lambda line: None)
+    broken = _raises(TunnelBroken("order"))
+    found = screenlink.serve(HOME, LINK, connect=broken, say=lambda line: None, paired=_pairing)
     assert found == {"request_id": REQUEST, "local": "broken"}
 
 

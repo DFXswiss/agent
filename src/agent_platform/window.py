@@ -1022,8 +1022,8 @@ def _open(account: Account, args: argparse.Namespace, context: Context) -> dict[
 
 
 def _url(args: argparse.Namespace, context: Context) -> dict[str, Any]:
-    """`window url` needs no account: for a session's link it asks the hub nothing, for a screen's link it uses only the
-    person's pass in the link (module docstring)."""
+    """`window url` opens no account itself: for a session's link it asks the hub nothing, for a screen's link the
+    process of its own signs the one connection the person's pass in the link opens (`screenlink.serve`)."""
     if args.link == "-":
         return screenlink.serve(context.home, context.read_stdin(screenlink.LINK_CHARS))
     local = local_for(context.environ)

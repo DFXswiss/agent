@@ -17,7 +17,7 @@ from websockets.sync.client import connect as ws_connect
 
 from agent_hub.crypto.ids import uuid7
 from agent_hub.vnc.passes import PASS_SECONDS
-from tests.platform.hub.agents.support import stored_agent
+from tests.platform.hub.agents.support import TestAgent, stored_agent
 from tests.platform.hub.conftest import HubHarness, SigningKey, contracts_registry
 from tests.platform.hub.credentials.support import Desk
 from tests.platform.hub.orgs.support import Actor, World
@@ -145,12 +145,30 @@ def _pass(user: Actor, request_id: str) -> str:
     return str(response.json()["pass"])
 
 
-def _helper(live: LiveHub, request_id: str, token: str | None) -> ClientConnection:
-    """The helper on the person's computer: no signature, only the pass."""
-    path = f"/v1/vnc/{request_id}/helper"
+def _own_identity(hub: HubHarness, agent: TestAgent) -> None:
+    """The agent converted to its own identity (ADR-082)."""
+    with hub.pool.connection() as connection:
+        connection.execute(
+            "UPDATE hub.agent SET own_identity = true, gen = 1, cert = %s, user_ct = %s, bundle_ct = NULL"
+            " WHERE id = %s",
+            (bytes(64), bytes(64), agent.agent_id),
+        )
+
+
+def _paired(hub: HubHarness, user: Actor) -> SigningKey:
+    """The key of the tool on the person's computer: an agent of the user with its own identity."""
+    agent = stored_agent(hub, uuid.UUID(user.id), state="active")
+    _own_identity(hub, agent)
+    return agent.signing_key()
+
+
+def _helper(live: LiveHub, key: SigningKey, request_id: str, token: str | None) -> ClientConnection:
+    """The helper on the person's computer: signed with its pairing's key, with the person's pass."""
+    path = f"/v1/vnc/{request_id}"
+    presented = {} if token is None else {"Agent-Screen-Pass": token}
     opener = ws_connect(
         f"ws://127.0.0.1:{live.port}{path}",
-        additional_headers={} if token is None else {"Agent-Screen-Pass": token},
+        additional_headers={**signed_headers(key, live.clock, path), **presented},
         open_timeout=10,
         max_size=2**20,
     )
@@ -159,29 +177,32 @@ def _helper(live: LiveHub, request_id: str, token: str | None) -> ClientConnecti
     return socket
 
 
-def _helper_refused(live: LiveHub, request_id: str, token: str | None) -> None:
+def _helper_refused(live: LiveHub, key: SigningKey, request_id: str, token: str | None) -> None:
     with pytest.raises(InvalidStatus) as refused:
-        _helper(live, request_id, token)
+        _helper(live, key, request_id, token)
     assert refused.value.response.status_code == 403
 
 
 def test_the_persons_pass_joins_the_helper_with_the_device_once(hub: HubHarness, live: LiveHub, desk: Desk) -> None:
-    """ADR-106 section 3a: the web page's pass opens the client end of exactly this request, for one use."""
+    """ADR-106 section 3a: the web page's pass opens the client end of exactly this request, for one use, to a key of
+    the same user; the key alone opens nothing, and a refused key of another user does not use the pass up."""
     writer, device = desk.scene.writer, desk.scene.device
+    key, stranger = _paired(hub, writer), _paired(hub, desk.scene.reader)
     # two screens, so two slots: a second request of one slot would end the first
     request_id, other = _open(desk, writer, slot=uuid7()), _open(desk, writer, slot=uuid7())
     replaced, token = _pass(writer, request_id), _pass(writer, request_id)
     for wrong in (None, "", "not-a-pass", replaced):
-        _helper_refused(live, request_id, wrong)
-    _helper_refused(live, other, token)  # the pass of another request
-    _helper_refused(live, "not-a-request", token)
+        _helper_refused(live, key, request_id, wrong)
+    _helper_refused(live, stranger, request_id, token)  # another user's key
+    _helper_refused(live, key, other, token)  # the pass of another request
+    _helper_refused(live, key, "not-a-request", token)
     device_end = _connect(live, _device_key(desk, device), f"/v1/device/vnc/{request_id}")
-    helper_end = _helper(live, request_id, token)
+    helper_end = _helper(live, key, request_id, token)
     assert device_end.recv(timeout=10) == PAIRED
     assert helper_end.recv(timeout=10) == PAIRED
     helper_end.send(b"sealed-record-from-the-helper")
     assert device_end.recv(timeout=10) == b"sealed-record-from-the-helper"
-    _helper_refused(live, request_id, token)  # used up
+    _helper_refused(live, key, request_id, token)  # used up
     helper_end.close()
     with pytest.raises(ConnectionClosed):
         device_end.recv(timeout=10)
@@ -190,14 +211,15 @@ def test_the_persons_pass_joins_the_helper_with_the_device_once(hub: HubHarness,
 
 def test_a_pass_ends_after_a_minute_and_with_its_request(hub: HubHarness, live: LiveHub, desk: Desk) -> None:
     writer = desk.scene.writer
+    key = _paired(hub, writer)
     request_id = _open(desk, writer)
     late = _pass(writer, request_id)
     live.clock.advance(PASS_SECONDS)
-    _helper_refused(live, request_id, late)
+    _helper_refused(live, key, request_id, late)
     token = _pass(writer, request_id)
     with hub.pool.connection() as connection:
         connection.execute("UPDATE hub.device_request SET state = 'answered' WHERE id = %s", (request_id,))
-    _helper_refused(live, request_id, token)
+    _helper_refused(live, key, request_id, token)
 
 
 def test_only_the_person_gets_a_pass(hub: HubHarness, live: LiveHub, desk: Desk) -> None:
@@ -229,13 +251,7 @@ def test_only_a_key_acting_with_the_users_own_identity_holds_the_client_end(
     assert device_end.recv(timeout=10) == PAIRED
     assert client_end.recv(timeout=10) == PAIRED
 
-    with hub.pool.connection() as connection:
-        # the same agent converted to its own identity (ADR-082)
-        connection.execute(
-            "UPDATE hub.agent SET own_identity = true, gen = 1, cert = %s, user_ct = %s, bundle_ct = NULL"
-            " WHERE id = %s",
-            (bytes(64), bytes(64), agent.agent_id),
-        )
+    _own_identity(hub, agent)
     second = _open(desk, writer)
     _refused(live, agent.signing_key(), f"/v1/vnc/{second}")
     device_end = _connect(live, _device_key(desk, device), f"/v1/device/vnc/{second}")

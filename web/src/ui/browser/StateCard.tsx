@@ -107,7 +107,11 @@ export default function StateCard({ item }: ChatItemProps) {
         </Link>
       )}
       {sessionId !== null && (
-        <TakeOver session={sessionId} open={state.state === 'open' || state.state === 'restarted'} />
+        <TakeOver
+          session={sessionId}
+          browser={state.browser_id}
+          open={state.state === 'open' || state.state === 'restarted'}
+        />
       )}
     </div>
   );

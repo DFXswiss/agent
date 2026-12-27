@@ -10,13 +10,14 @@ which macOS gives to `DFX Agent Link.app` and so to `agent-platform window url` 
 - `start` checks the exact form, starts this program again as a process of its own (`window url -`, the link on its
   stdin) and returns as soon as that one opened Screen Sharing or gave up: the applet waits for its command, so it must
   not run as long as the connection.
-- `serve` is that process. It opens the client end of the tunnel with the pass (`GET /v1/vnc/{request}/helper`) at the
-  hub this computer is paired with - the link names no address, so a foreign page can point it nowhere else - and
-  bridges it to Screen Sharing (`vnc.hand_over`).
+- `serve` is that process. It opens the client end of the tunnel (`GET /v1/vnc/{request}`) with the pass at the hub this
+  computer is paired with - the link names no address, so a foreign page can point it nowhere else - and bridges it to
+  Screen Sharing (`vnc.hand_over`).
 
-This program uses no right of the agent it is paired as. The pass is the person's, works once and for one minute, and
-the hub gives none to an agent. The link leaves out the one-time password: the person reads it on the page and types it
-into Screen Sharing, so whoever else on the computer sees the link still cannot open the screen.
+The key of this computer's pairing signs the connection, so the hub joins it only for a screen of the same user; the
+right to the screen is the pass alone. It is the person's, works once and for one minute, and the hub gives none to an
+agent. The link leaves out the one-time password: the person reads it on the page and types it into Screen Sharing, so
+whoever else on the computer sees the link still cannot open the screen.
 """
 
 from __future__ import annotations
@@ -28,6 +29,7 @@ from collections.abc import Callable
 from typing import Any
 
 from agent_platform import vnc
+from agent_platform.account import Account
 from agent_platform.errors import PlatformError
 from agent_platform.state import Home
 from agent_platform.wsclient import HandshakeFailed
@@ -35,7 +37,6 @@ from agent_platform.wsclient import connect as websocket_connect
 from agent_runner.crypto.encoding import b64u_decode
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.ids import is_uuid7
-from agent_runner.sync.http import hub_origin
 from agent_runner.vnc.tunnel import Connect, TunnelBroken
 
 PREFIX = "dfx-agent://screen?"
@@ -96,11 +97,17 @@ def serve(
     opener: vnc.Opener | None = None,
     connect: Connect = websocket_connect,
     say: Callable[[str], None] = _say,
+    paired: Callable[[Home], Account] = Account.open,
 ) -> dict[str, Any]:
     """Bridge the one screen of the link until the connection ends (module docstring); `local` names why it ended
     (`vnc.hand_over`), the page shows the device's reason."""
     request, token, key = parse(link)
-    url = f"{hub_origin(str(home.load()['hub'])).ws_base_url}/v1/vnc/{request}/helper"
+    account = paired(home)
+    try:
+        url, headers = account.upgrade(f"/v1/vnc/{request}")
+    finally:
+        account.close()
+    headers[PASS_HEADER] = token
     start_viewer = opener or vnc.open_viewer
 
     def opened(port: int) -> str:
@@ -111,7 +118,7 @@ def serve(
         return viewer
 
     try:
-        local = asyncio.run(vnc.hand_over(url, {PASS_HEADER: token}, key, request, opener=opened, connect=connect))
+        local = asyncio.run(vnc.hand_over(url, headers, key, request, opener=opened, connect=connect))
     except (HandshakeFailed, OSError):  # the pass was refused, or no connection to the hub (`TimeoutError` included)
         raise PlatformError("invalid_argument", reason="screen_not_opened") from None
     except TunnelBroken:

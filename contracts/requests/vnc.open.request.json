@@ -19,6 +19,10 @@
     "owner": {
       "$ref": "../common.json#/$defs/uuid",
       "description": "the organization that owns the subscription whose login waits (ADR-1892), only with kind login"
+    },
+    "browser_id": {
+      "$ref": "../ops/objects.json#/$defs/browser_id",
+      "description": "the browser session the person saw when asking (ADR-106 section 3a), only with kind session; the device answers failed no_screen when another one is open; the web always sends it"
     }
   },
   "required": [
