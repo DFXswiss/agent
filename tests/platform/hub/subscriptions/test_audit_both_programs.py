@@ -7,13 +7,14 @@ IDs of the scene, the kind and its login request are replaced by names (`Stage.r
 kind fails. No row holds anything of the sealed content.
 
 `OPEN` holds the paths whose action does not exist for the second program yet. Part B of the same order adds these
-actions; until then each is a strict expected failure, so the change that adds one has to take its entry out of `OPEN`
-and is held to the same rows. The next attempt of a task after a stored login is the same case in
-`tests/platform/hub/scheduler/test_model_retry.py`.
+actions; until then each is a strict expected failure, which turns red once the action exists: the change that adds it
+moves its entry from `OPEN` to `SHARED` and is held to the same rows. The next attempt of a task after a stored login is
+missing as well; `tests/platform/hub/scheduler/test_model_retry.py` holds that gap, and part A of the order closes it.
 """
 
 from __future__ import annotations
 
+import re
 import secrets
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
@@ -119,7 +120,8 @@ class Stage:
     def check(self, answer: Any, *expected: Json, status: int = 200) -> None:
         """The answer's status and exactly the expected rows since the last look."""
         assert answer.status_code == status, answer.text
-        assert self.rows() == list(expected)
+        rows = self.rows()
+        assert rows == list(expected), rows
 
     def ours(self, author: Actor, version: int = 1, epoch: int = 1, **body: Any) -> Json:
         """The organization's record as `version`, sealed under its key."""
@@ -511,27 +513,42 @@ SHARED: tuple[Path, ...] = (
     person_rotation,
 )
 OPEN: dict[Path, str] = {
-    person_record_by_id: "a person holds one record of the second program, reached by its kind",
-    use_and_release: "`use` is refused for the second program",
-    duplicate_account: "`account_ref` is refused for the second program",
-    login_picture: "the login of the second program relays no picture",
-    renewal_hand_over: "a renewal of the second program is not handed over",
+    person_record_by_id: '"/org_id"',
+    use_and_release: '"/use"',
+    duplicate_account: '"params_invalid"',
+    login_picture: '"forbidden"',
+    renewal_hand_over: "'action': 'request.write'",
 }
-"""The paths that wait for part B, each with what is missing for the second program today."""
+"""The paths that wait for part B, each with what the hub answers or writes for the second program instead today: a
+person's new record needs an organization, `use` and `account_ref` are the first program's, a login relays no picture,
+and a renewal is not handed over (an unchanged request)."""
 
 
 def _paths() -> Iterator[Any]:
     for path in (*SHARED, *OPEN):
         for kind in LOGIN:
-            waits = path in OPEN and kind == SECOND
-            reason = f"part B: {OPEN.get(path)}"
-            marks = [pytest.mark.xfail(strict=True, raises=AssertionError, reason=reason)] if waits else []
-            yield pytest.param(path, kind, marks=marks, id=f"{path.__name__}-{kind}")
+            if path in SHARED or kind == FIRST:
+                yield pytest.param(path, kind, id=f"{path.__name__}-{kind}")
 
 
-@pytest.mark.parametrize(("path", "kind"), _paths())
+@pytest.mark.parametrize(("path", "kind"), list(_paths()))
 def test_a_write_path_leaves_the_same_audit_rows_for_both_programs(desk: Desk, path: Path, kind: str) -> None:
     path(Stage.of(desk, kind))
+
+
+def _arrived(path: Path, stage: Stage) -> None:
+    """Fails with what to do once the second program has the action of `path`."""
+    path(stage)
+    pytest.fail(f"part B: the second program has this action now, move {path.__name__} from OPEN to SHARED")
+
+
+@pytest.mark.parametrize("path", list(OPEN))
+def test_a_path_the_second_program_lacks_fails_for_the_reason_part_b_closes(desk: Desk, path: Path) -> None:
+    """The strict expected failure of a path of `OPEN`, by its exact reason. It is no `xfail`: pytest reports one as
+    skipped, and `scripts/last_test_results.py` enters no result of a run with a skipped test."""
+    stage = Stage.of(desk, SECOND)
+    with pytest.raises(AssertionError, match=re.escape(OPEN[path])):
+        _arrived(path, stage)
 
 
 @pytest.mark.parametrize("kind", list(LOGIN))

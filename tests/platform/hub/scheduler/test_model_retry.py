@@ -61,22 +61,7 @@ def _failed(desk: Desk) -> tuple[str, str]:
     return task, first
 
 
-@pytest.mark.parametrize(
-    "kind",
-    [
-        "claude_subscription",
-        "anthropic_api_key",
-        # owner order of 2026-12-27: both programs' subscriptions act alike and leave the same audit rows
-        pytest.param(
-            "openai_subscription",
-            marks=pytest.mark.xfail(
-                strict=True,
-                raises=AssertionError,
-                reason="part B: a stored login of the second program continues no task (`model_retry.MODEL_KINDS`)",
-            ),
-        ),
-    ],
-)
+@pytest.mark.parametrize("kind", ["claude_subscription", "anthropic_api_key"])
 def test_a_stored_model_credential_continues_the_task(desk: Desk, published: MemoryPublisher, kind: str) -> None:
     task, first = _failed(desk)
     published.clear()
@@ -93,6 +78,16 @@ def test_a_stored_model_credential_continues_the_task(desk: Desk, published: Mem
     assert hints(published, kind="session.start") == [{"type": "session.start", "session_id": second}]
     assert desk.task(task)["state"] == "starting"
     assert _store(desk, desk.scene.writer.id, kind) == 0  # the task is no longer failed: nothing more
+
+
+def test_a_stored_login_of_the_second_program_continues_no_task_until_part_a_adds_it(desk: Desk) -> None:
+    """The gap part A of the owner order of 2026-12-27 closes (`model_retry.MODEL_KINDS`): both programs' subscriptions
+    act alike and leave the same audit rows. This test turns red then; that change removes it and adds the kind to
+    `test_a_stored_model_credential_continues_the_task`, which holds the audit row of the next attempt."""
+    task, _first = _failed(desk)
+    started = _store(desk, desk.scene.writer.id, "openai_subscription")
+    assert started == 0, "part A: the second program has this now, add its kind to the test above and remove this one"
+    assert len(mains(desk, task)) == 1
 
 
 def test_other_credentials_and_other_owners_start_nothing(desk: Desk) -> None:
