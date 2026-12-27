@@ -19,7 +19,7 @@ record has its address when it is first listed:
 - **the address** is the one the record names (`email`), for the second program the one its access token names first
   (`subaddress.token_address`). A record of the first program from before without one is asked for at the provider's
   profile endpoint with its own token (`account.read_address`). When that names none either, nothing is written and the
-  record is logged by its ID (`address_unknown id=…`), at most once per version and `UNAVAILABLE_S`: its owner logs it
+  record is logged by its ID (`address_unknown id=…`), at most once per version and `ABSENT_S`: its owner logs it
   in again. While the hub marks such a record (`owner_due`), the readings report it with the need `address_unknown`, or
   `login_incomplete` once its login has ended for good (`need.unnamed`, `need.with_address`). An address the record
   names is stored whatever became of its login;
@@ -47,12 +47,14 @@ from agent_runner.orgs.db import session as store_session
 from agent_runner.quota import need, outcome
 from agent_runner.quota.account import read_address
 from agent_runner.quota.reader import ClientFactory, default_client
-from agent_runner.quota.subscription import POLL_S, UNAVAILABLE_S
+from agent_runner.quota.subscription import POLL_S
 from agent_runner.reconcile import wire
 from agent_runner.sync.http import HubRefusal, HubTransportError
 from agent_runner.sync.runtime import runtime
 
 ATTRIBUTE = "quota_address_writer"
+ABSENT_S = 24 * 3600.0
+"""How long the answer of a provider that names no address of a record version holds before it is asked again."""
 
 
 @dataclass
@@ -154,7 +156,7 @@ class AddressWriter:
 
     async def _address(self, item: Subscription, now: float) -> str | None:
         """The record's address; None while the provider gives no answer, and for a record that names none (logged once
-        per version and `UNAVAILABLE_S`, module docstring)."""
+        per version and `ABSENT_S`, module docstring)."""
         waits = self.absent.get(item.id)
         if waits is not None and waits[0] == item.version and now < waits[1]:
             return None
@@ -171,7 +173,7 @@ class AddressWriter:
         if found is not None:
             self.absent.pop(item.id, None)
         elif known:
-            self.absent[item.id] = (item.version, now + UNAVAILABLE_S)
+            self.absent[item.id] = (item.version, now + ABSENT_S)
             self.line(f"address_unknown id={item.id}")
         return found
 

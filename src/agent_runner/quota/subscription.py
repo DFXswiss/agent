@@ -14,10 +14,10 @@ owner that is due:
 - **how**: `GET` with `Authorization: Bearer <token>`, `anthropic-beta: oauth-2025-04-20`, `Accept:
   application/json`, 8 s timeout, no redirects (a redirect is a failure); the token is decrypted for this request
   only (`credentials.cache.opened`) and never logged, stored or put into an error;
-- **feature detection**: the first `401`/`403` marks the credential `quota_unavailable`: that record version is not
-  polled again for 24 h (setup tokens may not be accepted by the endpoint) and one outbox item `quota {owner_id,
-  unavailable: true, fetched_at}` tells the hub, which drops the owner's older windows, so the web shows "not
-  available" instead of an old snapshot (KOR-05). A new version of the credential (a new login) is polled at once;
+- **refusal**: every `401`/`403` is told to the hub with an outbox item `quota {owner_id, unavailable: true,
+  fetched_at}`, which drops the owner's older windows, so the web shows "not available" instead of an old snapshot
+  (KOR-05). It holds nothing back: the record is read again after `POLL_S` like every other, so a passing refusal ends
+  with the next reading;
 - **result**: `200` with a valid document -> `parsers.windows_snapshot` -> one outbox item `quota {owner_id, windows,
   fetched_at}` (none when the document reports no window); a malformed document, another status or a transport
   error is logged (status or error type only) and polled again after the interval;
@@ -80,7 +80,6 @@ from agent_runner.sync.runtime import runtime
 
 KIND = "claude_subscription"
 POLL_S = 900.0
-UNAVAILABLE_S = 24 * 3600.0
 OAUTH_BETA = "oauth-2025-04-20"
 _UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 
@@ -91,7 +90,8 @@ class OwnerState:
     polled_version: int | None = None
     """The record version of the last read of `SubscriptionPoller`: another one is a new login."""
     unavailable_version: int | None = None
-    unavailable_until: float = 0.0
+    """The record version whose token the usage endpoint refused with the last read (`further.FurtherPoller.attend`); it
+    holds no read back."""
     limited_until: float = 0.0
     """The end of the wait the usage endpoint demanded after its last `429`."""
     settled_at: float = float("-inf")
@@ -99,9 +99,8 @@ class OwnerState:
 
     def hasten(self, now: float) -> bool:
         """Make the next read due now (`quota.after_limit`: the read after a `429` of the access); False while the
-        wait after a `429` of the usage endpoint holds or the endpoint refused the token (not read again for 24 h
-        unless the record changes)."""
-        if self.unavailable_version is not None or now < self.limited_until:
+        wait after a `429` of the usage endpoint holds."""
+        if now < self.limited_until:
             return False
         self.next_at = now
         return True
@@ -219,19 +218,20 @@ class SubscriptionPoller:
                 state.polled_version, state.next_at = version, state.limited_until
                 await self.failed(owner, outcome.RATE_LIMITED, now)
                 continue
-            if state.polled_version == version or now < state.limited_until:  # else a new login: read at once
-                if state.unavailable_version is not None:
-                    if state.unavailable_version == version and now < state.unavailable_until:
-                        continue
-                    # the 24 h are over: detect the feature again now
-                elif now < state.next_at:
-                    continue
+            known = state.polled_version == version or now < state.limited_until  # else a new login: read at once
+            if known and now < state.next_at:
+                continue
             await self.poll(owner, state, now, version)
 
-    async def _token(self, owner: str) -> str | None:
+    async def _token(self, owner: str) -> tuple[int, str | None]:
+        """The version of the opened record, which a login may have made newer than the one this read began with, and
+        its token. What the judgement of its need reads is taken from the same body, so an answer about this token
+        never lacks its need."""
         try:
-            async with cache.opened(self.context, owner, KIND) as body:
-                return owner_secret(KIND, body)
+            async with cache.opened_header(self.context, owner, KIND) as (header, body):
+                version = int(header["version"])
+                self.facts[owner] = (version, str(header["id"]), need.facts(body, {"header": header}))
+                return version, owner_secret(KIND, body)
         except cache.CredentialUnavailable as exc:
             self.line(f"credential_unusable owner={owner} reason={exc.reason}")
             raise
@@ -239,12 +239,12 @@ class SubscriptionPoller:
     async def poll(self, owner: str, state: OwnerState, now: float, version: int) -> None:
         state.next_at = now + POLL_S
         state.polled_version = version
-        state.unavailable_version = None
         try:
-            token = await self._token(owner)
+            version, token = await self._token(owner)
         except cache.CredentialUnavailable:
             await self.failed(owner, outcome.UNOPENED, now)
             return
+        state.polled_version = version
         if token is None:
             await self.nameless(owner, version, now)
             await self.failed(owner, outcome.NO_LOGIN, now)
@@ -280,8 +280,6 @@ class SubscriptionPoller:
         """Act on the endpoint's answer (module docstring); `version` is the record version whose token was sent."""
         status = response.status_code
         if status in (401, 403):
-            state.unavailable_version = version
-            state.unavailable_until = now + UNAVAILABLE_S
             state.settled_at = now
             self.line(f"quota_unavailable owner={owner} status={status}")
             item = {"owner_id": owner, "unavailable": True, "fetched_at": time_text(now)}

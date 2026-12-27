@@ -22,8 +22,8 @@ record that is due - every `openai_subscription` record of an owner is measured 
   only the record of `credentials.cache` is read and reported without its ID, as before;
 - **when**: as the first program's subscriptions (`further.FurtherPoller`), every `POLL_S` per record; a version this
   device has not read yet - a new record, a new login, a renewal - at once; after `429` not before `max(Retry-After,
-  300 s)` from the arrival of that answer (`waited`), also for a new version; after a refusal of the login (`refused`)
-  the record version is not read again for `UNAVAILABLE_S`. When the first reading of a version fails for a passing
+  300 s)` from the arrival of that answer (`waited`), also for a new version; a refusal of the login (`refused`) holds
+  nothing back, so a passing one ends with the next reading. When the first reading of a version fails for a passing
   reason (a transport error, another status, an invalid document or one without windows) it is tried again after
   `further.EARLY_RETRY_S`; a record that does not open yet (its key is not synced) is tried again at the next tick;
 - **how**: `GET` with the header set the pinned program's own client sends (tag `rust-v0.166.0`,
@@ -66,7 +66,7 @@ from agent_runner.quota import outcome
 from agent_runner.quota.further import EARLY_RETRY_S, owners
 from agent_runner.quota.parsers import UsageInvalid, program_windows
 from agent_runner.quota.reader import ClientFactory, backoff, default_client
-from agent_runner.quota.subscription import POLL_S, UNAVAILABLE_S, OwnerState
+from agent_runner.quota.subscription import POLL_S, OwnerState
 from agent_runner.sessions.records import time_text
 from agent_runner.sync.runtime import runtime
 
@@ -322,9 +322,6 @@ class ProgramQuotaPoller:
         if state.read != item.version:  # a new record or a new login: read at once, but never within a wait
             if now < state.limited_until:
                 return
-        elif state.unavailable_version is not None:
-            if now < state.unavailable_until:
-                return
         elif now < state.next_at:
             return
         await self.poll(item, state, now)
@@ -368,7 +365,6 @@ class ProgramQuotaPoller:
 
     async def poll(self, item: Subscription, state: RecordState, now: float) -> None:
         state.next_at = now + POLL_S
-        state.unavailable_version = None
         login = await self._login(item, state, now)
         if login is None:
             return
@@ -389,8 +385,6 @@ class ProgramQuotaPoller:
         if self.named:
             reading["subscription_id"] = item.id
         if refused(response):
-            state.unavailable_version = item.version
-            state.unavailable_until = now + UNAVAILABLE_S
             state.settled_at, state.failures = now, None
             self.line(f"program_quota_unavailable owner={owner} status={status} id={item.id}")
             await self.enqueue({**reading, "unavailable": True, "fetched_at": time_text(now)})

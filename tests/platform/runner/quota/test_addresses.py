@@ -22,7 +22,7 @@ from agent_runner.encoding import b64u_encode
 from agent_runner.orgs.db import session
 from agent_runner.orgs.keys import store_scope_key
 from agent_runner.quota import addresses, need, outcome
-from agent_runner.quota.subscription import POLL_S, UNAVAILABLE_S
+from agent_runner.quota.subscription import POLL_S
 
 from ..credentials.identity_kit import ORG_A
 from ..credentials.kit import ALICE, Env, ck, kit_env
@@ -234,7 +234,7 @@ def test_a_record_nobody_names_is_reported_by_its_id_and_asked_again_after_a_day
         record = hub.add(subscription_body(email=None), owner=ALICE)
         routes.owner_due.add(record)
         await synced(env)
-        for at, asked in ((NOW, 1), (NOW + POLL_S, 1), (NOW + UNAVAILABLE_S + 1, 2)):
+        for at, asked in ((NOW, 1), (NOW + POLL_S, 1), (NOW + addresses.ABSENT_S + 1, 2)):
             await writer.tick(DESIRED, [ALICE], at)
             assert (routes.puts, len(seen)) == ([], asked)
             assert env.log().count(f"runner.quota address_unknown id={record}\n") == asked

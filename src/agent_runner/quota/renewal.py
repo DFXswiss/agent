@@ -4,7 +4,9 @@
 A further subscription logged in with the full login (`kind: "oauth_login"`, `login/full_login.py`) holds a
 short-lived access token (`token`, `expires_at`) and a refresh token. The `quota` task of the device that measures
 the owner (`further.FurtherPoller`, owners of `quota_poll_owners` - never two devices at once) calls `Renewer.renew`
-for such a record `RENEW_BEFORE_S` before `expires_at` and at once after the usage endpoint answered `401`:
+for such a record `RENEW_BEFORE_S` before `expires_at` and at once after the usage endpoint answered `401` - then once
+until the endpoint takes a token of the record again (`Renewer.forced`), so repeated refusals never use up one refresh
+token after the other:
 
 1. **Fresh record.** The record is fetched anew (`subscriptions.fetch`); a record without both tokens (not logged
    in, logged out by its owner, refused before) or whose fresh version is not due (a newer login) is not renewed.
@@ -250,6 +252,8 @@ class Renewer:
     client: ClientFactory = default_client
     retry_at: dict[str, float] = field(default_factory=dict)
     """Record ID -> when a failed renewal may be tried again."""
+    forced: set[str] = field(default_factory=set)
+    """The records whose login was renewed for a refusal; the caller takes one out once the endpoint took its token."""
 
     async def renew(self, item: Subscription, now: float, *, force: bool = False) -> bool:
         """Renew the record when its fresh version is still due (`force`: after a `401`) (module docstring); True when
@@ -259,6 +263,8 @@ class Renewer:
         waiting = await pending(self.context, item.id)
         if waiting:
             return await self._flush(waiting[0], now)
+        if force and item.id in self.forced:
+            return False
         try:
             current = await subscriptions.fetch(self.context, item.id)
             if current is None or current.primary:
@@ -272,7 +278,7 @@ class Renewer:
             expiry = expires(body)
             if expiry is None or not (force or now >= expiry - RENEW_BEFORE_S):
                 return False
-            return await self._exchange(current, body, now)
+            return await self._exchange(current, body, now, force=force)
         finally:
             body.clear()
 
@@ -289,7 +295,7 @@ class Renewer:
         self.retry_at[item.id] = now + RETRY_S
         return False
 
-    async def _exchange(self, current: Subscription, body: dict[str, Any], now: float) -> bool:
+    async def _exchange(self, current: Subscription, body: dict[str, Any], now: float, *, force: bool) -> bool:
         config = self.context.config
         request = {
             "grant_type": "refresh_token",
@@ -325,6 +331,8 @@ class Renewer:
                 new_body.clear()
             item = Pending(current.id, current.owner, current.version, current.record, sealed)
             await _keep(self.context, item)
+            if force:
+                self.forced.add(current.id)
             _line(self.context, f"renewal_stored id={current.id} base={current.version}")
             await self._hand_over(current, token, expires_at)
             return await self._flush(item, now)

@@ -16,7 +16,7 @@ from agent_runner.login.program_login import KIND
 from agent_runner.quota import program_quota
 from agent_runner.quota.further import EARLY_RETRY_S
 from agent_runner.quota.parsers import program_windows
-from agent_runner.quota.subscription import POLL_S, UNAVAILABLE_S
+from agent_runner.quota.subscription import POLL_S
 from agent_runner.sessions.records import time_text
 
 from ..credentials.identity_kit import ORG_A
@@ -224,20 +224,18 @@ def test_the_first_reading_is_tried_again_soon_after_a_passing_failure(
     run(store_dsn, body)
 
 
-def test_a_refused_login_is_held_for_its_version_alone(store_dsn: str) -> None:
+def test_a_refused_login_is_read_in_every_round_like_the_others(store_dsn: str) -> None:
     async def body(env: Env, hub: SubscriptionHub, usage: Usage, found: program_quota.ProgramQuotaPoller) -> None:
         second, third = add(hub, "b"), add(hub, "c")
         await synced(env)
-        usage.answers["access-b"] = [httpx.Response(401)]
-        await found.tick(STATE, NOW)
-        items = {item["subscription_id"]: item for item in await quota_items(env)}
-        assert items[second]["unavailable"] is True
-        assert "windows" in items[third]
-        usage.asked.clear()
-        await found.tick(STATE, NOW + POLL_S)
-        assert usage.asked == ["access-c"]
-        await found.tick(STATE, NOW + UNAVAILABLE_S)
-        assert sorted(usage.asked) == ["access-b", "access-c", "access-c"]
+        usage.answers["access-b"] = [httpx.Response(401), httpx.Response(403, json={"error": {}}), httpx.Response(401)]
+        for turn in range(4):
+            await found.tick(STATE, NOW + turn * POLL_S)
+            await found.tick(STATE, NOW + turn * POLL_S + 30)
+        assert sorted(usage.asked) == 4 * ["access-b"] + 4 * ["access-c"]
+        items = await quota_items(env)
+        assert ["windows" in item for item in items if item["subscription_id"] == second] == [False, False, False, True]
+        assert ["windows" in item for item in items if item["subscription_id"] == third] == 4 * [True]
 
     run(store_dsn, body)
 
