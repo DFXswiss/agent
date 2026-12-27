@@ -25,13 +25,7 @@ from agent_hub.scheduler import occupancy
 from agent_hub.workplace import store
 from tests.platform import feature_switches
 from tests.platform.hub.capacity.test_work_start_placed_switched_off_timing import _RUNNING, RUNNING
-from tests.platform.hub.capacity.test_work_start_placed_timing import (
-    _HISTORY,
-    CANCEL,
-    HELD,
-    PLACEMENTS,
-    _first_rows,
-)
+from tests.platform.hub.capacity.test_work_start_placed_timing import _HISTORY, HELD, PLACEMENTS, _first_rows
 from tests.platform.hub.capacity.test_work_start_timing import BOUND, TRIES, _report, _seeded
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.device.support import Fleet, org_device_scene
@@ -41,6 +35,8 @@ from tests.platform.hub.scheduler.test_runner_version_timing import HubTime
 from tests.platform.hub.seeding import seeding
 from tests.platform.hub.tasks.support import Desk
 
+CANCEL = "/v1/device/work-placements/cancel"
+"""Named here, so `scripts/measure_response_time.py` measures the endpoint with this test."""
 OWN = 2 * store.HELD_STEP
 _OWN = (
     "UPDATE hub.work_placement SET source = %(caller)s WHERE id IN"
