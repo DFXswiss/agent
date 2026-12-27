@@ -167,7 +167,7 @@ class Stage:
         return request_id, scene.admin.browser.post("/v1/device-requests", json=sent)
 
     def move(self, title: str, direction: str) -> tuple[str, Any]:
-        """The admin's start of a transfer job of the record, known as `title`; its URL and the answer."""
+        """The admin's start of a transfer job of the record, known as `title`; its ID and the answer."""
         job = str(uuid7())
         self.names[job] = title
         return job, self.start(job, direction)
