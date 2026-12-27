@@ -1,6 +1,6 @@
-"""`task usage --task` against the hub double (ADR-477): the hub's consumption of the task with the runtime of its work
-VMs and dedicated Macs from their sealed state events, the checks of the answer, and the consumption orders of the
-task lists (`tickets.sort_key`)."""
+"""`task usage --task` against the hub double (ADR-477): the hub's consumption of the task with the measured runtime of
+its work VMs (ADR-3022) and the runtime of its dedicated Macs from their sealed state events, the checks of the answer,
+and the consumption orders of the task lists (`tickets.sort_key`)."""
 
 from __future__ import annotations
 
@@ -30,24 +30,6 @@ SHOWN = Path(__file__).resolve().parents[3] / "contracts/fixtures/api/task-consu
 
 def at(seconds: float) -> str:
     return format_time(NOW - timedelta(seconds=seconds))
-
-
-def vm_state(vm: str, **changes: Any) -> dict[str, Any]:
-    body = {
-        "workvm_id": vm,
-        "state": "created",
-        "scope": "session",
-        "size": "standard",
-        "cpus": 2,
-        "memory_mib": 4096,
-        "disk_gib": 20,
-        "implicit": False,
-        "reason": None,
-        "started_at": at(60),
-        "ended_at": None,
-        "runtime_ms": 0,
-    }
-    return {**body, **changes}
 
 
 def mac_state(mac_id: str, **changes: Any) -> dict[str, Any]:
@@ -91,21 +73,6 @@ def run_body(run_id: str) -> dict[str, Any]:
     }
 
 
-JOB: dict[str, Any] = {
-    "workvm_id": "wvm-0a1b2c3d",
-    "job_id": "j-000000000001",
-    "kind": "exec",
-    "command": "make test",
-    "state": "exited",
-    "exit_code": 0,
-    "started_at": at(30),
-    "ended_at": at(20),
-    "duration_ms": 10_000,
-    "output": "",
-    "output_bytes": 0,
-}
-
-
 @pytest.fixture
 def fixed_now(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(workvm, "now_ms", lambda: NOW_MS)
@@ -122,20 +89,19 @@ def test_task_usage(tool: Tool, hub: HubFake, account: User) -> None:
         **empty(task) | {"at": shown["at"]},
         "url": f"{hub.origin}/o/{org}/t/{task}",  # the task's page (`agent_platform.weblinks`)
         "runtime": {"sessions_ms": 0, "workvms_ms": 0, "workvms": 0, "macs_ms": 0, "macs": 0, "running": False},
-        "machines": machines.machines([], [], [], NOW_MS, sizes=SIZES),
+        "machines": machines.machines([], NOW_MS, sizes=SIZES),
         "locked": 0,
         "invalid": 0,
         "unverified": 0,
     }
-    # the hub's figures as it sends them, the runtime of the work VMs and Macs from their sealed events
+    # the hub's figures as it sends them, with the measured runtime of the work VMs; that of the Macs from
+    # their sealed events
     answer = empty(task)
     answer["total"] |= {"sessions": 2, "requests": 3, "tokens": 900, "value_micro_usd": 50, "runtime_ms": 7000}
+    answer["total"] |= {"workvms": 2, "workvm_measured_ms": 150_000}
     consumption(hub).answers[task] = answer
     session = add_session(hub, task, device=device)
     place = {"wg": wg, "task": task, "session": session}
-    device_event(hub, account, device, "workvm.state", vm_state("wvm-0a1b2c3d"), **place)
-    deleted = vm_state("wvm-0000000b", state="deleted", reason="idle", ended_at=at(0), runtime_ms=90_000)
-    device_event(hub, account, device, "workvm.state", deleted, **place)
     released = mac_state("mac-0000000c", state="released", reason="released", ended_at=at(0), runtime_ms=30_000)
     device_event(hub, account, device, "mac.state", released, **place)
     device_event(hub, account, device, "mac.state", mac_state("mac-0a1b2c3d"), **place)
@@ -151,29 +117,24 @@ def test_task_usage(tool: Tool, hub: HubFake, account: User) -> None:
         "running": True,
     }
     assert (shown["invalid"], shown["unverified"], shown["locked"]) == (1, 0, 0)
-    # the test runs and work VM jobs with their waiting and run time (ADR-477 section 6)
+    # the test runs with their waiting and run time (ADR-477 section 6)
     run = run_body("tr-000000000001")
     device_event(hub, account, device, "test.run", run, **place)
-    job = {**JOB, "workvm_id": "wvm-0000000b", "started_at": at(50)}
-    device_event(hub, account, device, "workvm.run", job, **place)
     device_event(hub, account, device, "test.run", {"run_id": "x"}, **place)
     shown = tool.run("task", "usage", "--task", task)[1]
     found = shown["machines"]
     assert [(row["run_id"], row["waiting_ms"], row["run_ms"], row["result"]) for row in found["test_runs"]] == [
         ("tr-000000000001", 736_065, 9066, "passed")
     ]
-    assert [(row["job_id"], row["result"], row["cpus"]) for row in found["jobs"]] == [("j-000000000001", "exited", 2)]
-    assert (found["summary"]["test_runs"], found["summary"]["jobs"], shown["invalid"]) == (1, 1, 2)
-    # only released Macs and a deleted and a stopped VM: nothing runs any more (a stopped VM has ended, as in the web)
-    stopped = vm_state("wvm-0a1b2c3d", state="stopped", ended_at=at(20), runtime_ms=40_000)
-    device_event(hub, account, device, "workvm.state", stopped, **place)
+    assert (found["summary"]["test_runs"], shown["invalid"]) == (1, 2)
+    # only released Macs: nothing runs any more
     device_event(hub, account, device, "mac.state", {**mac_state("mac-0a1b2c3d"), "state": "released"}, **place)
     ended = tool.run("task", "usage", "--task", task)[1]["runtime"]
-    assert (ended["running"], ended["workvms_ms"], ended["workvms"]) == (False, 130_000, 2)
+    assert (ended["running"], ended["workvms_ms"], ended["workvms"]) == (False, 150_000, 2)
     # an event of another task the hub slips in is left out; without the key every event is locked
     stranger = new_task(tool, wg, "Other")
     slipped = device_event(
-        hub, account, device, "workvm.state", vm_state("wvm-000000ff"), wg=wg, task=stranger, session=session
+        hub, account, device, "mac.state", mac_state("mac-000000ff"), wg=wg, task=stranger, session=session
     )
     everything = [*hub.events[wg], slipped]
     hub.hooks[("GET", f"/v1/scopes/{wg}/events")] = lambda body, request: (
@@ -185,7 +146,7 @@ def test_task_usage(tool: Tool, hub: HubFake, account: User) -> None:
     del hub.hooks[("GET", f"/v1/scopes/{wg}/events")]
     hub.wraps[:] = [wrap for wrap in hub.wraps if wrap["scope"] != "wg" or wrap["recipient_id"] != account.id]
     locked = tool.run("task", "usage", "--task", task)[1]
-    assert (locked["locked"], locked["runtime"]["workvms"]) == (10, 0)
+    assert (locked["locked"], locked["runtime"]["workvms"], locked["runtime"]["macs"]) == (6, 2, 0)
 
 
 @pytest.mark.usefixtures("fixed_now")
@@ -204,6 +165,7 @@ def test_task_usage_refusals(tool: Tool, hub: HubFake, account: User, tmp_path: 
         {**answer, "task_id": uuid7()},
         {**answer, "total": None},
         {**answer, "total": {"tokens": 1}},
+        {**answer, "total": {k: v for k, v in answer["total"].items() if k != "workvm_measured_ms"}},
         without_equivalent,
         no_total,
         {**answer, "sizes": ["standard"]},
