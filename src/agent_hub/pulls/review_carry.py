@@ -8,13 +8,17 @@ the one definition for every repository: no list, file or switch names one.
 - **Due**: an open pull request whose newest review record of a run - the record of a review, never a carried one - has
   names another head, while the head has no comparison of that run yet. While the newest record of either run names a
   merge blocker, neither run is due, whichever was recorded first (`_OPEN`): taking the base branch in never clears a
-  blocker. So each head is compared once per run, always with the head that was reviewed. A release pull request is
-  never due (`ELIGIBLE`, `_released`).
-  - `DUE`: a listed coordinated repository, by its rows of `hub.core_pull`.
+  blocker. So each head is compared once per run, always with the head that was reviewed.
+- **Only into the working branch** of the repository, the one its pull requests go to: what stands there went through
+  its own reviews. Into any other branch nothing is due - else a pull request could take unreviewed commits in from a
+  side branch it targets for a moment, and its reviews would count for them once it targets the working branch again.
+  A release pull request is never due either.
+  - `DUE`: a listed coordinated repository, by its rows of `hub.core_pull`; its working branch is the counting base
+    (`derive.counting_base`, `ELIGIBLE`).
   - `DUE_OUTSIDE`: every other repository, by the rows of `hub.pull_record_pull` whose head a session named within
-    `OUTSIDE_WINDOW`. Such a row names no base branch, so the comparison first reads the pull request (`Reads.pull`); it
-    needs the hub's installation to reach the repository, no switch (`outside_on`). A repository listed for the overview
-    only keeps its review comments and has no record to carry.
+    `OUTSIDE_WINDOW`; its working branch is GitHub's default branch. Such a row names no base branch, so the comparison
+    first reads the pull request (`Reads.pull`); it needs the hub's installation to reach the repository, no switch
+    (`outside_on`). A repository listed for the overview only keeps its review comments and has no record to carry.
 - **Judged** (`judge`), with the reader's read-only App, never in a request:
   1. from the new head back along the first parent to the reviewed head every commit is a merge of two parents whose
      second one is on the base branch (`own_commit`, `other_branch`; at most `MAX_STEPS`, `too_many`). A merge of the
@@ -25,14 +29,15 @@ the one definition for every repository: no list, file or switch names one.
      a comparison GitHub may have cut (`MAX_FILES` files, a next page) proves nothing (`too_large`).
 - **Failed reads**: one the budget holds ends the pass (raised); any other one is tried again after `RETRY_SECONDS`, and
   a refusal GitHub repeats `TRIES` times is `unreadable`. A failure that may pass (`TRANSIENT`) is never recorded. A
-  pull request outside the core repositories that GitHub names closed, at another head or as a release is asked for
-  again after `LATER_SECONDS`, and nothing is recorded (`Later`).
-- **Kept** (`keep`), in one transaction that holds the pull request's row and only while the head is still the compared
-  one and has no review record of the run itself: the comparison (`hub.pull_record_comparison`, SHAs and codes only,
-  E-67) and, when it proved the review, the carried record (`records.store.carry_record`), which then decides as a
-  review record does (`records.store.decide_review`, outside the core repositories `records.outside_light.mark`): Ready,
-  the merge decision, the page, a device's question and the start of the light checks read it. A review of the head
-  itself counts instead of it (`records.lists.DECIDING`, `DECIDING_OUTSIDE`).
+  pull request outside the core repositories that GitHub names closed, at another head, as a release or into another
+  branch than the default one is asked for again after `LATER_SECONDS`, and nothing is recorded (`Later`).
+- **Kept** (`keep`), in one transaction that holds the pull request's row and only while the head and the base branch
+  are still the compared ones and the head has no review record of the run itself: the comparison
+  (`hub.pull_record_comparison`, SHAs and codes only, E-67) and, when it proved the review, the carried record
+  (`records.store.carry_record`), which then decides as a review record does (`records.store.decide_review`, outside
+  the core repositories `records.outside_light.mark`): Ready, the merge decision, the page, a device's question and the
+  start of the light checks read it. A review of the head itself counts instead of it (`records.lists.DECIDING`,
+  `DECIDING_OUTSIDE`).
 - **Pending** (`pending`): the runs of a head whose comparison is still to come; the coordinator gives no review job for
   them meanwhile (`coordinator.machine.Facts.comparing`).
 
@@ -60,8 +65,6 @@ from agent_hub.pulls import own_change
 from agent_hub.pulls.derive import RELEASE_HEADS
 from agent_hub.pulls.github_app import GitHubApp, GitHubAppError
 
-RELEASE_BASES = ("main", "master", "staging")
-"""The bases of a release, unless one is the branch the repository's pull requests go to (`ELIGIBLE`, `_released`)."""
 OUTSIDE_WINDOW = timedelta(days=1)
 """How long after its head was named a pull request outside the core repositories is due (`DUE_OUTSIDE`)."""
 OUTSIDE_MAX = 200
@@ -101,11 +104,9 @@ BLOCKED_OUTSIDE: LiteralString = _BLOCKED.replace("{pull}", "y.pull_id = %s")
 _UNCOMPARED: LiteralString = (
     " NOT EXISTS (SELECT 1 FROM hub.pull_record_comparison c WHERE {pull} AND c.head_sha = {head} AND c.run = x.run)"
 )
-ELIGIBLE: LiteralString = (
-    "p.state = 'open' AND NOT p.release AND (p.counted OR lower(p.base) NOT IN ('main', 'master', 'staging'))"
-)
-"""A row `p` of `hub.core_pull` whose reviews can stay valid: open, no release, and into another base than those of
-`RELEASE_BASES` or into the repository's own counting base (`derive.counts`)."""
+ELIGIBLE: LiteralString = "p.state = 'open' AND NOT p.release AND p.counted"
+"""A row `p` of `hub.core_pull` whose reviews can stay valid: open, no release, and into the repository's working branch
+(`derive.counts`; module docstring, "Only into the working branch")."""
 DUE: LiteralString = (
     "SELECT p.org_id, p.repo_id, r.full_name, p.number, p.base, p.head_sha, x.run, x.id, x.head_sha, false"
     " FROM hub.core_pull p JOIN hub.core_repo r ON r.id = p.repo_id CROSS JOIN LATERAL "
@@ -142,10 +143,15 @@ PENDING: LiteralString = (
     + " AND x.head_sha <> %(head)s AND"
     + _UNCOMPARED.replace("{pull}", "c.repo_id = p.repo_id AND c.number = p.number").replace("{head}", "%(head)s")
 )
-LOCK: LiteralString = "SELECT head_sha, state FROM hub.core_pull WHERE repo_id = %s AND number = %s FOR NO KEY UPDATE"
-"""The pull request's row, held to the end as `records.store.LOCK_PULL` (key `core_pull_repo_id_number_key`)."""
-LOCK_OUTSIDE: LiteralString = "SELECT head_sha, 'open' FROM hub.pull_record_pull WHERE id = %s FOR NO KEY UPDATE"
-"""`LOCK` outside the core repositories (primary key); GitHub just named the pull request open (`Reads.pull`)."""
+LOCK: LiteralString = (
+    "SELECT p.head_sha, p.base, " + ELIGIBLE + " FROM hub.core_pull p WHERE p.repo_id = %s AND p.number = %s"
+    " FOR NO KEY UPDATE"
+)
+"""The pull request's row, held to the end as `records.store.LOCK_PULL` (key `core_pull_repo_id_number_key`): its head,
+its base and whether its reviews can still stay valid."""
+LOCK_OUTSIDE: LiteralString = "SELECT head_sha, '', true FROM hub.pull_record_pull WHERE id = %s FOR NO KEY UPDATE"
+"""`LOCK` outside the core repositories (primary key), where the row names no base; GitHub just named the pull request
+open and into the default branch (`Reads.pull`)."""
 INSERT: LiteralString = (
     "INSERT INTO hub.pull_record_comparison (org_id, repo_id, pull_id, number, head_sha, run, reviewed_head, record_id,"
     " proof, reason, old_base, new_base, at) VALUES (%(org)s, %(repo)s, %(pull)s, %(number)s, %(head)s, %(run)s,"
@@ -207,12 +213,6 @@ class Later(Exception):
     """The pull request is not one to compare now (module docstring, "Failed reads"); nothing is recorded."""
 
 
-def _released(base: str, head: str, default: object) -> bool:
-    """A release by GitHub's answer, as `ELIGIBLE` tells one of a core repository: from a branch of the release path,
-    or into a release base that is not the repository's default branch."""
-    return head in RELEASE_HEADS or (base.lower() in RELEASE_BASES and base != default)
-
-
 def _file(item: object) -> own_change.File:
     """A file of GitHub's comparison."""
     found = item if isinstance(item, dict) else {}
@@ -230,8 +230,8 @@ class Reads:
         self.item = item
 
     async def pull(self) -> str:
-        """The base branch of a pull request outside the core repositories; `Later` when it is closed, has another head
-        or is a release."""
+        """The base branch of a pull request outside the core repositories; `Later` when it is closed, has another head,
+        comes from a branch of the release path or goes into another branch than the default one."""
         data = (await self.app.rest(f"/repos/{self.item.repo}/pulls/{self.item.number}", keep=False)).data
         head, base = (data.get(side) if isinstance(data, dict) else None for side in ("head", "base"))
         if not isinstance(head, dict) or not isinstance(base, dict):
@@ -240,7 +240,9 @@ class Reads:
         if not isinstance(name, str) or not name or not isinstance(branch, str):
             raise Unproven(UNREADABLE)
         default = repo.get("default_branch") if isinstance(repo, dict) else None
-        if data.get("state") != "open" or head.get("sha") != self.item.head or _released(name, branch, default):
+        if data.get("state") != "open" or head.get("sha") != self.item.head:
+            raise Later
+        if branch in RELEASE_HEADS or name != default:
             raise Later
         return name
 
@@ -425,8 +427,9 @@ def pending(connection: Any, repo: UUID, number: int, head: str) -> frozenset[in
 
 def keep(connection: Any, item: Due, judged: Judged, *, switches: Any, now: datetime) -> bool:
     """Store the comparison and carry the record over when it proved the review (module docstring, "Kept"); whether a
-    record was carried. Nothing is stored for a head that moved, a pull request that is no longer open, a run the head
-    has a review of its own for and while the newest record of either run names a merge blocker."""
+    record was carried. Nothing is stored for a head that moved, a pull request that is no longer open or no longer goes
+    into the compared base branch, a run the head has a review of its own for and while the newest record of either run
+    names a merge blocker."""
     from agent_hub.records import store as records  # noqa: PLC0415 - the records import the pulls area
 
     if item.outside:
@@ -435,7 +438,7 @@ def keep(connection: Any, item: Due, judged: Judged, *, switches: Any, now: date
     else:
         row = connection.execute(LOCK, (item.repo_id, item.number)).fetchone()
         own = records.review_recorded(connection, item.repo_id, item.number, item.head, item.run)
-    if row is None or tuple(row) != (item.head, "open") or own is not None:
+    if row is None or tuple(row) != (item.head, item.base, True) or own is not None:
         return False
     if item.outside:
         blocked = connection.execute(BLOCKED_OUTSIDE, (item.repo_id,)).fetchone()

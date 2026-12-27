@@ -10,6 +10,7 @@ import base64
 import re
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
+from dataclasses import replace
 from datetime import datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
@@ -25,7 +26,7 @@ from agent_hub.pulls import derive, own_change, review_carry, signals
 from agent_hub.pulls import store as pulls
 from agent_hub.pulls.github_app import GitHubAppError, GraphQLAnswer, RestAnswer
 from agent_hub.pulls.review_carry import Due, Judged, Pace
-from agent_hub.records import lists, outside_merge, store
+from agent_hub.records import lists, store
 from agent_hub.records.store import Finding
 from tests.platform.hub.conftest import uuid7
 from tests.platform.hub.records.test_decide import columns, decide, reviews
@@ -356,10 +357,10 @@ def test_a_clean_review_of_an_earlier_head_is_due_once_per_run(writer: psycopg.C
         ("main", False, 0),
         ("Staging", False, 0),
         ("master", False, 0),
-        ("feature/long", False, 1),
+        ("feature/long", False, 0),
     ],
 )
-def test_the_base_branch_is_the_pull_requests_own_but_no_release_base(
+def test_a_review_is_carried_into_the_working_branch_alone(
     writer: psycopg.Connection[Any], scene: Scene, base: str, counted: bool, wanted: int
 ) -> None:
     reviewed(writer, scene)
@@ -368,9 +369,27 @@ def test_the_base_branch_is_the_pull_requests_own_but_no_release_base(
     assert len(review_carry.pending(writer, scene.repo, NUMBER, HEAD)) == wanted
 
 
-def test_the_release_bases_are_those_of_the_merge() -> None:
-    assert outside_merge.RELEASE_BASES == review_carry.RELEASE_BASES
-    assert all(f"'{base}'" in review_carry.ELIGIBLE for base in review_carry.RELEASE_BASES)
+def test_a_detour_over_a_side_branch_carries_no_review(
+    writer: psycopg.Connection[Any], scene: Scene, app: App
+) -> None:
+    """The pull request targets a side branch, takes its unreviewed commits in and targets develop again, all at one
+    head: against the side branch nothing is compared or kept, against develop the merge is of another branch."""
+    record = reviewed(writer, scene)
+    target = "UPDATE hub.core_pull SET base = %s, counted = %s WHERE repo_id = %s"
+    writer.execute(target, ("side", False, scene.repo))
+    assert due(writer, scene) == []
+    # a comparison that ran while the target changed is not kept, whichever branch it was made with
+    for base in ("develop", "side"):
+        assert not keep(writer, replace(item(scene, record=record), base=base), PROVEN)
+    writer.execute(target, ("develop", True, scene.repo))
+    assert not keep(writer, replace(item(scene, record=record), base="side"), PROVEN)
+    assert store.head_records(writer, scene.org, scene.repo, NUMBER, HEAD) == []
+    assert due(writer, scene) == [(1, record, OTHER)]
+    app.compared(MAIN, OLD_BASE, status="ahead")
+    assert judge(app) == Judged(reason="other_branch")
+
+
+def test_the_release_heads_are_those_of_the_path() -> None:
     assert {"develop", "staging"} == derive.RELEASE_HEADS
 
 

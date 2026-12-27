@@ -45,7 +45,7 @@ HUB_OFF = without(features.PULL_RECORDS_OUTSIDE_HUB)
 """Production's state: the hub keeps the pull requests outside the core repositories, its own Ready and merge there are
 off."""
 BASE = "trunk"
-"""A base branch no list names."""
+"""A default branch no list names."""
 
 
 @pytest.fixture(autouse=True)
@@ -73,7 +73,7 @@ class Outside(App):
         self.compared(HEAD, OLD_BASE, file())
         self.compared(NEWER, MAIN, file())
 
-    def pull(self, *, state: str = "open", base: str = BASE, default: str = "main", **head: str) -> None:
+    def pull(self, *, state: str = "open", base: str = BASE, default: str = BASE, **head: str) -> None:
         self.answers[f"pulls/{NUMBER}"] = {
             "state": state,
             "head": {"ref": "feature/own", "sha": NEWER, **head},
@@ -227,9 +227,11 @@ def test_another_own_change_lapses_and_names_why(ops: Ops) -> None:
         {"base": "staging"},
         {"ref": "develop"},
         {"ref": "staging", "base": "main"},
+        {"base": "side"},  # its commits need no review of their own: nothing taken in from it is carried
+        {"base": "develop", "default": "main"},
     ],
 )
-def test_a_closed_a_moved_and_a_release_pull_request_are_asked_for_again_much_later(
+def test_a_closed_a_moved_and_a_pull_request_into_another_branch_are_asked_for_again_much_later(
     ops: Ops, pull: dict[str, str]
 ) -> None:
     _task, session = kept(ops)
@@ -248,7 +250,7 @@ def test_the_default_branch_is_no_release_base(ops: Ops) -> None:
     _task, session = kept(ops)
     moved(ops, session)
     app = Outside()
-    app.pull(base="main")
+    app.pull(base="main", default="main")
     app.answers |= {key.replace(BASE, "main"): value for key, value in app.answers.items() if key.startswith("compare")}
     assert judge(ops, app, Pace()) == 2
 

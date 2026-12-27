@@ -54,8 +54,11 @@ It amends [ADR-1193](1193-reduced-review-of-merge-only-and-markdown-only-heads.m
    So a run is carried again only once the other one was repeated without a blocker.
    It holds for every open pull request of every repository whose reviews are records: the listed, coordinated core repositories and every repository the organization does not list.
    No repository needs a file, an entry in a list or a switch for it, and a repository added later has it at once.
-   The base branch is the one the pull request names.
-   A release pull request is never carried: one from `develop` or `staging`, and one into `main`, `master` or `staging` unless that is the branch the repository's pull requests go to.
+   The base branch is the working branch of the repository, the one its pull requests go to: `develop` or, without one, the default branch of a core repository, and the default branch of any other.
+   What stands on it went through its own reviews.
+   A review of a pull request into another branch is never carried, and a comparison is not kept when the pull request of a core repository changed its target meanwhile.
+   Otherwise a pull request could target a side branch for a moment, take unreviewed commits in from it and keep its reviews when it targets the working branch again.
+   A release pull request, one from `develop` or `staging`, is never carried either.
 
 ### How the hub carries it
 
@@ -97,7 +100,8 @@ It amends [ADR-1193](1193-reduced-review-of-merge-only-and-markdown-only-heads.m
 
 - A reviewer never sees the combination of the pull request with what the base branch brought.
   The light checks at the new head and the heavy test runs of the release cover it.
-- Three kinds of pull request are not covered.
+- Four kinds of pull request are not covered.
+  One into another branch than the working branch is reviewed again at every new head.
   One of a repository the organization lists for the overview only keeps its review comments, so there is no record to carry; the reduced review of ADR-1193 stays there.
   One of a repository the hub's GitHub App is not installed for cannot be compared, and its review lapses as before.
   One outside the core repositories whose head no session named within the last day, for example a head pushed past the platform, is reviewed again.
