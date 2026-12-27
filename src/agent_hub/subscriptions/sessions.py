@@ -1,4 +1,4 @@
-"""Which Claude subscriptions served a session (ADR-103 section 5; 03-api.md sections 4.6, 4.8 and 4.11).
+"""Which subscriptions served a session (ADR-103 section 5; 03-api.md sections 4.6, 4.8 and 4.11).
 
 `served(connection, sessions)` is the object `subscriptions` of a session in `GET /v1/sessions/{session}` and of every
 session row of `GET /v1/tasks/{task}/consumption`, from the rows of `hub.subscription_usage`

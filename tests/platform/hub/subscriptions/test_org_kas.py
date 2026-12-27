@@ -31,7 +31,6 @@ from tests.platform.hub.credentials.support import database_dump
 from tests.platform.hub.credentials.test_device import program_device
 from tests.platform.hub.github.support import Studio
 from tests.platform.hub.orgs.support import Actor
-from tests.platform.hub.subscriptions.outcome_support import all_measured
 from tests.platform.hub.subscriptions.test_org_owned import _first_key, _key_epoch, _opened
 from tests.platform.hub.subscriptions.test_org_program_subscription import _demotion
 from tests.platform.hub.subscriptions.test_org_program_subscription import _login as _program_login
@@ -129,7 +128,6 @@ def _own(studio: Studio, owner: Actor) -> Json:
         now,
         now,
     )
-    all_measured(studio.execute)
     return record
 
 
@@ -705,7 +703,6 @@ def _first_store(studio: Studio, connection: Any, record: Json) -> None:
             b64u_decode(record["sig"]),
         ),
     )
-    all_measured(connection.execute)
 
 
 WRITES = ("put", "delete", "move", "reveal")
@@ -907,7 +904,6 @@ def test_switched_off_none_of_it_exists(desk: Any) -> None:
         now,
         now,
     )
-    all_measured(studio.execute)
     listed = admin.browser.get(f"/v1/orgs/{studio.org}/subscriptions").json()["program_records"]
     assert [item["kind"] for item in listed] == [KAS]
 

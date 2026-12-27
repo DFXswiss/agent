@@ -4367,7 +4367,7 @@ The `vcpu` and `memory` quantities of
 the task's `equivalent` (vCPU-hours and GiB-hours) are the task's one reserved-capacity figure; no client computes its
 own, and the web shows them once, in the equivalent.
 Every session of the breakdown also carries `subscriptions`
-(ADR-103 §5): the Claude subscriptions that served it, in the form of `GET /v1/sessions/{session}` (section 4.6).
+(ADR-103 §5): the subscriptions that served it, in the form of `GET /v1/sessions/{session}` (section 4.6).
 
 #### 4.11a Market prices
 

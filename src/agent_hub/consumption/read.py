@@ -36,7 +36,7 @@ of the task) and their work VMs - the split per model, and the breakdown, one ro
   GiB-hours) are the task's one reserved-capacity figure; `sizes` names the cores, MiB and disk GiB of each old work
   VM size name (the history table of `agent_hub.consumption.outbox`), so a client still shows the size of a test run
   stored before the VM packages without a table of its own; a run of the packages names its cores itself.
-- **Subscriptions** (`subscriptions`, ADR-103 section 5), per session of the breakdown: the Claude subscriptions that
+- **Subscriptions** (`subscriptions`, ADR-103 section 5), per session of the breakdown: the subscriptions that
   served it with their figures, the one in use now and the tokens no subscription holds
   (`agent_hub.subscriptions.sessions`).
 
