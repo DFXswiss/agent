@@ -197,9 +197,7 @@ def _report(figures: timing.Timings, partial: bool) -> None:
     """Print the slowest request and statement of both routes and hold them to the bound."""
     snapshot = figures.snapshot()
     shapes = {(kept.owner, kept.shape.digest) for kept in snapshot.statements}
-    workspace, caller = (
-        (tokens.BOUNDED_HOURS, hours.BOUNDED_HOURS) if partial else (tokens.HOURS, hours.HOURS)
-    )
+    workspace, caller = (tokens.BOUNDED_HOURS, hours.BOUNDED_HOURS) if partial else (tokens.HOURS, hours.HOURS)
     assert (ORG_ROUTE, timing.shape_of(workspace).digest) in shapes
     assert (ME_ROUTE, timing.shape_of(caller).digest) in shapes
     for route in (ORG_ROUTE, ME_ROUTE):
