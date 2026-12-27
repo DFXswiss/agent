@@ -11,3 +11,4 @@ Additive change (ADR-027 section 3), after Review 2 of #3035.
 - An older hub sends neither, and the web then shows no such line.
 - No new statement: both come from rows the hub reads for the summary already.
 - Operational data only: counts.
+- The stored answer of the fleet (`agent_hub.platform.fleet_store`) takes form 2 with this change and FLEET-STATE-STARTS: a hub serves no answer stored by a release before it, whose reasons may still name `start_failures` (`tests/platform/test_fleet_form.py`).
