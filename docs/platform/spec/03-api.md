@@ -759,6 +759,7 @@ The platform never writes an allowed-signers list: the line of a retired approva
   - Right: wg:read / wg:write
   - Request → Response: → `{starts:[ci_start], cut, total}` (a page of the pull request, newest first, `limit` 1 to 50, 20 without it; `before` a start of the page before, the next page ends before it; another value of either `400 request_invalid`; `total` the starts of every page, at most 10,001, which means more than 10,000) / `{repo, number, head_sha, checks}` → `ci_start`.
     `ci_start` is `{id, repo, number, head_sha, checks, actor_id, state, reason, created_at, ended_at, device_id}`: a start of the checks `checks` of exactly `head_sha`, 0-20 names of `.agent/ci.json`, light or heavy, none for every heavy check.
+    `actor_id` is the member who asked, null for a start the hub ordered itself ([ADR-3419](../adr/3419-the-hub-starts-the-light-checks-a-controller-owes.md)).
     It starts them as the comment `/agent-ci run <head sha> [<check> ...]` does (ADR-889 section 2 point 5); the hub stores it `open` and answers at once (`hub.ci_start`).
     Refusals: `403 forbidden` without write rights; a session `403 mode_needs_instruction`; `404 not_found` for a pull request of a repository the organization does not keep and coordinate, or one no task of the workgroup is linked to.
     Further `409 conflict` reason `not_open`, `not_the_head`, `review1_missing` (no defect-free Review 1 of exactly that head) or `duplicate` (a start of the head is open), each audited `pr.ci_start` with result `denied`.
