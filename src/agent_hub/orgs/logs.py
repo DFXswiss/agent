@@ -787,12 +787,17 @@ member (the member's index and the organization's primary key), each with the pl
 an organization when it is a member of none; the head is null while the platform log is empty."""
 
 
+def member_orgs_at_head_read(principal_id: UUID | str) -> kept.Read:
+    """The read of `member_orgs_at_head`."""
+    return kept.Read(MEMBER_ORGS_AT_HEAD, (principal_id,))
+
+
 def member_orgs_at_head(
     connection: Connection, principal_id: UUID | str
 ) -> tuple[tuple[int, str] | None, list[OrgRow]]:
     """The stored head of the platform log (`PLATFORM_HEAD`) and the principal's organizations (`member_orgs`), read in
     one statement (`MEMBER_ORGS_AT_HEAD`, ADR-1191: one round trip instead of two for the device's view of a read)."""
-    rows = connection.execute(MEMBER_ORGS_AT_HEAD, (principal_id,)).fetchall()
+    rows = kept.rows(connection, member_orgs_at_head_read(principal_id))
     # the head serves every later reader of the snapshot too (`platform_head`)
     head = kept.once(connection, PLATFORM_HEAD, lambda: _head(rows[0] if rows else None))
     return head, [_org(row[2:]) for row in rows if row[2] is not None]

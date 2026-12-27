@@ -33,6 +33,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
+from agent_hub.db.kept import Read
 from agent_hub.device.features import ORCHESTRATOR_LOOKUPS, PROFILE_TOOLS
 from agent_hub.device.state import Section, StateRequest
 from agent_hub.profiles import store
@@ -89,4 +90,10 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
     return {"agent_profiles": {"api": API, "sessions": sessions, "workgroups": workgroups}}
 
 
-SECTION = Section(("agent_profiles",), provide)
+def lists(request: StateRequest) -> tuple[Read, ...]:
+    """The read of the stored profiles, for a device with a workgroup."""
+    assigned = request.view.assigned()
+    return (store.definitions_read(assigned),) if assigned else ()
+
+
+SECTION = Section(("agent_profiles",), provide, lists)

@@ -360,7 +360,8 @@ class Answer:
     """A REST or GraphQL answer the client passes on: the status, the JSON and GitHub's message (`_rest_message`);
     `json` false for a body that is no JSON (an empty one included), `etag` and `link` GitHub's headers of that name
     (empty without one), `size` the bytes of the body as it arrived (what a kept answer counts in the reader's ETag
-    cache, `agent_hub.pulls.github_app.KeptAnswers`)."""
+    cache, `agent_hub.pulls.github_app.KeptAnswers`), `location` where a redirect points, which the client never
+    follows: it may open a private repository to whoever holds it (`measuring.source`), so no repr shows it."""
 
     status: int
     data: Any
@@ -369,6 +370,7 @@ class Answer:
     etag: str = ""
     link: str = ""
     size: int = 0
+    location: str = field(default="", repr=False)
 
 
 def _account(value: object) -> Account | None:
@@ -1576,4 +1578,5 @@ class ScopedClient:
             etag=headers.get("etag") or "",
             link=headers.get("link") or "",
             size=len(body),
+            location=(headers.get("location") or "") if 300 <= status < 400 else "",
         )
