@@ -61,7 +61,7 @@ hub/calls,2026-12-25T09:15:04Z,58.436,2,pass,
 
 hub/capacity,2026-12-27T12:48:04Z,316.762,2,fail,2027-01-10T00:00:00Z
 
-hub/capacity: rebalance and run placement,2026-12-26T22:06:31Z,263.596,2,fail,2027-01-10T00:00:00Z
+hub/capacity: rebalance and run placement,2026-12-27T14:26:22Z,441.888,4,pass,
 
 hub/capacity: work start,2026-12-27T11:01:54Z,989.434,4,fail,2027-01-24T00:00:00Z
 
@@ -135,7 +135,7 @@ hub/milestones and modes,2026-12-27T10:40:15Z,272.431,4,fail,2027-01-10T00:00:00
 
 hub/models,2026-12-27T06:11:51Z,327.302,4,fail,2027-01-10T00:00:00Z
 
-hub/models: access,2026-12-26T09:07:37Z,180.209,4,fail,2027-01-24T00:00:00Z
+hub/models: access,2026-12-27T12:29:03Z,287.560,4,fail,2027-01-24T00:00:00Z
 
 hub/models: organization programs,2026-12-24T20:45:20Z,576.170,1,pass,
 
@@ -351,7 +351,7 @@ runner/queries,2026-12-27T02:40:50Z,141.442,4,pass,
 
 runner/quota,2026-12-27T11:33:22Z,86.848,4,pass,
 
-runner/requests and reviews,2026-12-27T09:36:45Z,31.685,4,pass,
+runner/requests and reviews,2026-12-27T14:25:46Z,55.507,4,pass,
 
 runner/sessions,2026-12-27T08:37:13Z,89.223,4,pass,
 
