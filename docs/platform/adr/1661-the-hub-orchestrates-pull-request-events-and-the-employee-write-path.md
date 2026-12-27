@@ -464,6 +464,7 @@ Since #3400 every kind is compared by the rules the planner itself follows; the 
 - What happened without an intent is a difference only where the kept rows show that the planner had to record one: the state the step answers, and a status of the planner that lets it plan the step, stood together for at least one pass.
   The planner records its status (`status`) in the same pass as its intents, so the statuses say what it saw of a head and since when.
   - No status of the head by then is `planner_silent`; a head it saw as held, in conflict or not assessed is `planner_waited`; a state no kept row shows is `state_not_kept`.
+    A Review 1 is `planner_waited` as well while the planner started the light checks of a pull request no task leads without one (ADR-1921, amendment of 2026-12-27).
   - Its own route decides which steps it plans at all (section 4), never the name of a branch alone: a pull request on no route (`off_route`), a release step (`release_step`), a fork's head (`fork_head`) and the results of a measuring run (`measured_pull`, ADR-2852) are explained for the steps it does not plan there.
   - It orders Review 2 only after green light checks, so an earlier one is explained where a run and the planner's status both show that they were not green (`light_not_green`), and not judged otherwise.
 - Every case is one of four results:

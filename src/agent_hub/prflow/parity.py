@@ -15,7 +15,9 @@ recorded intent and what followed it, and something that happened without an int
 only once the head is assessed; while the head is held it plans nothing but the hold, and while it is in conflict
 nothing but the base merge. The reviews, fixes, conflicts and starts belong to a pull request into the integration
 branch (`History.route`). A release step gets Ready, hold and merge request alone, every other pull request nothing but
-its cancels, a fork no run, and the pull request with the results of a measuring run nothing but its runs. In the same
+its cancels, a fork no run, and the pull request with the results of a measuring run nothing but its runs. The light
+checks of a pull request no open task leads go on without a Review 1 until they are green (`unled`, ADR-1921): till then
+it plans nothing but runs there, and its status names the light checks instead of the missing Review 1. In the same
 pass as its intents the planner records how it sees the head (`status`), so the kept statuses say what it saw and since
 when (`_views`).
 
@@ -28,10 +30,11 @@ when (`_views`).
 - `fix_review`: a review with defects; `fix_checks`: a red light check after its re-run, or at once where the retries
   are a person's; `conflict`: GitHub's conflict at the head. Each once per head (and review): the coordinator's job, for
   a conflict also an auto-fix order.
-- `ci_dispatch`, `ci_recover`: a clean Review 1 and no light run, and still none after the first start; once per head
-  and open cycle. A start dispatches every light workflow, so each needs a dispatched run of its own in the time of the
-  intent. A start the hub repeats after an answer that may pass (`refused:again`) sends only the workflows that lack
-  one, so the runs since the first of those attempts count, but for a start marked `records` (`_since`).
+- `ci_dispatch`, `ci_recover`: no light run after a clean Review 1, or without one for a pull request no task leads,
+  and still none after the first start; once per head and open cycle. A start dispatches every light workflow, so each
+  needs a dispatched run of its own in the time of the intent. A start the hub repeats after an answer that may pass
+  (`refused:again`) sends only the workflows that lack one, so the runs since the first of those attempts count, but for
+  a start marked `records` (`_since`).
 - `ci_rerun`: a red light check; once per head. It asks for a second attempt of every light run that was red at its
   first one, each by the ID of the run.
 - `ci_cancel`: the pull request left the head, or was closed at it, with a branch of its own; on every route, once per
@@ -156,7 +159,10 @@ NOT_JUDGED: Mapping[str, str] = {
     "no_coordinator": "No coordinator drove a task of the pull request, so nobody decided the step.",
     "jobs_cut": "The task has more rows of the coordinator than the comparison reads.",
     "planner_silent": "The planner had recorded no status of the head by then, so nothing says that it saw it.",
-    "planner_waited": "The planner saw the head as held, in conflict or not assessed yet, and planned nothing else.",
+    "planner_waited": (
+        "The planner saw the head as held, in conflict or not assessed yet, or started its light checks without a"
+        " Review 1, and planned nothing else."
+    ),
     "route_not_kept": "The hub does not keep the route the pull request had then, or whether its head is a fork's.",
     "state_not_kept": "No kept row shows that the state the step answers stood at the head.",
     "recorded_once": "The planner had recorded the step for the head already, and records it only once.",
@@ -407,7 +413,10 @@ def _views(history: History, head: str) -> list[tuple[datetime, datetime | None,
 
 def _blocks(text: str, kind: str) -> bool:
     """The planner plans no `kind` while it sees the head as `text`."""
-    return text in (PENDING, *OFF_ROUTE) or text.startswith("held:") or (text == "conflict" and kind != "conflict")
+    if text in (PENDING, *OFF_ROUTE) or text.startswith("held:"):
+        return True
+    # the status names a missing Review 1 before the light checks, unless its pass went on without one (`unled`)
+    return (text == "conflict" and kind != "conflict") or (kind == "review_1" and text.startswith("light_"))
 
 
 def _uncovered(history: History, kind: str, head: str) -> tuple[str, str] | None:

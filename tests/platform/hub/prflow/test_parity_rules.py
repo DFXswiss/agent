@@ -17,8 +17,10 @@ from typing import Any
 
 import pytest
 
-from agent_hub.prflow import parity
+from agent_hub.prflow import parity, plan, routes, unled
+from agent_hub.prflow.events import View
 from agent_hub.prflow.parity import Change, History, Intent, Review, Run
+from agent_hub.prflow.plan import Assessment, LightState
 
 A, B, C = "a" * 40, "b" * 40, "c" * 40
 AT = datetime.fromisoformat("2026-11-20T10:00:00.000+00:00")
@@ -263,6 +265,21 @@ def test_what_the_planner_does_not_cover_is_no_difference(name: str, why: str) -
     found = _judged(name, _history(name, KINDS[name].fact(5, A), more, **fields))
     assert found
     assert {result for result, _ in found} <= {"explained", "not_judged"}
+
+
+@pytest.mark.parametrize("light", ["missing", "failed"])
+def test_a_review_1_the_planner_went_on_without_is_no_difference(light: LightState) -> None:
+    """No task leads the pull request (`unled`): the planner starts its light checks and orders no Review 1. Once it
+    waits for the review again, a review without an order is a difference."""
+    view = View("a/b", 7, A, "develop", "feature", "open", draft=True, fork=False, labels=(), at=AT)
+    going_on = unled.assessed(
+        view, Assessment(A, "missing", "missing", light, ready_allowed=False, merge_allowed=False)
+    )
+    saw = plan._explain(view, routes.Step("ordinary", needs_person=False, explanation="ordinary"), going_on)
+    given = KINDS["review_1"].fact(5, A)
+    assert _judged("review_1", _history("review_1", given, saw=saw)) == [("not_judged", "planner_waited")]
+    waits: Rows = {"intents": (Intent("status", A, _at(-60), detail={"description": "review1_missing"}),)}
+    assert _judged("review_1", _history("review_1", given, waits, saw=saw)) == [("unexplained", "no_intent")]
 
 
 @pytest.mark.parametrize("name", [name for name in KINDS if name not in parity.RUN_KINDS])
