@@ -129,7 +129,7 @@ then answer `402` and their sessions wait for model access.
 - `agent-platform quotas --org <org_id>` shows the own and the operator's subscriptions with state and next release,
   "not readable" with the last observed limit, and whether DFX access is available.
   In the web the own subscription's
-  windows are on the page "My subscriptions" (`/subscriptions`); its last observed limit, the operator's and DFX
+  windows are in its row of "All subscriptions" (`/subscriptions/all`); its last observed limit, the operator's and DFX
   access are in the section "Model access and quotas" of the page "Model access" (`/subscriptions/access`, ADR-642).
 - A used-up operator subscription: the hub orders the session onto the organization's subscription with the most
   free quota, and its runner provisions it within one reconcile (about 5 s) after the order; with every

@@ -116,7 +116,7 @@ It is a `ScopedReaderApp` over E2 when the settings of the DFX Agent App exist, 
   Each result is sent once; one GitHub did not take is sent again after 30 seconds and then after growing waits of at most 15 minutes, while the pull request stays open at that head.
   No new exit.
 - Amended on 2026-12-27: #3152 adds one caller to E2, the job `measuring.publish` (`agent_hub.measuring.writer.ResultWriter`), with the role `coordinator` and the new operation `measuring.results`.
-  Once per finished measuring run it reads the heads of develop and of the branch `measuring/results`, the open pull request of that branch, the changed lists (`contents` and `git/blobs`) and the commit of the branch.
+  Once per finished measuring run it reads the heads of develop and of the branch `measuring/results`, the open pull request of that branch, the changed lists (`contents` of the directory each one is in, which also names the folder of its entries, and `git/blobs`) and the commit of the branch.
   It then sends `POST …/git/trees`, `POST …/git/commits`, `POST …/git/refs` or `PATCH …/git/refs/heads/measuring/results`, and `POST …/pulls` or `PATCH …/pulls/{n}`: at most 12 requests per run.
   A pass that fails is repeated every 30 seconds for at most six hours; the provider's rate guard holds it like every other caller.
   No new exit.

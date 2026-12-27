@@ -38,9 +38,9 @@ test('the fallback settings are saved for the account and the model access of th
   await own.check();
   await page.getByTestId('model.save').click();
   await expect(page.getByTestId('model.saved')).toBeVisible();
-  // the subscriptions are on their overview only (ADR-642): the section links it and has no count of its own
+  // the subscriptions are on their list only (ADR-796 section 13): the section links it and has no count of its own
   const section = page.getByTestId('model-quotas.section');
-  await expect(section.getByTestId('model-quotas.subscriptions')).toHaveAttribute('href', '/subscriptions');
+  await expect(section.getByTestId('model-quotas.subscriptions')).toHaveAttribute('href', '/subscriptions/all');
   await expect(section.getByTestId('model-quotas.summary')).toHaveCount(0);
   await expect(page.getByTestId('model-quotas.platform')).toBeVisible();
   await page.reload();
