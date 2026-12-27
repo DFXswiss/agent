@@ -6,11 +6,11 @@
 import { describe, expect, it } from 'vitest';
 import { Prefs, type PrefStorage } from '../../../src/core/account/prefs';
 import { signCert } from '../../../src/core/crypto/agent';
+import { codeOf } from '../../../src/core/community/codes';
 import {
   Community,
   community,
   communityOf,
-  codeOf,
   POLL_MS,
   RETRY_FALLBACK_S,
   SERVE_ROUNDS,
@@ -841,10 +841,11 @@ describe('read position, deletion and moderation', () => {
     expect(state(A).unread).toBe(0); // the hub's count after the removal
     hub.failWith('DELETE /v1/community/messages/x', () => ({ deleted: 'author' })); // the old answer form
     expect(await failure(() => A.engine.remove('x'))).toBe('request_invalid');
+    const mutes = async () => (await A.engine.mutes(10)).rows;
     await A.engine.setMuted(b.id, true);
-    expect(await A.engine.mutes()).toEqual([{ user: b.id, mutedAt: T0 }]);
+    expect(await mutes()).toEqual([{ user: b.id, mutedAt: T0 }]);
     await A.engine.setMuted(b.id, false);
-    expect(await A.engine.mutes()).toEqual([]);
+    expect(await mutes()).toEqual([]);
     expect(hub.calls).toContain(`DELETE /v1/community/mutes/${b.id}`);
     // moderation is the person's (ADR-082): a moderator's agent is not muted, a mute named through an agent binds
     // its user, and an unmute through the user frees both
@@ -860,27 +861,36 @@ describe('read position, deletion and moderation', () => {
     await A.engine.setMuted(bot.id, true);
     expect(await hub.request(b.id, 'GET', '/v1/community', undefined)).toMatchObject({ member: { muted: true } });
     await A.engine.setMuted(b.id, true); // already muted through the agent: no second row
-    expect(await A.engine.mutes()).toEqual([{ user: bot.id, mutedAt: T0 }]);
+    expect(await mutes()).toEqual([{ user: bot.id, mutedAt: T0 }]);
     await A.engine.setMuted(b.id, false);
-    expect(await A.engine.mutes()).toEqual([]);
+    expect(await mutes()).toEqual([]);
     // the person is a member when any of its IDs joined: a mute through the user's ID while only its agent joined is
     // stored and listed on the agent's row; the stored mute of a moderator's person binds nobody and is not listed
     const c = await hub.user();
     const solo = await agentOf(c);
     await A.engine.setMuted(c.id, true);
-    expect(await A.engine.mutes()).toEqual([{ user: solo.id, mutedAt: T0 }]);
+    expect(await mutes()).toEqual([{ user: solo.id, mutedAt: T0 }]);
     hub.moderators.add(c.id);
-    expect(await A.engine.mutes()).toEqual([]);
+    expect(await mutes()).toEqual([]);
     hub.moderators.delete(c.id);
-    expect(await A.engine.mutes()).toEqual([{ user: solo.id, mutedAt: T0 }]);
+    expect(await mutes()).toEqual([{ user: solo.id, mutedAt: T0 }]);
+    // page by page with the hub's number; above the bound of its count there is no number
+    await A.engine.setMuted(b.id, true);
+    const first = await A.engine.mutes(1);
+    expect(first).toMatchObject({ total: 2, nextBefore: '1' });
+    expect(await A.engine.mutes(1, first.nextBefore)).toMatchObject({ total: 2, nextBefore: null });
+    hub.answer.set('GET /v1/community/mutes', (answer) => ({ ...(answer as object), total: 1_001 }));
+    expect((await A.engine.mutes(1)).total).toBeNull();
+    hub.answer.clear();
+    await A.engine.setMuted(b.id, false);
     await A.engine.setMuted(c.id, false);
-    expect(await A.engine.mutes()).toEqual([]);
+    expect(await mutes()).toEqual([]);
     hub.answer.set('GET /v1/community/mutes', () => ({ mutes: [null, { user: 1 }, { user: 'x', muted_at: 5 }] }));
-    expect(await A.engine.mutes()).toEqual([{ user: 'x', mutedAt: 0 }]);
+    expect(await mutes()).toEqual([{ user: 'x', mutedAt: 0 }]);
     hub.answer.set('GET /v1/community/mutes', () => ({ mutes: [{ user: 'y', muted_at: 'bad' }] }));
-    expect(await A.engine.mutes()).toEqual([{ user: 'y', mutedAt: 0 }]);
+    expect(await mutes()).toEqual([{ user: 'y', mutedAt: 0 }]);
     hub.answer.set('GET /v1/community/mutes', () => null);
-    expect(await A.engine.mutes()).toEqual([]);
+    expect(await failure(() => A.engine.mutes(10))).toBe('request_invalid');
   });
 });
 

@@ -144,6 +144,7 @@ export const VIEW_PATTERNS = {
     '/o/:org/t/:task/whiteboard/:entry/history',
     '/o/:org/whiteboard/:entry/history',
     '/o/:org/w/:wg/whiteboard/:entry/history',
+    '/community/mutes',
     '/o/:org/t/:task/children',
     '/o/:org/t/:task/watchers',
     '/o/:org/t/:task/worklogs',

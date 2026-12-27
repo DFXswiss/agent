@@ -1,14 +1,13 @@
 // The support area (ADR-096 section 4; KOR-56), only for a person of the support roster of the browser's verified
-// platform log (everybody else sees "not enabled"):
-// - `/support`: the active releases (`GET /v1/support/releases`), named by the newest `support.info` of each workgroup
-//   (decrypted with the person's own wraps), else by their IDs;
-// - `/support/:org/:wg`: the workgroup after verifying the org's log and opening the person's keys – its access and its
-//   tasks with their titles;
-// - `/support/:org/:wg/:task`: the conversation of a task (the chat timeline of the task screens; authors named by
-//   `support.info`, else by their mark), with a write release the composer (a prompt signed by the person), with a read
-//   release a line why there is none.
-// Support has no live channel: an open view reads again every `POLL_MS`. A release the hub no longer serves (`404`) or
-// the verified log no longer shows ends the view with "not (or no longer) released".
+// platform log (everybody else sees "not enabled"): - `/support`: the active releases (`GET /v1/support/releases`),
+// read page by page as the list is scrolled, named by the newest `support.info` of each workgroup (decrypted with the
+// person's own wraps), else by their IDs; - `/support/:org/:wg`: the workgroup after verifying the org's log and
+// opening the person's keys – its access and its tasks with their titles; - `/support/:org/:wg/:task`: the conversation
+// of a task (the chat timeline of the task screens; authors named by `support.info`, else by their mark), with a write
+// release the composer (a prompt signed by the person), with a read release a line why there is none. Support has no
+// live channel: an open view reads again every `POLL_MS`. A release the hub no longer serves (`404`) or the verified
+// log no longer shows ends the view with "not (or no longer) released". Both lists stand on a page of their own with
+// nothing below them, so they have no limit of ten entries (`tests/scripts/ten-entries/scan.ts`).
 import '../../../core/i18n/lazy/support';
 import { type ReactNode, useEffect, useId, useMemo, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
@@ -216,6 +215,10 @@ export function SupportScreen() {
         rowClassName="flex flex-col gap-1 border-b border-gray-200 py-2"
         rowAttributes={releaseAttributes}
         testId="support.releases"
+        hasMore={area.nextBefore !== null}
+        loading={area.reading}
+        failed={area.status === 'error'}
+        onLoadMore={() => void loadReleases(app.tasks, true)}
       />
     </Frame>
   );

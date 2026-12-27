@@ -1178,7 +1178,7 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Command: `community delete --id`
   - State: done
 - Action: community-moderate
-  - Screen: screens/community (mute, unmute, muted users)
+  - Screen: screens/community (mute, unmute, muted users: the dialog the newest ten, `/community/mutes` every one)
   - Command: `community mutes`, `community mute|unmute --user`
   - State: done
 - Action: community-key

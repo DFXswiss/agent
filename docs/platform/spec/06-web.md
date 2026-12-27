@@ -377,6 +377,9 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
 - Route: `/o/:org/github`
   - Screen: company GitHub accounts of the organization (§8.1, KOR-47)
   - Right: org:admin
+- Route: `/community/mutes`
+  - Screen: the full list of the muted users of the community, behind "Show all {n}" of the dialog "Muted users" (`14-community.md` §6)
+  - Right: community moderator
 - Route: `/notifications`
   - Screen: notification center (§6.2)
   - Right: user
@@ -7237,7 +7240,7 @@ Results recorded in
 
 ### 12.8 Community
 
-The community screen (`/community`), its navigation entry with the unread badge, the settings section "Account" and
+The community screen (`/community`) with the full list of its muted users (`/community/mutes`), its navigation entry with the unread badge, the settings section "Account" and
 the background job are specified in `14-community.md` §6 (KOR-26, ADR-069).
 The badge shows the hub's unread count,
 the message menu the hub's actions of the message and the first-post notice the hub's `posted`; the client computes none
@@ -7255,7 +7258,7 @@ of them (`14-community.md` §4.2).
   batch (`support_grant` with the wraps of every epoch the browser holds to every person of the roster of the
   verified platform log and the `support.info` event; `support_revoke` with `rotate` and the wraps of the new epoch).
 - **Support area** (`/support`, only for a person of the support roster of the verified platform log): the releases
-  (`GET /v1/support/releases`) with the names of `support.info`, a read-only workgroup view (tasks, conversation)
+  (`GET /v1/support/releases`, 100 at a time while the list is scrolled) with the names of `support.info`, a read-only workgroup view (tasks, conversation)
   and, with a write release, the composer of an existing task.
   The view refreshes by polling (no org live channel).
 - **Members see support:** support authors as "Support <Name>", support persons in the audit view as

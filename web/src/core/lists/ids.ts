@@ -85,6 +85,7 @@ export const LIST_IDS = [
   'task.consumption',
   'task.queue',
   'community.messages',
+  'community.mutes',
   'pulls',
   // every responsible person of the open pull requests older than 24 hours of a workgroup (PR-STALE-BY-PERSON)
   'pulls.people',

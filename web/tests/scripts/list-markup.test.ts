@@ -756,10 +756,6 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
       'text and link pieces of one text (a piece per URL; chat texts at most 20 000 characters at a time, HOT-05; a ' +
       'whiteboard entry at most 64 KiB)',
   },
-  'src/ui/screens/community/MutedUsers.tsx': {
-    count: 1,
-    reason: 'users a moderator muted, each an explicit moderator action (shown to moderators only, on request)',
-  },
   'src/ui/pulls/LinkForm.tsx': {
     count: 2,
     reason:

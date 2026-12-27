@@ -7,7 +7,8 @@
 // direct messages); the name is this composer's own.
 import { useId, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { type Community, codeOf } from '../../../core/community/engine';
+import { codeOf } from '../../../core/community/codes';
+import type { Community } from '../../../core/community/engine';
 import { cleanName } from '../../../core/crypto/community';
 import { type ComposerTexts, TextComposer } from '../../composer/TextComposer';
 import { useStore } from '../../hooks/useStore';

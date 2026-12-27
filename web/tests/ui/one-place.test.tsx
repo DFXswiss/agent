@@ -68,6 +68,8 @@ const OUTSIDE: Readonly<Record<string, string>> = {
   '/o/:org/s/:session': 'a session, below its task',
   '/support/:org/:wg': 'a released workgroup, below the support page',
   '/support/:org/:wg/:task': 'a task of a released workgroup, below the support page',
+  '/community/mutes':
+    'the full list of the muted users of the community, for moderators: "Show all {n}" of its dialog "Muted users"',
   '/monitors': 'the monitors of the user (ADR-940 P4), the link "All monitors" of a task\'s monitor block',
   '/monitors/all': 'the full list of the monitors, below the page "Monitors"',
   '/github/:owner/:repo/pull/:number':
@@ -891,6 +893,11 @@ const SUB_PAGES: Readonly<
     landing: '/platform/fleet',
     module: 'src/ui/screens/platform-fleet/PlatformFleetScreen.tsx',
     own: "the VMs of one device in the hub's six groups, each a disclosure with its own windowed list",
+  },
+  // the muted users: the dialog of the community shows the newest ten
+  '/community/mutes': {
+    landing: '/community',
+    module: 'src/ui/screens/community/MutesScreen.tsx',
   },
   '/monitors/all': {
     landing: '/monitors',

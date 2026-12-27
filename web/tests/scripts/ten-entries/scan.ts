@@ -27,6 +27,10 @@ export const MOST = 10;
 /** The files whose windowed list is that of a list page, each with its reason. */
 export const LIST_PAGES: Readonly<Record<string, string>> = {
   'src/ui/calm/FullListPage.tsx': 'the shell of every list page',
+  'src/ui/screens/community/Messages.tsx': 'the conversation of the community, nothing below it',
+  'src/ui/screens/notifications/NotificationsScreen.tsx': 'the notifications of the user, a page of their own',
+  'src/ui/screens/starts/StartsScreen.tsx': 'the one tree of the starts of an organization, a page of its own',
+  'src/ui/screens/support/SupportScreen.tsx': 'the released workgroups and the tasks of one, each a page of its own',
   'src/ui/whiteboard/BoardEntries.tsx': 'the notes of a whiteboard on its own page, nothing below them',
 };
 

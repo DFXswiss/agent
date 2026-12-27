@@ -1,19 +1,19 @@
-// The support area of a DFX support person (ADR-096 section 4; route `/support`, shown only for a person of the
-// roster of the browser's verified platform log). Support never holds the org key and never opens the org's live
-// channel: everything is read by request and refreshed by polling.
+// The support area of a DFX support person (ADR-096 section 4; route `/support`, shown only for a person of the roster
+// of the browser's verified platform log). Support never holds the org key and never opens the org's live channel:
+// everything is read by request and refreshed by polling.
 //
-// - `loadReleases`: the active releases (`GET /v1/support/releases`; `404` = the hub does not know the user as support).
-// - `openOrg`: the organization's membership log (`GET /v1/orgs/{org}/log`, allowed for a person with a release in that
-//   org) verified from `seq` 0 against the verified platform log – the founder from `genesis`, as on a first visit of a
-//   member (the person holds no pin); later calls extend it – and the workgroup wraps addressed to the person
-//   (`GET /v1/wraps?scope=wg`) checked by W2 with the roster of the platform log (`checkWrap`) and opened.
-// - `pullSupport`: the newest page of a query of a released workgroup (`GET /v1/scopes/{wg}/events`), each event
-//   checked like the member's reader does (`checkEvent` with the support authors of the platform log, decertified
-//   platform devices excluded) and opened with the person's keys; an `lh` beyond the verified head re-reads the log
-//   first. The entries go to the `events` slice, so the chat timeline and the titles of the task screens read them.
-// - `selectInfo`: the names of the newest verified `support.info` of a workgroup (org, workgroup, members).
-// - `sendSupportPrompt`: a `prompt` into an existing task, signed by the person's identity (`author` = its own ID),
-//   with a `write` release (`OrgState.supportWrites` with the roster, the hub checks again).
+// - `loadReleases`: the active releases page by page (`GET /v1/support/releases`; `404` = the hub does not know the
+// user as support). - `openOrg`: the organization's membership log (`GET /v1/orgs/{org}/log`, allowed for a person with
+// a release in that org) verified from `seq` 0 against the verified platform log – the founder from `genesis`, as on a
+// first visit of a member (the person holds no pin); later calls extend it – and the workgroup wraps addressed to the
+// person (`GET /v1/wraps?scope=wg`) checked by W2 with the roster of the platform log (`checkWrap`) and opened. -
+// `pullSupport`: the newest page of a query of a released workgroup (`GET /v1/scopes/{wg}/events`), each event checked
+// like the member's reader does (`checkEvent` with the support authors of the platform log, decertified platform
+// devices excluded) and opened with the person's keys; an `lh` beyond the verified head re-reads the log first. The
+// entries go to the `events` slice, so the chat timeline and the titles of the task screens read them. - `selectInfo`:
+// the names of the newest verified `support.info` of a workgroup (org, workgroup, members). - `sendSupportPrompt`: a
+// `prompt` into an existing task, signed by the person's identity (`author` = its own ID), with a `write` release
+// (`OrgState.supportWrites` with the roster, the hub checks again).
 import { b64uDecode } from '../encoding/b64u';
 import { fromUtf8 } from '../encoding/bytes';
 import { uuid7 } from '../encoding/ids';
@@ -56,21 +56,34 @@ const isRelease = (value: unknown): value is SupportRelease =>
   Number.isSafeInteger(value.granted_seq) &&
   typeof value.granted_at === 'string';
 
-/** Loads the active releases into `support.area`; failures are recorded, never thrown. */
-export async function loadReleases(context: Context): Promise<void> {
+/** The releases of one page. */
+export const RELEASES_READ = 100;
+
+/**
+ * Loads the newest page of the active releases into `support.area`, or with `more` the next one (nothing at the end or
+ * while a read is on its way); failures are recorded, never thrown.
+ */
+export async function loadReleases(context: Context, more = false): Promise<void> {
   const { store } = context;
   const generation = store.generation;
   const known = store.getState().support.area;
-  if (known.status === 'idle') setArea(store, { status: 'loading', code: null, releases: [] });
+  if (more && (known.nextBefore === null || known.reading)) return;
+  const read = known.read + 1;
+  setArea(store, { ...known, status: known.status === 'idle' ? 'loading' : known.status, read, reading: true });
+  const current = () => store.generation === generation && store.getState().support.area.read === read;
   try {
-    const body = await context.client.request('GET', '/v1/support/releases');
+    const from = more ? `&before=${encodeURIComponent(known.nextBefore!)}` : '';
+    const body = await context.client.request('GET', `/v1/support/releases?limit=${RELEASES_READ}${from}`);
     if (!isRecord(body) || !Array.isArray(body.releases) || !body.releases.every(isRelease))
       throw new HubError('unavailable', 200);
-    if (store.generation === generation) setArea(store, { status: 'ready', code: null, releases: body.releases });
+    if (!current()) return;
+    const nextBefore = typeof body.next_before === 'string' ? body.next_before : null;
+    const releases = more ? [...known.releases, ...body.releases] : body.releases;
+    setArea(store, { status: 'ready', code: null, releases, nextBefore, read, reading: false });
   } catch (error) {
-    if (store.generation !== generation) return;
+    if (!current()) return;
     const none = error instanceof HubError && error.code === 'not_found';
-    setArea(store, { status: none ? 'none' : 'error', code: sendErrorCode(error), releases: known.releases });
+    setArea(store, { ...known, status: none ? 'none' : 'error', code: sendErrorCode(error), read, reading: false });
   }
 }
 

@@ -3,7 +3,8 @@
 // sheet before it runs; no menu without actions. Failures are shown through the error catalog; a mute ends with a
 // notice on the screen.
 import { useState } from 'react';
-import { type Community, codeOf } from '../../../core/community/engine';
+import { codeOf } from '../../../core/community/codes';
+import type { Community } from '../../../core/community/engine';
 import type { CommunityMessage, MessageAction } from '../../../core/store/slices/community';
 import { useI18n } from '../../i18n';
 import { DialogActions, Sheet } from '../../responsive/Sheet';
