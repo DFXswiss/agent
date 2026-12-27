@@ -25,7 +25,7 @@ and a `checking` one ten seconds more, before it printed anything.
 - Migration `20261212090638_pr_link_open`: the partial index `pr_link_open` of the rows without an outcome in the order
   of the list.
   `tests/platform/hub/contexts/test_pr_links_timing.py` (marked `timing`) holds the whole open list of a
-  workgroup of 6000 links with 400 open ones to 100 ms at the 95th percentile.
+  workgroup of 6000 links with 400 open ones to 100 ms in every request (since #3334, before at the 95th percentile).
 - Measured on a work VM (4 CPU, PostgreSQL 16, in-process hub, 6000 links of which 400 open): every link page by page
   (what the clients read before) p50 325.8 ms / p95 360.0 ms; the open list p50 20.7 ms / p95 26.9 ms; the query
   itself 0.56 ms on `pr_link_open`.
