@@ -2851,6 +2851,9 @@
     "src/agent_platform/follow.py": [
       "tests/platform/tool/test_follow.py"
     ],
+    "src/agent_platform/mission.py": [
+      "tests/platform/tool/test_mission.py"
+    ],
     "src/agent_platform/missionclaim.py": [
       "tests/platform/tool/test_missionclaim.py",
       "tests/platform/tool/test_ci_start.py",

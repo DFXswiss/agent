@@ -15,6 +15,7 @@ parts (notices, eligibility, request chains) are ADR-035.
 2. **Author**: browser writes and rotations must be authored by the owner; device writes by the writing device.
 3. **Record ID** stays the same across versions and rotations (`request_invalid` `/record/header/id` resp.
    `/records`); a new record with an ID used by any other record is `409 id_conflict`.
+   A new document of the mission of a user's orchestrators is refused the same way for the ID of a deleted record of the user (03-api.md §4.8).
 4. **Idempotent retry**: a `PUT` of the exact stored bytes returns the stored version without a second audit row
    (the response schema has no `replayed` flag).
 5. **Delete** of a missing record is `404 not_found` (clients treat it as done); the delete leaves no row and no bytes
