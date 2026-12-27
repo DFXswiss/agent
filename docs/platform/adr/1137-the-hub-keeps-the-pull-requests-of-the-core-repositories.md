@@ -285,7 +285,7 @@ Amended 2026-12-22 by decision D-2 of ADR-1316: for a named link of another repo
 ### 7. The read: one indexed query, below 100 ms
 
 - `GET /v1/orgs/{org}/pulls/summary`: per core repository and in total the counts `open`, `draft`, `conflict`, `red`, `merge_ready`, `superseded`, `release`, `open_issues`, the CI of the listed branches, `read_at`, `read_error` and the reader's state.
-- `GET /v1/orgs/{org}/pulls?repo=&state=&class=&mergeable=&merge_ready=&release=&author=&task=none`: the pull requests with every field of section 4 and their task.
+- `GET /v1/orgs/{org}/pulls?repo=&state=&class=&mergeable=&merge_ready=&release=&author=&task=none`: the pull requests with every field of section 4 and their task; with `repo` and `counted_as` those of a count of [ADR-2895](2895-the-overview-page-of-a-github-owner.md).
 - `GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}`: one pull request with its checks and review comments.
 - `GET /v1/orgs/{org}/pulls/changes?since=&after=`: the change feed of `hub.core_pull_change`, 1000 per page.
 - Right: member of the organization; the counts and lists are computed by the hub from columns written at write time (class, `counted`, `merge_ready`, `ci`, `mergeable`), so a read is one statement over at most a few thousand rows.
