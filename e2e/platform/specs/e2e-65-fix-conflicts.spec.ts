@@ -107,7 +107,7 @@ const instruction = (repo: string, number: number): string =>
     "5. Run the targeted tests of the files the merge changed, as far as the repository's rules allow them before a review, and fix what the merge broke before you commit.",
     "6. Call github.commit with merge: true on the pull request's branch, then github.push of that commit to the same branch.",
     "7. The merge commit is a new head: repeat the reviews the repository's rules require for it (a new Review 1 comment for the new head before any CI of it), as for every new head.",
-    '8. Never merge, close or force-push the pull request; decide a resolution you are unsure of consistent with both sides and the repository, record it in the pull request and go on; ask with human.question and the reason order_conflict only when it would change the core the person decided.',
+    '8. Never merge, close or force-push the pull request; decide a resolution you are unsure of consistent with both sides and the repository, record it in the pull request and go on; only what would change the core the person decided is an open step of that person (person.request, reason order_conflict).',
     '9. Then go back to the work you were doing before this instruction.',
   ].join('\n');
 

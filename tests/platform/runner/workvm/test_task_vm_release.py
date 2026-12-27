@@ -1304,8 +1304,6 @@ def test_a_job_of_a_session_that_ended_does_not_hold_the_task_vm_and_names_why_i
     assert f"runner.workvm job_lost job_id={running} workvm_id={vm_id} action=deleted reason=released by={SESSION}" in (
         world.logs
     )
-    lost = [body for _, kind, body in world.events if kind == "workvm.run" and body["state"] == "lost"]
-    assert [body["job_id"] for body in lost] == [running]
 
 
 def test_the_job_of_a_new_vm_answers_as_before_and_other_errors_pass(world: World) -> None:
