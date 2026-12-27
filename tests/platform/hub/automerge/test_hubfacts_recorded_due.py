@@ -77,9 +77,9 @@ def test_the_record_s_probe_reads_its_unique_index(scene: Scene, owner: psycopg.
     status, body = setting(scene.checkpoints, "off")
     assert status == 200, body
     _record(scene, HEAD, 1)
-    # the records of 400 earlier heads of the same pull request, analysed: an index that leads with the pull request alone
-    # (`pull_record_by_pull`) reads all of them, so only an index with the head is cheap. With one record per pull
-    # request both cost the same, and the planner took either
+    # the records of 400 earlier heads of the same pull request, analysed: an index that leads with the pull request
+    # alone (`pull_record_by_pull`) reads all of them, so only an index with the head is cheap. With one record per
+    # pull request both cost the same, and the planner took either
     scene.desk.execute(
         "INSERT INTO hub.pull_record (id, org_id, wg_id, repo_id, number, kind, head_sha, session_id, task_id, at, run,"
         " passes, models, blockers, todos, hints) SELECT gen_random_uuid(), %s, %s, %s, %s, 'review',"
