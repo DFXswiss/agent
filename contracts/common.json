@@ -1625,6 +1625,7 @@
     "capacity_served": {
       "$ref": "#/$defs/capacity",
       "description": "the capacity of a device in an API answer: capacity without the counters of VM slots and the two limits an older runner still sends in its heartbeat (contracts/changes/VM-SLOTS.md); the hub drops them",
+      "type": "object",
       "propertyNames": {
         "type": "string",
         "not": {
@@ -1635,6 +1636,9 @@
             "vms_max"
           ]
         }
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/count"
       }
     },
     "load_pct": {
