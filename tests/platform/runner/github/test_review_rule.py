@@ -17,6 +17,7 @@ from agent_cli.a38_errors import GuardError
 from agent_runner.github import approval_policy, review_rule
 from agent_runner.github.a38 import Transient
 from agent_runner.github.client import GitHubError
+from agent_runner.github.quota import ResponseCache
 
 REPO = "octo-org/hello"
 HEAD = "a" * 40
@@ -243,8 +244,10 @@ class FakeGitHub:
     """GitHub as the rule reads it: the repository and its trusted files by path; anything else is GitHub's 404."""
 
     api_url = "https://api.github.com"
+    cache_key = "key"
 
     def __init__(self, files: dict[str, Any] | None = None, repo: Any = None) -> None:
+        self.cache = ResponseCache()
         self.files = files or {}
         self.repo = repo if repo is not None else {"default_branch": "main"}
         self.calls: list[str] = []

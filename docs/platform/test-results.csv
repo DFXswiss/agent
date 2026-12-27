@@ -35,7 +35,7 @@ hub/autofix,2026-12-26T23:47:23Z,151.511,4,fail,2027-01-10T00:00:00Z
 
 hub/automation,2026-12-25T00:17:37Z,125.786,4,pass,
 
-hub/automerge,2026-12-26T22:42:19Z,284.373,2,pass,
+hub/automerge,2026-12-27T01:52:29Z,388.140,4,pass,
 
 hub/automerge: decided and handover reports,2026-12-25T02:23:28Z,126.377,4,pass,
 
@@ -183,7 +183,7 @@ hub/platform,2026-12-26T21:18:22Z,114.093,4,pass,
 
 hub/profiles and reports,2026-12-26T20:20:24Z,169.956,2,pass,
 
-hub/pull request flow,2026-12-26T22:34:10Z,130.488,2,pass,
+hub/pull request flow,2026-12-27T01:30:02Z,233.976,4,pass,
 
 hub/pulls,2026-12-26T21:19:06Z,284.063,2,fail,2027-01-10T00:00:00Z
 
@@ -319,7 +319,7 @@ runner/github: commits and checkouts,2026-12-26T21:30:46Z,166.585,4,pass,
 
 runner/github: merges,2026-12-27T00:13:15Z,132.164,4,pass,
 
-runner/github: pull requests and reviews,2026-12-26T22:05:36Z,60.876,2,pass,
+runner/github: pull requests and reviews,2026-12-27T01:59:46Z,131.832,4,pass,
 
 runner/github: quota and budgets,2026-12-26T21:30:17Z,115.875,4,pass,
 
