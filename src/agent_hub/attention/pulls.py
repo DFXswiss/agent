@@ -324,7 +324,7 @@ def _outside_request(column: str) -> str:
 def _columns() -> dict[str, str]:
     """The columns of the statement after `coordinated` (`_query`) by the names `_pull`, `_outside` and `_settled` read
     them with."""
-    from agent_hub.automerge import holds, orders  # noqa: PLC0415 - the automerge area reaches this package
+    from agent_hub.automerge import holds, mergerules, orders  # noqa: PLC0415 - the automerge area reaches this package
     from agent_hub.mergepolicy.engine import HEAD_BLOCKERS  # noqa: PLC0415 - as above
     from agent_hub.merging.requests import off_at  # noqa: PLC0415 - as above
     from agent_hub.pulls import review_source  # noqa: PLC0415 - as above
@@ -351,7 +351,7 @@ def _columns() -> dict[str, str]:
         "blockers": HEAD_BLOCKERS,
         "changes": "p.review_decision = 'CHANGES_REQUESTED'",
         "labels": "p.labels",
-        "repo": "r.full_name",
+        "follows": mergerules.FACT,
         "base": "p.base",
         # the decision on the newest state of the row (`agent_hub.merging.conditions.PULL`, `outdated`)
         "verdict": f"CASE WHEN {decided} AND d.verdict NOT IN ('unknown', 'ended') THEN d.verdict END",
@@ -445,7 +445,7 @@ def _hub_merges(row: Mapping[str, Any]) -> bool:
 
 def _pull(row: Mapping[str, Any]) -> Pull:
     """The `Pull` of a row of the statement."""
-    from agent_hub.automerge import holds, selfmerge  # noqa: PLC0415 - the automerge area reaches this package
+    from agent_hub.automerge import holds, mergerules, selfmerge  # noqa: PLC0415 - automerge reaches this package
 
     if not row["kept"]:
         return Pull(kept=False)
@@ -479,7 +479,7 @@ def _pull(row: Mapping[str, Any]) -> Pull:
         | merge_known,
         hub_merges=_hub_merges(row),
         attempt=_attempt(row["attempt"]),
-        review2_after=selfmerge.review2_after(str(row["repo"]), str(row["base"])),
+        review2_after=selfmerge.review2_after({mergerules.KEY: row["follows"]}, str(row["base"])),
         late=row["late"],
     )
 

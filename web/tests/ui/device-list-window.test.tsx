@@ -1,11 +1,12 @@
 // The window of the device list (ADR-086 section 1, "Weight, not only rows"): its rows are heavy cards, so it renders at
 // most `DEVICE_MAX_ROWS`, fewer than the 200 of a table, however often the window moves (KOR-35, page budget 6 000).
-import { fireEvent, render, screen } from '@testing-library/react';
+import { render, screen } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import { createI18n } from '../../src/core/i18n';
 import { I18nProvider } from '../../src/ui/i18n';
 import { DEVICE_MAX_ROWS, DeviceList, type DeviceListRow } from '../../src/ui/screens/devices/DevicesScreen';
 import { PAGE } from '../../src/ui/screens/members/lists';
+import { readOn } from './reach';
 
 /** `count` light rows of the list ("No VMs" below a device), enough to move the window past its largest size. */
 const rows = (count: number): DeviceListRow[] =>
@@ -33,7 +34,7 @@ describe('the device list', () => {
     // end of the list only the way back up is left
     let moves = 0;
     while (screen.queryByTestId('devices.list.older') !== null && moves < 10) {
-      fireEvent.click(screen.getByTestId('devices.list.older'));
+      readOn('devices.list');
       moves += 1;
       expect(Number(list.getAttribute('data-shown'))).toBeLessThanOrEqual(DEVICE_MAX_ROWS);
     }

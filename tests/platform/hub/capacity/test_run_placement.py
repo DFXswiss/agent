@@ -22,7 +22,7 @@ from agent_hub.errors import HubError
 from agent_hub.runplace import store
 from agent_hub.scheduler import diskroom
 from tests.platform.hub.capacity.test_moves import ROOM, Moves
-from tests.platform.hub.capacity.test_work_start import PATH
+from tests.platform.hub.capacity.test_work_start import PATH, judged
 from tests.platform.hub.capacity.test_work_start_disk import rollout
 from tests.platform.hub.device.support import Fleet, org_device_scene
 from tests.platform.hub.orgs.support import Actor, World, new_id
@@ -1190,7 +1190,7 @@ def test_two_runs_judged_at_once_on_a_disk_for_one_place_one(scene: Moves, monke
 
     def start(index: int) -> dict[str, Any]:
         barrier.wait(timeout=5)
-        return dict(poll(scene, sessions[index], ops[index], index + 1).json())
+        return judged(lambda: dict(poll(scene, sessions[index], ops[index], index + 1).json()))
 
     with ThreadPoolExecutor(max_workers=2) as workers:
         answers = list(workers.map(start, range(2)))

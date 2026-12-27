@@ -15,11 +15,12 @@ While the switch is on:
 - **At once** (the same decision): the reviews of exactly the head say that the work is finished, so neither a session
   that still works nor a prompt that waits for its delivery holds the draft or the merge. A new commit starts the
   conditions anew, since both reviews name exactly one head.
-- **Review 2 follows the merge** where the owner decided so (`REVIEW2_AFTER`, `review2_after`; ADR-1153, amendments of
-  2026-12-24 and 2026-12-27): a pull request into `develop` of DFXswiss/agent merges once Review 1 is clean and the
-  light checks are green at its head, also while Review 2 still runs. As soon as any review of the head records a merge
-  blocker it holds Ready and the merge (`conditions.review2_holds`, `agent_hub.merging.executor`). The merge leaves the
-  obligation of ADR-1153 decision 4 (`agent_hub.tasks.obligations`) on the task until Review 2 exists.
+- **Review 2 follows the merge** where the organization's setting for the repository and the base says so
+  (`review2_after`, `agent_hub.automerge.mergerules`; ADR-1153, amendments of 2026-12-24, 2026-12-26 and 2026-12-27):
+  such a pull request merges once Review 1 is clean and the light checks are green at its head, also while Review 2
+  still runs. As soon as any review of the head records a merge blocker it holds Ready and the merge
+  (`conditions.review2_holds`, `agent_hub.merging.executor`). The merge leaves the obligation of ADR-1153 decision 4
+  (`agent_hub.tasks.obligations`) on the task until Review 2 exists.
 
 What holds a merge back stays as it is: a person's draft hold, the setting `off` of a link, the merge freeze, the
 workgroup's switch and every condition of `conditions.CHECKS` but the class.
@@ -30,8 +31,10 @@ workgroup's switch and every condition of `conditions.CHECKS` but the class.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from typing import Any
 
+from agent_hub.automerge import mergerules
 from agent_hub.features import HUB_SELF_MERGE
 
 _BOUND = [False]
@@ -48,12 +51,8 @@ def on() -> bool:
     return _BOUND[0]
 
 
-REVIEW2_AFTER = frozenset({("dfxswiss/agent", "develop")})
-"""The repositories (in lower case, GitHub's names have no case) and bases whose Review 2 follows the merge (ADR-1153,
-amendment of 2026-12-24)."""
-
-
-def review2_after(repo: str, base: str) -> bool:
-    """Whether Review 2 follows the hub's merge of a pull request of `repo` into `base` (module docstring): only while
-    the switch is on."""
-    return on() and (repo.lower(), base) in REVIEW2_AFTER
+def review2_after(facts: Mapping[str, Any] | None, base: str) -> bool:
+    """Whether Review 2 follows the hub's merge of a pull request into `base` (module docstring), by the setting as the
+    statement that read its kept `facts` found it (`holds.FACTS`, `mergerules.FACT`): only while the switch is on, and
+    never without facts."""
+    return on() and mergerules.follows(facts, base)

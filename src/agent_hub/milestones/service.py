@@ -50,7 +50,7 @@ import psycopg
 from agent_hub.audit.chain import AUDIT_LOCK, AuditRow, DetailValue, append_audit
 from agent_hub.audit.recorder import unchanged
 from agent_hub.contexts.store import tag_link, tag_links
-from agent_hub.crypto.encoding import b64u_decode, b64u_encode, canonical, format_time
+from agent_hub.crypto.encoding import MAX_SAFE_INTEGER, b64u_decode, b64u_encode, canonical, format_time
 from agent_hub.crypto.errors import CryptoError
 from agent_hub.db.pool import transaction
 from agent_hub.errors import HubError
@@ -351,20 +351,27 @@ _LINK_COUNTS = (
 )
 """`_PR_COUNTS` from the link rows, by the rule of `hub.milestone_pr_state`, and the rows whose kept state differs: one
 lookup of each primary key per pull request (`LIMIT 1`), whatever the planner expects."""
+WHOLE_LINK = UUID(int=0)
+"""The `milestone_id` of a mark for every row of a link (migration `20261227075200_milestone_link_bound`): a write of
+the link corrects at most 100 of them."""
 _ENDED_COUNTS = (
     "SELECT milestone_id, state, count(*) FROM ("
-    "SELECT m.milestone_id, CASE WHEN c.link_id IS NULL THEN m.state ELSE COALESCE(("
+    "SELECT m.milestone_id, CASE WHEN c.link_id IS NULL AND a.tag IS NULL THEN m.state ELSE COALESCE(("
     "SELECT CASE WHEN l.outcome = 'merged' THEN 'merged' ELSE COALESCE((SELECT w.state FROM hub.pr_link_watch w"
     " WHERE w.wg_id = m.wg_id AND w.epoch = m.epoch AND w.tag = m.tag AND w.state IN ('merged', 'closed')),"
     " l.outcome, 'open') END FROM hub.pr_link l"
     " WHERE l.wg_id = m.wg_id AND l.epoch = m.epoch AND l.tag = m.tag), 'missing') END AS state"
     " FROM hub.milestone_pr m LEFT JOIN (SELECT DISTINCT link_id FROM hub.milestone_pr_check"
     " WHERE milestone_id = ANY(%(ids)s)) AS c ON c.link_id = m.id"
+    " LEFT JOIN (SELECT DISTINCT p.wg_id, p.epoch, p.tag FROM hub.milestone_pr_check k"
+    " JOIN hub.milestone_pr p ON p.id = k.link_id WHERE k.milestone_id = %(whole)s) AS a"
+    " ON a.wg_id = m.wg_id AND a.epoch = m.epoch AND a.tag = m.tag"
     " WHERE m.milestone_id = ANY(%(ids)s) AND m.ended_at IS NULL) AS linked GROUP BY milestone_id, state"
 )
-"""`_PR_COUNTS` with the state of a marked row read from its link rows, by the rule of `hub.milestone_pr_state`: at most
-one lookup of each primary key per marked row. One statement, so one snapshot: a mark it does not see was removed in the
-transaction that corrected the kept state, or later."""
+"""`_PR_COUNTS` with the state of a marked row, or of one whose link is marked as a whole (`WHOLE_LINK`), read from its
+link rows, by the rule of `hub.milestone_pr_state`: at most one lookup of each primary key per marked row. One
+statement, so one snapshot: a mark it does not see was removed in the transaction that corrected the kept state, or
+later."""
 _PLAIN = "SET LOCAL jit = off; SET LOCAL max_parallel_workers_per_gather = 0"
 """Run before `_ENDED_COUNTS`, in the read's transaction (`SET LOCAL` ends with it): with a page of marked rows the
 planner's estimate passes `jit_above_cost` and asks for a parallel worker. On one core the first six ended lists of a
@@ -409,7 +416,8 @@ def ended_counts(connection: Connection, ids: list[UUID]) -> PrCounts:
     `hub.milestone_pr_check`, whose kept state can be wrong (the migration's head)."""
     prs: PrCounts = {milestone: {} for milestone in ids}
     connection.execute(_PLAIN)
-    for milestone, state, count in connection.execute(_ENDED_COUNTS, {"ids": ids}).fetchall():
+    given = {"ids": ids, "whole": WHOLE_LINK}
+    for milestone, state, count in connection.execute(_ENDED_COUNTS, given).fetchall():
         prs[milestone][state] = count
     return prs
 
@@ -648,14 +656,18 @@ def _cursor_data(text: str) -> Any:
 
 
 def _cursor(at: datetime, milestone_id: UUID) -> str:
-    return b64u_encode(canonical({"at": (at - _EPOCH) // timedelta(microseconds=1), "id": str(milestone_id)}))
+    """The cursor of a time and an ID. A target after the year 2255 is more microseconds than canonical JSON has
+    integers for: its cursor holds them as text."""
+    micros = (at - _EPOCH) // timedelta(microseconds=1)
+    held = micros if micros <= MAX_SAFE_INTEGER else str(micros)
+    return b64u_encode(canonical({"at": held, "id": str(milestone_id)}))
 
 
 def decode_cursor(text: str) -> tuple[datetime, UUID]:
     """`(time, id)` of a cursor `_cursor` made; anything else is `400 request_invalid` at `/cursor`."""
     try:
         data = _cursor_data(text)
-        at, milestone = _EPOCH + timedelta(microseconds=data["at"]), UUID(data["id"])
+        at, milestone = _EPOCH + timedelta(microseconds=int(data["at"])), UUID(data["id"])
         if _cursor(at, milestone) == text:
             return at, milestone
     except (CryptoError, ValueError, TypeError, KeyError, OverflowError, AttributeError):
@@ -675,10 +687,11 @@ class Query:
     cursor: str | None = None
 
 
-def _scope_filter(connection: Connection, user: UUID, org_id: UUID, query: Query) -> tuple[str, list[object]]:
-    """The SQL condition of the milestones the user reads within the filters (a filter the user cannot read is
-    `404 not_found`)."""
-    wgs = _readable_wgs(connection, user, org_id)
+def _scope_filter(
+    connection: Connection, org_id: UUID, user: UUID, wgs: set[UUID], query: Query
+) -> tuple[str, list[object]]:
+    """The SQL condition of the milestones the user, who reads the workgroups `wgs`, reads within the filters (a filter
+    the user cannot read is `404 not_found`)."""
     where, params = "m.org_id = %s AND (m.wg_id IS NULL OR m.wg_id = ANY(%s))", [org_id, list(wgs)]
     if query.wg_id is not None:
         if query.wg_id not in wgs:
@@ -701,6 +714,27 @@ _ENDED = "(m.reached_at IS NOT NULL OR m.cancelled_at IS NOT NULL)"
 _M_COLUMNS = ", ".join(f"m.{name}" for name in _COLUMNS.split(", "))
 
 
+def _ended_page(after: bool) -> str:
+    """The page of the ended milestones (with `after`, behind a cursor): the newest ones of each workgroup of `wgs` and
+    of the organization itself, each read in the order of its own index (`milestone_ended_wg`, `milestone_ended_org`),
+    and of these the newest. So a reader of few workgroups never walks over the milestones of the others."""
+    where = _ENDED
+    if after:
+        where += " AND (m.updated_at, m.id) < (%(at)s, %(id)s)"
+    newest = "ORDER BY m.updated_at DESC, m.id DESC LIMIT %(limit)s"
+    return (
+        f"SELECT {_M_COLUMNS} FROM (SELECT m.id FROM ("
+        "(SELECT m.id, m.updated_at FROM hub.milestone m WHERE m.org_id = %(org)s AND m.wg_id IS NULL"
+        f" AND {where} {newest})"
+        " UNION ALL SELECT f.id, f.updated_at FROM unnest(%(wgs)s::uuid[]) AS w (id) CROSS JOIN LATERAL ("
+        f"SELECT m.id, m.updated_at FROM hub.milestone m WHERE m.wg_id = w.id AND {where} {newest}) AS f"
+        f") AS m {newest}) AS p JOIN hub.milestone m ON m.id = p.id ORDER BY m.updated_at DESC, m.id DESC"
+    )
+
+
+_ENDED_FIRST, _ENDED_AFTER = _ended_page(after=False), _ended_page(after=True)
+
+
 def states_of(connection: Connection, rows: Sequence[Row], now: datetime) -> dict[UUID, rule.State]:
     """The state of each milestone of `rows` at `now`."""
     found = inputs(connection, [row.id for row in rows])
@@ -716,8 +750,10 @@ def list_milestones(connection: Connection, user: UUID, org_id: UUID, query: Que
     client counts. The open ones are read once, at most `OPEN_MAX`: their states make the counts, the
     filter `status` and the page (`counted`: from counted rows, not from the pull requests themselves). The ended ones
     of a page, at most `PAGE_MAX`, are counted the same way, a marked pull request from its link rows
-    (`ended_counts`)."""
-    where, params = _scope_filter(connection, user, org_id, query)
+    (`ended_counts`). Without a filter they are read per workgroup (`_ended_page`); a workgroup or a task selects
+    by an index of its own."""
+    wgs = _readable_wgs(connection, user, org_id)
+    where, params = _scope_filter(connection, org_id, user, wgs, query)
     after = None if query.cursor is None else decode_cursor(query.cursor)
     open_rows = [
         Row(*found)
@@ -737,6 +773,11 @@ def list_milestones(connection: Connection, user: UUID, org_id: UUID, query: Que
             if (query.status is None or states[row.id].state == query.status)
             and (after is None or (row.due_at, row.id) > after)
         ]
+    elif query.wg_id is None and query.task_id is None:
+        at, last_id = (None, None) if after is None else after
+        given = {"org": org_id, "wgs": list(wgs), "limit": query.limit + 1, "at": at, "id": last_id}
+        page_query = _ENDED_FIRST if after is None else _ENDED_AFTER
+        found_rows = [Row(*found) for found in connection.execute(page_query, given)]
     else:
         page_where = f"{where} AND {_ENDED}"
         if after is not None:
@@ -1492,13 +1533,22 @@ _REPAIR = (
     " OFFSET 0) AS l WHERE m.id = l.id AND m.state <> l.state"
 )
 """After `_FREE`, a statement of its own: it sees what the holders before it committed."""
-_MARKS = "SELECT id, link_id FROM hub.milestone_pr_check WHERE id > %s ORDER BY id LIMIT %s"
+_MARKS = "SELECT id, link_id FROM hub.milestone_pr_check WHERE id > %s AND milestone_id <> %s ORDER BY id LIMIT %s"
 _CHECKED = (
     "DELETE FROM hub.milestone_pr_check c WHERE c.id = ANY(%s::bigint[]) AND c.marked_at < clock_timestamp() - %s"
     " AND (c.link_id = ANY(%s::uuid[]) OR NOT EXISTS (SELECT 1 FROM hub.milestone_pr m WHERE m.id = c.link_id"
     " AND m.ended_at IS NULL))"
 )
 """The old marks of the rows checked in this transaction, and of rows that ended since."""
+_WHOLE_MARKS = (
+    "SELECT p.wg_id, p.epoch, p.tag, array_agg(c.id) FROM hub.milestone_pr_check c"
+    " JOIN hub.milestone_pr p ON p.id = c.link_id WHERE c.milestone_id = %s GROUP BY p.wg_id, p.epoch, p.tag"
+)
+"""The links marked as a whole, each with its marks."""
+_LINKED = (
+    "SELECT id FROM hub.milestone_pr WHERE wg_id = %s AND epoch = %s AND tag = %s AND ended_at IS NULL AND id > %s"
+    " ORDER BY id LIMIT %s"
+)
 _LAST_STATES = (
     "SELECT m.id, (SELECT t.state FROM hub.milestone_transition t WHERE t.milestone_id = m.id ORDER BY t.seq DESC"
     " LIMIT 1) FROM unnest(%s::uuid[]) AS m (id)"
@@ -1514,18 +1564,41 @@ def _repair(connection: Connection, ids: list[UUID]) -> list[UUID]:
 
 def recheck(pool: Any, sleep: Callable[[float], None] = pause) -> None:
     """Correct every marked row (`hub.milestone_pr_check`, the migration's head), of ended milestones too, and remove
-    the marks older than `MARK_AGE`; a row held at that moment keeps its mark. `REPAIR_PAGE` marks per transaction."""
+    the marks older than `MARK_AGE`; a row held at that moment keeps its mark. `REPAIR_PAGE` marks per transaction.
+    Then the links marked as a whole (`_recheck_links`)."""
     after = 0
     while True:
         with transaction(pool) as connection:
-            marks = connection.execute(_MARKS, (after, REPAIR_PAGE)).fetchall()
+            marks = connection.execute(_MARKS, (after, WHOLE_LINK, REPAIR_PAGE)).fetchall()
             if marks:
                 free = _repair(connection, [link for _, link in marks])
                 connection.execute(_CHECKED, ([mark for mark, _ in marks], MARK_AGE, free))
         if len(marks) < REPAIR_PAGE:
-            return
+            break
         after = marks[-1][0]
         sleep(PAUSE_SECONDS)
+    _recheck_links(pool, sleep)
+
+
+def _recheck_links(pool: Any, sleep: Callable[[float], None]) -> None:
+    """Correct every row of a link marked as a whole (`WHOLE_LINK`), `REPAIR_PAGE` per transaction. The last one removes
+    the marks read before the first: their writers have committed, so every page saw their link rows, and a later
+    write set a mark of its own. A row held in between keeps them for the next pass."""
+    with pool.connection() as connection:
+        marked = connection.execute(_WHOLE_MARKS, (WHOLE_LINK,)).fetchall()
+    for wg_id, epoch, tag, marks in marked:
+        after, held, more = UUID(int=0), False, True
+        while more:
+            sleep(PAUSE_SECONDS)
+            with transaction(pool) as connection:
+                found = connection.execute(_LINKED, (wg_id, epoch, tag, after, REPAIR_PAGE)).fetchall()
+                ids = [row[0] for row in found]
+                held = len(_repair(connection, ids)) < len(ids) or held
+                more = len(ids) == REPAIR_PAGE
+                if more:
+                    after = ids[-1]
+                elif not held:
+                    connection.execute("DELETE FROM hub.milestone_pr_check WHERE id = ANY(%s::bigint[])", (marks,))
 
 
 def evaluate_open(pool: Any, now: Callable[[], datetime], sleep: Callable[[float], None] = pause) -> int:
