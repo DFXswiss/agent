@@ -407,8 +407,10 @@ Size limits from `04-crypto.md` E8.
   - The trigger takes the figures of the row from `usage_counter`, `charge` and `operation` when a session is inserted or its ID changes, and the same statement deletes the changes of it that wait (#3000, hub migration `20261226190500_session_figure_identity`); so a session that comes back has its figures again.
   - A session that is deleted or takes another ID waits for a running step of the fold, by the fold's advisory lock (hub migration `20261227042814_session_figure_waiting`); no other write does, and the hub makes neither.
   - Its figures change only by `hub.session_figure_fold(rows)` (owner's rights, an advisory lock), which the job `analysis.session_figures` calls every 10 s in steps of at most 1000 delta rows.
-    It leaves the changes of a session without a row until that row is there (`20261227042814_session_figure_waiting`), and those of a session whose row another transaction holds until the next pass, so it waits for no writer; the changes of the other sessions go on.
-    A step looks at no more than 20 times its number of changes, so its time has a bound (`20261227073010_session_figure_locked`).
+    It leaves the changes of a session without a row until that row is there (`20261227042814_session_figure_waiting`), and those of a session whose row another transaction holds until a later pass, so it waits for no writer.
+    A step looks at the first 20,000 waiting changes of sessions with a row (20 times its number of changes) and takes up to 1000 of sessions no other transaction holds (`20261227073010_session_figure_locked`).
+    So when changes of held sessions fill these 20,000, or nearly, the changes behind them wait for a later pass, at the latest one after that transaction ended; every read adds the waiting changes, so the figures are right meanwhile.
+    The changes of sessions without a row do not count among the 20,000, so a step takes longer the more of them lie in front; no code of the hub deletes a session.
   - Writer gets `SELECT` only; derived, so no export carries it (`agent_hub.backup.tables.EXCLUDED`) and the triggers fill it again in a restore.
   - Notes: `GET /v1/device/workgroups/{wg}/usage` reads its figures from it (`agent_hub.analysis.figures`).
 - Table: `session_figure_delta` (V54, #2866, hub migration `20261226123000_session_figures`)
