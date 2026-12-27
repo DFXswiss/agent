@@ -408,11 +408,17 @@ def executor(body: Body, *, not_found: str = "not_found") -> Callable[[Operation
                 raise failure(error) from None
             refused = _refused(client, ctx, error)
             if refused is not None:
-                raise refused from None
+                try:
+                    raise refused from None
+                finally:  # no cycle with its traceback (`GitHubClient._ask`)
+                    del refused
             failed = failure(error, not_found=not_found)
             if failed.message is not None and failed.message.startswith(REFUSED + ":"):
                 ctx.context.log.write(refused_line(ctx, error))
-            raise failed from None
+            try:
+                raise failed from None
+            finally:
+                del failed
 
     return run
 

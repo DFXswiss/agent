@@ -562,6 +562,8 @@ export function WindowedList<T>(props: WindowedListProps<T>) {
   if (n === 0 && !reads) return <>{props.empty ?? null}</>;
 
   const reading = loading && range.older === 0;
+  /** The failed read is all that is left at the older end. */
+  const ended = failed && range.older === 0;
   const retryNote = (
     <>
       <span className="px-4 text-red-800">{t('lists.failed')}</span>
@@ -610,10 +612,10 @@ export function WindowedList<T>(props: WindowedListProps<T>) {
     <div
       ref={olderRef}
       className={END}
-      // a stop of the Tab key (module comment); after a failed read "Try again" is the stop
-      tabIndex={failed ? -1 : 0}
-      role={failed ? undefined : 'group'}
-      aria-label={failed ? undefined : t('lists.loading')}
+      // a stop of the Tab key (module comment); after a failed read "Try again" is the stop, once no loaded row waits
+      tabIndex={ended ? -1 : 0}
+      role={ended ? undefined : 'group'}
+      aria-label={ended ? undefined : t('lists.loading')}
       onFocus={(event) => {
         if (event.target !== event.currentTarget) return;
         waits.current ??= new Set(shownKeys);
@@ -626,7 +628,7 @@ export function WindowedList<T>(props: WindowedListProps<T>) {
       data-list-end="older"
       data-testid={id('older')}
     >
-      {failed && range.older === 0 && retryNote}
+      {ended && retryNote}
       {reading && <span className="inline-flex min-h-11 items-center px-4">{t('lists.loading')}</span>}
     </div>
   );

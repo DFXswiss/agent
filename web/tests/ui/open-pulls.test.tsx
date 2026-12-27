@@ -443,6 +443,21 @@ describe('the page "Open pull requests"', () => {
     expect(splitRepo('x/')).toEqual({ owner: '', name: 'x/' });
   });
 
+  it('names a repository without an owner as plain text on both pages, because it has no page of its own', async () => {
+    const t = await taskWorld();
+    serveCounts(t, () => ({ repos: [{ repo: 'noslash', open: 2 }], total: 2, uncounted: 0 }));
+    const { router } = mount(t, PAGES, `/o/${t.org}/pulls`);
+    const table = await screen.findByTestId('open-pulls.table');
+    expect(within(table).getByTestId('open-pulls.name')).toHaveTextContent(/^noslash$/);
+    expect(within(table).queryAllByRole('link')).toEqual([]);
+    await act(async () => {
+      await router.navigate(`/o/${t.org}/pulls/repos`);
+    });
+    const line = await screen.findByTestId('open-pulls.all.row');
+    expect(within(line).getByTestId('open-pulls.all.link')).toHaveTextContent(/^noslash$/);
+    expect(within(line).queryAllByRole('link')).toEqual([]);
+  });
+
   it('shows a dash on the sub-page where the hub holds no count, and the failure of its read', async () => {
     const t = await taskWorld();
     const state = serveCounts(t);

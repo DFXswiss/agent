@@ -53,11 +53,11 @@ import { type RowProps, WindowedList } from '../../lists/WindowedList';
 import { personName } from '../../names/names';
 import { BUTTON } from '../members/ActionDialog';
 import { useDirectory, useOrgView } from '../tasks/hooks';
-import { ONE_PAGE_MAX_ROWS } from './onePage';
+import { ONE_PAGE_MAX_ROWS, TASK_KEY } from './onePage';
 import { useOrgRead } from './OpenPullsScreen';
 
 /** The keys of the address of the list's filters and order (module comment). */
-export const EVERY_KEYS = { repo: 'orepo', state: 'ostate', age: 'oage', task: 'otask', sort: 'osort' } as const;
+export const EVERY_KEYS = { repo: 'orepo', state: 'ostate', age: 'oage', task: TASK_KEY, sort: 'osort' } as const;
 const FILTER_KEYS = [EVERY_KEYS.repo, EVERY_KEYS.state, EVERY_KEYS.age, EVERY_KEYS.task];
 /** The most pages one list loads (2,000 pull requests): beyond them the list says that it shows a part. */
 export const MAX_PAGES = 40;

@@ -209,6 +209,10 @@ RULES: tuple[TableRule, ...] = (
     # the person's step confirmations of the org's users' agents (ADR-1750 gap G1): bound to one request and expired
     # within minutes, so a restored row admits nothing
     TableRule("step_confirmation", USER_ROWS),
+    # who runs the user's passes, who leads what, and the watched tasks: IDs, names of sessions and times only
+    TableRule("orchestrator_claim", USER_ROWS),
+    TableRule("orchestrator_lead", USER_ROWS),
+    TableRule("orchestrator_watch", USER_ROWS),
     # the nonces of the org's devices, of its users' agents and browser sessions and of its sessions' orchestrator
     # pairings, and those of the hub's own keys (the owner the insert stored, 20261210092541_removed_archives), live and
     # those the replay window moved out (rule E-66)
@@ -514,6 +518,8 @@ RULES: tuple[TableRule, ...] = (
     TableRule("release_approval_again", "wg_id = ANY(%(wgs)s)", append_only=True),
     # the canary task of a release request (ADR-1821 section 13, 20261224114757_release_canary)
     TableRule("release_canary", "wg_id = ANY(%(wgs)s)"),
+    # the reviews of a release a person started, after their records (20261226105959_release_review_run)
+    TableRule("release_review_run", "wg_id = ANY(%(wgs)s)"),
     # the update of a runner device in a rollout (ADR-1821 section 14, 20261225105448_release_update)
     TableRule("release_update", "wg_id = ANY(%(wgs)s)"),
     # the merge constraints the hub keeps of each workgroup (ADR-1316 D-7)

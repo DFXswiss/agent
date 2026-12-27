@@ -49,6 +49,7 @@ from agent_hub.modes import catalog, store
 from agent_hub.modes.choice import announce, choose, offered_mode, session_agent
 from agent_hub.modes.store import Choice
 from agent_hub.orgs import rights
+from agent_hub.release import review_runs
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import Actor, TaskRow, lock_task
 from agent_hub.tasks.service import task_for_write, writable
@@ -169,6 +170,7 @@ def sentence(
         if chooser is None or not rights.can(connection, chooser, rights.WG_WRITE, wg_id=task.wg_id):
             raise HubError("forbidden")
         mode = offered_mode(context, name)
+        review_runs.require_none(connection, [task_id])  # as `choose`
         choice = Choice(chosen_by=chooser, way=store.SENTENCE, operation_id=operation)
         record, changed = store.switch_on(connection, task, mode, choice, actor=actor, now=now)
     else:

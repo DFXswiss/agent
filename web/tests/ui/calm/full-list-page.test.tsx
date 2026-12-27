@@ -397,6 +397,9 @@ describe('FullListPage', () => {
       expect(screen.getByTestId('calm.list.count')).toHaveTextContent(/^2 of 2 entries$/);
       view.update(page({ items: SUBS.slice(0, 2), custom: { controls, chips: [], active: false } }));
       expect(screen.getByTestId('calm.list.count')).toHaveTextContent(/^2 entries$/);
+      // of items the hub filtered only their own number is known
+      view.update(page({ items: SUBS.slice(0, 2), filteredByHub: true, custom: { controls, chips } }));
+      expect(screen.getByTestId('calm.list.count')).toHaveTextContent(/^2 entries$/);
     });
 
     it('keeps the open state of "More filters" in the address under the key of the page', () => {
