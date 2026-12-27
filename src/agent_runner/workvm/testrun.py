@@ -527,10 +527,14 @@ class TestRuns:
     carrying: set[str] = field(default_factory=set)
     """The attempts of other devices' runs whose job this runner started or took up."""
     placed_known: asyncio.Event = field(default_factory=asyncio.Event)
-    """`reconcile` looked at the attempts of the runner before this one (`placed_here`): the target takes them up at
-    once, since their leases go on while the device's own runs are still judged."""
+    """`reconcile` looked at every attempt of the runner before this one (`placed_here`)."""
+    placed_news: asyncio.Event = field(default_factory=asyncio.Event)
+    """`placed_here` has a new attempt, or `placed_known` is set: the target takes each up at once, since its lease goes
+    on while the other attempts and the device's own runs are still judged."""
     forgetting: dict[str, asyncio.Task[bool]] = field(default_factory=dict)
     """Per attempt nobody can go on with the removal of its record (`_forget_aside`)."""
+    removing: dict[str, asyncio.Task[bool]] = field(default_factory=dict)
+    """Per attempt nobody took up in time the deletion of its VM (`untaken_pass`)."""
     settled: asyncio.Event = field(default_factory=asyncio.Event)
     """`reconcile` judged every run of the runner before this one."""
     resumed: set[str] = field(default_factory=set)
@@ -2063,26 +2067,35 @@ class TestRuns:
         still runs, or whose end was kept (`_keep_end`), waits in `placed_here` for the target to take it up
         (`agent_runner.runplace.target`). One whose VM is gone before that waits there as well, with the end `vm_lost`
         and the last output that was kept, so its session hears of it at once. Without a record that can be read it
-        goes (`_forget_aside`), and the hub's lease ends the attempt."""
-        for task_id, placement in [] if self.keep is None else await self.keep.placed():
-            if placement in self.placed_here or placement in self.carrying or placement in self.forgetting:
-                continue
-            assert self.keep is not None
-            begun = await self.keep.get(runkeep.PLACED, task_id, placement)
-            workvm_id = "" if begun is None else str(begun.get("workvm_id"))
-            vm = await self._still_runs(workvm_id)
-            survived = vm is not None
-            if begun is not None and vm is None:
-                vm = await records.get(self.store.db, workvm_id)
-                begun = begun if begun.get("ended") is not None else {**begun, "ended": _gone(begun.get("saved"))}
-            if begun is None or vm is None:
-                self.store.log(f"runner.testrun attempt_lost placement_id={placement}")
-                self._forget_aside(task_id, placement)
-                continue
-            self.placed_here[placement] = PlacedHere(task_id, vm, begun, self.store.now())
-            state = "survived" if survived else "attempt_ended"
-            self.store.log(f"runner.testrun {state} placement_id={placement} workvm_id={vm.id}")
+        goes (`_forget_aside`), and the hub's lease ends the attempt. All are looked at side by side and handed over one
+        by one (`placed_news`): a record that is slow to read holds no other attempt's lease."""
+        listed = [] if self.keep is None else await self.keep.placed()
+        known = {*self.placed_here, *self.carrying, *self.forgetting}
+        looks = [self._placed_goes_on(task_id, placement) for task_id, placement in listed if placement not in known]
+        failed = [ended for ended in await asyncio.gather(*looks, return_exceptions=True) if ended is not None]
+        if failed:  # the daemon task looks again; the others go on meanwhile
+            raise failed[0]
         self.placed_known.set()
+        self.placed_news.set()
+
+    async def _placed_goes_on(self, task_id: str, placement: str) -> None:
+        """One attempt of `_placed_go_on`."""
+        assert self.keep is not None
+        begun = await self.keep.get(runkeep.PLACED, task_id, placement)
+        workvm_id = "" if begun is None else str(begun.get("workvm_id"))
+        vm = await self._still_runs(workvm_id)
+        survived = vm is not None
+        if begun is not None and vm is None:
+            vm = await records.get(self.store.db, workvm_id)
+            begun = begun if begun.get("ended") is not None else {**begun, "ended": _gone(begun.get("saved"))}
+        if begun is None or vm is None:
+            self.store.log(f"runner.testrun attempt_lost placement_id={placement}")
+            self._forget_aside(task_id, placement)
+            return
+        self.placed_here[placement] = PlacedHere(task_id, vm, begun, self.store.now())
+        self.placed_news.set()
+        state = "survived" if survived else "attempt_ended"
+        self.store.log(f"runner.testrun {state} placement_id={placement} workvm_id={vm.id}")
 
     def _forget_aside(self, task_id: str, placement: str) -> None:
         """Remove the record of an attempt nobody can go on with, in a task of its own: a disk that does not answer
@@ -2096,27 +2109,33 @@ class TestRuns:
         this device any more, so its target never took it up. The daemon task `workvm_untaken`, which waits for no other
         pass. The attempt itself stays, with the end that was kept or `vm_lost`, as if its VM had not outlived the
         restart: a target that comes later still reports it. It is forgotten `LOST_SECONDS` after it was found, when its
-        lease is long over. A deletion that fails is tried again in the next round. No VM goes while a fresh look finds
-        the volume of the slot homes away: the deletion would count as done while the VM's disk stays (`reconcile`)."""
-        due = [placement for placement, here in self.placed_here.items() if not here.gone and self._time_over(here)]
+        lease is long over. Each deletion is a task of its own (`removing`), so one that takes long holds neither
+        another nor the next look, and one that fails is tried again in the next round. No VM goes while a fresh look
+        finds the volume of the slot homes away: the deletion would count as done while the VM's disk stays
+        (`reconcile`)."""
+        due = {placement: here for placement, here in self.placed_here.items() if not here.gone}
+        due = {key: here for key, here in due.items() if key not in self.removing and self._time_over(here)}
         if due and await self.workvms.volume_pass():
-            for placement in due:
-                here = self.placed_here.get(placement)
-                if here is None:  # the target took it up meanwhile
-                    continue
-                if here.begun.get("ended") is None:  # from now on nobody follows its job
-                    here = replace(here, begun={**here.begun, "ended": _gone(here.begun.get("saved"))})
-                    self.placed_here[placement] = here
-                deletion = self._delete_untaken(placement, here)
-                await self.workvms._step("untaken_pass", f"workvm_id={here.vm.id}", deletion)
+            for placement, here in due.items():
+                work = self.workvms._step(
+                    "untaken_pass", f"workvm_id={here.vm.id}", self._delete_untaken(placement, here)
+                )
+                self.removing[placement] = task = asyncio.create_task(work)
+                task.add_done_callback(lambda _done, key=placement: self.removing.pop(key, None))
         for placement, here in list(self.placed_here.items()):
             if here.gone and (self.store.now() - here.found).total_seconds() >= LOST_SECONDS:
                 del self.placed_here[placement]
                 self._forget_aside(here.task_id, placement)
 
     async def _delete_untaken(self, placement: str, here: PlacedHere) -> None:
-        """The attempt's VM counts as gone only once it is: a deletion that fails in Lima raises nothing, it answers
-        False and leaves the row `deleting`. False is also the answer for a VM somebody else deleted (`gone`)."""
+        """Delete the attempt's VM unless the target took the attempt up meanwhile. It counts as gone only once it is: a
+        deletion that fails in Lima raises nothing, it answers False and leaves the row `deleting`. False is also the
+        answer for a VM somebody else deleted (`gone`)."""
+        if self.placed_here.get(placement) is not here:
+            return
+        if here.begun.get("ended") is None:  # from now on nobody follows its job
+            here = replace(here, begun={**here.begun, "ended": _gone(here.begun.get("saved"))})
+            self.placed_here[placement] = here
         if not (await self.workvms.delete(here.vm, reason="restart") or await self.workvms.gone(here.vm.id)):
             return
         self.store.log(f"runner.testrun attempt_untaken placement_id={placement}")

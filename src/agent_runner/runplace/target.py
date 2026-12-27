@@ -198,24 +198,31 @@ class Target:
                 self.tasks[placement] = asyncio.ensure_future(self.carry(order))
 
     async def _take_up(self, resumed: asyncio.Future[None]) -> None:
-        """Carry on the runs whose job outlived the restart (`TestRuns.placed_here`), once they and the kept results of
-        the daemon before this one are known, and never only after the device's own runs were judged (`settled`): that
-        may take longer than a lease. One the hub does not list any more is stopped by the next `follow`; of one whose
-        sealed result is kept only the record is left, which goes."""
-        await self.runs.placed_known.wait()
+        """Carry on the runs whose job outlived the restart (`TestRuns.placed_here`), once the kept results of the daemon
+        before this one are known: each as soon as it is found (`placed_news`), never only after the other attempts or
+        the device's own runs were judged (`placed_known`, `settled`): that may take longer than a lease. One the hub
+        does not list any more is stopped by the next `follow`; of one whose sealed result is kept only the record is
+        left, which goes."""
         await asyncio.wait({resumed})
-        found = dict(self.runs.placed_here)
-        self.runs.placed_here.clear()
-        self.runs.carrying |= found.keys()  # a repeated look (`TestRuns.reconcile`) never finds them again
-        for placement, here in found.items():
-            if placement not in self.before:
+        left: dict[str, Any] = {}
+        known = False
+        while not known:
+            await self.runs.placed_news.wait()
+            self.runs.placed_news.clear()
+            known = self.runs.placed_known.is_set()
+            found = dict(self.runs.placed_here)
+            self.runs.placed_here.clear()
+            self.runs.carrying |= found.keys()  # a repeated look (`TestRuns.reconcile`) never finds them again
+            for placement, here in found.items():
+                if placement in self.before:
+                    left[placement] = here
+                    continue
                 work = self._guarded(placement, here.task_id, self._carry_on(placement, here))
                 self.tasks[placement] = asyncio.ensure_future(work)
         if not resumed.cancelled() and resumed.exception() is None:  # else the kept results are unknown
             self.sweeping = asyncio.ensure_future(self._sweep())
-        for placement, here in found.items():
-            if placement in self.before:
-                await self._forget(here.task_id, placement)
+        for placement, here in left.items():
+            await self._forget(here.task_id, placement)
 
     async def _sweep(self) -> None:
         """Remove the result files of attempts this device neither keeps a result of nor carries, in a task of its own:
