@@ -653,6 +653,7 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "entity",
             "at most one per pull request of a core repository, its stored decision (E-93, ADR-1869 part 1)",
         ),
+        "core_head_light": ("record", "one per head of a pull request whose light checks the hub starts (PR-2915)"),
         "core_review": ("record", "one per A38 review comment on a pull request of a core repository (ADR-1137)"),
         "core_pull_change": ("record", "one per change of a core pull request the hub wrote, append-only (E-66)"),
         "core_pull_task": ("record", "one per task link of a core pull request, append-only (E-66, ADR-1137)"),
@@ -972,6 +973,9 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "record",
             "one per session grant a central executor issued, never deleted (ADR-538 section 3a)",
         ),
+        "run_relay_ask": ("record", "one per test run that asked for model access, never deleted (ADR-2970)"),
+        "run_relay_key": ("record", "at most one per attempt of such a run, never deleted (ADR-2970)"),
+        "run_relay_grant": ("record", "at most one per attempt of such a run, never deleted (ADR-2970)"),
         "renewal_handover": (
             "record",
             "one per pending renewal a runner device handed over and central executor it is sealed to, kept with its"
