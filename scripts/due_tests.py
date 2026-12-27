@@ -179,12 +179,12 @@ def renewed(root: Path, start: str, base: str) -> dict[str, Any]:
     added = results.times.branch_entries(ask, root, file, results.entries.TESTS, start=start, base=base)
 
     @functools.cache
-    def at_start() -> Mapping[str, Any]:
-        texts = results.times.entries_at(ask, root, file, start)
-        found: Mapping[str, Any] = results.with_entries(dict(rows_at(root, start)), texts)
+    def list_at(commit: str) -> Mapping[str, Any]:
+        texts = results.times.entries_at(ask, root, file, commit, results.entries.TESTS)
+        found: Mapping[str, Any] = results.with_entries(dict(rows_at(root, commit)), texts)
         return found
 
-    for run, values in results.times.runs_in(results.entries.TESTS, added, at_start):
+    for run, values in results.times.runs_in(results.entries.TESTS, added, list_at):
         row = results.times.bare(results.Run(*values))
         own[run] = max(row, own.get(run, results.EMPTY))
     return own

@@ -139,6 +139,7 @@ The workflow files of the other core repositories are not scanned here; part 5 c
 1. Pure code, unreachable (this pull request so far): nothing calls `agent_hub.prflow`.
 2. Shadow: a hub job records the intents of every pull request of the core repositories in an append-only table, behind the switch `hub_pr_orchestration` (`src/agent_hub/features.json`); it writes nothing on GitHub.
 3. Parity: part 1's shadow comparison lists every difference between the recorded intents and what the guard, the CI gate and the coordinator did; zero unexplained differences per repository before step 4.
+   How the comparison works is the addendum "The parity comparison"; its evidence is still missing.
 4. Live per repository: the executor of part 2 carries out the intents of a migrated repository; part 5 moves people to Triage; part 6 retires the guard.
 5. Rollback at every step: switching the repository or the switch off stops the intents; the guard and the gate stay installed until part 6 removes them.
 
@@ -437,6 +438,32 @@ The start of the light checks was refused before any request, counted as carried
   A start of which one request was sent, or that GitHub answered, is never sent again this way, so no head gets two starts.
 - "No CI before Review 1" stays as it is: every start is judged anew against the record of exactly its head.
 
+## Addendum: the parity comparison (section 6 step 3, pull request #3287)
+
+This addendum gives the means of step 3, not its evidence: no parity is shown until the released comparison has run in production and its result was read.
+DEV and STG cannot give it, since they have no access to the core repositories (ADR-1759 section 0).
+
+- The job `prflow.parity` (`agent_hub.prflow.parity_store`) compares, per listed and coordinated repository, one ended UTC day after another, each at least six hours after its end.
+  It runs outside every request while `hub_pr_orchestration` is on, reads the hub's own tables alone and changes no decision.
+- `agent_hub.prflow.parity` compares in both directions: a recorded intent without what it asks for, and something that happened without an intent.
+  - A review is compared with the reviews of the head and the coordinator's jobs, a fix or a conflict with those jobs and the auto-fix orders.
+  - A start, re-run or cancel is compared with the mirrored runs of the light workflows.
+  - Ready and a draft hold are compared with the draft changes the reader kept, a merge request with the merge of exactly its head.
+- Every case is one of four results:
+  - `agree`, with the cause `own_write` where the hub carried the intent out itself, which shows the write and not that another path decided the same;
+    an intent whose own write ended `stale`, refused or failed never agrees with a fact and is judged by that end;
+  - `explained`, only by an entry of the closed catalogue `parity.EXPLAINED`, which names the rule that intends the difference and which the kept rows must prove;
+  - `unexplained`, every other difference;
+  - `not_judged`, where the hub keeps no fact that decides, never counted as agreement.
+- Never judged are `status` (nobody else writes it), `ask` (the coordinator's row keeps no reason) and `ci_approve` (the mirror keeps no approval).
+- A step whose state lasted less than one pass of the planner is not judged either (`between_passes`): the hub often merges within seconds of Ready, and the planner looks once a minute.
+  It is no explained difference, so a day with many of them shows few compared cases instead of parity.
+- The result is recorded as audit rows `pr.parity` in the default workgroup of the repository's organization, whose members read the same intents already; so a session of that workgroup reads it with `list_audit`.
+  - Per day and repository: the count of every kind, result and cause, at most 100 unexplained cases with number, head, kind, cause and time, and last the totals (`compared`).
+  - `no_data` marks a day without a compared case, and `unread` counts the pull requests that were not judged since they have more rows than a statement reads; neither is parity.
+  - Any other error records nothing: the repository's day stays due, and a later pass compares it whole, up to seven days back.
+- Limits: the mirror does not keep who started, re-ran or cancelled a run, so such an act without an intent stays unexplained where no rule covers it, and a session's act under a person's account reads as the person's.
+
 ## Consequences
 
 - No GitHub command, label or bot comment starts or permits anything in a migrated repository; the hub alone decides from validated facts.
@@ -446,6 +473,7 @@ The start of the light checks was refused before any request, counted as carried
 
 ## Open points and handoffs
 
+- Step 3: the evidence of parity from production, read from the audit rows `pr.parity` (addendum "The parity comparison").
 - Part 1: the fields of `plan.Assessment` (review state per run, light state with `not_required`, holds, Ready and merge allowance) for exactly one head.
 - Part 2: the record behind `writepath.Grant`, the installation that carries out an allowed write, and the intake of `merge_request` with `needs_person`.
 - Part 4: the explanation of `agent/hub` and the deferred intents shown through the Agent API.
