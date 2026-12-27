@@ -186,8 +186,6 @@ def _statements(ids: dict[str, Any], now: datetime) -> dict[str, tuple[str, Any]
         "store._TURN_END": (store._TURN_END, (session,)),
         "store._TURN_BEFORE": (store._TURN_BEFORE, (session, 2**30)),
         "store._NEWEST_TURN": (store._NEWEST_TURN, (session,)),
-        "store._PERSON_AT": (store._PERSON_AT, (session, 2**30)),
-        "store._ASKED": (store._ASKED, (session, day, list(store.ASKED), list(store.REFUSED))),
         "store._FINISHED": (store._FINISHED, (task, day, list(store.FINISHED))),
         "store._TESTING": (store._TESTING, (task, day, list(store.TEST_OPEN))),
         "store._SUBAGENT": (store._SUBAGENT, (task, list(store.SUBAGENT_WORKING))),

@@ -12,13 +12,16 @@ import hashlib
 from datetime import timedelta
 from typing import Any
 from unittest import mock
+from uuid import UUID
 
 import httpx
 
+from agent_hub.attention import store as attention_store
 from agent_hub.crypto.encoding import b64u_encode, format_time
 from agent_hub.operations import register
 from agent_hub.operations.placement import CHILD_MIB
 from agent_hub.scheduler import sessionvms
+from agent_hub.sessions.effects import Effects
 from tests.platform.hub.device.support import Fleet
 from tests.platform.hub.events.support import Json
 from tests.platform.hub.orgs.support import Actor, new_id
@@ -211,7 +214,7 @@ class Ops:
     def asked(self, session: str, op_type: str = "human.question") -> str:
         """A question of the session as a hub before ADR-2911 accepted it (check H4a refuses every new one): such rows
         exist, are shown and can be answered."""
-        with mock.patch.object(register, "QUESTIONS", frozenset()):
+        with mock.patch.object(register, "HUMAN_TYPES", frozenset()):
             operation, answer = self.decide(session, op_type)
         assert answer == {"state": "accepted"}
         return operation
@@ -286,3 +289,35 @@ class Ops:
 
     def _step(self, operation: str, state: str, **extra: Any) -> Json:
         return {"operation_id": operation, "state": state, "at": self.outbox.now(-0.01), **extra}
+
+
+def open_step(ops: Ops, session: str, person: str, *, urgency: str = "normal") -> str:
+    """The task of an open step `session` recorded for `person` with `person.request` before the hub refused that
+    (ADR-2911 as amended by #3282), as the hub kept it: captured for the owner of the asking task, waiting for the
+    person, who is told."""
+    operation, _answer = ops.decide(session, "github.comment")
+    ops.desk.execute("UPDATE hub.operation SET type = 'person.request' WHERE id = %s", operation)
+    task, now = new_id(), ops.hub.clock()
+    ops.desk.execute(
+        "INSERT INTO hub.task (id, org_id, wg_id, owner_id, assignee_id, state, status, urgency, handling, created_at,"
+        " state_at, last_activity_at, request_operation_id) SELECT %s, org_id, wg_id, owner_id, %s, 'idle', 'todo', %s,"
+        " 'todo', %s, %s, %s, %s FROM hub.task WHERE id = (SELECT task_id FROM hub.session WHERE id = %s)",
+        task,
+        person,
+        urgency,
+        now,
+        now,
+        now,
+        operation,
+        session,
+    )
+    ops.desk.execute(
+        "INSERT INTO hub.task_transition (task_id, seq, state, reason, at, by_id)"
+        " SELECT id, 1, 'idle', NULL, created_at, owner_id FROM hub.task WHERE id = %s",
+        task,
+    )
+    effects = Effects()
+    with ops.hub.pool.connection() as connection, connection.transaction():
+        attention_store.refresh(connection, UUID(task), now, effects)
+    effects.flush()
+    return task

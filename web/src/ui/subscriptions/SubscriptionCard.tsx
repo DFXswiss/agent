@@ -3,8 +3,9 @@
 // the long explanation of the state, the note and the own mailbox are a detail that is closed until asked for and opens
 // below that line. The actions are one group (`ActionGroup`): one primary action – "Log in now" for a subscription that
 // needs a login –, the harmless ones in the quiet menu (log in again, label and note, use, mailbox) and the destructive
-// ones in its separated last group (log out, remove; remove asks for confirmation as before). The primary subscription
-// (own sessions) of the first provider is shown only; it is changed in the credentials section. No token is ever shown.
+// ones in its separated last group (log out, remove; remove asks for confirmation as before). The own subscription of
+// the own sessions (one per provider) links to "Model access", where it is logged in; the first provider's is changed
+// there only. No token is ever shown.
 // KOR-73 (ADR-100 section 1): its own mailbox (address shown, set, removed, checked); a subscription with one logs in
 // automatically from it. Every form opens below the row and works as before. ADR-1882 as amended on 2026-12-25 and
 // 2026-12-27: the same card is every subscription of an organization (`item.owned`, `core/subscriptions/orgmanage.ts`)
@@ -12,11 +13,12 @@
 // me"; an own one offers "Move to an organization" to an admin of one (`MoveSubscription.tsx`). Every card names its
 // provider beside the state; a mailbox is the first provider's only until #3379 builds the second one's automatic login.
 import { type FormEvent, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { removeSubscription, type Subscription, type SubscriptionStatus } from '../../core/credentials/subscriptions';
 import { isLabel } from '../../core/requests/bodies';
 import { needsLogin, kindOfUse } from '../../core/subscriptions/manage-view';
 import { logoutManaged, noteManaged, renameManaged, revokeUrl } from '../../core/subscriptions/orgmanage';
-import { providerName, type SubscriptionRow } from '../../core/subscriptions/subscriptions';
+import { loginPath, providerName, startLoginPath, type SubscriptionRow } from '../../core/subscriptions/subscriptions';
 import { type Action, ActionGroup } from '../calm/ActionGroup';
 import { Disclosure } from '../calm/Disclosure';
 import { StateLabel } from '../calm/StateLabel';
@@ -47,8 +49,8 @@ export const STATUS_TONE: Readonly<Record<SubscriptionStatus, Tone>> = {
 };
 
 /** A managed subscription as a row of the one naming rule (`subscriptionNames`): an own record that does not verify
- *  says so, one not checked yet says that its address is not loaded (with the reload), every other one names the
- *  address its record holds. */
+ *  says so, one not checked yet whose address nobody read says that it is not loaded (with the reload), every other one
+ *  names the address its record holds. */
 export function cardRow(item: Subscription): SubscriptionRow {
   const own = item.owned === undefined;
   const broken = item.status === 'unverifiable';
@@ -212,7 +214,7 @@ export function SubscriptionCard({
             testId="subcard.state"
           />
         </span>
-        <span className="text-sm text-gray-700" data-testid="subcard.provider" data-provider={item.provider}>
+        <span className="text-sm text-gray-700" data-testid="subcard.program" data-program={item.provider}>
           {providerName(item.provider)}
         </span>
         {use !== null && (
@@ -246,9 +248,19 @@ export function SubscriptionCard({
             </div>
           </Disclosure>
         )}
+        {owned === undefined && item.primary && (
+          // logged in on "Model access"; one without actions of its own here starts a login it needs there at once
+          <Link
+            className="ml-auto inline-flex min-h-11 items-center text-blue-700 underline"
+            to={locked && asksLogin ? startLoginPath(row) : loginPath(row)}
+            data-testid="subcard.access"
+          >
+            {t(locked && asksLogin ? 'subscription-login.login-now' : 'shell.page.access')}
+          </Link>
+        )}
         {open === 'none' && (changeable || removable) && (
           // at the end of the row, also where the row breaks: the actions of every subscription stand in one column
-          <span className="ml-auto flex min-w-0">
+          <span className={`${owned === undefined && item.primary ? '' : 'ml-auto '}flex min-w-0`}>
             <ActionGroup
               // the one action a subscription that needs a login asks for; every other action is in the menu
               {...(changeable && asksLogin && { primary: login })}

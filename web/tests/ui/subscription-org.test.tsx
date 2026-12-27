@@ -78,15 +78,16 @@ describe('the list of the organization', () => {
     const { t } = await page();
     await screen.findByTestId('orgmanage.list');
     expect(rows('orgmanage.list')).toEqual([P2, P3, P1, A]);
-    // the user's own ones of both providers stand in one list as well
-    expect(rows('submanage.list')).toEqual([MINE, SEAT]);
+    // the own ones of both providers, too: the ChatGPT login of the own sessions and a further Claude one
+    await waitFor(() => expect(rows('submanage.list')).toEqual([MINE, SEAT]));
+    expect(within(await card(MINE)).getByTestId('subcard.title')).toHaveTextContent(/^mine@example\.com$/);
     expect(screen.getByRole('list', { name: /^The organization's subscriptions that need/ })).toBeVisible();
     // the only organization is shown at once, without a choice
     expect(screen.queryByTestId('orgmanage.pick')).toBeNull();
     const second = within(await card(P2));
     expect(second.getByTestId('subcard.title')).toHaveTextContent(/^second@example\.com$/);
     expect(second.getByTestId('subcard.detail')).toHaveTextContent(/^Second$/);
-    expect(second.getByTestId('subcard.provider')).toHaveTextContent(/^ChatGPT$/);
+    expect(second.getByTestId('subcard.program')).toHaveTextContent(/^ChatGPT$/);
     expect(second.getByTestId('subcard.state')).toHaveTextContent(/^Login needed$/);
     expect(second.queryByTestId('subcard.use-kind')).toBeNull();
     // the primary one is nobody's "own sessions" and is managed like the others
@@ -107,7 +108,14 @@ describe('the list of the organization', () => {
       'Remove',
     ]);
     expect(await entries(SEAT)).toContain('Move to an organization');
-    expect(within(await card(SEAT)).getByTestId('subcard.provider')).toHaveAttribute('data-provider', 'claude');
+    // every row of both lists names its provider
+    for (const [id, provider] of [
+      [SEAT, 'Claude'],
+      [MINE, 'ChatGPT'],
+      [A, 'Claude'],
+      [P1, 'ChatGPT'],
+    ] as const)
+      expect(within(await card(id)).getByTestId('subcard.program')).toHaveTextContent(provider);
     // the user's own one of the second provider is managed on its card like every other, also as the own sessions' one
     expect(within(await card(MINE)).getByTestId('subcard.use-kind')).toHaveAttribute('data-use', 'own');
     expect(await entries(MINE)).toEqual([
@@ -250,7 +258,7 @@ describe('the room both lists share on the landing page', () => {
     const section = await screen.findByTestId('orgmanage.overview');
     await waitFor(() => expect(section.querySelectorAll('[data-calm-item]')).toHaveLength(orgRows));
     if (orgRows === 0) expect(screen.queryByTestId('orgmanage.list')).toBeNull();
-    expect(screen.queryByTestId('submanage.overview.show-all') !== null).toBe(moreOwn);
+    await waitFor(() => expect(screen.queryByTestId('submanage.overview.show-all') !== null).toBe(moreOwn));
     const all = screen.queryByTestId('orgmanage.overview.show-all');
     expect(all?.getAttribute('href') ?? null).toBe(moreOrg ? `/subscriptions/manage/all?org=${t.org}` : null);
     if (all !== null) expect(all).toHaveTextContent(`Show all ${org}`);

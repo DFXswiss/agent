@@ -44,6 +44,10 @@ export interface Row {
 export class SubHub {
   readonly rows = new Map<string, Row>();
   readonly puts: { id: string; body: Record<string, unknown> }[] = [];
+  /** The records whose read the hub refuses. */
+  readonly failGet = new Map<string, HubError>();
+  /** The records whose read the hub answers only once the promise is settled. */
+  readonly heldGet = new Map<string, Promise<unknown>>();
   failPut: HubError[] = [];
   failDelete: HubError | null = null;
 
@@ -52,7 +56,9 @@ export class SubHub {
     t.client.request = async (method: string, target: string, options: { body?: unknown } = {}) => {
       const match = /^\/v1\/subscriptions\/([^/]+)$/.exec(target);
       if (match === null) return fallback(method, target, options);
-      return this.handle(method, decodeURIComponent(match[1]!), options.body as Record<string, unknown>);
+      const id = decodeURIComponent(match[1]!);
+      if (method === 'GET') await this.heldGet.get(id);
+      return this.handle(method, id, options.body as Record<string, unknown>);
     };
     t.client.on('GET /v1/me/subscriptions', () => this.list());
     // the figures of "My subscriptions" as the hub builds them from the same rows (the figures themselves are the
@@ -130,6 +136,8 @@ export class SubHub {
       return {};
     }
     if (method === 'GET') {
+      const refused = this.failGet.get(id);
+      if (refused !== undefined) throw refused;
       if (row === undefined) throw new HubError('not_found', 404);
       return { owner_id: row.owner ?? this.t.me.id, primary: row.primary, record: row.record };
     }

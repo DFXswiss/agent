@@ -47,6 +47,7 @@ import { type RequestsContext, RequestError } from '../requests/client';
 import { type CredentialEntry, setCredentials } from '../store/slices/credentials';
 import { logsIncomplete } from '../store/slices/orgs';
 import type { Store } from '../store/store';
+import { programEmail } from '../subscriptions/addresses';
 import { isInstructionsBody, isMissionBody, isRepositoriesBody, isStateBody, missionEntries } from './mission-body';
 import { isTelegramBotBody } from './telegram-body';
 
@@ -481,8 +482,8 @@ export type Summary =
   /** Nothing of the Telegram bot: its one place is the settings section "Telegram" (rule E-61). */
   | { readonly kind: 'telegram_bot' }
   | { readonly kind: 'openai_api_key' }
-  /** The second agent program's subscription login: only its expiry, null when the record states none. */
-  | { readonly kind: 'openai_subscription'; readonly expiresAt: string | null }
+  /** The own ChatGPT login: the address of its account (`programEmail`) and its expiry, each null when it names none. */
+  | { readonly kind: 'openai_subscription'; readonly email: string | null; readonly expiresAt: string | null }
   /** The mission of the user's orchestrators: the length of a text, the number of entries of a list. */
   | { readonly kind: 'orchestrator_mission' | 'orchestrator_state'; readonly characters: number }
   | { readonly kind: 'orchestrator_repositories' | 'orchestrator_instructions'; readonly entries: number };
@@ -498,7 +499,7 @@ export function summarize(kind: CredentialKind, body: unknown): Summary {
     case 'telegram_bot':
       return { kind };
     case 'openai_subscription':
-      return { kind, expiresAt: (value.expires_at as string | undefined) ?? null };
+      return { kind, email: programEmail(value), expiresAt: (value.expires_at as string | undefined) ?? null };
     case 'claude_subscription':
       return {
         kind,
