@@ -1,9 +1,9 @@
-"""Daemon task `workvm` (docs/platform/spec/13-work-vm.md sections 6.4, 7 and 12): reconciliation after a restart (the
+"""Daemon tasks of the work VMs (docs/platform/spec/13-work-vm.md sections 6.4, 7 and 12).
+
+`workvm`: reconciliation after a restart (the
 live VMs are taken first; the test runs still `running` go on in their VMs or end `error`, with the log of a run VM that
 still runs, which goes after its capture; then every VM taken that nobody goes on with goes, ADR-087 section 5), then
-every `INTERVAL` seconds (and at once after a
-pool entry was assigned) the boundary guard (every live VM is ended when the host filter check fails; a session's VM
-keeps its disk), the
+every `INTERVAL` seconds (and at once after a pool entry was assigned) the
 idle pass of the platform browser sessions (`browser_idle`), the test runs of sessions that ended (`ended_pass`), the
 idle pass of the work VMs (an idle VM is stopped and gives its slot back), the stopped VMs of suspended sessions that
 hold nothing unsaved (`give_back_pass`: their disk is given back), the pressure pass (idle work VMs give way while the
@@ -17,10 +17,12 @@ away); every deletion a pass decides because something is absent waits for a fre
 stayed in place since the pass gathered that evidence (`WorkVms.volume_gone`). Every pass of this task that stops or
 deletes VMs is held while the volume is away (`WorkVms.volume_away`): the reconciliation of the test runs and of the
 work VMs, the browser idle pass with its sweep, the idle pass, the pass that gives disks back, the pressure pass, the
-space pass, the slot pass, the sweep and the pool refill - except the boundary guard (`guard_pass`): a host filter that
-no longer holds is a breach of the boundary, and every VM ends at once whatever the volume (an instance whose deletion
-counted as done stays on the volume and the sweep deletes it as an orphan once the volume is back). The task ends at
-once on a device without work VMs."""
+space pass, the slot pass, the sweep and the pool refill. The task ends at once on a device without work VMs.
+
+Beside it `workvm_guard` runs the boundary guard every `INTERVAL` seconds (`guard_pass`: every live VM is ended when the
+host filter check fails; a session's VM keeps its disk). It is not held while the volume is away: a host filter that no
+longer holds is a breach of the boundary, and every VM ends at once whatever the volume (an instance whose deletion
+counted as done stays on the volume and the sweep deletes it as an orphan once the volume is back)."""
 
 from __future__ import annotations
 

@@ -235,6 +235,26 @@ def test_the_first_round_of_the_guard_follows_the_start_reconciliation(monkeypat
     assert asyncio.run(run()) == ["guard_pass"]
 
 
+def test_the_guard_does_not_wait_an_interval_for_a_reconciliation_that_is_over(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review 1 of #3254: no test failed when the task `workvm` did not tell the guard that its first try is over."""
+
+    async def run() -> list[str]:
+        stopping = asyncio.Event()
+        workvms = FakeWorkVms(stopping, passes=99)
+        monkeypatch.setattr(tasks, "workvms_for", lambda context: workvms)
+        context = SimpleNamespace(stopping=stopping)
+        running = [asyncio.create_task(run(context)) for run in (tasks.run_workvm, tasks.run_workvm_guard)]
+        async with asyncio.timeout(10):  # the interval is a minute
+            while "guard_pass" not in workvms.calls:
+                await asyncio.sleep(0.01)
+        stopping.set()
+        await asyncio.wait(running, timeout=5)
+        return workvms.calls
+
+    calls = asyncio.run(run())
+    assert calls.index("reconcile") < calls.index("guard_pass")
+
+
 def test_the_health_task_asks_every_interval_until_stopping(monkeypatch: pytest.MonkeyPatch) -> None:
     """HOT-45: its own task, so the alarm never waits behind the slower passes."""
     monkeypatch.setattr(tasks, "HEALTH_INTERVAL", 0.01)
