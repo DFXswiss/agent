@@ -445,16 +445,20 @@ DIRTY = (
 )
 """What every conflict job says of a workspace that holds other work (same amendment)."""
 PUSH_FIRST = (
-    " Do both at once and before any test: the base moves while a test run waits. Then tell a subagent that works on"
-    " this branch that the branch moved (subagent.instruct); a subagent started for this merge reports the pushed SHA"
-    " to the session that started it instead, and that session tells the other one. Run the targeted tests of the files"
-    " you resolved and repair what the merge broke in a further commit."
+    " Do both at once and before any test: the base moves while a test run waits. A subagent started for this merge"
+    " ends its turn here with the pushed SHA as its answer; the session that started it does the rest of this step and"
+    " may give it the tests as its next instruction. Tell a subagent that works on this branch that the branch moved"
+    " (subagent.instruct)."
 )
-"""The end of a conflict job's step of the commit and the push (same amendment)."""
+"""What every conflict job says after the commit and the push (same amendment)."""
+TESTS = " Run the targeted tests of the files {files} and repair what the merge broke in a further commit."
+"""The tests after `PUSH_FIRST`: of the files the session resolved, or in the plain job, which names no files, of those
+the merge changed."""
+RESOLVED = PUSH_FIRST + TESTS.format(files="you resolved")
 CONFLICT_STEPS = (
-    f"2. {DIRTY}. Else resolve every listed conflict, keeping the intent of both sides.",
-    f"3. Commit with merge: true and push to the same branch.{PUSH_FIRST} A refusal (merge_unsupported for a fork"
-    " head): use github.rebase of the task's own fork branch, and when that is refused too, say so with the refusal.",
+    f"2. {DIRTY}. merge_unsupported (a fork head): use github.rebase of the task's own fork branch, and when that is"
+    " refused too, say so with the refusal. Else resolve every listed conflict, keeping the intent of both sides.",
+    f"3. Commit with merge: true and push to the same branch.{PUSH_FIRST}{TESTS.format(files='the merge changed')}",
 )
 PATHS_SHOWN = 30
 """The files of both sides a conflict job names at most; the count names all (ADR-1469)."""
@@ -472,7 +476,7 @@ PREPARED_RESOLVE = (
 )
 PREPARED_COMMIT = (
     "4. Commit with merge: true and without paths, before any other commit (a normal commit while the merge waits is"
-    f" merge_pending), and push to the same branch.{PUSH_FIRST} merge_outdated: the base or the branch moved - call"
+    f" merge_pending), and push to the same branch.{RESOLVED} merge_outdated: the base or the branch moved - call"
     " github.merge_base again and resolve anew."
 )
 CLEAN = (
@@ -482,7 +486,7 @@ CLEAN = (
     ' change on purpose needs a decision "edited").'
 )
 CLEAN_COMMIT = (
-    f"4. Commit with merge: true and without paths before any other commit, and push to the same branch.{PUSH_FIRST}"
+    f"4. Commit with merge: true and without paths before any other commit, and push to the same branch.{RESOLVED}"
     " merge_outdated: call github.merge_base again."
 )
 

@@ -1575,6 +1575,7 @@ def test_the_conflict_job_with_the_hub_s_list() -> None:
     plain = texts.text(_order("conflict"), REPO, 7)
     assert all(line in plain for line in texts.CONFLICT_STEPS)
     assert "the hub's read" not in plain
+    assert "merge_unsupported (a fork head)" in texts.CONFLICT_STEPS[0]  # the refusal of the call, before the push
 
 
 @pytest.mark.parametrize(
@@ -1597,7 +1598,9 @@ def test_every_conflict_job_merges_at_once_and_tests_after_the_push(values: dict
     assert "neither wait nor discard anything" in job
     assert "start a new subagent (subagent.request) at once, whose empty workspace" in job
     assert "which never merges, closes or force-pushes the pull request" in job
-    assert "a subagent started for this merge reports the pushed SHA to the session that started it" in job
+    assert "A subagent started for this merge ends its turn here with the pushed SHA as its answer" in job
+    scope = "you resolved" if values else "the merge changed"  # the plain job names no files
+    assert f"Run the targeted tests of the files {scope} and repair" in job
     assert job.count("the targeted tests") == job.count(texts.PUSH_FIRST) == 1
     assert "before any test: the base moves while a test run waits" in job
     assert job.index("push to the same branch") < job.index("Run the targeted tests")
