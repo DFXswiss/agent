@@ -20,9 +20,9 @@
   which the executor checks again; `release`: the person's release approval, only into `main` from `staging`,
   ADR-1821 section 5). A request of the hub's automatic paths passes only with `merge`; a merge order
   (`origin` `merge_order`) lifts the class as ADR-1433 says, and while the switch `hub_self_merge` is on no request into
-  an allowed base needs a class and Review 2 follows the merge where the owner decided so
-  (`agent_hub.automerge.selfmerge`). The method is the one the facts allow
-  (`conditions.method_of`). Everything else is refused with the first failing rule as the reason.
+  an allowed base needs a class and a missing Review 2 follows the merge where the owner decided so
+  (`agent_hub.automerge.selfmerge`); a merge blocker recorded at the head holds every one. The method is the one the
+  facts allow (`conditions.method_of`). Everything else is refused with the first failing rule as the reason.
 - A request of the origin `OUTSIDE` (a pull request outside the core repositories, switch `pull_records_outside_hub`)
   is assessed by the same `assess.assess` on the hub's own build of its row of `hub.pull_record_pull`
   (`agent_hub.records.outside_merge.assessed`), with the workgroup's kept criteria checked first as here; it has no
@@ -80,7 +80,7 @@ from agent_hub.merging.policy import FACTS_PENDING, FROZEN, OUTSIDE, Assessment,
 if TYPE_CHECKING:
     from agent_hub.evaluation.decide import Decision
 
-ENGINE = "5"
+ENGINE = "6"
 """The revision of the assessment's rules: raise it in the change that changes what a verdict means."""
 PERSON = "api"
 """The origin of a person's own request (`agent_hub.merging.requests.create`)."""

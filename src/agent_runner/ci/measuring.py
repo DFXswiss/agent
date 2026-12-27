@@ -5,9 +5,11 @@ The device decides nothing about them (rule E-76): the hub names in the desired 
 
 1. asks the hub to start it with a claim it made for this one start (`_start`), and does nothing without an order: a
    runner that restarted asks with another claim, and the hub then counts the VM it had as lost;
-2. runs the order in a fresh CI VM of the task the order names (`agent_runner.ci.area.Area.measure`): the VM downloads
-   the commit from GitHub's archive host itself, and the platform's program (`measuring_program`) renews the rows with
-   the repository's own commands. The VM gets no credential;
+2. runs the order in a fresh CI VM of the task the order names (`agent_runner.ci.area.Area.measure`). Once
+   the VM is there, the device repeats the start with `sources` until the hub gives it GitHub's short-lived links
+   (`_sources`): the VM downloads the commit, and the repositories it needs beside it, from GitHub's archive host
+   itself. Then the platform's program (`measuring_program`) renews the rows with the repository's own commands. The VM
+   gets no credential;
 3. reports the end with the rows the program wrote: `done`, `lost` when the platform failed the VM, or `refused` when
    the device refused the VM before it existed (`central_build.refused_before_start`), so nothing ran. An end is
    reported again on every pass until the hub lists the job no more.
@@ -28,7 +30,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from agent_runner.ci import central_build
-from agent_runner.ci.area import Area, Check, owner_of
+from agent_runner.ci.area import Area, Check, Source, owner_of
 from agent_runner.ci.central_build import Built
 from agent_runner.ci.placed import Hub, allowed
 from agent_runner.credentials import cache
@@ -40,7 +42,10 @@ from agent_runner.workvm.service import workvms_for
 FEATURE = "ci.measuring"
 JOBS = "/v1/device/measuring-jobs"
 RETRY_S = 5.0
-"""How long the device waits before it asks again for a start whose answer was lost, with the same claim."""
+"""How long the device waits before it asks again for a start whose answer was lost, with the same claim, and for the
+links the hub has not fetched yet."""
+FOLDER = re.compile(r"[a-z0-9][a-z0-9_.-]{0,99}")
+"""The directory of a repository beside the measured one."""
 MAX_ROWS = 200
 LISTS = {"test-results", "response-times"}
 REASON = re.compile(r"[a-z][a-z0-9_]{0,63}")
@@ -67,20 +72,44 @@ def state_of(context: Any) -> State:
     return _state.setdefault(id(context), State())
 
 
-async def _start(hub: Hub, key: Key) -> dict[str, Any] | None:
-    """The order of the job, None when nothing may start. A lost answer is asked again with the same claim, which the
-    hub answers with the same order."""
-    body = {"placement": key[1], "claim": uuid7()}
+async def _asked(hub: Hub, key: Key, body: Mapping[str, Any]) -> Mapping[str, Any]:
+    """The hub's answer to a start, empty when it refuses it; a lost answer is asked again."""
     while True:
         try:
-            order = (await hub.request("POST", f"{JOBS}/{key[0]}/start", body)).get("order")
+            return await hub.request("POST", f"{JOBS}/{key[0]}/start", dict(body))
         except HubRefusal as refused:
             if refused.status < 500:
-                return None
+                return {}
         except HubTransportError:
             pass
-        else:
-            return dict(order) if isinstance(order, dict) else None
+        await asyncio.sleep(RETRY_S)
+
+
+async def _start(hub: Hub, key: Key, claim: str) -> dict[str, Any] | None:
+    """The order of the job, None when nothing may start. The hub answers the same claim with the same order."""
+    order = (await _asked(hub, key, {"placement": key[1], "claim": claim})).get("order")
+    return dict(order) if isinstance(order, dict) else None
+
+
+def _source(link: Mapping[str, Any]) -> Source:
+    folder, url = link["folder"], link["url"]
+    if not allowed(url) or (folder is not None and FOLDER.fullmatch(folder) is None):
+        raise ValueError
+    return folder, url
+
+
+async def _sources(hub: Hub, key: Key, claim: str) -> list[Source] | None:
+    """What the VM of the start downloads, once the hub has the links; None when it gives none, or one that is no
+    archive of GitHub."""
+    while True:
+        answer: Any = (await _asked(hub, key, {"placement": key[1], "claim": claim, "sources": True})).get("sources")
+        try:
+            if answer["state"] == "ready":
+                return [_source(link) for link in answer["links"]]
+            if answer["state"] != "waiting":
+                return None
+        except (KeyError, TypeError, ValueError):
+            return None
         await asyncio.sleep(RETRY_S)
 
 
@@ -131,12 +160,9 @@ def end_of(found: Check) -> dict[str, Any]:
 async def carry(area: Area, hub: Hub, key: Key, kept: State, record: Record) -> None:
     """One job on this device, from its start to its reported end. The report is kept before anything else can fail, so
     it reaches the hub; a job the hub took back ends its row `withdrawn` before the cancel goes on."""
-    order = await _start(hub, key)
+    claim = uuid7()
+    order = await _start(hub, key, claim)
     if order is None:
-        return
-    if not allowed(order["url"]):
-        kept.ends[key] = {"placement": key[1], "outcome": "lost", "reason": "url_refused"}
-        await _end(hub, key, kept.ends[key])
         return
     work = {name: order[name] for name in ("kind", "timeout_seconds", "head", "rows", "results")}
     await record(job_item(key, order))
@@ -144,7 +170,7 @@ async def carry(area: Area, hub: Hub, key: Key, kept: State, record: Record) -> 
     try:
         found = await area.measure(
             owner_of({name: order[name] for name in ("org_id", "wg_id", "task_id", "session_id")}),
-            str(order["url"]),
+            lambda: _sources(hub, key, claim),
             cpus=int(order["cpus"]),
             timeout_seconds=int(order["timeout_seconds"]),
             order=json.dumps(work).encode(),

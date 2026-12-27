@@ -114,6 +114,10 @@ section 7)."""
 WAKE_REASONS = frozenset({TERMINAL_WAKE, TELEGRAM_WAKE, PLATFORM_WAKE})
 """The `resume_reason`s of a resume without a prompt of the runner's queue: such a session is `idle` once its resumed
 agent is ready (`sessions.journal`); a platform prompt handed meanwhile then begins its turn (`idle` -> `working`)."""
+AGENT_READY = "agent_ready"
+"""`resume_reason` the journal notes (never the reason of a transition) when the agent of a session resumed for a prompt
+is ready and that prompt is not accepted yet: the session stays `resuming` for the acceptance, and when the prompt falls
+away - refused, withdrawn, routed elsewhere - `prompts.resume.Resumer.rest` makes the session `idle`."""
 
 
 class Outbox(Protocol):
@@ -138,7 +142,8 @@ class LocalSession:
     ready_at: datetime | None
     ended_at: datetime | None
     resume_reason: str | None = None
-    """Why the last resume began (migration `0075_subagent_result_message`): one of `WAKE_REASONS` or None."""
+    """Why the last resume began (migration `0075_subagent_result_message`): one of `WAKE_REASONS` or None;
+    `AGENT_READY` once the agent of a resume without a reason is ready."""
     prompt_turn: int | None = None
     """A subagent's transcript turn of its last accepted prompt (`subagents.session_state`), None before."""
     boot_key: str | None = None
