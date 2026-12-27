@@ -430,7 +430,7 @@ def _judge_people(repo: str, data: Mapping[str, Any], target: Target, owners: fr
             if person.get("login") in keep:
                 continue
             if person.get("type") == "User" and _writes(person, role):
-                found.append(Finding(repo, "human_write", f"{person.get('login')} ({role})", "admin sets the role Triage"))
+                found.append(Finding(repo, "human_write", f"{person.get('login')} ({role})", "admin sets Triage"))
     teams = _data(data["teams"])
     if teams is None:
         found.append(Finding(repo, "teams_unreadable", f"status {data['teams']['status']}", "admin read"))
@@ -442,7 +442,7 @@ def _judge_people(repo: str, data: Mapping[str, Any], target: Target, owners: fr
             if _writes(team, permission):
                 parent = (team.get("parent") or {}).get("slug")
                 via = f", nested in {parent}" if parent else ""
-                found.append(Finding(repo, "team_write", f"{team.get('slug')} ({permission}{via})", "admin sets the role Triage"))
+                found.append(Finding(repo, "team_write", f"{team.get('slug')} ({permission}{via})", "admin sets Triage"))
     return found
 
 
