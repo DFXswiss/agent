@@ -330,12 +330,12 @@ build whose VM has not started, and a started one until a heartbeat after its st
 (`hub.device_presence.last_heartbeat_at`, the device's primary key), as a child placed there counts
 (`agent_hub.operations.placement.booked_mib`)."""
 IMAGE_MEMORY_SQL = (
-    "SELECT b.device_id::text, coalesce(sum(b.memory_mib), 0) FROM hub.vm_image_build b"
+    "SELECT b.device_id::text, coalesce(sum(b.memory_mib), 0), sum(b.cpus) FROM hub.vm_image_build b"
     f" WHERE b.device_id = ANY(%(ids)s::uuid[]) AND b.state IN ({IMAGE_LIVE_SQL}) AND {_IMAGE_RAM_UNSEEN}"
     " GROUP BY b.device_id"
 )
-"""The RAM of `IMAGE_RESERVED_SQL` alone: per device that has any, the RAM of its live image builds its report
-does not show yet, read again under the placement lock by an admission whose candidates were judged before it
+"""The RAM and the cores of `IMAGE_RESERVED_SQL` alone: per device that has any, those of its live image builds its
+report does not show yet, read again under the placement lock by an admission whose candidates were judged before it
 (`image_memory`, the moves of `agent_hub.capacity.room.pick` and `agent_hub.capacity.balance.consider`). The live
 builds of the asked devices by the partial index `vm_image_build_device`, each with one probe of the primary key of
 `hub.device_presence`."""
@@ -385,18 +385,20 @@ def reservations(connection: Any, devices: Iterable[str], now: datetime) -> dict
     }
 
 
-def image_memory(connection: Any, devices: Iterable[str]) -> dict[str, int] | None:
-    """The RAM of the live image builds on each of `devices` that its report does not show yet (`IMAGE_MEMORY_SQL`,
-    one statement; a device without such a build is absent), for an admission that holds the placement lock and judged
-    its candidates by reservations read before it: the image RAM is then read under the lock like every other booking.
-    None, without a statement, while the hub counts no image build (`occupancy.counting_images`, the switch
-    `central_images` off): `Reserved.image_memory_mib` is 0 then, so the judgement is the one before."""
+def image_memory(connection: Any, devices: Iterable[str]) -> dict[str, tuple[int, int]] | None:
+    """The RAM and the cores of the live image builds on each of `devices` that its report does not show yet
+    (`IMAGE_MEMORY_SQL`, one statement; a device without such a build is absent), for an admission that holds the
+    placement lock and judged its candidates by reservations read before it: both are then read under the lock like
+    every other booking. None, without a statement, while the hub counts no image build (`occupancy.counting_images`,
+    the switch `central_images` off): `Reserved.image_memory_mib` and `Reserved.image_cpus` are 0 then, so the
+    judgement is the one before."""
     ids = sorted(set(devices))
     if not occupancy.counting_images():
         return None
     if not ids:
         return {}
-    return {str(row[0]): int(row[1]) for row in connection.execute(IMAGE_MEMORY_SQL, {"ids": ids}).fetchall()}
+    rows = connection.execute(IMAGE_MEMORY_SQL, {"ids": ids}).fetchall()
+    return {str(device): (int(memory), int(cpus)) for device, memory, cpus in rows}
 
 
 class Reads:
