@@ -159,7 +159,7 @@ GUARD_REMOVED = ("a38-guard.yml", "a38-pr-event.yml")
 """The guard's workflow files this repository removed (ADR-871 section 7, phase 3); the consumer examples
 (`examples/a38-guard.yml`, `examples/a38-pr-event.yml`) stay for the repositories that still run the guard."""
 CONTROL_PINS = {
-    "auto-release-pr.yaml": "a49dc090dee7c804fa9a7750c6fd3194bf0e1bc3cbe7fd0099754c6d9dc8dd93",
+    "auto-release-pr.yaml": "b837c7b8a0d22bffc6da5c9adcce74cc7dcc195bb7213b6bf6e16a5610d3e8f5",
     "platform-release-source.yml": "8b467de2058f75b81628ae9d40d129013808f4a4be89d95a8545cf177d5152ed",
     RELEASE_GATE_FILE: "32f72faae5d23548c972498a0120e1f8d88f26e42ad7f9f6334f6bb4c079b590",
 }
@@ -714,8 +714,8 @@ replaces or cancels the run of a head (ADR-957, addendum "Every head of develop 
 
 
 def light_group(data: dict[Any, Any]) -> str:
-    """The exact group of a light workflow: its name and `LIGHT_KEY`, so the canceller of a push to the same branch joins
-    it (a workflow's own `github.workflow` is not the canceller's)."""
+    """The exact group of a light workflow: its name and `LIGHT_KEY`, so the canceller of a push to the same branch
+    joins it (a workflow's own `github.workflow` is not the canceller's)."""
     return f"{data.get('name')}-{LIGHT_KEY}"
 
 
@@ -4285,7 +4285,12 @@ def _without_report(name: str) -> str:
     """The committed light workflow as a branch from after ADR-902 but before ADR-2111 holds it: it declares the
     input `head`, and no step posts the status of its dispatch (platform-static posts none since ADR-2775)."""
     text = (WORKFLOWS / name).read_text(encoding="utf-8")
-    kept = [line for line in text.splitlines(keepends=True) if not line.strip().startswith("CONTEXT: ")]
+    develop = f"CONTEXT: {dispatch_status.DEVELOP_CONTEXT}"  # the light result of a head of develop is no dispatch's
+    kept = [
+        line
+        for line in text.splitlines(keepends=True)
+        if not line.strip().startswith("CONTEXT: ") or line.strip() == develop
+    ]
     contexts = [job for file, job in dispatch_status.LIGHT_CONTEXTS if file == name]
     assert len(kept) == len(text.splitlines(keepends=True)) - 2 * len(contexts)
     return "".join(kept)

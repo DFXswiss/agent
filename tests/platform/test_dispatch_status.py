@@ -58,10 +58,11 @@ def status_steps(job: dict[str, Any]) -> list[dict[str, Any]]:
     """Every step of a job that posts the status of a run (its script names the statuses endpoint); the step of the two
     lists of the release gate posts verdicts (`LISTS_STEP`, tests/platform/test_list_checks.py), and the light result of
     a head of develop has two steps of its own (`DEVELOP_STEPS`)."""
+    others = {ds.LISTS_STEP, *ds.DEVELOP_STEPS}
     return [
         step
         for step in job.get("steps") or []
-        if "/statuses/" in str(step.get("run") or "") and step.get("name") not in {ds.LISTS_STEP, *ds.DEVELOP_STEPS}
+        if "/statuses/" in str(step.get("run") or "") and step.get("name") not in others
     ]
 
 

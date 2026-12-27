@@ -307,11 +307,11 @@ The groups, their keys and what a push or a close cancels are unchanged.
 
 ### Context
 
-The owner's rule of 2026-12-27: develop applies the same quick checks, and red shows there and not only in staging.
+The owner's rule: develop applies the same quick checks, and red shows there and not only in staging.
 The release pull request `develop` -> `staging` takes the push run of its head (point 1).
 The light workflows kept one group for all pushes to `develop`, and GitHub keeps one waiting run per group.
 So in a burst of merges each push cancelled the waiting run of the head before it.
-The runs of 49f24532 and 946bb687 ended that way within 16 seconds on 2026-12-27.
+The runs of 49f24532 and 946bb687 ended that way within 16 seconds of each other.
 A run cancelled while it waits lists no check on its commit, so the release pull request read "All checks have passed" with only `static`, `release source branch` and `Create Release PR`.
 
 ### Options considered
