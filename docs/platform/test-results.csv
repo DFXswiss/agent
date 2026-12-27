@@ -459,7 +459,7 @@ web e2e volume/automation and boards,2026-12-26T18:29:25Z,203.522,4,pass,
 
 web e2e volume/basics,2026-12-25T00:20:08Z,266.475,4,pass,
 
-web e2e volume/costs and subscriptions,2026-12-26T20:33:49Z,711.895,4,pass,
+web e2e volume/costs and subscriptions,2026-12-27T03:36:46Z,738.241,8,pass,
 
 web e2e volume/devices and monitoring,2026-12-19T07:36:14Z,368.587,4,pass,2027-01-24T00:00:00Z
 
@@ -499,17 +499,17 @@ web e2e/time to interactive,2026-12-26T16:06:28Z,23.009,4,pass,
 
 web e2e/work management,2026-12-27T00:17:29Z,427.978,4,pass,
 
-web ui/agents and chat,2026-12-26T23:39:02Z,20.160,4,pass,
+web ui/agents and chat,2026-12-27T03:35:53Z,23.507,8,pass,
 
 web ui/basics,2026-12-27T03:16:16Z,75.967,4,pass,
 
-web ui/calm pages and shell,2026-12-27T00:08:12Z,5.800,4,pass,
+web ui/calm pages and shell,2026-12-27T03:35:31Z,6.621,8,pass,
 
-web ui/costs and subscriptions,2026-12-26T21:22:12Z,40.985,2,pass,
+web ui/costs and subscriptions,2026-12-27T03:34:52Z,69.676,8,pass,
 
 web ui/monitoring and devices,2026-12-27T03:16:00Z,9.398,4,pass,
 
-web ui/organization and members,2026-12-27T02:45:35Z,33.367,4,pass,
+web ui/organization and members,2026-12-27T03:34:20Z,42.751,8,pass,
 
 web ui/pulls and release,2026-12-27T00:24:28Z,23.867,4,pass,
 
