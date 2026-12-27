@@ -2,9 +2,10 @@
 from which `GET /v1/orgs/{org}/usage/hours` and `GET /v1/me/subscriptions/usage/hours` read a span. The answers equal,
 value for value, the sums of the five-minute rows they were read from before (`_org_reference`, `_me_reference`: the
 former statements and their answers, kept here) - before, during and after the back-fill, for every minute an hour can
-begin at, before and after 1970, with late rows and corrections -, without the older hours that are neither summed nor
-read, which the answer then names (`_gone`); a push waits for no other push, only for a step that sums its own hour
-right then, and the job for no push."""
+begin at, before and after 1970, with late rows and corrections. A request with `partial` (SUB-HOURS-PREPARED) reads
+a bounded number of rows in each of these states: its answer equals the same sums without the hours it leaves out
+(`_gone`), and says so. A push waits for no other push, only for a step that sums its own hour right then, and the job
+for no push."""
 
 from __future__ import annotations
 
@@ -16,6 +17,7 @@ import threading
 import time
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from contextlib import ExitStack
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from functools import partial
 from types import SimpleNamespace
@@ -92,23 +94,40 @@ def _count(query: Query) -> int:
     return -(-(query.until - query.since) // HOUR)
 
 
-def _gone(mark: tuple[datetime, datetime, datetime] | None, query: Query) -> Gone:
-    """The hours of the span an answer lacks while they are not summed: before and after the summed ones all but the
-    newest `RAW_HOURS` (`usagedays.RANGES`)."""
-    cut = query.since + (query.until - query.since) // HOUR * HOUR
+Mark = tuple[datetime, datetime, datetime]
+
+
+def _cut(query: Query) -> datetime:
+    """The start of the hour the end of the span cuts, else its end."""
+    return query.since + (query.until - query.since) // HOUR * HOUR
+
+
+def _gone(mark: Mark | None, query: Query) -> Gone:
+    """The hours of the span a bounded read leaves out (`usagedays.BOUNDED`): the past that is not summed, and of the
+    hours after the summed ones - without a mark all of the span - all but the newest `RAW_HOURS`."""
+    cut = _cut(query)
     newest = cut if query.now is None else min(cut, query.now)
-    stretches = [(query.since, cut, newest)]
+    begins, found = query.since, []
     if mark is not None:
-        folded_from, folded_to, goal = mark
-        stretches = [
-            (max(goal, query.since), min(folded_from, cut), min(folded_from, newest)),
-            (max(folded_to, query.since), cut, newest),
-        ]
-    return [
-        (begins, last - usagedays.RAW_HOURS * HOUR)
-        for begins, ends, last in stretches
-        if begins < ends and last - begins > usagedays.RAW_HOURS * HOUR
-    ]
+        folded_from, folded_to, _goal = mark
+        begins = max(folded_to, query.since)
+        if query.since < min(folded_from, cut):
+            found.append((query.since, min(folded_from, cut)))
+    if begins < cut and newest - begins > usagedays.RAW_HOURS * HOUR:
+        found.append((begins, newest - usagedays.RAW_HOURS * HOUR))
+    return found
+
+
+def _prepared(mark: Mark | None, query: Query, older: bool) -> bool:
+    """Whether a bounded read says that nothing is missing (`usagedays.WHOLE`): of what it leaves out only the time
+    before the past the job has to sum counts for nothing, as long as the asker has no use there (`older`)."""
+    gone = _gone(mark, query)
+    if mark is None:
+        return not gone
+    folded_from, _folded_to, goal = mark
+    summed = max(goal, query.since) >= min(folded_from, _cut(query))
+    after = any(first >= folded_from for first, _next in gone)
+    return summed and not older and not after
 
 
 def _lacks(gone: Gone) -> dict[str, list[datetime]]:
@@ -126,7 +145,10 @@ def _rest(lines: list[dict[str, Any]], count: int) -> dict[str, Any] | None:
     }
 
 
-def _org_reference(connection: Connection, org: UUID, query: Query, gone: Gone = ()) -> dict[str, Any]:
+def _org_reference(
+    connection: Connection, org: UUID, query: Query, gone: Gone = (), prepared: bool | None = None
+) -> dict[str, Any]:
+    """The former answer; `gone` and `prepared`: the one of a bounded read, which leaves these hours out."""
     params = {"org": org, "since": query.since, "until": query.until, **_lacks(gone)}
     people: dict[str, dict[int, int]] = {}
     kinds: dict[str, dict[int, int]] = {}
@@ -162,7 +184,7 @@ def _org_reference(connection: Connection, org: UUID, query: Query, gone: Gone =
         "categories": categories,
         "people_rest": _rest(persons, count),
         "categories_rest": _rest(categories, count),
-        "prepared": not gone,
+        **({} if prepared is None else {"prepared": prepared}),
     }
 
 
@@ -172,7 +194,12 @@ def _written(body: dict[str, Any]) -> bytes:
 
 
 def _me_reference(
-    connection: Connection, caller: UUID, query: Query, listed: hours.Listed, gone: Gone = ()
+    connection: Connection,
+    caller: UUID,
+    query: Query,
+    listed: hours.Listed,
+    gone: Gone = (),
+    prepared: bool | None = None,
 ) -> dict[str, Any]:
     pairs = [(record, org) for record, orgs in listed.shared.items() for org in orgs]
     params = {
@@ -211,7 +238,7 @@ def _me_reference(
             }
             for category in categories
         ],
-        "prepared": not gone,
+        **({} if prepared is None else {"prepared": prepared}),
     }
 
 
@@ -299,9 +326,24 @@ class Use:
         yield NOW - timedelta(minutes=3), NOW + timedelta(minutes=1, microseconds=1)
         yield NOW - 26 * HOUR, NOW + 3 * HOUR
 
-    def gone(self, source: usagedays.Source, query: Query) -> Gone:
-        marks = self.meter.rows(MARK, source.name)
-        return _gone(marks[0] if marks else None, query)
+    def left(self, connection: Connection, query: Query, org: UUID | None = None) -> tuple[Gone, bool]:
+        """What the bounded answer of an organization, or of the caller, leaves out and whether it says that nothing is
+        missing."""
+        source = usagedays.SUBSCRIPTION_USAGE if org is None else usagedays.TOKEN_USAGE
+        mark: Any = connection.execute(MARK, (source.name,)).fetchone()
+        older = False
+        if mark is not None:
+            whose: tuple[Any, ...] = (org,)
+            asked = "hub.token_usage u WHERE u.org_id = %s"
+            if org is None:
+                whose = [*self.listed.own, *self.listed.shared], self.caller
+                asked = "hub.subscription_usage u WHERE (u.credential_id = ANY(%s) OR u.user_id = %s)"
+            found = connection.execute(
+                f"SELECT EXISTS (SELECT 1 FROM {asked} AND u.slot >= %s AND u.slot < %s)",
+                (*whose, query.since, min(mark[2], _cut(query))),
+            ).fetchone()
+            older = found == (True,)
+        return _gone(mark, query), _prepared(mark, query, older)
 
     def equal(
         self,
@@ -309,21 +351,29 @@ class Use:
         spans: Iterable[tuple[datetime, datetime]] | None = None,
         now: datetime | None = None,
     ) -> bool:
-        """Both answers equal their former ones for every span, with hours that begin at each of `minutes`, but for the
-        hours they say they lack; whether none lacked any."""
+        """Both answers equal their former ones for every span, with hours that begin at each of `minutes`, in every
+        state. With `partial` they equal them but for the hours they leave out, and say whether they lack any: the
+        result is whether none did."""
         whole = True
         listed = list(self.spans() if spans is None else spans)
         with transaction(self.meter.hub.pool) as connection:
             for since, until in listed:
                 for minute in minutes:
                     query = Query(hours.hour_of(since, minute), until, minute, now)
-                    gone, theirs = (self.gone(source, query) for source in usagedays.SOURCES)
+                    bounded = replace(query, partial=True)
                     for org in (self.org, self.other_org):
-                        former = _written(_org_reference(connection, org, query, gone))
+                        former = _written(_org_reference(connection, org, query))
                         assert tokens.answer(connection, org, query) == former, query
-                    found = hours.answer(connection, self.caller, query)
-                    assert found == _me_reference(connection, self.caller, query, self.listed, theirs), query
-                    whole = whole and not gone and not theirs
+                        gone, prepared = self.left(connection, query, org)
+                        former = _written(_org_reference(connection, org, query, gone, prepared))
+                        assert tokens.answer(connection, org, bounded) == former, bounded
+                        whole = whole and prepared
+                    theirs = _me_reference(connection, self.caller, query, self.listed)
+                    assert hours.answer(connection, self.caller, query) == theirs, query
+                    gone, prepared = self.left(connection, query)
+                    theirs = _me_reference(connection, self.caller, query, self.listed, gone, prepared)
+                    assert hours.answer(connection, self.caller, bounded) == theirs, bounded
+                    whole = whole and prepared
         return whole
 
     def steps(self, count: int, now: datetime = NOW) -> None:
@@ -383,7 +433,7 @@ def _total(meter: Meter, table: str) -> int:
 @pytest.mark.timeout(600)
 def test_the_answers_equal_the_sums_of_the_five_minute_rows_at_every_moment(meter: Meter, use: Use) -> None:
     use.write(900)
-    assert not use.equal(MINUTES)  # no mark: the newest hours from the five-minute rows, the older ones missing
+    assert not use.equal(MINUTES)  # no mark: a bounded read holds the newest hours alone
     _enter(meter)
     assert not use.equal()
     use.steps(8)
@@ -406,16 +456,95 @@ def test_the_answers_equal_the_sums_of_the_five_minute_rows_at_every_moment(mete
         [(_folded_from, folded_to, _fill_to)] = meter.rows(MARK, source.name)
         assert folded_to == datetime(2026, 10, 27, 12, tzinfo=UTC)
     assert use.equal(MINUTES)
-    # a row older than the oldest slot of the back-fill is read from the five-minute rows
+    # a row older than the oldest slot of the back-fill is no late row: a bounded read says that it lacks it until the
+    # job has summed the hours down to it
     meter.execute(TOKEN_WRITE, *use.token_row(FIRST - 28 * HOUR, 77))
     meter.execute(USAGE_WRITE, *use.usage_row(FIRST - 28 * HOUR, 77))
-    assert use.equal()
+    assert not use.equal()
+    assert use.equal(spans=[(FIRST, NOW)])
     assert use.late() == [0, 0]
+    use.steps(1, NOW + 3 * HOUR)
+    assert not use.equal()
+    assert _all(meter, NOW + 3 * HOUR) > 0
+    assert use.equal(MINUTES)
+
+
+def test_use_written_long_after_its_time_is_summed_and_read_by_no_request(
+    meter: Meter, use: Use, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Devices report old use when they come back: hours long before the past the job summed, with weeks without any use
+    between them. A bounded read takes none of these rows, however many there are, and says so; the job passes over the
+    weeks in steps of `EMPTY` and sums the rest, and then every answer is whole."""
+    use.write(100)
+    _all(meter)
+    assert use.equal()
+    old = FIRST - timedelta(days=60)
+    for slot in (old, old + HOUR, old + timedelta(days=9), old + timedelta(days=40)):
+        for _ in range(20):
+            meter.execute(TOKEN_WRITE, *use.token_row(slot))
+            meter.execute(USAGE_WRITE, *use.usage_row(slot))
+    spans = [(old, NOW), (old + timedelta(days=8), NOW), (old - HOUR, old + 4 * HOUR)]
+    assert use.late() == [0, 0]
+    assert not use.equal(spans=spans)
+    assert use.equal()  # no such use in these spans: nothing is missing there
+    query = Query(hours.hour_of(old, 0), NOW, 0, NOW, partial=True)
+    with transaction(meter.hub.pool) as connection:
+        read = connection.execute(
+            f"WITH {usagedays.BOUNDED.format(source='token_usage')} SELECT count(*) FROM r JOIN hub.token_usage u"
+            " ON u.slot >= r.lo AND u.slot < r.hi",
+            {"org": use.org, **usagedays.span_of(query.since, query.until, 0, NOW).params},
+        ).fetchone()
+        raw = connection.execute(
+            "SELECT count(*) FROM hub.token_usage WHERE slot >= %s", (NOW - (usagedays.RAW_HOURS + 1) * HOUR,)
+        ).fetchone()
+    assert read is not None and raw is not None and read[0] <= raw[0] < 80
+    steps = _all(meter)
+    assert 0 < steps < 2 * 24 * 20, steps  # a step per hour of the gaps would be 2 * 24 * 60
+    for source in usagedays.SOURCES:
+        [(folded_from, _folded_to, fill_to)] = meter.rows(MARK, source.name)
+        assert folded_from == fill_to == usagedays.hour_of(old)
+    assert use.equal(spans=[*spans, *use.spans()])
+
+
+def test_the_first_start_passes_over_the_weeks_before_the_use(meter: Meter, use: Use) -> None:
+    """One very old slot does not cost the start a step for each hour since."""
+    meter.execute(TOKEN_WRITE, *use.token_row(NOW - timedelta(days=700)))
+    meter.execute(USAGE_WRITE, *use.usage_row(NOW - timedelta(days=700)))
+    meter.execute(TOKEN_WRITE, *use.token_row(NOW - HOUR))
+    meter.execute(USAGE_WRITE, *use.usage_row(NOW - HOUR))
+    assert jobs.start_usage_days(_context(meter)) < 2 * 200
+    assert use.equal(spans=[(NOW - timedelta(days=700), NOW - timedelta(days=610)), (NOW - timedelta(days=5), NOW)])
+
+
+def test_a_client_from_before_the_parameter_gets_every_hour(meter: Meter, use: Use) -> None:
+    """SUB-HOURS-PREPARED: without `partial` the hub answers as before, with every token and without `prepared`, whatever
+    is not summed yet; with it the same question says that it lacks some. Any other value is refused."""
+    use.write(200)
+    _enter(meter)
+    now = meter.hub.clock()
+    since = NOW - timedelta(days=4)
+    asked = {"since": format_time(since), "until": format_time(NOW)}
+    query = Query(hours.hour_of(since, 0), NOW, 0, now)
+    with transaction(meter.hub.pool) as connection:
+        org = _org_reference(connection, use.org, query)
+        me = _me_reference(connection, use.caller, query, use.listed)
+    get = meter.scene.writer.browser.get
+    for path, former in ((f"/v1/orgs/{use.org}/usage/hours", org), ("/v1/me/subscriptions/usage/hours", me)):
+        response = get(path, params=asked)
+        assert (response.status_code, response.json()) == (200, former)
+        assert "prepared" not in response.json()
+        partial_ = get(path, params={**asked, "partial": "true"}).json()
+        assert partial_["prepared"] is False
+        assert sum(hour["tokens"] for hour in partial_["hours"]) < sum(hour["tokens"] for hour in former["hours"])
+        for value in ("false", "1", "True", ""):
+            refused = get(path, params={**asked, "partial": value})
+            assert refused.status_code == 400
+            assert refused.json()["detail"] == {"pointers": ["/partial"]}
 
 
 def test_the_hours_after_the_summed_ones_are_bounded_too(meter: Meter, use: Use) -> None:
-    """The job stood still for half a day, or the span ends after now, where no use is: the newest hours before now are
-    read, those between them and the summed ones are named missing until the next pass."""
+    """The job stood still for half a day, or the span ends after now, where no use is: a bounded read holds the newest
+    hours before now, those between them and the summed ones are named missing until the next pass."""
     use.write(200)
     _all(meter)
     later = NOW + 12 * HOUR
@@ -441,20 +570,19 @@ def test_the_hours_around_1970_lie_in_their_own_days(meter: Meter, use: Use) -> 
         cursor.executemany(TOKEN_WRITE, [use.token_row(slot, place) for place, slot in enumerate(slots, 1)])
         cursor.executemany(USAGE_WRITE, [use.usage_row(slot, place) for place, slot in enumerate(slots, 1)])
 
-    def answers(summed: bool = True) -> list[Any]:
+    def answers() -> list[Any]:
         found: list[Any] = []
         with transaction(meter.hub.pool) as connection:
             for minute in (0, 30):
                 query = Query(hours.hour_of(slots[0], minute), now, minute)
                 org = _org_reference(connection, use.org, query)
                 me = _me_reference(connection, use.caller, query, use.listed)
-                if summed:
-                    assert tokens.answer(connection, use.org, query) == _written(org), query
-                    assert hours.answer(connection, use.caller, query) == me, query
+                assert tokens.answer(connection, use.org, query) == _written(org), query
+                assert hours.answer(connection, use.caller, query) == me, query
                 found += [org, me]
         return found
 
-    raw = answers(summed=False)  # the sums of the five-minute rows; an answer would lack hours
+    raw = answers()
     _all(meter, now)
     for source in usagedays.SOURCES:
         [(folded_from, folded_to, _fill_to)] = meter.rows(MARK, source.name)
@@ -498,7 +626,7 @@ def test_both_routes_at_the_ends_of_time(
     meter: Meter, use: Use, first: datetime, spans: tuple[tuple[int, int | None, int], ...]
 ) -> None:
     """The earliest and the latest time a request may name: both routes answer the sums of the five-minute rows, before
-    and after the hours are summed, but for the hours they say they lack."""
+    and after the hours are summed, and with `partial` but for the hours they leave out."""
     slots = [first + place * timedelta(minutes=5) for place in range(60)]
     with transaction(meter.hub.pool) as connection, connection.cursor() as cursor:
         cursor.executemany(TOKEN_WRITE, [use.token_row(slot, place) for place, slot in enumerate(slots, 1)])
@@ -508,18 +636,25 @@ def test_both_routes_at_the_ends_of_time(
         for begin, end, minute in spans:
             since = first + timedelta(minutes=begin)
             until = LATEST if end is None else first + timedelta(minutes=end)
-            query = Query(hours.hour_of(since, minute), until, minute, NOW if first > NOW else None)
-            gone, theirs = (use.gone(source, query) for source in usagedays.SOURCES)
-            with transaction(meter.hub.pool) as connection:
-                org = _org_reference(connection, use.org, query, gone)
-                me = _me_reference(connection, use.caller, query, use.listed, theirs)
-            assert gone or org["total"] > 0, query
+            query = Query(hours.hour_of(since, minute), until, minute, meter.hub.clock())
             asked = {"since": format_time(since), "until": format_time(until), "minute": str(minute)}
-            for path, former in ((f"/v1/orgs/{use.org}/usage/hours", org), ("/v1/me/subscriptions/usage/hours", me)):
-                response = meter.scene.writer.browser.get(path, params=asked)
-                assert (response.status_code, response.json()) == (200, former), (path, query)
+            with transaction(meter.hub.pool) as connection:
+                org = _org_reference(connection, use.org, query)
+                me = _me_reference(connection, use.caller, query, use.listed)
+                org_left = _org_reference(connection, use.org, query, *use.left(connection, query, use.org))
+                me_left = _me_reference(connection, use.caller, query, use.listed, *use.left(connection, query))
+            assert org["total"] > 0, query
+            workspace, caller = f"/v1/orgs/{use.org}/usage/hours", "/v1/me/subscriptions/usage/hours"
+            for path, params, former in (
+                (workspace, asked, org),
+                (caller, asked, me),
+                (workspace, {**asked, "partial": "true"}, org_left),
+                (caller, {**asked, "partial": "true"}, me_left),
+            ):
+                response = meter.scene.writer.browser.get(path, params=params)
+                assert (response.status_code, response.json()) == (200, former), (path, params)
 
-    equal()  # no mark: the newest hours of a span from the five-minute rows
+    equal()  # no mark
     now = first + 3 * HOUR
     _mark(meter, now, first)
     use.steps(1, now)
@@ -654,8 +789,8 @@ def test_a_push_waits_for_no_other_push(meter: Meter, use: Use) -> None:
 
 
 def test_an_hour_a_writer_holds_is_left_for_the_next_pass(meter: Meter, use: Use) -> None:
-    """The job waits for nobody: it leaves the hours of its step when one of them is held, which requests read from the
-    five-minute rows, and counts the held row once when it goes on."""
+    """The job waits for nobody: it leaves the hours of its step when one of them is held, which a request reads from
+    the five-minute rows or, with `partial`, names missing, and counts the held row once when it goes on."""
     for slot in (NOW - 6 * HOUR, NOW - HOUR):
         meter.execute(TOKEN_WRITE, *use.token_row(slot))
         meter.execute(USAGE_WRITE, *use.usage_row(slot))
@@ -664,10 +799,10 @@ def test_an_hour_a_writer_holds_is_left_for_the_next_pass(meter: Meter, use: Use
         writer.execute(TOKEN_WRITE, use.token_row(NOW - 3 * HOUR))  # neither the first nor the last hour of the step
         writer.execute(USAGE_WRITE, use.usage_row(NOW - 3 * HOUR))
         assert [_step(meter, source) for source in usagedays.SOURCES] == [None, None]
-        assert use.equal()
+        assert not use.equal()
         # a pass beside the requests takes the past hour by hour, up to the held one
         assert _all(meter) == 2 * 2
-        assert use.equal()
+        assert not use.equal()
     assert _all(meter) == 2 * 4
     assert [_total(meter, table) for table in DAY_TABLES] == [39] * 4
     assert use.equal()
@@ -697,7 +832,7 @@ def test_a_write_of_the_hour_a_step_sums_counts_once(meter: Meter, use: Use, end
         [after] = meter.rows(MARK, source.name)
         assert after[0] == (before[0] - 3 * HOUR if ends == "commit" else before[0])
         assert use.late()[place] == (1 if ends == "commit" else 0)
-    assert use.equal()
+    assert use.equal() is (ends == "commit")
     _all(meter)
     assert [_total(meter, table) for table in DAY_TABLES] == [116] * 4
     assert use.equal()
@@ -730,25 +865,32 @@ def _beside(work: Callable[[], object], count: int = 1) -> tuple[list[threading.
 
 @pytest.mark.timeout(600)
 def test_a_request_beside_the_job_reads_one_moment(meter: Meter, use: Use) -> None:
-    """Nobody writes, so every answer is the one of a state between two steps, each lacking no more than the one before:
-    an hour, its mark and the late rows change for a request at once."""
+    """Nobody writes, so every bounded answer is the one of a state between two steps, each lacking no more than the one
+    before, and every other answer is the same one all the time: an hour, its mark and the late rows change for a request
+    at once."""
     use.write(300)
     _enter(meter)
     use.steps(3)
     use.write(100)
     use.correct()
     query = Query(hours.hour_of(FIRST, 45), NOW, 45)
+    bounded = replace(query, partial=True)
     org_states: list[bytes] = []
     me_states: list[dict[str, Any]] = []
     with transaction(meter.hub.pool) as connection:
+        org = _written(_org_reference(connection, use.org, query))
+        me = _me_reference(connection, use.caller, query, use.listed)
         for source in usagedays.SOURCES:
             [(folded_from, folded_to, goal)] = meter.rows(MARK, source.name)
+            [(first,)] = meter.rows(f"SELECT min(slot) FROM hub.{source.name}")
+            assert usagedays.hour_of(first) == goal
             while True:
-                gone = _gone((folded_from, folded_to, goal), query)
+                mark = folded_from, folded_to, goal
+                state = _gone(mark, query), _prepared(mark, query, older=False)
                 if source is usagedays.TOKEN_USAGE:
-                    org_states.append(_written(_org_reference(connection, use.org, query, gone)))
+                    org_states.append(_written(_org_reference(connection, use.org, query, *state)))
                 else:
-                    me_states.append(_me_reference(connection, use.caller, query, use.listed, gone))
+                    me_states.append(_me_reference(connection, use.caller, query, use.listed, *state))
                 if folded_from == goal:
                     break
                 folded_from = max(goal, folded_from - usagedays.BESIDE_HOURS * HOUR)
@@ -756,7 +898,10 @@ def test_a_request_beside_the_job_reads_one_moment(meter: Meter, use: Use) -> No
     seen: list[tuple[int, int]] = []
     while job.is_alive():
         with transaction(meter.hub.pool) as connection:
-            found = tokens.answer(connection, use.org, query), hours.answer(connection, use.caller, query)
+            found = tokens.answer(connection, use.org, bounded), hours.answer(connection, use.caller, bounded)
+        with transaction(meter.hub.pool) as connection:
+            assert tokens.answer(connection, use.org, query) == org
+            assert hours.answer(connection, use.caller, query) == me
         seen.append((org_states.index(found[0]), me_states.index(found[1])))  # ValueError: the answer of no state
     job.join()
     assert failed == []
@@ -782,6 +927,56 @@ def test_two_passes_at_once_sum_every_hour_once(meter: Meter, use: Use) -> None:
     assert use.equal()
 
 
+def test_one_process_enters_the_marks_and_nobody_waits_for_it(
+    meter: Meter, use: Use, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Two hub processes start at once and one is still in the transaction of its first step: the other one enters no
+    mark, waits in no statement and ends its start in time; once the first one committed it goes on with that mark."""
+    use.write(50)
+    monkeypatch.setattr(jobs, "DAY_START_SECONDS", 1.0)
+    source = usagedays.TOKEN_USAGE
+    with meter.hub.pool.connection() as one, one.transaction():
+        assert usagedays.enter(one, source, NOW) is True
+        with transaction(meter.hub.pool) as two:
+            two.execute("SET LOCAL statement_timeout = '500ms'")
+            assert usagedays.enter(two, source, NOW + HOUR) is False
+        assert jobs.sum_usage_days(_context(meter), sleep=lambda _seconds: None) > 0  # the other source alone
+        begun = time.monotonic()
+        assert jobs.start_usage_days(_context(meter)) > 0
+        assert time.monotonic() - begun < 10
+        assert meter.rows(MARK, source.name) == []
+        [(folded_from, _folded_to, fill_to)] = meter.rows(MARK, usagedays.SUBSCRIPTION_USAGE.name)
+        assert folded_from == fill_to
+    with transaction(meter.hub.pool) as two:
+        assert usagedays.enter(two, source, NOW + HOUR) is True
+    [(start, folded_to, _fill_to)] = meter.rows(MARK, source.name)
+    assert start == folded_to == usagedays.hour_of(NOW)  # the first one's mark stands
+    _all(meter)
+    assert use.equal()
+
+
+def test_many_processes_enter_the_marks_at_once(meter: Meter, use: Use) -> None:
+    """Six at the same moment, each with a bound far below a wait for the others: one mark per source, no error."""
+    use.write(50)
+    gate = threading.Barrier(6)
+
+    def begin() -> None:
+        gate.wait()
+        for source in usagedays.SOURCES:
+            with transaction(meter.hub.pool) as connection:
+                connection.execute("SET LOCAL lock_timeout = '40ms'")
+                usagedays.enter(connection, source, NOW)
+                time.sleep(0.2)
+
+    threads, failed = _beside(begin, 6)
+    for thread in threads:
+        thread.join(30)
+    assert (any(thread.is_alive() for thread in threads), failed) == (False, [])
+    assert meter.rows("SELECT count(*) FROM hub.usage_day_fill") == [(2,)]
+    _all(meter)
+    assert use.equal()
+
+
 def test_a_subscription_a_request_holds_is_left_for_the_next_pass(meter: Meter, use: Use) -> None:
     """The job does not wait for a request that changes or deletes a subscription: neither its hour nor its late rows
     move until that request ends."""
@@ -793,7 +988,7 @@ def test_a_subscription_a_request_holds_is_left_for_the_next_pass(meter: Meter, 
         with meter.hub.pool.connection() as request, request.transaction():
             request.execute("SELECT 1 FROM hub.credential WHERE id = %s FOR UPDATE", (use.records[0],))
             assert _step(meter, source) is None
-        assert use.equal()
+        assert use.equal() is (late == 1)  # an hour not summed is missing in a bounded answer, a late row is not
         assert _all(meter) == 1
         assert use.equal()
         meter.execute(USAGE_WRITE, *use.usage_row(slot))
@@ -802,7 +997,8 @@ def test_a_subscription_a_request_holds_is_left_for_the_next_pass(meter: Meter, 
 
 def test_the_late_rows_of_a_job_that_stands_still(meter: Meter, use: Use) -> None:
     """While no pass runs, only a write of an hour that was summed before leaves a late row, one per write; the hours
-    since then leave none, however long it lasts. More late rows than one step takes go in several."""
+    since then leave none, however long it lasts. More late rows than one step takes go in several, and more than
+    `LATE_READ` of them are too many for a bounded read, which takes the oldest and says that it lacks the others."""
     slot = NOW - 3 * HOUR
     meter.execute(TOKEN_WRITE, *use.token_row(slot))
     meter.execute(USAGE_WRITE, *use.usage_row(slot))
@@ -821,7 +1017,20 @@ def test_the_late_rows_of_a_job_that_stands_still(meter: Meter, use: Use) -> Non
             for _ in range(count):
                 cursor.execute(statement, (*values[:place], UUID(new_id()), *values[place + 1 :]))
     assert use.late() == [count, count]
-    assert use.equal()
+    assert count > usagedays.LATE_READ
+    query = Query(hours.hour_of(slot, 0), NOW, 0)
+    with transaction(meter.hub.pool) as connection:
+        assert tokens.answer(connection, use.org, query) == _written(_org_reference(connection, use.org, query))
+        whole = _me_reference(connection, use.caller, query, use.listed)
+        assert hours.answer(connection, use.caller, query) == whole
+        parts = (
+            json.loads(tokens.answer(connection, use.org, replace(query, partial=True))),
+            hours.answer(connection, use.caller, replace(query, partial=True)),
+        )
+    for part in parts:
+        assert part["prepared"] is False
+        assert part["hours"][0]["tokens"] == whole["hours"][0]["tokens"] - (count - usagedays.LATE_READ) * 8
+        assert part["hours"][1:] == whole["hours"][1:]
     for left in (count - usagedays.LATE_ROWS, 100, 0):
         use.steps(1)
         assert use.late() == [left, left]
@@ -842,8 +1051,8 @@ def test_one_hub_process_sums_at_a_time(meter: Meter, use: Use) -> None:
 def test_the_pass_before_the_hub_serves_sums_the_whole_past(
     meter: Meter, use: Use, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The first pass of a hub makes no pause and knows no number of steps, so no request reads the five-minute rows of
-    a long span; every later pass ends after its steps, each followed by a pause."""
+    """The first pass of a hub makes no pause and knows no number of steps; every later pass ends after its steps, each
+    followed by a pause."""
     use.write(50)
     monkeypatch.setattr(jobs, "DAY_STEPS", 3)
     pauses: list[float] = []
@@ -872,8 +1081,8 @@ def test_the_pass_before_the_hub_serves_sums_the_whole_past(
 def test_the_first_pass_does_not_hold_up_the_start_for_long(
     meter: Meter, use: Use, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """After `DAY_START_SECONDS` the hub serves with the newest hours of both sources summed: an answer over them is
-    whole, one over older hours says it lacks some, and the passes beside the requests or the next start sum what is
+    """After `DAY_START_SECONDS` the hub serves with the newest hours of both sources summed: a bounded answer over them
+    is whole, one over older hours says it lacks some, and the passes beside the requests or the next start sum what is
     left."""
     use.write(50)
     seconds = itertools.count()  # each look at the time is one second later
@@ -886,7 +1095,7 @@ def test_the_first_pass_does_not_hold_up_the_start_for_long(
         assert folded_to - folded_from == 2 * usagedays.BACK_HOURS * HOUR
         assert folded_from > fill_to
     assert not use.equal()
-    assert use.equal(spans=[(folded_to - (2 * usagedays.BACK_HOURS + usagedays.RAW_HOURS) * HOUR, NOW)], minutes=(0,))
+    assert use.equal(spans=[(folded_to - 2 * usagedays.BACK_HOURS * HOUR, NOW)], minutes=(0,))
     use.steps(1)
     assert jobs.start_usage_days(_context(meter)) > 2
     for source in usagedays.SOURCES:
@@ -932,8 +1141,8 @@ def test_the_first_pass_waits_for_what_is_held(meter: Meter, use: Use, held: str
 def test_what_stays_held_over_the_start_is_summed_beside_the_requests(
     meter: Meter, use: Use, monkeypatch: pytest.MonkeyPatch, held: str
 ) -> None:
-    """The start ends in time with the other source summed. Until the lock goes, the answers say that they lack hours
-    and hold the others; the next pass then sums them."""
+    """The start ends in time with the other source summed. Until the lock goes, the bounded answers say that they lack
+    hours and hold the others; the next pass then sums them."""
     use.write(100)
     meter.execute(USAGE_WRITE, *use.usage_row(NOW - 9 * HOUR))
     _enter(meter)
@@ -1019,7 +1228,7 @@ def test_a_withdrawn_registration_leaves_the_use_of_another_owner(meter: Meter, 
         for statement in USER_ROWS:
             if "subscription_usage" in statement or "FROM hub.credential " in statement:
                 connection.execute(statement, {"user": use.caller})
-    assert use.equal()
+    assert not use.equal()  # the first slot's hour is not summed
     _all(meter)
     assert _total(meter, "hub.subscription_usage_org_day") == _total(meter, "hub.subscription_usage_person_day") == 20
     assert use.equal()

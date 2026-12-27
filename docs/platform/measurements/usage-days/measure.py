@@ -7,15 +7,17 @@
 90 days of 40 people on 40 subscriptions of the caller, `sessions` at a time: 10 give 259,200 five-minute rows per
 source, 49 give 1,270,080. The hub is served by its own server (`HubServer`) with the served pool; the client is a
 process of its own that sends requests signed beforehand, so it takes neither the hub's interpreter nor its lock.
-Every figure is the hub's own (`agent_hub.http.timing`), the largest of its case, never an average.
+Every figure is the hub's own (`agent_hub.http.timing`), the largest of its case, never an average. The routes are read
+with `partial`, as the web client asks (SUB-HOURS-PREPARED), and in the states that say so also without it, as every
+other client asks: then the hub reads all that is not summed.
 
 In this order: the migration on the stored rows beside a writer; both routes without a day row, the least a first pass
 can leave; a first pass that is cut off after `CUT_SECONDS`, as `DAY_START_SECONDS` cuts it at more rows: both routes
 then, and while the passes beside the requests sum the rest, and the next start after such a pass; the job's whole first
 pass, which runs before the hub serves, and every job of a start; both routes after it, for 24 hours, 7, 30 and 90 days
 with one reader and with six at once, and their answers compared with the sums of the five-minute rows; both routes
-while hours are missing on both ends of the summed ones, the most one request reads; with late rows; beside the job's
-passes and a writer of late rows; a push with and without the triggers, one and eight writers at once; the withdrawal of
+while a late job left hours on both ends of the summed ones, and with 30 days of use that was reported after the past
+was summed; with late rows; beside the job's passes and a writer of late rows; a push with and without the triggers, one and eight writers at once; the withdrawal of
 a registration and its job, at rest and beside the job that sums; the deletion of a subscription. With `start` it ends
 after the jobs of a start, with `requests` it leaves out what no request of the two routes needs (the migration, the
 pushes, the withdrawal and the deletion), with `writes` it measures these alone.
@@ -72,6 +74,9 @@ import gc  # noqa: E402
 import importlib  # noqa: E402
 import inspect  # noqa: E402
 import subprocess  # noqa: E402
+from collections.abc import Iterator  # noqa: E402
+from contextlib import contextmanager  # noqa: E402
+from dataclasses import replace  # noqa: E402
 from datetime import timedelta  # noqa: E402
 from pathlib import Path  # noqa: E402
 from types import SimpleNamespace  # noqa: E402
@@ -163,11 +168,16 @@ class Bench:
         self.lacking = 0
         self.whole = 0
         self.over: list[str] = []
+        self.fixed = True
         self.signed = 0
+        self.partial = True
+        """As the web client asks (SUB-HOURS-PREPARED); false: as every other client, whose answer misses nothing."""
 
     def request(self, route: str, span: str, number: int) -> tuple[str, dict[str, str]]:
         since = format_time(self.clock() - timedelta(days=SPANS[span]))
         query = {"since": since, "until": format_time(self.clock()), "minute": MINUTES[number % len(MINUTES)]}
+        if self.partial:
+            query["partial"] = "true"
         target = f"{self.paths[route]}?{urlencode(query)}"
         self.signed += 1
         if self.signed % KEY_REQUESTS == 0:  # the hub's clock stands still, so a key's allowance never fills up again
@@ -188,14 +198,21 @@ class Bench:
                 self.lacking += 1
                 continue
             self.whole += 1
-            if self.kept.setdefault(path, digest) != digest:
+            if self.kept.setdefault(path, digest) != digest and self.fixed:
                 self.over.append(f"OTHER FIGURES: {path}")
         name = ROUTES[route]
         request = max(found.largest for found in snapshot.routes if f"{found.method} {found.route}" == name)
         statement = max(found.largest for found in snapshot.statements if found.owner == name)
         return request * 1000, statement * 1000, readers * each
 
-    def cases(self, phase: str, one: int, six: int) -> None:
+    def cases(self, phase: str, one: int, six: int, *, exact: bool = True) -> None:
+        """Every span of both routes with `partial`, then without it (`exact`)."""
+        for partial in (True, False)[: 2 if exact else 1]:
+            self.partial = partial
+            self._cases(phase if partial else f"{phase}, without `partial`", one, six)
+        self.partial = True
+
+    def _cases(self, phase: str, one: int, six: int) -> None:
         self.lacking = self.whole = 0
         for route in ROUTES:
             for span in SPANS:
@@ -368,25 +385,38 @@ def equal(bench: Bench) -> None:
             theirs = test_usage_days._me_reference(connection, caller, query, listed)
             other += tokens.answer(connection, org, query) != former
             other += hours.answer(connection, caller, query) != theirs
-    say(f"90 days: {2 * len(MINUTES) - other} of {2 * len(MINUTES)} answers equal the sums of the five-minute rows")
+            bounded = replace(query, partial=True)  # everything is summed, so nothing is missing here either
+            other += json.loads(tokens.answer(connection, org, bounded)) != {**json.loads(former), "prepared": True}
+            other += hours.answer(connection, caller, bounded) != {**theirs, "prepared": True}
+    say(f"90 days: {4 * len(MINUTES) - other} of {4 * len(MINUTES)} answers equal the sums of the five-minute rows")
+
+
+@contextmanager
+def moved(bench: Bench, change: str) -> Iterator[None]:
+    """Both routes under other marks, which stand for a state of the job: the marks alone are moved, so the figures of
+    such answers are none, and only their time counts."""
+    before = bench.meter.rows(f"SELECT source, folded_from, folded_to, fill_to FROM {MARK}")
+    with bench.database.admin() as admin:
+        admin.execute(f"UPDATE {MARK} SET {change}")
+    bench.fixed = False
+    yield
+    bench.fixed = True
+    with bench.database.admin() as admin:
+        for source, *marks in before:
+            admin.execute(
+                f"UPDATE {MARK} SET folded_from = %s, folded_to = %s, fill_to = %s WHERE source = %s", (*marks, source)
+            )
 
 
 def most(bench: Bench) -> None:
-    """Both routes while a request reads the most it can: the hours before and after the summed ones are missing on both
-    ends (`usagedays.RAW_HOURS` each), and the day rows hold nearly the whole span. The marks alone are moved, so the
-    figures are none of a real state; the answers say that they lack hours."""
-    before = bench.meter.rows(f"SELECT source, folded_from, folded_to FROM {MARK}")
-    with bench.database.admin() as admin:
-        admin.execute(
-            f"UPDATE {MARK} SET folded_from = fill_to + interval '2 days', folded_to = folded_to - interval '30 hours'"
-        )
-    bench.cases("most raw hours", 30, 10)
-    with bench.database.admin() as admin:
-        for source, folded_from, folded_to in before:
-            admin.execute(
-                f"UPDATE {MARK} SET folded_from = %s, folded_to = %s WHERE source = %s",
-                (folded_from, folded_to, source),
-            )
+    """The states in which the most is not summed while the day rows hold nearly the whole span: a job that is late on
+    both ends, and 30 days of use reported after the past was summed. A bounded read takes `usagedays.RAW_HOURS` at
+    most in either; the job sums the rest."""
+    late_job = "folded_from = fill_to + interval '2 days', folded_to = folded_to - interval '30 hours'"
+    with moved(bench, late_job):
+        bench.cases("a job that is late on both ends", 30, 10, exact=False)
+    with moved(bench, "folded_from = fill_to + interval '30 days', fill_to = fill_to + interval '30 days'"):
+        bench.cases("30 days reported late", 30, 10)
 
 
 def beside(bench: Bench) -> None:
@@ -661,7 +691,7 @@ def main() -> None:
                 bench.read(route, "24 h", 6, 5)
             with bench.database.admin() as admin:  # the start of the served hub left marks and rows
                 admin.execute(f"TRUNCATE {', '.join((*NEW, MARK))}")
-            bench.cases("no day rows", 30, 10)
+            bench.cases("no day rows", 30, 10, exact=False)
             cut_off(bench)
             fill(bench)
             starts(bench)
@@ -689,7 +719,7 @@ def main() -> None:
             bench.kept.clear()  # the late rows change the figures
             late = test_usage_days_timing._late(meter)
             say(f"slowest write of a summed slot {late:.1f} ms")
-            bench.cases("late rows", 30, 10)
+            bench.cases("late rows", 30, 10, exact=False)
             bench.kept.clear()
             beside(bench)
             bench.over.clear()  # the writer changed the figures between two answers

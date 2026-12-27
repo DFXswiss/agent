@@ -18,7 +18,8 @@ day rows of the two bar charts (`agent_hub.subscriptions.usagedays`, ADR-2880): 
 `DAY_STEPS` steps per source and pass, each in its own transaction with a pause after it, and at every start all that is
 not summed, at the first one the whole past, before the hub serves a request (`at_start`, as
 `subscriptions.fill_usage_hours`), for at most `DAY_START_SECONDS` - what is left then follows in the passes, and until
-then an answer that lacks some of it says so (`prepared`, `usagedays.PREPARED`);
+then a request reads it from the five-minute rows or, when it takes a partial answer, is told that it is missing
+(`prepared`, `usagedays.WHOLE`);
 `subscriptions.warm_signatures` makes the signature checks of the stored subscription records before the hub serves its
 first request (`at_start`, `agent_hub.jobs.runner.JobRunner.prepare`), again right after the start and every hour after
 (`agent_hub.subscriptions.verdict.warm`, ADR-1191: the access decision and the lists of an organization with both agent
@@ -178,19 +179,24 @@ def fill_usage_hours(context: Any) -> int:
     return summed
 
 
+def _sum_days(context: Any, source: usagedays.Source, back: int) -> bool | None:
+    """One step of the sums per day in its own transaction (`usagedays.step`), the source's mark first when it is
+    missing; None as well when another hub process enters that mark right now."""
+    with transaction(context.pool) as connection:
+        if not usagedays.enter(connection, source, context.clock()):
+            return None
+        return usagedays.step(connection, source, context.clock(), back)
+
+
 def sum_usage_days(context: Any, *, sleep: Callable[[float], None] = time.sleep) -> int:
-    """One pass of the sums per day beside the requests (module docstring): for each source its mark when it is missing,
-    then one step after the other until none is left, what is left is not free now (the next pass, `DAY_SECONDS` later,
-    tries it again) or `DAY_STEPS`, each followed by `sleep` of the pause; the number of steps. A step takes one hour
-    of the past (`usagedays.BESIDE_HOURS`), so no request waits long for the processor."""
+    """One pass of the sums per day beside the requests (module docstring): for each source one step after the other
+    until none is left, what is left is not free now (the next pass, `DAY_SECONDS` later, tries it again) or
+    `DAY_STEPS`, each followed by `sleep` of the pause; the number of steps. A step takes one hour of the past
+    (`usagedays.BESIDE_HOURS`), so no request waits long for the processor."""
     done = 0
     for source in usagedays.SOURCES:
-        with transaction(context.pool) as connection:
-            usagedays.enter(connection, source, context.clock())
         for _ in range(DAY_STEPS):
-            with transaction(context.pool) as connection:
-                moved = usagedays.step(connection, source, context.clock(), usagedays.BESIDE_HOURS)
-            if not moved:
+            if not _sum_days(context, source, usagedays.BESIDE_HOURS):
                 break
             done += 1
             sleep(DAY_PAUSE_SECONDS)
@@ -205,14 +211,10 @@ def start_usage_days(context: Any, *, sleep: Callable[[float], None] = time.slee
     turn; when nothing that is left is free, `sleep` of `DAY_HELD_SECONDS` goes before the next try. The number of
     steps."""
     done, ends = 0, time.monotonic() + DAY_START_SECONDS
-    for source in usagedays.SOURCES:
-        with transaction(context.pool) as connection:
-            usagedays.enter(connection, source, context.clock())
     left, held = list(usagedays.SOURCES), 0
     while left and time.monotonic() < ends:
         source = left.pop(0)
-        with transaction(context.pool) as connection:
-            moved = usagedays.step(connection, source, context.clock())
+        moved = _sum_days(context, source, usagedays.BACK_HOURS)
         if moved is False:
             continue
         left.append(source)

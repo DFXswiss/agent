@@ -20,10 +20,7 @@ the hub's `total`, `people` (one line per person, the largest first), `categorie
 `people_rest` / `categories_rest` (the hub's sum of the lines after the first three of a split with more than four,
 else null) - all figures the hub's, checked and given as they are. Any active member may read it; for anybody else, and
 while the hub has the feature `workspace_usage` off, the hub answers `404 not_found`.
-
-While the hub still sums hours of the span (`prepared` false, SUB-HOURS-PREPARED), tokens of older hours may be missing
-in every figure of either answer: it is given with `note` then. An older hub sends no `prepared`, and its figures miss
-nothing."""
+"""
 
 from __future__ import annotations
 
@@ -51,15 +48,6 @@ ACCESS = ("pool", "shared", "own_subscription", "own_key", "platform", "unknown"
 """The access kinds of the workspace's answer (`agent_hub.subscriptions.tokens.ACCESS`, ADR-896 section 8)."""
 REST_LEAST = 2
 """The fewest lines a sum of further lines stands for (`people_rest`, `categories_rest`)."""
-UNPREPARED = "the hub still adds up the token use: tokens of older hours may be missing"
-"""`note` of an answer while its `prepared` is false (SUB-HOURS-PREPARED)."""
-
-
-def _noted(answer: dict[str, Any], prepared: object) -> dict[str, Any]:
-    """`answer` with `note` while the hub's `prepared` is false (module docstring)."""
-    if not isinstance(prepared, bool):
-        raise unverified("response_invalid")
-    return answer if prepared else {**answer, "note": UNPREPARED}
 
 
 def local_minute(now: int) -> int:
@@ -116,7 +104,7 @@ def hours(account: Account, range_id: str, minute: int | None) -> dict[str, Any]
     lines = answer.get("lines", [])
     if not isinstance(lines, list):
         raise unverified("response_invalid")
-    result = {
+    return {
         "range": range_id,
         "since": answer.get("since"),
         "until": answer.get("until"),
@@ -125,7 +113,6 @@ def hours(account: Account, range_id: str, minute: int | None) -> dict[str, Any]
         "hours": found,
         "lines": [_line(item, len(found)) for item in lines],
     }
-    return _noted(result, answer.get("prepared", True))
 
 
 def _span(range_id: str, minute: int | None) -> tuple[int, dict[str, str]]:
@@ -190,7 +177,7 @@ def workspace_hours(account: Account, org: str, range_id: str, minute: int | Non
     ):
         raise unverified("response_invalid")
     found = [_hour(item) for item in listed]
-    result = {
+    return {
         "org": org,
         "range": range_id,
         "since": answer["since"],
@@ -203,7 +190,6 @@ def workspace_hours(account: Account, org: str, range_id: str, minute: int | Non
         "people_rest": _rest(answer.get("people_rest"), len(found)),
         "categories_rest": _rest(answer.get("categories_rest"), len(found)),
     }
-    return _noted(result, answer.get("prepared", True))
 
 
 def _hours(account: Account, args: Any, _context: Context) -> dict[str, Any]:

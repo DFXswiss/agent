@@ -78,14 +78,31 @@ export function hoursWindow(range: HistoryRange, now: number, minute: number): H
   return { since: hourStart(now - range.seconds * 1000, minute), until: now, minute };
 }
 
-/** The target of the read of `window`. */
-export function hoursTarget(window: HoursWindow): string {
+/** The query of a read of `window`. `partial`: the page takes an answer in which hours the hub still sums are missing
+ *  and names them (`Hours.prepared`); a hub asked without it answers every hour in full (SUB-HOURS-PREPARED). */
+export function hoursQuery(window: HoursWindow, partial: boolean): string {
   const query = new URLSearchParams({
     since: formatTime(window.since),
     until: formatTime(window.until),
     minute: String(window.minute),
   });
-  return `/v1/me/subscriptions/usage/hours?${query.toString()}`;
+  if (partial) query.set('partial', 'true');
+  return query.toString();
+}
+
+/** The target of the read of `window`. */
+export const hoursTarget = (window: HoursWindow, partial = true): string =>
+  `/v1/me/subscriptions/usage/hours?${hoursQuery(window, partial)}`;
+
+/** The hub's answer to the target of a read that takes a partial answer. A hub from before the parameter refuses it
+ *  (`request_invalid`); it is asked once more without it, and its answer misses nothing. */
+export async function requestHours(context: RequestsContext, target: (partial: boolean) => string): Promise<unknown> {
+  try {
+    return await context.client.request('GET', target(true));
+  } catch (error) {
+    if (!(error instanceof HubError) || error.code !== 'request_invalid') throw error;
+    return await context.client.request('GET', target(false));
+  }
 }
 
 export interface Hour {
@@ -171,7 +188,7 @@ export async function loadHours(
   offset: ZoneOffset = browserOffset,
 ): Promise<Hours> {
   const window = hoursWindow(range, now, zoneMinute(now, offset));
-  return parseHours(await context.client.request('GET', hoursTarget(window)));
+  return parseHours(await requestHours(context, (partial) => hoursTarget(window, partial)));
 }
 
 /** The chart data: per hour (x: its start in Unix seconds) one series per line (its key `hoursLineOf`) with its tokens;
