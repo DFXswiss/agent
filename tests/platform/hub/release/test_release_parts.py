@@ -267,7 +267,8 @@ def test_the_checks_are_those_of_the_head_the_answer_names(
 
     monkeypatch.setattr(exception, "read", late)
     old, new = read(checkpoints, **params), read(checkpoints, **params)
-    assert (old["head"], len(old["checks"]), old["checks_state"]) == (HEAD, 15, exception.GREEN)
+    shown = int(params.get("limit", 15))  # a list with a limit is cut to it
+    assert (old["head"], len(old["checks"]), old["checks_state"]) == (HEAD, shown, exception.GREEN)
     assert (new["head"], new["checks"]) == (OTHER, [])
 
 

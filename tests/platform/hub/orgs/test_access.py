@@ -423,7 +423,8 @@ def test_only_the_named_members_are_answered_with_the_totals_of_the_organization
     assert [row["user_id"] for row in page["members"]] == named
     assert page["members"] == [row for row in whole["members"] if row["user_id"] in named]
     assert {key: value for key, value in page.items() if key != "members"} == {
-        key: value for key, value in whole.items() if key != "members"
+        **{key: value for key, value in whole.items() if key != "members"},
+        "total": 5,
     }
     assert (page["totals"]["accounts"]["total"], page["next_after"]) == (5, None)
 
@@ -684,7 +685,7 @@ def test_a_page_names_the_number_of_the_members(world: World, monkeypatch: pytes
     assert (len(first["members"]), first["total"]) == (3, 4)
     last = ok(draft.founder, draft.id, f"?limit=3&after={first['next_after']}")
     assert (len(last["members"]), last["total"], last["next_after"]) == (1, 4, None)
-    assert ok(draft.founder, draft.id, f"?members={shown(people[1])}")["total"] == 4
+    assert ok(draft.founder, draft.id, shown(people[1]))["total"] == 4
     monkeypatch.setattr(access, "TOTAL_MAX", 2)
     assert ok(draft.founder, draft.id, "?limit=1")["total"] == 3  # more than 2
 

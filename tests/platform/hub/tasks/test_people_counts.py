@@ -247,7 +247,9 @@ def test_the_named_people_have_one_entry_each(desk: Desk, monkeypatch: pytest.Mo
     monkeypatch.setattr(people, "PEOPLE_MAX", 1)
     nobody = new_id()
     named = _people(writer, path, members=f"{nobody},{reader.id},{admin.id},{reader.id}")
-    assert named["people"] == {"items": [entries[admin.id], entries[reader.id], _zero(nobody)], "complete": True}
+    chosen = [entries[admin.id], entries[reader.id], _zero(nobody)]
+    ordered = sorted(chosen, key=lambda item: (-item["open"], item["person_id"]))
+    assert named["people"] == {"items": ordered, "complete": True}
     assert {key: value for key, value in named.items() if key != "people"} == {
         key: value for key, value in whole.items() if key != "people"
     }
