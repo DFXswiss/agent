@@ -18,8 +18,8 @@ and the scheduler's worker places them right after the answer, by the rule of `s
   that reached the session before the worker decided, each author once - while a new task notifies nobody, and the
   job `scheduler.reschedule` places a session whose worker never ran (the hub process ended between the answer and
   it).
-- `PUT /v1/tasks/{task}/model` stores the choice with its open row (`hub.access_pending`) and answers; right after it the
-  notification worker ends a start on a device without `task.model` and creates its successor waiting
+- `PUT /v1/tasks/{task}/model` stores the choice with its open row (`hub.access_pending`) and answers; right after it
+  the notification worker ends a start on a device without `task.model` and creates its successor waiting
   (`models.choice.after_choice`; in a test at once after the call), which the scheduler's worker places for the model;
   the job `models.access_pending` and the job `scheduler.reschedule` do each part when its worker never ran.
 
