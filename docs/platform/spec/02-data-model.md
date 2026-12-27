@@ -334,14 +334,25 @@ Size limits from `04-crypto.md` E8.
     read as `session_row.binding` and handed to the device as `binding`, to a successor with `failover_of` as well, and the parent's binding to a child whose parent runs on another device for which neither its task,
     its request (`requested_model`, ADR-818 §5) nor its owner's setting for subagents (`subagent_setting_model`, ADR-1032) named a model while the child has no binding of its own, ADR-631 §7;
     the child's device still drops a listed binding for a child whose request named a model, as its safeguard)
+  - Column `join_vm_id` text NULL, no default and no FK ([ADR-3028](../adr/3028-a-new-session-joins-a-running-session-vm-of-its-program.md), hub migration `20261226193304_session_join_vm`): the running session VM the hub named for the session when it placed it, the ID of a row of `vm`.
+    It is written with the device, under the global audit lock (`agent_hub.sessions.lifecycle.place`, `agent_hub.sessions.child_retry`, `agent_hub.operations.children.create_child`), and stays as written; the VM the session runs on is `vm_id`.
+    NULL for a session that needs a new or a restarted VM, for one that waits for a device and for every session placed before the migration, which fills no row.
+    While it is set the session reserves no VM on its device (`agent_hub.scheduler.diskroom`, `agent_hub.operations.placement.BOOKED_SQL`).
+  - Partial index `session_vm_suspended` (`vm_id`) WHERE `state` = 'suspended' AND `vm_id` IS NOT NULL (built concurrently, hub migration `20261226193305_session_vm_indexes`): the suspended sessions of a VM.
+    It serves the programs of a session VM (`agent_hub.scheduler.sessionvms.STATEMENT`), because a suspended session comes back to its VM.
+  - Partial index `session_vm_pending` (`wg_id`, `device_id`) WHERE `vm_id` IS NULL AND `device_id` IS NOT NULL AND `state` IN (`requested`,`vm_assigning`) (built concurrently, the same migration): the placed sessions whose VM is not known yet.
+    The same statement reads the VMs on their way from it.
+  - Partial index `session_join_failed` (`join_vm_id`, `ended_at`) WHERE `state` = 'failed' AND `join_vm_id` IS NOT NULL (built concurrently, the same migration): the failed sessions of a VM the hub had named for them.
+    The same statement reads from it whether a VM refused a session within the last two minutes.
   - Partial index `session_live` (`id`) WHERE `state` NOT IN (`stopped`,`failed`) (rule E-87, hub migration `20261215134311_session_live`): the reads of the live sessions' access orders by their access key (`agent_hub.models.limits._SESSIONS`, `_UNDECIDED`, `_UNSERVED`) start from the live sessions, not from every order ever made.
     `_SESSIONS` reads only the live sessions of the owners and devices its keys name and the orders whose own key it names (`session_access_placed`).
   - Partial index `session_device_occupying` (`device_id`) WHERE `state` IN (`requested`,`vm_assigning`,`vm_ready`,`sandbox_ready`,`agent_starting`,`prompt_delivering`,`working`,`idle`,`resuming`,`stopping`): the sessions that take a place on a device, children included.
     It serves the occupancy count of every placement (`agent_hub.scheduler.occupancy.COUNTS`, ADR-1452); built concurrently, hub migration `20261216220500_central_build_device`.
   - Partial index `session_device_pending` (`device_id`, `wg_id`) WHERE `vm_id` IS NULL AND `state` IN the states of `session_device_occupying`: the sessions that take a place on a device and have no VM yet.
-    It serves the pending count of the scheduler's candidates (`agent_hub.scheduler.load._rows`), read for every placement and every central work start admission; built concurrently, hub migration `20261218125813_admission_pending_and_release_marks`.
-  - Partial index `session_device_awaited` (`device_id`, `coalesce(placed_at, created_at)`) INCLUDE (`wg_id`, `parent_session_id`, `state`, `placed_at`, `created_at`) WHERE `vm_id` IS NULL AND `state` IN the states of `session_device_occupying`: the same sessions by the time of their placement.
-    It serves the reservations of every placement (`agent_hub.scheduler.diskroom.RESERVED_SQL`), which count such a session for 120 seconds (ADR-2928); built concurrently, hub migration `20261226183519_session_device_awaited`.
+    It serves the pending count of the scheduler's candidates (`agent_hub.scheduler.load._rows`), read for every placement and every central work start admission, and the sessions on their way to a VM (`agent_hub.scheduler.sessionvms.STATEMENT`); built concurrently, hub migration `20261218125813_admission_pending_and_release_marks`.
+  - Partial index `session_vm_awaited` (`device_id`, `coalesce(placed_at, created_at)`) INCLUDE (`wg_id`, `parent_session_id`, `state`, `placed_at`, `created_at`, `id`, `task_id`, `join_vm_id`) WHERE `vm_id` IS NULL AND `state` IN the states of `session_device_occupying`: the same sessions by the time of their placement.
+    It serves the reservations of every placement (`agent_hub.scheduler.diskroom.RESERVED_SQL`), which count such a session for 120 seconds (ADR-2928) and need its program and its joined VM (ADR-3028).
+    Built concurrently, hub migration `20261226193305_session_vm_indexes`, in the place of `session_device_awaited`.
   - Partial index `session_release_requested` (`device_id`, `release_requested_at`) WHERE `release_requested_at` IS NOT NULL: the sessions whose release was asked, by device and time.
     It serves the count of a device's releases of the last round (`agent_hub.capacity.rebalance.requested_lately`); built concurrently, hub migration `20261218125813_admission_pending_and_release_marks`.
   - The column `parent_device_id` (below, #2046) kept on every child by triggers (ADR-1191, hub migration `20261224133000_session_parent_device_kept`).
@@ -2321,6 +2332,7 @@ The backup exports none of them: a restored hub projects its audit again.
     It has the run, passes, models and `automerge_class` of its review and no findings; written by `agent_hub.records.store.carry_record`.
 - Table: `pull_record_comparison` [AO] **(new, [ADR-2930](../adr/2930-a-review-stays-valid-when-the-head-only-takes-develop-in.md))**
   - Columns: (`record_id` → `pull_record`, `head_sha`) PK, `org_id`, `repo_id` → `core_repo` NULL, `pull_id` → `pull_record_pull` NULL, `number`, `run` smallint (1, 2), `reviewed_head`, `old_base` and `new_base` NULL (the merge bases of both heads), `proof` NULL (`patch`, `lists`), `reason` NULL (`own_commit`, `other_branch`, `too_many`, `own_change`, `too_large`, `unreadable`, `retargeted`), `at`
+    `kept_base` text NULL (migration `20261227142100_comparison_kept_base`, [ADR-3099](../adr/3099-the-review-of-a-conflict-resolution-reads-only-the-resolution.md)): the tip of the base branch the comparison read, where GitHub's history read after it names no change or rewrite of that branch; NULL for every row from before it
   - Keys: CHECK exactly one of `proof` and `reason` (`pull_record_comparison_outcome`), both merge bases with a proof (`pull_record_comparison_bases`), exactly one of `repo_id` and `pull_id` (`pull_record_comparison_place`)
     Unique (`repo_id`, `number`, `head_sha`, `run`) (`pull_record_comparison_head`) and (`pull_id`, `head_sha`, `run`) (`pull_record_comparison_outside`)
   - Notes: since the same migration: the hub's comparison of a head with the head a clean review names, written once by `agent_hub.pulls.review_carry` outside every request.
@@ -2595,6 +2607,7 @@ The backup exports none of them: a restored hub projects its audit again.
   - Columns: (`entity_kind`,`entity_id`) PK, `ts`, `device_id` uuid, `session_id` uuid NULL, `state` text, `mem_used_bytes` bigint NULL, `guest_mem_available_bytes` bigint NULL, `mem_reserve_bytes` bigint NULL, `load1` real NULL, `mem_psi_some_avg60` real NULL, `mem_psi_full_avg60` real NULL; index `metric_latest_recent` (`entity_kind`, `ts`) with `entity_id`, `device_id`, `session_id` and `state`
   - Notes: the key, device, session and state of the newest `metric_sample` of every sampled device, VM, session and work VM (hub migration `20261219175412_metric_latest`), kept by the outbox handler of `metrics` in the transaction of the samples (`agent_hub.outbox.handlers_metrics.LATEST`); an older sample never replaces it;
     with the six figures of that sample the density order of the device state reads (`handlers_metrics.LATEST_VALUES`, hub migration `20261223013000_metric_latest_values`), so that request reads no raw sample (`agent_hub.placement.density.STATEMENT`, V1 of the hub call inventory); NULL where the sample had none;
+    the placement judges the free room of the session VMs by the same figures (`agent_hub.scheduler.sessionvms.STATEMENT`, ADR-3028);
     the platform overview finds the work and CI VMs sampled within its window through it instead of every raw sample of that window (rule E-87); derived from the samples, so a replaced row is not kept (§2.10, class `3c`); exported with the device's samples
 - Table: `fleet_answer`
   - Columns: `id` PK (1), `seq` bigint (0), `began_at` timestamptz, `wanted` boolean, `built_at` timestamptz NULL, `overview` bytea NULL (storage external), `checks` jsonb NULL, `marks` jsonb NULL
@@ -3101,8 +3114,8 @@ Indexes `row_history_table` (`table_name`,`changed_at`), `row_history_sel` (`sel
 row of a credential record, through which a cascade child finds the record's owner).
 Each table of `HISTORY` has an
 AFTER trigger `<table>_history` (`UPDATE OR DELETE`; `device_presence` only `UPDATE`, as `0095_device_presence_kept`
-keeps the row itself; `credential` BEFORE `UPDATE OR DELETE`, so its history row exists before the cascade removes
-its children) that runs `hub.keep_row()` with six comma-separated arguments, and an optional seventh: 0 the selection kinds (a kind,
+keeps the row itself; `credential` BEFORE, so its history row exists before the cascade removes its children, on
+`UPDATE OR DELETE` for the kinds kept whole and on `DELETE` for every other kind, whose updates are written once per statement, below) that runs `hub.keep_row()` with six comma-separated arguments, and an optional seventh: 0 the selection kinds (a kind,
 `=<column>` for the kind in that column with `cred` → the owner (`org` or `user`) and `platform` → `hub`, `owner` for
 `org` when the ID is an organization's, else `user`, or `credential` for the owner of the credential record the ID
 names - from the live record, or from the record's kept delete row when a cascade of that delete removes the row),
@@ -3124,9 +3137,9 @@ by its `org_id`, else (an account notification) by its recipient; `github_app` b
 `subscription_use`, `subscription_account`, `subscription_need`, `subscription_usage`, `subscription_sample`,
 `mailbox_write`) by their owner, a user or an organization (ADR-1892, migration
 `20261221110000_subscription_transfer`).
-Tables with two triggers: `credential`
+Tables with more than one trigger: `credential` with three
 (`credential_history_rules` for `personal_rules` and the four `orchestrator_*` kinds, kept whole and sealed; `credential_history` for every other kind,
-without `ct`; migration `20261226100834_orchestrator_mission_history`) and `device` (`device_history`; `device_history_platform` for a platform device,
+without `ct`; migration `20261226100834_orchestrator_mission_history`; since migration `20261227125214_credential_update_history` for deletes alone, while the updates write the same rows once per statement, trigger `credential_history_updates` of `hub.keep_credential_updates()`) and `device` with two (`device_history`; `device_history_platform` for a platform device,
 whose `kem_pub`, `sig_pub`, `state` and `certified_seq` are not watched because the platform log keeps them).
 `session` has two triggers as well: `session_history` on `UPDATE` and `session_history_delete` on `DELETE`.
 `task` has one trigger per group of watched columns: `task_history`, `task_history_workflow`, `task_history_tree`, `task_history_rank`, `task_history_time`, `task_history_sprint` and `task_history_dates`.

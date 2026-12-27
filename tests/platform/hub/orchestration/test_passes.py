@@ -247,6 +247,24 @@ def test_an_event_during_a_pass_is_not_lost(hosted: Hosted) -> None:
     assert (first in text, second in text, third in text) == (False, True, True)
 
 
+def test_an_event_recorded_after_the_look_stays_open(crew: Crew) -> None:
+    """ADR-2964: the placement of a waiting session records an event without the audit lock, so one may come between the
+    look of a pass and its taking: only the event the pass read goes with it, the newer one stays for the next."""
+    hosted = Hosted(crew)
+    task, other = hosted.watched(), hosted.watched()
+    user, now = hosted.user, crew.hub.clock()
+    later = now + timedelta(seconds=1)
+    with transaction(crew.hub.pool) as connection:
+        events.record(connection, [(UUID(task), "idle"), (UUID(other), "idle")], now)
+        found = events.opened(connection, user, now)
+        assert {event.task for event in found} == {UUID(task), UUID(other)}
+        events.record(connection, [(UUID(task), "failed")], later)
+        events.take(connection, user, found)
+        assert [(event.task, event.kind, event.at) for event in events.opened(connection, user, later)] == [
+            (UUID(task), "failed", later)
+        ]
+
+
 def test_only_a_watched_task_of_a_user_with_a_hosted_orchestrator_has_events(crew: Crew) -> None:
     task = crew.task()
     crew.main.watch("add", task)
