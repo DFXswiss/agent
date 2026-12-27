@@ -14,9 +14,10 @@ import pytest
 
 from agent_cli import a38_guard, a38_review, readme_only
 from agent_cli.a38_errors import GuardError
-from agent_runner.github import approval_policy, quota, review_rule
+from agent_runner.github import approval_policy, review_rule
 from agent_runner.github.a38 import Transient
 from agent_runner.github.client import GitHubError
+from agent_runner.github.quota import ResponseCache
 
 REPO = "octo-org/hello"
 HEAD = "a" * 40
@@ -243,13 +244,12 @@ class FakeGitHub:
     """GitHub as the rule reads it: the repository and its trusted files by path; anything else is GitHub's 404."""
 
     api_url = "https://api.github.com"
-    cache_key = "key"
 
     def __init__(self, files: dict[str, Any] | None = None, repo: Any = None) -> None:
-        self.cache = quota.ResponseCache()
         self.files = files or {}
         self.repo = repo if repo is not None else {"default_branch": "main"}
         self.calls: list[str] = []
+        self.cache_key, self.cache = "rule", ResponseCache()  # what the device keeps of missing files (`absent`)
 
     async def request(self, method: str, path: str, **_: Any) -> Answer:
         self.calls.append(path)

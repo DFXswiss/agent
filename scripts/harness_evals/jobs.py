@@ -26,7 +26,7 @@ from pathlib import Path
 from typing import Any
 
 from agent_guest.policy import PROTECTED_DIRS, PROTECTED_FILES
-from harness_evals.isolation import WORKSPACE, Isolation
+from harness_evals.isolation import LAUNCHER, WORKSPACE, Isolation
 from harness_evals.repository import now
 from harness_evals.tree import Tree, split
 
@@ -37,6 +37,7 @@ ENV = {
     "TERM": "dumb",
     "PYTHONDONTWRITEBYTECODE": "1",
 }
+"""What every command has; a session may add to it and replace it."""
 MAX_OUTPUT = 32_768
 TAIL = 8_192
 KILL_AFTER_S = 2.0
@@ -49,7 +50,7 @@ UNITTEST_RE = re.compile(r"(failures|errors|skipped)=(\d+)")
 class Job:
     """One command and its output."""
 
-    def __init__(self, command: str, argv: list[str], output: Path, env: Mapping[str, str], stdin: str) -> None:
+    def __init__(self, command: str, argv: list[str], output: Path, stdin: str) -> None:
         self.id = f"j-{uuid.uuid4().hex[:12]}"
         self.command = command
         self.state = "running"
@@ -67,7 +68,7 @@ class Job:
                 stdin=subprocess.PIPE,
                 stdout=sink,
                 stderr=subprocess.STDOUT,
-                env=dict(env),
+                env=LAUNCHER,
                 start_new_session=True,
             )
         threading.Thread(target=self._follow, args=(stdin,), daemon=True).start()
@@ -210,8 +211,8 @@ class Machines:
         self, command: str, root: Path, tmp: Path, cwd: str, env: Mapping[str, str] = ENV, *, stdin: str = ""
     ) -> Job:
         output = self.private / f"output-{uuid.uuid4().hex}"
-        argv = self.isolation.command(command, workspace=root, tmp=tmp, cwd=cwd)
-        job = Job(command, argv, output, env, stdin)
+        argv = self.isolation.command(command, workspace=root, tmp=tmp, cwd=cwd, env=env)
+        job = Job(command, argv, output, stdin)
         self.jobs[job.id] = job
         return job
 

@@ -485,6 +485,15 @@ For the same user, every platform action is available alike to a locally connect
 The connection origin alone never grants or denies a platform action, and the exceptions above bind both sides alike.
 Where this specification still keeps a step from one side (§11a, ADR-1528 sections 2 to 4), that is an implementation gap of ADR-1750 section 4, not an exception.
 
+**Several orchestrators of one user** (ADR-2807, `agent_hub.orchestration`, `contracts/changes/ORCHESTRATOR-CLAIM.md`).
+A user's local sessions and the hosted orchestrator have one mission and share one claim on its passes and the leads per task and per pull request.
+A local session declares its name (`--as`, `AGENT_PLATFORM_LEAD`, header `Agent-Lead`), since the sessions of one computer share one agent; the hub names the hosted orchestrator `hosted` itself.
+While one of them leads a task or a pull request, the request pipeline refuses every write of the others on it (`409 conflict` `led_by_other` with the holder and the end); `agent_hub.orchestration.gate` lists these writes, and a new route on a task or a pull request fails its test until it is listed.
+A pull request's own lead decides, without one that of its task.
+The person in the web, an agent without a name and an ordinary session are never held back by a lead.
+What the hub does not see it cannot refuse: a write a local agent makes at GitHub with its own login, the sealed parameters of a GitHub operation of the hosted orchestrator's session, and the sealed text of a prompt.
+There the agent's rules hold: it asks `mission lead list --pr <owner>/<name>#<n>` first.
+
 **The person's step confirmation** (ADR-1750 gap G1, feature `step_confirmation` of `src/agent_hub/features.json`).
 While the switch is on, an active agent of an account with a passkey - a local agent and the hosted orchestrator alike - takes a step of `agents.scope.ORCHESTRATOR_EXCEPTIONS` and the trust entry of an organization only with the person's single-use confirmation of exactly that request.
 These steps are removing a passkey or an approval key, confirming or revoking agents, a key bundle, the rotation of the credential key, the owner's confirmations and their settings, and making a session a main orchestrator with its handover.
@@ -580,7 +589,10 @@ Other writes name nothing beyond the `request_id` every device
 request names when it may exist (`devicereq.submit`): a repeated `task prompt` after such a
 failure may post the prompt twice, so the caller reads `task show` first.
 
-Every result that names one task carries `url` beside its `task_id`: the absolute address of the task's page in the web client, `<origin>/o/<org_id>/t/<task_id>`, at the hub's address the tool signs in with (the hub serves the web client, `agent_platform.weblinks`).
+Every result that names one task carries `url` beside its `task_id`: the absolute address of the task's page in the web client, `<origin>/o/<unique name or org_id>/t/<task_id>`, at the hub's address the tool signs in with (the hub serves the web client, `agent_platform.weblinks`).
+The link carries the organization's unique name where one is set (ADR-2813) and its ID otherwise; both lead to the page.
+The name comes from `GET /v1/me` (`Account.unique_name`), read at most once per command, never per row or per poll.
+When the names cannot be read (a refusal, the rate limit, a hub from before the names), the link carries the ID and the command goes on.
 These are the answers of every `task` command about one task, also its queue, operations, links, modes, history, watchers, work logs, pins, handling, identity, model, profile, verdicts, charges and usage, and every task row of `task list`, `task overview`, `task search`, `task children`, `task view apply` and `task import`.
 So are the answers of `monitor`, `whiteboard` on a task, `session starts`, `browser`, `test`, the work VM and Mac answers of a session, `window new|open|log`, `agents list|show|rename` and `pr list|show|link|unlink|who|responsible|auto-merge`.
 So are `task transitions|move`, `milestone show|link-task|unlink-task`, every row of a task in `notifications list` and `audit`, the task of a pull request of `repo overview` and every session of a task the user reads in `subscriptions usage`; `optimize adopt` names its analysis task's link as `analysis_url`.
@@ -776,6 +788,11 @@ commands and options as `agent-platform <group> --help` lists them):
     `rename` (admins) writes a new `org.profile` and, in the same request, a `wg.profile` naming the default workgroup alike while its name still follows the organization's (the old org name, "Default" or "Standard"; a name chosen on purpose stays);
     `org show` by an admin writes the names of the default workgroup and the private organization once (a default workgroup still called "Default"/"Standard" is named like the organization;
     for the founder only – its signing key is the log's `founder` – a private organization still called "Private"/"Privat" or "Privat <an earlier own name>" is named "Privat <own name>", with its default workgroup while that still follows) and returns `org_names` (`renamed`, `kept`, `not_admin`, `no_key`, `failed`; the view never fails on it)
+- Command: `org unique-name --org [--set NAME | --clear]` (ADR-2813)
+  - Effect: the organization's unique name in its links (`agent_platform.orguniquename`): without an option its entry of `GET /v1/me` as `unique_name`, `former_names` and `address`; `--set` and `--clear` (admins) send `PUT /v1/orgs/{org}/unique-name` and answer the state after it.
+    The hub decides the form and who may hold a name: `params_invalid` at `/unique_name` is `invalid_argument` `unique_name_invalid`, `409 conflict` is `hub_refused` with `reason` `name_taken` or `names_limit`, `403` is `not_admin`; a hub from before the names is `hub_outdated` with nothing sent.
+    The help says that the unique name is part of addresses and readable by the platform, unlike the encrypted display name; `org list`, `org show` and `status` show `unique_name` and `former_names` too.
+    `--org` takes the ID alone, in this command as in every other.
 - Command: `member list|role|remove --org`
   - Effect: the members with their role and access (explicit, or `inherited` as an admin, ADR-058); role changes and removal with the key rotation that follows
 - Command: `wg list|create|rename|grant|ungrant|archive|settings`, `wg placement [--auto] [--vm-per-task on|off]`, `task create [--device <id> [--vm <id>]|--auto]`, `wg logs --wg <id> [--on|--off|--before <next_before>] [--limit <n>]`, `repos list|allow|disallow --wg`
@@ -999,7 +1016,8 @@ commands and options as `agent-platform <group> --help` lists them):
     a session that holds its prompts on purpose (its `state_reason` `credit_exhausted` or `budget_exceeded`,
     a wait or hold the task's attention record names with the reason `quota_wait`, `quota_choice`, `urgency_hold` or `credit_empty` and the session as `ref_id` - the hub's `wait_until`, which the session rows do not carry -,
     or the task's `urgency_hold` naming the session,
-    which the hub marks `session_held` after five minutes and never hands to a next attempt) and the other reasons are no finding -, else `task_running`;
+    which the hub marks `session_held` after five minutes and never hands to a next attempt) and the other reasons are no finding -,
+    and `session_resume_stuck` while one of its sessions has been `resuming` for more than ten minutes, also when no prompt waits (ADR-1495 section 7, addendum of 2026-12-26), else `task_running`;
     the reason `model_quota_exhausted` alone holds nothing: it stays on a `suspended` session after the hub lifted its wait (2026-12-19)
 - Command: `models [--org]`, `task model --task --model <model_id|default>`, `task create|start --model`, `window new --model` (ADR-641)
   - Effect: the task's model: `models` prints the hub's one list (`GET /v1/orgs/{org}/models`; without `--org` the only organization, else `org_ambiguous`): the default of the settings, every model of the list with label, `model_id`, its `provider_family` as the hub names it (null when the hub names none or a malformed one;
@@ -1056,6 +1074,8 @@ commands and options as `agent-platform <group> --help` lists them):
     `github connect`, or for a repository the connection does not reach (`github_access`, KOR-65) the `action` and the link (`url`) of the one step (install the GitHub App, request an organisation's approval, authorise SSO, create a token, open the repository) (ADR-066); `show` gives the task's runtime;
     `follow` returns the new chat events after a position and `next_after` for the next call, waiting up to `--wait` seconds for the first), the operations with their verified events, the overview of every readable workgroup, the task's charges per session (`GET /v1/tasks/{task}/charges`, KOR-31);
     `model-consent`: the task may continue on DFX access while its owner's own subscription is used up (`POST /v1/tasks/{task}/model-consent`, the card `quota_choice`, ADR-081 §5)
+- Command: `mission claim take|renew|handover|release|show [--minutes] [--to] [--to-agent]`, `mission lead set|handover|end|list (--task <task_id>|--pr <owner>/<name>#<n>) [--until|--hours] [--to] [--to-agent] [--force]`, `mission watch add|remove|list [--task <task_id>]` **(ADR-2807)**
+  - Effect: who runs the passes of the user's orchestrators, who leads which task or pull request until when, and which tasks the passes watch (`agent_platform.missionclaim`); `--as <name>` on every command, or `AGENT_PLATFORM_LEAD`, names this session among them; a refusal is `hub_refused` with `reason`, `holder` and `until`
 - Command: `pr list --wg|--task|--org [--all] [--no-status] [--fresh] [--by-person]`, `pr show <url|owner/name#n> [--wg] [--no-status] [--fresh]`, `pr who <url|owner/name#n>` (ADR-930), `pr responsible <url|owner/name#n>` (PR-LIST-OPEN:
   the responsible task - the one whose session created or adopted it, else a device's link, else a person's link - with number, title and link, and the responsible person - its assignee, else who opened it, the first signed `task.meta` author that is a person or an agent account resolved to its person, else `person_error` instead of an unknown person - and the other tasks below it,
   from the one read of `GET /v1/me/pr-involvement`, never a device or GitHub; `linked: false` when no task of a readable workgroup is linked), `pr link <url> --task`, `pr unlink <url> [--wg]`, `pr fix-conflicts <url> [--task] [--wg] [--anyway]` (KOR-48, ADR-084), `pr auto-fix <url> [on|off] [--wg]` (ADR-1088),

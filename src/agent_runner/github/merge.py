@@ -878,7 +878,10 @@ async def merge_check(request: PrecheckRequest) -> PrecheckResult:
                     raise CheckFailed("not_found", message="The pull request does not exist.") from None
                 denied = reach.forbidden(github, repo, error)  # the cause and next step of the repository check
                 if denied is not None:
-                    raise denied from None
+                    try:
+                        raise denied from None
+                    finally:  # no cycle with its traceback (`GitHubClient._ask`)
+                        del denied
                 raise CheckFailed("upstream_error", message="GitHub could not be read for the merge.") from None
     if refused is not None:
         raise CheckFailed("merge_outdated", message=refused)

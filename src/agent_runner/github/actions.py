@@ -311,7 +311,10 @@ async def rerun_check(request: PrecheckRequest) -> PrecheckResult:
         except GitHubError as error:  # an App without the Actions permission: the access refusal with its next step
             refused = reach.refusal(github, repo, error)
             if refused is not None:
-                raise refused from None
+                try:
+                    raise refused from None
+                finally:  # no cycle with its traceback (`GitHubClient._ask`)
+                    del refused
             raise
         attempt = ops.integer(run.get("run_attempt"))
         if run.get("status") != "completed":

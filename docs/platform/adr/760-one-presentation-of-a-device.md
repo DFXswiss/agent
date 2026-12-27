@@ -54,6 +54,7 @@ load), and the details "Memory: 32 GiB" and "Free disk" repeated what the cells 
    VMs as sentences; the capacity details that no bar names (the cores only without a CPU bar, the free disk only without
    a disk bar; the installed memory is never a detail, it always stands beside the memory bar); whom a platform device serves; the
    workgroups; "VMs of your workgroups (n)" and "Charts"; the controls of an admin.
+   Amended 2026-12-26: the sentence beside the memory bar reads "32 GiB installed; the bar leaves out the reserve of the system", still visible.
 3. **The drill-down.**
    "VMs of your workgroups (n)" opens the rows of the monitoring tree below the card in the same
    windowed list (ADR-086 §1): the VMs with their resources, memory inside and "Sessions (n of limit)", their sessions

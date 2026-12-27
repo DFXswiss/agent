@@ -221,7 +221,11 @@ def test_invalid_arguments_are_params_invalid_and_not_forwarded(
     for tool, stem, document in cases + extra:
         result = mcp.tool(tool, document)
         assert result["isError"] is True, (tool, stem)
-        assert tool_json(result) == {"error": "params_invalid", "message": "The arguments do not match the tool."}
+        told = tool_json(result)
+        assert told["error"] == "params_invalid"
+        # request_operation adds the example of the type and the next step
+        assert told["message"].startswith("The arguments do not match the tool.")
+        assert tool == "request_operation" or told["message"] == "The arguments do not match the tool."
     time.sleep(0.1)
     assert forwarded(context) == []
     assert runner.seen == []

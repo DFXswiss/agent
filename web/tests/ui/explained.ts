@@ -8,3 +8,11 @@ export function explained(testId: string, where: HTMLElement = document.body): s
   fireEvent.click(screen.getByTestId(`${testId}.close`));
   return text;
 }
+
+/** The same as its paragraphs, for an explanation of several. */
+export function infoTexts(testId: string, where: HTMLElement = document.body): string[] {
+  fireEvent.click(within(where).getByTestId(testId));
+  const paragraphs = [...screen.getByTestId(`${testId}.text`).querySelectorAll('p')].map((item) => item.textContent);
+  fireEvent.click(screen.getByTestId(`${testId}.close`));
+  return paragraphs;
+}
