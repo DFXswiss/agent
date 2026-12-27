@@ -52,6 +52,7 @@ import {
 } from '../core/subscriptions/answer';
 import { actor, seed, T0 } from '../core/log/world';
 import { mount } from './chat-world';
+import { infoTexts } from './explained';
 import { names } from './org-world';
 import { addresses, memberKey, missingAddress, sealedAddress } from './addresses-world';
 import { epochKey, ORG as LOG_ORG } from '../../src/core/log/state';
@@ -977,13 +978,16 @@ describe('the page', () => {
     expect(within(view).getByTestId('subscriptions.section.total')).toHaveTextContent('2 subscriptions');
     expect(within(view).queryByTestId('subscriptions.section.usable')).toBeNull();
     expect(within(view).getByTestId('subscriptions.section.none')).toHaveTextContent('not measured yet');
-    expect(screen.getAllByTestId('subscriptions.section.hint').map((hint) => hint.textContent)).toEqual([
+    // what each category holds stands behind the (i) of its line
+    expect(screen.queryByText(/Subscriptions sessions may use|Measured only/)).toBeNull();
+    expect(infoTexts('subscriptions.section.info', workspace)).toEqual([
       expect.stringContaining('Subscriptions sessions may use'),
-      expect.stringContaining('Measured only'),
     ]);
+    expect(infoTexts('subscriptions.section.info', view)).toEqual([expect.stringContaining('Measured only')]);
     // the overview lists none of them; the totals are no controls there
     expect(shownKeys()).toEqual([]);
     expect(within(workspace).getAllByRole('button')).toEqual([
+      within(workspace).getByTestId('subscriptions.section.info'),
       within(workspace).getByTestId('subscriptions.section.why'),
     ]);
     cleanup();

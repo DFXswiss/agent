@@ -149,7 +149,7 @@ other items of the top level, the settings and the security page.
   - View: The usage through DFX access per person
   - Was shown in: "Who used how much" (`/subscriptions/usage`)
   - Now shown in: "Credit and usage" (`/o/:org/billing`)
-  - In its former place: its heading, sentence and the link
+  - In its former place: its heading, sentence and the link (amended 2026-12-26: the sentence stands behind the i symbol of the heading, `subusage.dfx.info`)
 - #: 5
   - View: The charges of a task (total and per session)
   - Was shown in: task tab "Consumption"
@@ -169,6 +169,7 @@ other items of the top level, the settings and the security page.
   - View: The runs and test runs of a session (each with state, exit code, duration, output and log)
   - Was shown in: the session's chat and the panel "Work VM" of the session page
   - Now shown in: the session's chat (`workvm.run`, `test.run` items)
+    Since [ADR-3022](3022-what-the-hub-stops-keeping.md) only test runs and the work VM commands stored before; a new command in a work VM leaves no record of its own, only the session's tool call with its program name.
   - In its former place: removed; the panel keeps the state, size and runtime of the VM
 - #: 9
   - View: The summary of a test run with "Open log"

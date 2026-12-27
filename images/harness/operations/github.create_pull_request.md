@@ -8,7 +8,8 @@
   without conflicts with `head_conflicts_with_base`, which names the conflicting files; no pull request is opened
   then: create a new branch from the current base and carry your own change over.
   When the head is not your own change but a release or default branch merged back into the working branch (a
-  back-merge), such a refusal needs a person: ask with `human.question` and the reason `missing_access`.
+  back-merge), such a refusal needs a person: record an open step (`person.request`) with the reason
+  `missing_access`.
   Stack only as section "A task that changes a repository" says: when your work is impossible without another pull
   request's unmerged code and that pull request is free of conflicts (`mergeable` freshly read true), branch from it,
   name it under `Depends on` and still open your pull request against the base branch.

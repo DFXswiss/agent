@@ -5,8 +5,10 @@
 import '../../../src/core/i18n/lazy/automation';
 import '../../../src/core/i18n/lazy/backlog';
 import '../../../src/core/i18n/lazy/combination';
+import '../../../src/core/i18n/lazy/consumption';
 import '../../../src/core/i18n/lazy/costs';
 import '../../../src/core/i18n/lazy/credentials';
+import '../../../src/core/i18n/lazy/device-card';
 import '../../../src/core/i18n/lazy/devices';
 import '../../../src/core/i18n/lazy/github';
 import '../../../src/core/i18n/lazy/handling';
@@ -24,6 +26,8 @@ import '../../../src/core/i18n/lazy/platform-fleet';
 import '../../../src/core/i18n/lazy/profiles';
 import '../../../src/core/i18n/lazy/pulls';
 import '../../../src/core/i18n/lazy/repos';
+import '../../../src/core/i18n/lazy/sublimits';
+import '../../../src/core/i18n/lazy/subscription-login';
 import '../../../src/core/i18n/lazy/subscriptions';
 import '../../../src/core/i18n/lazy/subusage';
 import '../../../src/core/i18n/lazy/support';
@@ -46,7 +50,7 @@ import { PageHead } from '../../../src/ui/calm/Page';
 import { useI18n } from '../../../src/ui/i18n';
 import { Sheet } from '../../../src/ui/responsive/Sheet';
 import { readSource } from '../../helpers';
-import { mount } from './harness';
+import { address, mount } from './harness';
 
 afterEach(cleanup);
 
@@ -96,8 +100,8 @@ const RESTORED: readonly (readonly [source: string, testId: string, key: string]
   ['src/ui/pulls/AutoMerge.tsx', 'pulls.auto-merge.info', 'pulls.auto-merge.intro'],
   ['src/ui/screens/pull-overview/PullOverviewScreen.tsx', 'pull-overview.info', 'repos.setting.intro'],
   ['src/ui/screens/costs/value/ValueScreen.tsx', 'value.info', 'value.intro'],
-  ['src/ui/screens/costs/value/ValueSubscriptionsScreen.tsx', 'value.subscriptions.info', 'value.subscriptions.intro'],
-  ['src/ui/subscriptions/UsageOverview.tsx', 'subusage.info', 'subusage.intro'],
+  ['src/ui/screens/costs/value/ValueSubscriptionsScreen.tsx', 'value.info', 'value.subscriptions.intro'],
+  ['src/ui/subscriptions/UsageParts.tsx', 'subusage.figures.info', 'subusage.intro'],
   ['src/ui/screens/costs/CostsScreen.tsx', 'costs.info', 'costs.intro'],
   ['src/ui/screens/milestones/MilestonesScreen.tsx', 'milestones.info', 'milestone.intro'],
   ['src/ui/screens/topics/TopicsScreen.tsx', 'topics.info', 'worknav.topics.intro'],
@@ -131,6 +135,39 @@ const RESTORED: readonly (readonly [source: string, testId: string, key: string]
   ['src/ui/screens/monitors/MonitorsScreen.tsx', 'monitors.info', 'monitors.intro'],
   ['src/ui/screens/pulls/PullsScreen.tsx', 'pulls.info', 'pulls.intro'],
   ['src/ui/screens/monitoring/UnassignedScreen.tsx', 'monitoring.unassigned.info', 'monitoring.unassigned.hint'],
+  ['src/ui/screens/subscriptions/SubscriptionsAllScreen.tsx', 'subscriptions.shared.info', 'subscriptions.shared.hint'],
+  ['src/ui/subscriptions/AddSeveral.tsx', 'subbatch.info', 'subscription-login.batch.intro'],
+  ['src/ui/screens/subscriptions/SubscriptionLimitsScreen.tsx', 'sublimits.info', 'sublimits.intro'],
+  ['src/ui/subscriptions/UsageParts.tsx', 'subusage.figures.info', 'subusage.explain.total'],
+  ['src/ui/subscriptions/UsageParts.tsx', 'subusage.figures.info', 'subusage.measured.none'],
+  ['src/ui/subscriptions/UsageParts.tsx', 'subusage.figures.info', 'subusage.explain.tool'],
+  ['src/ui/subscriptions/UsageOverview.tsx', 'subusage.dfx.info', 'subusage.dfx.intro'],
+  ['src/ui/screens/costs/value/parts.tsx', 'value.info', 'value.note'],
+  ['src/ui/screens/costs/value/parts.tsx', 'value.view.info', 'value.formula.subscription'],
+  ['src/ui/screens/costs/value/parts.tsx', 'value.view.info', 'value.formula.api'],
+  ['src/ui/screens/costs/value/ValueAssumptionsScreen.tsx', 'value.prices.info', 'value.prices.intro'],
+  ['src/ui/task-tabs/consumption/ConsumptionTab.tsx', 'consumption.info', 'consumption.intro'],
+  ['src/ui/task-tabs/consumption/ConsumptionTab.tsx', 'consumption.info', 'consumption.reserved.info'],
+  ['src/ui/task-tabs/consumption/ConsumptionTab.tsx', 'consumption.info', 'consumption.equivalent.egress-info'],
+  ['src/ui/screens/monitoring/CapacityCharts.tsx', 'monitoring.capacity.info', 'monitoring.capacity.intro'],
+  ['src/ui/screens/monitoring/CapacityCharts.tsx', 'monitoring.capacity.info', 'monitoring.capacity.headroom'],
+  ['src/ui/screens/monitoring/CapacityCharts.tsx', 'monitoring.runners.info', 'monitoring.runners.intro'],
+  ['src/ui/screens/devices/DeviceCard.tsx', 'devices.item.values.info', 'device-card.host.source'],
+  [
+    'src/ui/screens/platform-fleet/PlatformFleetScreen.tsx',
+    'platform-fleet.devices.info',
+    'platform-fleet.devices.source',
+  ],
+  [
+    'src/ui/screens/platform-fleet/PlatformFleetScreen.tsx',
+    'platform-fleet.device.values.info',
+    'platform-fleet.host.note',
+  ],
+  [
+    'src/ui/screens/platform-fleet/WorkStarts.tsx',
+    'platform-fleet.work-starts.info',
+    'platform-fleet.work-starts.source',
+  ],
   ['src/ui/settings/sections/github/Release.tsx', 'github.release.info', 'github.release.label.info'],
   ['src/ui/settings/sections/credentials/HumanCheck.tsx', 'claude.verify.info', 'login-check.verify.about'],
   ['src/ui/settings/sections/credentials/OrgKas.tsx', 'orgkas.info', 'credentials.orgkas.intro'],
@@ -159,6 +196,12 @@ const RESTORED: readonly (readonly [source: string, testId: string, key: string]
   ['src/ui/screens/members/AccessParts.tsx', 'members.accounts.info', 'members.accounts.restricted.note'],
   ['src/ui/settings/sections/credentials/ProgramLogin.tsx', 'openai-login.info', 'credentials.program-login.stored'],
 ];
+
+/** The (i) several pages share through a component of their own: its name; every other one is written as `<Info …>`. */
+const SHARED: Readonly<Record<string, string>> = {
+  'src/ui/screens/costs/value/ValueScreen.tsx': 'ValueInfo',
+  'src/ui/screens/costs/value/ValueSubscriptionsScreen.tsx': 'ValueInfo',
+};
 
 /** The (i) with the text of `textKey` in the reader's locale, as a page shows it. */
 function Probe({ textKey }: { readonly textKey: string }) {
@@ -189,6 +232,21 @@ describe('Info', () => {
     expect(screen.getByTestId('probe.close')).toHaveTextContent('Close');
     fireEvent.click(screen.getByTestId('probe.close'));
     expect(screen.queryByTestId('probe.sheet')).toBeNull();
+  });
+
+  it('keeps its open state in the address under `urlKey`', () => {
+    mount(
+      <Info topic="Topic" testId="probe" urlKey="explain">
+        {'Rule.'}
+      </Info>,
+    );
+    expect(screen.queryByTestId('probe.sheet')).toBeNull();
+    fireEvent.click(screen.getByTestId('probe'));
+    expect(screen.getByTestId('probe.text')).toHaveTextContent('Rule.');
+    expect(address()).toBe('/page?explain=1');
+    fireEvent.keyDown(screen.getByTestId('probe.sheet'), { key: 'Escape' });
+    expect(screen.queryByTestId('probe.sheet')).toBeNull();
+    expect(address()).toBe('/page');
   });
 
   it('is named in German', () => {
@@ -261,9 +319,10 @@ describe('the restored explanations', () => {
   it.each(RESTORED)('%s shows %s behind the (i) %s', (source, testId, key) => {
     const text = readSource(source);
     // the text is a child of the (i) of its place, not a sentence of the page
-    const at = text.indexOf(`testId="${testId}"`);
+    const tag = SHARED[source] ?? 'Info';
+    const at = text.indexOf(tag === 'Info' ? `testId="${testId}"` : `<${tag} `);
     expect(at, `${testId} in ${source}`).toBeGreaterThan(-1);
-    const close = text.indexOf('</Info>', at);
+    const close = text.indexOf(`</${tag}>`, at);
     expect(text.slice(at, close)).toContain(`t('${key}'`);
   });
 

@@ -42,6 +42,7 @@ import {
   unverifiable,
 } from '../../core/subscriptions/subscriptions';
 import type { Account as Figures, Entry, Factor, Section, Totals } from '../../core/subscriptions/summary';
+import { Info } from '../calm/Info';
 import { useI18n } from '../i18n';
 import { AddressNote } from './AddressOutcomes';
 import { OLD_MS, useTexts, useWhen } from './texts';
@@ -440,7 +441,9 @@ export function Account({
             </span>
             {none !== null ? (
               <span className={`${NONE} col-span-2 pl-5 sm:pl-0`} data-testid="subscriptions.account.none">
-                {none === 'status' ? statusText(row) : t(`subscriptions.${none}`)}
+                {none === 'status'
+                  ? statusText(row)
+                  : t(none === 'no-data' ? 'subscriptions.no-data' : 'subscriptions.not-measured')}
               </span>
             ) : (
               <>
@@ -541,6 +544,7 @@ function TotalLine({
   title,
   label,
   heading,
+  info,
   totals,
   view,
   only,
@@ -552,6 +556,8 @@ function TotalLine({
   /** The name of the total as text (its bar, its (i)). */
   readonly label: string;
   readonly heading: boolean;
+  /** The (i) beside the name: what the total holds. */
+  readonly info?: ReactNode;
   readonly totals: Totals;
   readonly view: TotalsView;
   readonly only: boolean;
@@ -572,7 +578,10 @@ function TotalLine({
       <div className={`${GRID} py-2`} data-testid={`${prefix}.summary`}>
         <span className="flex min-w-0 flex-wrap items-center gap-x-2">
           {heading ? (
-            <h2 className="text-base font-semibold [overflow-wrap:anywhere]">{title}</h2>
+            <span className="flex min-w-0 items-center">
+              <h2 className="text-base font-semibold [overflow-wrap:anywhere]">{title}</h2>
+              {info}
+            </span>
           ) : (
             <span className="font-semibold [overflow-wrap:anywhere]">{title}</span>
           )}
@@ -665,6 +674,11 @@ function CategoryBlock({ section, view }: { readonly section: Section; readonly 
         }
         label={name}
         heading
+        info={
+          <Info topic={name} testId="subscriptions.section.info">
+            {t(only ? 'subscriptions.section.view.hint' : 'subscriptions.section.workspace.hint')}
+          </Info>
+        }
         totals={section}
         view={view}
         only={only}
@@ -687,9 +701,6 @@ function CategoryBlock({ section, view }: { readonly section: Section; readonly 
           ))}
         </div>
       )}
-      <p className="py-2 text-xs text-gray-600" data-testid="subscriptions.section.hint">
-        {t(`subscriptions.section.${section.category}.hint`)}
-      </p>
     </section>
   );
 }

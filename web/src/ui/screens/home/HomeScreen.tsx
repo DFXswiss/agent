@@ -8,6 +8,8 @@
 //   "Optimize processes" (ADR-097 section 6); a user without write access anywhere sees a short note instead.
 // - The organization card (`OrgCard.tsx`): the five task states as its tiles, the page's one summary (C14: five
 //   figures), each tile the switch of its list in the card.
+// - The reader's open steps (`OpenSteps.tsx`, ADR-2911): what only they can do, across every organization, the most
+//   urgent and longest waiting first, shown only while there is one.
 // - "Model availability" (`ModelAvailability.tsx`): the compact workspace figure and the two charts of "My
 //   subscriptions" one below the other, a card of its own.
 // - The open deploy requests that wait for the reader's approval (`DeployApprovals.tsx`, ADR-849 section 7), shown only
@@ -33,6 +35,7 @@ import { type WaitingPlaces, waitingPlaces } from '../../../core/subscriptions/o
 import { ownerRequests } from '../../../core/subscriptions/subscriptions';
 import { withFiles } from '../../../core/subscriptions/summary';
 import { writableWorkgroups } from '../../../core/tasks/send';
+import { Info } from '../../calm/Info';
 import { FullListPage } from '../../calm/FullListPage';
 import { useNow } from '../../countdown/useNow';
 import { useStore } from '../../hooks/useStore';
@@ -46,11 +49,12 @@ import '../../../core/i18n/lazy/mainagent';
 import { AttentionGroup } from './AttentionGroup';
 import { DeployApprovalList } from './DeployApprovals';
 import { MilestoneLine } from './MilestoneLine';
-import { Overview, TileHint, tileScope, useAcross } from './Overview';
+import { Overview, tileHint, tileScope, useAcross } from './Overview';
 import { SubscriptionRequests } from '../../subscriptions/SubscriptionRequests';
 import { useSubscriptions, useSummary } from '../../subscriptions/useSubscriptions';
 import { ModelAvailability, useAvailabilityRead } from './ModelAvailability';
 import { PAGE, PageHead } from '../../calm/Page';
+import { OpenStepList, OpenStepsPage, STEPS_SHOW } from './OpenSteps';
 import { OrgCard } from './OrgCard';
 import { HEAD_BUTTON, HEAD_PRIMARY, HomeCards } from './HomeCards';
 import { useQueryParam } from '../../calm/useQuery';
@@ -258,6 +262,8 @@ export function HomeScreen() {
       {/* the organization with the five task states as its tiles (the page's summary), the model availability, then
           what waits for the reader and the reader's own tasks (the prototype's Home) */}
       <OrgCard org={org} state={state} userId={userId} directory={directory} />
+      {/* what only the reader can do, across every organization, before everything that needs nobody (ADR-2911) */}
+      <OpenStepList org={org} />
       <ModelAvailability state={availability} />
       {/* the open deploy requests that wait for the reader's approval, like a decision of a task (ADR-849 section 7) */}
       <DeployApprovalList org={org} wgName={wgName} />
@@ -338,10 +344,16 @@ const SITUATION_SORTS = ['hub', 'title'] as const;
  * that need a login or a check for humans (`SubscriptionRequests`, 2026-12-01), counted in that tile's number: at most
  * `REQUESTS_LIMIT` of them, the longest waiting first; the way to all of them at their one place, the list
  * `/subscriptions/all` and for an organization's `/subscriptions/orgs` (rule E-61), stands above in the intro
- * (`SituationScope`).
+ * (`SituationScope`). `?show=steps` is the full list of the person's open steps (`OpenStepsPage`, ADR-2911).
  */
 export function HomeSituationScreen() {
   const { org } = useParams() as { readonly org: string };
+  const [search] = useSearchParams();
+  // the open steps of the person across every organization (ADR-2911): a list of their own on the same sub-page
+  return search.get('show') === STEPS_SHOW ? <OpenStepsPage org={org} /> : <SituationPage org={org} />;
+}
+
+function SituationPage({ org }: { readonly org: string }) {
   const { t } = useI18n();
   const { state, userId } = useOrgView(org);
   const directory = useDirectory(org, state !== null);
@@ -386,6 +398,11 @@ export function HomeSituationScreen() {
   return (
     <FullListPage
       title={t(`attention.overview.list.${show}`)}
+      info={
+        <Info topic={t(`attention.overview.list.${show}`)} testId="home.situation.info">
+          {tileHint(t, show)}
+        </Info>
+      }
       back={{ to: `/o/${encodeURIComponent(org)}`, label: t('home.nav') }}
       intro={
         <>
@@ -400,7 +417,6 @@ export function HomeSituationScreen() {
             requests={requests}
             open
           />
-          <TileHint name={show} testId="home.situation.hint" />
           <SituationScope org={org} show={show} waiting={waitingPlaces(requests, named, admin, settled)} />
         </>
       }

@@ -129,7 +129,29 @@ def test_a_text_that_is_no_object_and_two_or_no_forms_are_refused(
     runner = fake_runner(pending)
     result = mcp.tool("request_operation", {"type": "task.set_title", **arguments})
     assert result["isError"] is True
-    assert tool_json(result) == {"error": "params_invalid", "message": message}
+    value = tool_json(result)
+    assert value["error"] == "params_invalid"
+    assert value["message"].startswith(message)
+    assert "Correct the parameters and request it again" in value["message"]
+    time.sleep(0.1)
+    assert forwarded(context) == []
+    assert runner.seen == []
+    assert refusals(context) == [{"code": "params_invalid", "tool": "request_operation"}]
+
+
+@pytest.mark.parametrize(
+    "arguments", [{"params": "s3cret"}, {"params": ["s3cret"]}, {"params_json": "x"}, {"params": {}, "s3cret": 1}]
+)
+def test_arguments_the_tool_does_not_take_get_the_help_and_are_not_repeated(
+    *, mcp: McpClient, session: Session, context: ControlContext, fake_runner: Runner, arguments: dict[str, Any]
+) -> None:
+    runner = fake_runner(pending)
+    result = mcp.tool("request_operation", {"type": "task.set_title", **arguments})
+    value = tool_json(result)
+    assert (result["isError"], value["error"]) == (True, "params_invalid")
+    assert value["message"].startswith("The arguments do not match the tool. ")
+    assert "orrect the parameters and request it again" in value["message"]
+    assert "s3cret" not in value["message"]
     time.sleep(0.1)
     assert forwarded(context) == []
     assert runner.seen == []
@@ -162,10 +184,9 @@ def test_the_text_gets_the_checks_of_the_object_form(
     name = "params_json" if tool == "request_operation" else "where_json"
     arguments = {"type": "task.set_title", name: text} if tool == "request_operation" else {**QUERY, name: text}
     result = mcp.tool(tool, arguments)
-    assert tool_json(result) == {
-        "error": "params_invalid",
-        "message": f"{name} is not the text of one JSON object (/{name}).",
-    }
+    value = tool_json(result)
+    assert value["error"] == "params_invalid"
+    assert value["message"].startswith(f"{name} is not the text of one JSON object (/{name}).")
     time.sleep(0.1)
     assert forwarded(context) == []
     assert runner.seen == []
