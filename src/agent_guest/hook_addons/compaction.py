@@ -8,7 +8,8 @@ compaction. While the window is open the gateway forwards a request that is not 
 ``tool_choice`` ``none`` instead of refusing it, and passes its answer on only without a tool call
 (``gateway.Gateway._gate``, ``gateway.Gateway._window_answer``), so the summary request goes out and its answer still
 cannot make the agent act (ADR-064 section 1a). The addon calls the api.sock op ``turn.compaction`` and
-returns no text; the answer to Claude Code stays ``{}``. A failure of the call is counted by ``hooks.py`` as
+returns no text; ``PostCompact`` also makes a conversation on an old system prompt get the current rules again
+(ADR-3132). The answer to Claude Code stays ``{}``. A failure of the call is counted by ``hooks.py`` as
 ``guest.error hook_handler_failed``; the window then stays as it was (a compaction outside a turn is refused as before).
 """
 

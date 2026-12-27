@@ -716,12 +716,23 @@ class HubFake:
         return 200, self._agent_me(self.agents[cast(str, request.agent)])
 
     approval_keys: dict[str, list[dict[str, str]]] | None = None
-    """The active approval passkeys per user (`agent_hub.auth.approval_passkeys.listing`), none until a test sets
-    them."""
+    """The active dedicated approval passkeys per user (`agent_hub.auth.approval_passkeys.listing`), none until a test
+    sets them."""
+    sign_in_keys: dict[str, list[dict[str, str]]] | None = None
+    """The usable active sign-in passkeys per user of the same listing, none until a test sets them."""
+    sign_in_unusable = 0
 
     def r_approval_passkeys(self, request: Request, body: Any) -> tuple[int, Any]:
-        keys = (self.approval_keys or {}).get(cast(str, request.user), [])
-        return 200, {"rp_id": "agent.dfx.swiss", "approval_passkeys": keys}
+        user = cast(str, request.user)
+        dedicated, signs_in = (self.approval_keys or {}).get(user, []), (self.sign_in_keys or {}).get(user, [])
+        return 200, {
+            "rp_id": "agent.dfx.swiss",
+            "approval_passkeys": dedicated,
+            "sign_in_passkeys": signs_in,
+            "sign_in_unusable": self.sign_in_unusable,
+            "total": len(dedicated) + len(signs_in),
+            "next_after": None,
+        }
 
     def r_me(self, request: Request, body: Any) -> tuple[int, Any]:
         user = self.users[cast(str, request.user)]
@@ -817,7 +828,7 @@ class HubFake:
         if body["expected_version"] != current:
             return 409, {"error": "version_conflict", "detail": {"expected": current}}
         if stored is not None and stored["record"]["header"]["id"] != header["id"]:
-            return 400, {"error": "request_invalid"}
+            return 400, {"error": "request_invalid", "detail": {"pointers": ["/record/header/id"]}}
         if body.get("account_ref") in self.org_accounts:
             return 409, {"error": "subscription_duplicate_account"}
         self.credentials[(user.id, kind)] = {"record": record, "version": header["version"]}

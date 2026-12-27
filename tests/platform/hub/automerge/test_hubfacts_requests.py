@@ -25,6 +25,7 @@ from agent_hub.automerge.rules import migrations
 from agent_hub.automerge.store import PROTECTED_PATHS
 from agent_hub.features import GITHUB_MIRROR, GITHUB_MIRROR_CHECKS_MODEL, Switches
 from agent_hub.ghmirror import ci
+from agent_hub.pulls import derive
 from agent_hub.pulls.github_app import GitHubAppError, KeptAnswers, RestAnswer, carries_code
 from tests.platform.hub.automerge import support
 from tests.platform.hub.automerge import test_hubfacts_device_parity as parity
@@ -342,6 +343,18 @@ def test_any_other_pull_request_or_row_is_read_from_github(stored: Desk, change:
     assert stored.head() is not None
     stored.desk.execute(change, str(stored.repo))
     assert stored.head() is None
+
+
+@pytest.mark.parametrize("state", ["pending", "success", "failure"])
+def test_the_hub_s_entry_of_the_light_checks_keeps_the_rows_answering(stored: Desk, state: str) -> None:
+    """ADR-2915: the pull reader leaves `agent/light-checks` out of its rollup, and so does the mirror's."""
+    entry = ("status", mirror.status(71, state, 5, context=derive.LIGHT_STATUS))
+    stored.deliver(("workflow_run", FLOWED), ("check_run", DONE), entry)
+    stored.stored("success", {"success": 1})
+    found = stored.head()
+    assert found is not None
+    assert (found.checks.state, found.checks.counts) == ("success", {"success": 1})
+    assert [status.context for status in found.checks.statuses] == [derive.LIGHT_STATUS]
 
 
 def test_an_old_reconciliation_confirms_nothing(stored: Desk) -> None:

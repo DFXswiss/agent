@@ -11,15 +11,18 @@ there read.
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import json
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 from agent_guest import harness
+from agent_guest import skills as guest_skills
 from agent_guest.mcp import load_tools
+from agent_guest.schema import SchemaSet
 from agent_hub.earlystop import rule as hub_rule
 from agent_hub.earlystop import store as hub_store
 from agent_hub.earlystop import texts as hub_texts
@@ -31,10 +34,13 @@ from agent_runner.profiles.session_request import harness_line as profile_line
 from agent_runner.prompts import speaker
 from agent_runner.sessions.harness import MAIN_LIMITS
 from agent_runner.subagents import rules as subagents
-from harness_evals.cases import REPO_ROOT, Case, digest_of
+from harness_evals.cases import REPO_ROOT, Case, digest_of, files_below
 
 RULES = REPO_ROOT / "images" / "harness" / "RULES.md"
 TOOLS = REPO_ROOT / "contracts" / "mcp" / "tools"
+CONTRACTS = REPO_ROOT / "contracts"
+SKILLS_SCHEMA = "guest/sessions-create.request.json#/properties/harness/properties/skills"
+"""The skills in the request that starts a session."""
 FEATURES = REPO_ROOT / "src" / "agent_hub" / "features.json"
 ENVIRONMENT = "prd"
 ORG = "019a0000-0000-7000-8000-000000000001"
@@ -54,6 +60,10 @@ ROLE_PROFILES = {
     "orchestrator": hub_profiles.TASK_ORCHESTRATOR,
 }
 """The built-in rights profile of each role; a main session has none."""
+MAX_NAMED = 10
+"""How many faults of a set of skills one message names."""
+Skills = Sequence[Mapping[str, Any]]
+"""The organization's skills as the start of a session hands them to the guest: a name and every file of each."""
 
 
 @dataclass(frozen=True)
@@ -101,15 +111,34 @@ def switches(path: Path = FEATURES) -> frozenset[str]:
     )
 
 
-def read_skills(directory: Path | None) -> tuple[tuple[str, str], ...]:
-    """`(name, SKILL.md)` of every skill below `directory`, as the platform hands them to a session."""
-    found = [] if directory is None else sorted(directory.glob("*/SKILL.md"))
-    return tuple((path.parent.name, path.read_text(encoding="utf-8")) for path in found)
+def read_skills(directory: Path | None) -> Skills:
+    """Every skill below `directory` with all its files, in the form the start of a session gets them; `ValueError` for
+    a set the start of a session refuses, by its contract or by the guest's own check (`agent_guest.skills.check`)."""
+    if directory is None:
+        return ()
+    if not directory.is_dir():
+        raise ValueError(f"there is no directory {directory} with skills")
+    found = []
+    for skill in sorted(path for path in directory.iterdir() if path.is_dir() and not path.name.startswith(".")):
+        files = [{"path": name, "content_b64u": _b64u((skill / name).read_bytes())} for name in files_below(skill)]
+        found.append({"name": skill.name, "files": files})
+    if not found:
+        return ()
+    if wrong := SchemaSet(CONTRACTS).errors(SKILLS_SCHEMA, found):
+        said = ", ".join(f"{error.pointer or '/'} ({error.keyword})" for error in wrong[:MAX_NAMED])
+        raise ValueError(f"the contract of a session's start refuses the skills below {directory}: {said}")
+    try:
+        guest_skills.check(found)
+    except ValueError as error:
+        raise ValueError(f"the guest refuses the skills below {directory}: {error}") from None
+    return tuple(found)
 
 
-def build(
-    case: Case, session_id: str, model_id: str | None, skills: Sequence[tuple[str, str]] = (), rules: Path = RULES
-) -> Harness:
+def _b64u(data: bytes) -> str:
+    return base64.urlsafe_b64encode(data).rstrip(b"=").decode()
+
+
+def build(case: Case, session_id: str, model_id: str | None, skills: Skills = (), rules: Path = RULES) -> Harness:
     """The harness of a session that works on `case`."""
     child = not case.main_session
     line = (
@@ -141,7 +170,7 @@ def _render(
     title: str,
     modes_on: list[str],
     connected: bool,
-    skills: Sequence[tuple[str, str]],
+    skills: Skills,
     rules: Path,
 ) -> str:
     profile = profile_of(role)
@@ -163,6 +192,7 @@ def _render(
         context += "\n" + profile_line(profile, depth)
     if child:
         context += "\n" + subagents.harness_line(PARENT, TASK)
+    listed = guest_skills.listed(guest_skills.check(skills))
     limits: dict[str, Any] = {**MAIN_LIMITS.body()}
     facts = harness.SessionFacts(
         session_id=session_id,
@@ -176,7 +206,7 @@ def _render(
         withheld=audience.withheld,
         **limits,
     )
-    return harness.render(harness.load_rules(str(rules)), facts, context, None, skills, switches=switches())
+    return harness.render(harness.load_rules(str(rules)), facts, context, None, listed, switches=switches())
 
 
 def texts() -> str:
@@ -193,11 +223,13 @@ def texts() -> str:
     return hashlib.sha256(json.dumps(said, sort_keys=True).encode()).hexdigest()
 
 
-def version(skills: Sequence[tuple[str, str]] = (), rules: Path = RULES) -> str:
+def version(skills: Skills = (), rules: Path = RULES) -> str:
     """The harness version of a report: the SHA-256 over the rules with their reference (`Rules.version`, ADR-2944) and
-    the rendered harness of every role, for one fixed session. Two trees with the same version give every session the
-    same rules."""
+    the rendered harness of every role, for one fixed session, and every file of the skills. Two trees with the same
+    version give every session the same rules."""
     found = hashlib.sha256(harness.load_rules(str(rules)).version.encode())
+    if skills:
+        found.update(json.dumps(guest_skills.digests(guest_skills.check(skills)), sort_keys=True).encode())
     for role in ROLE_PROFILES:
         text = _render(
             role=role,

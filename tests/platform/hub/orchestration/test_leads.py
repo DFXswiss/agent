@@ -90,6 +90,27 @@ def test_the_users_word_takes_a_lead_and_is_audited(crew: Crew) -> None:
     ]
 
 
+def test_each_of_several_concurrent_takeovers_names_the_lead_it_replaced(crew: Crew) -> None:
+    """The rows of the audit form one chain: only the first names no lead before it, every other the one it replaced."""
+    callers, until = [crew.main, crew.release, crew.hosted], crew.later(hours=1)
+    for number in range(1, 6):
+        barrier = Barrier(len(callers))
+
+        def take(caller: Caller, number: int = number, barrier: Barrier = barrier) -> int:
+            barrier.wait(10)
+            return caller.lead("set", {**PULL, "number": number}, until=until, force=True)[0]
+
+        with ThreadPoolExecutor(len(callers)) as threads:
+            assert list(threads.map(take, callers)) == [200] * len(callers)
+        rows = crew.audited("orchestration.lead")[-len(callers) :]
+        holders = [row["holder"] for row in rows]
+        assert sorted(holders) == ["hosted", "orchestrator", "release-lead"]
+        assert [(row["forced"], row.get("before")) for row in rows] == [
+            (False, None),
+            *((True, before) for before in holders[:-1]),
+        ]
+
+
 def test_the_lead_of_a_task_covers_its_pull_request_unless_that_has_its_own(crew: Crew) -> None:
     task = pull(crew.checkpoints, 7)
     query = "?repo=dfxswiss/agent&number=7"
@@ -106,7 +127,7 @@ def test_the_lead_of_a_task_covers_its_pull_request_unless_that_has_its_own(crew
 def test_a_lead_names_a_readable_task_and_an_end_within_two_weeks(crew: Crew) -> None:
     assert crew.main.lead("set", {"task_id": uuid7()}, until=crew.later(hours=1))[0] == 404
     target = {"task_id": crew.task()}
-    for until in (crew.later(seconds=0), crew.later(days=14, seconds=1)):
+    for until in (crew.later(seconds=0), crew.later(days=14, seconds=1), "2026-02-30T00:00:00.000Z"):
         assert crew.main.lead("set", target, until=until) == (
             400,
             {"error": "request_invalid", "detail": {"pointers": ["/until"]}},

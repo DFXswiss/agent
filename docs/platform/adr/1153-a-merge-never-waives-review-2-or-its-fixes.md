@@ -5,6 +5,7 @@ Extends [ADR-094](094-rights-profiles-and-agent-roles.md) (the checks of `github
 Builds on [ADR-1137](1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md) (the hub's state of the core pull requests).
 Status of 2026-12-21 ([ADR-1932](1932-the-minimum-runner-version-rises-for-vm-operation-only.md), WP-29c): the rules stand, but the hub applies them alone - the pre-check of `github.merge` on a runner no longer refuses with `review_rule=<code>` or `checks_rule=<code>`; the hub's merge executor judges the reviews, the Review 2 model and the light checks of exactly the pinned head.
 Amended on 2026-12-24 (decision of the owner): Review 2 no longer holds a merge into `develop` of DFXswiss/agent ([amendment](#amendment-2026-12-24-merges-into-develop-of-dfxswissagent)).
+Amended on 2026-12-27 (decision of the owner): a merge blocker any review recorded at the head holds every merge, there as well ([amendment](#amendment-2026-12-27-a-recorded-merge-blocker-holds-every-merge)).
 
 - [KONZEPT](../KONZEPT.md): none
 - Deviates from DESIGN.md: no
@@ -162,7 +163,8 @@ It replaces the Review 2 condition of decision 1 and of [ADR-2294](2294-three-cl
   The hub's merge executor, its stored decision and auto-merge, the approval gate (`agent/approval`) and the Ready rule ([ADR-1298](1298-no-ready-before-review-1-and-review-2.md)) still ask for a clean Review 2 while the hub's switch `hub_self_merge` is off; at the approval gate only the owner's Review 2 waiver lifts a missing one.
   A merge without one is therefore made outside the platform and leaves the obligation of decision 4 on the responsible task, which stays open until Review 2 exists and the fix of a defect it found is merged.
 - **While the hub's switch `hub_self_merge` is on, the hub carries this rule out itself** ([ADR-1276](1276-auto-merge-only-for-changes-that-alter-nothing-in-production.md), "Amendment (2026-12-24)").
-  Its stored decision, auto-merge, the merge executor and its own Ready then ask such a pull request for Review 1 and the checks, and neither a missing Review 2 nor one with a merge blocker holds the merge (`agent_hub.automerge.selfmerge.review2_after`).
+  Its stored decision, auto-merge, the merge executor and its own Ready then ask such a pull request for Review 1 and the checks, and a missing Review 2 does not hold the merge (`agent_hub.automerge.selfmerge.review2_after`).
+  Changed on 2026-12-27: a Review 2 that has recorded a merge blocker at the head does hold it ([amendment](#amendment-2026-12-27-a-recorded-merge-blocker-holds-every-merge)).
   The hub takes such a draft out of draft only once its checks passed, also while a session of its task still works, since that session runs Review 2.
   Since 2026-12-26 it does this by itself only for a pull request of an admin; every other one waits for a person ([ADR-695](695-auto-merge-per-task-and-pull-request.md), addendum of 2026-12-26).
   Its merge leaves the same obligation of decision 4.
@@ -170,3 +172,31 @@ It replaces the Review 2 condition of decision 1 and of [ADR-2294](2294-three-cl
 - **Leaving draft.**
   The pull request stays a draft until the condition above holds.
   Whoever then merges it outside the platform takes it out of draft on GitHub right before the merge, since GitHub merges no draft; every other way out of draft keeps the Ready rule.
+
+## Amendment (2026-12-26): a reduced Review 2 of a conflict resolution counts for the merge
+
+While the review records decide, a head whose line holds nothing but merges of the base since its last clean reviews gets a Review 1 and a Review 2 that read only the conflict resolutions ([ADR-3099](3099-the-review-of-a-conflict-resolution-reads-only-the-resolution.md)).
+Both are records that name exactly the merged head, so decision 1 holds unchanged and both count for the merge.
+
+## Amendment (2026-12-27): a recorded merge blocker holds every merge
+
+Decision of the owner of 2026-12-27.
+#3120 was merged at its head three minutes after its Review 2 had recorded a merge blocker there: where Review 2 follows the merge, the rules left out every Review 2, not only a missing one.
+
+- **The rule.**
+  A merge right after a clean Review 1 stays allowed while Review 2 still runs.
+  As soon as any review has recorded a merge blocker at the head, that head is not merged; only a new head is.
+  This holds for every merge of the hub, whoever asked for it, into every base.
+- **Where Review 2 follows the merge**, only a Review 2 that is not there yet holds nothing (`agent_hub.automerge.conditions.review2_holds`).
+  One with a merge blocker holds Ready and the merge, in the stored decision, auto-merge, the hub's own Ready, the Ready of a session and the approval gate.
+- **Whoever reviewed.**
+  A Review 2 of another model than the policy's still does not count as the clean one a merge needs, but its merge blocker holds (`agent_hub.automerge.review_columns`).
+- **Read right before the write.**
+  The merge executor reads the review records of exactly the pinned head once more, last before it writes, and at every look at a request that waits in GitHub's merge queue (`agent_hub.merging.executor`).
+  Such a request ends `assessment_failed` with the blocker `merge_blockers`.
+  A record that arrives in the moment between that read and GitHub's answer comes too late; its finding is repaired in a follow-up pull request like every finding after the merge.
+- **What the platform says.**
+  The notice of a merge claims a clean Review 1 and no recorded merge blocker, never a clean Review 2 that may not exist.
+  `agent-hub evaluation self-merge` counts a blocker recorded before the merge of its head as `open_blockers` and exits 1.
+- **No feature switch.**
+  This fixes the enforcement of an existing rule.

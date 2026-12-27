@@ -224,6 +224,8 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
     assert functions == sorted(
         [
             ("audit_piece_window_kept",),  # ADR-063 section 1, amendment of 2026-12-25: a window only gains pieces
+            # V54, migration 20261226113000_audit_counts: the step of the audit's kept counts
+            ("audit_count_fold",),
             ("audit_read_wait_kept",),  # ADR-063 section 3 amendment of 2026-12-18: only the chain place, once
             ("core_pull_changed",),
             ("core_pull_changed_by",),
@@ -236,6 +238,10 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
             # the revision of the columns of a core repository the stored decision reads (#2383, migration
             # 20261223230115_core_repo_decision_revision)
             ("core_repo_decision_revision",),
+            # the packed steps of a course: the newer sample per step wins, and what a write changes (ADR-3046,
+            # migration 20261226203500_subscription_course)
+            ("course_changes",),
+            ("course_merge",),
             # the digest of a record's stored bytes (ADR-1963, migration 20261222135549_credential_digest)
             ("credential_digest",),
             # a deleted record ends its pending transfer items (ADR-1882 amendment, migration
@@ -252,6 +258,11 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
             # the revision of a freeze, moved by every change (ADR-2363 point 5, migration
             # 20261223215905_merge_freeze_revision)
             ("merge_freeze_revision",),
+            # the kept state of a pull request of a milestone (ADR-1049 section 3, migration
+            # 20261226105659_milestone_pr_state)
+            ("milestone_pr_state",),
+            ("milestone_pr_state_kept",),
+            ("milestone_pr_state_new",),
             ("nonce_owner",),
             # V54, migration 20261226160742_operation_counts: the operations' delta rows and their fold
             ("operation_count_delta",),
@@ -663,6 +674,9 @@ def test_public_has_no_rights(migrated_db: HubDatabase, owner: psycopg.Connectio
         "core_pull_title_task",
         "core_pull_changed",
         "core_pull_changed_by",
+        "milestone_pr_state",  # migration 20261226105659_milestone_pr_state
+        "milestone_pr_state_kept",
+        "milestone_pr_state_new",
         "session_parent_device",  # ADR-1191, migration 20261224133000_session_parent_device_kept
         "session_children_device",
         "pr_link_auto_merge_pull",  # migration 20261222193551_pr_link_auto_merge_pull

@@ -1250,7 +1250,8 @@ fresh VM), never in the work VM; the required checks of a public repository's pu
 (ADR-552).
 A test run, a check of `.agent/ci.json` and a central build rule may ask for at most 5280 seconds (`timeout_seconds`): their VM lives 90 minutes from its start, the last 2 minutes kept for the output and the deletion, so a larger value is refused with a message that names the limit, never cut (ADR-1849).
 While the switch `test_run_files` is on, a run can hand over named result files (`files`) and a later run of the same task gets them (`files_from`), for example to combine the coverage of a split suite; the files stay sealed on the session's device and the operation's result shows their counts (ADR-2488).
-What a pull request tests and measures says [`images/harness/RULES.md`](https://github.com/DFXswiss/agent/blob/develop/images/harness/RULES.md#what-a-pull-request-tests-and-measures).
+A test run can name models and a token limit (`model`): its VM then gets model access of its own for the lifetime of the run, and without that access the run ends `error` before its command starts (ADR-2970).
+What a pull request tests and measures says [`images/harness/topics/tests.md`](https://github.com/DFXswiss/agent/blob/develop/images/harness/topics/tests.md).
 The platform holds `agent a38 run`, `agent a38 job` and its CI checks of a head until Review 1 of that head without a merge blocker (ADR-655).
 In a listed, coordinated core repository that Review 1 is the record of `review.verdict` the hub stored for the head, and a review comment is refused there; elsewhere, and for a review whose verdict stored no record because of `not_core`, it is the defect-free Review 1 comment of the head.
 The one exception are the CI checks of the release
@@ -1920,6 +1921,34 @@ with `hub_error: peer_outdated` names the execution `devices` that need a newer 
 `task operations` names the account each operation acted with (`github_account`; an App by its bot login) and who
 triggered it (`triggered_by`).
 
+**The shared mission of the orchestrators**
+
+```sh
+agent-platform mission show                                      # all four documents, or --doc mission|repositories|instructions|state
+agent-platform mission set --doc state --file state.md --base-version 3 --base-record <record>
+agent-platform mission repositories add --repo example-org/example-repo
+agent-platform mission repositories remove --repo example-org/example-repo
+agent-platform mission instructions add --text "Ask one question at a time." --date 2026-12-26
+agent-platform mission history --doc state                       # who wrote which version when, never the content
+```
+
+Every orchestrator of your user - a local one and the hosted one - works from the same four documents, sealed under your user's credential key.
+The hub never reads them.
+`mission` is the mission text (at most 20000 characters), `repositories` the repositories to look after (at most 200), `instructions` the user's standing instructions in the user's own words with their dates (at most 100 of 4000 characters), and `state` what the next pass needs (at most 40000 characters).
+A document also fits one record of 65520 bytes.
+While your user has stored no mission, `mission show` prints a general one with `status` `default` and `version` 0.
+`mission set` replaces a whole document: read it first and name the `version` and the `record` you read with `--base-version` and `--base-record`; only a document nobody has stored needs none.
+When another orchestrator wrote meanwhile, or deleted the document and created it again, the call is refused (`mission_base_stale`) with the present `version` and `record`, and nothing is changed.
+A write answers its `version` and `record`, the base of your next one.
+A change of a list that changes nothing answers `stored` false with the present ones; while nothing is stored they are 0 and null, and the next `mission set` needs no base.
+`--text -` reads the content from stdin; `repositories` takes one `owner/name` per line, `instructions` the JSON list `mission show` prints.
+`add` and `remove` need no version: they change the stored list, and an entry that is there already, or gone already, changes nothing.
+`mission history` lists the writes; a rotation of the credential key raises the version too and is not listed.
+It lists no version from before a deletion: a document created again is a new record.
+A document with `status` `unverifiable` has a `code` and no content; `header_invalid` means the hub answered with a record of another kind, and nothing is written on it.
+`agent-platform credentials delete --kind orchestrator_state` removes a document (`orchestrator_mission`, `orchestrator_repositories` and `orchestrator_instructions` likewise).
+The session of a task reads and writes none of them (`orchestrator_only`).
+
 **Personal rules**
 
 ```sh
@@ -2578,7 +2607,7 @@ agent-platform passkey list
 agent-platform passkey remove --id=<credential_id>               # "=": an ID may start with "-"
 agent-platform passkey add                                       # opens the settings page: your user adds it
 agent-platform recovery new                                      # a new recovery code, printed once (secret_fields)
-agent-platform release keys                                      # your registered approval keys: fingerprint and allowlist line
+agent-platform release keys                                      # your approval keys (sign-in passkeys, dedicated keys): fingerprint and allowlist line
 agent-platform release request --wg <wg_id> --pull <n>           # the release's newest proposal, checked, and the hub's approvals
 agent-platform release overview --wg <wg_id> --pull <n>          # what the release brings, its open checks, the one reason that locks it and whether you may except them
 agent-platform release rollout --wg <wg_id> --pull <n>           # the ordered release's rollout steps as the target signed them
@@ -2611,8 +2640,13 @@ configuration asks for: one for the one-step release (ADR-1821), two by default.
 `deploy targets` shows each target's three fingerprints: compare them with the gate installer's output at the device
 before your user relies on the target, and give the device the reader line for its `reader.pub`.
 `deploy target-ask` and `deploy target-retire` change who is asked and retire a target; a retired one stays readable.
-You never sign: an approval is your user's gesture with an approval key, which `release keys` lists and only your
-user registers, in the card "Production release" of the pull requests page (ADR-1821).
+You never sign: an approval is your user's gesture with a passkey, in the card "Production release" on the page of the
+release pull request (ADR-1821).
+Your user approves with the passkey they already sign in with and registers nothing for it; a dedicated approval key is
+a further choice only your user can make.
+`release keys` lists both, each with its `kind` (`sign_in` or `dedicated`); a key counts once an operator added its line
+to the target's allowlist by hand, after comparing the fingerprint with your user outside the platform.
+When your user removes a sign-in passkey whose line is allowlisted, an operator must remove that line by hand as well.
 `deploy pending` lists the open requests of every target your user reads, checked as the approval page checks them;
 `deploy sign` signs one with your user's SSH key only after your user confirms it on a terminal, so a session never
 signs (`no_terminal`).
@@ -2634,7 +2668,9 @@ The two charts of the monitoring page take the ranges `1h`, `5h`, `24h`, `7d`, `
 the hub has them switched on: `monitoring --capacity` gives the free device capacity in percent per step (`points`),
 the devices counted per step (`available`) and per device its own free percent (`devices`, `devices_truncated` when the
 hub cut its device list, `device_points` false when more devices are listed than the chart draws lines for, each
-device's `points` then empty); `monitoring --runner-usage` gives per person the measured CPU in core-seconds of sessions and
+device's `points` then empty, `total_missing` null or why a total is missing: the steps without one, `all` when no step
+has one, and up to 10 devices without a figure with their reason `no_cores` or `no_measurement`; the central executor's
+host is never a device of this chart); `monitoring --runner-usage` gives per person the measured CPU in core-seconds of sessions and
 work VMs with the mean cores and the share (`people`, most first) and the `total`, null where nothing was measured.
 While the hub's rollup pass lags more than an hour, `pending` names the span (`from`, `to`) it has not computed yet:
 the use of that span is in no figure of the answer; `pending` is null when the figures count the whole range.
@@ -3068,6 +3104,21 @@ agent-platform mission watch remove --task <task_id>
 agent-platform mission watch list
 ```
 
+The platform starts the passes of the hosted orchestrator by itself: every 10 minutes while a watched task works, else every 25 minutes, and at once when a watched task goes idle, asks, fails or stops.
+It starts none before your user watches at least one task (`mission watch add`).
+Each pass begins with `mission show`, which reads the four documents every orchestrator of your user works from; while your user has stored no mission, the general one it prints holds.
+While you hold the claim it starts none; after your release, a handover to `hosted` or the expiry the hosted orchestrator goes on.
+
+```sh
+agent-platform mission passes show      # state, reason and its end, the last and the next pass
+agent-platform mission passes pause     # no more passes until they are resumed; one that runs goes on
+agent-platform mission passes resume
+```
+
+`state` is `scheduled` (see `next_at`), `ordered`, `running`, `waiting` (the session starts, moves or connects), `held` (another orchestrator holds the claim, `until`), `paused`, `stopped` or `none` (no hosted orchestrator).
+`stopped` names the `reason`: no watched task (`no_watched_task`; `mission watch add` ends it), a used-up model quota with its end in `until`, credit or cost bound (new credit ends it), a session a person stopped or a closed task (the next prompt ends it).
+Tell your user the reason and the next time; pause and resume only on your user's word.
+
 **Telegram channel of the hosted orchestrator (ADR-706).**
 Your user's own Telegram bot carries the hosted
 orchestrator's conversation: you connect the bot, read its state, link and unlink Telegram accounts and disconnect it
@@ -3255,8 +3306,9 @@ An open step is a task assigned to that person; its title names the action, and 
 `task show --task <task_id>` prints the description.
 A step stays in the list until its task is closed, also while the session that recorded it works on or ends.
 When your user did it, close it: `agent-platform task close --task <task_id>`; the session that recorded it is then woken and reads it.
-When your user approves an action the session then carries out, or does not want it, write exactly that on its whiteboard first (`whiteboard add --task <task_id>`), then close it: the session reads the whiteboard before it acts, and a closed step alone is no approval.
-Write it as an entry of its own and never edit it: every writer of the workgroup may edit an entry, so an edited one approves nothing.
+When your user approves an action the session then carries out, your user writes exactly that themselves on the step's whiteboard in the web client, as an entry of its own that nobody edits: an entry you write approves nothing, an edited one neither, and a closed step alone is no approval.
+Ask them to do it and give them the link to the task; close the step only after their entry is there.
+When your user does not want the action, write that on the whiteboard (`whiteboard add --task <task_id>`), then close it: the session reads the whiteboard before it acts.
 Never close a step your user did not decide, and never carry out a step for them that only they may do.
 Tell your user about a step of the urgency `high` or `urgent` at once.
 

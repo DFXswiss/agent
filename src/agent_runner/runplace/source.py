@@ -98,6 +98,9 @@ class Order:
     """The result files the run hands over (`resultfiles.Ask.wire`, ADR-2488); None: none."""
     files_to: Path | None = None
     """Where the source writes the run's archive of them; no part of the sealed order."""
+    model: Mapping[str, Any] | None = None
+    """The model access the run asks for (`{models, max_tokens}`, ADR-2970), in clear with the ticket: the hub checks it
+    and binds it to the operation. The sealed order says only that there is one."""
 
 
 @dataclass
@@ -152,6 +155,7 @@ class Source:
             "kind": "run",
             "operation_id": order.operation_id,
             "declared": None if order.declared is None else dict(order.declared),
+            **({} if order.model is None else {"model": dict(order.model)}),
         }
         follow = _Follow()
         try:
@@ -364,6 +368,7 @@ class Source:
                 "vault": list(order.vault),
                 "workspace": workspace,
                 **({} if order.files is None else {"files": order.files}),
+                **({} if order.model is None else {"model": True}),
             },
         )
         sig = seal.sign_order(self.signing, fields, sealed)
@@ -451,7 +456,7 @@ class Source:
         out, ask = order.files_to, resultfiles.ask_of(order.files)
         assert out is not None
         assert ask is not None
-        refused: Exception | None = None
+        refused: str | None = None  # the failure's name, never the failure: its traceback holds this frame with the key
         assembler: seal.Assembler | None = None
         sink: BinaryIO | None = None
         try:
@@ -462,7 +467,7 @@ class Source:
             assembler = seal.Assembler(key, fields, archive)
             sink = sealfile.open_write(out)
         except (CryptoError, OSError) as error:
-            refused = error
+            refused = type(error).__name__
         try:
             while True:
                 kind, body = await stream.receive(socket, stream.PAIR_SECONDS)
@@ -474,7 +479,7 @@ class Source:
                     try:
                         await bulkio.run(sink.write, assembler.add(*stream.part_body(body)))
                     except (CryptoError, OSError) as error:
-                        refused = error
+                        refused = type(error).__name__
         except stream.StreamBroken:
             with contextlib.suppress(OSError):  # a later delivery may bring no archive: no part of this one stays
                 await bulkio.run(out.unlink)
@@ -484,12 +489,12 @@ class Source:
                 try:
                     sink.close()
                 except OSError as error:
-                    refused = error
+                    refused = type(error).__name__
         if refused is None and assembler is not None:
             with contextlib.suppress(CryptoError):
                 assembler.done()
                 return
-        cause = CryptoError.__name__ if refused is None else type(refused).__name__
+        cause = refused or CryptoError.__name__
         self.log(f"runner.runplace files_refused placement_id={fields['placement_id']} error={cause}")
         with contextlib.suppress(OSError):
             await bulkio.run(out.unlink)
@@ -522,7 +527,10 @@ def _measure(path: Path) -> tuple[int, str]:
 
 def _impossible(answer: Mapping[str, Any]) -> OperationFailed:
     """The run's failure for the hub's end of its ticket (`impossible`), with the hub's message: retryable after a
-    wait the hub bounded (`wait`), not for a size no device can ever hold."""
+    wait the hub bounded (`wait`), not for a size no device can ever hold. A model access the hub refuses (`model`,
+    ADR-2970) is a fault of the parameters."""
+    if answer.get("reason") == "model":
+        return OperationFailed("params_invalid", message=str(answer.get("message") or "The model access was refused."))
     waited = answer.get("reason") == "wait"
     return OperationFailed(
         "workvm_unavailable",

@@ -8,12 +8,15 @@ from __future__ import annotations
 
 from typing import Any
 
+import pytest
+
+from agent_hub.crypto.ids import uuid7
 from agent_hub.mergepolicy import assess
 from agent_hub.merging import executor, requests
 from agent_hub.release import exception, merge_word
 from tests.platform.hub.contexts.support import Checkpoints, error
-from tests.platform.hub.merging.support import Engine, Writer, ask, pull, requests_path, set_pull
-from tests.platform.hub.merging.test_executor import queued, run, state
+from tests.platform.hub.merging.support import HEAD, Engine, Writer, ask, pull, requests_path, reviewed, set_pull
+from tests.platform.hub.merging.test_executor import enqueued, queued, run, state
 
 
 def listed(checkpoints: Checkpoints, ident: str) -> dict[str, Any]:
@@ -58,6 +61,66 @@ def test_a_check_before_the_assessment_is_the_one_blocker(checkpoints: Checkpoin
     run(checkpoints, engine, writer)
     assert state(checkpoints, ident)[:2] == ("refused", "stale_head")
     assert [item["code"] for item in listed(checkpoints, ident)["blockers"]] == ["stale_head"]
+
+
+@pytest.mark.parametrize("review", [1, 2])
+def test_a_blocker_recorded_after_the_assessment_is_never_merged_over(checkpoints: Checkpoints, review: int) -> None:
+    """Owner decision of 2026-12-27 (DFXswiss/agent#3120): the records of the head are read right before the write.
+    Red before: the assessment passed, so the head was written whatever a review had recorded since."""
+    engine, writer = Engine(), Writer()
+    ident = queued(checkpoints, 66, engine)
+    engine.during = lambda: reviewed(checkpoints, 66, review, 1)
+    run(checkpoints, engine, writer)
+    assert engine.assessed == [ident]
+    assert state(checkpoints, ident)[:2] == ("refused", "assessment_failed")
+    assert writer.calls == []
+    assert listed(checkpoints, ident)["blockers"] == [
+        {"code": "merge_blockers", "text": assess.SOURCES["merge_blockers"][2]}
+    ]
+
+
+def test_a_blocker_outside_the_core_repositories_holds_as_well(checkpoints: Checkpoints) -> None:
+    """The records of a pull request outside the core repositories hang on its own row (`hub.pull_record_pull`)."""
+    engine, writer = Engine(), Writer()
+    ident = queued(checkpoints, 70, engine)
+    desk, row = checkpoints.outbox.desk, str(uuid7())
+    [(task,)] = desk.rows("SELECT task_id::text FROM hub.core_pull_task WHERE number = 70")
+    desk.execute(
+        "INSERT INTO hub.pull_record_pull (id, org_id, wg_id, repo, number, head_sha, head_at, task_id, created_at,"
+        " updated_at) VALUES (%s, %s, %s, 'dfxswiss/agent', 70, %s, now(), %s, now(), now())",
+        row,
+        desk.org,
+        desk.wg,
+        HEAD,
+        task,
+    )
+    reviewed(checkpoints, 70, 2, 1, outside=row)
+    run(checkpoints, engine, writer)
+    assert state(checkpoints, ident)[:2] == ("refused", "assessment_failed")
+    assert writer.calls == []
+
+
+def test_no_other_record_holds_the_write(checkpoints: Checkpoints) -> None:
+    """A Review 2 that still runs, a clean record of the head, and a blocker of an earlier head or another pull request
+    hold nothing."""
+    engine, writer = Engine(), Writer()
+    ident = queued(checkpoints, 67, engine)
+    reviewed(checkpoints, 67, 1)
+    reviewed(checkpoints, 67, 2, 3, head="e" * 40)
+    reviewed(checkpoints, 68, 2, 1)
+    run(checkpoints, engine, writer)
+    assert state(checkpoints, ident)[0] == "merged"
+
+
+def test_a_blocker_takes_a_request_out_of_the_merge_queue(checkpoints: Checkpoints) -> None:
+    """Red before: GitHub merged it from the queue although a review had recorded a merge blocker meanwhile."""
+    engine, writer = Engine(), Writer()
+    ident = enqueued(checkpoints, 69, engine, writer)
+    reviewed(checkpoints, 69, 2, 1)
+    run(checkpoints, engine, writer)
+    assert state(checkpoints, ident)[:2] == ("refused", "assessment_failed")
+    assert (writer.dequeued, len(writer.calls)) == ([ident], 1)
+    assert [item["code"] for item in listed(checkpoints, ident)["blockers"]] == ["merge_blockers"]
 
 
 def test_every_reason_of_a_release_has_its_own_sentence() -> None:

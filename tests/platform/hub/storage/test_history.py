@@ -284,7 +284,7 @@ def test_every_delete_and_overwrite_of_the_hub_is_kept() -> None:
     assert manual == MANUAL_CLEANUP
     # the scan finds the known places (a scan that finds nothing would pass as well)
     found = {(table, operation) for operations in sources().values() for operation, table, _ in operations}
-    known = {("passkey", "delete"), ("quota_snapshot", "update"), ("invite", "null"), ("operator_step", "delete")}
+    known = {("passkey", "delete"), ("quota_snapshot", "update"), ("invite", "null"), ("operator_course", "delete")}
     assert known <= found
 
 
@@ -595,22 +595,38 @@ SECRET_KINDS = ("anthropic_api_key", "claude_subscription", "openai_api_key", "o
 decision of 2026-12-14) - the history never holds their ciphertext."""
 
 
+OWN_TEXT_KINDS = (
+    "personal_rules",
+    "orchestrator_mission",
+    "orchestrator_repositories",
+    "orchestrator_instructions",
+    "orchestrator_state",
+)
+"""The records of a user's own words, no secret: the history keeps their ciphertext."""
+
+
 @pytest.mark.parametrize("secret_kind", SECRET_KINDS)
-def test_a_credential_keeps_its_owner_and_only_the_personal_rules_keep_their_text(
+def test_a_credential_keeps_its_owner_and_only_the_users_own_texts_keep_their_text(
     writer: Connection, secret_kind: str
 ) -> None:
     org = _org(writer)
     user = _principal(writer)
     company = _credential(writer, org, "github", "org")
     secret = _credential(writer, user, secret_kind, "user")
-    rules = _credential(writer, user, "personal_rules", "user")
-    writer.execute("UPDATE hub.credential SET ct = %s, version = 2 WHERE id = %s", (b"new", secret))
+    texts = [_credential(writer, user, kind, "user") for kind in OWN_TEXT_KINDS]
+    for changed in (secret, texts[-1]):
+        writer.execute("UPDATE hub.credential SET ct = %s, version = 2 WHERE id = %s", (b"new", changed))
     writer.execute("DELETE FROM hub.credential")
     kept = {(row[0], row[1]["id"]): row for row in _history(writer, "credential")}
     assert kept[("update", str(secret))][2] == {"version": 1}
     assert (kept[("delete", str(company))][3], kept[("delete", str(company))][4]) == ("org", org)
     assert (kept[("delete", str(secret))][3], "ct" in kept[("delete", str(secret))][2]) == ("user", False)
-    assert kept[("delete", str(rules))][2]["ct"] == "\\x" + b"sealed".hex()
+    # a text is kept in every version: the one an update replaced and the one a delete removed
+    old = {kept[("delete", str(record))][2]["ct"] for record in texts[:-1]} | {
+        kept[("update", str(texts[-1]))][2]["ct"]
+    }
+    assert old == {"\\x" + b"sealed".hex()}
+    assert kept[("delete", str(texts[-1]))][2]["ct"] == "\\x" + b"new".hex()
 
 
 def test_a_credential_key_of_an_org_is_selected_by_the_org(writer: Connection) -> None:
@@ -1012,6 +1028,8 @@ def test_the_bump_columns_are_a_seventh_argument_only_where_a_table_has_some() -
         # E-93, ADR-1869 part 1: a pass that changes nothing but the times of a stored decision
         # (20261222132748_e93_pull_decision)
         "core_pull_decision",
+        # PR-2915: a failed post of a head's CI entry that changes only its retry (20261226132046_core_head_light)
+        "core_head_light",
         # ADR-1821 section 9: a re-read of a release pull request that changes nothing but its time
         # (20261219170459_release_approvals)
         "release_fact",

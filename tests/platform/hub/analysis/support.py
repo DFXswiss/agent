@@ -166,16 +166,18 @@ class Reads:
         at: datetime,
         *,
         wg: str | None = None,
+        org: str | None = None,
         result: str = "ok",
         task: str | None = None,
         session: str | None = None,
         actor: Actor | None = None,
         detail: dict[str, Any] | None = None,
     ) -> int:
-        """One audit row of the org (of the workgroup `wg`, the scene's when None; "" for none) with `detail` (a valid
-        detail of the action when None); its `seq`."""
+        """One audit row of the org `org` and the workgroup `wg` (the scene's when None; "" for none) with `detail` (a
+        valid detail of the action when None); its `seq`."""
         who = actor or self.scene.writer
         place = self.wg if wg is None else wg
+        owner = self.scene.org if org is None else org
         with self.hub.pool.connection() as connection:
             stored = append_audit(
                 connection,
@@ -185,7 +187,7 @@ class Reads:
                     actor_id=UUID(who.id),
                     action=action,
                     result=result,
-                    org_id=UUID(self.scene.org),
+                    org_id=UUID(owner) if owner else None,
                     wg_id=UUID(place) if place else None,
                     task_id=None if task is None else UUID(task),
                     session_id=None if session is None else UUID(session),

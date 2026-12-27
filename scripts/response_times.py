@@ -1,7 +1,7 @@
-"""Merge the hub's request lines into the response-time file: the newest measurement of every endpoint.
+"""Merge the hub's request lines into the response-time file: the slowest request of every endpoint in the fed log.
 
-`docs/platform/measurements/response-times.csv` holds one row per endpoint of the hub, with the duration of its newest
-measurement in ms, the time of that measurement and until when the row is ignored (columns
+`docs/platform/measurements/response-times.csv` holds one row per endpoint of the hub, with the duration of the slowest
+request of its last fed log in ms, the time of the newest request of that log and until when the row is ignored (columns
 `endpoint,duration_ms,measured_at,ignored_until`, rows sorted by path, then method, and one blank line between two
 rows, so git merges changes of two neighbouring rows without a conflict; a file without these lines is read as well and
 stays without them, and a row without the last column is read as one that is not ignored). An endpoint that was never
@@ -15,15 +15,26 @@ The line itself names no time, so the time of a measurement is the timestamp in 
 writes it with `docker logs --timestamps` (`2026-12-24T08:58:05.531234567Z INFO:     hub.request ...`); an offset
 other than `Z` is turned into UTC. The person or session that operates the hub feeds the lines after each release:
 
-    docker logs --timestamps <hub container> 2>&1 | python3 scripts/response_times.py
+    timeout 24h docker logs --timestamps --follow <hub container> 2>&1 | python3 scripts/response_times.py
 
-Every `hub.request` line counts, never only the slow ones. An endpoint (`<method> <route>`) whose newest line is newer
-than its row gets that line's duration and time; an endpoint without a newer line keeps its row; a measured route the
-file does not hold yet is added. What is no route of the hub, such as `(unmatched)` for the requests no route serves,
-gets no row and is named on standard error. A line never replaces a newer or equally old row (a row with a time in the
-future, from a wrong clock, counts as older), so feeding the same log twice, or an older one, changes nothing. Lines
-that are no `hub.request` line are ignored; a `hub.request` line without a timestamp in front or with a field that
-does not parse is skipped and counted on standard error. Standard library only.
+Every `hub.request` line counts, and the bound holds for every single request (ADR-1191): the slowest request of the fed
+log decides an endpoint (`<method> <route>`), never its newest line alone. Its row gets that duration and the time of
+the endpoint's newest line in the log, up to which it was judged. An endpoint whose newest line is not newer than its
+row keeps the row, except that the slower one of two logs that end with the same request stays; a measured route the
+file does not hold yet is added. So feeding the same log twice, in any order of its lines, or an older one, changes
+nothing (a time in the future, from a wrong clock, counts as older). What is no route of the hub, such as `(unmatched)`
+for the requests no route serves, gets no row and is named on standard error. Lines that are no `hub.request` line are
+ignored; a `hub.request` line without a timestamp in front or with a field that does not parse is skipped and counted on
+standard error. Standard library only.
+
+Every endpoint with a request over `BOUND_MS` in the fed log is named on standard error with its count, also when a
+newer row stays. `request-counts.csv` beside the file keeps, for each endpoint, how many requests its last fed log of
+more than one had, how many of them were over `BOUND_MS` and the time of the newest one (columns
+`endpoint,requests,over_100_ms,measured_at`, with the blank lines of the file). A single request, such as the one line
+of a test VM, writes no count: its row says everything, and the count of the last log stays. Of two counted logs that
+end at the same time, the row and the count come from the same one, and a count of that time without a request over the
+bound goes when a single request puts the row over it. The counts have a file of their own because the readers of
+the response times (the hub, the release gate, the merge of the lists) refuse a file with other columns.
 
     python3 scripts/response_times.py --routes
 
@@ -38,8 +49,8 @@ of no route goes, named on standard error. The routes are those of the hub call 
 
 set and take back `ignored_until`. Until that time the row holds nothing back, whatever it says; it lies at most
 `IGNORE_DAYS` days ahead at every moment a check reads it (`ignored`). When it may be used says
-`images/harness/RULES.md`, "What a pull request tests and measures". A measurement of at most `BOUND_MS` that is entered
-takes the time back by itself, a slower one leaves it. Nothing here changes a duration or its time.
+`images/harness/topics/tests.md`. A value of at most `BOUND_MS` that is entered takes the time back by itself, a slower
+one leaves it: a log with a request over the bound never takes it back. Nothing here changes a duration or its time.
 
 A file whose header has no `ignored_until` yet keeps that form: only a row that is ignored gets the column, so a change
 of one row changes no other line. `--column` gives the header and every row the column.
@@ -50,13 +61,13 @@ merges lines of a test VM for endpoints no change touches, as the measuring run 
 database is smaller than production's, so a value of a test VM says nothing against a slow one of production:
 `production-values.csv` beside the file holds the values over `BOUND_MS` measured in production, and a row of one of
 them stays as it is, also its `ignored_until`, unless the test VM was slower than production. The row stays kept after
-such a slower value too, until a value within the bound is entered without this option. Standard output names each kept
-row with both values.
+such a slower value too, ignored or not, until a value no slower than production's is entered without this option.
+Standard output names each kept row with both values. The counts stay as they are.
 
     python3 scripts/response_times.py --resolve
 
 resolves the conflict markers a merge left in the file: each endpoint gets its newer measurement of the two sides, and
-`ignored_until` as `kept_until` says.
+`ignored_until` as `kept_until` says. The counts get their newer ones the same way.
 `scripts/last_test_results.py` uses the functions about `ignored_until` and the markers for the list of the test runs.
 """
 
@@ -85,6 +96,9 @@ FILE = ROOT / "docs" / "platform" / "measurements" / "response-times.csv"
 """The response-time file of the repository."""
 PRODUCTION = "production-values.csv"
 """The file beside it with production's values over the bound, in the same form without the last column."""
+COUNTS = "request-counts.csv"
+"""The file beside it with the requests of each endpoint's last fed log of more than one; there once a log was fed."""
+COUNT_HEADER = ("endpoint", "requests", "over_100_ms", "measured_at")
 ROUTES = Path("docs", "platform", "hub-call-inventory", "routes")
 """The route files of the hub call inventory, below the root of a checkout: one per route and method of the hub."""
 NEVER = "0"
@@ -111,17 +125,28 @@ REQUEST = re.compile(r"\bhub\.request\s")
 """Any `hub.request` line, also one that `LINE` does not take (it is counted as skipped)."""
 FRACTION = re.compile(r"\.(\d+)")
 """The fraction of a second of a timestamp, which `datetime` takes with at most six digits."""
+NUMBER = re.compile(r"[0-9]{1,18}")
+"""A count of requests as the file writes it."""
 
 
 class Row(NamedTuple):
-    """One row: the endpoint, the duration of its newest measurement in ms as written, the time of that measurement
-    (UTC) and its `ignored_until` as written; an endpoint that was never measured has the duration `NEVER` and no
-    time."""
+    """One row: the endpoint, the duration of the slowest request of its last fed log in ms as written, the time of the
+    newest request of that log (UTC) and its `ignored_until` as written; an endpoint that was never measured has the
+    duration `NEVER` and no time."""
 
     endpoint: str
     duration_ms: str = NEVER
     measured_at: datetime | None = None
     ignored_until: str = ""
+
+
+class Count(NamedTuple):
+    """The requests of an endpoint in a fed log, how many of them were over `BOUND_MS` and the time of the newest."""
+
+    endpoint: str
+    requests: int
+    over: int
+    measured_at: datetime
 
 
 def ignored(until: str, now: datetime) -> tuple[datetime | None, str]:
@@ -195,15 +220,39 @@ def sides(text: str) -> tuple[str, str, str]:
     return "".join(mine), "".join(old) if shown else "", "".join(base)
 
 
-def newer(row: Row, held: Row | None) -> bool:
-    """Whether the measurement `row` replaces the row `held`: only when it is newer, or nothing was measured yet. A time
-    in the future comes from a wrong clock, so it counts as older than every other time."""
+def newer(row: Row | Count, held: Row | Count | None) -> bool:
+    """Whether the measurement `row` is newer than `held`, or nothing was measured yet. A time in the future comes from
+    a wrong clock, so it counts as older than every other time."""
     if held is None or held.measured_at is None:
         return True
     if row.measured_at is None:
         return False
     now = datetime.now(UTC)
     return (row.measured_at <= now, row.measured_at) > (held.measured_at <= now, held.measured_at)
+
+
+def replaces(row: Row, held: Row | None) -> bool:
+    """Whether the measurement `row` replaces the row `held`: when it is newer, or slower and of the same time. Two logs
+    that end with the same request can reach back differently far, and the shorter one never hides the slow request of
+    the longer one."""
+    if held is None or newer(row, held):
+        return True
+    return row.measured_at == held.measured_at and float(row.duration_ms) > float(held.duration_ms)
+
+
+def later(count: Count, row: Row | None, held: Count | None, before: Row | None) -> bool:
+    """Whether `count` replaces `held`; `row` and `before` are the rows beside them. It does when it is newer. Of the
+    same time, the log with the slower request counts, as it decides the row (`replaces`), then the one with more
+    requests over the bound, then the one with more requests."""
+    if held is None or newer(count, held):
+        return True
+    if count.measured_at != held.measured_at:
+        return False
+    if row is not None and before is not None and row.measured_at == before.measured_at == count.measured_at:
+        slowest, other = float(row.duration_ms), float(before.duration_ms)
+        if slowest != other:
+            return slowest > other
+    return (count.over, count.requests) > (held.over, held.requests)
 
 
 def inventory() -> ModuleType:
@@ -278,7 +327,8 @@ def measurement(line: str) -> Row | None:
 
 def newest(lines: Iterable[str]) -> tuple[dict[str, Row], int]:
     """The newest measurement of every endpoint in `lines` and the count of `hub.request` lines that were skipped. Of
-    two measurements of the same time the first one stays."""
+    two measurements of the same time the first one stays. It picks the one answer a test measures
+    (`scripts/measure_response_time.py`) and never judges a log (`fed`)."""
     found: dict[str, Row] = {}
     skipped = 0
     for line in lines:
@@ -293,13 +343,68 @@ def newest(lines: Iterable[str]) -> tuple[dict[str, Row], int]:
     return found, skipped
 
 
+def fed(lines: Iterable[str]) -> tuple[dict[str, Row], dict[str, Count], int]:
+    """What the log `lines` says of every endpoint: the duration of its slowest request with the time of its newest one,
+    the counts of its requests, and the count of `hub.request` lines that were skipped. It keeps no line, so a log of
+    any length can be fed."""
+    rows: dict[str, Row] = {}
+    counts: dict[str, Count] = {}
+    skipped = 0
+    for line in lines:
+        if not REQUEST.search(line):
+            continue
+        row = measurement(line)
+        if row is None or row.measured_at is None:
+            skipped += 1
+            continue
+        name = row.endpoint
+        held, seen = rows.get(name, row), counts.get(name, Count(name, 0, 0, row.measured_at))
+        last = row if newer(row, seen) else seen
+        assert last.measured_at is not None
+        rows[name] = max(held, row, key=lambda one: float(one.duration_ms))._replace(measured_at=last.measured_at)
+        counts[name] = Count(name, seen.requests + 1, seen.over + (not within(row)), last.measured_at)
+    return rows, counts, skipped
+
+
+def cells(text: str) -> list[list[str]]:
+    """The lines of a CSV text as fields; ValueError when it is none."""
+    try:
+        return list(csv.reader(io.StringIO(text)))
+    except csv.Error as error:  # no ValueError by itself, for example a field over the reader's limit
+        raise ValueError(f"no readable CSV: {error}") from error
+
+
+def read_counts(text: str) -> dict[str, Count]:
+    """The counts of the text of `COUNTS`, by endpoint; ValueError for a file of another shape."""
+    lines = cells(text)
+    if lines and tuple(lines[0]) != COUNT_HEADER:
+        raise ValueError(f"the header of {COUNTS} is {','.join(lines[0])!r}, not {','.join(COUNT_HEADER)!r}")
+    counts: dict[str, Count] = {}
+    for number, fields in enumerate(lines[1:], start=2):
+        if not fields:
+            continue
+        count = count_of(fields)
+        if count is None or count.endpoint in counts:
+            raise ValueError(f"line {number} of {COUNTS} is no row of its own of {','.join(COUNT_HEADER)}")
+        counts[count.endpoint] = count
+    return counts
+
+
+def count_of(fields: Sequence[str]) -> Count | None:
+    """The count of the fields of one line of `COUNTS`, None when they have another form."""
+    if len(fields) != len(COUNT_HEADER):
+        return None
+    endpoint, requests, over, at = fields
+    moment = timestamp(at)
+    if moment is None or not (NUMBER.fullmatch(requests) and NUMBER.fullmatch(over)) or int(over) > int(requests):
+        return None
+    return Count(endpoint, int(requests), int(over), moment)
+
+
 def read(text: str) -> dict[str, Row]:
     """The rows of the file's text, by endpoint, with or without blank lines between them; ValueError for a file of
     another shape."""
-    try:
-        lines = list(csv.reader(io.StringIO(text)))
-    except csv.Error as error:  # no ValueError by itself, for example a field over the reader's limit
-        raise ValueError(f"no readable CSV: {error}") from error
+    lines = cells(text)
     if not lines:
         return {}
     header = lines[0]
@@ -329,12 +434,12 @@ def row_of(fields: Sequence[str]) -> Row | None:
 
 
 def merged(held: Mapping[str, Row], found: Mapping[str, Row]) -> list[Row]:
-    """The rows of the file after the newer measurements of `found`, sorted by path, then method. One within the bound
-    takes the `ignored_until` of its row back, a slower one keeps it."""
+    """The rows of the file after the measurements of `found` that replace theirs (`replaces`), sorted by path, then
+    method. One within the bound takes the `ignored_until` of its row back, a slower one keeps it."""
     rows = dict(held)
     for endpoint, row in found.items():
         before = rows.get(endpoint)
-        if newer(row, before):
+        if replaces(row, before):
             until = "" if before is None or within(row) else before.ignored_until
             rows[endpoint] = row._replace(ignored_until=until)
     return sorted(rows.values(), key=order)
@@ -342,14 +447,12 @@ def merged(held: Mapping[str, Row], found: Mapping[str, Row]) -> list[Row]:
 
 def production_kept(held: Mapping[str, Row], found: Mapping[str, Row], production: Mapping[str, Row]) -> list[str]:
     """The endpoints of `found` whose row holds a value of production over the bound that a test VM cannot replace: the
-    row is still that value, or a slower one of a test VM that is ignored since, and the new one is no slower than
-    production was."""
+    row is still that value, or a slower one entered since, and the new one is no slower than production was."""
     kept = []
     for endpoint in sorted(found.keys() & held.keys() & production.keys()):
         row, real = held[endpoint], production[endpoint]
-        slow = row.measured_at is not None and not within(row)
-        same = row.measured_at == real.measured_at or bool(row.ignored_until)
-        if slow and same and float(found[endpoint].duration_ms) <= float(real.duration_ms):
+        same = row.measured_at == real.measured_at or float(row.duration_ms) > float(real.duration_ms)
+        if same and float(found[endpoint].duration_ms) <= float(real.duration_ms):
             kept.append(endpoint)
     return kept
 
@@ -361,7 +464,7 @@ def within(row: Row) -> bool:
 
 def resolved(text: str, routes: Iterable[str]) -> list[Row]:
     """The rows of a file with the conflict markers of a merge, one for each of `routes`: the newer measurement of the
-    two sides (module docstring)."""
+    two sides, the slower one of the same time (module docstring)."""
     mine, old, base = (read(side) for side in sides(text))
     rows = []
     for name in routes:
@@ -369,13 +472,32 @@ def resolved(text: str, routes: Iterable[str]) -> list[Row]:
         if ours is None or theirs is None:
             rows.append(ours or theirs or Row(name))
             continue
-        won = ours if newer(ours, theirs) else theirs
+        won = ours if replaces(ours, theirs) else theirs
         until = kept_until(ours, old.get(name, Row(name)), theirs, won, within(won))
         rows.append(won._replace(ignored_until=until))
     return sorted(rows, key=order)
 
 
-def order(row: Row) -> tuple[str, str]:
+def counted(
+    held: Mapping[str, Count], before: Mapping[str, Row], found: Mapping[str, Count], rows: Mapping[str, Row]
+) -> dict[str, Count]:
+    """The counts `held` beside the rows `before`, after those of `found` beside `rows` that replace theirs
+    (`later`)."""
+    won = dict(held)
+    for name, count in found.items():
+        if later(count, rows.get(name), held.get(name), before.get(name)):
+            won[name] = count
+    return won
+
+
+def beside(counts: Mapping[str, Count], rows: Iterable[Row]) -> dict[str, Count]:
+    """The `counts` without those that name no request over the bound although the row of the same time is over it: a
+    single request, which writes no count, decided that row."""
+    slow = {(row.endpoint, row.measured_at) for row in rows if row.measured_at is not None and not within(row)}
+    return {name: count for name, count in counts.items() if count.over or (name, count.measured_at) not in slow}
+
+
+def order(row: Row | Count) -> tuple[str, str]:
     """The order of the file: the path (the route), then the method."""
     method, _, path = row.endpoint.partition(" ")
     return path, method
@@ -411,9 +533,27 @@ def text_of(rows: Sequence[Row], blank: bool = True, every: bool = True) -> str:
     return out.getvalue()
 
 
+def counts_text(counts: Iterable[Count]) -> str:
+    """The text of `COUNTS`, in the order of the response-time file and with a blank line between two rows."""
+    out = io.StringIO()
+    writer = csv.writer(out, lineterminator="\n")
+    writer.writerow(COUNT_HEADER)
+    for number, count in enumerate(sorted(counts, key=order)):
+        if number:
+            out.write("\n")
+        writer.writerow((count.endpoint, count.requests, count.over, written(count.measured_at)))
+    return out.getvalue()
+
+
 def held_in(path: Path) -> dict[str, Row]:
     """The rows of the file at `path`, none when it is missing."""
     return read(path.read_text(encoding="utf-8")) if path.exists() else {}
+
+
+def counts_beside(path: Path) -> dict[str, Count]:
+    """The counts in the file `COUNTS` beside the response-time file `path`, none when it is missing."""
+    file = path.with_name(COUNTS)
+    return read_counts(file.read_text(encoding="utf-8")) if file.exists() else {}
 
 
 @contextlib.contextmanager
@@ -443,50 +583,88 @@ def scratch(prefix: str, parent: Path | None = None) -> Iterator[str]:
             print(f"the temporary directory {directory} was not removed: {error}", file=sys.stderr)
 
 
-def store(path: Path, rows: Sequence[Row], every: bool = False) -> None:
-    """Write the file at `path` (created when missing) in one replace, in the form it has (`apart`, `full`); with
-    `every` each row gets the last column."""
-    text = path.read_text(encoding="utf-8") if path.exists() else ""
+def put(path: Path, text: str) -> None:
+    """Write the file at `path` (created when missing) in one replace."""
     with scratch(".response-times-", path.parent) as directory:
         temporary = Path(directory, path.name)
-        temporary.write_text(text_of(rows, apart(text), every or full(text)), encoding="utf-8")
+        temporary.write_text(text, encoding="utf-8")
         os.replace(temporary, path)
+
+
+def store(path: Path, rows: Sequence[Row], every: bool = False) -> None:
+    """Write the file at `path` in the form it has (`apart`, `full`); with `every` each row gets the last column."""
+    text = path.read_text(encoding="utf-8") if path.exists() else ""
+    put(path, text_of(rows, apart(text), every or full(text)))
+
+
+def store_counts(path: Path, held: Mapping[str, Count], counts: Mapping[str, Count]) -> None:
+    """Write `counts` into the file `COUNTS` beside the response-time file `path`, unless it holds them already."""
+    if counts != held:
+        put(path.with_name(COUNTS), counts_text(counts.values()))
 
 
 def update(
     path: Path, lines: Iterable[str], routes: Iterable[str], *, keep: bool = False
-) -> tuple[int, int, int, list[str]]:
-    """Merge the measurements of `routes` in `lines` into the file at `path` (created when missing) and write it in one
-    replace; the counts of the rows replaced, the rows added and the `hub.request` lines skipped, and the measured
-    endpoints that are none of `routes`. With `keep` the values of production stay and are named (`production_kept`);
-    a missing `PRODUCTION` is an error then, never no value."""
-    found, skipped = newest(lines)
+) -> tuple[int, int, int, list[str], list[str]]:
+    """Merge the measurements of `routes` in the log `lines` (`fed`) into the file at `path` (created when missing) and
+    its counts into `COUNTS` beside it; the counts of the rows replaced, the rows added and the `hub.request` lines
+    skipped, the measured endpoints that are none of `routes`, and what to say of each of `routes` with a request over
+    the bound. With `keep` the values of production stay and are named (`production_kept`), and so do the counts; a
+    missing `PRODUCTION` is an error then, never no value."""
+    found, counts, skipped = fed(lines)
     wanted = set(routes)
     with alone(path):
-        held = held_in(path)
+        held, before = held_in(path), counts_beside(path)
         if keep:
             production = read(path.with_name(PRODUCTION).read_text(encoding="utf-8"))
             for name in production_kept(held, found, production):
                 tested = found.pop(name).duration_ms
                 print(f"production value kept: {name}: {held[name].duration_ms} ms, test VM {tested} ms")
+        else:
+            logs = {name: count for name, count in counts.items() if name in wanted and count.requests > 1}
         rows = merged(held, {name: row for name, row in found.items() if name in wanted})
+        if not keep:
+            store_counts(path, before, beside(counted(before, held, logs, found), rows))
         store(path, rows)
     added = sum(1 for row in rows if row.endpoint not in held)
     replaced = sum(1 for row in rows if row.endpoint in held and row != held[row.endpoint])
-    return replaced, added, skipped, sorted(found.keys() - wanted)
+    over = []
+    for row in rows:
+        name = row.endpoint
+        if name in found and counts[name].over:
+            of = f"{counts[name].over} of {counts[name].requests} requests, the slowest {found[name].duration_ms} ms"
+            stays = "" if bare(row) == found[name] else f"; not entered, its row of {row.duration_ms} ms stays"
+            over.append(f"{name}: {of}{stays}")
+    return replaced, added, skipped, sorted(found.keys() - wanted), over
 
 
 def complete(path: Path, routes: Iterable[str]) -> tuple[list[str], list[str]]:
     """Give the file at `path` exactly one row for each of `routes`; the endpoints that got a row without a measurement
-    and those whose row went."""
+    and those whose row went, with their counts."""
     wanted = set(routes)
     with alone(path):
-        held = held_in(path)
+        held, counts = held_in(path), counts_beside(path)
+        store_counts(path, counts, {name: count for name, count in counts.items() if name in wanted})
         gone = sorted(held.keys() - wanted)
         missing = sorted(wanted - held.keys())
         kept = {name: row for name, row in held.items() if name in wanted}
         store(path, merged(kept, {name: Row(name) for name in missing}))
     return missing, gone
+
+
+def resolve(path: Path, routes: Iterable[str]) -> None:
+    """Resolve the conflict markers of a merge in the file at `path` and in `COUNTS` beside it (module docstring)."""
+    wanted = set(routes)
+    counts = path.with_name(COUNTS)
+    with alone(path):
+        text = path.read_text(encoding="utf-8")
+        rows = resolved(text, wanted)
+        if counts.exists():
+            ours, _, theirs = (read(side) for side in sides(text))
+            mine, _, base = sides(counts.read_text(encoding="utf-8"))
+            both = beside(counted(read_counts(mine), ours, read_counts(base), theirs), rows)
+            put(counts, counts_text(count for name, count in both.items() if name in wanted))
+        store(path, rows)
 
 
 def ignore(path: Path, endpoint: str, until: str) -> None:
@@ -524,8 +702,7 @@ def main(argv: Sequence[str] | None = None, stdin: TextIO | None = None, now: da
                 store(args.file, list(held_in(args.file).values()), every=True)
             return 0
         if args.resolve:
-            with alone(args.file):
-                store(args.file, resolved(args.file.read_text(encoding="utf-8"), endpoints()))
+            resolve(args.file, endpoints())
             return 0
         if args.routes:
             missing, gone = complete(args.file, endpoints())
@@ -537,13 +714,15 @@ def main(argv: Sequence[str] | None = None, stdin: TextIO | None = None, now: da
                 print(f"removed, no route of the hub: {name}", file=sys.stderr)
             return 0
         lines = stdin if stdin is not None else sys.stdin
-        replaced, added, skipped, foreign = update(args.file, lines, endpoints(), keep=args.keep_production)
+        replaced, added, skipped, foreign, over = update(args.file, lines, endpoints(), keep=args.keep_production)
     except (OSError, ValueError) as error:
         print(f"{args.file}: {error}; nothing was written", file=sys.stderr)
         return 2
     print(f"{args.file}: {replaced} rows replaced, {added} added, {skipped} hub.request lines skipped", file=sys.stderr)
     for name in foreign:
         print(f"left out, no route of the hub: {name}", file=sys.stderr)
+    for text in over:
+        print(f"over {BOUND_MS:.0f} ms: {text}", file=sys.stderr)
     return 0
 
 
