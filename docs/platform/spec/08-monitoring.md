@@ -461,7 +461,8 @@ The guest diagnostics of §1.1, §4.1 and §6 (VM rows, charts, series, metrics 
   - Type: gauge
   - Labels: `device`
 - Metric: `agent_hub_device_prompts_waiting` (prompts that wait longer than 10 seconds for their delivery to a session on the device that could take them now) / `agent_hub_device_prompt_wait_seconds` (how long the oldest of them waits);
-  the hub measures both from its own rows every 15 seconds and the device reports nothing for them; a device without such a prompt has no line; with three or more the scheduler places no new work there while another device can take it (hub textfile, `agent_hub.scheduler.delivery`, `03-api.md` §4.6.2 point 9)
+  the hub measures both from its own rows every 15 seconds and the device reports nothing for them; the series name the worst of the last 4 minutes, so a delay between two writes of the textfile is not lost; a device without such a prompt has no line;
+  with three or more at the newest measurement the scheduler places no new work there while another device can take it (hub textfile, `agent_hub.scheduler.delivery`, `03-api.md` §4.6.2 point 9)
   - Type: gauge / gauge
   - Labels: `device`
 - Metric: `agent_hub_urgency_holds` (the open holds of live main sessions by the urgency rule, [ADR-1148](../adr/1148-pause-tasks-by-urgency-when-free-subscription-quota-is-low.md) §8; hub textfile, `agent_hub.urgency.store`) / `agent_hub_urgency_holds_total` (every hold so far: the rows of `hub.urgency_hold`, which are never deleted)
@@ -885,7 +886,7 @@ Alert rules (all `severity` + `component="agent-platform"`).
 Where each rule counts under §1.2:
 - Device alerts (the host and its runner's link to the hub): `agent-runner-textfile-absent`, `agent-runner-textfile-stale`, `agent-runner-capacity-low`, `agent-runner-sync-fatal`, `agent-runner-hub-disconnected`, `agent-runner-hub-unreachable`.
 - Runner alerts at the device (the runner process, its store, queues, volumes and accounts; no host value and no device state of a device view):
-  - the process: `agent-runner-self-check-failed`, `agent-runner-threads-high`, `agent-runner-memory-high`, `agent-runner-loop-stalls`;
+  - the process: `agent-runner-self-check-failed`, `agent-runner-threads-high`, `agent-runner-memory-high`, `agent-runner-loop-stalls`, and by the hub's own measurement `agent-hub-device-prompts-late`;
   - its store, queues and reads: `agent-runner-store-pool-timeouts`, `agent-runner-admission-wait`, `agent-runner-reads-slow`, `agent-runner-outbox-rejected`, `agent-runner-task-wipe-failed`;
   - its work VM boundary and volume: `agent-runner-workvm-boundary`, `agent-runner-workvm-volume`;
   - its accounts: `agent-runner-github-identity-foreign`, `agent-runner-github-quota-low`, `agent-runner-subscription-unmeasurable`.
@@ -972,7 +973,7 @@ The rules:
   - Expression (sketch): `max by (server, device) (agent_hub_device_start_failures) > 2` - the device takes no new work while another device can (`03-api.md` §4.6.2 point 8); the operator looks at it
   - For: 0m
 - Rule: `agent-hub-device-prompts-late` (warning)
-  - Expression (sketch): `max by (server, device) (agent_hub_device_prompt_wait_seconds) > 10` - a session that is ready does not get its prompt; the operator looks at the runner process of the device, not at the load of the machine
+  - Expression (sketch): `max by (server, device) (agent_hub_device_prompt_wait_seconds) > 10` - a session that is ready got its prompt late or not yet; the operator looks at the runner process of the device, not at the load of the machine
   - For: 2m
 - Rule: `agent-hub-restarts-unclean` (warning, task 01a29f27)
   - Expression (sketch): `max by (server) (agent_hub_unclean_starts{window="24h"}) > 1` - more than one start of the hub within 24 hours followed a process that ended without its orderly stop, a kill for memory among them (§3.1, log line `hub.start`); one unclean end such as a host reboot does not fire
@@ -1317,6 +1318,11 @@ There is no forecast part.
 **Free device capacity (chart 1).**
 The devices are those that were devices of the organization at that time (`agent_hub.monitoring.capacity.members`): every device member of the organization with a membership that meets the window and that was not retired before it, in the order of the device list, at most its cap (`devices_truncated`).
 They are its own devices and the platform devices assigned to its workgroups, which the log makes members at their first assignment.
+The central executor's host is no device of this chart, by the rule of the platform overview (§6.2, `agent_hub.device.features.central_host_sql`): a device whose runner announced `host.central_executor` or that any stored central certificate names.
+Such a host is not in `devices`, not counted in `available` and not weighed in the total, in no step, past or present, and it takes no place under the cap of the device list.
+Unlike the overview the rule takes no state here: a removed or retired host stays out of the past steps of a window too.
+Such a host is a VM on the hub host that sends device samples but reports no cores, so it would make every step null.
+Nothing stored needs a repair: `device_capacity_step`, `metric_rollup` and `metric_rollup_2h` hold one row per device and step or bucket, and the total is computed per request from the listed devices, so the past steps show the figure of the runner devices.
 Each membership of a device runs from the receipt of the log entry that made it a member to the receipt of the entry that removed it: `hub.membership_entry.received_at` of `joined_seq` and `removed_seq` of its row in `hub.org_member_span`, one row per membership (02-data-model.md), so a device that left and joined again has a row for each.
 A device counts only in the steps that lie wholly within one of its memberships and that start before it was retired (`device.retired_at`, ADR-1006; a retired device is refused and sends nothing after); a membership whose removal entry is not stored is left out, never taken as still running.
 So a step already past never changes when a device leaves later, and the organization never sees what a device measured while it was not its device - also not in the step of its removal or of its joining, nor in the gap between two memberships (`Member.steps`).
@@ -1336,6 +1342,10 @@ The hub keeps no history of the presence itself (`hub.device_presence` holds onl
 A device without a sample in a step is not available in it and is left out of that step's average, with its cores.
 Gaps: a step in which no device is available is null; a step in which an available device has no figure (its sample measured no CPU or no memory, its capacity names no `cpus`, or a share is null by the rule above) is null as a whole, never 0 and never 100, because the average without that device would claim the others for the whole.
 A device without a positive number of cores has no figure (the share of its CPU is null), so no weight is ever missing or 0: the total never leaves a device out silently.
+The answer says why a total is missing (`total_missing`, `agent_hub.monitoring.capacity.total_missing`): null when every step with an available device has a total.
+Else it names the number of steps that have an available device but no total (`steps`), whether no step of the window has a total (`all`), and at most 10 devices without a figure in those steps, most steps first, then in the order of the device list (`devices_total` counts them before the cut).
+Each such device names its reason, `no_cores` when its reported capacity names no positive number of cores and `no_measurement` when it has cores but its samples of the step gave no CPU or memory share, and the number of those steps in which it had no figure.
+Both paths below give it alike: the database path hands over per step only the order numbers of the devices without a figure, never a row per device and step.
 The weights are the cores of each device's reported capacity at the time of the read, as for its CPU share; the stored samples and rollups are not rewritten, so the whole history of every range reads by the new rule from the release on.
 The path of at most 3 devices (`device_steps`, the loop in Python) and the path of more (`device_frees`, the device-free values computed in the database and handed over per step with the cores of each device, in the order of the devices) give the same pairs, and `total_free` takes the average of both in Python, so both give the same figure, bit for bit.
 The answer also names, per device, its own device-free value per step (null where it was not available or had no figure), and per step how many devices were available.

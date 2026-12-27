@@ -1008,6 +1008,9 @@ def test_install_registers_the_handler_and_a_reinstall_changes_nothing(
     # a failure is said in an alert that names the Automation setting, never swallowed
     assert "on error\n\t\tdisplay alert" in source
     assert "Privacy & Security > Automation" in source
+    # both buttons use the applet (ADR-106 section 3a); plain ASCII, so osacompile reads it in every encoding
+    assert "For a screen, press the button in the browser again" in source
+    assert source.isascii()
     assert [call[0] for call in mac.calls] == [window.OSACOMPILE, window.CODESIGN, window.LSREGISTER]
     assert mac.calls[1] == [window.CODESIGN, "--force", "--sign", "-", mac.calls[1][-1]]
     assert mac.calls[2] == [window.LSREGISTER, "-f", str(app)]
