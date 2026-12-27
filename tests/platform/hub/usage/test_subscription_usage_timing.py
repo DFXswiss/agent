@@ -26,10 +26,12 @@ from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.credentials.login_timing import BOUND
 from tests.platform.hub.orgs.support import Actor, new_id
 from tests.platform.hub.quiet import quiet
+from tests.platform.hub.subscriptions.outcome_support import FAILED
 from tests.platform.hub.subscriptions.test_org_owned_timing import AtHub
 from tests.platform.hub.usage.support import Meter
 
 ROUTE = "/v1/me/subscriptions/usage"
+KINDS = ("claude_subscription", "openai_subscription")
 CALLS = 40
 OF_TASK = 200
 """The sessions of one task, on as many subscriptions."""
@@ -51,14 +53,16 @@ _USAGE = (
 
 
 def _records(meter: Meter, connection: Any, owner: Actor, count: int, *, shared: bool = False) -> list[str]:
-    """`count` further subscriptions of `owner`, `shared` with the scene's organization."""
+    """`count` further subscriptions of `owner`, every second one of the second program, `shared` with the scene's
+    organization; each with the outcome of a measurement, without which none is listed (ADR-1892 section 6d)."""
     now, found = meter.hub.clock(), [new_id() for _ in range(count)]
-    for record in found:
+    for index, record in enumerate(found):
         connection.execute(
             "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at,"
-            " created_at, is_primary) VALUES (%s, %s, 'claude_subscription', 1, 1, 'h', %s, %s, %s, %s, false)",
-            (record, owner.id, secrets.token_bytes(1500), secrets.token_bytes(64), now, now),
+            " created_at, is_primary) VALUES (%s, %s, %s, 1, 1, 'h', %s, %s, %s, %s, false)",
+            (record, owner.id, KINDS[index % 2], secrets.token_bytes(1500), secrets.token_bytes(64), now, now),
         )
+        connection.execute(FAILED, (record,))
         if shared:
             connection.execute(
                 "INSERT INTO hub.subscription_use (credential_id, owner_id, pool, orgs, set_at)"

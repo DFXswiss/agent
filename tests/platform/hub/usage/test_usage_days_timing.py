@@ -38,6 +38,8 @@ hour."""
 MINUTES = ("0", "30", "45")
 ROUNDS = 5
 BOUND_MS = 100.0
+KINDS = ("claude_subscription", "openai_subscription")
+"""The records are of both programs in turn."""
 ORG_ROUTE, ME_ROUTE = "GET /v1/orgs/{org}/usage/hours", "GET /v1/me/subscriptions/usage/hours"
 TABLES = (
     "hub.token_usage",
@@ -86,7 +88,10 @@ def _seed(meter: Meter, database: HubDatabase) -> None:
         "org": meter.desk.org,
         "caller": writer.id,
         "access": list(tokens.ACCESS),
-        "records": [_record(meter, writer, primary=index == 0) for index in range(RECORDS)],
+        "records": [
+            _record(meter, writer, primary=index < len(KINDS), kind=KINDS[index % len(KINDS)])
+            for index in range(RECORDS)
+        ],
         "count": RECORDS,
     }
     with database.admin() as admin, admin.transaction():
