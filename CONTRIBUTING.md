@@ -51,6 +51,8 @@ The review does not change files.
   Today's runner with its PostgreSQL on macOS is the state [ADR-2020](docs/platform/adr/2020-a-runner-device-runs-only-a-minimal-vm-launcher-on-macos.md) removes, never the target.
   Never put anything else on a device, in code, in an installer, in a runbook or by hand, on one device or on all of them: no further service (the operator's general operation of a computer, the same on every device, is none, A25), no configuration that differs between devices, no credential, token or key of a service, no logic beyond that minimum, no role or identity of its own.
   Never tie work to a device: sessions, tests, CI checks and image builds run on any of them.
+  Every runner device announces the same features: `tests/platform/test_runner_features.py` fails on every feature the runner announces only under a condition of its device and `tests/platform/runner_features/device_local.json` does not name, and that list only shrinks (`tests/platform/test_runner_features_ceiling.py`).
+  The hub compares what the devices announce and names a device that differs in the platform overview (`feature_difference`, `agent_hub.device.parity`).
   Every VM is interchangeable ([KONZEPT E-78](docs/platform/KONZEPT.md#e-78)): it must not matter at all on which device a VM runs, and no start of a session, work, test, CI or browser VM or child session is bound to the device its session already runs on.
   Test: can the device be replaced at any time by an empty one with the same installation, losing no more than the VMs running on it and what is not yet synchronized?
   If not, the rule is broken.
@@ -309,8 +311,8 @@ The review does not change files.
   A commit message with `[skip ci]`, `[ci skip]`, `[no ci]`, `[skip actions]` or `[actions skip]`, or with the trailer `skip-checks: true` or `skip-checks:true`, starts no `push` and no `pull_request` workflow for that commit (a dispatch and the gate are not skipped):
   in a push it skips that push's cancellers, so the runs of the older commit go on, and in the head commit of a pull request it also skips the pull request's `pull_request` runs, the canceller of its close included, so closing such a pull request cancels nothing.
   Such markers must not be used on a branch of this repository.
-  The only exception to the Review 1 hold: the bot-opened release pull requests (`develop` -> `staging`, `staging` -> `main` from this repository's own branch) get no review comments by this repository's rule and keep their light checks without a Review 1 comment.
-  The pull request of a measuring run is no ordinary one: the hub dispatches the light checks of exactly the head it wrote itself, without any review ([ADR-2852](docs/platform/adr/2852-the-hub-measures-develop-every-night.md) points 16 and 17).
+  The first exception to the Review 1 hold: the bot-opened release pull requests (`develop` -> `staging`, `staging` -> `main` from this repository's own branch) get no review comments by this repository's rule and keep their light checks without a Review 1 comment.
+  The pull request of a measuring run is the second exception: the hub dispatches the light checks of exactly the head it wrote itself, without any review ([ADR-2852](docs/platform/adr/2852-the-hub-measures-develop-every-night.md) points 16 and 17).
   For ordinary pull requests the gate `ci after review 1` verifies the review comment against the current head through the API, runs no pull request code and dispatches only missing light checks for that head (ADR-902, section 1).
   `platform-pr-check` checks the JSON and Markdown files and runs the fast consistency tests of `tests/platform/light-consistency.json` (section "Heavy test suites").
   `platform-pr-check` also runs the release build checks of the web client when the change touches what that build reads (section "Heavy test suites"), so a pull request that crosses the first-load budget cannot be merged.

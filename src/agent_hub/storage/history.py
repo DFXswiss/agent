@@ -1164,7 +1164,7 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "3c",
             "the first accesses of support persons still to be told: the job support.tell_access takes off what it"
             " told; each access stays in support_access, what was told in notification (ADR-096 section 5, migration"
-            " 20261226171500_support_access_due)",
+            " 20261227101518_support_access_due)",
         ),
         "task_count_job": (
             "3c",

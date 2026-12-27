@@ -1,8 +1,7 @@
 # Pull request lifecycle
 
 This document is the **canonical** central rule for when a draft pull request is published, what may wait until after publication, and what Ready for review / completion still requires.
-Entrypoints in this repository link here.
-Tool plugins add only a short pointer; they do not redefine the standard.
+It is part of the [A38 method](a38.md), which links it; tool plugins and other repositories refer to that entry point and do not redefine it.
 
 Session-specific review waivers are not a global default.
 
@@ -356,9 +355,9 @@ The hub merges with the method the base allows (a merge commit, else a squash; D
 When a finished head has no run of its light checks, the hub has the CI gate started once for that head and merges once they are green.
 A person who sets a pull request's auto-merge to `off` keeps it out; the workgroup's switch stops all of it.
 A person merging a finished pull request by hand is a bug of the hub, not the process.
-A person still merges every
-release pull request (`develop` -> `staging`, `staging` -> `main`), every pull request from a fork and every pull
-request that changes a protected path of ADR-695 §4, this document included.
+The hub merges no release pull request by itself.
+An agent merges the finished one `develop` -> `staging`, and only a person the one into a production branch ([the A38 method](a38.md#ready-and-who-merges)).
+A person still merges every pull request from a fork and every pull request that changes a protected path of ADR-695 §4, this document included.
 The platform's merge is verified like a
 person's: the pull request is completed once GitHub reports it merged.
 
