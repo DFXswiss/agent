@@ -1066,7 +1066,7 @@ def test_a_client_gone_before_the_head_still_counts(rig: Rig, provider: tuple[Pr
     counted = guest_gateway.UsageMeter(streaming=False)
     relay = server.Relay(rig.book, rig.reports)
     handler: Any = Handler()
-    assert relay._stream(handler, Upstream(), counted) == b""  # type: ignore[arg-type]
+    assert relay._stream(handler, Upstream(), None, counted) == b""  # type: ignore[arg-type]
     assert counted.tokens["output_tokens"] == 9
 
 

@@ -7056,7 +7056,8 @@ JSON bodies except tar streams.
     Without `accepted_turns` the guest keeps the count an earlier start of the same session gave it, so a resumed session counts on; a session that never got one takes no registration with `turn`.
     `restore` (ADR-072 §7, not with `resume_claude_session_id`) creates the sandbox from the context staged for this session ID and resumes its conversation (`note`: the sentence about what changed, delivered as the session notice of 05-runner.md §8); without a matching staging `409 state_conflict`
 - Endpoint: `PUT /v1/sessions/{id}/credential`
-  - Request → Response: `{upstream_base_url,auth_header,auth_value,extra_headers:{…},provider_allowlist?:[…],wire?}` → `{}`; memory only, replaced on refresh; a model request that finds no credential is held until the next provisioning (`05-runner.md` §10.2).
+  - Request → Response: `{upstream_base_url,auth_header,auth_value,extra_headers:{…},provider_allowlist?:[…],wire?,subscription_id?}` → `{}`; memory only, replaced on refresh; a model request that finds no credential is held until the next provisioning (`05-runner.md` §10.2).
+    `subscription_id` names the subscription record of the credential, which the `usage` record of each request it serves repeats (guest change `USAGE-SERVED-BY`).
     `wire` (`openai-responses`) names the program wire of the second agent program's direct form, which only that program's route forwards (`05-runner.md` §10.2b)
 - Endpoint: `POST /v1/sessions/{id}/prompts`
   - Request → Response: `{prompt_id,text,speaker?,first?,turn?,again?,attempt?}` → `{state:"registered"}`; `speaker`: the sender line (ADR-083 §1), returned with the acceptance as hook context; delivery result via journal (`session.state` with `prompt_accepted`/`prompt_refused`).

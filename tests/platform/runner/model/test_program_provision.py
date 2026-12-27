@@ -804,11 +804,12 @@ def test_without_an_order_the_renewal_never_switches_from_the_organizations_reco
 
 @dataclass(frozen=True)
 class _Live:
-    """The fields of a live session `on_purge` reads (a stand-in for `sessions.records.LocalSession`)."""
+    """The fields of a live session `on_purge` and a delivery read (a stand-in for `sessions.records.LocalSession`)."""
 
     id: str
     owner_id: str
     model_access: str | None = "subscription"
+    vm_id: str | None = None
 
 
 @pytest.mark.parametrize("own_version", [5, 6])  # equal versions, and a newer own record

@@ -82,9 +82,10 @@ SPEC_GUEST = {
     ),
     ("PUT", "/v1/sessions/{id}/credential"): (
         # access, models_allowed, budget: contracts/changes/GST-04.md; relay and the answer of the relay form:
-        # contracts/changes/ADR-538-P3-relay.md; wire: contracts/changes/second-program-direct-access.md
+        # contracts/changes/ADR-538-P3-relay.md; wire: contracts/changes/second-program-direct-access.md;
+        # subscription_id: contracts/changes/USAGE-SERVED-BY.md
         "upstream_base_url auth_header auth_value extra_headers provider_allowlist access models_allowed budget relay"
-        " wire",
+        " wire subscription_id",
         "grant boot_key",
     ),
     # speaker: ADR-083; first: ADR-1088 (src/agent_guest/contract_changes/ADR-1088-first.json); turn, again and
