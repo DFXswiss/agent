@@ -4316,15 +4316,7 @@ class WorkVms:
                 await _to_the_end(self._start_cancelled(vm, start))
                 raise
             else:
-                self.resume_failures.pop(vm.id, None)
-                self.nothing_unsaved.discard(vm.id)  # what is written from now on is looked for at the next stop
-                # shielded: a cancel waits for the row to be `running` (the instance runs) and is raised afterwards
-                running = await _to_the_end(
-                    records.update(self.deps.db, vm.id, state="running", stopped_at=None, last_used_at=self.deps.now())
-                )
-                assert running is not None
-                self.deps.log(f"runner.workvm resumed workvm_id={vm.id} slot={vm.slot}")
-                return running
+                return await self._started_again(vm)
         finally:
             lock.release()
         try:
@@ -4345,6 +4337,18 @@ class WorkVms:
         if self._newer_start(vm, began):  # the guard ended this start and another call started the VM since
             raise OperationFailed("workvm_unavailable", message=NOT_RESUMED)
         return None
+
+    async def _started_again(self, vm: WorkVm) -> WorkVm:
+        """The start of a stopped VM succeeded (`_start_stopped`, under the VM's lock): its row is `running`."""
+        self.resume_failures.pop(vm.id, None)
+        self.nothing_unsaved.discard(vm.id)  # what is written from now on is looked for at the next stop
+        # shielded: a cancel waits for the row to be `running` (the instance runs) and is raised afterwards
+        running = await _to_the_end(
+            records.update(self.deps.db, vm.id, state="running", stopped_at=None, last_used_at=self.deps.now())
+        )
+        assert running is not None
+        self.deps.log(f"runner.workvm resumed workvm_id={vm.id} slot={vm.slot}")
+        return running
 
     def _newer_start(self, vm: WorkVm, began: str | None) -> bool:
         """The VM began another start since the one `began` (`self.began`; None: no start is named)."""

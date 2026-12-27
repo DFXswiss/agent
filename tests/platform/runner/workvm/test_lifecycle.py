@@ -973,7 +973,7 @@ def test_a_vm_in_the_middle_of_its_stop_writes_its_page_cache_before_its_end(wor
         looking, go = asyncio.Event(), asyncio.Event()
         steps: list[str] = []
 
-        async def held(_vm: Any) -> str:
+        async def held(_vm: Any) -> str | None:
             looking.set()
             await go.wait()
             return "changed_files"
@@ -982,7 +982,7 @@ def test_a_vm_in_the_middle_of_its_stop_writes_its_page_cache_before_its_end(wor
             steps.append(f"{argv[-1]} {world.instances[vm.lima_name]}")
             return ShellResult(0, b"", False)
 
-        vms._unsaved = held  # type: ignore[method-assign]
+        vms._unsaved = held  # type: ignore[method-assign,assignment]
         vms.deps.shell_for = lambda _vm: shell
         stopping = asyncio.create_task(vms.stop(vm, reason="session_paused"))
         await looking.wait()
