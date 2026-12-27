@@ -737,13 +737,15 @@ def test_the_check_after_a_start_removes_the_newest_rows_without_a_sample(keys: 
     assert len(_newest_table(meter)) == 1 + 2
 
 
-@pytest.mark.parametrize("kind", ["record", "file"])
+@pytest.mark.parametrize(
+    ("kind", "minutes"), [("record", 30), ("file", 30), ("record", 120)], ids=["record", "file", "late record"]
+)
 def test_a_sample_stored_while_the_check_removes_a_row_keeps_the_row(
-    keys: Keys, monkeypatch: pytest.MonkeyPatch, kind: str
+    keys: Keys, monkeypatch: pytest.MonkeyPatch, kind: str, minutes: int
 ) -> None:
     """Review 2 of #2958: a step found no sample of a pair with newest rows; before it holds the record's row, or the
-    device's, a sample of the pair is stored and commits. The step looks again and leaves the rows. A record's row a
-    write still holds stays as well."""
+    device's, a sample of the pair is stored and commits. The step looks again and leaves the rows, also the row of a
+    record whose new sample is older than it."""
     meter, rng, now = keys.bill.meter, random.Random(131), keys.hub.clock()
     writer, device = meter.scene.writer, UUID(str(keys.issuer.id))
     record = _further(meter, writer)
@@ -762,16 +764,11 @@ def test_a_sample_stored_while_the_check_removes_a_row_keeps_the_row(
     _fill(keys, now, samples=100)
     meter.execute("DELETE FROM hub.subscription_sample")
     meter.execute("DELETE FROM hub.operator_sample")
-    if kind == "record":
-        with transaction(keys.hub.pool) as write:
-            write.execute("SELECT 1 FROM hub.subscription_newest FOR UPDATE")
-            with transaction(keys.hub.pool) as connection:
-                assert steps.check_newest(connection, steps.Checked(stage))[1] == 0
     hold = getattr(steps, name)
     held: list[bool] = []
 
     def stored_before(*args: Any) -> bool:
-        store(30)
+        store(minutes)
         held.append(hold(*args))
         return held[-1]
 
@@ -781,14 +778,91 @@ def test_a_sample_stored_while_the_check_removes_a_row_keeps_the_row(
             place, changed = steps.check_newest(connection, steps.Checked(stage))
     assert (changed, held) == (0, [True])
     assert place != steps.Checked(stage)
-    assert len(_newest_table(meter)) == 1
-    assert _newest_table(meter) == _newest_expected(meter)
+    kept = meter.rows("SELECT at FROM hub.subscription_newest UNION ALL SELECT at FROM hub.operator_newest")
+    assert len(kept) == 1
+    if minutes == 30:
+        assert len(_newest_table(meter)) == 1
+        assert _newest_table(meter) == _newest_expected(meter)
     # without a sample the same step removes the row
     meter.execute("DELETE FROM hub.subscription_sample")
     meter.execute("DELETE FROM hub.operator_sample")
     with transaction(keys.hub.pool) as connection:
         assert steps.check_newest(connection, steps.Checked(stage))[1] == 1
     assert _newest_table(meter) == []
+
+
+class _Undone(Exception):
+    """Rolls a write back."""
+
+
+def _orphaned(keys: Keys) -> Callable[[Any], None]:
+    """Leaves a record with a newest row and no sample; the write of a new sample of it on a given connection."""
+    meter, rng, now = keys.bill.meter, random.Random(137), keys.hub.clock()
+    writer = meter.scene.writer
+    record = _further(meter, writer)
+    old, new = now - timedelta(minutes=90), now - timedelta(minutes=30)
+    assert _store(keys, record, writer.id, old, _record_sample(rng, old, meter.low.id))
+    _start(meter)
+    _fill(keys, now, samples=100)
+    meter.execute("DELETE FROM hub.subscription_sample")
+    reading, state, fable = _record_sample(rng, new, meter.low.id)
+
+    def write(connection: Any) -> None:
+        assert history.store_sample(
+            connection,
+            UUID(record),
+            UUID(writer.id),
+            kind="claude_subscription",
+            primary=False,
+            at=new,
+            reading=reading,
+            state=state,
+            fable=fable,
+        )
+
+    return write
+
+
+def test_the_check_comes_back_to_a_row_whose_write_rolled_back(keys: Keys) -> None:
+    """Review 2 of #3076: a write that holds a newest row without a sample may still roll back, so the step stays at its
+    place, and the job's next pass removes the row."""
+    meter = keys.bill.meter
+    write = _orphaned(keys)
+    check = jobs.NewestCheck()
+    check.place = steps.Checked(stage=2)
+    with pytest.raises(_Undone), transaction(keys.hub.pool) as connection:
+        write(connection)
+        assert check(keys.hub, sleep=lambda _seconds: None) == 0
+        assert check.place == steps.Checked(stage=2)
+        raise _Undone
+    assert len(meter.rows("SELECT 1 FROM hub.subscription_newest")) == 1
+    assert check(keys.hub, sleep=lambda _seconds: None) == 1
+    assert check.place.done
+    assert meter.rows("SELECT 1 FROM hub.subscription_newest") == []
+
+
+def test_a_write_puts_back_the_row_the_check_removed_before_it_took_it(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 1 of #3076: a write stored its sample and has not taken the newest row yet when a step removes that row and
+    commits; the write then stores the row anew."""
+    meter = keys.bill.meter
+    write = _orphaned(keys)
+    figures = steps.stretches
+    removed: list[int] = []
+
+    def after_the_step(sample: summary.Sample) -> dict[str, Any]:
+        with transaction(keys.hub.pool) as connection:
+            removed.append(steps.check_newest(connection, steps.Checked(stage=2))[1])
+        return figures(sample)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(steps, "stretches", after_the_step)
+        with transaction(keys.hub.pool) as connection:
+            write(connection)
+    assert removed == [1]
+    assert len(meter.rows("SELECT 1 FROM hub.subscription_newest")) == 1
+    assert _newest_table(meter) == _newest_expected(meter)
 
 
 REPAIR = files("agent_hub.db").joinpath("migrations", "20261226121933_subscription_step_repair.sql")

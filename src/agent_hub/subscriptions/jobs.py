@@ -103,8 +103,8 @@ def fill_steps(context: Any, *, sleep: Callable[[float], None] = time.sleep) -> 
 class NewestCheck:
     """The job `subscriptions.check_newest`: the check of `steps.check_newest` once after each start of the hub, at most
     `CHECK_STEPS` steps per pass, each in its own transaction with the pause of the backfill after it. The place lives
-    in the hub's process; a pass after the end reads nothing. A step that could do nothing now (a push of the device or
-    another step runs) ends the pass, and the next one tries again."""
+    in the hub's process; a pass after the end reads nothing. A step that could do nothing now (a push of the device, a
+    write of the record's sample or another step runs) ends the pass, and the next one tries again."""
 
     def __init__(self) -> None:
         self.place = steps.Checked()

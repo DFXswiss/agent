@@ -310,11 +310,12 @@ def test_a_cursor_with_another_span_without_an_end_starts_a_pass_that_ends_now(
     keys: Keys, scene: _Scene, monkeypatch: pytest.MonkeyPatch, change: str
 ) -> None:
     """The reviews of #2958: only a page that asks for the span of its cursor's pass ends where the pass does. Another
-    `since`, here one after that end, or another `step` starts a pass that ends now and is never refused."""
+    `since`, here one after that end, or another `step` starts a pass that ends now and is never refused. The clock goes
+    on by more than the longer step, so the end of the old pass, rounded to that step, is over as well."""
     monkeypatch.setattr(coursepages, "PAGE", 3)
     params = {name: value for name, value in _params(scene).items() if name != "until"}
     first = _get(scene.writer, params)
-    keys.hub.clock.advance(400)
+    keys.hub.clock.advance(2000)
     now = keys.hub.clock()
     other = {"since": format_time(now - timedelta(seconds=60))} if change == "since" else {"step": "1800"}
     answer = _get(scene.writer, {**params, **other}, first["history_page"]["next"])

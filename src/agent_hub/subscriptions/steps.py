@@ -1054,8 +1054,8 @@ def check_newest(connection: Connection, place: Checked) -> tuple[Checked, int]:
     these rows (ADR-906 section 12, invariant 6). So stage 0 writes the row of the next pair of record and owner with a
     sample, stage 1 those of the next device and token file, as the backfill writes them, and stages 2 and 3 go over
     the rows themselves and remove the next pair's when no sample of it is stored any more. A pair whose rows are right
-    changes none. While another transaction holds the backfill's cursor row (`CHECK_STATE`), or a push of the device
-    runs, the step does nothing and stays at its place."""
+    changes none. While another transaction holds the backfill's cursor row (`CHECK_STATE`) or the row to remove, or a
+    push of the device runs, the step does nothing and stays at its place."""
     if connection.execute(CHECK_STATE).fetchone() is None:
         return place, 0
     changed: int | None
@@ -1072,25 +1072,30 @@ def check_newest(connection: Connection, place: Checked) -> tuple[Checked, int]:
     return going or Checked(place.stage + 1), changed
 
 
-def _left_record(connection: Connection, record: UUID | None, owner: UUID | None) -> tuple[dict[str, Any] | None, int]:
+def _left_record(
+    connection: Connection, record: UUID | None, owner: UUID | None
+) -> tuple[dict[str, Any] | None, int | None]:
     """The pair of record and owner of the newest row after the given one (None: of the first), its row removed when no
-    sample of the pair is stored; the pair (None: there is none after) and how many rows went. The samples are looked
-    for again once the step holds the row (`_hold_record_row`): a write stores its sample before it takes the row, so
-    the second look finds one that committed since, and one still running writes its row after the step."""
+    sample of the pair is stored; the pair (None: there is none after) and how many rows went, None when a write holds
+    the row (`_hold_record_row`): it may still roll back, so the step tries the pair again. The samples are looked for
+    again once the step holds the row: a write stores its sample before it takes the row, so the second look finds one
+    that committed since, and one still running writes its row after the step."""
     found = connection.execute(NEXT_NEWEST_RECORD, {"id": record or NIL, "owner": owner or NIL}).fetchone()
     if found is None:
         return None, 0
     pair = {"id": found[0], "owner": found[1]}
     if connection.execute(RECORD_LAST, pair).fetchone() is not None:
         return pair, 0
-    if not _hold_record_row(connection, pair) or connection.execute(RECORD_LAST, pair).fetchone() is not None:
+    if not _hold_record_row(connection, pair):
+        return pair, None
+    if connection.execute(RECORD_LAST, pair).fetchone() is not None:
         return pair, 0
     return pair, connection.execute(LEFT_RECORD, pair).rowcount
 
 
 def _hold_record_row(connection: Connection, pair: dict[str, Any]) -> bool:
     """Whether the step holds the pair's newest row until its commit (`RECORD_ROW_LOCK`): not while a write of a sample
-    of the pair has it, and such a pair has a sample."""
+    of the pair has it."""
     return connection.execute(RECORD_ROW_LOCK, pair).fetchone() is not None
 
 
