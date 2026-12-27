@@ -47,17 +47,18 @@ Outside the core repositories (`lack_outside`) the hub keeps the reviews of the 
 clean is `pull_unread`. The hub merges it once it asked for it (`merge_asked`), until that request ends; a build it
 holds for a person names the person's merge (`OUTSIDE_PERSON`), any other hold `pull_held`. A request that ended without
 the merge leaves it to a person, unless the build is held or the request was refused for what a person waits for as well
-(`OPEN_TO_A_PERSON`). The hold and the request count only for the base GitHub names now, and an earlier pull request that
-is open again holds it at once, whatever the hold says (`agent_hub.automerge.holds.OUTSIDE`).
+(`OPEN_TO_A_PERSON`). The hold and the request count only for the base GitHub names now, and an earlier pull request
+that is open again holds it at once, whatever the hold says (`agent_hub.automerge.holds.OUTSIDE`).
 
 A push to the base makes GitHub compute the merge state again and the hub decide again, although nothing of the pull
 request changed. A record that says `merge` therefore keeps it instead of `pull_undecided` (`_settled`) while the row
 changed at most `SETTLES` ago, the hub found exactly this head ready before and the link is older than the record:
 `merge` says that every pull request the task had then was finished, so it never stands for a later one, nor for a later
 head. The decision names the head it found ready and keeps it while the next ones only wait for GitHub's state
-(`ready_sha`, `agent_hub.evaluation.decide.READY_KEPT`). `pull_hub_merge` stays likewise, but only for the task's one link. So the status does not flip and nobody is notified
-twice; whatever the row itself says is missing is named at once. Outside the core repositories nothing is kept: the hub
-reads GitHub's merge state there with its own next read, and until then `pull_undecided` is true.
+(`ready_sha`, `agent_hub.evaluation.decide.READY_KEPT`). `pull_hub_merge` stays likewise, but only for the task's one
+link. So the status does not flip and nobody is notified twice; whatever the row itself says is missing is named at
+once. Outside the core repositories nothing is kept: the hub reads GitHub's merge state there with its own next read,
+and until then `pull_undecided` is true.
 
 `furthest(...)` names one code for several pull requests: the one furthest from its merge, in the order of
 `derive.PULL_LACKS`. A statement reads `LINKS` links of each task, the newest first, and goes on after the last one it

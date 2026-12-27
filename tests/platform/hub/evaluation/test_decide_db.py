@@ -63,6 +63,26 @@ def _facts() -> dict[str, Any]:
     return data
 
 
+def _by_an_admin(owner: psycopg.Connection[Any], repo: UUID, number: int) -> None:
+    """The task of an admin of the organization created the pull request, so the hub merges it by itself
+    (`agent_hub.automerge.admins`)."""
+    admin, task = uuid7(), uuid7()
+    owner.execute(
+        "INSERT INTO hub.org_member (org_id, principal_id, kind, role, joined_seq) VALUES (%s, %s, 'user', 'admin', 0)",
+        (ORG, admin),
+    )
+    owner.execute(
+        "INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at)"
+        " VALUES (%s, %s, %s, %s, 'working', %s, %s, %s)",
+        (task, ORG, uuid7(), admin, NOW, NOW, NOW),
+    )
+    owner.execute(
+        "INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, operation_id, role, source, at)"
+        " VALUES (%s, %s, %s, %s, %s, %s, 'created', 'operation', %s)",
+        (uuid7(), ORG, repo, number, task, uuid7(), NOW),
+    )
+
+
 def _seed(owner: psycopg.Connection[Any]) -> UUID:
     repo = UUID(str(uuid7()))
     owner.execute(
@@ -70,6 +90,7 @@ def _seed(owner: psycopg.Connection[Any]) -> UUID:
         " VALUES (%s, %s, %s, %s, 'ok', 60, false)",
         (repo, ORG, APP.name.lower(), NOW - timedelta(days=1)),  # the reader keeps the name in lower case
     )
+    _by_an_admin(owner, repo, OPEN_WITH_FACTS)
     for number, state in ((OPEN_WITH_FACTS, "open"), (OPEN_WITHOUT, "open"), (CLOSED, "closed")):
         owner.execute(
             "INSERT INTO hub.core_pull (id, org_id, repo_id, number, title, author, draft, state, base, head, head_sha,"

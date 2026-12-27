@@ -187,9 +187,10 @@ build: one range of `pull_record_pull_merge_due` (made anew on `merge_built_at` 
 `20261224160514_pull_record_pull_merge_built`), each record one probe of `pull_record_outside_review`. A build of the
 row's head that is held for good (`HELD_FOR_GOOD`: a release base, a merge only a person gives, a pair of branches off
 the profile's path or a head asked before), or whose head is asked and not held while its request lives (`LIVE`), is not
-rebuilt for its age, only once the row changed (the review findings of #2558 and #2665). One held for an earlier pull request (`held:earlier_open`) is rebuilt for its age once
-that one is no longer open (`holds.OUTSIDE`), and one of no admin (`held:not_admin`) once its person is an admin
-(`admins.OUTSIDE`), so a long wait spends none of the hour's builds."""
+rebuilt for its age, only once the row changed (the review findings of #2558 and #2665). One held for an earlier pull
+request (`held:earlier_open`) is rebuilt for its age once that one is no longer open (`holds.OUTSIDE`), and one of no
+admin (`held:not_admin`) once its person is an admin (`admins.OUTSIDE`), so a long wait spends none of the hour's
+builds."""
 HELD_FOR_GOOD = ("held:release_base", "held:person", "held:stage", "held:waits_for", "held:asked")
 """The holds of a build `BUILD_DUE` rebuilds only once the row changed: none changes while the head and the read stay
 (the base of the build, the verdict `person` of a head in no class, the stage of the profile the build's trusted state

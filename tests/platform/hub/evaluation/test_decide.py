@@ -218,7 +218,7 @@ def test_the_statement_of_the_switch_off_is_the_one_from_before_and_the_switched
     """Review 2 of #2296, defect 4: with the switch off the job reads exactly the statement from before the switch
     (`_ROW`, `REVIEWS` columns); only with it on does it read `_ROW_RECORDED`, the same statement with the review
     columns appended (`review_columns.COLUMNS`)."""
-    columns, rest = decide._ROW.split(" FROM hub.", 1)
+    columns, rest = decide._ROW.rsplit(" FROM hub.", 1)  # the facts read tables of their own (`holds.FACTS`)
     assert len(columns.replace(holds.FACTS, "facts").split(",")) == decide.REVIEWS
     assert "review" not in columns
     assert "open_blockers" not in decide._ROW + decide._ROW_RECORDED
@@ -255,7 +255,7 @@ def test_the_statements_of_finding_classes_add_open_blockers_before_the_review_c
     of the review records at the head it reads (`HEAD_BLOCKERS`, the executor's own expression), at `OPEN_BLOCKERS`,
     never the kept `p.open_blockers`; the review columns of `records_decide` follow it (`reviews_at`), then the freeze
     (`frozen_at`, ADR-2363) and the repository's revision (`repo_revision_at`)."""
-    columns, rest = decide._ROW.split(" FROM hub.", 1)
+    columns, rest = decide._ROW.rsplit(" FROM hub.", 1)  # the facts read tables of their own (`holds.FACTS`)
     assert engine.HEAD_BLOCKERS == HEAD_BLOCKERS
     assert decide.row_statement(classes=True, records=False) == columns + ", " + HEAD_BLOCKERS + " FROM hub." + rest
     assert decide.row_statement(classes=True, records=True) == (
@@ -600,8 +600,9 @@ def test_the_decision_keeps_the_outcome_of_every_rule_and_never_a_text(change_cl
     assert found.rules is not None
     assert (found.rules["head"], found.rules["stage"]) == (HEAD, "feature")
     outcomes = {code: (outcome, word) for code, outcome, word in found.rules["rules"]}
-    assert set(outcomes) == {*tree.FEATURE_RULES, "not_eligible"} - {"merge_blockers"}
+    assert set(outcomes) == {*tree.FEATURE_RULES, "not_eligible", "not_admin"} - {"merge_blockers"}
     assert outcomes["checks"] == ("fail", "pending")
+    assert outcomes["not_admin"] == ("pass", None)
     assert outcomes["not_eligible"] == (("pass", "tests") if change_class == "tests" else ("fail", "no_class"))
     assert {code for code, (outcome, _word) in outcomes.items() if outcome != "pass"} - {"not_eligible"} == {
         *found.blockers

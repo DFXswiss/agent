@@ -40,8 +40,9 @@ While the switch `e93_agent_db_authority` is on, every `INTERVAL_SECONDS` the jo
    the executor pins (`engine.VERSION`), the times it read and the outcome of every rule (`rules`, codes only,
    `agent_hub.mergepolicy.tree.stored`; the page of the pull request shows them as the tree of the merge conditions),
    and the head it found ready (`ready_sha`, `Decision.ready`), which stays while the next decisions of the head only
-   wait for GitHub's state (`READY_KEPT`; read by the status of a resting task, `agent_hub.attention.pulls`). A verdict `merge` that does not name exactly the head
-   or names a blocker is contradictory: it is stored as `unknown` with `decision_contradictory` first (fail closed).
+   wait for GitHub's state (`READY_KEPT`; read by the status of a resting task, `agent_hub.attention.pulls`). A
+   verdict `merge` that does not name exactly the head or names a blocker is contradictory: it is stored as `unknown`
+   with `decision_contradictory` first (fail closed).
    While the switch `records_decide` is off, the write has no guard (`_WRITE`) and the decision is always
    stored. While it is on - the only state in which the merge executor writes decisions too - the write, also the first
    one, stores the decision only while the head, `p.changed_at`, `f.built_at`, the freeze's revision (`z.revision`,
