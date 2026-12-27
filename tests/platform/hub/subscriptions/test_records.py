@@ -18,6 +18,7 @@ from agent_hub.models import candidate_rows
 from tests.platform.hub.conftest import SignedClient
 from tests.platform.hub.credentials.support import Desk, Json
 from tests.platform.hub.orgs.support import Actor
+from tests.platform.hub.seeding import storing
 
 KIND = "claude_subscription"
 
@@ -125,7 +126,7 @@ def test_other_peoples_and_other_kinds_records_are_not_found(desk: Desk) -> None
 
 def test_the_number_of_subscriptions_is_bounded(desk: Desk) -> None:
     writer = desk.scene.writer
-    with desk.hub.pool.connection() as connection, connection.transaction():
+    with storing(desk.hub.pool) as connection:
         for _ in range(records.MAX_SUBSCRIPTIONS):
             connection.execute(
                 "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at,"
@@ -154,7 +155,7 @@ def _bulk(desk: Desk, owner: Actor, count: int) -> None:
     """`count` further records of `owner` stored directly, an hour before the hub's time (the write path is the one of
     the record after them)."""
     earlier = desk.hub.clock() - timedelta(hours=1)
-    with desk.hub.pool.connection() as connection, connection.transaction():
+    with storing(desk.hub.pool) as connection:
         for _ in range(count):
             connection.execute(
                 "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at,"
@@ -180,7 +181,7 @@ def test_a_user_holds_two_hundred_subscriptions_and_the_next_one_is_refused(desk
     assert len(devices.json()["subscriptions"]) == LIMIT
     # every one measured: its reading and the hub's state in the list, each one in the usage overview
     at = desk.hub.clock()
-    with desk.hub.pool.connection() as connection, connection.transaction():
+    with storing(desk.hub.pool) as connection:
         connection.execute(
             "INSERT INTO hub.subscription_quota (credential_id, owner_id, windows, unreadable, fetched_at, device_id)"
             " SELECT id, owner_id, %s, false, %s, %s FROM hub.credential WHERE owner_id = %s AND kind = %s",

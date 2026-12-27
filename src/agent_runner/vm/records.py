@@ -129,6 +129,25 @@ async def session_tasks(db: Any, vm_id: str) -> dict[str, str]:
     return {row["id"]: row["task_id"] for row in rows}
 
 
+async def program(db: Any, session_id: str) -> str | None:
+    """The agent program the device provisioned the session for, None before that."""
+    rows = await _rows(db, "SELECT agent_program FROM runner.session WHERE id = %s", (session_id,))
+    return rows[0]["agent_program"] if rows else None
+
+
+async def programs(db: Any, vm_id: str, held: Sequence[str]) -> dict[str, str | None]:
+    """The agent program of every session on the VM that has not ended, and of the resumes `held` for it (their rows
+    still name the VM they left), as the device provisioned it (`runner.session.agent_program`, None before that):
+    a VM holds the sessions of one program (`vm.lifecycle`, ADR-3028)."""
+    rows = await _rows(
+        db,
+        "SELECT id::text AS id, agent_program FROM runner.session"
+        " WHERE (vm_id = %s OR id = ANY(%s::uuid[])) AND state NOT IN ('stopped', 'failed')",
+        (vm_id, list(held)),
+    )
+    return {row["id"]: row["agent_program"] for row in rows}
+
+
 async def assign_session(db: Any, session_id: str, vm_id: str) -> None:
     """Name the VM of a session on its local row (the booking of its place, ADR-075 section 4)."""
     await _execute(db, "UPDATE runner.session SET vm_id = %s WHERE id = %s", (vm_id, session_id))

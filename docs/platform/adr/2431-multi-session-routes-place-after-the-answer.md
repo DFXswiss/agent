@@ -7,6 +7,7 @@ Of ADR-608 it changes how many tasks one report starts: at most one of the tasks
 Of ADR-079 section 4 it changes the rule that every attempt is created in the transaction that stores the credential: that transaction creates at most two (five until #3004), the scheduler's worker creates the others right after the answer, and the job `scheduler.reschedule` creates within 15 s every one the worker did not, from the write's durable mark (decision 8).
 Since its amendment of 2026-12-25 (#2763) `POST /v1/tasks` and a follow-up prompt that creates a main session place theirs after the answer as well (decision 9).
 Since its amendment of 2026-12-27 (#3392) decision 8 holds for the credentials of both agent programs: a write continues only the tasks its kind serves, and the mark names the written kinds.
+Amended by [ADR-2964](2964-a-placement-never-waits-for-the-audit-lock.md): the scheduler's worker is two threads, one for the placements and one for the attempts after a model credential, and a placement on it takes no audit lock.
 
 - [KONZEPT](../KONZEPT.md): [E-87](../KONZEPT.md#e-87), [E-05](../KONZEPT.md#e-05)
 - Deviates from DESIGN.md: no
