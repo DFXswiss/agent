@@ -1693,6 +1693,47 @@ describe('platform overview: an answer being built or outdated', () => {
     expect(screen.getByTestId('platform-fleet.live')).toBeVisible();
   });
 
+  it('no longer shows an answer as live once the hub has none stored, also after the failure', async () => {
+    const w = await admin();
+    let ready = true;
+    w.client.on(GET, () => {
+      if (!ready) throw building(2);
+      return answer(FRESH);
+    });
+    mount(w, at, '/platform/fleet');
+    await run();
+    expect(screen.getByTestId('platform-fleet.live')).toBeVisible();
+    // the hub's stored answer is gone: the data stays, with its time and not as live
+    ready = false;
+    await run(POLL_MS);
+    expect(reads(w)).toBe(2);
+    expect(devices()).toHaveLength(1);
+    const line = screen.getByTestId('platform-fleet.outdated');
+    expect(line).toHaveTextContent(/^Updating\. Data as of /);
+    expect(within(line).getByTestId('platform-fleet.outdated.time').querySelector('time')).toHaveAttribute(
+      'datetime',
+      expect.stringContaining('2026-12-26T20:00:00'),
+    );
+    expect(screen.queryByTestId('platform-fleet.live')).toBeNull();
+    expect(screen.queryByRole('alert')).toBeNull();
+    // a current answer brings the live line back
+    ready = true;
+    await run(2000);
+    expect(reads(w)).toBe(3);
+    expect(screen.getByTestId('platform-fleet.live')).toBeVisible();
+    expect(screen.queryByTestId('platform-fleet.outdated')).toBeNull();
+    // the last of such answers in a row shows the failure, and the data still does not read as live
+    ready = false;
+    await run(POLL_MS - 2000);
+    expect(reads(w)).toBe(4);
+    await run((BUILDING_READS - 1) * 2000);
+    expect(reads(w)).toBe(3 + BUILDING_READS);
+    expect(screen.getByTestId('platform-fleet.error')).toHaveAttribute('data-code', 'unavailable');
+    expect(screen.getByTestId('platform-fleet.outdated')).toBeVisible();
+    expect(screen.queryByTestId('platform-fleet.live')).toBeNull();
+    expect(devices()).toHaveLength(1);
+  });
+
   it(`shows the failure with its code after ${BUILDING_READS} such answers in a row, and the poll goes on`, async () => {
     const w = await admin();
     w.client.on(GET, () => {
@@ -1947,6 +1988,35 @@ describe('platform overview: an answer being built or outdated', () => {
     await run(POLL_MS);
     expect(reads(w)).toBe(3);
     expect(devices()).toHaveLength(1);
+  });
+
+  it('lets the poll leave a scheduled read alone: a wait across the poll ends when the hub asked', async () => {
+    const w = await admin();
+    const answers: (() => unknown)[] = [
+      () => {
+        throw building(14);
+      },
+      () => {
+        throw building(5);
+      },
+    ];
+    w.client.on(GET, () => (answers.shift() ?? (() => answer(FRESH)))());
+    mount(w, at, '/platform/fleet');
+    await run();
+    // the answer at 14 s asks for 5 s: the poll at 15 s reads nothing
+    await run(14_000);
+    expect(reads(w)).toBe(2);
+    await run(1000);
+    expect(reads(w)).toBe(2);
+    await run(3999);
+    expect(reads(w)).toBe(2);
+    // the read comes exactly at 19 s, and the poll goes on after it
+    await run(1);
+    expect(reads(w)).toBe(3);
+    expect(devices()).toHaveLength(1);
+    expect(screen.getByTestId('platform-fleet.live')).toBeVisible();
+    await run(2 * POLL_MS - 19_000);
+    expect(reads(w)).toBe(4);
   });
 });
 

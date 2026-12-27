@@ -1160,6 +1160,39 @@ def test_the_stop_ends_a_builder_that_waits_for_its_next_renewal_at_once(
     other.idle()  # its event loop is closed: nothing to wake
 
 
+@pytest.mark.parametrize("outcome", ["fresh", "wait"])
+def test_a_stop_during_a_step_ends_the_builder_without_its_next_wait(
+    monkeypatch: pytest.MonkeyPatch, outcome: str
+) -> None:
+    """A stop that comes while a step runs waits for that step alone, not for the wait the step asked for."""
+    kept_for(monkeypatch, 60.0, 30.0)
+    builder = fleet_store.Builds(None, datetime.now, lambda connection, now: ({}, []))
+    entered, release = threading.Event(), threading.Event()
+
+    def step(kind: fleet_store.Sign) -> tuple[str, float]:
+        entered.set()
+        release.wait(5.0)
+        return outcome, 30.0
+
+    monkeypatch.setattr(builder, "_owned_step", step)
+
+    async def scenario() -> float:
+        builder.ask()
+        assert await asyncio.to_thread(entered.wait, 5.0)
+        begun = time.monotonic()
+        stopping = asyncio.ensure_future(builder.stop())
+        await asyncio.sleep(0)  # the stop waits for the running step now
+        release.set()
+        await asyncio.wait_for(stopping, 5.0)
+        return time.monotonic() - begun
+
+    took = asyncio.run(scenario())
+    assert took < 1.0, took
+    assert builder._task is not None
+    assert builder._task.done()
+    assert builder._worker._shutdown
+
+
 def test_the_builder_without_a_task_and_its_waits_for_nothing() -> None:
     """Edges of `fleet_store.Builds`: `idle` before any task wakes nothing; a stop without a task only ends the
     worker; the wait for a renewal returns at once when a read came or the span is over."""

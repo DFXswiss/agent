@@ -530,7 +530,11 @@ describe('parseFleet', () => {
     expect(old).toMatchObject({ built_at: BUILT, outdated: true });
     expect(isOutdated(old)).toBe(true);
     // a mark without a time to name, a time that is no time and a mark that is no boolean are left out
-    for (const bad of [{ outdated: true }, { built_at: 'yesterday', outdated: true }, { built_at: 5, outdated: true }]) {
+    for (const bad of [
+      { outdated: true },
+      { built_at: 'yesterday', outdated: true },
+      { built_at: 5, outdated: true },
+    ]) {
       const parsed = parseFleet({ ...body(), ...bad });
       expect(parsed, JSON.stringify(bad)).not.toHaveProperty('built_at');
       expect(parsed, JSON.stringify(bad)).not.toHaveProperty('outdated');

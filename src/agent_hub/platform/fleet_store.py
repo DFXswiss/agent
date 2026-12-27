@@ -328,7 +328,8 @@ class Builds:
                 outcome, wait = "failed", TICK_SECONDS
             finally:
                 self._stepping = False
-            if outcome in ("built", "again"):
+            # a stop that came during the step ends the loop here, before the next wait begins
+            if outcome in ("built", "again") or self._stopped:
                 continue
             if outcome == "wait":
                 await asyncio.sleep(wait)
