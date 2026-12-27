@@ -27,7 +27,7 @@ hub/analysis and attachments,2026-12-27T11:49:42Z,465.821,4,fail,2027-01-10T00:0
 
 hub/attention,2026-12-27T07:48:11Z,179.541,4,pass,
 
-hub/audit,2026-12-27T10:43:13Z,127.428,4,pass,
+hub/audit,2026-12-27T12:55:01Z,129.415,4,pass,
 
 hub/auth,2026-12-27T08:45:11Z,146.198,8,pass,
 
@@ -97,13 +97,13 @@ hub/credentials: own login occupancy,2026-12-24T20:52:10Z,181.125,4,pass,
 
 hub/credentials: program login,2026-12-25T02:30:06Z,248.329,4,pass,
 
-hub/crypto and db,2026-12-27T11:55:45Z,273.359,4,pass,
+hub/crypto and db,2026-12-27T12:29:09Z,113.028,4,pass,
 
 hub/dates and events,2026-12-27T09:01:57Z,248.453,4,pass,
 
 hub/deploy and release,2026-12-27T11:11:47Z,1245.061,4,fail,2026-12-30T00:00:00Z
 
-hub/devices,2026-12-27T10:36:25Z,365.356,8,fail,
+hub/devices,2026-12-27T12:52:26Z,212.371,4,pass,
 
 hub/early stop,2026-12-27T08:17:55Z,259.836,4,pass,
 
@@ -171,11 +171,11 @@ hub/operations: records,2026-12-27T03:32:07Z,185.593,4,pass,
 
 hub/operations: register and dispatch,2026-12-27T08:51:23Z,258.105,4,fail,2027-01-10T00:00:00Z
 
-hub/orchestration,2026-12-27T11:23:44Z,96.470,4,pass,
+hub/orchestration,2026-12-27T12:27:49Z,103.913,4,pass,
 
 hub/organizations,2026-12-27T09:26:43Z,214.251,4,pass,
 
-hub/outbox,2026-12-27T10:29:15Z,379.322,4,pass,
+hub/outbox,2026-12-27T12:31:17Z,169.787,4,pass,
 
 hub/placement,2026-12-26T22:12:52Z,149.244,4,fail,2027-01-10T00:00:00Z
 
@@ -359,7 +359,7 @@ runner/store pool,2026-12-25T20:33:09Z,80.890,2,pass,
 
 runner/subagents,2026-12-27T08:38:12Z,116.377,4,pass,
 
-runner/sync,2026-12-27T08:57:23Z,88.856,2,pass,
+runner/sync,2026-12-27T12:30:33Z,75.920,4,pass,
 
 runner/task wipe and vault,2026-12-26T23:55:15Z,70.433,2,pass,
 
