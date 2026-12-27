@@ -41,6 +41,10 @@ record that is due - every `openai_subscription` record of an owner is measured 
   endpoint, a challenge) says nothing about the login and is a failed read like a malformed document, another status
   or a transport error: logged (status or error type only) and read again after the interval (the first reading of a
   version earlier, above).
+- **need**: every reading that settled - windows, a refusal, or a login that cannot be read - is handed to the renewal
+  of the same logins (`settle`, `program_renewal.ProgramRenewer.usage_settled`), which reports by record ID what the
+  login needs in an item of its own; after a `401` it renews the login once first, and then the new version is read
+  instead of reporting the refusal;
 - **no limits** (KONZEPT E-73, ADR-818 section 6): a reading marks nothing on this device; the hub keeps the readings
   under each record's own keys (`agent_hub.subscriptions.store.record_keys`) and decides from them.
 """
@@ -48,7 +52,7 @@ record that is due - every `openai_subscription` record of an owner is measured 
 from __future__ import annotations
 
 import platform
-from collections.abc import Callable, Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -235,6 +239,8 @@ class ProgramQuotaPoller:
     central: Callable[[Any, Mapping[str, Any] | None], bool] = role.acting
     """Whether this installation is a central executor now by the desired state (`agent_runner.central.role.acting`);
     only then does the poller read (module docstring, "where")."""
+    settle: Callable[[Subscription, float, int | None], Awaitable[bool]] | None = None
+    """Takes every settled reading (module docstring, "need"); True: the login was renewed, its new version is read."""
 
     def line(self, text: str) -> None:
         self.context.log.write(f"runner.quota {text}\n")
@@ -354,6 +360,8 @@ class ProgramQuotaPoller:
         state.unavailable_version = None
         login = await self._login(item, state)
         if login is None:
+            if state.read == item.version:
+                await self._settled(item, now, None)  # it opened, but it is no login that is read
             return
         try:
             async with self.client() as client:
@@ -371,6 +379,9 @@ class ProgramQuotaPoller:
         if self.named:
             reading["subscription_id"] = item.id
         if refused(response):
+            if await self._settled(item, now, status):
+                state.next_at, state.failures = now, None  # renewed: its new version is read at the next tick
+                return
             state.unavailable_version = item.version
             state.unavailable_until = now + UNAVAILABLE_S
             state.settled_at, state.failures = now, None
@@ -400,6 +411,11 @@ class ProgramQuotaPoller:
         state.settled_at, state.failures = now, None
         if await self.enqueue({**reading, "windows": windows, "fetched_at": time_text(now)}):
             self.line(f"program_reported owner={owner} windows={len(windows)} id={item.id}")
+        await self._settled(item, now, None)
+
+    async def _settled(self, item: Subscription, now: float, refusal: int | None) -> bool:
+        """Hand a settled reading over (`settle`); True when the login was renewed instead."""
+        return self.settle is not None and await self.settle(item, now, refusal)
 
     async def enqueue(self, item: dict[str, Any]) -> bool:
         """One `quota` outbox item; False without a sync runtime (not enrolled)."""

@@ -11,7 +11,7 @@ from typing import Any
 import pytest
 
 from agent_runner.credentials import cache
-from agent_runner.quota import tasks
+from agent_runner.quota import program_quota, program_renewal, tasks
 from agent_runner.quota.openrouter import spend_metrics
 from agent_runner.quota.tasks import TASKS, QuotaOptions
 
@@ -60,6 +60,8 @@ def test_a_round_polls_quotas_and_the_platform_spend(store_dsn: str, tmp_path: P
                 env.clock.on_sleep = on_sleep
                 await TASKS[0].run(env.context)
                 assert rounds == [tasks.TICK_S]
+                renewing = program_renewal.renewer(env.context)  # it takes the readings of the logins it renews
+                assert program_quota.poller(env.context).settle == renewing.usage_settled
                 paths = sorted(path for path, _headers in double.requests)
                 assert paths == [USAGE_PATH, KEY_PATH]
                 assert spend_metrics(env.context) == {"daily": 0.75, "weekly": 3.25, "monthly": 9.0, "total": 12.5}

@@ -57,7 +57,8 @@ neither the first program's windows, its limit nor its samples. It keeps its own
 subscriptions", under that record (`agent_hub.subscriptions.history.record_program_reading`, `record_family_reading`).
 The hub decides from it under the keys of the record (`agent_hub.models.outbox.quota_read`,
 `agent_hub.models.access.program_step`). An item with `subscription_id` but without `family` never is a reading of
-such a login: the device that renews it reports its need that way (`agent_runner.quota.program_renewal`). The reading
+such a login: the device that renews it reports its need that way, a person's as an organization's
+(`agent_runner.quota.program_renewal`). The reading
 belongs to the feature `multi_agent` (condition 3 of the owner decision of 2026-12-14, as the second program's kinds in
 `agent_hub.credentials.routes`): while it is off in the hub's bound switches (`agent_hub.usage.binding.family_ignored`,
 the one predicate this handler and `quota_read` share) such an item is dropped silently - acknowledged like an item

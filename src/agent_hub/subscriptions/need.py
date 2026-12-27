@@ -3,9 +3,9 @@
 
 The device that measures a subscription sends its need with the readings (`quota.need`: `cause` and `blocker`,
 `agent_hub.usage.outbox`). `store(connection, ...)` keeps it in `hub.subscription_need`, one row per record (a further
-subscription by its ID, the primary record of the owner without one). An organization's subscriptions of the second
-agent program (`openai_subscription`, ADR-1882) are reported by their ID alike, by the device that renews them, which
-reads no quota of them:
+subscription by its ID, the primary record of the owner without one). The subscriptions of the second agent program
+(`openai_subscription`, ADR-1882), a person's and an organization's alike, are always reported by their ID, by the
+device that renews them, in an item of its own beside their readings:
 
 - a report with a need writes the row; `since` - since when the subscription needs something - stays while the row
   exists, `cause`, `blocker` and `fetched_at` follow the report. A report older than the row changes nothing;
@@ -16,7 +16,8 @@ reads no quota of them:
   (`ref` = `<blocker>:<record ID>:<cause>`), unless the same notification is still unread. The row stays until the
   subscription can be measured again; it never expires.
 
-`of_owner(connection, owner)` gives every row of an owner for `GET /v1/me/subscriptions` (`need` of each row).
+`of_owner(connection, owner)` gives every row of an owner for `GET /v1/me/subscriptions` (`need` of each row);
+`agent_hub.subscriptions.store.family_records` reads the row of an own login of the second program with its record.
 """
 
 from __future__ import annotations
@@ -105,9 +106,14 @@ def notify(connection: Connection, owner: UUID, ref: str, now: datetime) -> list
     return rules.write_account(connection, owner, KIND, now, ref=ref)
 
 
+def body(cause: str, blocker: str | None, since: datetime) -> dict[str, Any]:
+    """`subscription_need` of a stored row."""
+    return {"cause": cause, "blocker": blocker, "since": format_time(since)}
+
+
 def of_owner(connection: Connection, owner: UUID) -> dict[UUID, dict[str, Any]]:
     """Record ID -> `subscription_need` of every row of the owner."""
     rows = connection.execute(
         "SELECT credential_id, cause, blocker, since FROM hub.subscription_need WHERE owner_id = %s", (owner,)
     ).fetchall()
-    return {UUID(str(row[0])): {"cause": row[1], "blocker": row[2], "since": format_time(row[3])} for row in rows}
+    return {UUID(str(row[0])): body(row[1], row[2], row[3]) for row in rows}

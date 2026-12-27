@@ -273,3 +273,34 @@ def test_an_owner_whose_records_cannot_be_read_keeps_its_schedule(
         assert found.records == {}  # the owner is another device's now
 
     run(store_dsn, body)
+
+
+def test_every_settled_reading_is_handed_to_the_renewal_of_its_login(store_dsn: str) -> None:
+    """What a login needs follows from its settled readings (`ProgramQuotaPoller.settle`): windows, a refusal and a
+    login that cannot be read; not a failed read. A login the renewal renewed instead is read again at the next tick,
+    and nothing is reported of the refusal."""
+
+    async def body(env: Env, hub: SubscriptionHub, usage: Usage, found: program_quota.ProgramQuotaPoller) -> None:
+        read, refused, failed = add(hub, "read", primary=True), add(hub, "refused"), add(hub, "failed")
+        without = {name: value for name, value in login().items() if name != "token"}
+        empty = hub.add(without, owner=ORG_A, kind=KIND)
+        usage.answers["access-refused"] = [httpx.Response(401, json={"error": {}}) for _ in range(2)]
+        usage.answers["access-failed"] = [httpx.Response(500)]
+        handed: dict[str, list[int | None]] = {}
+
+        async def settle(item: subscriptions.Subscription, now: float, refusal: int | None) -> bool:
+            handed.setdefault(item.id, []).append(refusal)
+            return refusal is not None and len(handed[item.id]) == 1  # renewed the first time
+
+        found.settle = settle
+        await synced(env)
+        await found.tick(STATE, NOW)
+        assert handed == {read: [None], refused: [401], empty: [None]}
+        assert [item["subscription_id"] for item in await quota_items(env)] == [read]
+        await found.tick(STATE, NOW + 1)
+        assert handed == {read: [None], refused: [401, 401], empty: [None]}
+        [_read, item] = await quota_items(env)
+        assert (item["subscription_id"], item["unavailable"], "need" in item) == (refused, True, False)
+        assert failed in found.records
+
+    run(store_dsn, body)

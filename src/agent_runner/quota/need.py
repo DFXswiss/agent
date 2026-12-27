@@ -155,7 +155,7 @@ WATCH = "subscription_watch"
 
 def watch_for(context: Any, name: str) -> Watch:
     """The `Watch` of one poller of the daemon (`further`: the further subscriptions by record ID, `primary`: the
-    primary records by their record ID)."""
+    primary records by their record ID, `program`: the second program's by theirs)."""
     found = getattr(context, WATCH, None)
     if not isinstance(found, dict):
         found = {}
