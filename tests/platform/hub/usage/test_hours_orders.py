@@ -249,6 +249,29 @@ def test_the_longest_span_stays_valid_while_its_answer_is_made(meter: Meter, hel
             assert (refused.status_code, refused.json()["detail"]) == (400, {"pointers": ["/since"]})
 
 
+def test_the_longest_span_stays_valid_when_its_answer_is_ordered_anew(meter: Meter) -> None:
+    """The answer over 92 days shows a use whose release ended: the order that replaces it keeps the span the hub
+    checked, although the same start is too long ago for a request that asks for it now."""
+    writer, reader = meter.scene.writer, meter.scene.reader
+    asked = {"since": format_time(meter.hub.clock() - timedelta(days=92))}
+    record = _record(meter, reader, primary=False)
+    _use(meter, record, reader, orgs=[meter.desk.org])
+    _used(meter, record, owner=reader, person=reader, slot=meter.hub.clock() - timedelta(hours=1), tokens=100)
+    meter.sum_hours()
+    order = _first(writer, ME, **asked).json()["order"]["id"]
+    assert _sums(_fetched(writer, ME, order, **asked).json()) == {"workspace": 100}
+    meter.hub.clock.advance(7)
+    _withdraw(meter, "sharing", record)
+    again = _first(writer, ME, **asked, order=order)
+    assert again.status_code == 200, again.text
+    assert (again.json()["since"], again.json()["lines"]) == (asked["since"], None)
+    assert again.json()["order"]["id"] != order
+    found = _fetched(writer, ME, again.json()["order"]["id"], **asked)
+    assert found.status_code == 200, found.text
+    assert _sums(found.json()) == {}
+    assert _first(writer, ME, **asked).status_code == 400
+
+
 def test_an_order_is_one_for_its_span_alone(meter: Meter) -> None:
     """Named with other parameters it is unknown: they are checked, and the request leaves an order of its own."""
     writer, asked = meter.scene.writer, _since(meter)

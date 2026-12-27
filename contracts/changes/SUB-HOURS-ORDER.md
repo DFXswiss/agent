@@ -13,7 +13,7 @@ For `GET /v1/me/subscriptions/usage/hours` and `GET /v1/orgs/{org}/usage/hours`:
 - `api/subscriptions-usage-hours.response.json` and `api/org-usage-hours.response.json`: two distinct shapes.
   `pending` has `order` `{id, state}` and no figures yet: every field of figures is null, `prepared` is absent, and `state` is `waiting` or `working`.
   `complete` has every figure and no `order`; `prepared` may be absent, so the answers of an older hub are valid.
-  `since`, `until` and `minute` of a pending answer are those of the request that left the order.
+  `since`, `until` and `minute` of a pending answer are those of the request that left the order; for a span without `until`, `until` is the time that request came, also in the answer of another request that shares the order.
 - A request without `order` leaves an order and answers at once.
   The client asks again with `order` and its other parameters unchanged until the answer holds the figures.
 - A request with an order the hub does not keep leaves a new one, and its answer names it: the client goes on with that one.
@@ -23,10 +23,11 @@ For `GET /v1/me/subscriptions/usage/hours` and `GET /v1/orgs/{org}/usage/hours`:
 ## Hub
 
 - An order belongs to the user who left it, to its route, to its organization and to its `since`, `until` and `minute`: named with anything else it is unknown.
-- The span is checked when the order is left and not again when it is fetched; every request that leaves an order is checked.
+- The span is checked when a request leaves an order and not again when it is fetched.
+  The new order of a request whose answer may no longer be handed out (below) keeps the span checked for the order it replaces: the longest span would be too long by then, and its client asked for nothing new.
 - The membership in the organization is checked in every request, also in one that only fetches the answer.
 - A made answer of the caller's own route is handed out only while the caller may still see every subscription it shows.
-  When a membership, a release, the pool or a record is lost, the request leaves a new order.
+  When a membership, a release, the pool or a record is lost, the request leaves a new order for the same span.
 - The work begins after the request, so no figure is older than its request; a span without `until` ends when the work begins.
 
 ## Clients

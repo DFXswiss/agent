@@ -384,7 +384,8 @@ class Asked:
     made: bool = False
 
     def anew(self) -> Asked:
-        """The same read with an order of its own instead of the kept one."""
+        """The same read with an order of its own instead of the kept one. It keeps the span as it was checked for that
+        one: the longest span would be too long now, and the client asked for no other."""
         return replace(self, order=None, kept=Kept(self.kept.query), made=False)
 
 
@@ -399,9 +400,9 @@ def _asked(
     figures: tuple[str, ...],
 ) -> Asked:
     """The checked request. One that names a kept order with the span the order was left for goes by that span as it was
-    checked then: the clock moved since, so the longest span would be too long now. Every other request leaves a new
-    order, and its span is checked. `partial` of older clients is refused but for its one value and changes nothing:
-    every answer names `prepared` (ADR-2880)."""
+    checked then, also for the order that replaces it (`Asked.anew`): the clock moved since, so the longest span would
+    be too long now. Every other request leaves a new order, and its span is checked. `partial` of older clients is
+    refused but for its one value and changes nothing: every answer names `prepared` (ADR-2880)."""
     if partial not in (None, "true"):
         raise HubError("request_invalid", detail={"pointers": ["/partial"]})
     found = orders.find(context, user, order, scope=scope)

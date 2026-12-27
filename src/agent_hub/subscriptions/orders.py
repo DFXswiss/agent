@@ -57,9 +57,10 @@ KEPT = 64
 WAITING = 8
 ORDER_RE = re.compile(r"^[A-Za-z0-9_-]{22}$")
 FETCH = ("order",)
-"""The `read_cursor` of the three routes (ADR-063 section 3): the name of an order says where its reader stands and no
-filter. As a part of the read's key it made the first fetch of every order an audit row of its own, whose commit that
-request waited for the disk with; now a fetch counts as a repeat of the read that left the order."""
+"""The `read_cursor` of the summary and of both routes of the hours (ADR-063 section 3): the name of an order says where
+its reader stands and no filter. As a part of the read's key it made the first fetch of every order an audit row of its
+own, whose commit that request waited for the disk with; now a fetch counts as a repeat of the read that left the
+order."""
 monotonic = time.monotonic
 """The clock of the expiry (a test sets its own)."""
 
