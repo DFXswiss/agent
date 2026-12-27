@@ -139,10 +139,11 @@ def test_a_reviewer_that_falls_back_and_the_device_state_answer_within_100_ms(
         assert response.status_code == 200, response.text
 
     # `quota`: the owner's own subscription of the family is used up (the volume holds no organization record of it)
+    own = limits.own_key(keys.bill.scene.writer.id, "openai")
     keys.execute(
         "INSERT INTO hub.access_limit (id, access_key, kind, reason, at, until, org_id, session_id, device_id,"
         " created_at) VALUES (%s, %s, 'exhausted', 'retry_after', %s, %s, %s, %s, %s, %s)",
-        new_id(), limits.own_key(keys.bill.scene.writer.id, "openai"), now - timedelta(minutes=1),
+        new_id(), own, now - timedelta(minutes=1),
         now + timedelta(days=3), desk.org, new_id(), keys.device.id, now,
     )  # fmt: skip
     # only the measured requests from here on: the setup's own requests (the outbox reports of `_pooled`) are no part
@@ -152,7 +153,8 @@ def test_a_reviewer_that_falls_back_and_the_device_state_answer_within_100_ms(
     monkeypatch.setattr(timing, "TIMINGS", statements)
     figures: dict[str, list[float]] = {}
     figures["POST /v1/device/operations subagent.request (fallback quota)"] = _slowest(register)
-    keys.execute("UPDATE hub.access_limit SET ended_at = %s WHERE ended_at IS NULL AND kind = 'exhausted'", now)
+    # that limit alone: the volume keeps thousands of open ones of other owners, no part of this test
+    keys.execute("UPDATE hub.access_limit SET ended_at = %s WHERE access_key = %s AND ended_at IS NULL", now, own)
     # a waiting reviewer: the other device that runs the program is closed for new sessions, as during a rollout; the
     # bound of sessions per task leaves room for every measured request
     _closed(keys, keys.issuer)
