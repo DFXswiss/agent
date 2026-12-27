@@ -32,6 +32,9 @@ export const COVERS = [
   'tab:audit',
   'list:task.audit',
   'tab:consumption',
+  'route:/o/:org/t/:task/consumption/sessions',
+  'list:task.consumption.sessions',
+  'route:/o/:org/t/:task/consumption/machines',
   'list:task.consumption',
   'tab:charges',
   'route:/o/:org/t/:task/charges',
@@ -247,14 +250,33 @@ test('tab:audit', async ({ volume }, info) => {
   });
 });
 
-// what the volume task consumed (ADR-477): the summary with the table of its many sessions and the breakdown of its
-// machines (at most 1000 rows)
+// what the volume task consumed (ADR-477): the summary with the ten newest of its many sessions and of its machines
 test('tab:consumption', async ({ volume }, info) => {
   await openView(volume, info, {
     id: 'tab:consumption',
     path: tab(orgPath(volume.data, `/t/${volume.data.big_task}`), 'consumption'),
     ready: (page) => page.getByTestId('consumption.summary'),
     primary: (page) => page.getByTestId('consumption.reload'),
+  });
+});
+
+// every session with its consumption, and every work VM and test run: the list pages behind "Show all" of the tab
+test('route:/o/:org/t/:task/consumption/sessions', async ({ volume }, info) => {
+  await openView(volume, info, {
+    id: 'route:/o/:org/t/:task/consumption/sessions',
+    path: orgPath(volume.data, `/t/${volume.data.big_task}/consumption/sessions`),
+    ready: (page) => page.getByTestId('task.consumption.sessions.page.rows'),
+    primary: (page) => page.getByTestId('task.consumption.sessions.page.back'),
+    also: ['list:task.consumption.sessions'],
+  });
+});
+
+test('route:/o/:org/t/:task/consumption/machines', async ({ volume }, info) => {
+  await openView(volume, info, {
+    id: 'route:/o/:org/t/:task/consumption/machines',
+    path: orgPath(volume.data, `/t/${volume.data.big_task}/consumption/machines`),
+    ready: (page) => page.getByTestId('task.consumption.machines.page.rows'),
+    primary: (page) => page.getByTestId('task.consumption.machines.page.back'),
     also: ['list:task.consumption'],
   });
 });

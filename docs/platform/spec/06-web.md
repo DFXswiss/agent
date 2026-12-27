@@ -240,6 +240,12 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
 - Route: `/o/:org/t/:task/charges/people`
   - Screen: the full list of the charges of the task per person (§5.2c, ADR-796)
   - Right: task:read
+- Route: `/o/:org/t/:task/consumption/sessions`
+  - Screen: the full list of the sessions of the task with their consumption (§5.2c, ADR-796)
+  - Right: task:read
+- Route: `/o/:org/t/:task/consumption/machines`
+  - Screen: the full list of the work VMs and test runs of the task (§5.2c, ADR-796)
+  - Right: task:read
 - Route: `/o/:org/t/:task/sessions/:session/record`
   - Screen: the full action record of the session's platform browser (§5.4b, ADR-796)
   - Right: task:read
@@ -3116,7 +3122,8 @@ The tab is the design's card "What this task has consumed" (the prototype's `pag
   - The time of the last measurement, as the kit's relative time with the exact time on demand.
 - **Per model** (`consumption.models`): tokens, requests and comparison value of each model, in the same facts list; "Model not reported" for what no model was reported for.
 - **Sessions** (`consumption.sessions`, in the same card, newest first by creation): the design's card table with the columns Session (main session or subagent and its level, with its short ID), Model, State (ring and word), Tokens and Runtime.
-  The card shows the first ten rows, and "Show all {n}" leads to their list page (§12.3c C3), the windowed list `task.sessions`.
+  The tab reads and shows the ten newest (`limit=10`), and "Show all {n}" with the hub's number (`total.sessions`) leads to `/o/:org/t/:task/consumption/sessions` (§12.3c C3).
+  That page reads `GET /v1/tasks/{task}/consumption/sessions` in pages while scrolling and shows every figure of a session in words (the windowed list `task.consumption.sessions`).
   The row menu's "Details" opens a sheet with every figure of the session in words (`consumption.session`): role, model, state, runtime, USD equivalent, tokens, comparison value, CPU and memory.
   The sheet also names the Claude subscriptions that served the session (`consumption.session.subscriptions`, ADR-103 §5).
   An own record is named as "My subscriptions" names it (the records are opened once, only when an own record served a session), a further one of another owner "Shared subscription (ID: …)" (ADR-703 §6, ADR-754 §9, by its `primary` flag, no list read), another person's own one "Subscription of <person>", never by its ID.
@@ -3125,8 +3132,9 @@ The tab is the design's card "What this task has consumed" (the prototype's `pag
   While the task row is not known yet, the sessions stand in a card of their own without the figures.
 - **Per work VM and test run** (`consumption.breakdown`, one order newest first: a work VM by its newest measurement, a test run by its request, the key breaking a tie): measured runtime, CPU and memory per work VM; per test run requested at (the log time), waiting, run time, result and reserved size.
   A test run's size shows the cores and memory of the hub's `sizes` (the size's name alone when they do not name it).
-  The tab shows the first ten rows, and "Show all {n}" leads to their list page (§12.3c C3), the windowed list `task.consumption`.
-- When the hub cut the list (1000 rows) a line says so; the figures cover all.
+  The tab shows the ten newest rows, and "Show all" leads to `/o/:org/t/:task/consumption/machines` (§12.3c C3), the windowed list `task.consumption`.
+  The link names no number, because the test runs are sealed events the hub cannot count.
+  That page reads the work VMs from `GET /v1/tasks/{task}/consumption/workvms` in pages while scrolling and merges the test runs into the same order; a test run older than the last work VM read waits for the next page, so a further page only adds rows below.
 
 The tab reads at most ten pages of the machine events (`consumption.machines-cut`): when older ones remain, a line says that the figures of the test runs and the Mac runtime miss them.
 While it is open the tab shows its task and these events as a paged list (section 2.3), so live test runs reach it and the event store keeps them before everything else.

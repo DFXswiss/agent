@@ -8,7 +8,8 @@
 // `/o/:org/t/:task/queue` (ADR-083 section 3), its operations, `/o/:org/t/:task/operations`, what one of them answered with,
 // `/o/:org/t/:task/operations/:operation/result`, its sessions,
 // `/o/:org/t/:task/sessions`, its costs per session and per person, `/o/:org/t/:task/charges` and
-// `/o/:org/t/:task/charges/people`, its history, `/o/:org/t/:task/history`, and its whiteboard,
+// `/o/:org/t/:task/charges/people`, its consumption per session and per work VM and test run,
+// `/o/:org/t/:task/consumption/sessions` and `/o/:org/t/:task/consumption/machines`, its history, `/o/:org/t/:task/history`, and its whiteboard,
 // `/o/:org/t/:task/whiteboard`, with the versions of an entry, `/o/:org/t/:task/whiteboard/:entry/history`, belong to
 // every hub.
 import type { RouteObject } from 'react-router-dom';
@@ -25,6 +26,8 @@ const OperationsScreen = lazyScreen(() => import('./OperationsScreen'), 'Operati
 const SessionsScreen = lazyScreen(() => import('./SessionsScreen'), 'SessionsScreen');
 const ChargesScreen = lazyScreen(() => import('./ChargesScreen'), 'ChargesScreen');
 const ChargesPeopleScreen = lazyScreen(() => import('./ChargesScreen'), 'ChargesPeopleScreen');
+const ConsumptionSessionsScreen = lazyScreen(() => import('./ConsumptionScreen'), 'ConsumptionSessionsScreen');
+const ConsumptionMachinesScreen = lazyScreen(() => import('./ConsumptionScreen'), 'ConsumptionMachinesScreen');
 const BrowserRecordScreen = lazyScreen(() => import('./BrowserRecordScreen'), 'BrowserRecordScreen');
 const ResultScreen = lazyScreen(() => import('./ResultScreen'), 'ResultScreen');
 const FilesScreen = lazyScreen(() => import('./FilesScreen'), 'FilesScreen');
@@ -48,6 +51,8 @@ export const routes: RouteObject[] = [
   { path: '/o/:org/t/:task/sessions', element: <SessionsScreen /> },
   { path: '/o/:org/t/:task/charges', element: <ChargesScreen /> },
   { path: '/o/:org/t/:task/charges/people', element: <ChargesPeopleScreen /> },
+  { path: '/o/:org/t/:task/consumption/sessions', element: <ConsumptionSessionsScreen /> },
+  { path: '/o/:org/t/:task/consumption/machines', element: <ConsumptionMachinesScreen /> },
   { path: '/o/:org/t/:task/sessions/:session/record', element: <BrowserRecordScreen /> },
   { path: '/o/:org/t/:task/sessions/:session/files', element: <FilesScreen /> },
   { path: '/o/:org/t/:task/people', element: <PeopleScreen /> },

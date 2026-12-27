@@ -50,7 +50,7 @@ The hub pull request that brings a part writes it into `spec/03-api.md` and `con
 
 - Route: `GET /v1/tasks/{task}/consumption?limit` (exists; `limit` is new)
 - With `limit`: `sessions` and `workvms` hold at most that many rows each, newest first, and `truncated` is absent.
-- New: `sessions_total` and `workvms_total`, the number of rows of each breakdown.
+- Nothing else is new: `total.sessions` and `total.workvms` of the answer already are the numbers of all rows.
 - New route: `GET /v1/tasks/{task}/consumption/sessions?before&limit`
 - Answer: `{sessions: [row], next_before, total}`, the rows of `sessions` by `created_at`, then the session's ID, both descending.
 - New route: `GET /v1/tasks/{task}/consumption/workvms?before&limit`

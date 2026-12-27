@@ -141,6 +141,8 @@ export const VIEW_PATTERNS = {
     '/o/:org/t/:task/sessions/:session/record',
     '/o/:org/t/:task/charges',
     '/o/:org/t/:task/charges/people',
+    '/o/:org/t/:task/consumption/sessions',
+    '/o/:org/t/:task/consumption/machines',
     '/o/:org/t/:task/sessions/:session/files',
     '/o/:org/t/:task/operations/:operation/result',
     '/o/:org/t/:task/people',

@@ -85,6 +85,7 @@ export const LIST_IDS = [
   'task.rule-runs',
   // the breakdown of the consumption of a task per session and work VM (ADR-477)
   'task.consumption',
+  'task.consumption.sessions',
   'task.queue',
   'browser.record',
   'community.messages',

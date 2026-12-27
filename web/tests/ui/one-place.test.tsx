@@ -50,6 +50,10 @@ const OUTSIDE: Readonly<Record<string, string>> = {
     'the full list of the charges of a task per session, below its task page: "Show all" of its tab "Costs"',
   '/o/:org/t/:task/charges/people':
     'the full list of the charges of a task per person, below its task page: "Show all" of its tab "Costs"',
+  '/o/:org/t/:task/consumption/sessions':
+    'the full list of the sessions of a task with their consumption: "Show all {n}" of its tab "Consumption"',
+  '/o/:org/t/:task/consumption/machines':
+    'the full list of the work VMs and test runs of a task: "Show all" of its tab "Consumption"',
   '/o/:org/t/:task/sessions/:session/files':
     'the full list of a run of file changes of a session: "Show all" of its row in the chat',
   '/o/:org/t/:task/people':
@@ -969,6 +973,15 @@ const SUB_PAGES: Readonly<
   '/o/:org/t/:task/charges/people': {
     landing: '/o/:org/t/:task',
     module: 'src/ui/screens/task/ChargesScreen.tsx',
+  },
+  // the sessions and the work VMs and test runs a task consumed: the tab "Consumption" shows the ten newest of each
+  '/o/:org/t/:task/consumption/sessions': {
+    landing: '/o/:org/t/:task',
+    module: 'src/ui/screens/task/ConsumptionScreen.tsx',
+  },
+  '/o/:org/t/:task/consumption/machines': {
+    landing: '/o/:org/t/:task',
+    module: 'src/ui/screens/task/ConsumptionScreen.tsx',
   },
   // every entry of the history of a task: the tab "History" shows the ten newest
   '/o/:org/t/:task/history': {
