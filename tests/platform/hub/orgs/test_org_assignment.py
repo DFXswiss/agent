@@ -13,6 +13,7 @@ from agent_hub.errors import HubError
 from agent_hub.log.state import OrgState
 from agent_hub.orgs import projection
 from tests.platform.hub.orgs.support import Actor, OrgDraft, World, new_id
+from tests.platform.hub.seeding import storing
 
 
 @dataclass
@@ -30,7 +31,7 @@ def org_with_device(world: World) -> Org:
 
 
 def execute(world: World, query: str, *params: object) -> None:
-    with world.hub.pool.connection() as connection, connection.transaction():
+    with storing(world.hub.pool) as connection:
         connection.execute(query, params)
 
 
