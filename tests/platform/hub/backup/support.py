@@ -637,9 +637,9 @@ class Estate:
             (
                 # the comparison that let that review lapse at a later head (ADR-2930)
                 "INSERT INTO hub.pull_record_comparison (org_id, repo_id, number, head_sha, run, reviewed_head,"
-                " record_id, reason, old_base, new_base, at)"
-                " VALUES (%s, %s, 7, %s, 2, %s, %s, 'own_change', %s, %s, %s)",
-                (org, core_repo, "e" * 40, "b" * 40, pull_record, "c" * 40, "d" * 40, now),
+                " record_id, reason, old_base, new_base, kept_base, at)"
+                " VALUES (%s, %s, 7, %s, 2, %s, %s, 'own_change', %s, %s, %s, %s)",
+                (org, core_repo, "e" * 40, "b" * 40, pull_record, "c" * 40, "d" * 40, "f" * 40, now),
             ),
             (
                 "INSERT INTO hub.task_todo_item (id, org_id, wg_id, task_id, position, origin, record_id,"

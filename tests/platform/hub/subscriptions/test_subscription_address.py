@@ -37,9 +37,11 @@ from agent_hub.subscriptions.sessions import SERVED_MAX
 from tests.platform.hub import subscription_addresses as scenes
 from tests.platform.hub.credentials.login_timing import BOUND, TRIES, report, status
 from tests.platform.hub.credentials.test_device import program_device
+from tests.platform.hub.events.support import stored_org
 from tests.platform.hub.github.support import Studio
 from tests.platform.hub.lock_waits import until_waiting
 from tests.platform.hub.orgs.support import Actor
+from tests.platform.hub.seeding import storing
 from tests.platform.hub.subscriptions.outcome_support import measured
 from tests.platform.hub.subscriptions.test_org_owned import _body, _created, _first_key, _online, _org_record
 from tests.platform.hub.subscriptions.test_org_owned_timing import _seed
@@ -234,7 +236,7 @@ def test_a_clear_takes_the_record_out_of_sight_until_an_address_is_stored(desk: 
     _released(studio, ours, studio.org)
     item = _sealed(studio, ours)
     assert _write(scene.admin, ours, item).status_code == 200
-    with studio.hub.pool.connection() as connection, connection.transaction():
+    with storing(studio.hub.pool) as connection:
         addresses.clear(connection, UUID(ours), studio.hub.clock())
     assert _shared(scene.reader, ours) is None
     listed = scene.admin.browser.get(f"/v1/orgs/{studio.org}/subscriptions?records=sealed")
@@ -242,7 +244,7 @@ def test_a_clear_takes_the_record_out_of_sight_until_an_address_is_stored(desk: 
     [due] = [entry for entry in listed.json()["addresses"] if entry["id"] == ours]
     assert (due["sealed"], due["due"]) == ([], [studio.org])
     # a second clear appends nothing: only a sealed address is cleared
-    with studio.hub.pool.connection() as connection, connection.transaction():
+    with storing(studio.hub.pool) as connection:
         addresses.clear(connection, UUID(ours), studio.hub.clock())
     assert studio.rows("SELECT count(*) FROM hub.subscription_address WHERE record_id = %s", ours) == [(2,)]
     item = _sealed(studio, ours, "new@example.com")
@@ -366,7 +368,7 @@ def test_a_write_waits_for_a_login_and_for_an_append_to_the_organizations_log(de
     written: list[int] = []
 
     def attempt() -> None:
-        with studio.hub.pool.connection() as connection, connection.transaction():
+        with storing(studio.hub.pool) as connection:
             opened = addresses.Opened(1, bytes(64))
             items = [(item["org_id"], item["epoch"], item["sealed"])]
             now = studio.hub.clock()
@@ -397,7 +399,7 @@ def test_two_writes_naming_the_organizations_in_opposite_orders_both_complete(de
     # organizations in reverse starts first, so in request order it would take that row before the other one.
     studio = Studio(desk)
     person = studio.scene.admin
-    other = desk.world.public_org(person).id
+    other = stored_org(desk.world, person).id
     first, second = sorted([studio.org, other], key=UUID)
     mine = _record(studio, str(person.id), "user")
     opened = addresses.Opened(1, bytes(64))
@@ -417,7 +419,7 @@ def test_two_writes_naming_the_organizations_in_opposite_orders_both_complete(de
 
     def write(name: str, batch: list[tuple[str, int, str]]) -> None:
         try:
-            with studio.hub.pool.connection() as connection, connection.transaction():
+            with storing(studio.hub.pool) as connection:
                 now = studio.hub.clock()
                 done = addresses.write(connection, UUID(mine), UUID(str(person.id)), opened, batch, now=now)
                 written[name].append(done.written)
@@ -630,7 +632,7 @@ def test_a_publication_during_a_primary_deletion_ends_with_it_and_a_record_creat
     def remove() -> None:
         outcomes.append(owner.browser.delete("/v1/me/credentials/claude_subscription").status_code)
 
-    with studio.hub.pool.connection() as connection, connection.transaction():
+    with storing(studio.hub.pool) as connection:
         opened = addresses.Opened(1, b64u_decode(former["sig"]))
         items = [(item["org_id"], item["epoch"], item["sealed"])]
         done = addresses.write(connection, UUID(primary), UUID(str(owner.id)), opened, items, now=studio.hub.clock())
@@ -967,7 +969,7 @@ def test_the_address_calls_answer_within_100_ms(desk: Any, owner: Any) -> None:
         figures[name] = max(figures.get(name, 0.0), seconds)
     # the clear of a login, inside the route's transaction
     for rid in ids[:TRIES]:
-        with studio.hub.pool.connection() as connection, connection.transaction():
+        with storing(studio.hub.pool) as connection:
             started = time.perf_counter()
             addresses.clear(connection, UUID(rid), studio.hub.clock())
             seconds = time.perf_counter() - started

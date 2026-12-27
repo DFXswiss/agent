@@ -107,12 +107,12 @@ from agent_hub.device.features import (
 from agent_hub.features import ADMIN_PRIVATE_ACCESSES
 from agent_hub.models import access
 from agent_hub.operations import placement
-from agent_hub.scheduler import load, settings
+from agent_hub.scheduler import load, sessionvms, settings
 from agent_hub.scheduler.core import Candidate
 from agent_hub.sessions import rows
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.lifecycle import START_HINT
-from agent_hub.sessions.taskstate import HUB, TaskRow, audit, refresh_task
+from agent_hub.sessions.taskstate import HUB, TaskRow, audit, lock_task, refresh_task
 from agent_hub.usage import binding
 
 Connection = psycopg.Connection[Any]
@@ -411,13 +411,19 @@ def start(connection: Connection, task: TaskRow, plan: Plan, now: datetime, effe
             connection, task, plan.parent_device, now, setting=plan.setting, avoid=plan.avoid, read=found
         )
     hold = now + timedelta(seconds=settings.refusal_hold_seconds()) if plan.held else None
+    joins = None
+    if device is not None:
+        # the running session VM of its workgroup and program the attempt joins there (ADR-3028): the refused child's
+        # program, or its task's for a fallback
+        program = sessionvms.program_of(connection, task.id, plan.refused if fallback is None else None)
+        joins = sessionvms.join(connection, task.wg_id, device, program, now)
     connection.execute(
         "INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, device_id, vm_id, parent_session_id,"
         " origin_operation_id, depth, state, agent_kind, created_at, triggered_by, github_identity, agent_profile,"
-        " requested_model, requested_by_role, subagent_setting_model, retry_of, not_before, placed_at)"
+        " requested_model, requested_by_role, subagent_setting_model, retry_of, not_before, placed_at, join_vm_id)"
         " SELECT %s, task_id, org_id, wg_id, owner_id, %s, NULL, parent_session_id, origin_operation_id, depth,"
         " 'requested', agent_kind, %s, triggered_by, github_identity, agent_profile, COALESCE(%s, requested_model),"
-        " requested_by_role, subagent_setting_model, %s, %s, %s FROM hub.session WHERE id = %s",
+        " requested_by_role, subagent_setting_model, %s, %s, %s, %s FROM hub.session WHERE id = %s",
         (
             child,
             device,
@@ -426,6 +432,7 @@ def start(connection: Connection, task: TaskRow, plan: Plan, now: datetime, effe
             plan.first,
             hold,
             None if device is None else now,
+            joins,
             plan.refused,
         ),
     )
@@ -645,11 +652,51 @@ def place(
     device gets `session.start` and the parent's device `reconcile`. `parent`: the parent's device as `waiting` read it
     under the global audit lock (the switch `child_anywhere` on); None while it is off, and the parent's device of the
     attempt is read here as `develop` reads it (`parent_device`)."""
-    connection.execute("UPDATE hub.session SET device_id = %s, placed_at = %s WHERE id = %s", (device, now, session_id))
+    program = sessionvms.program_of(connection, task.id, session_id)
+    joins = sessionvms.join(connection, task.wg_id, device, program, now)  # ADR-3028: the running VM it joins there
+    connection.execute(
+        "UPDATE hub.session SET device_id = %s, placed_at = %s, join_vm_id = %s WHERE id = %s",
+        (device, now, joins, session_id),
+    )
     access.decide_placed(connection, session_id, now, trigger=access.CHILD, effects=effects)
-    effects.hint(device, START_HINT, {"session_id": str(session_id)})
     found = parent if parent is not None else cast(str, parent_device(connection, session_id))  # an attempt has one
     effects.hint(UUID(found), RECONCILE_HINT, {})
     LOG.info("child_retry.placed session=%s device=%s", session_id, device)
+    _announce(connection, task, session_id, device, now=now, effects=effects)
+
+
+def _announce(
+    connection: Connection, task: TaskRow, session_id: UUID, device: UUID, *, now: datetime, effects: Effects
+) -> None:
+    """What follows once the access of a child placed on another device than its parent's is decided: the hint
+    `session.start` for its device, the `session` frame and the derivation of its task."""
+    effects.hint(device, START_HINT, {"session_id": str(session_id)})
     effects.org_frame(task.org_id, "session", rows.session_frame(connection, session_id))
     refresh_task(connection, task, now, HUB, effects)
+
+
+BEGIN_SQL = (
+    "SELECT s.state, s.device_id, EXISTS (SELECT 1 FROM hub.session_access a WHERE a.session_id = s.id)"
+    " FROM hub.session s WHERE s.id = %s"
+)
+"""The state and device of a child whose start was left for after its registration's answer, and whether the hub has
+decided its access meanwhile (`begin`)."""
+
+
+def begin(connection: Connection, session_id: UUID, now: datetime, effects: Effects) -> None:
+    """What the registration of a `subagent.request` left for right after its answer (ADR-1191 section 4,
+    `agent_hub.operations.children.create_child`) for a first child placed on another device than its parent's: the hub
+    decides its model access and announces it (`_announce`). Called by the notification worker and its job
+    (`agent_hub.models.pending.decide`), whose open row keeps the child out of its device's state until this
+    transaction commits (`agent_hub.device.state.LIVE_SQL`), so no device starts a child without its order. The task
+    row is locked first, after the global audit lock (`lock_task`), as every writer of the task's sessions does, so the
+    state read here holds until the commit. A child that is stopped or ended meanwhile gets no decision: nothing starts
+    it. An order another decision recorded meanwhile (its device connected anew, `access.adopt`) stays."""
+    [(task_id,)] = connection.execute("SELECT task_id FROM hub.session WHERE id = %s", (session_id,)).fetchall()
+    task = cast(TaskRow, lock_task(connection, task_id))
+    [(state, device, decided)] = connection.execute(BEGIN_SQL, (session_id,)).fetchall()
+    if state != "requested" or device is None:
+        return
+    if not decided:
+        access.decide_placed(connection, session_id, now, trigger=access.CHILD, effects=effects)
+    _announce(connection, task, session_id, UUID(str(device)), now=now, effects=effects)

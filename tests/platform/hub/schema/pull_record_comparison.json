@@ -12,7 +12,8 @@
     ["reason", "text"],
     ["old_base", "text"],
     ["new_base", "text"],
-    ["at", "timestamp with time zone"]
+    ["at", "timestamp with time zone"],
+    ["kept_base", "text"]
   ],
   "primary_key": ["record_id", "head_sha"],
   "unique": [
@@ -41,13 +42,15 @@
     "reason": "own_change",
     "old_base": null,
     "new_base": null,
-    "at": {"time": "now"}
+    "at": {"time": "now"},
+    "kept_base": "cccccccccccccccccccccccccccccccccccccccc"
   },
   "notes": {
     "columns": [
       "one comparison of a new head of a pull request with the head a review record names, per run: what proved that the",
       "new head only takes the base branch in (a pull request outside the core repositories by its row, `pull_id`), or why the review lapsed; SHAs and codes only, no file name and no content",
-      "(ADR-2930, migration 20261226150000_review_carry)"
+      "(ADR-2930, migration 20261226150000_review_carry); `kept_base` (ADR-3099, migration",
+      "20261227142100_comparison_kept_base): the tip of the base branch it read, where that branch was never changed"
     ],
     "plaintext_allowed": [
       "the row ID of a listed core repository (`hub.core_repo`), as every table of ADR-1137"

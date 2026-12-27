@@ -1,5 +1,5 @@
 -- 20261227164000_subscription_owner_address: no subscription record without its sealed e-mail address
--- requires: 20261226100834_orchestrator_mission_history
+-- requires: 20261227125214_credential_update_history
 --
 -- ADR-1892 section 6e. `address` is the e-mail address of a subscription record of either agent program, sealed under
 -- the owner's credential key of the epoch `address_epoch` (04-crypto.md section 4.4d); the hub cannot read it.
@@ -11,11 +11,11 @@
 -- The previous hub code runs on this schema with one exception, which is this migration's purpose: it cannot create a
 -- subscription record any more. Its updates of stored records keep working.
 --
--- The history triggers leave the sealed address out, as they leave out the ciphertext of a secret. They are replaced
--- in this file's transaction after the marks are set, so the marks write no history.
+-- The history triggers of a secret leave the sealed address out, as they leave out its ciphertext. They are replaced in
+-- this file's transaction after the marks are set, so the marks write no history.
 
-DROP TRIGGER credential_history_rules ON hub.credential;
 DROP TRIGGER credential_history ON hub.credential;
+DROP TRIGGER credential_history_updates ON hub.credential;
 
 ALTER TABLE hub.credential
   ADD COLUMN address text NULL CHECK (address IS NULL OR length(address) = 496),
@@ -50,16 +50,15 @@ CREATE TRIGGER credential_address BEFORE INSERT OR UPDATE ON hub.credential
   FOR EACH ROW WHEN (NEW.address_legacy) EXECUTE FUNCTION hub.credential_address();
 ALTER TABLE hub.credential ENABLE ALWAYS TRIGGER credential_address;
 
-CREATE TRIGGER credential_history_rules BEFORE UPDATE OR DELETE ON hub.credential
-  FOR EACH ROW
-  WHEN (OLD.kind IN ('orchestrator_instructions', 'orchestrator_mission', 'orchestrator_repositories',
-    'orchestrator_state', 'personal_rules'))
-  EXECUTE FUNCTION hub.keep_row('owner', 'owner_id', 'id', 'record_digest', '', '');
-CREATE TRIGGER credential_history BEFORE UPDATE OR DELETE ON hub.credential
+CREATE TRIGGER credential_history BEFORE DELETE ON hub.credential
   FOR EACH ROW
   WHEN (OLD.kind NOT IN ('orchestrator_instructions', 'orchestrator_mission', 'orchestrator_repositories',
     'orchestrator_state', 'personal_rules'))
   EXECUTE FUNCTION hub.keep_row('owner', 'owner_id', 'id', 'address,ct,record_digest', '', '');
+CREATE TRIGGER credential_history_updates AFTER UPDATE ON hub.credential
+  REFERENCING OLD TABLE AS old_records NEW TABLE AS new_records FOR EACH STATEMENT
+  EXECUTE FUNCTION hub.keep_credential_updates('address,ct,record_digest',
+    'orchestrator_instructions,orchestrator_mission,orchestrator_repositories,orchestrator_state,personal_rules');
 
 ALTER TABLE hub.subscription_need DROP CONSTRAINT subscription_need_cause_check;
 ALTER TABLE hub.subscription_need ADD CONSTRAINT subscription_need_cause_check

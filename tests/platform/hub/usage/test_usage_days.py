@@ -122,16 +122,13 @@ def _gone(mark: Mark | None, query: Query) -> Gone:
     return found
 
 
-def _prepared(mark: Mark | None, query: Query, older: bool) -> bool:
-    """Whether a bounded read says that nothing is missing (`usagedays.WHOLE`): of what it leaves out only the time
-    before the past the job has to sum counts for nothing, as long as the asker has no use there (`older`)."""
+def _prepared(mark: Mark | None, query: Query, missed: bool) -> bool:
+    """Whether a bounded read says that nothing is missing (`usagedays.WHOLE`): the time before the summed hours counts
+    only when the answer lacks use there (`missed`, `Use.missed`)."""
     gone = _gone(mark, query)
     if mark is None:
         return not gone
-    folded_from, _folded_to, goal = mark
-    summed = max(goal, query.since) >= min(folded_from, _cut(query))
-    after = any(first >= folded_from for first, _next in gone)
-    return summed and not older and not after
+    return not missed and not any(first >= mark[0] for first, _next in gone)
 
 
 def _lacks(gone: Gone) -> dict[str, list[datetime]]:
@@ -331,19 +328,27 @@ class Use:
         missing."""
         source = usagedays.SUBSCRIPTION_USAGE if org is None else usagedays.TOKEN_USAGE
         mark: Any = connection.execute(MARK, (source.name,)).fetchone()
-        older = False
-        if mark is not None:
-            whose: tuple[Any, ...] = (org,)
-            asked = "hub.token_usage u WHERE u.org_id = %s"
-            if org is None:
-                whose = [*self.listed.own, *self.listed.shared], self.caller
-                asked = "hub.subscription_usage u WHERE (u.credential_id = ANY(%s) OR u.user_id = %s)"
-            found = connection.execute(
-                f"SELECT EXISTS (SELECT 1 FROM {asked} AND u.slot >= %s AND u.slot < %s)",
-                (*whose, query.since, min(mark[2], _cut(query))),
-            ).fetchone()
-            older = found == (True,)
-        return _gone(mark, query), _prepared(mark, query, older)
+        missed = mark is not None and self.missed(connection, query, mark[0], org)
+        return _gone(mark, query), _prepared(mark, query, missed)
+
+    def missed(self, connection: Connection, query: Query, summed: datetime, org: UUID | None = None) -> bool:
+        """Whether the span holds use before `summed` that counts in the answer of an organization, or of the caller:
+        every row of the caller's records and by the caller, and of a shared one those of its workspace organizations
+        (ADR-896 section 2)."""
+        whose: tuple[Any, ...] = (org,)
+        asked = "hub.token_usage u WHERE u.org_id = %s"
+        if org is None:
+            pairs = [(record, of) for record, orgs in self.listed.shared.items() for of in orgs]
+            whose = list(self.listed.own), self.caller, [record for record, _of in pairs], [of for _record, of in pairs]
+            asked = (
+                "hub.subscription_usage u WHERE (u.credential_id = ANY(%s) OR u.user_id = %s OR EXISTS (SELECT 1"
+                " FROM unnest(%s::uuid[], %s::uuid[]) AS p(id, org) WHERE p.id = u.credential_id AND p.org = u.org_id))"
+            )
+        found = connection.execute(
+            f"SELECT EXISTS (SELECT 1 FROM {asked} AND u.slot >= %s AND u.slot < %s)",
+            (*whose, query.since, min(summed, _cut(query))),
+        ).fetchone()
+        return found == (True,)
 
     def equal(
         self,
@@ -507,6 +512,68 @@ def test_use_written_long_after_its_time_is_summed_and_read_by_no_request(
         [(folded_from, _folded_to, fill_to)] = meter.rows(MARK, source.name)
         assert folded_from == fill_to == usagedays.hour_of(old)
     assert use.equal(spans=[*spans, *use.spans()])
+
+
+def _bounded(meter: Meter, use: Use, org: UUID | None) -> bytes:
+    """The bounded answer of an organization, or of the caller, over a span that begins before all use."""
+    query = Query(hours.hour_of(FIRST - 30 * HOUR, 0), NOW, 0, NOW, partial=True)
+    with transaction(meter.hub.pool) as connection:
+        if org is not None:
+            return tokens.answer(connection, org, query)
+        return _written(hours.answer(connection, use.caller, query))
+
+
+def _until_summed(meter: Meter, use: Use, org: UUID | None) -> list[bytes]:
+    """The same answer now, after each step of the job on its past, and once nothing is left."""
+    found = [_bounded(meter, use, org)]
+    source = usagedays.SUBSCRIPTION_USAGE if org is None else usagedays.TOKEN_USAGE
+    while _step(meter, source):
+        found.append(_bounded(meter, use, org))
+    assert len(found) > 2, "the job had no past to sum"
+    return found
+
+
+def test_late_use_of_another_organization_changes_nothing_in_an_answer(meter: Meter, use: Use) -> None:
+    """ADR-896 section 2: use a reader does not see leaves the bounded answer the same, byte for byte - when it is
+    written, while the job sums down to it and after that. It lies on subscriptions the reader's organization shares
+    (`one`) or that serve none of the reader's organizations (`none`), and before the past the job has summed."""
+    use.write(200)
+    _all(meter)
+    _view, _workspace, _both, one, none, _unlisted = use.records
+    before = _bounded(meter, use, None), _bounded(meter, use, use.org)
+    assert [json.loads(answer)["prepared"] for answer in before] == [True, True]
+    old = FIRST - 28 * HOUR
+    for record in (one, none):
+        meter.execute(USAGE_WRITE, *use.usage_row(old, record=record, org=use.other_org, person=use.owner))
+    meter.execute(USAGE_WRITE, *use.usage_row(old, record=none, org=use.org, person=use.owner))
+    meter.execute(TOKEN_WRITE, *use.token_row(old, org=use.other_org, person=use.owner))
+    assert set(_until_summed(meter, use, None)) == {before[0]}
+    assert set(_until_summed(meter, use, use.org)) == {before[1]}
+
+
+@pytest.mark.parametrize("whose", ["organization", "caller", "record"])
+def test_late_use_a_reader_sees_is_named_missing_until_it_is_summed(meter: Meter, use: Use, whose: str) -> None:
+    """The other side of the same rule: late use by the reader's organization on a shared subscription, by the reader
+    for another organization, and by another organization on the reader's own subscription each counts in the answer."""
+    use.write(200)
+    _all(meter)
+    view, _workspace, _both, one, _none, _unlisted = use.records
+    fields: dict[str, Any] = {
+        "organization": {"record": one, "org": use.org, "person": use.owner},
+        "caller": {"record": one, "org": use.other_org, "person": use.caller},
+        "record": {"record": view, "org": use.other_org, "person": use.owner},
+    }[whose]
+    answers: list[tuple[UUID | None, dict[str, Any]]] = [(None, json.loads(_bounded(meter, use, None)))]
+    meter.execute(USAGE_WRITE, *use.usage_row(FIRST - 28 * HOUR, **fields))
+    if whose == "organization":  # the chart of the workspace
+        answers.append((use.org, json.loads(_bounded(meter, use, use.org))))
+        meter.execute(TOKEN_WRITE, *use.token_row(FIRST - 28 * HOUR, person=use.owner))
+    for org, before in answers:
+        *missing, whole = [json.loads(answer) for answer in _until_summed(meter, use, org)]
+        assert before["prepared"] is True
+        assert missing == [{**before, "prepared": False}] * len(missing)
+        assert whole["prepared"] is True
+        assert sum(hour["tokens"] for hour in whole["hours"]) == sum(hour["tokens"] for hour in before["hours"]) + 13
 
 
 def test_the_first_start_passes_over_the_weeks_before_the_use(meter: Meter, use: Use) -> None:
@@ -889,7 +956,9 @@ def test_a_request_beside_the_job_reads_one_moment(meter: Meter, use: Use) -> No
             assert usagedays.hour_of(first) == goal
             while True:
                 mark = folded_from, folded_to, goal
-                state = _gone(mark, query), _prepared(mark, query, older=False)
+                of = use.org if source is usagedays.TOKEN_USAGE else None
+                missed = use.missed(connection, query, folded_from, of)
+                state = _gone(mark, query), _prepared(mark, query, missed)
                 if source is usagedays.TOKEN_USAGE:
                     org_states.append(_written(_org_reference(connection, use.org, query, state)))
                 else:
