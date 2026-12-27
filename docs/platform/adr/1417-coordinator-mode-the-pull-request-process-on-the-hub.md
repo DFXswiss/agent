@@ -12,6 +12,7 @@ Amended by the addendum of 2026-12-22 ("No job for a head without change"): a he
 Amended by the addendum of 2026-12-24 ("An early stop no job continues"): a task the machine drives no open pull request with a change for has the turn rules of a task without the mode, and an early stop before the first job since a person's instruction is continued.
 Amended by [ADR-3486](3486-every-pull-request-of-a-task-is-driven-in-parallel.md) (2026-12-27): while the hub leads, Review 1 of a finished head is the first job, and the jobs of a task's pull requests are given in parallel; the bound of one job at a time holds per pull request.
 Amended by the addendum of 2026-12-27 ("A session leaves the mode on"): a session never switches the mode off while its task has an open pull request.
+Amended on 2026-12-27 by [ADR-3478](3478-review-1-then-the-light-checks-then-the-heavy-runs.md): Review 2 waits for the light checks of the head, and missing rows of the heavy runs give the job `fix_checks` only after a Review 1 without a defect.
 Amended on 2026-12-27 by [ADR-2930](2930-a-review-stays-valid-when-the-head-only-takes-develop-in.md): a head the hub carried a review record over to gets no review job of that run, also after a conflict in nothing but CSV files.
 Amended on 2026-12-27 by [ADR-3364](3364-a-job-nobody-works-on-is-ordered-again.md): while the hub leads, a conflict, fix or `ask` job nobody works on is ordered again without an end, so `asked` is no last step.
 
@@ -104,7 +105,7 @@ The steps, in the order of today's process:
     No new head within `FIX_WAIT` after the job asks the person (`no_push`).
     Amended by [ADR-2911](2911-sessions-ask-nothing-open-steps-for-a-person.md) decision 9: the job `ask` asks nobody, and `no_push` waits while work on the pull request goes on.
 - Step: `checks`
-  - The hub: both reviews of the head are clean and its checks are pending or not started; after `CHECKS_WAIT` it asks the person (`checks`).
+  - The hub: both reviews of the head are clean - since ADR-3478 Review 1 alone - and its checks are pending or not started; after `CHECKS_WAIT` it asks the person (`checks`).
     The checks of the head are those auto-merge judges (`hub.core_pull_facts`, ADR-1316 P5), taken only while auto-merge itself may decide on them (`hubfacts.fresh`).
     `fix_checks` comes only for a red check of the head (`red_checks`, the A38 verdicts left out), `closing` only when every check ran and passed (`checks`) and the light checks of the trusted lifecycle have a run (`light_missing` false); everything else waits.
     The raw rollup `hub.core_pull.ci`, which counts the cancellers' skipped runs, never decides.
@@ -525,7 +526,7 @@ Everything below holds only while the switch `hub_leads_pulls` (`src/agent_hub/f
   The job `quick_checks` that came before it here is gone since [ADR-3486](3486-every-pull-request-of-a-task-is-driven-in-parallel.md).
 - **To-dos and hints never hold a step.**
   Every review and closing job says that nothing is pushed to a head with a clean Review 1 and that to-dos and hints go into a later pull request (`texts.LEADS`).
-  Review 2 of such a head is ordered also while the session's turn runs, and the session gets it at once (ADR-3486).
+  Review 2 of such a head is ordered also while the session's turn runs, once its light checks are green (ADR-3478), and the session gets it at once (ADR-3486).
 - **A conflict is ordered at once**, without the wait for auto-fix or for the list of files, also while the turn runs.
   Auto-fix (ADR-1088) leaves a pull request the machine leads to it.
   It takes the place of the head's own job that no session got yet; when the conflict ends without a new head, that job comes again (`machine._overtakes`, `_withdrawn`).

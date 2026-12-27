@@ -86,6 +86,7 @@ import psycopg
 from agent_hub import personwaits
 from agent_hub.autofix import store as autofix
 from agent_hub.automerge import hubfacts, reads
+from agent_hub.automerge.rules import checks
 from agent_hub.crypto.encoding import parse_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.features import (
@@ -294,19 +295,24 @@ def checks_of(found: dict[str, Any] | None, triage: bool = False) -> str:
     (`light_missing` false); everything else - pending checks, missing, stale or unread facts - is `pending`.
     With `triage` (the switch `coordinator_check_triage`, ADR-1467) `red_checks` and `checks` are those of the fact
     `triage`, which leaves out the failures of an older head on this head, where the build wrote it; a red head whose
-    re-run waits for a workflow run still going (`going`) is `pending`."""
+    re-run waits for a workflow run still going (`going`) is `pending`.
+    The check of the rows of the heavy runs is no light check (`rules.checks.LIGHT_ALONE`, ADR-3478): the head is judged
+    without it, and `machine.ROWS_OPEN` where every other check passed and that one is not green."""
     if found is None:
         return "pending"
     judged = found.get("triage") if triage else None
+    alone = found.get(checks.LIGHT_ALONE)
     if isinstance(judged, dict):
         # a red run that waits for its workflow run to end before its re-run is no red head yet (`going`, ADR-1467)
         red, state = judged.get("red") is True and judged.get("going") is not True, judged.get("checks")
+    elif isinstance(alone, dict):
+        red, state = alone.get("red") is True, alone.get("checks")
     else:
         red, state = found.get("red_checks") is True, found.get("checks")
     if red is True:
         return "failure"
     if state == "success" and found.get("light_missing") is False:
-        return "success"
+        return "success" if alone is None else machine.ROWS_OPEN
     return "pending"
 
 
@@ -1083,6 +1089,7 @@ def _facts_of(
         private=private,
         mergeable=merge,
         ci=ci,
+        rows_open=kept is not None and kept.get(checks.LIGHT_ALONE) is not None,
         review1=reviews.get(1),
         review2=reviews.get(2),
         turn_ended=turn_ended,
@@ -1292,7 +1299,7 @@ def wait_of(
     if isinstance(judged, dict):
         state, going = judged.get("checks"), judged.get("going") is True
     else:
-        state, going = kept.get("checks"), False
+        state, going = (kept.get(checks.LIGHT_ALONE) or kept).get("checks"), False
     if state == "failure" and not going:
         return machine.CHECKS_HELD, None, ()
     return machine.CHECKS_PENDING, None, ()

@@ -37,6 +37,7 @@ The order of the steps is today's process of the harness rules, moved unchanged 
    counts only when it is of that model (`store.reviews_of`: a newest record of another model leaves the head without
    a Review 2, no older one stands in for it, ADR-1153 decision 3); a
    record whose model the reader has not read yet holds the decision (`Facts.review2_unread`).
+   Review 2 comes only after the light checks ("Review 2 waits for the light checks" below).
 6. Both clean: the checks of the head as auto-merge judges them (`store.checks_of`). `success` - the job `closing` once
    per head, then `done`; `failure` - the job `fix_checks`; still pending or none - `checks`, and `asked` after
    `CHECKS_WAIT`. With the triage of ADR-1467 (`Facts.rerun`, the switch `coordinator_check_triage`): a failure whose
@@ -51,6 +52,15 @@ head before Review 2 ends the wait for the reviews (`_red`) - while Review 1 has
 and the session ends its review subagent, which the hub cannot stop. Only the head's first `review_1` job names the
 light checks (`State.lit`), and a review whose subagent a `rerun` or `fix_checks` job left running is waited for again
 from the start of its wait, never ordered a second time (`State.running`); the job `rerun` names it.
+
+**Review 2 waits for the light checks** (ADR-3478): after a clean Review 1 the machine orders no Review 2 while the
+light checks of the head have no result (`_light_open`); it waits in `checks` as in point 6, at most `CHECKS_WAIT`. A
+red light check gives the job of point 6 instead of Review 2, and so do missing rows of the heavy runs once every light
+check passed (`ROWS_OPEN`): the job is then `fix_checks`, whose step 1c starts the runs, and their rows make a new head.
+Missing rows never come before Review 1 or the fix of its findings (`_ends_wait`). A Review 2 that has its job keeps it.
+Three heads do not wait, because nothing would end the wait: a fork's whose light checks nobody started; one whose
+checks are held without a red or running one (`checks_held`), unless its rows are open; and, by review comments, a
+draft that gets its label `ci` only with the job `review_2`.
 
 Every wait counts from the delivery of the job that started its step (`_began`).
 
@@ -197,10 +207,10 @@ decision is the one above):
   order auto-fix gave before still stands (`Facts.fix_open`) the machine waits for it (`_repaired`).
 - A conflict takes the place of the head's own job no session got yet (`_overtakes`, `_withdrawn`).
 - A conflict is ordered as soon as it is known: without the wait for auto-fix or for the list of files, also while the
-  session's turn runs and after the machine asked the person for a reason a new head settles (`_urgent`, `_asked_out`);
-  the store puts it ahead of the task's other jobs. Review 2 of a head with a clean Review 1 is ordered while the turn
-  runs, too: the session has nothing to push to that head (DFXswiss/agent#2488 stood still for hours that way).
-- A red check of the head ends the wait for Review 2 also without the light checks on push (`_light_red`).
+  session's turn runs and after the machine asked the person for a reason a new head settles (`_urgent`, `_asked_out`).
+  Review 2 of a head with a clean Review 1 and green light checks is ordered while the turn runs, too: the session has
+  nothing to push to that head (DFXswiss/agent#2488 stood still for hours that way).
+- A red light check of the head ends the wait for Review 1 also without the light checks on push (`_ends_wait`).
 - A light run that only its time limit ended (`Facts.timed_out`) is started once more by the hub after a clean Review 1
   (`agent_hub.prflow.plan`): the machine waits `RERUN_WAIT` for it before it orders a fix (`State.limited`).
 - A pull request the hub keeps as waiting for a person (`Facts.held`) gets no new job.
@@ -269,6 +279,9 @@ REASONS = (ROUNDS_REASON, NO_VERDICT, NO_PUSH, CHECKS_REASON)
 """Why the machine stopped at the head (`Order.reason` of the job `ask`)."""
 NO_DEFECT, DEFECTS, INVALID = "no_defect", "defects", "invalid"
 CHECKS_PENDING, CHECKS_HELD, LIGHT_MISSING = "checks_pending", "checks_held", "light_missing"
+ROWS_OPEN = "rows_open"
+"""`Facts.ci` of a head whose every light check passed while the check of the rows of its heavy runs is not green
+(`agent_hub.automerge.rules.checks.HEAVY_ROWS`, ADR-3478)."""
 FORK_HEAD = "fork_head"
 AUTO_FIX, CONFLICT_LIST, RERUN_PENDING, TURN_OPEN = "auto_fix", "conflict_list", "rerun_pending", "turn_open"
 NO_CHANGE_YET = "no_change_yet"
@@ -583,6 +596,9 @@ class Facts:
     `agent_hub.pulls.review_carry.pending`)."""
     carry_on: bool = False
     """The switch `coordinator_review_carry` is on: only then does a judgement `carried` count (ADR-1468)."""
+    rows_open: bool = False
+    """The check of the rows of the heavy runs is on the head and not green, whatever the light checks say
+    (`checks.LIGHT_ALONE`, ADR-3478)."""
     light_ran: bool = False
     """The light checks of the trusted lifecycle have a run on the head (`light_missing` false in auto-merge's facts of
     the head)."""
@@ -1335,16 +1351,18 @@ def _observed(facts: Facts, state: State, now: datetime) -> State:
 
 def _urgent(facts: Facts, state: State) -> bool:
     """While the hub leads, a job the machine orders although the session's turn runs (module docstring, "The hub
-    leads"): a conflict that has no job yet, and Review 2 of a head whose own Review 1 is clean, outside the steps
-    whose job is still compared (`HELD_STEPS`). The session gets the review at once and the conflict when its turn ends
-    (`Order.parked`); a new head drops it."""
+    leads"): a conflict that has no job yet, and Review 2 of a head whose own Review 1 is clean and whose light checks
+    it no longer waits for (`_light_open`), outside the steps whose job is still compared (`HELD_STEPS`). The session
+    gets the review at once and the conflict when its turn ends (`Order.parked`); a new head drops it."""
     if not facts.leads:
         return False
     if facts.mergeable == "conflict":
         return not _fixing(state, CONFLICT) and (state.step != ASKED or _asked_out(facts, state))
     clean = facts.review1 is not None and facts.review1.result == NO_DEFECT
     first = facts.review2 is None and state.step not in HELD_STEPS | {REVIEW_2} and state.running is None
-    return clean and first and _merge_open(facts)
+    if not (clean and first and _merge_open(facts)):
+        return False
+    return not _light_open(facts, state, {1: facts.review1, 2: None})
 
 
 def _overtakes(facts: Facts, state: State) -> bool:
@@ -1612,10 +1630,32 @@ def _head(facts: Facts, state: State, now: datetime, make_id: MakeId) -> State:
         return back
     state, reviews = _reviews_of(facts, state, now)
     review2 = reviews[2]
-    # while the hub leads, a red check never waits for Review 2 either, whoever started the light checks
-    if (facts.light or facts.leads) and facts.ci == "failure" and (review2 is None or review2.result == INVALID):
+    if _ends_wait(facts, reviews[1]) and (review2 is None or review2.result == INVALID):
         return _light_red(facts, state, now, make_id, reviews[1])
     return _reviewed(facts, state, now, make_id, reviews)
+
+
+def _ends_wait(facts: Facts, review1: Review | None) -> bool:
+    """The checks of the head end its wait for the reviews (module docstring, "Review 2 waits for the light checks"):
+    a red light check once Review 1 has no defect, with the light checks on push (ADR-1478) or while the hub leads
+    also before; missing rows of the heavy runs only after that Review 1, since no heavy run starts before it."""
+    clean = review1 is not None and review1.result == NO_DEFECT
+    if facts.ci == ROWS_OPEN:
+        return clean
+    return facts.ci == "failure" and (clean or bool(facts.light) or facts.leads)
+
+
+def _light_open(facts: Facts, state: State, reviews: Mapping[int, Review | None]) -> bool:
+    """Review 2 of the head has no job yet and waits for the light checks (module docstring, "Review 2 waits for the
+    light checks")."""
+    if facts.ci != "pending" or state.step == REVIEW_2 or state.running == 2 or facts.wait[0] == FORK_HEAD:
+        return False
+    if facts.wait[0] == CHECKS_HELD:
+        return facts.rows_open
+    first = reviews[1]
+    own = first is not None and first.carried_from is None
+    # by review comments the label `ci` of the job `review_2` starts the checks of a draft that lacks it (ADR-902)
+    return facts.records or facts.light_ran or not own or not facts.draft or facts.labelled
 
 
 def _without_change(facts: Facts, state: State, now: datetime) -> bool:
@@ -1631,10 +1671,13 @@ def _reviewed(facts: Facts, state: State, now: datetime, make_id: MakeId, review
     the head counts (`_reviews_of`)."""
     for run in (1, 2):
         review = reviews[run]
-        if review is None and (_awaits_carry(facts, state, run, now) or _awaits_reviewed(facts, state, reviews, now)):
+        # a Review 2 of the head whose model the reader has not read yet: no job on unread data
+        unread = run == 2 and facts.review2_unread
+        awaited = _awaits_carry(facts, state, run, now) or _awaits_reviewed(facts, state, reviews, now)
+        if review is None and (unread or awaited):
             return state
-        if run == 2 and review is None and facts.review2_unread:
-            return state  # a Review 2 of the head whose model the reader has not read yet: no job on unread data
+        if run == 2 and (review is None or review.result == INVALID) and _light_open(facts, state, reviews):
+            return _checking(facts, state, now, make_id)
         if review is None or review.result == INVALID:
             return _review(facts, state, run, now, make_id, reviews=reviews)
         if review.result == DEFECTS:
@@ -2064,7 +2107,7 @@ def _checks(facts: Facts, state: State, now: datetime, make_id: MakeId, reviews:
         if hub:
             closing = _recorded(closing, CLOSING_COMMENT, now, make_id, **named)
         return replace(closing, closed_head=True)
-    if facts.ci == "failure":
+    if facts.ci in ("failure", ROWS_OPEN):
         return _red(facts, state, now, make_id)
     return _checking(facts, state, now, make_id)
 
