@@ -59,7 +59,10 @@ export function DeviceResources({ device }: { readonly device: FleetDevice }) {
           VMs promised, the VMs queued, no free memory reported), failing starts their count, window and placement, a device state other
           than active whether it waits for certification or was decertified */}
       <StateReasons status={device.status} device={device} />
-      <dl className="grid min-w-0 grid-cols-2 gap-2 sm:grid-cols-4">
+      {/* five columns on a wide screen, so the values of the sample with a second line (load, CPU, memory, disk and
+          reachability) share the first row and the one-line ones the second: two rows instead of three (the calm-page
+          height C2 of ADR-796) */}
+      <dl className="grid min-w-0 grid-cols-2 gap-2 sm:grid-cols-4 lg:grid-cols-5">
         <Metric label={t('platform-fleet.col.load')} testId="platform-fleet.device.load">
           {load === null ? (
             t('platform-fleet.value.unknown')
@@ -125,13 +128,6 @@ export function DeviceResources({ device }: { readonly device: FleetDevice }) {
             </span>
           </HostValue>
         </Metric>
-        <Metric label={t('platform-fleet.measured')} testId="platform-fleet.device.measured">
-          {latest === null ? (
-            t('platform-fleet.value.unknown')
-          ) : (
-            <TimeLabel at={Date.parse(latest.ts)} testId="platform-fleet.device.measured.time" />
-          )}
-        </Metric>
         {/* a value of the newest sample, not a second state (the state's reason `not_reachable` says it as well): red
             while current, greyed as the last report once the sample is old or the device is offline */}
         <Metric label={t('platform-fleet.reachability')} testId="platform-fleet.device.reachable">
@@ -150,6 +146,13 @@ export function DeviceResources({ device }: { readonly device: FleetDevice }) {
                 </span>
               </HostValue>
             </span>
+          )}
+        </Metric>
+        <Metric label={t('platform-fleet.measured')} testId="platform-fleet.device.measured">
+          {latest === null ? (
+            t('platform-fleet.value.unknown')
+          ) : (
+            <TimeLabel at={Date.parse(latest.ts)} testId="platform-fleet.device.measured.time" />
           )}
         </Metric>
         {/* the sizes of the hardware, as the runner reported them */}
