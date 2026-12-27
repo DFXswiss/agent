@@ -285,7 +285,8 @@ def test_a_grant_the_hub_did_not_answer_is_posted_again_and_a_refused_one_ends(s
         made.hub.away, made.hub.refuse = False, True
         await made.relay.run_pass(listing(run_entry()))
         assert len(made.hub.posted) == 1
-        assert await rows(store_dsn) == [(PLACEMENT, 0, True)]
+        # reserved in the first pass: the hub may have stored the grant without an answer, so it was served already
+        assert await rows(store_dsn) == [(PLACEMENT, 100, True)]
         assert made.relay.book.sessions() == []
         made.hub.answer = "x"  # no answer in form stores nothing
         await made.relay.run_pass(listing(run_entry(OTHER)))
