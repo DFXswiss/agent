@@ -596,6 +596,23 @@ def test_only_the_sessions_own_account_and_a_few_screens_are_taken(served: Serve
         screen.close()
 
 
+def test_a_connection_without_a_handshake_holds_a_place_and_ends_with_the_socket(served: Served) -> None:
+    halves = []
+    for _ in range(codex_terminal.MAX_CLIENTS + 1):
+        connection = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        connection.settimeout(5)
+        connection.connect(served.path)
+        halves.append(connection)
+    assert halves.pop().recv(1) == b""  # no place is left
+    assert served.endpoint.tap.clients == []
+    served.endpoint.close()
+    for connection in halves:
+        with contextlib.suppress(ConnectionResetError):
+            assert connection.recv(1) == b""
+        connection.close()
+    wait_for(lambda: served.endpoint._served == set())
+
+
 def test_the_kernel_names_the_peers_account(monkeypatch: pytest.MonkeyPatch) -> None:
     left, right = socket.socketpair()
     if hasattr(socket, "SO_PEERCRED"):

@@ -21,7 +21,7 @@ The client is a screen and a keyboard, never a second driver of the program:
 
 Bounds: a line for the guest keeps the guest's own bound; a line for a client is at most ``MAX_CLIENT_LINE``; a client
 that does not read ``MAX_PENDING`` bytes is disconnected and never holds the session up; at most ``MAX_CLIENTS``
-clients.
+connections, one that has not finished its handshake included.
 """
 
 from __future__ import annotations
@@ -500,6 +500,9 @@ class Endpoint:
     peer_uid: Callable[[socket.socket], int] = lambda connection: _peer_uid(connection)
     _server: socket.socket | None = field(default=None, init=False)
     _number: int = field(default=0, init=False)
+    _served: set[Client] = field(default_factory=set, init=False)
+    """The connections that hold one of the ``MAX_CLIENTS`` places, from their acceptance on: one that never finishes
+    its handshake counts as well."""
     _closed: bool = field(default=False, init=False)
 
     def open(self) -> None:
@@ -528,7 +531,7 @@ class Endpoint:
             server.close()
             with contextlib.suppress(OSError):
                 os.unlink(self.path)
-        for client in list(self.tap.clients):
+        for client in list(self._served):
             client.close()
 
     def _accept_loop(self, server: socket.socket) -> None:
@@ -544,11 +547,12 @@ class Endpoint:
                 known = self.peer_uid(connection) == self.uid
             except OSError:
                 known = False
-            if not known or len(self.tap.clients) >= MAX_CLIENTS:
+            if not known or len(self._served) >= MAX_CLIENTS:
                 connection.close()
                 continue
             self._number += 1
             client = Client(connection, self._number)
+            self._served.add(client)
             name = "agent-guest-terminal-client"
             threading.Thread(target=self._serve, args=(client,), name=name, daemon=True).start()
 
@@ -565,6 +569,7 @@ class Endpoint:
             self.tap.leave(client)
             client.close()
             client.connection.close()
+            self._served.discard(client)
 
     # -- the client's requests --------------------------------------------------------------------------------------
 
