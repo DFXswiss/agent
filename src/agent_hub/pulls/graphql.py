@@ -555,7 +555,8 @@ def _entry_texts(tree: Any) -> tuple[dict[str, str] | None, bool]:
 
 def parse_lists(answer: GraphQLAnswer, files: int, folders: Collection[int] = ()) -> tuple[ListText | None, ...]:
     """The contents of the blobs of a `lists_query` answer. `repository` must be present, as for `parse_page`. An ID of
-    something else (a directory) has no text; a blob GitHub answers null for is None: the next reconciliation names
+    something else (a directory) has no text, and one of `folders` that is no directory has no entries, as for the
+    scripts; a blob GitHub answers null for is None: the next reconciliation names
     the current one, and the other files are taken over. The same holds for the tree of a file in `folders`, and for a
     file or tree GitHub failed to read a part of: what is null then says nothing about the content."""
     repository = _get(answer.data, "repository")
@@ -574,7 +575,7 @@ def parse_lists(answer: GraphQLAnswer, files: int, folders: Collection[int] = ()
         text = _get(blob, "text")
         if text is not None and not isinstance(text, str):
             raise AnswerInvalid("text")
-        entries, cut = _entry_texts(tree)
+        entries, cut = _entry_texts(tree) if tree else ({}, False)  # empty: the fragment on a tree matched nothing
         cut = cut or bool(_get(blob, "isTruncated"))
         found.append(no_text if text is None or entries is None else ListText(text, cut, entries))
     return tuple(found)

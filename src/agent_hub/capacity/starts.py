@@ -1547,12 +1547,28 @@ def _unjudged_locked(
         (now + LEASE, disk_need, seq),
     )
     if held:
-        if now - _rollout(db, seq, created, now)[1] >= BACKSTOP:
-            answer = waited(source_max(db, device), disk_need, req.cpus, now - created, MOVING)
-            return _end(db, seq, MOVING, answer, now)
-        db.execute("UPDATE hub.work_start SET retry_at=%s,reason=%s WHERE seq=%s", (now + RETRY, MOVING, seq))
-        return {"state": "moving"}
+        return _held_move(db, device, req, seq=seq, created=created, disk_need=disk_need, now=now)
     return {"state": "waiting"}
+
+
+def _held_move(
+    db: room.Connection,
+    device: UUID,
+    req: Request,
+    *,
+    seq: int,
+    created: datetime,
+    disk_need: int,
+    now: datetime,
+) -> dict[str, Any]:
+    """The answer to a ticket whose task's release is still open: `moving`, with `rollout` like every wait, until the
+    backstop ends it. The caller holds the ticket's row."""
+    rollout, counted_from = _rollout(db, seq, created, now)
+    if now - counted_from >= BACKSTOP:
+        answer = waited(source_max(db, device), disk_need, req.cpus, now - created, MOVING)
+        return _end(db, seq, MOVING, answer, now)
+    db.execute("UPDATE hub.work_start SET retry_at=%s,reason=%s WHERE seq=%s", (now + RETRY, MOVING, seq))
+    return {"state": "moving", **rollout}
 
 
 RUN_PEEK = (
@@ -1762,7 +1778,7 @@ def _under_lock(
     )
 
 
-def _dispatch_legacy(  # noqa: PLR0911 - the built admission of kinds `work` and `ci`, unchanged
+def _dispatch_legacy(  # the built admission of kinds `work` and `ci`, unchanged
     db: room.Connection,
     device: UUID,
     req: Request,
@@ -1813,11 +1829,7 @@ def _dispatch_legacy(  # noqa: PLR0911 - the built admission of kinds `work` and
         (now + LEASE, disk_need, need, seq),
     )
     if held:
-        if now - _rollout(db, seq, created, now)[1] >= BACKSTOP:
-            answer = waited(source_max(db, device), disk_need, req.cpus, now - created, MOVING)
-            return _end(db, seq, MOVING, answer, now)
-        db.execute("UPDATE hub.work_start SET retry_at=%s,reason=%s WHERE seq=%s", (now + RETRY, MOVING, seq))
-        return {"state": "moving"}
+        return _held_move(db, device, req, seq=seq, created=created, disk_need=disk_need, now=now)
     if retry > now and not refused:
         return {"state": "waiting"}
     # While an older ticket of the same device is due (its retry time passed within the last interval and its runner
@@ -1920,7 +1932,7 @@ def _judged(
             seq,
         ),
     )
-    return {"state": result, **(rollout if result == "waiting" else {})}
+    return {"state": result, **rollout}
 
 
 ROLLOUT_SQL = (

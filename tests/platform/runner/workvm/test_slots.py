@@ -700,6 +700,60 @@ def test_a_stopped_vm_that_lima_did_not_delete_stays_and_its_release_says_so(one
     assert any("runner.workvm release_failed" in line for line in one_slot.logs)
 
 
+@pytest.mark.parametrize("why", ["renewed", "guarding", "guarded during the look"])
+def test_an_expired_vm_whose_slot_is_held_goes_only_as_it_still_is(
+    one_slot: World, monkeypatch: pytest.MonkeyPatch, why: str
+) -> None:
+    """Review 2 of #3254, the path without a mark (`parked_deleting`): the keep time was renewed during the pass, a
+    round of the network guard has not renewed it yet while the boundary holds again, or one did right after the store
+    read the row (Review 1 of #3330)."""
+
+    async def body(vms: WorkVms) -> list[str]:
+        vm = await parked(vms)
+        one_slot.now += timedelta(seconds=vms.deps.settings.keep_stopped_seconds)
+        found: list[str] = []
+        if why == "guarding":
+
+            async def round_of(_stopped: list[str], _removed: list[str]) -> None:
+                one_slot.boundary = True
+                found.extend(await vms.idle_pass())
+
+            vms._guard_all = round_of  # type: ignore[method-assign,assignment]
+            one_slot.boundary = False
+            await vms.guard_pass()
+        elif why == "guarded during the look":
+            get, looks = records.get, 0
+
+            async def read_before_the_round(db: Any, workvm_id: str) -> WorkVm | None:
+                nonlocal looks
+                looks += 1
+                old = await get(db, workvm_id)
+                if looks == 2:  # the look right before `parked_deleting`; the round is over when it answers
+                    vms.guard_rounds += 1
+                    await records.update(db, vm.id, expect=("stopped",), stopped_at=one_slot.now)
+                return old
+
+            monkeypatch.setattr(records, "get", read_before_the_round)
+            found = await vms.idle_pass()
+            assert looks >= 2
+        else:
+            holds = vms._boundary_holds
+
+            async def renewed() -> bool:
+                await records.update(vms.deps.db, vm.id, expect=("stopped",), stopped_at=one_slot.now)
+                return await holds()
+
+            vms._boundary_holds = renewed  # type: ignore[method-assign]
+            found = await vms.idle_pass()
+        assert vm.id not in vms.parked_deleting
+        return [workvm_id for workvm_id in found if workvm_id == vm.id]
+
+    changed = one_slot.run(body)
+    assert not any(name == "delete" for name, _ in one_slot.calls)
+    assert by_task(one_slot)[TASK]["state"] == "stopped"
+    assert changed == []
+
+
 def test_a_short_disk_quota_does_not_loop_on_a_stopped_vm_that_lima_keeps(world: World) -> None:
     """The disk room is short and the oldest stopped VM's slot is held by another VM while Lima fails to delete it:
     it stays stopped, and the waiting request asks Lima again only at its next wake, not in a tight loop (Review 1 of
