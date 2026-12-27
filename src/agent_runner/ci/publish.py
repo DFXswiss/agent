@@ -57,6 +57,7 @@ from urllib.parse import urlsplit
 import httpx
 
 from agent_runner.ci.build import REVISION_LABEL, SHA
+from agent_runner.httpshare import Client
 
 MANIFEST_MAX = 4 * 1024**2
 OCI_MANIFEST = "application/vnd.oci.image.manifest.v1+json"
@@ -331,7 +332,7 @@ class Publisher:
     """Image -> bearer token and until when it is used (memory only)."""
 
     def _client(self) -> httpx.Client:
-        return httpx.Client(transport=self.transport, timeout=self.timeout, follow_redirects=False)
+        return Client(transport=self.transport, timeout=self.timeout, follow_redirects=False)
 
     def _url(self, image: str, rest: str) -> str:
         return f"https://{self.host}/v2/{image}/{rest}"
