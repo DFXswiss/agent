@@ -5567,7 +5567,8 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     and for the base's `review2_model` the hub put in place of a request's preferred Review 2 model it cannot use (ADR-1882 amendment of 2026-12-23: kept as `session.requested_model`, required like the request's own, and the child's runner runs it, ADR-818 §5 amendment of 2026-12-23),
     never for the executor model or a role model the hub chose (a preference, `access.REQUIRED_MODEL`, ADR-1012 §4);
     else, for a child whose parent runs on another device, the model its parent runs on, not required (ADR-631 §7); else the owner's default;
-    KONZEPT E-65, ADR-641 §2)`,binding?:{family,model_id}` (ADR-791: the provider family - in a session row `claude`|`openrouter`|`openai`|`google`, the family of the session's own combination, else of its task's (ADR-1027), in the device state `claude`|`openrouter` -
+    KONZEPT E-65, ADR-641 §2)`,binding?:{family,model_id}` (ADR-791: the provider family - in a session row `claude`|`openrouter`|`openai`|`google`, `openrouter` for DFX access, else the family of the session's own combination, else of its task's (ADR-1027),
+    in the device state `claude`|`openrouter` -
     and the model the session is bound to for its lifetime, set by the hub with its first order of a model access that a runner carries out (ADR-818 §11:
     the hub decides only inside the bound family and for the bound model, and a child session nobody chose a model for takes its parent's binding), else by its first transition that reported a model access, else that of the session it continues after a device failure or a failed attempt, `failover_of`,
     else - for a child whose parent runs on another device and for which neither a person chose the task's model (a role model of ADR-1012 §4 counts as none)

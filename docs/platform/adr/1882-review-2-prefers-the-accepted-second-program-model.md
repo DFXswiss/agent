@@ -860,6 +860,7 @@ While the switch `org_program_subscriptions` is off, neither a login nor a move 
    The use of the time before stays without a record: no stored fact names it.
 3. A session row names the provider family of the session's combination, else of its task's ([ADR-791](791-one-model-and-provider-family-per-session.md) as amended by [ADR-1027](1027-agent-programs-provider-families-and-access-kinds.md)).
    `hub.session.bound_family` comes from the access kind, whose names are the same for every family, so it said the first program's family for each of them.
+   A session bound to DFX access keeps `openrouter`.
    The column and the device state keep their two values: every decision that needs the family reads the combination.
 
 ### Not built yet

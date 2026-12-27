@@ -552,17 +552,21 @@ def test_a_provisioning_keeps_the_program_of_the_session(
 ) -> None:
     """The rule of production logs reads the program the session was provisioned for
     (`runner.session.agent_program`, `loki.reads.task_outside`): `_resolved` hands it to `access.remember`."""
-    from agent_runner.model import operator  # noqa: PLC0415
+    from agent_runner.model import operator, served  # noqa: PLC0415
 
     remembered: list[tuple[Any, ...]] = []
 
     async def remember(_env: Any, *args: Any, program: str | None = None) -> None:
         remembered.append((*args, program))
 
+    async def keep(_env: Any, *_args: Any, program: str | None) -> None:
+        return None
+
     async def unbind(_context: Any, _session_id: str) -> None:
         return None
 
     monkeypatch.setattr(access, "remember", remember)
+    monkeypatch.setattr(served, "keep", keep)
     monkeypatch.setattr(operator, "unbind", unbind)
     env = SimpleNamespace(context=SimpleNamespace(), log=lambda _text: None, wall=lambda: 5000.0)
     found = access.Resolved(

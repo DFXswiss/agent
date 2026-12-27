@@ -190,7 +190,7 @@ def test_the_use_of_an_organizations_second_program_subscription_is_attributed(m
     [person] = entry["people"]
     assert [row["session_id"] for row in person["by_session"]] == [session]
     [shared] = writer.browser.get("/v1/me/subscriptions").json()["shared"]
-    assert shared["subscription_id"] == record
+    assert shared["id"] == record
     assert [item["task_id"] for item in shared["tasks"]] == [task]
     assert (shared["mine"]["week"]["requests"], shared["mine"]["week"]["tokens"]) == (1, tokens)
     [served] = writer.browser.get(f"/v1/sessions/{session}").json()["subscriptions"]["served"]
@@ -249,7 +249,9 @@ def test_a_subscription_the_caller_used_before_leaving_its_organization_names_no
     record = _second(meter, org, organization=True)
     _task, session = meter.session("subscription")
     assert _push(meter, session, record) == ("ok", None)
-    meter.execute("UPDATE hub.org_member SET removed_seq = 1 WHERE org_id = %s AND principal_id = %s", org, writer.id)
+    meter.execute(
+        "UPDATE hub.org_member SET removed_seq = joined_seq + 1 WHERE org_id = %s AND principal_id = %s", org, writer.id
+    )
     [entry] = _usage(writer, "period=week")["subscriptions"]
     assert (entry["subscription_id"], entry["primary"], entry["workspace"], entry["total"]) == (
         record,

@@ -713,7 +713,7 @@
           "description": "the model the session was started on; null: the family's default model"
         }
       },
-      "description": "ADR-791 as amended by ADR-1027: the provider family and model a session is bound to for its whole lifetime, as a session row names them; the family of the session's own combination, else of its task's. The device state keeps the two families of common.json#/$defs/model_family"
+      "description": "ADR-791 as amended by ADR-1027: the provider family and model a session is bound to for its whole lifetime, as a session row names them; `openrouter` for a session bound to DFX access, else the family of the session's own combination, else of its task's. The device state keeps the two families of common.json#/$defs/model_family"
     },
     "provider_family": {
       "type": "string",

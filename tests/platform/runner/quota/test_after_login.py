@@ -165,7 +165,7 @@ def test_a_notice_during_the_state_read_waits_for_the_next_one(monkeypatch: pyte
         monkeypatch.setattr(after_login, "engine_for", lambda _context: SimpleNamespace(begin=begin))
         after_login.soon(context, ORG_A)
         await after_limit.settle(context)
-        assert (len(reads), rounds.ran) == (2, 1)
+        assert (len(reads), rounds.ran) == (2, 2)  # the round of the first owner, then one for the later notice
         assert not after_login._pass(context).waiting
 
     asyncio.run(main())

@@ -225,7 +225,10 @@ def test_a_refused_reading_of_a_record_lets_the_hub_decide_its_sessions_again(
 ) -> None:
     session, first, _further = org_records
     queued = _spied(monkeypatch)
-    assert _of_record(keys, first, None) == ("ok", None)
+    assert _of_record(keys, first, None, seconds=-2) == ("ok", None)
+    assert queued == []  # a refused reading ends no limit: only a session that waits on the record is decided again
+    keys.execute("UPDATE hub.session_access SET wait = '{\"until\": null}' WHERE session_id = %s", session)
+    assert _of_record(keys, first, None, seconds=-1) == ("ok", None)
     assert ("reported", [UUID(session)]) in queued
     assert keys.rows("SELECT credential_id::text FROM hub.subscription_quota WHERE unreadable") == [(first,)]
 

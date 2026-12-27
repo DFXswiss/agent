@@ -233,15 +233,15 @@ def test_a_quota_push_with_family_of_a_user_and_of_an_organization_answers_withi
         assert meter.status("quota", body, device) == ("ok", None)
 
     writer = keys.bill.scene.writer.id
-    # the polling devices online before the timed calls, as in the first test: the writer's, and the organization's
-    meter.desk.online(meter.low)
-    if not BEFORE:
-        meter.desk.online(keys.device)
 
+    # the polling device - the writer's, or the organization's - online before every timed call, as one that sends
+    # heartbeats is: all the calls together take longer than the hub's online window
     def low() -> None:
+        meter.desk.online(meter.low)
         announce(keys, meter.low)
 
     def org_device() -> None:
+        meter.desk.online(keys.device)
         announce(keys, keys.device)
 
     figures = {

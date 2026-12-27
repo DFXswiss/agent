@@ -226,6 +226,7 @@ def fake_round(context: Any, **pollers: Any) -> SimpleNamespace:
     made = SimpleNamespace(
         subscriptions=pollers.get("own"),
         further=lambda: pollers.get("further"),
+        program=lambda: pollers.get("program", SimpleNamespace(records={})),
         operator=lambda: pollers.get("files"),
         wall=lambda: 1000.0,
         run=run_round,

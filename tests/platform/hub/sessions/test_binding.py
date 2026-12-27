@@ -78,7 +78,9 @@ def test_a_claude_access_without_a_model_binds_the_family_default(desk: Desk, ac
         ("claude-code", "claude", False),
     ],
 )
-def test_the_row_names_the_family_of_the_sessions_combination(desk: Desk, program: str, family: str, own: bool) -> None:
+def test_the_row_names_the_family_of_the_sessions_combination(
+    desk: Desk, migrated_db: HubDatabase, program: str, family: str, own: bool
+) -> None:
     """The measured defect of 2026-12-27: the access kinds have the same names for every family, so a session of the
     second program was shown as one on the first program's subscriptions. `own`: a reviewer with its own combination in
     a task of the first program (ADR-1882), else the pin of the task (ADR-1027)."""
@@ -93,6 +95,8 @@ def test_the_row_names_the_family_of_the_sessions_combination(desk: Desk, progra
             desk.hub.clock(),
         )
     else:
+        with migrated_db.admin() as admin:  # the hub's own role never changes nor removes a pin
+            admin.execute("DELETE FROM hub.task_combination WHERE task_id = %s", (task,))
         desk.execute(
             "INSERT INTO hub.task_combination (task_id, agent_program, provider_family, access_kind, created_at)"
             " VALUES (%s, %s, %s, 'subscription', %s)",
