@@ -95,7 +95,7 @@ from uuid import UUID
 
 import psycopg
 
-from agent_hub.analysis.reads import period
+from agent_hub.analysis.reads import MAX_DAYS, period
 from agent_hub.credentials.records import MAX_SUBSCRIPTIONS
 from agent_hub.crypto.encoding import format_time, parse_time
 from agent_hub.errors import HubError
@@ -236,6 +236,12 @@ def checked(name: str | None, since: str | None, until: str | None, now: datetim
         return name, None
     found = period({"since": since, "until": until}, now, since_required=True)
     return name, Span(found.since, found.until, None)
+
+
+def open_span(span: Span, at: datetime) -> Span:
+    """The checked span of a request without `until`, read at `at`: it ends then, so nothing between the request and
+    its work is left out, but at most `MAX_DAYS` days after its start, however long the work waited."""
+    return Span(span.since, min(at, span.since + timedelta(days=MAX_DAYS)), None)
 
 
 @dataclass(frozen=True)

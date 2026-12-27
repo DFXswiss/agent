@@ -397,7 +397,7 @@ def test_the_moved_login_is_shown_as_a_subscription_of_the_organization(desk: An
         assert (entry["via"], entry["owner_id"]) == ({"pool": False, "orgs": [studio.org]}, studio.org)
         assert entry["provider"] == "openai"
     # who used how much of it (`GET /v1/me/subscriptions/usage`) names the provider in the same field;
-    # the row is written here, because the hub keeps the use of the first program's records only (`outbox._UPSERT`)
+    # the row is written here as a device's report would write it (`outbox._UPSERT`)
     studio.execute(
         "INSERT INTO hub.subscription_usage (credential_id, owner_id, user_id, org_id, session_id, slot, requests,"
         " input_tokens, output_tokens, cache_read_tokens, cache_write_tokens)"

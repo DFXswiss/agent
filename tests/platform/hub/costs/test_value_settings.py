@@ -80,6 +80,7 @@ def test_the_settings_keep_their_history(ai: Value, records: tuple[str, str, str
     assert first["assignments"] == [
         {
             "subscription_id": named,
+            "provider": "claude",
             "tier": "max_20x",
             "set_at": format_time(now),
             "set_by": ai.scene.admin.id,
@@ -205,6 +206,16 @@ def test_a_write_at_the_cap_writes_only_what_changes(ai: Value) -> None:
     over = [{"subscription_id": new_id(), "tier": "pro"} for _ in range(routes.ASSIGNMENTS_MAX + 1)]
     response = ai.put({"assignments": over}, contract=False)
     assert (response.status_code, response.json()["error"]) == (400, "request_invalid")
+
+
+def test_each_assignment_names_the_provider_of_its_record(ai: Value, records: tuple[str, str, str]) -> None:
+    """The provider family of the record's program; null for a record that is gone (SUB-PROVIDER)."""
+    now, gone = ai.costs.now(), new_id()
+    second = ai.subscription(now, kind="openai_subscription")
+    for record in (records[0], second, gone):
+        ai.assign(record, "pro", now)
+    named = {row["subscription_id"]: row["provider"] for row in ai.stored().json()["assignments"]}
+    assert named == {records[0]: "claude", second: "openai", gone: None}
 
 
 def test_the_stored_settings_are_read_by_an_admin(ai: Value, records: tuple[str, str, str]) -> None:

@@ -534,6 +534,10 @@ State on 2026-12-24 (`develop` 0081b9a; #1894, #2160 and #2167 at `develop` f750
   - Covered by, sixth part, no VM outlives its source: pull request #3319, inert until a device announces `work.placed` ([contracts/changes/ML-18-ORPHANED-PLACEMENTS.md](../../contracts/changes/ML-18-ORPHANED-PLACEMENTS.md))
     - `placed_source.py` keeps an end without a VM row until the hub took it (runner migration `20261227132219_workvm_placement_end`) and reports every minute the placements it holds
     - the hub ends a running placement two reports in a row do not name (`agent_hub/workplace/store.py` `held`, hub migration `20261227132217_work_placement_missing`)
+  - Covered by, a call without an answer: pull request #3460, without effect until a runner announces `work.placed`
+    - after a restart of the target's runner no call runs twice, and the source ends an open one with the hub's word on the placement (`PlacedShell`, `remote.Sent`)
+    - the tool error says once whether the command ran, did not run or may have run (`manager.CommandLost`), and the VM ends at once
+    - a device that becomes unready between its two looks asks the hub before it refuses (`WorkVms.obtain`)
   - Left, after the fifth part (each read again at `develop` 7d69364):
     - the announcement of `work.placed` with the raise file of the runner version (E-89), because no runner carries out a placed work VM before it announces the feature; the features the runner announces (`agent_runner/sync/ws.py`) do not name it
     - the screencast and the SSH agent relay of a placed VM: carried by `RemoteShell.spawn` and `RemoteServer` of `agent_runner/workvm/remote.py` with #2806 (merged, `develop` 5f8ed9c, [contracts/changes/ML-18-DUPLEX-PROCESSES.md](../../contracts/changes/ML-18-DUPLEX-PROCESSES.md))

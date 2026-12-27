@@ -50,6 +50,7 @@ function usage(
     ownerId: 'owner',
     address: null,
     primary: false,
+    provider: 'claude',
     own: total !== undefined,
     workspace: false,
     since: 0,

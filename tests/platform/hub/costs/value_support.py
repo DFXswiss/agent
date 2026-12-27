@@ -72,15 +72,18 @@ class Value:
             session,
         )
 
-    def subscription(self, created: datetime, owner: Actor | None = None, *, measured: bool = True) -> str:
-        """A further `claude_subscription` record of `owner` (default `writer`), created at `created`, with an outcome
-        of its measurement unless `measured` is off (ADR-1892 section 6d)."""
+    def subscription(
+        self, created: datetime, owner: Actor | None = None, kind: str = "claude_subscription", *, measured: bool = True
+    ) -> str:
+        """A further record of `owner` (default `writer`), created at `created`, with an outcome of its measurement
+        unless `measured` is off (ADR-1892 section 6d)."""
         record = new_id()
         self.costs.execute(
             "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at,"
-            " created_at, is_primary) VALUES (%s, %s, 'claude_subscription', 1, 1, 'h', %s, %s, %s, %s, false)",
+            " created_at, is_primary) VALUES (%s, %s, %s, 1, 1, 'h', %s, %s, %s, %s, false)",
             record,
             (owner or self.scene.writer).id,
+            kind,
             secrets.token_bytes(32),
             secrets.token_bytes(64),
             created,

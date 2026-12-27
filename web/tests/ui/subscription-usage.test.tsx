@@ -816,13 +816,22 @@ describe('who used how much: the rest of the people and the subscriptions', () =
     const crowded = entry(t, {
       people: [person(t.me.id, 4, 0.4, 1), person(ADA, 3, 0.3, 1), person(OWNER, 2, 0.2, 1), person(OTHER, 1, 0.1, 1)],
     });
-    const pool = entry(t, { subscription_id: POOL, owner_id: OWNER, own: false, workspace: true });
+    const pool = entry(t, {
+      subscription_id: POOL,
+      owner_id: OWNER,
+      own: false,
+      workspace: true,
+      provider: 'openai',
+    });
     onUsage(t, () => answer('five_hour', [crowded, pool]));
     open(t, '/subscriptions/usage/all');
     await waitFor(() => expect(rows()).toHaveLength(2));
     const own = rows().find((row) => row.closest('li')!.dataset.key === SUB)!;
+    // every row names its provider (SUB-PROVIDER); an older hub names none, and the page guesses none
+    expect(within(own).getByTestId('subusage.row.provider')).toHaveTextContent(/^Provider not reported$/);
     expect(within(own).getByTestId('subusage.row.people')).toHaveTextContent(/^you 40%, .+ 30%, .+ 20%, \+1$/);
     const shared = rows().find((row) => row.closest('li')!.dataset.key === POOL)!;
+    expect(within(shared).getByTestId('subusage.row.provider')).toHaveTextContent(/^ChatGPT$/);
     await waitFor(() =>
       expect(within(shared).getByTestId('subusage.row.link')).toHaveTextContent(/^pool-team@example\.com$/),
     );
