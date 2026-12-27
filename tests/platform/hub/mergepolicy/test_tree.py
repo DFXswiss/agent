@@ -266,6 +266,7 @@ def test_the_tree_knows_every_job_and_every_wait_of_the_coordinator() -> None:
     assert set(tree.DRIVER_JOBS) == set(machine.KINDS) - {machine.HAND_BACK}
     # the coordinator leads only a pull request that is linked in a core repository, so two read reasons never come
     assert set(tree.DRIVER_WAITS) == {*machine.WAITS, *READ_REASONS} - {"not_tied", "not_core"}
+    assert tree.DRIVER_LATE == machine.LATE_CAUSES
 
 
 @pytest.mark.parametrize(
@@ -279,6 +280,8 @@ def test_the_tree_knows_every_job_and_every_wait_of_the_coordinator() -> None:
         (tree.Driver(None, "person_wait"), tree.OPEN, "driver_waits_person_wait"),
         (tree.Driver(None, "a_reason_of_a_newer_hub"), tree.RUNNING, "driver_waits"),
         (tree.Driver(), tree.NOT_NEEDED, "driver_idle"),
+        (tree.Driver(None, "merge_unknown", "merge_unknown"), tree.OPEN, "driver_late_merge_unknown"),
+        (tree.Driver("review_2", None, "light_missing"), tree.OPEN, "driver_late_light_missing"),
     ],
 )
 def test_the_point_of_the_hub_says_what_the_hub_does_or_waits_for(
