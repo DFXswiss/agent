@@ -117,8 +117,7 @@ export function NeedLine({
   if (need === null) return null;
   const action = row.status === 'check_needed' ? 'check' : 'login';
   const label = t(`subscriptions.action.${action}`);
-  // a token file is replaced by the operator on the device: no login here (a record and the second agent program's
-  // own login log in, `startLoginPath`)
+  // a record and the second agent program's own login log in (`startLoginPath`)
   const asking = asksOwner(row.status) && (row.source === 'record' || row.source === 'program');
   return (
     <span className="flex min-w-0 flex-col" data-testid="subscriptions.need" data-status={row.status}>
@@ -331,7 +330,7 @@ export function Account({
   const { row, account } = entry;
   const figure = account.figure;
   const windows = account.factors;
-  // the reading the hub computed the figure from (a record measured by a token file of its name: the file's)
+  // the reading the hub computed the figure from
   const read = account.measuredAt;
   // the one name of a subscription, its address (`title`), and its second line: the own name or use (`detail`)
   const name = title(row);
@@ -475,7 +474,7 @@ export function Account({
                 data-old={old ? 'yes' : 'no'}
               >
                 {t('subscriptions.recorded', { age: age(read, now) })}
-                {row.source === 'operator' ? ` · ${t('subscriptions.by.file')}` : ` · ${t('subscriptions.by.device')}`}
+                {` · ${t('subscriptions.by.device')}`}
               </span>
             )}
             <dl
@@ -652,7 +651,6 @@ function TotalLine({
               <WhyTotal
                 name={label}
                 totals={totals}
-                found={view.found}
                 headline={totals.headline}
                 view={only}
                 fable={view.fable}

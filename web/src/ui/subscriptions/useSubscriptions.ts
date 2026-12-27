@@ -4,10 +4,9 @@
 // The first load shows what the list names as soon as it is there (`listedRows`, owner rule 2026-12-12: "Ich möchte
 // alles auf Agent immer innerhalb von 100 Millisekunden geladen haben."), then the opened rows of the same load (a page
 // may hold the opening until its figures are there, `hold`); a later load keeps the rows shown until its own are
-// opened. Their figures are the hub's (`useSummary`,
-// `core/subscriptions/summary.ts`): read side by side with the list - they need its rows only for the names of the
-// holder of the role `operator` (`summaryTarget`) -, every `REFRESH_MS` too, at once with a `subscription.attention`
-// notification, when the range of the chart changes, and on its own reload.
+// opened. Their figures are the hub's (`useSummary`, `core/subscriptions/summary.ts`): read side by side with the list,
+// every `REFRESH_MS` too, at once with a `subscription.attention` notification, when the range of the chart changes, and
+// on its own reload.
 import { useCallback, useEffect, useState } from 'react';
 import { requestErrorCode } from '../../core/requests/client';
 import { selectSubscriptionSignal } from '../../core/store/slices/notifications';
@@ -17,7 +16,6 @@ import {
   listSubscriptions,
   opening,
   openSubscriptions,
-  operatorOrgs,
   type SubscriptionList,
   type SubscriptionRow,
   syncOwnAddresses,
@@ -45,9 +43,8 @@ export interface SubscriptionsState {
 }
 
 /** `hold`: the records of a list are opened only once it is false - a page whose figures come first (`useSummary`)
- *  holds them until the figures are there, so the hub answers the figures first; the list itself is read at once.
- *  `wanted` false: nothing is read at all (the overview `/subscriptions`, whose figures need no row). */
-export function useSubscriptions(hold = false, wanted = true): SubscriptionsState {
+ *  holds them until the figures are there, so the hub answers the figures first; the list itself is read at once. */
+export function useSubscriptions(hold = false): SubscriptionsState {
   const { app } = useAppEnv();
   const [rows, setRows] = useState<readonly SubscriptionRow[] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -58,7 +55,6 @@ export function useSubscriptions(hold = false, wanted = true): SubscriptionsStat
   const reload = useCallback(() => setRound((value) => value + 1), []);
   const signal = useStore(selectSubscriptionSignal, app.store);
   useEffect(() => {
-    if (!wanted) return;
     let live = true;
     const read = () =>
       listSubscriptions(app.tasks).then(
@@ -110,22 +106,14 @@ export function useSubscriptions(hold = false, wanted = true): SubscriptionsStat
   return { rows, error, reload, addresses };
 }
 
-/** Whether the figures are read with the keys of the names (`summaryTarget`): only for the holder of the role
- *  `operator` with a granted organization, whose figures wait for the opened records. */
-export function useNamedSummary(): boolean {
-  const { app } = useAppEnv();
-  return useStore(() => operatorOrgs(app.tasks).length > 0, app.store);
-}
-
 export interface SummaryState {
   /** The newest summary, null until the first one. */
   readonly summary: Summary | null;
   /** The range of the chart its course was read for (null: read without a course). */
   readonly range: string | null;
   readonly error: string | null;
-  /** The newest answered read failed, or the read of the list these figures wait for (`listError`), so `summary` is an
-   *  earlier one or null: true until a read of the figures succeeds, also while "Reload" (which takes the `error` away
-   *  at once) or the figures after a list that is there again wait for their answer. */
+  /** The newest answered read failed, so `summary` is an earlier one or null: true until a read of the figures
+   *  succeeds, also while "Reload" (which takes the `error` away at once) waits for its answer. */
   readonly failed: boolean;
   readonly reload: () => void;
 }
@@ -144,19 +132,10 @@ const merged = (shown: Summary, other: Summary): Summary => ({
 });
 
 /** The hub's figures of the user's subscriptions, with the course of the range `rangeId` of the chart (null: none, the
- *  home page's "Needs a decision"). Read at once, side by side with the list: only the holder of the role `operator`
- *  with a granted organization sends the keys of the names (`summaryTarget`), so only then the figures wait for the
- *  opened `rows` (null or still `opening`: nothing is read yet) and are read again with every new list. An answer that
- *  arrives after the rows, the range or the view changed is dropped. `addressed` false: a page that names no
- *  subscription, so no address is opened for it (`loadSummary`). `listError`: why the newest read of the list failed;
- *  the figures that wait for its rows have failed with it (`failed`). */
-export function useSummary(
-  rows: readonly SubscriptionRow[] | null,
-  rangeId: string | null,
-  only: VariantName | null = null,
-  addressed = true,
-  listError: string | null = null,
-): SummaryState {
+ *  home page's "Needs a decision"). Read at once, side by side with the list. An answer that arrives after the range or
+ *  the view changed is dropped. `addressed` false: a page that names no subscription, so no address is opened for it
+ *  (`loadSummary`). */
+export function useSummary(rangeId: string | null, only: VariantName | null = null, addressed = true): SummaryState {
   const { app } = useAppEnv();
   // `cycle`: the read whose answers `summary` holds (the shown variant, then the other one of the same read)
   const [found, setFound] = useState<{
@@ -171,18 +150,9 @@ export function useSummary(
     setError(null);
     setRound((value) => value + 1);
   }, []);
-  const named = useNamedSummary();
-  // the rows the figures are read with: the operator's opened ones (their names), else none
-  const basis = named ? (rows === null || rows.some(opening) ? undefined : rows) : null;
-  // no read of the figures starts after a failed list, so none would ever say that they failed; kept until a read of
-  // them succeeds, also once the list is there again
-  const blocked = named && listError !== null;
-  if (blocked && !failed) setFailed(true);
-  // without names the figures follow their own clock and the notifications; with names every new list reads them
+  // the figures follow their own clock and the notifications
   const signal = useStore(selectSubscriptionSignal, app.store);
-  const trigger = basis === null ? signal : null;
   useEffect(() => {
-    if (basis === undefined) return;
     let live = true;
     const range = rangeId === null ? null : historyRange(rangeId);
     // every read (SUB-VARIANT) is one cycle: the shown variant alone first, then the other one of the same cycle added
@@ -203,7 +173,7 @@ export function useSummary(
         setError(null);
         setFailed(false);
       };
-      return loadSummary(app.tasks, basis ?? [], range, app.tasks.now(), only, onPage, () => live, addressed).then(
+      return loadSummary(app.tasks, range, app.tasks.now(), only, onPage, () => live, addressed).then(
         (summary) => {
           if (!live) return;
           setFound({ summary, range: rangeId, cycle });
@@ -211,7 +181,7 @@ export function useSummary(
           setFailed(false);
           if (only === null) return;
           const rest = only === 'fable' ? 'general' : 'fable';
-          loadSummary(app.tasks, basis ?? [], range, app.tasks.now(), rest, undefined, () => live, addressed).then(
+          loadSummary(app.tasks, range, app.tasks.now(), rest, undefined, () => live, addressed).then(
             (other) =>
               live &&
               setFound((known) =>
@@ -228,11 +198,11 @@ export function useSummary(
       );
     };
     void read();
-    const timer = basis === null ? setInterval(() => void read(), REFRESH_MS) : null;
+    const timer = setInterval(() => void read(), REFRESH_MS);
     return () => {
       live = false;
-      if (timer !== null) clearInterval(timer);
+      clearInterval(timer);
     };
-  }, [app, basis, rangeId, round, trigger, only, addressed]);
-  return { summary: found?.summary ?? null, range: found?.range ?? null, error, failed: failed || blocked, reload };
+  }, [app, rangeId, round, signal, only, addressed]);
+  return { summary: found?.summary ?? null, range: found?.range ?? null, error, failed, reload };
 }

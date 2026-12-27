@@ -5,7 +5,6 @@
 import { untilLabel } from '../../core/calm/time';
 import {
   ageParts,
-  FULLEST,
   opening,
   providerName,
   shownEmail,
@@ -58,7 +57,6 @@ export function subscriptionNames(t: ReturnType<typeof useI18n>['t']) {
   const title = (row: SubscriptionRow): string => {
     if (row.source === 'shared')
       return titleById(row.key, row.shared?.address ?? { status: 'missing', reason: 'unloaded' });
-    if (row.source === 'operator') return missingText('file', row.key, { label: row.name ?? row.key });
     if (row.source === 'program') {
       // the own login of the second program: the address its opened record names (`programRow`)
       if (unverifiable(row)) return missingText('unverifiable', row.key);
@@ -114,11 +112,9 @@ export function useTexts() {
     return t(`subscriptions.age.${parts.unit}`, { n: parts.value });
   };
   const windowName = (window: string): string =>
-    window === FULLEST
-      ? t('subscriptions.fullest')
-      : window.startsWith('weekly:')
-        ? t('subscriptions.window.model', { model: window.slice('weekly:'.length) })
-        : t(`subscriptions.window.${window}`);
+    window.startsWith('weekly:')
+      ? t('subscriptions.window.model', { model: window.slice('weekly:'.length) })
+      : t(`subscriptions.window.${window}`);
   // the one name of a subscription (`subscriptionNames`), the same functions while the locale stays
   const { missingText, titleById, title, recordTitle, detail, fullName } = useMemo(() => subscriptionNames(t), [t]);
   /** The status of a row in a word, with the code of a record that does not verify here ("not verifiable

@@ -95,7 +95,7 @@ export type HubMissing = (typeof HUB_MISSING)[number];
  *  `unverifiable` one that does not verify, `program` the second program's login whose token names none, `file` a token
  *  file, `gone` a subscription no longer in the reader's list; `loading` while it is opened. */
 export type MissingReason =
-  HubMissing | 'unopened' | 'unloaded' | 'loading' | 'none' | 'unverifiable' | 'program' | 'file' | 'gone';
+  HubMissing | 'unopened' | 'unloaded' | 'loading' | 'none' | 'unverifiable' | 'program' | 'gone';
 
 /** A sealed address as the hub returns it. */
 export interface SealedAddress {
