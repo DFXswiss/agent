@@ -377,7 +377,8 @@ and the agent tool.
 - ID: E2E-58
   - Name: Situation view (KOR-39, ADR-076)
   - Topology: T1
-  - Steps (summary): A session asks a person with `human.question` and ends its turn → entry under "Needs your decision" with the question opened in the browser, one `task.attention` notification, the answer from the situation view continues the same session; an approval asked with `human.approval` → "Approve" in the situation view sends exactly `Approved.` and the session goes on;
+  - Steps (summary): A session tries `human.question` and is refused (ADR-2911), then records an open step with `person.request` for the task owner and ends its turn → the step stands under the open steps of Home with its title opened in the browser, one `task.attention` notification;
+    the person closes the step → it leaves Home and the platform wakes the same session, which finishes;
     a main agent whose subagent still works → "Running" with "Helpers are working" and the subagent in the tree; plaintext scan
 - ID: E2E-59
   - Name: GitHub with every repository (rule E-29, KOR-65, ADR-077)

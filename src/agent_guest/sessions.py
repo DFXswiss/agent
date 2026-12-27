@@ -106,8 +106,12 @@ conversation knows (``skills``), and a start whose set differs puts what changed
 the new and changed skills with their descriptions and the removed ones by name, or the whole set when what the
 conversation knows is unknown. The session reads the skills themselves with ``read_skill``.
 ``take_notice`` (api.sock op ``session.notice``, ``hook_addons/notice.py``) hands the notice out once - the first
-decorated hook answer after the start - and records its facts as known; the meta file is root-only and replaced
-atomically, so a restart of the control process neither loses nor repeats it. Repeating the request of an
+decorated hook answer after the start - and what does not fit one answer (``harness.NOTICE_CHARS``) with the next
+ones. One rule holds for all of it: the meta file says what the conversation was last told, renewed with every text
+handed out. So a resume goes on with what is still untold (``notice.pieces``: the pieces told of a long line), and a
+fact that differs from what was last told is told, also one that returned to an older value; when a new start comes
+between two texts, unchanged facts of the older one may be told once more. The meta file is root-only and replaced
+atomically, so a restart of the control process neither loses nor repeats a text. Repeating the request of an
 active session answers again (the runner may retry; a pending start lost with a restart of the control process is
 prepared again when the request arrives before the start-up hook ended the session, see ``reattach``); a different
 request, or a resume with another task, parent or depth, is ``id_conflict``; a ``stopped`` or ``failed`` session is
@@ -868,7 +872,7 @@ class SessionManager:
                 "rule_switches": data["harness"].get("rule_switches", []),
                 # the hub's moved-target rule of this start (ADR-1316 D-5), applied at each turn's end
                 moved_target.FIELD: data.get(moved_target.FIELD),
-                # the hub's question rule of this start (ADR-2194): AskUserQuestion is refused, not passed on
+                # the hub's question rule of this start (ADR-2194): the runner checks a person.request by it
                 questions.FIELD: data.get(questions.FIELD),
                 # the hub's early-stop rule of this start (#2194), applied to each accepted prompt and turn end
                 early_stop.FIELD: data.get(early_stop.FIELD),
@@ -1054,7 +1058,7 @@ class SessionManager:
                 "rule_switches": data["harness"].get("rule_switches", []),
                 # the hub's moved-target rule of this start (ADR-1316 D-5), applied at each turn's end
                 moved_target.FIELD: data.get(moved_target.FIELD),
-                # the hub's question rule of this start (ADR-2194): AskUserQuestion is refused, not passed on
+                # the hub's question rule of this start (ADR-2194): the runner checks a person.request by it
                 questions.FIELD: data.get(questions.FIELD),
                 # the hub's early-stop rule of this start (#2194), applied to each accepted prompt and turn end
                 early_stop.FIELD: data.get(early_stop.FIELD),
@@ -1454,9 +1458,8 @@ class SessionManager:
             submitted = f"{submitted}\n\n{speaker}"
         if running is not None and running.start.resume is not None and not running.noticed:
             running.noticed = True
-            notice = self.take_notice(session_id)
-            if notice:
-                submitted = f"{notice}\n\n{submitted}"
+            # every text at once: a prompt has no limit like that of a hook's context
+            submitted = "\n\n".join([*iter(partial(self.take_notice, session_id), None), submitted])
         result = protocol.turn(prompt_id, submitted)
         if result.record is not None:
             self.context.journal.append(result.record.kind, result.record.body, session_id)
@@ -1739,24 +1742,35 @@ class SessionManager:
             return self._deferred.pop(session_id, None)
 
     def take_notice(self, session_id: str) -> str | None:
-        """The pending session notice (see the module docstring), handed out once; its facts and the skills it tells
-        become known."""
+        """The next text of the pending session notice (``harness.notice``), each handed out once. The meta file then
+        says what the conversation was last told (see the module docstring): the skills, which the first text tells
+        whole, and of the pending facts those told; a fact this start no longer has is not among them, so it is told
+        again when a later start brings it back."""
         with self._lock:
             meta = self._meta(session_id)
             pending = meta.get("notice")
             if not isinstance(pending, dict):
                 return None
-            current = _lines(pending.get("facts")) or []
+            # each line once (``harness.fact_lines``), also from the meta file of an earlier guest
+            current, pieces = list(dict.fromkeys(_lines(pending.get("facts")) or [])), pending.get("pieces")
             told = pending.get("skills")
-            told = told if isinstance(told, dict) else None  # an earlier guest kept a text: unknown to the next start
-            change = None if told is None else harness.SkillsChange(**told["change"])
-            text = harness.notice(_lines(pending.get("sentences")) or [], current, _lines(meta.get("facts")), change)
-            del meta["notice"]
-            meta["facts"] = current
+            told = told if isinstance(told, dict) else None  # an earlier guest's text: unknown to the next start
+            notice = harness.notice(
+                _lines(pending.get("sentences")) or [],
+                current,
+                _lines(meta.get("facts")),
+                None if told is None else harness.SkillsChange(**told["change"]),
+                pieces if isinstance(pieces, int) else None,
+            )
             if told is not None:
                 meta["skills"] = told["digests"]
+            meta["facts"] = [line for line in current if line not in notice.facts]
+            if notice.sentences or notice.facts:
+                meta["notice"] = {"sentences": notice.sentences, "facts": current, "pieces": notice.pieces}
+            else:
+                del meta["notice"]
             self._write_meta(session_id, meta)
-            return text
+            return notice.text
 
     # -- end of the agent ---------------------------------------------------------------------------------
 
@@ -2409,11 +2423,6 @@ class SessionManager:
         found = self._meta(session_id).get("rule_switches")
         return frozenset(found) if isinstance(found, list) else frozenset()
 
-    def meta_of(self, session_id: str) -> dict[str, Any]:
-        """The meta of the session's current start (empty when unknown): the rules of that start the control process
-        applies (``agent_guest.questions``)."""
-        return self._meta(session_id)
-
     def _meta(self, session_id: str) -> dict[str, Any]:
         try:
             value = json.loads(Path(self._meta_file(session_id)).read_text(encoding="utf-8"))
@@ -2526,7 +2535,8 @@ def notice_keys(
     ``start`` is ``fresh`` (no ``--resume``: the harness file reaches the model, which then knows ``current``),
     ``replaced`` (the conversation files came from elsewhere: what it knows is unknown, an earlier pending notice is
     void, ``sentence`` is always told) or ``kept`` (this sandbox's own conversation: the known facts and a pending
-    notice of ``previous`` stay, ``sentence`` is told only when a fact line changed).
+    notice of ``previous`` stay, ``sentence`` is told only when a fact line changed or is still untold; a long line
+    goes on where it stopped when the facts are the same).
 
     ``skill_set`` is this start's set (``skills.check``; ADR-433 section 4). ``skills`` records the digest of every
     skill the conversation knows (``skills.digests``; null: unknown, as after a replace until its notice was handed
@@ -2549,6 +2559,8 @@ def notice_keys(
     keys["skills"] = known_skills
     if sentences or changed or skills_changed:
         keys["notice"] = {"sentences": sentences, "facts": current}
+        if isinstance(pending, dict) and "pieces" in pending and pending.get("facts") == current:
+            keys["notice"]["pieces"] = pending["pieces"]
         if skills_changed:
             keys["notice"]["skills"] = {"digests": digests, "change": _skills_change(known_skills, digests, skill_set)}
     return keys

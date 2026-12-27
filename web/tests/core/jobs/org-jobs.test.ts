@@ -22,7 +22,7 @@ import { ed25519KeyPair } from '../../../src/core/crypto/keys';
 import { verifyPlatformLog } from '../../../src/core/log/platform';
 import { ORG, WG } from '../../../src/core/log/state';
 import { VerifiedLog } from '../../../src/core/log/verify';
-import { blockOrg, ensureOrg, orgEntry, setLog } from '../../../src/core/store/slices/orgs';
+import { blockOrg, ensureOrg, orgEntry, setLog, setPlatform } from '../../../src/core/store/slices/orgs';
 import { setIdentity } from '../../../src/core/store/slices/me';
 import type { Actor } from '../log/world';
 import { idOf, seed, T0 } from '../log/world';
@@ -318,6 +318,28 @@ describe('catch-up job', () => {
     expect(await catchUp(jobContext(w), run(w))).toBe(0);
     expect(sent()).toHaveLength(2);
     expect(w.client.of(offers)).toHaveLength(3);
+  });
+
+  it('sends nothing it confirmed with another platform log or another identity', async () => {
+    const { w, a, offers, sent } = await newAdmin(1);
+    let during = async () => setPlatform(w.store, await verifyPlatformLog(w.platform.entries, w.platform.root));
+    w.client.on('GET /v1/wraps', async () => {
+      await during();
+      during = async () => undefined;
+      return { wraps: w.hub.stored.filter((item) => item.scope_id === w.org && item.recipient_id === a.ada!.id) };
+    });
+    // the platform log changed while the keys were read: the offer is asked for again and confirmed with the new log
+    expect(await catchUp(jobContext(w), run(w))).toBe(1);
+    expect([w.client.of(offers).length, sent().length]).toEqual([2, 1]);
+    // another identity took over, then none is unlocked: the wraps the former one signed are never sent
+    const former = w.store.getState().me.identity;
+    during = async () => setIdentity(w.store, a.bob!.identity);
+    expect(await catchUp(jobContext(w), run(w))).toBe(0);
+    expect([w.client.of(offers).length, sent().length]).toEqual([4, 1]);
+    setIdentity(w.store, former);
+    during = async () => setIdentity(w.store, null);
+    expect(await catchUp(jobContext(w), run(w))).toBe(0);
+    expect([w.client.of(offers).length, sent().length]).toEqual([5, 1]);
   });
 
   it('has no CK to wrap without an own self-wrap or a readable answer', async () => {

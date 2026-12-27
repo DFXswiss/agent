@@ -70,6 +70,8 @@ export function Progress({ view, testId }: { readonly view: ProgressView; readon
 
 export interface ActionDialogProps {
   readonly title: string;
+  /** The (i) of the title (`SheetProps.info`). */
+  readonly info?: ReactNode;
   /** `data-testid` prefix: `<testId>` (dialog), `.confirm`, `.cancel`, `.progress`, `.error`. */
   readonly testId: string;
   readonly confirmLabel: string;
@@ -88,7 +90,7 @@ export interface ActionDialogProps {
 
 export function ActionDialog(props: ActionDialogProps) {
   const { title, testId, confirmLabel, danger = false, ready = true, children, run, onDone, onClose } = props;
-  const { errorText } = props;
+  const { errorText, info } = props;
   const { t, error } = useI18n();
   const [view, setView] = useState<ProgressView | null>(null);
   const [code, setCode] = useState<string | null>(null);
@@ -106,7 +108,7 @@ export function ActionDialog(props: ActionDialogProps) {
   };
   const busy = view !== null;
   return (
-    <Dialog title={title} testId={testId} busy={busy} onClose={onClose}>
+    <Dialog title={title} info={info} testId={testId} busy={busy} onClose={onClose}>
       {children}
       {busy && <Progress view={view} testId={testId} />}
       {code !== null && errorText === undefined && (
