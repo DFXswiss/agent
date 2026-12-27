@@ -243,7 +243,9 @@ def test_the_job_never_waits_for_a_session_another_writer_moves(
     """A transaction holds the row of a session it moved and then needs the lock of the fold, to delete the session or
     to give it another ID: the fold leaves that session's changes and takes the others, so none of the two waits for
     the other."""
-    held, free = _full(reads), _full(reads)
+    held, start = _full(reads), reads.ago(hours=3)
+    free = reads.session(reads.task(start), start, state="stopped", ended=reads.ago(hours=2))
+    reads.usage(free, 5, 8000, 300)
     _fold(reads)
     for session in (held, free):
         reads.execute("UPDATE hub.usage_counter SET requests = requests + 1 WHERE session_id = %s", session)
