@@ -79,7 +79,9 @@ from agent_hub.ghmirror import ci, sessionread
 from agent_hub.pulls import derive
 
 RECONCILED_S = heldchecks.RECONCILED_S
-SLACK_S = sessionread.SLACK_S
+SLACK_S = 5
+"""How much earlier than GitHub's time of a change its delivery may seem to arrive: GitHub's clock against the hub's. A
+change that hides here is one the ledger must have looked beyond (`PROVEN_S`)."""
 AHEAD = sessionread.AHEAD
 PROVEN_S = SLACK_S + ledger.SETTLE_SECONDS
 """How far the ledger's newest compared delivery lies beyond what its list proves: an answer `2XX` counts as lost only

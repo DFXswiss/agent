@@ -1,7 +1,7 @@
 """The sections `limits` and `remote_children` of `GET /v1/device/state` (ADR-088 section 2, ADR-631 section 7;
 extension point `<area>/device_state.py:SECTION`).
 
-- `limits`: `{"api": 16,"subagent_max_depth", "subagent_max_running", "subagent_max_total",
+- `limits`: `{"api": 17, "subagent_max_depth", "subagent_max_running", "subagent_max_total",
   "subagent_max_runtime_seconds", "subagent_max_task_live" (optional), "subagent_max_device_waiting" (optional),
   "release_bases", "release_heads"}` - the release branches the runner measures a `github.merge` and an auto-merge
   candidate against (`agent_hub.operations.releases`) and the subagent limits of this hub (`AGENT_HUB_SUBAGENT_*`, as
@@ -64,7 +64,7 @@ from agent_hub.features import (
 from agent_hub.operations import releases, remote
 from agent_hub.records import kinds
 
-API = 16
+API = 17
 """1: the limits (ADR-088); 2: the hub also takes `label_ci` in a registration and refuses the types that set labels
 without it (ADR-983, `agent_hub.operations.labels`); 3: the hub also takes `review_once` in a registration and refuses
 the types that can write a review comment without it, only from a device that announced `review.once` (ADR-1145 as
@@ -104,7 +104,8 @@ takes `pull.note` and `pull.note_list` with `pull_note` (`agent_hub.records.note
 registration of `github.comment`, which it refuses with `note_instead` on a pull request of a listed coordinated core
 repository (ADR-2925); 16: the hub also takes the query `follows` of
 `GET /v1/device/core-reviews/{owner}/{name}/{head}` and answers `review2_follows` to it (ADR-1153, amendment of
-2026-12-26)."""
+2026-12-26); 17: the hub takes `mirror_target` in a registration of a GitHub operation its mirror may answer and
+answers it for that object alone (ADR-2032 S9, `agent_hub.ghmirror.sessionread`)."""
 
 
 def _rules_org(request: StateRequest) -> str | None:
