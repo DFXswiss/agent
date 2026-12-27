@@ -470,9 +470,7 @@ def _packed(rows: dict[str, list[Any]], horizon: datetime | None) -> dict[str, l
     return found
 
 
-def _ranges(
-    at: int, low: int, after: int | None, *, horizon: datetime
-) -> list[tuple[int, int, int]]:
+def _ranges(at: int, low: int, after: int | None, *, horizon: datetime) -> list[tuple[int, int, int]]:
     """Per length `(length, first, last)`: the starts from `first` to at most `last` (in ms, `first` on the grid) of
     the steps whose end comes after `low` and no later than `after` (None: the end of the step that holds `at`)
     and that the length keeps at `horizon` - every step a sample at `at` changes."""

@@ -290,9 +290,7 @@ def test_the_task_waits_for_the_service(monkeypatch: pytest.MonkeyPatch) -> None
     assert found.log.getvalue() == ""
 
 
-def test_the_pool_rule_of_a_real_executor_without_a_pool(
-    store_dsn: str, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_the_pool_rule_of_a_real_executor_without_a_pool(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
     """Review 2, defect 1: a central executor has no pool of its own (`operator.pool_for` is None).
     The relay built by `tasks.build` still applies the runner's rule of a sealed `use.pool` from the verified platform
     log - the organization granted the operator's subscriptions and the record's owner holding the role `operator` -

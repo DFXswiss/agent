@@ -867,8 +867,7 @@ def state_at(usage: Usage | None, at: int) -> Usage | None:
 def sample_free(sample: RecordSample, at: int, fable: bool) -> float | None:
     """The figure `sample` gives its subscription at `at` with the switch "Fable" off or on, before the verdict of the
     row that shows it (`unverifiable` leaves a row out at the read): a record's reading with its state at `at`
-    (`state_at`). The prepared rows of the course keep it per
-    sample (`agent_hub.subscriptions.steps`)."""
+    (`state_at`). The prepared rows of the course keep it per sample (`agent_hub.subscriptions.steps`)."""
     usage = state_at(sample.fable_usage if fable else sample.usage, at)
     return reading_free(sample.reading, usage, now=at, fable=fable)
 
@@ -1082,9 +1081,7 @@ def shared_row(
     )
 
 
-def subscription_rows(
-    records: list[Row], shared: Sequence[Row] = (), programs: Sequence[Row] = ()
-) -> list[Row]:
+def subscription_rows(records: list[Row], shared: Sequence[Row] = (), programs: Sequence[Row] = ()) -> list[Row]:
     """The records, then the own subscription logins of the second agent program (`programs`, `program_rows`), then the
     subscriptions of other owners (`shared`, ADR-703; module docstring)."""
     return [*records, *programs, *shared]

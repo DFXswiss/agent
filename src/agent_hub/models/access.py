@@ -571,8 +571,9 @@ def pooled(serves: Serves, look: Look) -> Outcome:
 @dataclass(frozen=True)
 class Order:
     """The access a session runs on (ADR-818 section 5): `kind` with `source` (`own`, `shared`, `file`; none for DFX
-    access) and `key` (the record ID of a further subscription, `operator:<label>` of a token file), with `wait_until`
-    and `dfx_choice` when it waits on a used-up access; without a kind the session gets no access, for `reason`."""
+    access) and `key` (the record ID of a further subscription; in orders before 2026-12-27 also `operator:<label>` of
+    a token file), with `wait_until` and `dfx_choice` when it waits on a used-up access; without a kind the session gets
+    no access, for `reason`."""
 
     kind: str | None = None
     source: str | None = None
@@ -883,7 +884,7 @@ def _org_key(scope: Scope) -> tuple[Any, ...]:
 def _active(connection: Connection, scope: Scope, keys: Sequence[str]) -> dict[str, list[limits.Limit]]:
     """The limits that hold for the candidates `keys` (`limits.active`): those of the organization's further
     subscriptions as `_shared` read them for this decision or pass (`OrgReads.active`), and of the other candidates -
-    the token files, a subscription that is no longer released - read here (ADR-1191: no second read of the same
+    a subscription that is no longer released - read here (ADR-1191: no second read of the same
     rows)."""
     reads = None if scope.shared is None else scope.shared.get(_org_key(scope))
     if reads is None:
@@ -1181,7 +1182,7 @@ def pool(connection: Connection, scope: Scope, *, locked: bool = True) -> tuple[
     waiting = [(item.until, item.key) for item in found if item.reason in WAITED and item.until is not None]
     if not waiting:
         # used up or limited without a known end: tried again after `limits.PROBE` - a wait, never an order without
-        # one (the outage of 2026-12-14: a used-up token file whose release was unknown failed every running subagent)
+        # one (the outage of 2026-12-14: a used-up access whose release was unknown failed every running subagent)
         held = sorted((HELD.index(item.reason), item.key) for item in found if item.reason in HELD)
         if not held:
             return Step(MISSING), found

@@ -64,8 +64,8 @@ GAP_STEPS = 20
 """The samples one pass of `subscriptions.fill_gaps` completes, each in its own transaction."""
 SWEEP_STEPS = 20
 """The steps of one pass of `subscriptions.prune_steps` (`StepSweep`), each in its own transaction of at most
-`steps.BATCH` records: a pass takes 100 of them, as one transaction did before Review 2 of #3046 at
-959f4cd2, and holds the locks of only one step's batch at a time."""
+`steps.BATCH` records: a pass takes 100 of them, as one transaction did before Review 2 of #3046 at 959f4cd2, and
+holds the locks of only one step's batch at a time."""
 DAY_SECONDS = 1.0
 """The time between two passes of `sum_usage_days`: short, so a request finds few late rows and hours that are not
 summed (ADR-2880). A pass without work reads its two marks and the late rows, and looks up the oldest stored slot of
@@ -163,8 +163,8 @@ class NewestCheck:
 def fill_gaps(context: Any, *, sleep: Callable[[float], None] = time.sleep) -> int:
     """One pass of `subscriptions.fill_gaps` (module docstring): steps of `steps.fill_gap` until no gap is left or
     `GAP_STEPS`, each in its own transaction and followed by `sleep` of the pause; the number of rows written. The
-    steps share the records a request held (`steps.Busy`): the pass goes on past them, the next pass
-    tries them again."""
+    steps share the records a request held (`steps.Busy`): the pass goes on past them, the next pass tries them
+    again."""
     written = 0
     busy = steps.Busy.none()
     for _ in range(GAP_STEPS):
