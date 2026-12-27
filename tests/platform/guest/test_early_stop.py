@@ -214,6 +214,14 @@ def cause(text: str) -> str | None:
         ("I did not drop the to-do 42 since the migration is still missing.", "open"),
         ("The to-do 42 is still open and does not apply any more.", "open"),
         ('The "TODO" is not removed.', "open"),
+        ('The migration step is marked "not done".', "open"),
+        ('Status: "not finished".', "open"),
+        ("I did not drop the to-do 42: do you want me to keep it?", "question"),
+        ("I did not drop the to-do 42 - should it stay?", "question"),
+        ("I did not drop the to-do 42: I will fix the parser tomorrow.", "announced"),
+        ("I did not drop the to-do 42: the migration is not finished.", "open"),
+        ("The to-do 42: I will check whether it does not apply any more.", "announced"),
+        ("The to-do 42 is not implemented, but the other does not apply any more.", "open"),
     ],
 )
 def test_an_early_stop_is_found_with_its_kind(text: str, kind: str) -> None:

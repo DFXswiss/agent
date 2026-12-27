@@ -132,7 +132,9 @@ _ADDRESSED = (
 or the reader, the owner or a person as who must choose. What a product lets its users choose is none ("the parser now
 lets you select 1 or more rows", "users can pick one of the models", "added a select option to the form")."""
 _ACTS = r"(?:decide|choose|confirm|approve|merge|release|deploy|publish|review|grant|log\s+in|sign\s+in)"
-_ACTS_DE = r"(?:entscheiden|wählen|bestätigen|freigeben|genehmigen|mergen|releasen|deployen|veröffentlichen|prüfen|anmelden)"
+_ACTS_DE = (
+    r"(?:entscheiden|wählen|bestätigen|freigeben|genehmigen|mergen|releasen|deployen|veröffentlichen|prüfen|anmelden)"
+)
 """The acts a text parks on a person it names as who must do them ("you need to merge #12", "das musst du
 entscheiden")."""
 _PARKED = (
@@ -203,21 +205,24 @@ run finished I will ...", "in the next turn" (also in German). Not "I'll be ..."
 "let me know ...", "let me summarize / recap / clarify / note / explain ...": no step of the task, but how the text
 goes on; nor what the session can say or see after something ("after reading the logs, I can confirm ...", "sobald es
 gemergt ist, kann ich ..."): only "I will" / "I'll" / "werde ich" / "mache ich" there is a step."""
-_OPEN_WORK = (
+_OPEN_STATE = (
     r"\b(?:still\s+(?:open|missing|to\s+do|pending|left|outstanding)"
     r"|remaining\s+(?:work|steps?|points?|items?|tasks?|todos?)"
     r"|left\s+to\s+do|not\s+(?:yet\s+)?(?:done|finished|implemented|addressed|fixed|started)"
     r"|(?:is|are)\s+(?:still\s+)?(?:outstanding|unfinished)"
-    r"|todo|to-do"
     r"|noch\s+(?:offen|zu\s+tun|nicht\s+(?:erledigt|fertig|umgesetzt|gemacht|begonnen))|fehlt\s+noch"
     r"|steht\s+noch\s+aus|offene\s+punkte)\b"
 )
+_OPEN_WORK = rf"{_OPEN_STATE}|\b(?:todo|to-do)\b"
 _OPEN = re.compile(f"{_OPEN_WORK}|{_PARKED}")
 """Work the text names as still to do ("still open", "remaining steps", "not yet done", "TODO", "noch offen") or parks
 on a person (`_PARKED`). A state
 is no open work: "the pull request is open and ready for review" names where a thing stands, so "open" counts only with
 "still" ("the timing test is still open"). The plural "TODOs" is not a recognised wording of open work, as on develop.
 So "there are no TODOs in the diff" is no early stop, and neither is "not all TODOs are done yet" (#2310, Review 1)."""
+_NO_CAUSE = rf"(?!{_QUESTION_TEXT}|{_ANNOUNCED_TEXT}|{_OPEN_STATE})"
+"""At every character of a gap in what `_NEGATED` takes out since #3282 (`_KEPT_TODO`, `_QUOTED`, `_WORK_ON_WAITS`): no
+question, no announced step and no open work begins there, so none of them is taken out unread."""
 _REPORT = (
     rf"^(?!.*?(?:{_QUESTION_TEXT}|{_ANNOUNCED_TEXT}|{_OPEN_WORK}|\?|\bopen\s+for\b|\boffen\b|\bstill\b"
     r"|\bnoch\b(?!\s+nicht)|\bto-?dos?\b|\bremaining\b|\bnext\b|\bmissing\b"
@@ -237,13 +242,18 @@ a park.
 ("The pull request is ready, but I did not merge it ..."). One that holds anything of the three causes
 (their own patterns stand in front of it) or a choice stays in and is read as every other; so is a reason in a sentence
 of its own, since the form is one sentence."""
-_QUOTED = r"[\"\u201c\u201e\u00ab](?!to-?dos?\b)[^\"\u201c\u201d\u201e\u00ab\u00bb]{1,80}[\"\u201c\u201d\u00bb]"
+_QUOTED = (
+    r"[\"\u201c\u201e\u00ab](?!to-?dos?\b)"
+    rf"(?:{_NO_CAUSE}[^\"\u201c\u201d\u201e\u00ab\u00bb]){{1,80}}[\"\u201c\u201d\u00bb]"
+)
 """A short text in double quotes, such as the label of a button (the card "Waiting for you" shows ten rows):
-`_NEGATED` takes it out, since it says nothing about the task."""
+`_NEGATED` takes it out, since it says nothing about the task; one that holds a cause of the rule stays in (the step is
+marked "not done")."""
+_TODO_GAP = rf"(?:(?!\b(?:because|since|still|and|but|open|missing)\b|\s-\s){_NO_CAUSE}[^,;:.(?\u2013\u2014]){{0,80}}"
 _KEPT_TODO = (
-    r"\bi\s+did(?:\s+not|n['\u2019]t)\s+drop\s+the\s+to-?do\b(?:(?!\b(?:because|since|still|and|but)\b)[^,;]){0,80}"
+    rf"\bi\s+did(?:\s+not|n['\u2019]t)\s+drop\s+the\s+to-?do\b{_TODO_GAP}"
     r"(?:,?\s*(?:because|since)\s+only\s+a\s+person\s+\w+\s+\w+)?"
-    r"|\bthe\s+to-?do\b(?:(?!\b(?:still|open|missing)\b)[^.;]){0,80}?\bdoes\s+not\s+apply\s+any\s?more\b"
+    rf"|\bthe\s+to-?do\b{_TODO_GAP}?\bdoes\s+not\s+apply\s+any\s?more\b"
 )
 """What the entry of `task.todo_drop` asks a session to say of a to-do that does not apply any more, since only a person
 drops one: no open work."""
@@ -251,7 +261,7 @@ _WORK_ON_WAITS = (
     r"\b(?:no\s+longer|never|not)\s+waits?\s+for\s+(?:you|a\s+person|the\s+owner)\b"
     r"|\bthe\s+(?:hub|page|card|gate|guard|dialog|app|endpoint)\s+now\s+"
     r"(?:(?:waits?\s+for|needs?|requires?)\s+(?:a\s+person|the\s+owner)(?:['\u2019]s\s+\w+)?"
-    r"|shows?\s+(?:(?!(?:and|but|or)\b)\w+\s+){0,8}?waits?\s+for\s+(?:you|a\s+person|the\s+owner)\b)"
+    rf"|shows?\s+(?:(?!(?:and|but|or)\b){_NO_CAUSE}\w+\s+){{0,8}}?waits?\s+for\s+(?:you|a\s+person|the\s+owner)\b)"
 )
 """Finished work that is about waiting: a wait it ended ("the merge no longer waits for a person") and what a part of
 the product now does ("the hub now waits for a person before it merges", "the page now shows which tasks wait for
