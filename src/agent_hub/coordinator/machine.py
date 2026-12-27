@@ -1160,9 +1160,10 @@ NO_WHY: Why = (None, None, ())
 def decide(facts: Facts | None, state: State, now: datetime, make_id: MakeId, why: Why = NO_WHY) -> State:
     """The next driver state (module docstring); without facts the start with `why`, why the hub has none: a new reason
     or code is a new start, a changed failed read alone only updates `State.start_read`. While the hub leads, a wait
-    of an open pull request always names its reason (`_named`), and a late start is an error (`_lateness`)."""
+    of an open pull request always names its reason (`_named`), and a late start is an error (`_lateness`); every other
+    decision ends that error, so it never stays after the hub stopped leading the head."""
     if facts is None or not facts.leads or not facts.open:
-        return _decide(facts, state, now, make_id, why)
+        return replace(_decide(facts, state, now, make_id, why), late_since=None, late=None)
     earlier = state.order
     if state.wait_reason in _ANEW or (state.wait_reason == TURN_OPEN and facts.turn_ended):
         state = _waiting(state, NO_WHY)  # this decision names it again while it still holds
@@ -1223,8 +1224,6 @@ def _closed(state: State, now: datetime) -> State:
         wait_reason=None,
         wait_code=None,
         wait_read=(),
-        late_since=None,
-        late=None,
     )
 
 
