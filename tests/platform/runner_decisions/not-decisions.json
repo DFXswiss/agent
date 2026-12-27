@@ -63,6 +63,11 @@
       "CONNECT_TIMEOUT": "transport",
       "READ_TIMEOUT": "transport"
     },
+    "agent_guest.hublink": {
+      "CALL_TIMEOUT_S": "transport",
+      "ENROLL_DEADLINE_S": "transport",
+      "_retry_after": "format"
+    },
     "agent_guest.journal": {
       "MAX_WAIT_SECONDS": "transport"
     },
@@ -168,6 +173,13 @@
     },
     "agent_runner.ci.link": {
       "CALL_TIMEOUT": "transport"
+    },
+    "agent_runner.ci.measuring": {
+      "RETRY_S": "transport"
+    },
+    "agent_runner.ci.measuring_program": {
+      "BOUND_MS": "format",
+      "RESERVE_S": "transport"
     },
     "agent_runner.ci.placed": {
       "CLAIM_RETRY_S": "transport"
@@ -520,6 +532,10 @@
       "INSTALL_TIMEOUT_S": "physics",
       "SELFTEST_TIMEOUT_S": "physics",
       "TUI_TIMEOUT_S": "physics"
+    },
+    "agent_runner.vm.guest_hub": {
+      "LINK_S": "transport",
+      "READ_S": "transport"
     },
     "agent_runner.vm.lifecycle": {
       "WG_WAIT_NOTED_S": "format"

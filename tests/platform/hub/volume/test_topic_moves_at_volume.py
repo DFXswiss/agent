@@ -621,7 +621,7 @@ def _steps(
             now = clock()
             # the pages of the step, read before its locks, as the job reads them (`moves.warm`, the same time)
             with timing.attributed("workflows.moves"), pool.connection() as connection:
-                moves.warm(connection, due, now)
+                moves.warm(connection, due)
             locked = time.perf_counter()
             found.warmed.append(locked - started)
             appended.clear()

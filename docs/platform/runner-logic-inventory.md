@@ -83,7 +83,7 @@ Since rule [E-96](KONZEPT.md#e-96) (2026-12-22) what a package of this inventory
 | low | 92 | 24 | 92 | 208 |
 | total | 424 | 69 | 110 | 603 |
 
-603 items in 1032 modules; 522 modules decide nothing (their line in the module table names why).
+603 items in 1037 modules; 526 modules decide nothing (their line in the module table names why).
 The figures were counted again from the summary and the module table on 2026-12-21, when the four items RG-01 to RG-04 (the GitHub gates, [additions-github-gates.md](runner-logic-inventory/additions-github-gates.md), ADR-1932) were added; their line numbers refer to b4a8ee6, and six module lines that had called them "decides no work" name them now.
 The item AP-01 (the admission of an admin's private organization's order, [additions-admin-private.md](runner-logic-inventory/additions-admin-private.md), ADR-1907) has the verdict `stays`; its line numbers refer to the head of #1907 that adds it, and the four modules it names had a line already.
 AP-01 also names `src/agent_runner/model/ordered.py` (`_program_org`, `_served_opened`): the session's device opens an organization's subscription of the second program and admits the record of an organization the private organization is served for by the same check; its module line names AP-01 beside MQ-33.
@@ -4234,8 +4234,8 @@ covers that.
   - Risk: low
   - Verdict: stays
   - Kind: policy-check
-  - Where: `src/agent_guest/control_routes/hooks.py` `pre_tool_use` (206-215), `_ask` (152); `src/agent_guest/policy.py` `question_text` (201)
-  - Decides: that a main session's `AskUserQuestion` is denied and turned into an operation request; a subagent's call is only denied, and so is the call of a main session whose start held the hub's question rule (ADR-2194: the rule is the hub's, `agent_guest.questions`).
+  - Where: `src/agent_guest/policy.py` `evaluate`; `src/agent_guest/questions.py` `ASK_REFUSED`
+  - Decides: that a session's `AskUserQuestion` is denied, a main session's with the sentence that says what to do instead; no operation is requested (ADR-2911, `agent_guest.questions`).
   - Package: -
 - ID: GU-08
   - Risk: low
@@ -4760,8 +4760,8 @@ covers that.
   - Risk: low
   - Verdict: stays
   - Kind: threshold
-  - Where: `src/agent_runner/workvm/proof.py` `WAIT_S`, `POLL_S`, `SETTLE_S`, `RETRY_S`
-  - Decides: how long `agent-runner workvm prove` waits for the daemon's answer (900 s, asked every 2 s), and how long the daemon asks a device again that is not ready yet (300 s, every 10 s).
+  - Where: `src/agent_runner/workvm/proof.py` `WAIT_S`, `POLL_S`, `SETTLE_S`, `RETRY_S`, `GONE_S`
+  - Decides: how long `agent-runner workvm prove` waits for the daemon's answer (900 s, asked every 2 s), and how long the daemon asks a device again that is not ready yet (300 s, every 10 s) or whose VM could not be deleted (120 s).
     Bounds of a measurement of the device's own hypervisor and network boundary; what follows from the answer decides the release (`scripts/release/runner_update.py`) and, for an update the device starts itself, the hub (ADR-1821 section 14).
   - Package: -
 - ID: VM-58
@@ -4917,6 +4917,8 @@ covers that.
   - Items: GU-26
 - Module: `src/agent_guest/control_routes/hooks.py`
   - Items: GU-02, GU-03, GU-05
+- Module: `src/agent_guest/control_routes/hub_link.py`
+  - Items: none - takes the runner's single-use code of the VM's link to the hub and hands it to the guest's own link; nothing is chosen
 - Module: `src/agent_guest/control_routes/journal.py`
   - Items: none - journal transport
 - Module: `src/agent_guest/control_routes/journal_checkpoint.py`
@@ -4994,6 +4996,8 @@ covers that.
   - Items: GU-26
 - Module: `src/agent_guest/hooks.py`
   - Items: GU-14, GU-19
+- Module: `src/agent_guest/hublink.py`
+  - Items: none - signs in with the hub's single-use code and reports the VM's health at the period the hub names; the hub decides the link's state and its bounds (transport, crypto)
 - Module: `src/agent_guest/journal.py`
   - Items: GU-21
 - Module: `src/agent_guest/journalseal.py`
@@ -5115,7 +5119,7 @@ covers that.
 - Module: `src/agent_guest/prompts.py`
   - Items: GU-18
 - Module: `src/agent_guest/questions.py`
-  - Items: none - applies the hub's question rule of a session's start to `AskUserQuestion` (refused while the start held one) and holds the refusal sentences; which reasons count the hub names (ADR-2194, ADR-820 D-820-5)
+  - Items: GU-05 - holds the refusal sentences; which reasons of an open step count the hub names (ADR-2911, ADR-2194, ADR-820 D-820-5)
 - Module: `src/agent_guest/reference.py`
   - Items: none - reads, filters and answers the installed reference files
 - Module: `src/agent_guest/registry.py`
@@ -5297,6 +5301,10 @@ covers that.
   - Items: none - local socket transport
 - Module: `src/agent_runner/ci/links.py`
   - Items: MQ-04
+- Module: `src/agent_runner/ci/measuring.py`
+  - Items: none - starts and reports the VMs of the measuring runs the hub placed on this device (ADR-2852); the hub decides them
+- Module: `src/agent_runner/ci/measuring_program.py`
+  - Items: none - the program inside such a VM: runs the repository's own commands and passes their lines on; runs in the VM, not in the runner
 - Module: `src/agent_runner/ci/migrations.py`
   - Items: MQ-14
 - Module: `src/agent_runner/ci/placed.py`
@@ -6756,6 +6764,8 @@ covers that.
   - Items: VM-36
 - Module: `src/agent_runner/vm/golden_switch.py`
   - Items: VM-32, VM-33, VM-34, VM-35
+- Module: `src/agent_runner/vm/guest_hub.py`
+  - Items: none - carries out the hub's states of the session VMs' own links: the hub's `live` and its `own_ask_max_s` spare a VM's own ask, and the hub's delays and bound hold new codes (transport)
 - Module: `src/agent_runner/vm/guest_stand.py`
   - Items: VM-38
 - Module: `src/agent_runner/vm/heartbeat.py`

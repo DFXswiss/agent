@@ -57,6 +57,11 @@ runner runs itself in a fresh work VM of scope `ci`, like a `test.run` (ADR-080)
   organization, workgroup and main session as the hub's order names them, so the credit check and the credit's cancel
   of a check apply and the VM is billed to that session; the archive goes to the file the order's upload takes.
 
+- **measuring** (`measure`, ADR-2852, called by `agent_runner.ci.measuring`, not over the socket): the VM of a
+  measuring run, run like a check the hub placed here (steps 1 to 5 above, the VM downloads the commit itself), with one
+  difference: the command is the platform's fixed program (`measuring_program`), written with its order into
+  `MEASURING_DIR` before the job starts, and the file it leaves there is the result (`Check.report`).
+
 - **app**: the controller reads its app's slug from GitHub (`GET /app` with the app's JWT) and names it every tick;
   the area keeps `<slug>[bot]` in memory, so after a restart of the runner the merge gate refuses until the next tick
   names it again. No device file carries it.
@@ -211,6 +216,17 @@ neither downloads it nor keeps a copy (D-2020-14)."""
 FETCH_SECONDS = int(SYNC_TIMEOUT) - 30
 """The download's own bound inside the VM, below the shell call's (`SYNC_TIMEOUT`): transport
 (`tests/platform/runner_decisions/not-decisions.json`)."""
+MEASURING_DIR = "/var/lib/agent-measuring"
+"""Where the program of a measuring run, its order and its report are in the VM: outside of the repository."""
+MEASURING_PROGRAM = Path(__file__).with_name("measuring_program.py")
+MEASURING_COMMAND = (
+    f"exec python3 -I {MEASURING_DIR}/program.py {MEASURING_DIR}/order.json {WORKSPACE} {MEASURING_DIR}/report.json"
+)
+PUT_SCRIPT = 'umask 077 && mkdir -p "$(dirname "$1")" && exec cat > "$1"'
+REPORT_MAX = 4 * 1024**2
+"""The most bytes of a report: 200 rows with a line of 4 KiB each and their names."""
+SECONDS_ENV = "AGENT_CI_SECONDS"
+"""The time limit of the job of a measuring run, which its VM's life may have shortened: the program ends before it."""
 ARCHIVE = re.compile(r"[A-Za-z0-9_-]{1,120}\.tar\.gz")
 CHECK_ID = re.compile(r"ck-[0-9a-f]{12}")
 SHA = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
@@ -567,6 +583,10 @@ class Check:
     fetch: str | None = None
     """A check the hub placed on this device (ML-20, `Area.placed_check`): the head's short-lived codeload link, which
     its CI VM downloads itself (`FETCH_SCRIPT`)."""
+    files: tuple[tuple[str, bytes], ...] = ()
+    """A measuring run (`Area.measure`): the files written into `MEASURING_DIR` before the job starts."""
+    report: bytes | None = None
+    """A measuring run: what its program left in `report.json`; None when it left none."""
 
     def end(self, state: str, *, reason: str | None = None, exit_code: int | None = None) -> None:
         self.state, self.reason, self.exit_code = state, reason, exit_code
@@ -958,6 +978,29 @@ class Area:
         )
         self.checks[found.check_id] = found
         self.log(f"runner.ci central_build_started check_id={found.check_id} task_id={owner.task_id}")
+        return await self._to_end(found)
+
+    async def measure(self, owner: Owner, url: str, *, cpus: int, timeout_seconds: int, order: bytes) -> Check:
+        """A VM of a measuring run (module docstring, **measuring**): the commit of `url`, downloaded by the VM itself,
+        and the platform's program with `order`. Runs to its end and answers the ended check; the VM is deleted on
+        every path, as for `build_head`."""
+        program = await bulkio.run(MEASURING_PROGRAM.read_bytes)
+        found = Check(
+            "ck-" + secrets.token_hex(6),
+            "measuring-" + secrets.token_hex(6),
+            owner,
+            Spec("measuring", MEASURING_COMMAND, ".", cpus, timeout_seconds),
+            None,
+            hub_placed=True,
+            fetch=url,
+            files=(("program.py", program), ("order.json", order)),
+        )
+        self.checks[found.check_id] = found
+        self.log(f"runner.ci measuring_started check_id={found.check_id} task_id={owner.task_id}")
+        return await self._to_end(found)
+
+    async def _to_end(self, found: Check) -> Check:
+        """Start the check and wait for its end; a cancel of the caller ends it and its VM first."""
         self._start(found)
         task = found.task
         assert task is not None  # `_start` made it
@@ -1200,6 +1243,8 @@ class Area:
             await self._execute(vm, found, life)
             if found.image_max is not None and found.state == "passed":
                 await self._copy_image(vm, found)
+            if found.files and found.state == "passed":
+                await self._read_report(vm, found)
 
         try:  # from here on the VM goes on every path
             if life is None:
@@ -1213,19 +1258,29 @@ class Area:
         finally:
             await asyncio.shield(asyncio.ensure_future(self._finish(vm, found, life)))
 
-    async def _execute(self, vm: WorkVm, found: Check, life: lifetime.Lifetime | None = None) -> None:
-        shell = self.workvms.deps.shell_for(vm)
+    async def _filled(self, shell: jobs.Shell, found: Check) -> bool:
+        """The commit unpacked in the VM and a measuring run's files beside it; False ended the check."""
         if found.fetch is not None:  # placed here (ML-20): the VM downloads the head itself, the link on stdin
             argv = ["sudo", "-n", "/bin/sh", "-c", FETCH_SCRIPT, "sh", WORKSPACE, str(ARCHIVE_MAX), str(FETCH_SECONDS)]
             stdin: bytes | Path | None = (found.fetch + "\n").encode("ascii")
         else:
             argv, stdin = ["sudo", "-n", "/bin/sh", "-c", UNPACK_SCRIPT, "sh", WORKSPACE], found.archive
-        try:
-            unpacked = await shell(argv, stdin=stdin, timeout=SYNC_TIMEOUT, limit=4096)
-        except WorkVmError:
-            unpacked = None
-        if unpacked is None or unpacked.returncode != 0:
-            found.end("error", reason="transfer_failed")
+        steps = [(argv, stdin)]
+        for name, content in found.files:
+            steps.append((["sudo", "-n", "/bin/sh", "-c", PUT_SCRIPT, "sh", f"{MEASURING_DIR}/{name}"], content))
+        for argv, stdin in steps:
+            try:
+                done = await shell(argv, stdin=stdin, timeout=SYNC_TIMEOUT, limit=4096)
+            except WorkVmError:
+                done = None
+            if done is None or done.returncode != 0:
+                found.end("error", reason="transfer_failed")
+                return False
+        return True
+
+    async def _execute(self, vm: WorkVm, found: Check, life: lifetime.Lifetime | None = None) -> None:
+        shell = self.workvms.deps.shell_for(vm)
+        if not await self._filled(shell, found):
             return
         cwd = WORKSPACE if found.spec.cwd == "." else f"{WORKSPACE}/{found.spec.cwd}"
         # the job's limit: the check's own, shorter when the VM's lifetime leaves less (ADR-1849)
@@ -1235,6 +1290,8 @@ class Area:
             found.end("timed_out", reason=lifetime.REASON)
             return
         by_life = timeout < requested
+        if found.files:
+            found.env = ((SECONDS_ENV, str(int(timeout))),)
         job_id = jobs.new_job_id()
         try:
             started = await shell(
@@ -1372,6 +1429,17 @@ class Area:
             started_at=min(started, ended),
             ended_at=ended,
         )
+
+    async def _read_report(self, vm: WorkVm, found: Check) -> None:
+        """The report of a measuring run's program out of the VM; without one, or with one too large, it stays None."""
+        shell = self.workvms.deps.shell_for(vm)
+        argv = ["sudo", "-n", "/bin/sh", "-c", COPY_SCRIPT, "sh", f"{MEASURING_DIR}/report.json"]
+        try:
+            copied = await shell(argv, stdin=None, timeout=30.0, limit=REPORT_MAX)
+        except WorkVmError:
+            return
+        if copied.returncode == 0 and not copied.truncated:
+            found.report = copied.stdout
 
     async def _copy_image(self, vm: WorkVm, found: Check) -> None:
         """A build that passed: its archive out of the VM into `image_target`, bounded by `image_max` (module docstring,
