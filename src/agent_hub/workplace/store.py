@@ -716,25 +716,22 @@ def dispatch(  # noqa: PLR0911 - closed, placed, waiting, ended and unjudged tic
 
 ORDERS_SQL = (
     "SELECT p.id, p.session_id, p.task_id, t.org_id, t.wg_id, p.source, p.cpus, p.state, p.expires_at"
-    " FROM hub.device d LEFT JOIN (hub.work_placement p JOIN hub.task t ON t.id = p.task_id)"
-    " ON p.target = d.id AND p.state IN ('placed', 'accepted', 'running')"
-    " WHERE d.id = %s AND %s = ANY(d.features) ORDER BY p.created_at, p.id"
+    " FROM hub.work_placement p JOIN hub.task t ON t.id = p.task_id"
+    " WHERE p.target = %s AND p.state IN ('placed', 'accepted', 'running') ORDER BY p.created_at, p.id"
 )
-"""`work_placements` of a target's desired state: the device by its primary key, its live placements by
-`work_placement_target` (one statement)."""
+"""`work_placements` of a target's desired state: its live placements by `work_placement_target`."""
 
 
 def orders_read(device: UUID) -> Read:
     """The read of `orders`."""
-    return Read(ORDERS_SQL, (device, WORK_PLACED))
+    return Read(ORDERS_SQL, (device,))
 
 
 def orders(db: Connection, device: UUID) -> list[dict[str, Any]] | None:
     """`work_placements` of the device's desired state, None for a device that did not announce `work.placed`: its live
     placements with what it needs to hold the VM - the source to serve and to read the call key from, the session and
     task the VM is billed to, the cores; never a command, a workspace or a credential."""
-    rows = kept.rows(db, orders_read(device))
-    if not rows:
+    if not announced(db, device, WORK_PLACED):
         return None
     return [
         {
@@ -748,6 +745,5 @@ def orders(db: Connection, device: UUID) -> list[dict[str, Any]] | None:
             "state": str(row[7]),
             "expires_at": format_time(row[8]),
         }
-        for row in rows
-        if row[0] is not None
+        for row in kept.rows(db, orders_read(device))
     ]

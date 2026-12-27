@@ -45,6 +45,7 @@ from collections.abc import Mapping
 from typing import Any
 
 from agent_hub.automerge import selfmerge
+from agent_hub.db.kept import Read
 from agent_hub.device.features import SUBAGENT_RETRY
 from agent_hub.device.state import OMIT, Section, StateRequest
 from agent_hub.features import (
@@ -138,6 +139,10 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
     }
 
 
-SECTION = Section(
-    ("limits", "remote_children", "refused_children"), provide, lambda r: (remote.listing_read(r.device_id, r.now),)
-)
+def lists(request: StateRequest) -> tuple[Read, ...]:
+    """The reads of `remote_children` and `refused_children`, for a device that gets no `refused_children` as well
+    (`Section.lists`)."""
+    return remote.listing_read(request.device_id, request.now), remote.refused_read(request.device_id)
+
+
+SECTION = Section(("limits", "remote_children", "refused_children"), provide, lists)

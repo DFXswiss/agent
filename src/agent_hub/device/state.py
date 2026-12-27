@@ -176,13 +176,16 @@ class Section:
     """The fields one area provides, its provider, and the lists that provider reads which are often empty (`lists`):
     `active_state` counts the rows of all areas' lists in one statement, and the provider's `agent_hub.db.kept.rows`
     then sends no statement for one without rows. Only a list whose values are known before any provider runs, and only
-    one that usually has no rows: any other is counted for nothing."""
+    one that usually has no rows: any other is counted for nothing. Which lists an area names, and the types of their
+    values, follow the device's kind and the hub's switches alone, never its features, workgroups or work: the count is
+    then one statement per kind, and the one device per kind the preparation reads (`agent_hub.device.rehearsal`)
+    prepares it for all of them."""
 
     fields: tuple[str, ...]
     provide: Callable[[StateRequest], Mapping[str, Any]]
     lists: Callable[[StateRequest], Sequence[kept.Read]] = lambda _request: ()
     ahead: Callable[[StateRequest], Sequence[kept.Read]] = lambda _request: ()
-    """The reads every request of the provider needs and that usually have rows: all of them go out together."""
+    """The reads the provider needs for this device in any case: all of them go out together, beside the count."""
 
 
 _lock = threading.Lock()
