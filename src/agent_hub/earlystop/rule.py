@@ -126,7 +126,8 @@ not do (images/harness/RULES.md, "Work your task through to the end"): `handed` 
 such a line out as well, so naming it is no early stop and no continuation asks for it."""
 _PARKED = (
     r"\bopen\s+for\s+(?:a\s+person|you|the\s+(?:owner|person))\b|\boffen\s+für\s+(?:eine\s+person|dich|den\s+owner)\b"
-    r"|\b(?:choose|pick|select|decide|wähle?|entscheide?)\s+(?:between|zwischen|one\s+of|eine[sr]?\s+der"
+    r"|(?<!\ba\s)(?<!\bthe\s)\b(?:choose|pick|select|decide|wähle?|entscheide?)"
+    r"\s+(?:between|zwischen|one\s+of|eine[sr]?\s+der"
     r"|(?:the\s+)?(?:option|variant)|(?:die\s+)?variante)\b"
     r"|\b(?:choose|pick|select|wähle?)\s+\(?[a-z0-9]\)?\s*(?:\([^)]*\)\s*)?(?:,|:|\bor\b|\boder\b)"
     r"|\b(?:needs?|requires?|awaits?|awaiting|pending|braucht|benötigt)\s+(?:your|the\s+owner's|a\s+person's|deine)"
@@ -147,19 +148,26 @@ because only the owner may merge there."), and neither does a variant it took it
 a product does with its user ("The dialog waits for the user to confirm."). Phrases, not meaning: a park worded
 otherwise is missed, as with every cause (module docstring)."""
 _PROTECTED = (
-    r"(?:\b(?:needs?|requires?|braucht|benötigt)\s+(?:your|the\s+owner's|a\s+person's|deine|eine)"
+    r"(?:\b(?:needs?|requires?|braucht|benötigt)\s+(?:the\s+owner's|a\s+person's|eine)"
     r"\s+(?:approval|confirmation|go-ahead|freigabe|bestätigung)\b"
     r"|\b(?:the\s+owner|a\s+person)\s+(?:must|should|needs?\s+to|has\s+to)\s+(?:confirm|approve)\b"
     r"|\bwaits?\s+for\s+(?:a\s+person|the\s+owner)\b|\bwartet\s+auf\s+(?:eine\s+person|den\s+owner)\b)"
 )
+_PROTECTED_ACT = (
+    r"\b(?:merg\w*|gemergt|main|releas\w*|deploy\w*|production|produktion|publish\w*|veröffentlich\w*"
+    r"|passkeys?|grants?|root)\b"
+)
 _REPORT = (
-    r"^(?:[-*+>]\s+)*(?:i\s+(?:did\s+not|didn't|could\s+not|couldn't)|ich\s+(?:habe|konnte)\b(?=.*?\bnicht))\b"
+    r"^(?:[-*+>]\s+)*(?:i\s+(?:did\s+not|didn't|could\s+not|couldn't|have\s+not|haven't)|ich\s+(?:habe|konnte)\b(?=.*?\bnicht))\b"
     r"(?!.*?(?:\?|\bopen\s+for\b|\boffen\b|\bstill\b|\bnoch\b|\byet\b|\bto-?dos?\b|\bremaining\b|\bnext\b"
     r"|\b(?:choose|choice|pick|select|decide|decision|option|variant)|\bwähl|\bwahl\b|\bentscheid))"
+    rf"(?=.*?{_PROTECTED_ACT})"
     rf".*?\b(?:because|weil|denn)\b.*?{_PROTECTED}.*$"
 )
 """A sentence in the form of `REPORT_LINE` (also in German) whose reason is a protection: an approval or a confirmation
 the platform keeps from the session ("I did not merge it into main, because the merge needs a person's approval.").
+The sentence names the protected act (`_PROTECTED_ACT`: a merge, a release, a passkey and the like), so ordinary work
+is never reported away with an approval, and an approval of the reader ("needs your approval") is always a park.
 `_NEGATED` takes the whole sentence out, so the report is no park. One that names open work, a next step, a question or
 a choice stays in and is read as every other."""
 _HANDED = re.compile(

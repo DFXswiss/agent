@@ -1361,7 +1361,7 @@ packages that add them.
   - Where: operation (`task.mode`), request (mode on)
   - Class: `option`
   - Why it is needed: a working mode needs another one, which is never switched on implicitly (ADR-098 §2)
-  - Handling: the step the platform starts (E-05): the web and the tool offer to choose both in one step; on the sentence path the session switches the needed mode on only where the instruction asks for it too, else works on without the mode and names in its last answer which modes a person switches on together (ADR-2194)
+  - Handling: the step the platform starts (E-05): the web and the tool offer to choose both in one step; on the sentence path the session switches the needed mode on only where the instruction asks for it too, else works on without the mode and says in its last answer that the mode stayed off and which modes it needs (ADR-2194, ADR-2911)
   - Started by: person, agent
 - Code: `mode_needs_instruction`
   - Where: request (mode on by an agent of a session)

@@ -132,6 +132,11 @@ def cause(text: str) -> str | None:
         ("I did not merge it, because a person must approve it, and the test is still open.", "open"),
         ("I did not merge it, because the merge needs your approval: choose A or B.", "open"),
         ("I did not add the test, because the migration is still open.", "open"),
+        # ... and so does ordinary work, and an approval of the reader
+        ("I did not implement the export, because the change needs your approval.", "open"),
+        ("I did not implement the export, because the change needs a person's approval.", "open"),
+        ("I did not merge it into main, because the merge needs your confirmation.", "open"),
+        ("Ich habe es nicht gemergt, weil der Merge deine Freigabe braucht.", "open"),
         # ... also hidden in the line of other work, which names work and offers nothing
         ("Pushed.\nOther work worth doing: choose A (recommended) or B for the retry loop.", "open"),
         # Review 1 at 0d43cda: real questions, announcements and open work stay early stops beside the closing
@@ -259,6 +264,8 @@ def test_a_partial_result_worded_otherwise_is_read_as_finished_as_on_develop(tex
         # ... and a finished summary, also one that names a state or what it will not do
         "Let me summarize: the route is built and the tests pass.",
         "Everything the task asks for is done.",
+        "I have not merged it into main, because the merge needs a person's approval.",
+        "Added a select option to the form.",
         "Nothing is left to do.",
         "Es ist nichts mehr offen.",
         "Alles ist umgesetzt und getestet.",

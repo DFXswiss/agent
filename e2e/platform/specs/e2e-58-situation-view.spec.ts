@@ -12,14 +12,7 @@ import { expect, test } from '../fixtures/test.ts';
 import { expectNoPlaintext } from '../fixtures/guest.ts';
 import { inviteMember, joinAsNewUser, personOf, visit } from '../fixtures/identity.ts';
 import type { Orchestrator } from '../fixtures/orchestrator.ts';
-import {
-  expectAnswerInChat,
-  home,
-  platformDevice,
-  poolReady,
-  sendPrompt,
-  uuid,
-} from '../fixtures/platform.ts';
+import { expectAnswerInChat, home, platformDevice, poolReady, sendPrompt, uuid } from '../fixtures/platform.ts';
 
 const scenario: unknown = JSON.parse(
   readFileSync(new URL('../scenarios/e2e-58-situation-view.json', import.meta.url), 'utf8'),

@@ -44,7 +44,7 @@ Status: Accepted (2026-12-25), on the owner's orders of 2026-12-24 and 2026-12-2
 10. A refusal is an ordinary decision of the registration with an existing code: `params_invalid`, `not_found` or `limit_exceeded`.
 11. The read is an endpoint of its own with the right `org:member`, as the reads of the core pull requests: no existing one answers by repository and entry.
     It pages over the rows and leaves out those with a closed target, so a page may hold fewer rows than its limit.
-12. The asking task never waits for the target: its completion, and the check for an early stop do not read it.
+12. The asking task never waits for the target: its completion and the check for an early stop do not read it.
 
 ## Consequences
 
