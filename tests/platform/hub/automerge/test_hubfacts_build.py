@@ -364,6 +364,7 @@ def test_the_failing_values_of_facts_that_do_not_read(rules: Rules) -> None:
         "merge_methods": [],
         "red_checks": True,
         "light_unread": True,
+        "migrations_unread": True,
         "review2_model_read": False,  # the policy did not load: no Review 2 model decided (WP-29b)
     } | {"migrations": "failure"}
     assert built.checked == hubfacts.Checked(False, None)
