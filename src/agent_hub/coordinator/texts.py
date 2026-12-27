@@ -422,13 +422,14 @@ MERGE_SELF = (
 DIRTY = (
     "workspace_dirty: neither wait nor discard anything - commit and push the named files when they are finished work"
     " of the change, then call it once more; for any other files start a new subagent (subagent.request) at once, whose"
-    " empty workspace takes the steps of this job"
+    " empty workspace takes the steps of this job and which never merges, closes or force-pushes the pull request"
 )
 """What every conflict job says of a workspace that holds other work (same amendment)."""
 PUSH_FIRST = (
     " Do both at once and before any test: the base moves while a test run waits. Then tell a subagent that works on"
-    " this branch that the branch moved (subagent.instruct), run the targeted tests of the files you resolved and"
-    " repair what the merge broke in a further commit."
+    " this branch that the branch moved (subagent.instruct); a subagent started for this merge reports the pushed SHA"
+    " to the session that started it instead, and that session tells the other one. Run the targeted tests of the files"
+    " you resolved and repair what the merge broke in a further commit."
 )
 """The end of a conflict job's step of the commit and the push (same amendment)."""
 CONFLICT_STEPS = (

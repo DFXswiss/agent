@@ -1534,9 +1534,11 @@ def test_every_conflict_job_merges_at_once_and_tests_after_the_push(values: dict
     assert job.count(texts.DIRTY) == 1
     assert "neither wait nor discard anything" in job
     assert "start a new subagent (subagent.request) at once, whose empty workspace" in job
+    assert "which never merges, closes or force-pushes the pull request" in job
+    assert "a subagent started for this merge reports the pushed SHA to the session that started it" in job
     assert job.count("the targeted tests") == job.count(texts.PUSH_FIRST) == 1
     assert "before any test: the base moves while a test run waits" in job
-    assert job.index("push to the same branch") < job.index("run the targeted tests")
+    assert job.index("push to the same branch") < job.index("Run the targeted tests")
 
 
 def test_the_round_after_the_limit_asks_the_person() -> None:
