@@ -1,7 +1,7 @@
 # ADR-538 – A token file of a platform device is no subscription
 
 Contract change (ADR-027 section 3) of the amendment of 2026-12-27 to
-[ADR-538](../../docs/platform/adr/538-central-login-and-measurement.md): an entry that counts as a subscription always has a mail address, and a token file can have none.
+[ADR-538](../../docs/platform/adr/538-a-runner-is-only-hardware.md): an entry that counts as a subscription always has a mail address, and a token file can have none.
 No field, value or item kind is removed: older web clients, agent tools, runners and hubs keep working.
 
 ## The hub sends less

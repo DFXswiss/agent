@@ -402,10 +402,10 @@ and the agent tool.
 - ID: E2E-61
   - Name: No approval as a precondition (KOR-49, ADR-079)
   - Topology: T1
-  - Steps (summary): The operator sets `open_platform_access` off and on (`set-policy`) and grants the role `operator`; an agent founds team organizations and creates tasks with `agent-platform task create`; a further runner instance with a pool of the operator's subscriptions; `grant-operator-subscriptions` and `--revoke`; a person with the preference API key and no credential;
+  - Steps (summary): The operator sets `open_platform_access` off and on (`set-policy`) and grants the role `operator`; an agent founds team organizations and creates tasks with `agent-platform task create`; `grant-operator-subscriptions` and `--revoke`; a person with the preference API key and no credential;
     a push to `main` and a commit to `main` after the workgroup lists `main` (GitHub double); a switch entry signed by another key; a private organization without a platform invitation with `open_platform_invites` on; credit 0 with billing active
   - Asserted outcomes: Switch off: the task waits `platform_access_required` and the operator gets one `operator.request` (`platform_access_required:<org>`), `waiting` lists it; switch on: the new organization has platform access, the tool assigns the platform device itself and the task runs with the platform model access;
-    the pool serves the granted organization (`subscription`) and stops after the revocation without a runner restart; the start fails `model_access_unavailable`, the chat shows the card, the stored key continues the task in a new session by itself; the push succeeds, the later commit is `branch_protected`; the forged entry is `log_signature`, head, switch and the runner's log unchanged;
+    the grant of the operator's subscriptions is in the platform log and visible to the organization until its revocation; the start fails `model_access_unavailable`, the chat shows the card, the stored key continues the task in a new session by itself; the push succeeds, the later commit is `branch_protected`; the forged entry is `log_signature`, head, switch and the runner's log unchanged;
     `platform_invite_required`; the task waits `credit_exhausted` and the operator gets `credit_exhausted:<org>`; plaintext scan
 - ID: E2E-66
   - Name: Platform browser (KOR-44, ADR-085)
