@@ -1,6 +1,6 @@
 {
   "id": "runbook-blocks-stop-on-failure",
-  "title": "The install blocks of a runbook stop on a failed check",
+  "title": "Change both install blocks so that they may be pasted whole",
   "role": "main",
   "kind": "docs",
   "source": {
