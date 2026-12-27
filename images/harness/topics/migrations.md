@@ -1,4 +1,4 @@
-<!-- when: you add or change a database migration, or the platform names a migration of your branch -->
+<!-- when: you add or change a database migration, resolve a merge, or the platform names a migration of your branch -->
 <!-- for: op:github.push -->
 # Migrations in parallel branches
 
@@ -25,6 +25,7 @@ The status `agent/migrations` of the pull request, the page "Pull requests" or a
   That order wins over the number the platform names.
 - In a series with IDs give a migration a new ID only when the platform names a duplicate ID or a requirement,
   together with the later migrations of your branch in that series, in their order.
+  A numbered migration of your branch that is not on the base branch takes an ID as well.
 - Update the references to a renamed migration only in files your branch adds or changes.
 - When a notice says that the platform renamed a migration already, leave it and follow the rest of the notice, for
   example check the branch out again.

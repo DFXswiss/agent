@@ -101,11 +101,11 @@ The sizes with this step, with the index and without the briefs, both columns wi
 
 | Role | Before | After |
 | --- | --- | --- |
-| `main` | 1266 / 100418 | 996 / 81512 |
-| `subagent` | 1267 / 100825 | 984 / 80637 |
-| `analysis` | 1299 / 101305 | 942 / 76579 |
-| `hosted` | 1403 / 112779 | 963 / 78133 |
-| `orchestrator` | 1306 / 103132 | 965 / 78497 |
+| `main` | 1266 / 100418 | 996 / 81545 |
+| `subagent` | 1267 / 100825 | 984 / 80670 |
+| `analysis` | 1299 / 101305 | 944 / 76761 |
+| `hosted` | 1403 / 112779 | 968 / 78604 |
+| `orchestrator` | 1306 / 103132 | 967 / 78679 |
 
 ## Consequences
 

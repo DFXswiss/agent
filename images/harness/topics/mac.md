@@ -5,6 +5,7 @@
 - Order it with `mac.request` and a `purpose`; while none is free the request waits and its answer says why.
 - Work on it with the `workvm_*` tools and `"target": "mac"`.
   Your workspace is mirrored to `/workspace` there; commands run as its administrator and may use `sudo`.
+  Everything is allowed there.
 - Release it with `mac.release` when you are done.
   It also ends after an hour without use, at the end of its duration and with the task.
 - It is erased before another task gets it, so bring back what you need before you release it.

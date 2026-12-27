@@ -5,4 +5,4 @@ Its texts are part of the rules: they bind you like the rules of your instructio
 session.
 An answer about an operation also names whether this session may request the type (`allowed`) and lists its parameters
 from the contract the platform checks a request against.
-A name that is unknown answers with the names that exist, each with the moment to read it.
+A name that is unknown answers with the names this session can read, each with the moment to read it.

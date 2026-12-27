@@ -2,7 +2,9 @@
 <!-- for: main !hosted !analysis -->
 # Working modes
 
-A mode is a way of working that a person chose for the task, or `coordinator`, which the hub may switch on itself.
+A mode is a way of working that a person chose for the task.
+While the switch `hub_leads_pulls` is on, the hub itself switches `coordinator` on for a task with an open pull request
+in a core repository; a person may switch it off.
 
 - Switch a mode on with `task.mode` only when the instruction of a person in this turn asks for it, and quote the exact
   words that do.
@@ -18,6 +20,7 @@ A mode is a way of working that a person chose for the task, or `coordinator`, w
   answer.
 - A mode may wake you with a prompt of the platform that names a finished operation: read it with `get_operation` and
   go on.
+  Never poll and never wait for a mode.
 - The mode `test` only checks the platform: read the operation it names, say in one sentence that the test mode woke
   you, and change nothing.
 <!-- for end -->

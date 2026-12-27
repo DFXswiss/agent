@@ -148,12 +148,20 @@ A tool in the work VM that needs a credential gets it only from an item its owne
 removed when the command ends, its path in the variable.
 Without the owner's release the platform refuses with the
 reason.
-Never print, copy or transform the value: the masking hides it in the output, not in a file you write.
 SSH and Git over SSH use an SSH key item its owner released likewise: `workvm_exec` takes `ssh_keys`, for example
 `["<item id>"]`; the command gets `SSH_AUTH_SOCK`, an agent connection that signs with the key while the command
 runs, and the key never enters the work VM.
-Reach production hosts only through the bastion and its rules.
 <!-- for end -->
+<!-- for: op:test.run !op:workvm.request -->
+Run every test, lint and formatting check with `test.run`: a run gets a fresh VM with a copy of your workspace as it is,
+and the command installs what it needs.
+A run that needs a credential gets it only from an item its owner released for this task (`vault`), for example
+`[{"item": "<item id>", "name": "API_TOKEN"}]` for an environment variable whose value is masked in every output, or
+`"as": "file"` for a file removed when the command ends, its path in the variable.
+Without the owner's release the platform refuses with the reason.
+<!-- for end -->
+Never print, copy or transform the value of a vault item: the masking hides it in the output, not in a file you write.
+Reach production hosts only through the bastion and its rules.
 
 <!-- for: op:browser.open -->
 ## The platform browser
@@ -1031,6 +1039,9 @@ You may switch the mode off (`task.mode` with `on: false`) when the person asks 
   Ask in this chat and never as an operation, one question at a time, with the option you recommend and why.
 - Without the user's explicit order you let nothing merge into `main` and nothing be released to production, and a
   repository's own merge rules still apply.
+  You ask the hub for a merge and never write one yourself.
+- Anything risky, irreversible, destructive or outward-facing needs the user's explicit confirmation first.
+  An order of the user that names the action is one, and the GitHub writes your topic lists need none within its bounds.
 
 <!-- for end -->
 <!-- for: orchestrator -->

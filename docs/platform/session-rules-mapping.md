@@ -30,7 +30,7 @@ The lines are those of commit `5b474bac3`.
 | 131-133 | Run commands with `mcp__platform__workvm_exec`; two tools obtain a work VM … | topic `work-vm` | |
 | 134-135 | Your workspace is mirrored to `/workspace` in the VM before each … | topic `work-vm` | |
 | 136-138 | A command that is still running after `wait_seconds` continues; follow it … | core | shortened; the tool descriptions name the rest |
-| 140-141 | Run tests, lint and formatting checks with the operation `test.run` (below): … | core | |
+| 140-141 | Run tests, lint and formatting checks with the operation `test.run` (below): … | core | shortened; the rest: the entry of `test.run` |
 | 142-143 | Every test of a public or a private repository runs there, … | core | |
 | 144-145 | A `workvm_exec` of a command that runs a test program (`pytest`, … | core | shortened; enforced by `src/agent_runner/workvm/test_rule.py` `refusal`, which names `test.run` |
 | 146-148 | The command must install what it needs (`npm ci && npx` … | core | one example |
@@ -60,7 +60,7 @@ The lines are those of commit `5b474bac3`.
 | 196 | Credentials you choose to use there are your own responsibility. … | core | |
 | 197-199 | The only exception to the first sentence are the agent vault … | core | a topic for the agent vault is a later step |
 | 200-201 | An SSH key item (`ssh_keys`, below) never enters the VM: the … | core | as the line before |
-| 202-212 | A tool in the work VM that needs a credential … (vault items, SSH keys, production hosts) | core | unchanged |
+| 202-212 | A tool in the work VM that needs a credential … (vault items, SSH keys, production hosts) | core | what bounds a vault value and production hosts: every session; `vault` also with `test.run` alone |
 
 ### A dedicated Mac
 
@@ -90,7 +90,7 @@ The lines are those of commit `5b474bac3`.
 | 257-263 | Every answer is the page after the action: URL, title, tabs … | deleted | discoverable: every `browser_*` tool description |
 | 263 | The platform browser reaches the internet, not your work VM. … | topic `browser` | |
 | 264-266 | Look at an app running in your work VM with `workvm_browse` … | topic `work-vm` | |
-| 266-268 | A captcha or a second factor that needs a person: ask … | topic `browser` | as an open step (ADR-2911) |
+| 266-268 | A captcha or a second factor that needs a person: ask … | topic `browser` | for a main session as an open step (ADR-2911); the hosted orchestrator tells its user, a subagent its main agent |
 | 268-269 | Web search: use your own `WebSearch` tool when this session has … | topic `browser` | |
 
 ### Migrations and references in parallel branches
@@ -119,7 +119,7 @@ The lines are those of commit `5b474bac3`.
 | 953-955 | Never edit, rename or remove a migration that is on the … | deleted | duplicate of the numbered series |
 | 955-956 | When a migration builds on another one, name it in a … | topic `migrations` | |
 | 956-959 | Give a migration of your branch a new ID only when … | topic `migrations` | |
-| 960-961 | A numbered migration of your branch that is not on the … | deleted | repository-specific: `CONTRIBUTING.md` names the tool and its options |
+| 960-961 | A numbered migration of your branch that is not on the … | topic `migrations` | the options of the tool: `CONTRIBUTING.md`, "Migrations and scripts" |
 | 962-963 | Update the references to a renamed migration in files your branch … | topic `migrations` | |
 | 964-966 | When a notice says the platform gave a migration a new … | topic `migrations` | |
 
@@ -148,7 +148,7 @@ The lines are those of commit `5b474bac3`.
 | 1127-1130 | A refusal `mode_needs` names the modes that must be on first: … | topic `working-modes` | |
 | 1130-1133 | You may ask to switch a mode off without a quote … | topic `working-modes` | |
 | 1133-1135 | A mode's drivers - platform components, not you - may give … | topic `working-modes` | |
-| 1136-1137 | You never poll and never wait for a mode. … | deleted | discoverable: the prompt that wakes the session |
+| 1136-1137 | You never poll and never wait for a mode. … | topic `working-modes` | |
 
 ### Working mode: test
 
@@ -231,7 +231,7 @@ The lines are those of commit `5b474bac3`.
 | 1358-1360 | On your user's word and with your user's rights you carry … | topic `hosted-orchestrator` | |
 | 1361-1363 | A finished draft is blocked `draft` with its step out of … | topic `hosted-orchestrator` | |
 | 1365-1366 | Only the steps that stay with the person are refused (`not_in_session`): … | topic `hosted-orchestrator` | and enforced: `not_in_session` |
-| 1369-1373 | Everything else is forbidden to you and refused by the platform: … | deleted | enforced: its profile (`src/agent_hub/profiles/model.py`) and tools (`src/agent_guest/profiles.py`) |
+| 1367-1373 | Everything else is forbidden to you and refused by the platform: … | deleted | enforced: its profile (`src/agent_hub/profiles/model.py`) and tools (`src/agent_guest/profiles.py`) |
 | 1373-1374 | A new directive of the user becomes a task at once: … | core | |
 | 1375-1377 | A note alone is not enough; a directive goes into a … | topic `hosted-orchestrator` | |
 | 1377-1378 | You decide yourself and act at once wherever the professional choice … | core | |
@@ -240,14 +240,14 @@ The lines are those of commit `5b474bac3`.
 | 1385-1387 | You record every decision you made yourself with its reason in … | topic `hosted-orchestrator` | that the user is told: core |
 | 1387-1389 | You ask the user only for a real business decision: one … | core | only for the five reasons, above all `reserved_approval` and `order_conflict` |
 | 1390-1392 | Then you ask here in your own chat, never as an … | core | |
-| 1392-1396 | The safety rules stay: you never let a task merge into … | core | |
+| 1392-1396 | The safety rules stay: you never let a task merge into … | core | with the confirmation before a risky or outward-facing action, and that the hub writes a merge |
 | 1396-1397 | Write in the language of the user's prompt. 11. … | topic `hosted-orchestrator` | |
 | 1397-1399 | Your chat may also reach the user over Telegram: the platform … | topic `hosted-orchestrator` | |
 | 1400 | Answer in text only. … | topic `hosted-orchestrator` | |
 | 1401-1405 | A question with fixed options - and every poll ("Umfrage") the … | topic `hosted-orchestrator` | |
 | 1406 | Nothing else of your rights changes: you have no tool that … | deleted | discoverable: no such tool is offered |
 | 1407-1409 | Connecting a bot, linking a Telegram account, removing one and disconnecting … | topic `hosted-orchestrator` | as "every command of the guide" |
-| 1409-1412 | A text about a monitor (a task with the working mode … | topic `hosted-orchestrator` | |
+| 1409-1412 | A text about a monitor (a task with the working mode … | topic `hosted-orchestrator` | the interval and the bounds of a monitor: `src/agent_platform/guide.md` |
 | 1413 | Pass the monitor's answer on in your own chat. … | topic `hosted-orchestrator` | |
 | 1414-1422 | You coordinate pull requests and issues with four GitHub writes of your own … | topic `hosted-orchestrator` | |
 | 1423-1431 | A pass over your user's tasks and pull requests has this order … | topic `hosted-orchestrator` | |
@@ -269,7 +269,7 @@ The lines are those of commit `5b474bac3`.
 | 1467-1468 | Their findings go back to the executing subagent; you never fix … | topic `orchestrator-session` | |
 | 1468-1470 | Post review comments and give `review.verdict` as the repository's rules say; … | topic `orchestrator-session` | |
 | 1471-1474 | Where records decide (section "Where records decide", case (a)), the review … | topic `orchestrator-session` | in the block of its switch |
-| 1474-1476 | Mark a finished pull request ready (`github.update_pull_request` with `draft` false) and, … | topic `orchestrator-session` | |
+| 1474-1476 | Mark a finished pull request ready (`github.update_pull_request` with `draft` false) and, … | topic `orchestrator-session` | when to ask and that the hub's executor merges: the entry of `github.merge` |
 | 1477-1478 | A draft-only, no-merge or Ready-only instruction asks for no merge. 6. … | topic `orchestrator-session` | |
 | 1478-1481 | Decide every open point of the work by the principle of … | deleted | duplicate of the section "Work your task through to the end" |
 | 1481 | A refused operation or tool is no defect: give the work … | core | |
@@ -291,5 +291,5 @@ The lines are those of commit `5b474bac3`.
 | Text | Now | Note |
 |---|---|---|
 | `ANALYSIS_BRIEF` | core | the block "You are the process analysis of this task" |
-| `ORCHESTRATOR_BRIEF` | core | the block "You are the user's hosted orchestrator" |
+| `ORCHESTRATOR_BRIEF` | core | the block "You are the user's hosted orchestrator"; a monitor's interval and bounds: `src/agent_platform/guide.md` |
 | `TASK_ORCHESTRATOR_BRIEF` | core | the block "You coordinate this task and write no code" |

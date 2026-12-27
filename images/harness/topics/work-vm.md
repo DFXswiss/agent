@@ -15,5 +15,6 @@
   The next command gets a new one.
 
 When a call answers `unavailable` or `workvm_unavailable`, that is a state of the platform and no limit of yours.
-Do everything that needs no execution, call again later, and quote the message in your answer if it stays.
+Say in your answer what the platform answered and quote its message, do everything that needs no execution, and call
+again later.
 <!-- for end -->
