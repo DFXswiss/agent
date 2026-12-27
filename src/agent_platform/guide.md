@@ -2736,7 +2736,7 @@ measured until your user switches it on with `subscriptions use` (organizations 
 pool of DFX); nobody else's session uses it otherwise.
 Every list shows a subscription with its address and its reading from the first moment on: the device reads it right
 after the login, and it appears in the lists with that reading, seconds after `add` or `login` ended.
-A measurement that failed shows `failure` instead of the figures, with its `cause`, the time `at` and a `text`.
+A measurement that failed shows `failure` with its `cause`, the time `at` and a `text`, instead of the figures or beside those of an older reading.
 The device also stores the address, sealed for the members; `subscriptions addresses` is needed only for an
 organization whose own devices keep the platform out.
 `subscriptions list` also lists, under `shared`, the

@@ -13,7 +13,7 @@ from uuid import UUID
 import pytest
 
 from agent_hub.subscriptions import history as samples
-from agent_hub.subscriptions import outcomes, summary
+from agent_hub.subscriptions import hours, outcomes
 from tests.platform.hub.kept import history
 from tests.platform.hub.orgs.support import Actor, new_id
 from tests.platform.hub.usage.support import Meter, window
@@ -33,7 +33,7 @@ def _record(meter: Meter, owner: Actor, kind: str = CLAUDE, *, primary: bool = F
         secrets.token_bytes(64),
         meter.hub.clock(),
         meter.hub.clock(),
-        primary,
+        primary or kind == PROGRAM,  # a person's record of the second program is the one of its kind
     )
     return record
 
@@ -47,6 +47,11 @@ def _listed(owner: Actor) -> dict[str, dict[str, Any]]:
 def _failure(owner: Actor, cause: str, at: str, record: str | None = None, **extra: str) -> dict[str, Any]:
     named = {} if record is None else {"subscription_id": record}
     return {"owner_id": owner.id, **named, **extra, "failure": cause, "fetched_at": at}
+
+
+def outcomes_of(meter: Meter, record: str) -> dict[str, Any] | None:
+    with meter.hub.pool.connection() as connection:
+        return outcomes.failures(connection, [record]).get(UUID(record))
 
 
 def _pending(meter: Meter, *records: str) -> set[str]:
@@ -74,7 +79,7 @@ def test_a_record_is_listed_only_with_an_outcome(meter: Meter) -> None:
     assert _pending(meter, own, read, failed) == set()
 
 
-def test_the_reading_ends_a_failure_and_a_later_failure_hides_no_reading(meter: Meter) -> None:
+def test_the_reading_ends_a_failure_and_a_later_failure_stands_beside_the_reading(meter: Meter) -> None:
     writer = meter.scene.writer
     record = _record(meter, writer)
     first, second, third = meter.time(-9), meter.time(-6), meter.time(-3)
@@ -86,9 +91,11 @@ def test_the_reading_ends_a_failure_and_a_later_failure_hides_no_reading(meter: 
     assert meter.status("quota", body, meter.low) == ("ok", None)
     assert meter.rows("SELECT count(*) FROM hub.subscription_failure") == [(0,)]
     assert [entry[0] for entry in history(meter.hub.pool, "subscription_failure")] == ["delete"]  # E-66
-    assert meter.status("quota", _failure(writer, "unreachable", meter.time(-1), record), meter.low) == ("ok", None)
+    later = meter.time(-1)
+    assert meter.status("quota", _failure(writer, "unreachable", later, record), meter.low) == ("ok", None)
     [found] = _listed(writer).values()
-    assert (found["reading"]["fetched_at"], found.get("failure")) == (third, None)
+    assert (found["reading"]["fetched_at"], found["failure"]) == (third, {"cause": "unreachable", "at": later})
+    assert found["state"] is not None
     # a report from before the reading is dropped
     meter.execute("DELETE FROM hub.subscription_failure")
     assert meter.status("quota", _failure(writer, "unreachable", first, record), meter.low) == ("ok", None)
@@ -159,15 +166,25 @@ def test_a_failed_measurement_of_the_second_program_leaves_no_sample(meter: Mete
     record = _record(meter, writer, PROGRAM)
     failed = _failure(writer, "provider_error", meter.time(-1), record, family="openai")
     assert meter.status("quota", failed, meter.low) == ("ok", None)
-    assert set(_listed(writer)) <= {record}
+    assert outcomes_of(meter, record) == {"cause": "provider_error", "at": failed["fetched_at"]}
     with meter.hub.pool.connection() as connection, connection.transaction():
         for owner, named in ((writer.id, record), (meter.scene.reader.id, record), (writer.id, new_id())):
             samples.record_program_reading(connection, UUID(str(owner)), "openai", UUID(named))
     assert meter.rows("SELECT count(*) FROM hub.subscription_sample") == [(0,)]
 
 
-def test_no_part_of_the_figures_knows_an_unmeasured_subscription() -> None:
-    source = (summary.__file__, outcomes.__file__)
-    for path in source:
-        with open(path, encoding="utf-8") as found:
-            assert "unmeasured" not in found.read()
+def test_no_figure_counts_a_record_before_its_outcome(meter: Meter) -> None:
+    """The usage and the hours of "My subscriptions" list by the same rule as the list itself."""
+    writer = meter.scene.writer
+    record = _record(meter, writer)
+
+    def named() -> tuple[set[str], set[UUID]]:
+        response = writer.browser.get("/v1/me/subscriptions/usage")
+        assert response.status_code == 200, response.text
+        with meter.hub.pool.connection() as connection:
+            found = hours.listed(connection, UUID(str(writer.id)), None)
+        return {item["subscription_id"] for item in response.json()["subscriptions"]}, set(found.own)
+
+    assert named() == (set(), set())
+    assert meter.status("quota", _failure(writer, "no_login", meter.time(-1), record), meter.low) == ("ok", None)
+    assert named() == ({record}, {UUID(record)})

@@ -532,6 +532,7 @@ def test_the_summary_counts_the_shared_subscriptions(meter: Meter) -> None:
     # one whose measurement has no outcome is in no answer; one whose measurement failed is listed without a figure
     unread = _signed(meter, reader)
     _use(meter, unread, reader, orgs=[meter.desk.org])
+    meter.execute("DELETE FROM hub.subscription_failure WHERE credential_id = %s", unread)
     listed = writer.browser.get("/v1/me/subscriptions/summary").json()["general"]
     assert [row for row in listed["subscriptions"] if row["key"] == unread] == []
     failed = {"owner_id": reader.id, "subscription_id": unread, "failure": "unreachable", "fetched_at": meter.time(-1)}

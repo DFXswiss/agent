@@ -4064,6 +4064,7 @@ platform budget counts the pending cost (§10.2), every pending item besides the
 - Addresses (`quota/addresses.py`, ADR-1892 §6d): at the start of a round, before the readings, the device stores the address of every record it measures, sealed for each organization the hub names due under the newest `OK` it holds;
   it asks the hub when it holds a new version of a record and every 900 s.
   The address is the one the record names, for the second program the one of its access token first; a record of the first program without one is asked for at the provider's profile endpoint, at most once per version and 24 h.
+  A write refused for one organization is repeated per organization, so it keeps the address from no other.
   An epoch the device does not hold is left for the next round; the address, the token and the keys are never logged.
 - Platform key: `GET <openrouter>/api/v1/key` every 900 s → `spend_snapshot` → device metrics
   (`agent_runner_device_model_spend_*`), operators only.

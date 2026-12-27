@@ -503,6 +503,9 @@ def answer(
         for record, owner, primary, kind in foreign
         if record not in listed
     ]
+    # in no list before its measurement has an outcome (ADR-1892 section 6d); the listed ones were read by that rule
+    waiting = outcomes.pending(connection, [item.record for item in wanted if item.record not in listed])
+    wanted = [item for item in wanted if item.record not in waiting]
     if narrow.subscription is not None:
         wanted = [item for item in wanted if item.record == narrow.subscription]
     if fixed is not None:
@@ -737,7 +740,7 @@ def shared_rows(
     # the limits the hub keeps centrally (ADR-818 section 6) are part of the state every reader sees
     held = limits.states(connection, [str(shared.id) for shared in usable], now)
     readings = readings_of(connection, [shared.id for shared in usable])
-    failed = outcomes.failures(connection, [shared.id for shared in usable if shared.id not in readings])
+    failed = outcomes.failures(connection, [shared.id for shared in usable])
     # the address sealed for one of the caller's organizations through which the caller sees the row, or why there is
     # none (ADR-1892 section 6c): three statements for every row
     sealed = addresses.annotate(
@@ -758,7 +761,7 @@ def shared_rows(
                 "via": shared.via(),
                 "owner_id": shared.owner_shown(),
                 "reading": without_device(reading),
-                "failure": failed.get(shared.id),
+                "failure": outcomes.beside(failed.get(shared.id), reading),
                 "state": state,
                 "fable_state": fable_state,
                 "address": address,

@@ -217,6 +217,7 @@ def test_the_admin_tells_the_subscriptions_apart(ai: Value) -> None:
     ai.use(pooled, pool=True)
     ai.served(pooled, session, top - H)
     ai.subscription(top - 30 * H, ai.scene.reader)  # view only: never named, never serving
+    ai.use(ai.subscription(top - 30 * H, measured=False), ai.org)  # no outcome of its measurement yet: in no figure
     body = ai.read(period="range", **{"from": format_time(top - 2 * H), "to": format_time(top)})
     rows = {row["subscription_id"]: (row["owner_id"], row["pool"], row["counted_by"]) for row in body["subscriptions"]}
     assert rows == {own: (ai.scene.writer.id, False, "use"), pooled: (None, False, "served")}

@@ -9,11 +9,13 @@ from typing import Any
 import httpx
 import pytest
 
+from agent_runner.credentials import cache, subscriptions
+from agent_runner.credentials.cache import CredentialUnavailable
 from agent_runner.quota import outcome
 from agent_runner.quota.program_quota import FAMILY_API
 
 from ..credentials.subscription_kit import SubscriptionHub
-from ..model.kit import ALICE, TOKEN, Env
+from ..model.kit import ALICE, TOKEN, Env, store_record, subscription_body
 from . import test_further as further
 from . import test_program_quota as program
 from . import test_subscription as own
@@ -96,12 +98,54 @@ def test_no_connection_and_a_logged_out_record_are_causes_too(store_dsn: str) ->
     further.run(store_dsn, body)
 
 
+def test_a_record_that_does_not_open_is_told_once_the_hub_takes_causes(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The hub was updated after the runner: the cause is told then, and only once."""
+
+    def closed(_context: Any, _item: Any) -> Any:
+        raise CredentialUnavailable("key_missing")
+
+    async def body(env: Env, hub: SubscriptionHub, double: UsageDouble) -> None:
+        record = hub.add(further.further(), owner=ALICE)
+        monkeypatch.setattr(subscriptions, "opened", closed)
+        polls = further.poller(env, double)
+        await polls.tick({**OUTCOMES, "subscriptions": {"api": FAMILY_API}}, NOW)
+        assert await further.quota_items(env) == []
+        for later in (30, 60):
+            await polls.tick(OUTCOMES, NOW + later)
+        [item] = await further.quota_items(env)
+        assert (item["subscription_id"], item["failure"]) == (record, outcome.UNOPENED)
+
+    further.run(store_dsn, body)
+
+
 def test_the_own_record_without_a_connection_names_it(store_dsn: str) -> None:
     async def body(env: Env, double: UsageDouble) -> None:
         polls = own.poller(env, double)
         polls.url = "http://127.0.0.1:9" + USAGE_PATH
         await polls.tick(OUTCOMES, NOW)
         assert [item["failure"] for item in await own.quota_items(env)] == [outcome.UNREACHABLE]
+
+    own.run(store_dsn, body)
+
+
+def test_another_own_record_within_the_demanded_wait_names_it_once(store_dsn: str) -> None:
+    """The wait of a `429` holds for the record that takes the place of the limited one: it is not read, and the hub
+    learns why at once instead of `no_device` after its own wait."""
+
+    async def body(env: Env, double: UsageDouble) -> None:
+        polls = own.poller(env, double)
+        double.queue(USAGE_PATH, 429, {}, {"retry-after": "1200"})
+        await polls.tick(OUTCOMES, NOW)
+        store_record(env, "claude_subscription", subscription_body(), version=2)
+        await cache.refresh_owner(env.context, ALICE)
+        await polls.tick(OUTCOMES, NOW + 10)
+        await polls.tick(OUTCOMES, NOW + 20)
+        assert len(double.requests) == 1
+        assert [item["failure"] for item in await own.quota_items(env)] == [outcome.RATE_LIMITED] * 2
+        await polls.tick(OUTCOMES, NOW + 1300)
+        assert len(double.requests) == 2
 
     own.run(store_dsn, body)
 

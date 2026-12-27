@@ -85,7 +85,8 @@ def test_a_reading_of_a_further_subscription_is_kept_per_record(meter: Meter) ->
     }
     # the owner's own windows and limit are untouched
     assert meter.rows("SELECT count(*) FROM hub.quota_snapshot WHERE owner_id = %s", writer.id) == [(0,)]
-    assert set(readings) == {first, second}  # the owner's own record has no outcome yet: in no list (section 6d)
+    # the owner's own record has the outcome of `Meter.subscribe`, a failure: listed without a reading (section 6d)
+    assert {record for record, found in readings.items() if found is not None} == {first, second}
     # an older report than the stored one changes nothing; a newer one replaces it
     assert _reading(meter, writer, first, window("seven_day", 99), fetched=meter.time(-20)) == ("ok", None)
     assert _listed(writer)[first]["windows"] == [window("seven_day", 12.5)]  # type: ignore[index]
@@ -119,6 +120,7 @@ def test_the_primary_reading_comes_from_the_owners_windows(meter: Meter) -> None
     writer = meter.scene.writer
     meter.subscribe(writer)
     primary = str(meter.rows("SELECT id FROM hub.credential WHERE owner_id = %s", writer.id)[0][0])
+    meter.execute("DELETE FROM hub.subscription_failure")
     assert _listed(writer) == {}  # listed with its first outcome only (ADR-1892 section 6d)
     windows = (window("seven_day", 40), window("five_hour", 90))
     first, second = meter.time(-3), meter.time(-2)
@@ -176,7 +178,7 @@ def test_every_subscription_names_its_state_by_the_rule_of_the_org_summary(meter
     soon, later = meter.hub.clock() + timedelta(hours=1), meter.hub.clock() + timedelta(days=2)
     failed = {"owner_id": writer.id, "subscription_id": used_up, "failure": "unreachable"}
     assert meter.status("quota", {**failed, "fetched_at": meter.time(-30)}, meter.low) == ("ok", None)
-    assert _states(writer) == {used_up: None}  # a failure is no reading: no state
+    assert _states(writer) == dict.fromkeys((primary, used_up, free, unread))  # a failure is no reading: no state
     # 5 hours used up, the week nearly free: exhausted until the 5 hours reset
     five = window("five_hour", 100, format_time(soon))
     assert _reading(meter, writer, used_up, five, window("seven_day", 13, format_time(later))) == ("ok", None)
@@ -212,7 +214,7 @@ def test_every_subscription_names_its_state_for_using_fable_only(meter: Meter) -
     soon, later = meter.hub.clock() + timedelta(hours=1), meter.hub.clock() + timedelta(days=2)
     failed = {"owner_id": writer.id, "subscription_id": fable_up, "failure": "unreachable"}
     assert meter.status("quota", {**failed, "fetched_at": meter.time(-30)}, meter.low) == ("ok", None)
-    assert _fable_states(writer) == {fable_up: None}  # a failure is no reading: no state
+    assert _fable_states(writer) == dict.fromkeys((primary, fable_up, free))  # a failure is no reading: no state
     fable = window("weekly:Fable", 100, format_time(later))
     five = window("five_hour", 20, format_time(soon))
     assert _reading(meter, writer, fable_up, five, window("seven_day", 40, format_time(later)), fable) == ("ok", None)

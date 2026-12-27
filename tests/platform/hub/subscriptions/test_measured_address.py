@@ -144,13 +144,14 @@ def test_a_pooled_record_reaches_every_organization_the_pool_is_granted_to(desk:
     refused = str(uuid7())
     platform: Any = _Platform(operator, {studio.org: True, refused: False})
     item = _sealed(studio, pooled, "pool@example.com")
+    device = UUID(str(studio.scene.device.id))
 
     def write(record: str, *, measures: bool = True) -> addresses.Written:
         with studio.hub.pool.connection() as connection, connection.transaction():
             return addresses.write_measured(
                 connection,
                 UUID(record),
-                UUID(str(studio.scene.device.id)),
+                device,
                 addresses.Opened(1, bytes(64)),
                 [(item["org_id"], item["epoch"], item["sealed"])],
                 now=studio.hub.clock(),
@@ -160,7 +161,8 @@ def test_a_pooled_record_reaches_every_organization_the_pool_is_granted_to(desk:
 
     with studio.hub.pool.connection() as connection:
         due = {
-            found["id"]: found["due"] for found in addresses.measured_addresses(connection, UUID(operator), platform)
+            found["id"]: found["due"]
+            for found in addresses.measured_addresses(connection, UUID(operator), device, platform)
         }
         # a person without the role reaches nobody through the pool
         other: Any = _Platform(str(uuid7()), {studio.org: True})
@@ -176,3 +178,12 @@ def test_a_pooled_record_reaches_every_organization_the_pool_is_granted_to(desk:
     with studio.hub.pool.connection() as connection:
         [shown] = addresses.annotate(connection, [addresses.Wanted(pooled, operator, (studio.org,))])
     assert shown == {"sealed": item, "missing": None}
+    # a device that is no longer assigned in the organization neither reads its address nor writes or ends one there,
+    # although it still measures the owner
+    with studio.hub.pool.connection() as connection, connection.transaction():
+        connection.execute("UPDATE hub.wg_device SET unassigned_seq = assigned_seq + 1 WHERE device_id = %s", (device,))
+        found = addresses.measured_addresses(connection, UUID(operator), device, platform)
+    assert {entry["id"]: (entry["sealed"], entry["due"]) for entry in found} == {pooled: ([], []), private: ([], [])}
+    with pytest.raises(HubError) as error:
+        write(pooled)
+    assert error.value.detail == {"pointers": ["/addresses/0/org_id"]}

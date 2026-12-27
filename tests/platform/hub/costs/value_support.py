@@ -21,6 +21,7 @@ from agent_hub.crypto.encoding import b64u_encode
 from agent_hub.crypto.subaddress import SEALED_BYTES
 from tests.platform.hub.costs.support import Costs
 from tests.platform.hub.orgs.support import Actor, new_id
+from tests.platform.hub.subscriptions import outcome_support
 
 MONTH_US = 30 * 86_400 * 1_000_000
 
@@ -69,8 +70,9 @@ class Value:
             session,
         )
 
-    def subscription(self, created: datetime, owner: Actor | None = None) -> str:
-        """A further `claude_subscription` record of `owner` (default `writer`), created at `created`."""
+    def subscription(self, created: datetime, owner: Actor | None = None, *, measured: bool = True) -> str:
+        """A further `claude_subscription` record of `owner` (default `writer`), created at `created`, with an outcome
+        of its measurement unless `measured` is off (ADR-1892 section 6d)."""
         record = new_id()
         self.costs.execute(
             "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at,"
@@ -82,6 +84,8 @@ class Value:
             created,
             created,
         )
+        if measured:
+            outcome_support.measured(self.costs.execute, record)
         return record
 
     def address(self, record: str) -> str:

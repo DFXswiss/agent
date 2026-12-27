@@ -320,6 +320,8 @@ It holds for both agent programs and for every record of an owner alike, in ever
   That ends Limit 2: a pool record needs no operator who is a member, and a stored address is shown whoever its owner is a member with.
 - A record of the first program that names no address, a setup token, is asked for at the provider's profile with its own token.
   A login of the second program names its address in its access token, which the login now also stores in the record.
+- The device writes, and is told of, only the organizations it is an active, assigned device of (`held_by`).
+  Another organization of the same person or of the pool keeps its addresses to its own devices and clients.
 - A client never ends an address the device stored for the version the client opened; the owner's and the admins' clients read a stored address where their opened record names none.
 - The AI value overview and its settings carry the `address` of each subscription as well: an admin's own list does not hold every record that served the organization.
 - What stays without an address, each with its sentence: a setup token whose provider refuses the profile (`absent`; a login with the account names it), and a row of an organization whose own devices keep the platform out, until a client stores it.
@@ -332,7 +334,8 @@ It holds for both agent programs and for every record of an owner alike, in ever
   The routes by a record's ID serve it from its creation, so a login, its check and its removal never wait.
 - The device reads a new record right after its login ([ADR-1882](1882-review-2-prefers-the-accepted-second-program-model.md), amendment of 2026-12-27) and reports why when it got no reading: `rate_limited`, `unreachable`, `provider_error`, `invalid_answer`, `no_windows`, `unopened` or `no_login`.
 - A record no device reported about within two minutes of its last change gets the hub's cause `no_device` (job `subscriptions.outcomes`), so none stays out of sight.
-- A failure never hides a reading: a record that has one keeps showing it with its time, and the next reading ends the failure.
+- A failure never hides a reading: a record that has one keeps showing it with its time, the failure of a later measurement stands beside it, and the next reading ends the failure.
+  The state and every count stay by the reading.
 - Rejected: a login that completes only with the first reading.
   It would hold the request of the login on the provider's answer, a failed measurement would fail a login that worked, and records that come by a transfer or an upload have no login that could wait.
 - Rejected: showing the record at once with a state "being measured", which is the removed state under another name.

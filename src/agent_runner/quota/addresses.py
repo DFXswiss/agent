@@ -162,6 +162,24 @@ class AddressWriter:
         found = account.get("email") if isinstance(account, dict) else None
         return True, str(found) if is_address(found) else None
 
+    async def _put(self, sync: Any, item: Subscription, target: str, batch: list[dict[str, Any]]) -> None:
+        """One write. The hub refuses it as a whole for one wrong item (a scope key rotated meanwhile), so each item of
+        a refused write is sent alone: one organization never keeps the address from the others."""
+        body = {"version": item.version, "sig": item.record["sig"]}
+        try:
+            await sync.client.request("PUT", target, {**body, "addresses": batch})
+        except HubRefusal as exc:
+            if exc.code != "request_invalid" or len(batch) == 1:
+                raise
+            refused: HubRefusal | None = None
+            for single in batch:
+                try:
+                    await sync.client.request("PUT", target, {**body, "addresses": [single]})
+                except HubRefusal as again:
+                    refused = again
+            if refused is not None:
+                raise refused from exc  # asked again with the next round
+
     async def _write(self, sync: Any, item: Subscription, due: list[str], now: float) -> None:
         known, email = await self._address(item, now)
         if not known:
@@ -180,9 +198,7 @@ class AddressWriter:
                 items.append({"org_id": org, "epoch": epoch, "sealed": sealed})
         target = f"{subscriptions.LIST_TARGET}/{item.id}/addresses"
         for start in range(0, len(items), MAX_WRITE):
-            batch = items[start : start + MAX_WRITE]
-            body = {"version": item.version, "sig": item.record["sig"], "addresses": batch}
-            await sync.client.request("PUT", target, body)
+            await self._put(sync, item, target, items[start : start + MAX_WRITE])
         if items:
             self.line(f"addresses_stored id={item.id} orgs={len(items)} named={'yes' if email else 'no'}")
 

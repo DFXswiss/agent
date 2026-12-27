@@ -284,8 +284,8 @@ def rows_for(
         _primary_reading(connection, user) if any(i.primary and i.kind == SUBSCRIPTION for i in records) else None
     )
     read = {i.id: own_reading if i.primary and i.kind == SUBSCRIPTION else readings.get(i.id) for i in records}
-    # a record is listed only with an outcome of its measurement (ADR-1892 section 6d): its reading, else its failure
-    failed = outcomes.failures(connection, [record for record, reading in read.items() if reading is None])
+    # a record is listed only with an outcome of its measurement (ADR-1892 section 6d): its reading, its failure or both
+    failed = outcomes.failures(connection, read)
     found = []
     for identity in records:
         reading = read[identity.id]
@@ -304,7 +304,7 @@ def rows_for(
             state = further_state(windows, now, limit)
             fable = further_state(windows, now, limit, fable=True)
         row = {**subscription_meta(identity), "reading": reading, "state": state, "fable_state": fable}
-        row["failure"] = failed.get(identity.id)
+        row["failure"] = outcomes.beside(failed.get(identity.id), reading)
         wanted = need_of(needs.get(identity.id), reading, blocked)
         found.append({**row, "duplicate": duplicate and identity.primary, "need": wanted})
     return found
@@ -427,7 +427,7 @@ class FamilyRecord:
     identity: Identity
     reading: dict[str, Any] | None
     failure: dict[str, Any] | None = None
-    """Why its measurement gave no reading (`outcomes.failures`), None with a reading."""
+    """Why its newest measurement gave no reading (`outcomes.beside`)."""
 
 
 FAMILY_RECORDS = (
@@ -463,7 +463,8 @@ def family_records(connection: Connection, owner: UUID) -> list[FamilyRecord]:
                 "windows": [] if windows is None else list(windows),
             }
         )
-        failure = None if fetched is not None else {"cause": str(cause), "at": format_time(failed_at)}
+        named = None if cause is None else {"cause": str(cause), "at": format_time(failed_at)}
+        failure = outcomes.beside(named, reading)
         found.append(FamilyRecord(KIND_FAMILIES[identity.kind], identity, reading, failure))
     return found
 

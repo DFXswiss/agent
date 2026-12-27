@@ -383,8 +383,8 @@ def file_row(entry: dict[str, Any]) -> Row:
     counted = state in ("usable", "exhausted")
     fetched = ms(entry["fetched_at"])
     windows = () if used is None else (Window(FULLEST, float(used), ms(entry["resets_at"])),)
-    # a token file has no report of its own about a failed read: its state names the cause
-    cause = "unopened" if state == "ignored" else "provider_error"
+    # a token file has no report of its own about a failed read: only a file the device ignores names why
+    cause = "unopened" if state == "ignored" else outcomes.UNNAMED
     failure = None if fetched is not None else {"cause": cause, "at": None}
     return Row(
         key=f"operator:{entry['label']}",
@@ -1228,11 +1228,11 @@ def shared_rows(
     if readings is None:
         # every reading in one read (owner rule 2026-12-12: the page loads within 100 ms, also with hundreds of them)
         readings = readings_of(connection, [shared.id for shared in usable])
-    failed = outcomes.failures(connection, [shared.id for shared in usable if shared.id not in readings])
+    failed = outcomes.failures(connection, [shared.id for shared in usable])
     return [
         replace(
             shared_row(shared, verdicts[shared.id], readings.get(shared.id), held.get(str(shared.id)), now),
-            failure=failed.get(shared.id),
+            failure=outcomes.beside(failed.get(shared.id), readings.get(shared.id)),
         )
         for shared in usable
     ]

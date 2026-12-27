@@ -729,6 +729,24 @@ def test_a_verified_record_without_an_address_keeps_the_stored_one_that_opens_an
     assert puts(account) == [(f"/v1/subscriptions/{REC}/addresses", ended)]
 
 
+def test_the_stored_address_of_another_version_is_never_taken_for_the_opened_one(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # a setup token of another account logged in between the two reads: the entry still holds the former address
+    entries = [entry(REC, sealed=[sealed("former@example.com", record=REC)], due=[ORG], version=2)]
+    account = Account({"/v1/me/subscriptions": {"own_addresses": entries}})
+    listed = {"subscriptions": [{"id": REC, "email": None}]}
+    monkeypatch.setattr(subscriptions, "overview", overview(listed, {REC: 3}))
+    found = subaddresses.store(account, type("Args", (), {"org": None})(), None)
+    assert (found["written"], found["skipped"]) == ([], [skip(REC, "stale")])
+    assert puts(account) == []
+    row: dict[str, Any] = {"id": REC, "email": None}
+    subaddresses.fill(subaddresses.Opener(account), row, {REC: entries[0]}, 3)
+    assert row["email"] is None
+    subaddresses.fill(subaddresses.Opener(account), row, {REC: {**entries[0], "version": 3}}, 3)
+    assert row["email"] == "former@example.com"
+
+
 def test_an_admin_stores_the_organizations_addresses_from_one_answer(monkeypatch: pytest.MonkeyPatch) -> None:
     path = f"/v1/orgs/{ORG}/subscriptions?records=sealed"
     answer = {

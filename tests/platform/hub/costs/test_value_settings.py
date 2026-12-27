@@ -59,6 +59,7 @@ def _audit(ai: Value) -> list[Any]:
 def test_the_settings_keep_their_history(ai: Value, records: tuple[str, str, str]) -> None:
     named, serving, _foreign = records
     now = ai.costs.now()
+    sealed = ai.address(named)
     first = ai.settings(
         {
             "prices": [{"tier": "max_20x", "monthly_price_micro_usd": 200_000_000}],
@@ -82,6 +83,7 @@ def test_the_settings_keep_their_history(ai: Value, records: tuple[str, str, str
             "set_at": format_time(now),
             "set_by": ai.scene.admin.id,
             "owner_id": ai.scene.writer.id,
+            "address": {"sealed": {"org_id": ai.org, "epoch": 1, "sealed": sealed}, "missing": None},
         }
     ]
     assert _audit(ai) == [{"prices": 1, "assignments": 1, "tiers": "max_20x"}]

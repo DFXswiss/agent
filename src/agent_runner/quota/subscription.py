@@ -209,6 +209,10 @@ class SubscriptionPoller:
         need.watch_for(self.context, "primary").keep({known[1] for known in self.facts.values()})
         for owner, version in polled:
             state = self.owners.setdefault(owner, OwnerState())
+            if state.polled_version is None and now < state.limited_until:  # another record within the demanded wait
+                state.polled_version, state.next_at = version, state.limited_until
+                await self.failed(owner, outcome.RATE_LIMITED, now)
+                continue
             if state.polled_version == version or now < state.limited_until:  # else a new login: read at once
                 if state.unavailable_version is not None:
                     if state.unavailable_version == version and now < state.unavailable_until:

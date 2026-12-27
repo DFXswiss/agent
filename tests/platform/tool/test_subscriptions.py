@@ -1110,6 +1110,9 @@ def test_a_record_without_a_reading_says_why(tool: Tool, hub: HubFake, account: 
     )
     assert rows[failed]["title"] == "team@example.com"
     assert rows[read]["measured_at"] is not None
+    failures[read] = {"cause": "rate_limited", "at": at}  # a later measurement failed: beside the reading
+    row = shown()[read]
+    assert (row["measured_at"], row["failure"]["cause"]) == (rows[read]["measured_at"], "rate_limited")
     assert rows[read].get("failure") is None
     failures[failed] = {"cause": "of_a_newer_hub", "at": at}
     assert shown()[failed]["failure"]["text"] == subsummary.FAILURE_OTHER
@@ -1118,7 +1121,7 @@ def test_a_record_without_a_reading_says_why(tool: Tool, hub: HubFake, account: 
 
 
 def test_every_cause_of_the_hub_has_its_text() -> None:
-    assert set(subsummary.FAILURE_TEXTS) == {*outcomes.CAUSES, outcomes.NO_DEVICE}
+    assert set(subsummary.FAILURE_TEXTS) == {*outcomes.CAUSES, outcomes.NO_DEVICE, outcomes.UNNAMED}
 
 
 def test_a_setup_token_shows_the_address_the_platform_stored(tool: Tool, hub: HubFake, account: User) -> None:

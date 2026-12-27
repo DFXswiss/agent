@@ -132,7 +132,7 @@ class FurtherPoller:
     """Record ID -> the version of its last measurement (a newer version is measured at once)."""
     limited: dict[str, float] = field(default_factory=dict)
     """Record ID -> the end of the wait after its last `429` (a newer version waits for it as well)."""
-    unopened: dict[str, int] = field(default_factory=dict)
+    unopened: dict[str, tuple[int, bool]] = field(default_factory=dict)
     """Record ID -> the version that last did not open (`subscription_unusable` is logged once per version)."""
     early: dict[str, tuple[int, int]] = field(default_factory=dict)
     """Record ID -> (a new version whose early reading has not settled yet, its passing failures so far)."""
@@ -341,10 +341,11 @@ class FurtherPoller:
             async with subscriptions.opened(self.context, item) as body:
                 token = body.get("token")
         except CredentialUnavailable as exc:
-            if self.unopened.get(item.id) != item.version:
+            told = (item.version, outcome.accepted(self.desired))  # told again once the hub takes the cause
+            if self.unopened.get(item.id) != told:
                 self.line(f"subscription_unusable id={item.id} reason={exc.reason}")
                 await self.gave_none(item, outcome.UNOPENED, now)
-            self.unopened[item.id] = item.version
+            self.unopened[item.id] = told
             return None
         self.polled[item.id] = item.version
         if not isinstance(token, str) or not token:

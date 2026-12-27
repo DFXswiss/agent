@@ -634,7 +634,9 @@ class QuotaBody(Strict):
 
     @model_validator(mode="after")
     def _windows_once(self) -> QuotaBody:
-        _absent_not_null(self, ("subscription_id", "unavailable", "failure", "limited", "account_ref", "need", "family"))
+        _absent_not_null(
+            self, ("subscription_id", "unavailable", "failure", "limited", "account_ref", "need", "family")
+        )
         if self.failure is not None:
             others = (self.account_ref, self.limited, self.need, self.unavailable)
             if "windows" in self.model_fields_set or any(value is not None for value in others):

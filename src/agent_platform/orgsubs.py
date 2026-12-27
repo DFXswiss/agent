@@ -560,11 +560,13 @@ def org_list(account: Account, args: Any, _context: Context) -> dict[str, Any]:
             "need": row.get("need"),
             "failure": subsummary.failure_of(row.get("failure")),
         }
+        opened: int | None = None  # the version of the record that opened, for its stored address
         try:
             if record_id not in sealed:
                 raise subscriptions.Unverifiable("not_found")
             found = {"owner_id": org, "record": sealed[record_id]}
-            _header, body = subscriptions.open_own(account, record_id, found, keys, org=org)
+            header, body = subscriptions.open_own(account, record_id, found, keys, org=org)
+            opened = int(str(header["version"]))
             entry.update(name=body.get("name"), email=body.get("email"), own_mailbox="mailbox" in body)
             entry["status"] = "logged_in" if "token" in body else "not_logged_in"
             body.pop("mailbox", {}).clear()
@@ -575,7 +577,7 @@ def org_list(account: Account, args: Any, _context: Context) -> dict[str, Any]:
         # removed since the list was read is no longer there
         gone = entry.get("unverifiable") == "not_found"
         if not gone:
-            subaddresses.fill(opener, entry, stored)
+            subaddresses.fill(opener, entry, stored, opened)
         entry.update(subaddresses.missing("gone", record_id) if gone else subaddresses.own_title(entry))
         shown.append(entry)
     # the organization's KAS login (ADR-418 as amended on 2026-12-23), listed among the same primary records as its
@@ -670,7 +672,7 @@ def _program_list(account: Account, org: str, answer: dict[str, Any], keys: dict
             accounts.append((record_id, ours))
             entry["status"] = "logged_in" if isinstance(token, str) and token else "not_logged_in"
             if email is None:
-                email = subaddresses.stored_address(opener, stored.get(record_id))
+                email = subaddresses.stored_address(opener, stored.get(record_id), header.get("version"))
             entry.update(subaddresses.program_title((record_id, email, ours[2]), record_id))
         program.append(entry)
     return program

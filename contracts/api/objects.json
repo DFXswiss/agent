@@ -5965,7 +5965,7 @@
               "type": "null"
             }
           ],
-          "description": "ADR-1892 section 6d: set exactly when the subscription has no reading (every listed subscription has a reading or a failure), else null; absent from an older hub"
+          "description": "ADR-1892 section 6d: why the newest measurement of the subscription gave no reading: always set without a reading, beside a reading when a measurement after it failed, else null; absent from an older hub"
         },
         "state": {
           "anyOf": [
@@ -6220,7 +6220,7 @@
               "type": "null"
             }
           ],
-          "description": "ADR-1892 section 6d: set exactly when the subscription has no reading (every listed subscription has a reading or a failure), else null; absent from an older hub"
+          "description": "ADR-1892 section 6d: why the newest measurement of the subscription gave no reading: always set without a reading, beside a reading when a measurement after it failed, else null; absent from an older hub"
         },
         "state": {
           "anyOf": [
@@ -6458,7 +6458,7 @@
     },
     "subscription_failure": {
       "type": "object",
-      "description": "ADR-1892 section 6d: why the measurement of a subscription gave no reading - rate_limited (the provider's 429), unreachable (no connection or a timeout), provider_error (another status), invalid_answer (a document out of form), no_windows (a document without a window), unopened (the record does not open on the measuring device), no_login (the record holds no login), no_device (no device reported an outcome); at: when, null for a token file, whose device names no time",
+      "description": "ADR-1892 section 6d: why the measurement of a subscription gave no reading - rate_limited (the provider's 429), unreachable (no connection or a timeout), provider_error (another status), invalid_answer (a document out of form), no_windows (a document without a window), unopened (the record does not open on the measuring device), no_login (the record holds no login), no_device (no device reported an outcome), unnamed (a token file without a reading, whose device names no cause); at: when, null for a token file, whose device names no time",
       "properties": {
         "cause": {
           "type": "string",
@@ -6470,7 +6470,8 @@
             "no_windows",
             "unopened",
             "no_login",
-            "no_device"
+            "no_device",
+            "unnamed"
           ]
         },
         "at": {

@@ -219,7 +219,7 @@ class RecordState(OwnerState):
     """The version of the last read whose record opened; another version is read at once."""
     failures: int | None = None
     """The passing failures of the first reading of the version so far, None once it settled."""
-    unopened: int | None = None
+    unopened: tuple[int, bool] | None = None
     """The version that last did not open (logged once per version)."""
 
 
@@ -337,10 +337,11 @@ class ProgramQuotaPoller:
                 token = provision.owner_secret(KIND, body)
                 account = provision.owner_account(KIND, body)
         except cache.CredentialUnavailable as exc:
-            if state.unopened != item.version:
+            told = (item.version, self.told)  # told again once the hub takes the cause
+            if state.unopened != told:
                 self.line(f"program_credential_unusable owner={item.owner} reason={exc.reason} id={item.id}")
                 await self.gave_none(item, outcome.UNOPENED, now)
-            state.unopened = item.version
+            state.unopened = told
             return None
         if state.read != item.version:
             state.read, state.failures = item.version, 0

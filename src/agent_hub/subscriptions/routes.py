@@ -596,7 +596,8 @@ async def list_device_addresses(
             connection, owner=owner, device=device, now=now, root_key=root
         ):
             raise HubError("not_found")
-        return {"addresses": addresses.measured_addresses(connection, owner, platform_state(connection, root))}
+        platform = platform_state(connection, root)
+        return {"addresses": addresses.measured_addresses(connection, owner, device, platform)}
 
     return await _in_transaction(context, work)
 

@@ -240,14 +240,16 @@ FAILURE_TEXTS = {
     "unopened": "Measurement failed: the measuring device cannot open this subscription.",
     "no_login": "Measurement failed: the subscription holds no login; log it in.",
     "no_device": "Measurement failed: no device reported a reading.",
+    "unnamed": "Measurement failed: the device named no cause.",
 }
-"""Why a subscription has no reading, by the hub's cause (ADR-1892 section 6d; the page's `subscriptions.failure.*`)."""
+"""Why the newest measurement of a subscription failed, by the hub's cause (ADR-1892 section 6d; the page's
+`subscriptions.failure.*`)."""
 FAILURE_OTHER = "Measurement failed."
 
 
 def failure_of(found: object) -> dict[str, Any] | None:
-    """The hub's `failure` of a row as the tool shows it, `{cause, at, text}`; None for a row with a reading or from an
-    older hub, `response_invalid` when malformed."""
+    """The hub's `failure` of a row as the tool shows it, `{cause, at, text}`; None for a row whose newest
+    measurement gave a reading or from an older hub, `response_invalid` when malformed."""
     if found is None:
         return None
     cause = found.get("cause") if isinstance(found, dict) else None

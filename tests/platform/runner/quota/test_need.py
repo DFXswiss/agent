@@ -377,7 +377,7 @@ def test_a_new_version_that_does_not_open_yet_is_tried_again_at_the_next_tick(
         monkeypatch.setattr(records, "opened", opened)
         await polls.tick(DESIRED, NOW + 30)
         await polls.tick(DESIRED, NOW + 60)  # tried again, logged once
-        assert (polls.polled[record], polls.unopened[record], usage_reads(double)) == (1, 2, 0)
+        assert (polls.polled[record], polls.unopened[record], usage_reads(double)) == (1, (2, False), 0)
         assert env.log().count(f"subscription_unusable id={record} reason=key_missing") == 1
         # the key arrived: measured at the next tick, the need is withdrawn
         broken[0] = False

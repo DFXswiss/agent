@@ -34,7 +34,9 @@ address in the record itself. The hub holds no key: it stores the sealed text, c
   (`agent_runner.quota.addresses`). It asks for what is due (`measured_addresses`) when it reads a new version of a
   record and with every round, so an address stands within seconds of a login and needs no visit of a person.
   Its targets are those above and, for a person's record in the operator's pool, every organization the pool reaches
-  (`reach`). Where a record names no address it asks the provider for the account's one, so for the device an `absent`
+  (`reach`), and of all of these only the ones it is an active, assigned device of (`held_by`): of another
+  organization it neither reads an address nor writes or ends one.
+  Where a record names no address it asks the provider for the account's one, so for the device an `absent`
   row is due too, and a client never ends an address written for the version it opened (`_same`).
 - **A login** (`clear_for_login`) may name a new account (`claude.login` with `request_id`), so the hub clears the
   current addresses of the record in the same transaction (a row without `sealed`, `reason` `login`); the measuring
@@ -111,6 +113,13 @@ OWN_RECORDS = (
 """The subscription records of one owner with their versions, the owner's kind and whether the operator's pool uses
 them, by the index (`owner_id`, `kind`) and the primary key of the uses."""
 POOLED = "SELECT pool FROM hub.subscription_use WHERE credential_id = %s"
+HELD = (
+    "SELECT m.org_id FROM hub.org_member m WHERE m.org_id = ANY(%(orgs)s::uuid[]) AND m.principal_id = %(device)s"
+    " AND m.removed_seq IS NULL AND EXISTS (SELECT 1 FROM hub.wg_device w JOIN hub.wg g ON g.id = w.wg_id"
+    " WHERE w.device_id = m.principal_id AND w.unassigned_seq IS NULL AND g.org_id = m.org_id)"
+)
+"""In which asked organizations the device is an active member assigned to a workgroup, so that it holds the scope key:
+probes of the primary key (`org_id`, `principal_id`) and of the index `wg_device_device`."""
 OPERATOR = "operator"
 """The platform role whose holders' records the operator's pool uses (`agent_hub.subscriptions.shared.OPERATOR`)."""
 LOCK_ORGS = "SELECT id FROM hub.org WHERE id = ANY(%(orgs)s::uuid[]) ORDER BY id FOR SHARE"
@@ -302,14 +311,27 @@ def reach(connection: Connection, owner: UUID, *, org: bool, pooled: bool, platf
     return sorted(found)
 
 
-def measured_addresses(connection: Connection, owner: UUID, platform: PlatformState | None) -> list[dict[str, Any]]:
-    """The measuring device's view of the owner's records (`addresses_of`, each in the organizations of `reach`)."""
+def held_by(connection: Connection, device: UUID, orgs: Sequence[str]) -> list[str]:
+    """Those of `orgs` the measuring device acts in (`HELD`). It neither learns of nor writes for another organization
+    of the owner: that one's own devices or clients store its addresses."""
+    if not orgs:
+        return []
+    rows = connection.execute(HELD, {"orgs": list(orgs), "device": device}).fetchall()
+    return sorted(str(row[0]) for row in rows)
+
+
+def measured_addresses(
+    connection: Connection, owner: UUID, device: UUID, platform: PlatformState | None
+) -> list[dict[str, Any]]:
+    """The measuring device's view of the owner's records (`addresses_of`), each in the organizations of `reach` the
+    device acts in (`held_by`)."""
     rows = connection.execute(OWN_RECORDS, {"owner": owner, "kinds": list(KINDS)}).fetchall()
     found: list[dict[str, Any]] = []
     for pooled in (False, True):
         records = sorted((str(row[0]), str(row[1]), int(row[2])) for row in rows if bool(row[4]) is pooled)
         if records:
-            orgs = reach(connection, owner, org=rows[0][3] == "org", pooled=pooled, platform=platform)
+            reached = reach(connection, owner, org=rows[0][3] == "org", pooled=pooled, platform=platform)
+            orgs = held_by(connection, device, reached)
             found += addresses_of(connection, records, orgs, measured=True)
     return sorted(found, key=lambda item: str(item["id"]))
 
@@ -452,7 +474,7 @@ def write_measured(
     measures: Callable[[UUID], bool],
 ) -> Written:
     """`write` by the device that measures the record's owner (`measures`; any other device `403 forbidden`), in the
-    organizations of `reach` (module docstring)."""
+    organizations of `reach` it acts in (`held_by`, module docstring)."""
 
     def rights_of(row: tuple[Any, ...] | None) -> list[str]:
         if row is None:
@@ -461,7 +483,8 @@ def write_measured(
             raise HubError("forbidden")
         used = connection.execute(POOLED, (record,)).fetchone()
         pooled = used is not None and bool(used[0])
-        return reach(connection, row[0], org=row[1] == "org", pooled=pooled, platform=platform)
+        reached = reach(connection, row[0], org=row[1] == "org", pooled=pooled, platform=platform)
+        return held_by(connection, device, reached)
 
     return _write(connection, record, device, rights_of, opened, addresses, now)
 

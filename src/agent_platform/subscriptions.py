@@ -624,7 +624,9 @@ def _reading(meta: dict[str, Any]) -> dict[str, Any]:
         if isinstance(item, dict) and isinstance(item.get("window"), str)
     }
     week, window = windows.get("seven_day", {}), windows.get("five_hour", {})
+    failure = subsummary.failure_of(meta.get("failure"))  # a later measurement that failed, beside the reading
     return {
+        **({} if failure is None else {"failure": failure}),
         "week_percent": week.get("used_percent"),
         "week_resets_at": week.get("resets_at"),
         "window_percent": window.get("used_percent"),
@@ -815,10 +817,12 @@ def overview(
     keys = account.cred_keys() if found else {}
     opener = subaddresses.Opener(account)
     resigner = Resigner(account)  # reads the logs only for a record a former author wrote
-    entries = [entry for meta in found if (entry := _entry(account, meta, keys, resigner, versions)) is not None]
+    seen: dict[str, tuple[int, str]] = {} if versions is None else versions
+    entries = [entry for meta in found if (entry := _entry(account, meta, keys, resigner, seen)) is not None]
     for entry in entries:
         # the one name of a subscription (owner order of 2026-12-23): its address, else why there is none
-        subaddresses.fill(opener, entry, stored)
+        version = seen[entry["id"]][0] if entry["id"] in seen else None
+        subaddresses.fill(opener, entry, stored, version)
         entry.update(subaddresses.own_title(entry))
     return {
         "providers": provider_counts(entries),

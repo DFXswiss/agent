@@ -230,11 +230,12 @@ def stored_entries(answer: dict[str, Any], name: str) -> dict[str, dict[str, Any
     return {str(entry["id"]): entry for entry in _entries(answer, name)}
 
 
-def stored_address(opener: Opener, entry: dict[str, Any] | None) -> str | None:
+def stored_address(opener: Opener, entry: dict[str, Any] | None, version: object) -> str | None:
     """The address the hub stores sealed for a record of the reader (`entry` of `own_addresses` or `addresses`): the
     first one that opens. It names a record that carries no address itself - a setup token, whose account's address the
-    measuring device asked the provider for (ADR-1892 section 6c) -; a login with a new account ends it at the hub."""
-    for sealed in [] if entry is None else entry["sealed"]:
+    measuring device asked the provider for (ADR-1892 section 6c) -; a login with a new account ends it at the hub, so
+    an entry of another version than the opened one (`version`) names nothing."""
+    for sealed in [] if entry is None or entry["version"] != version else entry["sealed"]:
         parsed = hub_address({"sealed": sealed, "missing": None})
         if parsed is None or parsed[0] is None:
             continue
@@ -244,12 +245,12 @@ def stored_address(opener: Opener, entry: dict[str, Any] | None) -> str | None:
     return None
 
 
-def fill(opener: Opener, entry: dict[str, Any], stored: dict[str, dict[str, Any]]) -> None:
-    """Gives an opened record without an address the one stored for it (`stored_address`); a record that does not verify
-    or open is never named by it."""
+def fill(opener: Opener, entry: dict[str, Any], stored: dict[str, dict[str, Any]], version: int | None) -> None:
+    """Gives an opened record without an address the one stored for it and its opened `version`
+    (`stored_address`); a record that does not verify or open is never named by it."""
     if "unverifiable" in entry or entry.get("status") == "unverifiable" or is_address(entry.get("email")):
         return
-    email = stored_address(opener, stored.get(str(entry.get("id"))))
+    email = stored_address(opener, stored.get(str(entry.get("id"))), version)
     if email is not None:
         entry["email"] = email
 
@@ -579,7 +580,10 @@ def store(account: Any, args: Any, _context: Any) -> dict[str, Any]:
             continue
         version, sig, email, _fallback = emails[record_id]
         # a record that names no address keeps the one the measuring device stored for it
-        email = email or stored_address(opener, entry)
+        if email is None and entry["version"] != version:
+            skipped.append(_skip(record_id, "stale"))  # a login between the two reads: nothing is known of its address
+            continue
+        email = email or stored_address(opener, entry, version)
         orgs = _targets(opener, entry, email)
         if not orgs:
             continue

@@ -1,18 +1,18 @@
 """The outcome of a subscription's measurement: a reading, or a failure with its cause (ADR-1892 section 6d;
 `hub.subscription_failure`, migration `20261227143500_subscription_failure`).
 
-**The rule**: a subscription record of either program is listed, counted, shown and offered to sessions only once its
-measurement has an outcome. The device that measures the owner reads a new record at once (`agent_runner.quota.
-after_login`), outside every request, and reports a reading or why there is none. No answer of the hub knows a third
-state.
+**The rule**: a subscription record of either program is listed, counted and shown only once its measurement has an
+outcome; the choice of a subscription for a session does not wait for it. The device that measures the owner reads a new
+record at once (`agent_runner.quota.after_login`), outside every request, and reports a reading or why there is none. No
+answer of the hub knows a third state.
 
 - `HAS_OUTCOME`: the rule as an SQL condition over a record `c`, for the statements that select records themselves.
 - `pending(connection, records)`: those of the given records without an outcome, in one statement.
 - `fail(connection, ...)`: a device's report of a measurement that gave no reading. The newer report wins, and a report
-  older than the record's reading is dropped. A record that has a reading keeps showing it: the failure of a later
-  round takes nothing away, and the reading's own time says how old it is.
+  older than the record's reading is dropped. A record that has a reading keeps showing it, with the failure of a
+  later round beside it (`beside`).
 - `ended(connection, ...)`: a reading ends the failures reported before it.
-- `failures(connection, records)`: the failures of the given records without a reading's place taken, by record.
+- `failures(connection, records)`: the failures of the given records, by record; a row shows them by `beside`.
 - `expire(connection, now)`: the job `subscriptions.outcomes`. A record whose measurement no device reported within
   `WAIT` of its last change gets the failure `no_device`, so none stays out of the lists for longer than that.
 """
@@ -38,6 +38,8 @@ login."""
 CAUSES: tuple[str, ...] = get_args(Cause)
 NO_DEVICE = "no_device"
 """The hub's own cause: no device reported an outcome within `WAIT`."""
+UNNAMED = "unnamed"
+"""The cause of a token file without a reading (`summary.file_row`): its device reports a state and no cause."""
 WAIT = timedelta(minutes=2)
 """How long a changed record waits for its first outcome before the hub names `NO_DEVICE`."""
 EXPIRED_AT_ONCE = 200
@@ -100,13 +102,20 @@ def ended(connection: Connection, *, record: UUID, owner: UUID, at: datetime) ->
 
 
 def failures(connection: Connection, records: Iterable[UUID | str]) -> dict[UUID, dict[str, Any]]:
-    """Record ID -> `{cause, at}` of the given records that have a failure; a caller shows it only where the record has
-    no reading (module docstring)."""
+    """Record ID -> `{cause, at}` of the given records that have a failure (`beside`)."""
     asked = sorted({str(record) for record in records})
     if not asked:
         return {}
     rows = connection.execute(FAILURES, (asked,)).fetchall()
     return {UUID(str(record)): {"cause": str(cause), "at": format_time(at)} for record, cause, at in rows}
+
+
+def beside(failure: dict[str, Any] | None, reading: dict[str, Any] | None) -> dict[str, Any] | None:
+    """The failure a row shows with its newest reading (`fetched_at` as text): why there is none, or why a measurement
+    after it gave none; a failure from before the reading is over."""
+    if failure is None or (reading is not None and failure["at"] <= reading["fetched_at"]):
+        return None
+    return failure
 
 
 def expire(connection: Connection, now: datetime) -> list[tuple[UUID, UUID]]:

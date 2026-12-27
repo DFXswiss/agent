@@ -1,6 +1,6 @@
--- 20261227143500_subscription_failure: why the first measurement of a subscription gave no reading
+-- 20261227143500_subscription_failure: why the newest measurement of a subscription gave no reading
 --
--- ADR-1892 section 6d. A subscription is listed, counted and offered only once its measurement has an outcome: a
+-- ADR-1892 section 6d. A subscription is listed and counted only once its measurement has an outcome: a
 -- reading (`hub.subscription_quota`, and for a person's first-program record `hub.quota_snapshot` or
 -- `hub.quota_unreadable`) or a row here (`agent_hub.subscriptions.outcomes`). The previous hub code runs on this
 -- schema unchanged: it neither reads nor writes the table.
