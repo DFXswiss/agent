@@ -71,7 +71,7 @@ hub/ci start,2026-12-26T22:31:44Z,312.237,2,fail,2027-01-24T00:00:00Z
 
 hub/community and invites,2026-12-26T16:52:48Z,55.358,2,pass,
 
-hub/contexts,2026-12-27T00:25:18Z,147.688,4,pass,
+hub/contexts,2026-12-27T04:31:14Z,263.012,2,pass,
 
 hub/contexts: core reads and reviews,2026-12-26T09:50:14Z,120.968,4,pass,
 
@@ -201,7 +201,7 @@ hub/scheduler: occupancy,2026-12-26T16:53:44Z,110.222,2,fail,2027-01-10T00:00:00
 
 hub/scheduler: placement and reach,2026-12-26T21:19:39Z,264.037,4,pass,
 
-hub/sessions,2026-12-27T02:27:55Z,96.124,4,pass,
+hub/sessions,2026-12-27T04:34:24Z,126.016,2,fail,2027-01-10T00:00:00Z
 
 hub/sessions: device state and recovery,2026-12-26T20:36:02Z,167.158,4,pass,
 
