@@ -1,6 +1,7 @@
 # ADR-018: Monitoring reuses the existing stack (KONZEPT §7)
 
 Status: Accepted (2026-11-21)
+Amended by [ADR-2928](2928-a-device-takes-work-by-what-its-disk-really-holds.md) and DFXswiss/agent#3088 (2026-12-27, `contracts/changes/VM-SLOTS.md`): the warning `capacity_low` reads the free RAM, never a number of free slots.
 
 - [KONZEPT](../KONZEPT.md): §7
 - Deviates from DESIGN.md: no

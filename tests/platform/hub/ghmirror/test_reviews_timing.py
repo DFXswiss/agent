@@ -82,6 +82,7 @@ def _store(writer: psycopg.Connection[Any]) -> None:
             (MIDDLE, 1, 12, 4001, "reviewer-1", "DISMISSED", "a" * 40, OWNER, b"\x01" * 32, 2, later, later),
             "gh_review_pkey",
         ),
+        reviewstore.EDITED: ((MIDDLE, OWNER), "gh_review_pkey"),
         reviewstore.WRITE_THREAD: ((MIDDLE, OWNER, 1, 12, "unresolved", 2, later), "gh_review_thread_pkey"),
     }
     for statement, (params, index) in writes.items():

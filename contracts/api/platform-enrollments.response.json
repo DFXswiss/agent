@@ -35,7 +35,7 @@
             "$ref": "../common.json#/$defs/label_text"
           },
           "capacity": {
-            "$ref": "../common.json#/$defs/capacity"
+            "$ref": "../common.json#/$defs/capacity_signed"
           },
           "created_at": {
             "$ref": "../common.json#/$defs/time"
