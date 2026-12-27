@@ -36,6 +36,7 @@ Status: Proposed (2026-12-26); accepted with the merge of its pull request.
 10. A test run gets its model access through a grant of its own at the platform's model relay, in a pull request of its own.
     Until that is released and the relay is switched on, the set can be checked (`check-cases`) but no trial with a model runs, no baseline exists and the judge is not validated.
 11. What the runner does as root in a directory of the session or of its commands never follows a link, at no component of a path (`scripts/harness_evals/tree.py`); the model's token reaches the runner in a file and stands in no environment and no command line.
+    What root starts to build the isolation of a command has a fixed environment of the runner, never a variable of the session (`scripts/harness_evals/isolation.py`).
 
 ## Consequences
 
