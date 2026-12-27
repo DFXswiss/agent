@@ -198,8 +198,8 @@ def test_the_coming_turn_is_the_one_the_next_decision_gets(desk: Desk) -> None:
 def test_a_waiting_child_is_planned_on_a_device_its_filter_lets_through(
     ops: Ops, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A first child that waits for room: its plan asks only the devices the sweep may place it on, never its
-    parent's, and its placement gets the look."""
+    """A first child that waits for room: its plan asks only the devices the sweep may place it on - here not its
+    parent's, which announced no `subagent.beside` -, and its placement gets the look."""
     task, parent = ops.session()
     _short(ops, ops.device)
     _capacity(ops, ops.scene.other_device, children=0.5, low=True)

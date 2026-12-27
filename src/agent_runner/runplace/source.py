@@ -85,6 +85,20 @@ def new_ticket() -> str:
     return secrets.token_hex(8)
 
 
+def start_of(
+    session_id: str, operation_id: str, ticket: str, cpus: int, declared: Mapping[str, Any] | None
+) -> dict[str, Any]:
+    """The start of a run as every request of its ticket names it at the hub (`WORK_START`), without its `action`."""
+    return {
+        "session_id": session_id,
+        "ticket": ticket,
+        "cpus": cpus,
+        "kind": "run",
+        "operation_id": operation_id,
+        "declared": None if declared is None else dict(declared),
+    }
+
+
 @dataclass(frozen=True)
 class Keys:
     """A device's keys from this runner's verified logs (X25519 and Ed25519 public keys): the platform log, or the
@@ -174,12 +188,7 @@ class Source:
         over a restart: a cancel of the daemon then ends neither the attempt nor the ticket, and the next daemon calls
         this again with the same ticket, which the hub answers with the same attempt."""
         body = {
-            "session_id": order.session_id,
-            "ticket": ticket or new_ticket(),
-            "cpus": order.cpus,
-            "kind": "run",
-            "operation_id": order.operation_id,
-            "declared": None if order.declared is None else dict(order.declared),
+            **start_of(order.session_id, order.operation_id, ticket or new_ticket(), order.cpus, order.declared),
             **({} if order.model is None else {"model": dict(order.model)}),
         }
         follow = _Follow()

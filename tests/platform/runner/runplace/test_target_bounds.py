@@ -113,6 +113,11 @@ class Runs:
             allocated_at=lambda _vm_id: None,
         )
         self.store = SimpleNamespace(now=lambda: NOW, db=Db())
+        # nothing kept and nothing left by a runner before this one
+        self.keep = None
+        self.placed_known = asyncio.Event()
+        self.placed_here: dict[str, Any] = {}
+        self.carrying: set[str] = set()
 
 
 class Db:
@@ -294,9 +299,9 @@ def test_a_result_for_a_source_without_verified_keys_is_not_sealed(tmp_path: Pat
     async def received(order: Any, exported: Path) -> dict[str, object]:
         return {"kind": "unit"}
 
-    async def ran(*_args: Any, **_kwargs: Any) -> dict[str, Any]:
+    async def ran(*_args: Any, **_kwargs: Any) -> target.Kept | None:
         made.peer_keys = lambda _device, _org: None  # the source's keys are gone from the log meanwhile
-        return {"state": "passed"}
+        return await made._sealed(ORDER, {"state": "passed"})
 
     made._receive = received  # type: ignore[method-assign]
     made._run = ran  # type: ignore[method-assign]
@@ -504,11 +509,12 @@ def test_the_cancel_watch_ends_with_a_job_cancelled_otherwise() -> None:
     assert active.cancel == "timeout"
 
 
-def test_a_restarted_target_never_takes_up_an_attempt_that_runs(tmp_path: Path) -> None:
-    """After a restart of the daemon the hub may still list an attempt `running` (its lease has not run out): the
-    target never carries it again - no VM, no report - so the lease ends it `lost` and the run never starts twice;
-    an attempt still `placed` or `accepted` is carried as usual (nothing of it ran)."""
+def test_a_restarted_target_never_starts_an_attempt_again_that_runs(tmp_path: Path) -> None:
+    """After a restart of the daemon the hub may still list an attempt `running` whose job this device does not know
+    (no record): the target never carries it again - no VM, no report - so the lease ends it `lost` and the run never
+    starts twice; an attempt still `placed` or `accepted` is carried as usual (nothing of it ran)."""
     made, _logs = make(tmp_path, Hub([{"state": "cancelled"}]))
+    made.runs.placed_known.set()
 
     async def body() -> list[str]:
         made.resumed = asyncio.get_running_loop().create_future()  # no kept results in this scene
@@ -690,9 +696,13 @@ def test_a_job_that_outlives_the_lifetime_ends_timed_out_and_names_the_lifetime(
     exported = tmp_path / "scratch" / "export.tar"
     exported.parent.mkdir()
     holder = made._holder(ORDER)
-    result = asyncio.run(
-        made._run(SimpleNamespace(id="vm-1"), holder, ORDER, opened, exported=exported, ready_ms=0, life=life)
-    )
+
+    async def sealed(_order: Any, result: Mapping[str, Any]) -> None:
+        seen["result"] = result
+
+    made._sealed = sealed  # type: ignore[method-assign, assignment]
+    asyncio.run(made._run(SimpleNamespace(id="vm-1"), holder, ORDER, opened, exported=exported, ready_ms=0, life=life))
+    result = seen["result"]
     assert seen["life"] is life
     assert seen["outcome"] == ("timed_out", "lifetime", True)
     assert (result["state"], result["reason"]) == ("timed_out", "lifetime")
