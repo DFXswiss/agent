@@ -25,7 +25,17 @@ It extends [ADR-2111](2111-dispatched-runs-report-a-commit-status.md) to every r
 3. Without a run it is `pending` with the true reason and links the page of the pull request on agent.dfx.swiss; with a run it is `pending` with "runs" and links exactly that run.
    Ended, it is `success` only when the newest run of every light workflow succeeded, `failure` when one failed or ran out of time, and `error` when one was cancelled or ended without a result.
    A run that skipped every job ran nothing, so it decides only for a workflow without any other run on the head.
-4. It belongs to exactly its commit, so a push starts again at "waits for Review 1".
+   Amended on 2026-12-27 on the owner's decision (#3276): a head without a clean Review 1, or with a conflict, gets no entry while its own task works on it or the hub still reads or judges it.
+   An entry comes only when it waits for something else, read from the state the coordinator keeps of exactly this head:
+   - "Review 1 ordered at HH:MM UTC" and "Review 1 runs since HH:MM UTC", or "Review 1 runs" for a review the task started itself;
+   - "waits for a person";
+   - "no task leads this pull request", from five minutes after its opening on, since the link of its task is stored a little later;
+   - "the coordinator is off for the task of this pull request".
+
+   GitHub deletes no commit status, so a head that has an entry when its task works on it again keeps one, with true words ("not started: ...") until the next push.
+   A head without the entry is neither merged early nor held: no gate, no merge path and no rule reads the entry (decision 6), and a required light check without a run stays missing by itself.
+   Review 1 still comes before every light check.
+4. It belongs to exactly its commit, so a push starts again without an entry.
    No result of the checks is ever carried over; where the hub carries Review 1 to a later head (ADR-1525) the entry says so, and that head still needs its own run.
 5. The runs come from the hub's mirror of GitHub's deliveries (ADR-2032), so a run a person starts by hand shows in the same entry, and nothing polls GitHub.
    A head whose light checks all ran for the events of the pull request gets no entry: GitHub lists those runs itself.
@@ -43,7 +53,7 @@ It extends [ADR-2111](2111-dispatched-runs-report-a-commit-status.md) to every r
 
 ## Consequences
 
-- About four GitHub requests per head, at most 60 a minute; a failed one is tried again after 30 s, doubled up to 15 min.
+- One GitHub request per change of the text, at most 60 a minute: about five per head from the order of Review 1 on, and none while its task works on it (no text holds a moving value); a failed one is tried again after 30 s, doubled up to 15 min.
   One sent without a usable answer may show on the page, so the job keeps it as posted when it is the first of its head or says "runs", and corrects it later.
 - `hub.core_head_light` keeps the last entry of each head; what started a run the job reads from `hub.gh_workflow_run` (`event`, #2801).
 - A runner or a command line tool older than this change counts the entry as a check until it is updated: a head whose checks have not passed yet reads as pending there, one whose checks passed reads as before.
