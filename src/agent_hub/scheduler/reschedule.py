@@ -39,14 +39,14 @@ comes back to it in the next of its `ROUNDS`, after the other sessions and a pau
 last round the log names it with the lock that was held (`reschedule.held session=... lock=placement|row|audit`), and
 the next pass takes it again. A session whose turn fails with any other error is rolled back, logged with its
 traceback (`reschedule.failed session=... task=...`) and not taken up again in this pass, so the sessions behind it are
-still placed in it; the next pass takes it again. A first child that has waited `child_retry.OVERDUE` is ended with the reason
-`child_retry.REASON`, never placed - by every pass that holds its rows (`_waiting`) and by the job's own batch of the
-oldest (`end_leftovers`), with one ending (`_end_first`) -, before its parent's runner drops the request's parameters
-(`agent_runner.subagents.remote.KEEP_PARAMS`). While the switch is off such a child is one left from a time it was on:
-the reads of the waiting sessions and of their workgroups leave every first child out in their SQL (`FIRSTS_OUT`), so it
-is never placed and no request reads it. Only the background job ends them (`end_leftovers`): at most
-`LEFTOVERS_PER_PASS` per pass, from where its last pass stopped (`child_retry.leftovers`, one statement on the partial
-index `session_waiting_first` that reads at most that many entries), each `stopped` - with the reason
+still placed in it; the next pass takes it again. A first child that has waited `child_retry.OVERDUE` is ended with the
+reason `child_retry.REASON`, never placed - by every pass that holds its rows (`_waiting`) and by the job's own batch of
+the oldest (`end_leftovers`), with one ending (`_end_first`) -, before its parent's runner drops the request's
+parameters (`agent_runner.subagents.remote.KEEP_PARAMS`). While the switch is off such a child is one left from a time
+it was on: the reads of the waiting sessions and of their workgroups leave every first child out in their SQL
+(`FIRSTS_OUT`), so it is never placed and no request reads it. Only the background job ends them (`end_leftovers`):
+at most `LEFTOVERS_PER_PASS` per pass, from where its last pass stopped (`child_retry.leftovers`, one statement on the
+partial index `session_waiting_first` that reads at most that many entries), each `stopped` - with the reason
 `child_retry.REASON` while its request lives. A leftover whose transaction fails is logged and passed over, and the next
 pass goes on after it, so none holds up the others or the waiting sessions; one left for the lock ends the pass, and the
 next pass begins with it again. Its task and session rows are only tried as well (`_locked`): a leftover whose row
