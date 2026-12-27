@@ -85,11 +85,11 @@ hub/contexts: pull request links and people,2026-12-26T11:57:58Z,387.933,2,pass,
 
 hub/contexts: pull request watch,2026-12-26T19:27:53Z,503.040,2,fail,2027-01-10T00:00:00Z
 
-hub/coordinator,2026-12-26T19:10:23Z,429.525,2,fail,2027-01-10T00:00:00Z
+hub/coordinator,2026-12-26T23:46:48Z,670.934,4,fail,2027-01-10T00:00:00Z
 
 hub/core,2026-12-26T20:39:32Z,375.217,4,pass,
 
-hub/credentials,2026-12-26T18:07:13Z,124.653,2,fail,2027-01-10T00:00:00Z
+hub/credentials,2026-12-26T20:46:55Z,84.486,4,pass,
 
 hub/credentials: device login occupancy,2026-12-24T20:47:36Z,180.399,4,pass,
 
@@ -133,7 +133,7 @@ hub/messages,2026-12-25T02:49:14Z,80.655,4,pass,
 
 hub/milestones and modes,2026-12-26T19:40:33Z,269.569,2,pass,
 
-hub/models,2026-12-26T18:08:42Z,331.091,2,fail,2027-01-10T00:00:00Z
+hub/models,2026-12-26T23:37:38Z,418.779,4,fail,2027-01-10T00:00:00Z
 
 hub/models: access,2026-12-26T09:07:37Z,180.209,4,fail,2027-01-24T00:00:00Z
 
@@ -213,7 +213,7 @@ hub/stream,2026-12-26T18:12:29Z,165.177,4,fail,2027-01-10T00:00:00Z
 
 hub/stream: terminal,2026-12-25T03:53:59Z,15.366,4,pass,
 
-hub/subscriptions,2026-12-26T19:07:28Z,402.794,4,fail,2027-01-02T00:00:00Z
+hub/subscriptions,2026-12-26T20:47:56Z,324.902,4,pass,
 
 hub/supervision,2026-12-26T15:43:34Z,311.363,4,pass,
 
