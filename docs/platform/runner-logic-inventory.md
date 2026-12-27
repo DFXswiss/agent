@@ -5668,6 +5668,8 @@ covers that.
   - Items: GA-29
 - Module: `src/agent_runner/github/gitdata.py`
   - Items: GA-13
+- Module: `src/agent_runner/github/gitfiles.py`
+  - Items: none - reads files and directories by path and names the paths two trees differ in; who asks decides
 - Module: `src/agent_runner/github/gitobj.py`
   - Items: none - hashing and parsing
 - Module: `src/agent_runner/github/gitsend.py`

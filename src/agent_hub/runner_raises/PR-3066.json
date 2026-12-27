@@ -1,0 +1,1 @@
+{"kind": "rule", "reason": "an older runner may compute a wrong merge base while two operations read one repository, and runs out of memory on a small repository with deeply nested trees"}
