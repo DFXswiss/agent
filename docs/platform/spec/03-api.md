@@ -2084,10 +2084,10 @@ follow-up's, without a new prompt; after a user's "Stop" or on a closed task the
 **A task that moves off a device short of room (ADR-631 §§3, 4, and the queue rule of ADR-953 decision 4, `agent_hub.capacity.stuck`, §4.6.2; always, no gate since ADR-1284).**
 A task
 whose
-device is short (§4.6.2) and whose main session is `idle` or `suspended` - no subagent turn, no open operation, no
+device is short (§4.6.2) and whose main session is `idle` or `suspended` - no subagent turn, no subagent on another device that worked and has not ended, no open operation, no
 dedicated Mac, not the main orchestrator's; a device chosen by hand binds nothing (rule E-78) - while another device has room is released: the job
 `capacity.rebalance` (every 15 s, in turn: never asked first, then asked longest ago, then longest unused; at most `REBALANCE_PER_ROUND` = 2 per short device and round,
-not again within `MOVE_COOLDOWN` = 30 min after a move) or at once a prompt to such a task sets the mark
+not again within `MOVE_COOLDOWN` = 30 min after a move, nor within `BUSY_WAIT` = 5 min after the session answered `busy`, unless its task waits for its move after a turn) or at once a prompt to such a task sets the mark
 `release_requested` with the chosen target and lists `release {reason: "device_short", within_s: RELEASE_TIMEOUT,
 cut: false, requested_at}` on the session in the device state (`RELEASE_TIMEOUT` 60 s; `requested_at` is the hub time
 and identity of the request, new for every new request).
@@ -5148,7 +5148,7 @@ Every read is the caller's (ADR-1035 amendment 1): the pull requests the caller 
   - Answer: `{repos:[{id, repo, alias, github_id, private, default_branch, listed_at, read_at, read_error, reader:{state, reconcile_seconds, reset_at}, branches:[{name, head_sha, ci, ci_counts, read_at}], blocked, counts:{open, draft, conflict, red, merge_ready, superseded, release, open_issues}, ignored}], totals, blocked, ignored}` (read resource `org.pulls_summary`)
   - The listed core repositories in the order they were listed; `open` counts the counted open pull requests, `draft`, `conflict`, `red`, `superseded` the counted ones of that class, `merge_ready` the counted ones ready to merge, `release` the open release pull requests; `blocked` a red `develop` or `staging`.
   - Every count leaves out the open pull requests the caller ignores; `ignored` names how many open ones it left out, per repository and in total **(ADR-1035 amendment 1)**.
-- Method and path: `GET /v1/orgs/{org}/pulls?repo&state&class&mergeable&merge_ready&release&author&task&ignored&after`
+- Method and path: `GET /v1/orgs/{org}/pulls?repo&state&class&mergeable&merge_ready&release&author&task&ignored&counted_as&after`
   - Auth, right: browser, `org:member`
   - Answer: `{pulls:[pull], more, next}` (read resource `org.pulls`)
   - A `pull` is `{id, repo, alias, number, title, author, draft, labels, state, base, head, head_sha, merged_by, created_at, updated_at, merged_at, closed_at, review_decision}`;
@@ -5158,6 +5158,8 @@ Every read is the caller's (ADR-1035 amendment 1): the pull requests the caller 
   - `repo` an `owner/name` or an alias, `state` default `open`, `task=none` only those without a task; `task` is the responsible task of ADR-1137 §6 (`agent_hub.pulls.tasks.responsible_join`, in the route's one statement), `{id, number, state, last_activity_at, living, via, source, role}` (`via` `created`, `working`, `created_closed` or `title`), or null.
   - The release pull requests are listed only when asked for: `release=1` or `class=release` lists only them, without either none of them, and `release=0` leaves them out also with `class=release`.
   - `ignored=0` (the default) leaves out the pull requests the caller ignores, `ignored=1` lists only them - release or not, unless `release` or `class` says otherwise; each says `ignored` accordingly **(ADR-1035 amendment 1)**.
+  - `counted_as` (`open`, `conflict`, `red`, `ready`, `review`, `progress`) lists exactly the open pull requests of `repo` that this count of `GET /v1/orgs/{org}/github/{owner}` counts: no release one, the ones the caller ignores included, each with its own `ignored` **(ADR-2895)**.
+    Without `repo`, or together with `state`, `release` or `ignored`, it is `400 request_invalid` with the pointer `/counted_as`.
 - Method and path: `GET /v1/orgs/{org}/pulls/changes?since&after&ignored`
   - Auth, right: browser, `org:member`
   - Answer: `{changes:[{id, repo, alias, number, at, kind, from, to, cause, delivery_seq}], more, next}` oldest by time and ID first, at most 1000 (read resource `org.pull_changes`)
