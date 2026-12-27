@@ -1837,21 +1837,157 @@ def test_a_session_of_another_task_never_reaches_the_task_vm(world: World) -> No
     assert own["created"] is True
 
 
-def test_a_failing_boundary_check_tears_down_every_live_vm(world: World) -> None:
-    async def body(vms: WorkVms) -> tuple[list[str], list[str], list[str]]:
-        await request(vms)
-        await request(vms, {}, session(CHILD, task_id=TASK_B))
+def test_a_failing_boundary_stops_every_session_vm_at_once_and_keeps_its_disk(world: World) -> None:
+    """2026-12-26, 23:11 to 23:32 UTC: the boundary failed and the guard deleted every running work VM with whatever
+    only it held. Now each one ends at once, by force, and keeps its disk: its job is `lost`, and the next call after
+    the boundary holds again finds the same VM."""
+    world.scripts["sleep 600"] = (b"", "running", None)
+
+    async def body(vms: WorkVms) -> tuple[Any, ...]:
+        first = await request(vms)
+        other = await request(vms, {}, session(CHILD, task_id=TASK_B))
+        await vms.call(None, session(), "workvm_exec", {"command": "sleep 600", "sync": "none", "wait_seconds": 0})
         healthy = await vms.guard_pass()
+        before = len(world.calls)
         world.boundary = False
         failed = await vms.guard_pass()
+        ended, instances = [name for name, _ in world.calls[before:]], dict(world.instances)
         again = await vms.guard_pass()
-        return healthy, failed, again
+        with pytest.raises(OperationFailed) as refused:
+            await request(vms)
+        with pytest.raises(CallFailed) as called:
+            await vms.call(None, session(), "workvm_exec", {"command": "true", "sync": "none"})
+        kept = [row["state"] for row in rows(world)]
+        world.boundary = True
+        back = await request(vms)
+        return (first, other), healthy, failed, ended, instances, again, refused.value, called.value, kept, back
 
-    healthy, failed, again = world.run(body)
-    assert (healthy, len(failed), again) == ([], 2, [])
-    assert [row["state"] for row in rows(world)] == ["deleted", "deleted"]
-    assert [reason for state, reason in world.vm_states() if state == "deleted"] == ["failed", "failed"]
-    assert any("boundary_failed deleted=2" in line for line in world.logs)
+    made, healthy, failed, ended, instances, again, refused, called, kept, back = world.run(body)
+    assert (healthy, sorted(failed), again) == ([], sorted(vm["workvm_id"] for vm in made), [])
+    assert ended == ["halt", "halt"]  # no VM waits for its guest's shutdown, and none is deleted
+    assert sorted(instances.values()) == ["Stopped", "Stopped"]
+    assert kept == ["stopped", "stopped"]
+    assert (refused.code, refused.message) == ("workvm_unavailable", manager_module.NO_BOUNDARY_STOPPED)
+    assert called.error == "unavailable"
+    assert manager_module.NO_BOUNDARY_STOPPED in str(called.message)
+    assert (back["workvm_id"], back["created"]) == (made[0]["workvm_id"], False)
+    assert [end for end in world.vm_states() if end[1] is not None] == [("stopped", "failed"), ("stopped", "failed")]
+    lost = [line for line in world.logs if "runner.workvm job_lost" in line]
+    assert ["action=stopped reason=failed" in line for line in lost] == [True]
+    assert any("boundary_failed stopped=2 deleted=0" in line for line in world.logs)
+
+
+def test_a_failing_boundary_deletes_the_vms_that_hold_nothing_of_a_session(world: World) -> None:
+    """The VM of a test run and a new VM that never ran hold no work of a session: they are deleted as before. The
+    interrupted start of a stopped VM (`stopped_at` set) keeps its disk."""
+
+    async def body(vms: WorkVms) -> tuple[list[str], list[str]]:
+        run = await vms.obtain(session(), scope="run", cpus=4)
+        fresh = (await request(vms))["workvm_id"]
+        await records.update(vms.deps.db, fresh, state="starting")
+        world.boundary = False
+        first = await vms.guard_pass()
+        world.boundary = True
+        resumed = (await request(vms))["workvm_id"]
+        await records.update(vms.deps.db, resumed, state="starting", stopped_at=world.now)
+        world.boundary = False
+        assert sorted(first) == sorted([run.id, fresh])
+        return await vms.guard_pass(), [resumed]
+
+    second, resumed = world.run(body)
+    assert second == resumed
+    assert sorted(row["state"] for row in rows(world)) == ["deleted", "deleted", "stopped"]
+
+
+def test_a_vm_lima_cannot_end_is_tried_again_and_never_deleted(world: World) -> None:
+    """The slot pass of the same round sees that it still runs and leaves it closed to calls."""
+
+    async def body(vms: WorkVms) -> tuple[list[str], list[str], str, list[str]]:
+        await request(vms)
+        world.boundary = False
+        world.fail = {"halt"}
+        first, settled = await vms.guard_pass(), await vms.slot_pass()
+        state = rows(world)[0]["state"]
+        with pytest.raises(CallFailed):
+            await vms.call(None, session(), "workvm_exec", {"command": "true", "sync": "none"})
+        world.fail = set()
+        return first, settled, state, await vms.guard_pass()
+
+    first, settled, state, second = world.run(body)
+    assert (first, settled, state, len(second)) == ([], [], "stopping", 1)
+    assert [row["state"] for row in rows(world)] == ["stopped"]
+    assert not any(name == "delete" for name, _ in world.calls)
+
+
+def test_a_vm_the_guard_could_not_end_goes_on_once_the_boundary_holds(world: World) -> None:
+    async def body(vms: WorkVms) -> tuple[list[str], str]:
+        created = await request(vms)
+        world.boundary = False
+        world.fail = {"halt"}
+        await vms.guard_pass()
+        world.boundary = True
+        return await vms.slot_pass(), created["workvm_id"]
+
+    settled, vm_id = world.run(body)
+    assert settled == [vm_id]
+    assert [row["state"] for row in rows(world)] == ["running"]
+
+
+def test_a_vm_the_watcher_ended_before_keeps_its_disk(world: World) -> None:
+    """The root watcher ends the slot accounts' processes itself when the hook is gone: Lima then refuses to end the
+    instance again, and its listing says that it does not run."""
+
+    async def body(vms: WorkVms) -> list[str]:
+        await request(vms)
+        for name in world.instances:
+            world.instances[name] = "Stopped"
+        world.boundary = False
+        world.fail = {"halt"}
+        return await vms.guard_pass()
+
+    assert len(world.run(body)) == 1
+    assert [row["state"] for row in rows(world)] == ["stopped"]
+
+
+def test_the_keep_time_of_a_stopped_vm_does_not_run_while_the_boundary_fails(world: World) -> None:
+    """No session can fetch its files meanwhile: a fault longer than the keep time took them with the idle pass."""
+
+    async def body(vms: WorkVms) -> tuple[list[str], list[str]]:
+        await request(vms)
+        world.boundary = False
+        await vms.guard_pass()
+        world.now += timedelta(seconds=vms.deps.settings.keep_stopped_seconds + 60)
+        await vms.guard_pass()
+        world.boundary = True
+        kept = await vms.idle_pass()
+        world.now += timedelta(seconds=vms.deps.settings.keep_stopped_seconds)
+        return kept, await vms.idle_pass()
+
+    kept, later = world.run(body)
+    assert (kept, len(later)) == ([], 1)
+
+
+def test_a_boundary_lost_in_the_queue_keeps_the_vm_stopped(world: World) -> None:
+    """The boundary fails after the resume was admitted: the start looks once more and never begins."""
+
+    async def body(vms: WorkVms) -> tuple[str, int]:
+        created = await request(vms)
+        vm = await records.get(vms.deps.db, created["workvm_id"])
+        assert vm is not None
+        await vms.stop(vm, reason="session_paused")
+        answers = iter([True, False])
+
+        async def fading() -> bool:
+            return next(answers)
+
+        vms.deps.boundary_ok = fading
+        before = sum(name == "start" for name, _ in world.calls)
+        with pytest.raises(OperationFailed) as refused:
+            await vms._resume(vm)
+        return refused.value.code, sum(name == "start" for name, _ in world.calls) - before
+
+    assert world.run(body) == ("workvm_unavailable", 0)
+    assert [row["state"] for row in rows(world)] == ["stopped"]
 
 
 def test_a_watcher_missing_for_a_short_time_keeps_the_running_vms(world: World) -> None:
@@ -1873,7 +2009,7 @@ def test_a_watcher_missing_for_a_short_time_keeps_the_running_vms(world: World) 
 
     kept, metric, removed = world.run(body)
     assert (kept, metric, len(removed)) == ([], True, 1)
-    assert [row["state"] for row in rows(world)] == ["deleted"]
+    assert [row["state"] for row in rows(world)] == ["stopped"]
 
 
 def test_the_guard_does_nothing_without_slots(world: World) -> None:
@@ -2857,7 +2993,7 @@ def test_the_guard_counts_only_the_vms_it_deleted(world: World) -> None:
         raise RuntimeError("delete")
 
     async def body(vms: WorkVms) -> list[str]:
-        await request(vms)
+        await vms.obtain(session(), scope="run", cpus=4)  # the guard deletes the VM of a test run
         vms.deps.boundary_ok = closed
         vms.delete = broken  # type: ignore[method-assign,assignment]
         return await vms.guard_pass()
@@ -2874,7 +3010,7 @@ def test_the_guard_does_not_count_a_vm_whose_lima_deletion_failed(world: World) 
         return False
 
     async def body(vms: WorkVms) -> list[str]:
-        await request(vms)
+        await vms.obtain(session(), scope="run", cpus=4)
         vms.deps.boundary_ok = closed
         world.fail = {"delete"}
         return await vms.guard_pass()
