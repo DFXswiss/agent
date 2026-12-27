@@ -1624,8 +1624,10 @@ def test_a_review_job_of_either_run_names_the_last_clean_record_of_its_run(run: 
     head, record = named[run]
     assert f"The last head with a clean Review {run} record is {head} (record {record})." in text
     assert f"--reviewed {head} --head {HEAD}" in text
+    assert f"--reviewed-base <what git merge-base {head} <that commit> prints> --pr 7" in text
     assert f"--pr 7 --records --run {run}{' --classes' if classes else ''} --prompt <file>" in text
-    assert "for every other class, or when the command fails, the prompt below." in text
+    fallback = "for every other class, or when the command fails, the prompt below, which is the full review"
+    assert fallback in text
     assert texts.review_prompt(job, REPO, 7, classes=classes) in text
     assert texts.RECORD_FIRST_STEP not in text
 
@@ -1647,12 +1649,60 @@ def test_without_an_earlier_clean_record_of_the_run_the_job_offers_no_reduced_re
     assert comments.reviewed is None
 
 
-def test_a_scoped_review_1_keeps_its_scope_for_a_head_that_is_no_mere_merge() -> None:
-    """The hub's interdiff scope (ADR-1476) stays the job's prompt for every class but `merge` (ADR-3099)."""
-    text = texts.text(_order("review_1", run=1, records=True, scope=scoped(), reviewed=(OTHER, "record")), REPO, 7)
-    assert "--records --run 1" in text
-    assert f"Review the interdiff {OTHER}...{HEAD} in the touched files" in text
-    assert "run no agent a38 review-scope" not in text
+def test_a_review_1_that_offers_the_reduced_review_falls_back_to_the_full_one_and_never_to_the_interdiff() -> None:
+    """ADR-3099: whatever is no mere merge of the base, or cannot be classed, gets the full review, so the job carries
+    no scope of ADR-1476; without an earlier clean record the scope stays as it was."""
+    of_records = replace(scoped(), comment_id=None, record_id=RECORD)
+    start = replace(observed(), scope=of_records)
+    named = facts(records=True, scope_on=True, scopable=True, reviewed=((OTHER, "record"), None))
+    job = step(named, start).order
+    assert job is not None
+    assert (job.kind, job.scope, job.reviewed) == ("review_1", None, (OTHER, "record"))
+    unscoped = step(replace(named, reviewed=(None, None)), start).order
+    assert unscoped is not None
+    assert (unscoped.scope, unscoped.reviewed) == (of_records, None)
+    # a job ordered before keeps its stored scope: its text is the full review all the same
+    for order in (job, _order("review_1", run=1, records=True, scope=scoped(), reviewed=(OTHER, "record"))):
+        text = texts.text(order, REPO, 7)
+        assert "--records --run 1" in text
+        assert "Review the interdiff" not in text
+        assert "Touched files:" not in text
+        assert texts.run_prompt(1, REPO, 7, HEAD, order.base, records=True) in text
+        assert "run no agent a38 review-scope" not in text
+
+
+def test_a_review_1_with_an_earlier_clean_record_waits_for_no_scope() -> None:
+    """The scope would go into no job (ADR-3099): the wait of ADR-1476 holds only a head without such a record."""
+    found = facts(records=True, scope_on=True, scopable=True, reviewed=((OTHER, "record"), None))
+    state = replace(observed(), step=machine.OBSERVE)
+    assert not machine._awaits_carry(found, state, 1, NOW)
+    assert machine._awaits_carry(replace(found, reviewed=(None, None)), state, 1, NOW)
+
+
+def test_a_job_waits_for_the_facts_that_decide_the_reduced_review_and_no_longer() -> None:
+    """ADR-3099 point 5: an earlier clean record is there, but not yet whether a person requests changes. Review 1 waits
+    from the observation of the head, Review 2 from its Review 1; after `CARRY_WAIT` the job is the full review."""
+    unread = facts(records=True, reviewed_unread=True)
+    start = replace(observed(), step=machine.OBSERVE, since=NOW)
+    waiting = step(unread, start)
+    assert (waiting.step, waiting.order) == (machine.OBSERVE, None)
+    assert machine._reason(unread, start, NOW) == machine.CARRY_PENDING
+    late = machine.CARRY_WAIT + timedelta(seconds=1)
+    job = step(unread, start, late).order
+    assert job is not None
+    assert (job.kind, job.reviewed) == ("review_1", None)
+    named = step(replace(unread, reviewed_unread=False, reviewed=((OTHER, "record"), None)), start).order
+    assert named is not None
+    assert named.reviewed == (OTHER, "record")
+    second = replace(unread, review1=replace(clean(1), at=NOW))
+    given = replace(start, step=machine.REVIEW_1)
+    assert step(second, given).order is None
+    assert machine._reason(second, given, NOW) == machine.CARRY_PENDING
+    full = step(second, given, late).order
+    assert full is not None
+    assert (full.kind, full.reviewed) == ("review_2", None)
+    comments = step(replace(unread, records=False), start).order
+    assert comments is not None
 
 
 RECORD = "0193002d-0000-7000-8000-0000000000a1"

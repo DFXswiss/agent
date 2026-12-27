@@ -121,7 +121,8 @@ SCOPE_PROMPT = (
     " ({named}). Review the interdiff {reviewed}...{head} in the touched files of the pull request"
     " listed below, together with the context they need (their callers, their tests and the rules the changed lines"
     " touch), and the pull request text as always; the parts of the diff outside the interdiff were reviewed at"
-    " {reviewed}, and Review 2 reviews the whole diff."
+    " {reviewed}, and Review 2 reviews the whole diff, except the reduced review of a conflict resolution"
+    " (docs/a38.md, Review records)."
 )
 """The scope paragraph of the fixed prompt of a scoped Review 1 (`review_prompt`); it keeps the sentences every pass
 lane's prompt carries (`REMINDER`, `QUALITY`)."""
@@ -149,9 +150,11 @@ RECORD_REDUCED_STEP = (
     "{step}. The last head with a clean Review {run} record is {reviewed} (record {record}). If this head only merged"
     " the base branch since, the review reads the conflict resolution only (docs/a38.md, Review records; ADR-3099): in"
     " a clone of github.bundle with this head, that head and the base run agent a38 review-scope --repo <clone>"
-    " --reviewed {reviewed} --head {head} --base-sha <newest commit of the base branch in the clone> --pr {number}"
-    " --records --run {run}{classes} --prompt <file>. When it prints the class merge, give the subagent the text of"
-    " that file instead of the prompt below; for every other class, or when the command fails, the prompt below."
+    " --reviewed {reviewed} --head {head} --base-sha <newest commit of the base branch in the clone> --reviewed-base"
+    " <what git merge-base {reviewed} <that commit> prints> --pr {number} --records --run {run}{classes} --prompt"
+    " <file>. The hub names that head only while the pull request's base is the one it was reviewed against. When the"
+    " command prints the class merge, give the subagent the text of that file instead of the prompt below; for every"
+    " other class, or when the command fails, the prompt below, which is the full review of the whole diff."
 )
 """The step of a review job of either run while the record decides and an earlier head has a clean record of the run
 (`Order.reviewed`, ADR-3099): the commits alone decide, with the one classifier `agent_cli.a38_head_class`."""
@@ -633,7 +636,7 @@ def review_prompt(order: Order, repo: str, number: int, *, classes: bool = False
     run = cast(int, order.run)
     prompt = run_prompt(run, repo, number, order.head, order.base, classes=classes, records=order.records)
     scope = order.scope
-    if scope is None:
+    if scope is None or order.reviewed is not None:  # the fallback of a reduced review is the full one (ADR-3099)
         return prompt
     if scope.record_id is None:
         named = SCOPE_RECORD_OF.format(comment=scope.comment_id)
@@ -734,10 +737,10 @@ def _reduced_step(order: Order, number: int, step: str, classes: bool) -> str:
 
 def _first_step(order: Order, number: int, classes: bool = False) -> str:
     """Step 0 of a Review 1 job: the reduced review of a conflict resolution while the record decides and an earlier
-    head has a clean Review 1 record (ADR-3099; for any other class the prompt below, with the hub's scope where it has
-    one), else the scoped round (ADR-1476), else no reduced review while the record decides
-    (`RECORD_FIRST_STEP`), else the reduced review of a later head, with the finding classes while the switch
-    `finding_classes` is on (ADR-2294)."""
+    head has a clean Review 1 record (ADR-3099; for any other class the prompt below, the full review: such a job
+    carries no scope, `machine._review_facts`), else the scoped round (ADR-1476), else no reduced review while the
+    record decides (`RECORD_FIRST_STEP`), else the reduced review of a later head, with the finding classes while the
+    switch `finding_classes` is on (ADR-2294)."""
     if order.reviewed is not None:
         return _reduced_step(order, number, "0", classes)
     if order.scope is not None:

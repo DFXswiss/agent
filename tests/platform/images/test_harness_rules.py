@@ -1085,7 +1085,8 @@ SWITCHED = {
         "When a later head only merged the pull request's own base branch since the last head with a clean record of a"
         " run, that run, Review 1 and Review 2 alike, reads the conflict resolution only",
         "This holds in every repository whose reviews are records, never for a release pull request, while a person"
-        " requests changes or while the newest earlier record of either run names a merge blocker.",
+        " requests changes, after a change of the base or while the newest earlier record of either run names a merge"
+        " blocker.",
         "for every other class, or when the command fails, run the full review.",
         "give no review record either, in no job;",
         "the review subagents give `review.verdict` with their records, and no review comment is posted.",

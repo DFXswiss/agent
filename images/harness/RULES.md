@@ -1228,10 +1228,10 @@ Records decide only together with the switch `pull_records`, which the activatio
   that run, Review 1 and Review 2 alike, reads the conflict resolution only (`docs/a38.md` of DFXswiss/agent, "Review
   records").
   This holds in every repository whose reviews are records, never for a release pull request, while a person requests
-  changes or while the newest earlier record of either run names a merge blocker.
+  changes, after a change of the base or while the newest earlier record of either run names a merge blocker.
   In a clone of the head from `github.bundle` (with the base and that last head), run `agent a38 review-scope --records
-  --run <1 or 2> --repo <clone> --reviewed <that last head> --head <head> --base-sha <base> --pr <n> --prompt <file>`,
-  with `--classes` where the classes of finding hold.
+  --run <1 or 2> --repo <clone> --reviewed <that last head> --reviewed-base <the commit its review's diff started at>
+  --head <head> --base-sha <base> --pr <n> --prompt <file>`, with `--classes` where the classes of finding hold.
   When it prints the class `merge`, start the review subagent of that run with the text of that file as its prompt; for
   every other class, or when the command fails, run the full review.
 - A second record of the same run at the same head is refused (`review_recorded`), so a review is recorded once.

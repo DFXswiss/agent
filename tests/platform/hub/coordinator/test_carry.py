@@ -13,12 +13,16 @@ from typing import Any
 from uuid import UUID
 
 import httpx
+import psycopg
 import pytest
 from cryptography.hazmat.primitives.asymmetric import rsa
 
+from agent_doubles.github import webhooks as gh
+from agent_doubles.github.repos import Pull, Repo
 from agent_hub import github_access
+from agent_hub.agents import review2_fallback
 from agent_hub.automerge.rules import policy
-from agent_hub.coordinator import carry, machine, scope, store
+from agent_hub.coordinator import basehold, carry, machine, scope, store
 from agent_hub.crypto.ids import uuid7
 from agent_hub.features import COORDINATOR_REVIEW1_SCOPE, COORDINATOR_REVIEW_CARRY, RECORDS_DECIDE, Switches
 from agent_hub.pulls.github_app import AppCredentials, GitHubApp, GitHubAppError
@@ -40,6 +44,7 @@ from tests.platform.hub.coordinator.test_coordinator import (
     _sweep,
     comments_decide,
 )
+from tests.platform.hub.ghmirror import support as mirrored
 from tests.platform.hub.installation import ORG_B
 from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.pulls.test_github_app import NOW, Clock, GitHub
@@ -653,18 +658,66 @@ def test_a_newest_record_without_its_review_row_leaves_its_run_without_a_candida
 RECORDS_ON = Switches("local", frozenset({RECORDS_DECIDE}))
 
 
+GITHUB_REPO, GITHUB_PULL = 71, 7100
+"""GitHub's IDs of the repository and the pull request in the mirror (`_delivered`)."""
+
+
+def _delivered(
+    ops: Ops, repo: str, action: str, at: datetime, *, head: str, base: str = "develop", **more: Any
+) -> None:
+    """A delivery of the pull request as the webhook route stores it and the projector mirrors it: `head` and `base`
+    the ones it names; `previous` the base `edited` names as the previous one, `text` the pull request's text."""
+    ops.desk.execute("UPDATE hub.core_repo SET github_id = %s WHERE id = %s", GITHUB_REPO, repo)
+    owner, name = REPO.split("/")
+    side = Repo(owner, name, GITHUB_REPO, 70, "Organization", False, "develop", None, 0)
+    side.refs.update({"refs/heads/feature": head, f"refs/heads/{base}": MB})
+    text = more.get("text", "Text.")
+    pull = Pull(NUMBER, GITHUB_PULL, "Invented", text, "feature", base, True, "open", "dev-one", 1000)
+    extra: dict[str, Any] = {"after": head} if action == "synchronize" else {}
+    if "previous" in more:
+        extra = {"changes": {"base": {"ref": {"from": more["previous"]}, "sha": {"from": MB}}}}
+    payload = gh.pull_request(side, pull, action, int(at.timestamp()), **extra)
+    with ops.hub.pool.connection() as connection, connection.transaction():
+        mirrored.deliver(connection, [mirrored.Sent("pull_request", payload)], at)
+
+
+def _proved(ops: Ops, repo: str, now: datetime, *heads: str) -> None:
+    """What `store.reviewed_of` needs beside the records: the deliveries of the earlier `heads` and of the present one
+    into the unchanged base, and the usable facts of the present head without a change request."""
+    first, *later = heads or (OLD,)
+    start = now - timedelta(hours=2)
+    _delivered(ops, repo, "opened", start, head=first)
+    for minute, head in enumerate([*later, HEAD], 1):
+        _delivered(ops, repo, "synchronize", start + timedelta(minutes=minute), head=head)
+    _checks(ops, repo, "pending", built=now, more={"changes_requested": False})
+
+
+@pytest.fixture
+def model_a(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The approval policy names the model of the seeded Review 2 records (`_record`) and no fallback."""
+    monkeypatch.setattr(carry, "_model", lambda _repo, _base: "model-a")
+    monkeypatch.setattr(carry, "_fallback", lambda _repo, _base: None)
+
+
 def _named(ops: Ops, task: str, now: datetime, switches: Switches = RECORDS_ON) -> Any:
+    """What the facts name, once the hub built the head's facts again after the newest change of the pull request."""
+    ops.desk.execute(
+        "UPDATE hub.core_pull_facts f SET source_read_at = GREATEST(p.read_at, p.changed_at) FROM hub.core_pull p"
+        " WHERE p.repo_id = f.repo_id AND p.number = f.number"
+    )
     with ops.hub.pool.connection() as connection:
         found = store.facts(connection, UUID(task), switches, now)
     assert found is not None
     return found[0].reviewed
 
 
+@pytest.mark.usefixtures("model_a")
 def test_the_facts_name_the_last_clean_record_of_each_run(ops: Ops) -> None:
     """ADR-3099 (`store.reviewed_of`): per run the newest record on another head, each run for itself; a run without a
     record names none, and while the comments decide nothing is named."""
     task, session, repo, now = _observed(ops)
     ids = (task, session, repo)
+    _proved(ops, repo, now, OLD, "e" * 40)
     assert _named(ops, task, now) == (None, None)  # the review comments of `OLD` are no records
     first = _record(ops, ids, 1, OLD, blockers=0, at=now - timedelta(minutes=9))
     assert _named(ops, task, now) == ((OLD, first), None)
@@ -678,6 +731,41 @@ def test_the_facts_name_the_last_clean_record_of_each_run(ops: Ops) -> None:
     assert _named(ops, task, now, Switches("local")) == (None, None)
 
 
+@pytest.mark.parametrize(
+    "case",
+    [
+        ("model-a", None, False, True),
+        (None, None, False, True),  # no model named for the base: every record counts
+        ("model-b", None, False, False),
+        ("model-b", "model-a", True, True),  # a task of the pull request fell back to the base's model
+        ("model-b", "model-a", False, False),
+        ("model-b", "model-c", True, False),
+    ],
+)
+def test_an_earlier_review_2_of_a_model_that_does_not_count_is_none(
+    ops: Ops, monkeypatch: pytest.MonkeyPatch, case: tuple[str | None, str | None, bool, bool]
+) -> None:
+    """ADR-3099 with ADR-1882: a clean Review 2 record is the base of a reduced Review 2 only when its model counts, by
+    the check of the carry-over (`carry.record_counts`); Review 1 keeps its own record. The task's fallback is read only
+    for a record of the fallback's model."""
+    policy_model, fallback, fell_back, counts = case
+    task, session, repo, now = _observed(ops)
+    record = {run: _record(ops, (task, session, repo), run, OLD, blockers=0, at=now) for run in (1, 2)}
+    _proved(ops, repo, now)
+    asked = []
+
+    def for_pull(_connection: Any, repo_id: UUID, number: int) -> bool:
+        asked.append((str(repo_id), number))
+        return fell_back
+
+    monkeypatch.setattr(carry, "_model", lambda _repo, _base: policy_model)
+    monkeypatch.setattr(carry, "_fallback", lambda _repo, _base: fallback)
+    monkeypatch.setattr(review2_fallback, "for_pull", for_pull)
+    assert _named(ops, task, now) == ((OLD, record[1]), (OLD, record[2]) if counts else None)
+    assert asked == ([(repo, NUMBER)] if fallback == "model-a" else [])
+
+
+@pytest.mark.usefixtures("model_a")
 @pytest.mark.parametrize("run", [1, 2])
 @pytest.mark.parametrize("row", [True, False], ids=["a merge blocker", "no result"])
 def test_an_open_merge_blocker_of_either_run_names_no_reviewed_head(ops: Ops, run: int, row: bool) -> None:
@@ -685,6 +773,7 @@ def test_an_open_merge_blocker_of_either_run_names_no_reviewed_head(ops: Ops, ru
     review row, ends the reduced review of both runs; a clean record after it opens it again."""
     task, session, repo, now = _observed(ops)
     ids = (task, session, repo)
+    _proved(ops, repo, now, OLD, "e" * 40, "f" * 40)
     for each in (1, 2):
         _record(ops, ids, each, OLD, blockers=0, at=now - timedelta(minutes=9))
     _record(ops, ids, run, "e" * 40, blockers=1, at=now - timedelta(minutes=8), row=row)
@@ -693,6 +782,7 @@ def test_an_open_merge_blocker_of_either_run_names_no_reviewed_head(ops: Ops, ru
     assert _named(ops, task, now)[run - 1] == ("f" * 40, fixed)
 
 
+@pytest.mark.usefixtures("model_a")
 @pytest.mark.parametrize(
     ("column", "value", "held"),
     [
@@ -704,12 +794,105 @@ def test_an_open_merge_blocker_of_either_run_names_no_reviewed_head(ops: Ops, ru
     ],
 )
 def test_a_change_request_or_a_release_base_names_no_reviewed_head(
-    ops: Ops, column: str, value: str, held: bool
+    ops: Ops, monkeypatch: pytest.MonkeyPatch, column: str, value: str, held: bool
 ) -> None:
     task, session, repo, now = _observed(ops)
     record = {run: _record(ops, (task, session, repo), run, OLD, blockers=0, at=now) for run in (1, 2)}
+    _proved(ops, repo, now)
     ops.desk.execute(f"UPDATE hub.core_pull SET {column} = %s WHERE repo_id = %s", value, repo)
+    if value in {"staging", "main"}:  # the mirror agrees with the reader: the release base alone holds it
+        ops.desk.execute("UPDATE hub.gh_pull SET base_ref = %s", value)
+        monkeypatch.setattr(basehold, "held", lambda *_args: frozenset({OLD}))
     assert _named(ops, task, now) == ((None, None) if held else ((OLD, record[1]), (OLD, record[2])))
+
+
+def _clean(ops: Ops) -> tuple[str, str, datetime, tuple[Any, Any]]:
+    """The task, the repository, the time and what the facts name for clean records of both runs on `OLD`."""
+    task, session, repo, now = _observed(ops)
+    record = {run: _record(ops, (task, session, repo), run, OLD, blockers=0, at=now) for run in (1, 2)}
+    return task, repo, now, ((OLD, record[1]), (OLD, record[2]))
+
+
+@pytest.mark.usefixtures("model_a")
+@pytest.mark.parametrize("facts", ["requested", "without the fact", "none", "failed", "of another head"])
+def test_a_change_request_the_review_decision_does_not_name_ends_the_reduced_review(
+    ops: Ops, owner: psycopg.Connection[Any], facts: str
+) -> None:
+    """GitHub's review decision is empty also where a repository asks for no review: the facts the hub built for the
+    head must say that nobody requests changes. Facts that are not there yet hold the job for a while."""
+    task, repo, now, named = _clean(ops)
+    _proved(ops, repo, now)
+    assert ops.desk.rows("SELECT review_decision FROM hub.core_pull WHERE repo_id = %s", repo) == [(None,)]
+    assert _named(ops, task, now) == named
+    if facts == "requested":
+        _checks(ops, repo, "pending", built=now, more={"changes_requested": True})
+    elif facts == "without the fact":
+        _checks(ops, repo, "pending", built=now)
+    elif facts == "none":
+        owner.execute("DELETE FROM hub.core_pull_facts WHERE repo_id = %s", (repo,))
+    elif facts == "failed":
+        _checks(ops, repo, "pending", built=now, failure="unavailable", more={"changes_requested": False})
+    else:
+        _checks(ops, repo, "pending", built=now, head=OLD, more={"changes_requested": False})
+    with ops.hub.pool.connection() as connection:
+        found = store.facts(connection, UUID(task), RECORDS_ON, now)
+    assert found is not None
+    unread = facts not in {"requested", "without the fact"}
+    assert (found[0].reviewed, found[0].reviewed_unread) == ((None, None), unread)
+
+
+@pytest.mark.usefixtures("model_a")
+@pytest.mark.parametrize(
+    "case", ["moved", "moved without an event", "moved and back", "moved before that head", "no delivery", "a gap"]
+)
+def test_a_changed_base_names_no_reviewed_head(ops: Ops, case: str) -> None:
+    """ADR-3099 point 3: `OLD` was reviewed against another feature branch and the pull request moved to `develop`
+    since: its diff holds that branch's code, so no job may offer the reduced review. A base moved away and back, a
+    delivery the hub does not hold and a mirror that is not current prove nothing either; a change of the base before
+    the reviewed head came does no harm."""
+    task, repo, now, named = _clean(ops)
+    start = now - timedelta(hours=2)
+    first = "develop" if case in {"moved and back", "a gap"} else "feature/other"
+    if case != "no delivery":
+        before = "9" * 40 if case == "moved before that head" else OLD
+        _delivered(ops, repo, "opened", start, head=before, base=first)
+    later = start + timedelta(minutes=1)
+    if case == "moved and back":
+        _delivered(ops, repo, "edited", later, head=OLD, base="feature/other", previous="develop")
+        later += timedelta(minutes=1)
+    if case not in {"moved without an event", "no delivery", "a gap"}:
+        head = "9" * 40 if case == "moved before that head" else OLD
+        _delivered(ops, repo, "edited", later, head=head, previous="feature/other")
+    if case == "moved before that head":
+        _delivered(ops, repo, "synchronize", later + timedelta(minutes=1), head=OLD)
+    if case != "a gap":
+        _delivered(ops, repo, "synchronize", start + timedelta(minutes=9), head=HEAD)
+    _checks(ops, repo, "pending", built=now, more={"changes_requested": False})
+    assert _named(ops, task, now) == (named if case == "moved before that head" else (None, None))
+
+
+@pytest.mark.usefixtures("model_a")
+def test_a_mirror_with_an_open_reason_or_a_body_out_of_form_proves_no_base(
+    ops: Ops, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    task, repo, now, named = _clean(ops)
+    _proved(ops, repo, now)
+    assert _named(ops, task, now) == named
+    for body in (b"no json", b"[]", b"{}", b'{"pull_request": null}', b'{"pull_request": {"head": {}}}'):
+        assert basehold._named(body) is None
+    with monkeypatch.context() as patched:
+        patched.setattr(basehold, "_named", lambda _body: None)
+        assert _named(ops, task, now) == (None, None)
+    ops.desk.execute(
+        "INSERT INTO hub.gh_sync_reason (id, kind, object_id, repository_id, cause, seq, opened_at, owner)"
+        " VALUES (%s, 'pull', %s, %s, 'failed', 1, %s, %s)",
+        str(uuid7()),
+        GITHUB_PULL,
+        GITHUB_REPO,
+        now,
+        REPO.split("/")[0].lower(),
+    )
+    assert _named(ops, task, now) == (None, None)
 
 
 def replace_outcome(found: machine.Carry) -> machine.Carry:

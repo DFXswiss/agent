@@ -49,7 +49,7 @@ Its prompt contains this reminder: `Read CONTRIBUTING.md and REVIEW.md at the ba
 
 Quality judges the diff against these files, read at the base revision.
 Logic judges whether the diff is sound and complete, and whether it adds a second mechanism for a job these files say to reuse.
-In the working mode `coordinator`, Review 1 of a later round judges the interdiff and the touched files the hub names in its prompt, with the context they need; Review 2 judges the whole diff (owner decision of 2026-12-17, "macht das alles sinn? falls ja dann go", [ADR-1476](docs/platform/adr/1476-scoped-review-1-of-a-later-round-in-the-coordinator-mode.md)).
+In the working mode `coordinator`, Review 1 of a later round judges the interdiff and the touched files the hub names in its prompt, with the context they need; Review 2 judges the whole diff, except the reduced review of a conflict resolution ([How a review is given](#how-a-review-is-given); [ADR-1476](docs/platform/adr/1476-scoped-review-1-of-a-later-round-in-the-coordinator-mode.md)).
 A missing issue is not a defect.
 
 A missed reuse is a defect unless the pull request names the element and the different job, as the deviation section says.
@@ -69,7 +69,8 @@ Each finding names its `class`, the `harm` of a merge blocker and, for a to-do i
 The optional `automerge_class` names the auto-merge class the run confirms (section "The declared class of auto-merge").
 The sealed half is the `summary` of the verdict: the text of the review, each finding with its file and line and what is wrong, the prompt of each lane and the evidence; it names no file content, patch or diff, and the hub never reads it.
 The hub counts the findings per class itself, and a record counts only for exactly its head: a later head, also one that only merged the base or only changed Markdown, gets its own Review 1 and Review 2 records.
-Where such a head only merged the base branch since the last clean record of a run, that run reads the conflict resolution only ([docs/a38.md](docs/a38.md#review-records), "The reduced review of a conflict resolution").
+Where such a head only merged the base branch since the last clean record of a run, that run, Review 1 and Review 2 alike, reads the conflict resolution only ([docs/a38.md](docs/a38.md#review-records), "The reduced review of a conflict resolution").
+Where that cannot be proved, the run judges the whole diff, never an interdiff.
 Only a head that changes nothing but screenshot baselines keeps the records of the reviewed head, through its visual review record ([docs/a38.md](docs/a38.md#visual-review-of-screenshot-baselines)).
 A refused record stores nothing, and its refusal (`params_invalid`, `review_record=<reason>`) names what to correct: `review_recorded`, `findings_limit`, `harm_missing`, `open_todos_limit`, `review_facts`, `finding`, `stale_head` or `not_reviewer`.
 Members of the organization read the records on the page of the pull request; a visitor without an account reads none.

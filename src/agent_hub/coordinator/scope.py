@@ -3,6 +3,7 @@
 
 The owner's decision of 2026-12-17: from round 2 on, Review 1 gets its scope from the hub - the interdiff since the last
 reviewed head, the touched files and the open findings; Review 2 stays a full review. This module writes that scope.
+A Review 1 job that offers the reduced review of a conflict resolution (ADR-3099) carries none.
 
 - **Due** (`due`, `judge_due`): in the reader's pass after the carry-over (`agent_hub.coordinator.carry`), on its loop
   and budget, at most every `carry.PASS_SECONDS` and `carry.PER_PASS` tasks at a time, while the switch is on: the tasks
