@@ -1271,9 +1271,17 @@ PUT /v1/tasks/{task}/agent-profile,5.4,2026-12-26T09:29:49.968Z,
 
 GET /v1/tasks/{task}/charges,10.4,2026-12-27T04:04:28.596Z,
 
+GET /v1/tasks/{task}/charges/people,0,0,
+
+GET /v1/tasks/{task}/ci-runs,0,0,
+
 POST /v1/tasks/{task}/close,13.6,2026-12-26T11:05:27.315Z,
 
 GET /v1/tasks/{task}/consumption,3.9,2026-12-26T11:05:27.954Z,
+
+GET /v1/tasks/{task}/consumption/sessions,0,0,
+
+GET /v1/tasks/{task}/consumption/workvms,0,0,
 
 GET /v1/tasks/{task}/contexts,1.7,2026-12-26T11:05:28.456Z,
 
@@ -1288,6 +1296,8 @@ PUT /v1/tasks/{task}/github-identity,3.8,2026-12-26T09:27:00.934Z,
 GET /v1/tasks/{task}/glance,10.1,2026-12-26T11:05:55.926Z,
 
 PUT /v1/tasks/{task}/handling,6.3,2026-12-26T11:05:57.039Z,
+
+GET /v1/tasks/{task}/history,0,0,
 
 GET /v1/tasks/{task}/links,1.9,2026-12-26T18:27:34.072Z,
 
@@ -1318,6 +1328,8 @@ GET /v1/tasks/{task}/offers,4.0,2026-12-26T11:05:59.692Z,
 POST /v1/tasks/{task}/offers/{offer}/answer,5.1,2026-12-26T11:06:00.265Z,
 
 GET /v1/tasks/{task}/operations,2.5,2026-12-26T19:22:41.388Z,
+
+GET /v1/tasks/{task}/people,0,0,
 
 DELETE /v1/tasks/{task}/pin,2.6,2026-12-26T09:30:43.664Z,
 
