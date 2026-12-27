@@ -62,7 +62,7 @@ OWED = {
     for records in (False, True)
 }
 """The heads owed a start (module docstring), by whether the switch `records_decide` is on: the open pull requests of
-the few repositories of `light.PLATFORM` (`core_pull_open_class`), each with one lookup of its reviews
+the few repositories of `light.PLATFORM` (`core_pull_open_number`), each with one lookup of its reviews
 (`core_review_number`), its status (the unique index of `core_check`) and its starts (`ci_start_open_head`,
 `ci_start_newest`). Each lookup is a scalar subquery and no `EXISTS`, which the planner may turn into a join that reads
 the workgroup's whole history of starts (ADR-1191). The review is that of `review_source.held`, with its time."""
