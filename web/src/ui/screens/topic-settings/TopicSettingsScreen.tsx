@@ -458,6 +458,18 @@ function AddDialog({
   );
 }
 
+/** Before the first change of a topic without a list: the change stores a list the topic keeps for good (the hub drops
+ *  none), so this warning stands on both pages that offer the change, never behind the (i). */
+function FirstListWarning({ shown }: { readonly shown: boolean }) {
+  const { t } = useI18n();
+  if (!shown) return null;
+  return (
+    <p className="text-sm text-amber-800" data-testid="topicconfig.types.first">
+      {t('topicconfig.types.default.first')}
+    </p>
+  );
+}
+
 /** The view `settings` of a topic (module comment). */
 export function TopicSettingsScreen() {
   const { org, topic, name } = useTopicView();
@@ -467,6 +479,8 @@ export function TopicSettingsScreen() {
   const { page, entries, notice, held, dialogElement, open, own } = settings;
   const scope = useStore((state) => state.events[org], app.store);
   const value = page.read.value;
+  /** Whether the topic has a list that offers only archived types, so it does not apply. */
+  const fallback = value !== null && value.types.listed && offersLikeNoList(value.types, own);
   const key = topicKey(scope, topic);
   // a sentence of its own for a workflow whose name is missing or cannot be opened here, never a phrase put in for
   // the name
@@ -552,7 +566,9 @@ export function TopicSettingsScreen() {
             <InfoRow
               info={
                 <Info topic={t('topicconfig.types.title')} testId="topicconfig.types.info">
-                  {t(value.types.listed ? 'topicconfig.types.listed' : 'topicconfig.types.default.info')}
+                  {value.types.listed
+                    ? t(fallback ? 'topicconfig.types.fallback.info' : 'topicconfig.types.listed')
+                    : t('topicconfig.types.default.info')}
                 </Info>
               }
             >
@@ -566,7 +582,8 @@ export function TopicSettingsScreen() {
                 {t('topicconfig.types.default')}
               </p>
             )}
-            {value.types.listed && offersLikeNoList(value.types, own) && (
+            <FirstListWarning shown={page.admin && !value.types.listed} />
+            {fallback && (
               <p className="text-sm text-theme-text-body" data-testid="topicconfig.types.fallback">
                 {t('topicconfig.types.fallback')}
               </p>
@@ -643,6 +660,7 @@ export function TopicTypesAllScreen() {
             />
           )}
           <NoticeLine notice={notice} testId="topicconfig.notice" settled={page.read.status !== 'loading'} />
+          <FirstListWarning shown={page.admin && page.read.value?.types.listed === false} />
         </>
       }
       rowAttributes={(item) => ({ 'data-testid': 'topicconfig.types.item', 'data-type': entryKey(item) })}
