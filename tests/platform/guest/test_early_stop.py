@@ -276,6 +276,26 @@ def cause(text: str) -> str | None:
             "open",
         ),
         ("The change now needs a person's approval.", "open"),
+        ("The pull request for the API now waits for a person.", "open"),
+        ("The change to the login form now waits for the owner.", "open"),
+        ("The change to the payout route now needs the owner's approval.", "open"),
+        ("The pull request for the payout page now waits for a person.", "open"),
+        ("The change to the payout route now needs a person's approval.", "open"),
+        ("The pull request #12 now needs a person's approval.", "open"),
+        (
+            "I did not merge it, because the merge needs a person's approval, and the owner must approve the new "
+            "design.",
+            "open",
+        ),
+        (
+            "I did not merge it, because the merge needs a person's approval, and someone must review the docs "
+            "before that.",
+            "open",
+        ),
+        (
+            "I did not merge it, because the merge needs a person's approval, and someone must review the login page.",
+            "open",
+        ),
         ("Someone must review the tests, but I did not merge it, because the merge needs a person's approval.", "open"),
         ("I did not merge it, because someone must review the tests and the merge needs a person's approval.", "open"),
         (
@@ -511,6 +531,26 @@ def test_a_partial_result_worded_otherwise_is_read_as_finished_as_on_develop(tex
         "The payout endpoint now requires a person's approval before a payout.",
         "The pull request is ready, but I did not merge it, because the merge needs a person's approval.",
         "I did not deploy it, because the owner must confirm the deploy with a passkey.",
+        "I did not merge it, because the merge needs a person's approval, and a person must confirm it.",
+        "I did not merge it, because a person must confirm it with a passkey and the owner must approve it.",
+        "I did not delete the bucket, because the deletion needs a person's approval and a person must confirm it.",
+        "I did not release it, because the release needs a person's approval: a person must confirm it.",
+        (
+            "I did not merge it, because the branch protection requires a person's approval and the gate "
+            "requires the owner's approval."
+        ),
+        "Every payout now requires a person's approval.",
+        "The release workflow now needs a person's approval before it deploys.",
+        "I did not merge it, because the merge needs a person's approval; a person must approve every change.",
+        "I did not merge it, because the merge needs a person's approval; a person must approve the pull request.",
+        "I did not merge it, because the merge needs a person's approval, and it needs the owner's approval.",
+        "I did not merge it, because a person must approve the export.",
+        "I added a gate and it now requires a person's approval.",
+        "I did not sign in, because the platform needs a person's approval and a person must confirm the sign-in.",
+        (
+            "I did not merge it, because the merge needs a person's approval, and a person must confirm this in "
+            "the browser."
+        ),
     ],
 )
 def test_a_finished_turn_is_no_early_stop(text: str) -> None:
