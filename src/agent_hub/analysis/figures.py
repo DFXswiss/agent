@@ -123,7 +123,9 @@ def of_tasks(
 def fold(connection: Connection) -> int:
     """One step of at most `FOLD_ROWS` delta rows into the rows of their sessions (`hub.session_figure_fold`) in its own
     transaction; the number of folded rows, -1 when another fold held the lock. It leaves the changes of a session
-    whose row another transaction holds, so it waits for no writer, and looks at no more than 20 times `FOLD_ROWS`."""
+    whose row another transaction holds, so it waits for no writer. It looks at the first 20 times `FOLD_ROWS` changes
+    of sessions with a row only: changes behind so many of held sessions wait for a later pass. The changes of sessions
+    without a row are passed over without being counted, so many of them in front make a step longer."""
     with connection.transaction():
         row = connection.execute("SELECT hub.session_figure_fold(%s)", (FOLD_ROWS,)).fetchone()
     # a function call always answers one row

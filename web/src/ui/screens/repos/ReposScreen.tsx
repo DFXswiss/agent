@@ -28,6 +28,7 @@ import { useSummary } from './hooks';
 import {
   BlockedNote,
   Branches,
+  measuringPath,
   ReaderNote,
   ReadState,
   repoLabel,
@@ -192,7 +193,7 @@ function Landing({ org }: { readonly org: string }) {
           testId="repos"
           tools={
             <>
-              <Link className={BUTTON} to={`${repoPath(org)}/measuring`} data-testid="repos.measuring.open">
+              <Link className={BUTTON} to={measuringPath(org)} data-testid="repos.measuring.open">
                 {t('measuring.title')}
               </Link>
               <Link className={BUTTON} to={`${repoPath(org)}/all`} data-testid="repos.all.open">

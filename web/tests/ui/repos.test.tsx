@@ -750,6 +750,14 @@ describe('the routes and navigation', () => {
     expect(nav[0]).not.toHaveProperty('hidden');
   });
 
+  it('lead from the overview to the measuring runs of the same organization', async () => {
+    const t = await taskWorld();
+    serveSummary(t);
+    mount(t, `/o/${t.org}/repos`);
+    const link = await screen.findByRole('link', { name: 'Measuring runs' });
+    expect(link).toHaveAttribute('href', `/o/${t.org}/repos/measuring`);
+  });
+
   it('leave every address of two segments to the repository of that name', () => {
     const paths = routes.map((each) => ({ path: each.path! }));
     const route = (path: string) => matchRoutes(paths, `/o/org/repos/${path}`)?.at(-1)?.route.path;
