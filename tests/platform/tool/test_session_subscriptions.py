@@ -207,9 +207,9 @@ def test_session_show_says_why_the_session_runs_on_its_subscription(tool: Tool, 
     found = shown(
         _decision(
             _candidate(72.46, source="file", label="max-01", placements=1, rank=62.46),
-            _candidate(40.0, subscription_id=own),
-            _candidate(12.0, subscription_id=theirs),
-            _candidate(),  # one the reader may not see by name
+            _candidate(40.0, subscription_id=own, provider="claude"),
+            _candidate(12.0, subscription_id=theirs, provider="openai"),
+            _candidate(provider="openai"),  # one the reader may not see by name
             used_up,
         )
     )
@@ -234,6 +234,9 @@ def test_session_show_says_why_the_session_runs_on_its_subscription(tool: Tool, 
     # the line is the page's, word for word (`test_session_decision_text.py` holds every branch to the page)
     assert found["text"] == "Runs on max-01 \N{EN DASH} 72.5% free, the most of the subscriptions it may use."
     mine, shared, hidden, full = found["candidates"]
+    # each names its provider as the hub does, also one without a name; null where the hub names none, never a guess
+    assert [item["provider"] for item in found["candidates"]] == ["claude", "openai", "openai", None]
+    assert chosen["provider"] is None
     # an own record by its name, another owner's by its label, a hidden one by nothing
     assert (mine["own"], mine["name"], mine["label"], mine["net_free"]) == (True, "Team", None, "40%")
     assert (shared["own"], shared["name"], shared["label"]) == (False, None, f"shared-{theirs[-8:]}")
@@ -392,6 +395,7 @@ def test_session_show_says_why_a_session_waits_and_when_starts_in_flight_decided
 
 MALFORMED_CANDIDATE: tuple[tuple[str, object], ...] = (
     ("source", "pool"),
+    ("provider", 7),
     ("subscription_id", 7),
     ("label", 7),
     ("reason", 7),
