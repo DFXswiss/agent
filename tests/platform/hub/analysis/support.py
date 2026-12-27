@@ -19,6 +19,7 @@ import httpx
 import pytest
 
 from agent_hub.audit.chain import AuditRow, append_audit
+from agent_hub.http import timing
 from tests.platform.contracts.audit_details import valid_detail
 from tests.platform.hub.device.support import Fleet, org_device_scene
 from tests.platform.hub.events.support import Scene
@@ -217,7 +218,9 @@ class Reads:
     def timed(self, monkeypatch: pytest.MonkeyPatch) -> Callable[..., tuple[float, dict[str, Any]]]:
         """`ok` with the time of its one request at the hub in ms (ADR-1191 section 2, `HubTime`): from the request
         handed to the application to the last byte of its answer. The check of the contract, which the test client makes
-        around each call and loads on its first one, is no part of it."""
+        around each call and loads on its first one, is no part of it. A request over the
+        bound of 100 ms writes its line `hub.slow`, which says where its time went (`agent_hub.http.timing`)."""
+        monkeypatch.setattr(timing, "SLOW_SECONDS", timing.BUDGET_SECONDS)
         hub_time = HubTime(self.hub.app.middleware_stack)
         monkeypatch.setattr(self.hub.app, "middleware_stack", hub_time)
 

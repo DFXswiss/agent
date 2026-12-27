@@ -8,7 +8,7 @@ subscriptions of both agent programs alike.
 - the tiers are the closed list of the contract, and the migration that widens the stored lists keeps every row.
 
 What one kind does alone is tested with either kind in `test_value_read.py` and `test_value_settings.py`, the times with
-both in `test_lists.py`."""
+both in `test_lists_timing.py` and `test_value_timing.py`."""
 
 from __future__ import annotations
 

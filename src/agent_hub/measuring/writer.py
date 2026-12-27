@@ -102,6 +102,8 @@ class Repository:
         """The text of the list and whether it has the folder of its entries (ADR-3245): the directory both are in
         names them in one request."""
         beside = self._ask("list", "GET", f"contents/{path.rpartition('/')[0]}", params={"ref": ref})
+        if not isinstance(beside, list):  # a file in place of the directory, which GitHub answers as itself
+            raise NotWritten("list_missing")
         kinds = {(one["path"], one["type"]): one["sha"] for one in beside}
         if (path, "file") not in kinds:
             raise NotWritten("list_missing")

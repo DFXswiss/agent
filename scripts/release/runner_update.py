@@ -395,6 +395,8 @@ which waits `DRAIN_WAIT_S` longer, and `workvm install` (`WORKVM_INSTALL_S`): on
 other, and the switch starts the old runner again. As much as `MARGIN_S` plans for the clone, the link and the start
 together."""
 KILLED_S = 5
+NOT_LOADED = 113
+"""What `launchctl print` answers for a service launchd does not know (`update_loaded`)."""
 TIMED_OUT = 124
 """The return code of a command that gave no answer: it did not end in time or could not start (`_probe`, `_run`)."""
 SHA = re.compile(r"^[0-9a-f]{40}$")
@@ -2599,10 +2601,10 @@ def service_python(device: Device) -> str:
     return device.system.python() if device.exact else str(python_folder(device) / "bin/python3")
 
 
-def python_works(device: Device) -> bool:
-    """Whether root may start the service's Python (`foreign_python`, asked first) and it has what the service needs
+def python_works(device: Device, python: str) -> bool:
+    """Whether root may start this Python (`foreign_python`, asked first) and it has what the service needs
     (`UPDATE_PYTHON_CHECK`)."""
-    python, home = service_python(device), Path(device.env["AGENT_RUNNER_HOME"])
+    home = Path(device.env["AGENT_RUNNER_HOME"])
     if not device.system.foreign_python(python, home, device.system.admin()):
         return False
     return device.system.run([python, "-I", "-c", UPDATE_PYTHON_CHECK]).returncode == 0
@@ -2615,7 +2617,10 @@ def unpack(tarball: bytes, folder: Path) -> None:
     with tarfile.open(fileobj=io.BytesIO(tarball), mode="r:gz") as archive:
         for member in archive:
             parts = (*Path(member.name).parts, *Path(member.linkname).parts)
-            if not (member.isreg() or member.issym() or member.isdir()) or {"/", ".."} & set(parts):
+            if not (member.isreg() or member.issym() or member.isdir()) or any(
+                part.startswith("/") or part == ".."
+                for part in parts  # `//` stays a part of its own
+            ):
                 raise tarfile.TarError("member")
             place = folder / member.name
             place.parent.mkdir(parents=True, exist_ok=True)
@@ -2631,7 +2636,9 @@ def unpack(tarball: bytes, folder: Path) -> None:
 def install_python(device: Device) -> None:
     """The service's own Python as root from its pinned build, refused unless its SHA-256 is the pin's
     (`update_python_digest`), there in one step and writable by root alone: the archive's owners and its modes for
-    others are not taken over. Only below a directory nobody else can write (`update_python`)."""
+    others are not taken over. Only below a directory nobody else can write (`update_python`). It is proven beside the
+    one of the same build that is there, if any; that one is replaced only once the service is stopped, and comes back
+    when the replacement fails."""
     base, target = device.system.update_base, python_folder(device)
     if not device.system.foreign_path(str(base), Path(device.env["AGENT_RUNNER_HOME"]), device.system.admin()):
         raise Red("update_python", EXIT_IMAGES)
@@ -2649,9 +2656,18 @@ def install_python(device: Device) -> None:
             fresh = Path(folder) / "python"
             for place, _folders, _files in os.walk(fresh):
                 os.chmod(place, 0o755)
+            if not python_works(device, str(fresh / "bin/python3")):
+                raise Red("update_python", EXIT_IMAGES)
+            former = Path(folder) / "former"
             if os.path.lexists(target):
-                target.rename(Path(folder) / "former")
-            fresh.rename(target)
+                unload_service(device)
+                target.rename(former)
+            try:
+                fresh.rename(target)
+            except OSError:
+                if os.path.lexists(former):
+                    former.rename(target)
+                raise
     except (OSError, EOFError, tarfile.TarError, zlib.error):
         raise Red("update_install", EXIT_IMAGES) from None
 
@@ -2659,24 +2675,31 @@ def install_python(device: Device) -> None:
 def ready_python(device: Device) -> None:
     """The service's Python, installed first by a release command when it is not there, does not work or the service
     cannot trust its own files (`update_damaged`); red `update_python` when it still does not work."""
-    if not device.exact and (update_damaged(device) or not python_works(device)):
+    if not device.exact and (update_damaged(device) or not python_works(device, service_python(device))):
         install_python(device)
-    if not python_works(device):
+    if not python_works(device, service_python(device)):
         raise Red("update_python", EXIT_IMAGES)
 
 
-def update_loaded(device: Device) -> bool:
-    """Whether launchd has the update service loaded."""
-    return device.system.run(["launchctl", "print", f"system/{UPDATE_LABEL}"]).returncode == 0
+def update_loaded(device: Device) -> bool | None:
+    """Whether launchd has the update service loaded; None when its answer says neither (no answer in time, a fault of
+    `launchctl`): only launchd's own "not found" is a service that is not loaded."""
+    asked = device.system.probe(["launchctl", "print", f"system/{UPDATE_LABEL}"], PROBE_S)
+    if asked.returncode == 0:
+        return True
+    absent = asked.returncode == NOT_LOADED or "Could not find service" in asked.stdout + asked.stderr
+    return False if absent else None
 
 
 def unload_service(device: Device) -> None:
     """Stop the update service before anything of it changes, so a loaded one always is the one its LaunchDaemon on the
-    disk names, also after a run that ended half-way. launchd answers before the service is gone: one still loaded
-    after `STOP_S` is red `update_bootout`, with its files and its Python as they were, and the next run tries again."""
-    device.system.run(["launchctl", "bootout", f"system/{UPDATE_LABEL}"])  # one not loaded yet is no failure
+    disk names, also after a run that ended half-way. launchd answers before the service is gone: unless
+    launchd says within `STOP_S` that it is not loaded, red `update_bootout`, with its files and its Python as they
+    were, and the next run tries again."""
+    # one not loaded yet is no failure
+    device.system.probe(["launchctl", "bootout", f"system/{UPDATE_LABEL}"], STEP_S)
     until = device.system.clock() + STOP_S
-    while update_loaded(device):
+    while update_loaded(device) is not False:
         if device.system.clock() >= until:
             raise Red("update_bootout", EXIT_IMAGES)
         device.system.sleep(1)
@@ -2751,8 +2774,8 @@ def update_wanted(device: Device, sha: str) -> bool:
         or update_damaged(device)
         or not same(base / "config.json", config)
         or not same(device.system.update_plist, update_plist(device))
-        or not python_works(device)
-        or not update_loaded(device)
+        or not python_works(device, service_python(device))
+        or update_loaded(device) is not True
     )
 
 
@@ -2845,7 +2868,7 @@ def update_service(device: Device, sha: str) -> str:
             (base / UPDATE_NOT_READY).unlink(missing_ok=True)
     except OSError:
         raise Red("update_install", EXIT_IMAGES) from None
-    if not update_loaded(device):
+    if update_loaded(device) is not True:
         device.must(["launchctl", "bootstrap", "system", str(plist)], "update_bootstrap", EXIT_IMAGES)
     if not device.exact:
         drop_pythons(device)
