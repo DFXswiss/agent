@@ -17,14 +17,20 @@ grants of the sessions (`grants`, `loop`) and never touches them:
   in the request and in every tool that names one -, no routing field that lets a provider choose another, at most
   `PARALLEL` requests at once, and none once the limit is used up. The limit is judged before a request: the requests
   under way when it is reached are finished, so a run can pass it by what these use. A request that was sent and whose
-  usage is not known - no answer, one that broke off or cannot be read, a successful one that never names its output
-  tokens - uses up the rest of the limit (`Call.unread`); the route that only counts tokens (`COUNT_ROUTE`) does not.
+  usage is not known - no answer, one that broke off or cannot be read, a successful one that does not name its output
+  tokens at its end - uses up the rest of the limit (`Call.unread`); the route that only counts tokens (`COUNT_ROUTE`)
+  does not.
 - **The withdrawal** (`Runs.withdrawn`): a run the hub no longer lists, or lists with another access order, loses what
   the last pass resolved for it before anything of the new pass can fail; `server.Relay` looks at the book again after
-  a request's body and right before it is sent.
+  a request's body and right before it is sent. A run that was out of the list once gets nothing back when it is listed
+  again, also when no pass could end its grant in the store meanwhile (`Runs.steady`).
 - **The usage** (`Runs.flush`): every request that was sent becomes part of the outbox item `run_usage`, one per model
-  and access, with what its answer said it used, in the same transaction as the count of the grant. What was used in
-  the last seconds before the daemon stops is lost.
+  and access, with what its answer said it used.
+- **The restart** (`Runs._reserve`, `Runs.close`): the store holds a run's whole limit as used before its grant is
+  served, so a request needs no write of its own and none waits for the store. Only a daemon that stops in order writes
+  what was really used, and only for a run without a request under way. After any other end - a crash, a request that
+  still ran - the grant goes on with a limit that is used up, because what was sent is not known. What was used in the
+  last seconds before a crash is not reported to the hub.
 """
 
 from __future__ import annotations
@@ -190,6 +196,7 @@ class Meter:
         self._lock = threading.Lock()
         self._used = used
         self._running = 0
+        self._closed = False
         self._pending: dict[tuple[str, Access], Used] = {}
 
     def begin(self, model: str, now: datetime) -> str | None:
@@ -201,7 +208,7 @@ class Meter:
                 return books.GRANT_ENDED
             if self._used >= self.max_tokens:
                 return USED_UP
-            if self._running >= PARALLEL:
+            if self._closed or self._running >= PARALLEL:  # a daemon that stops: another try finds the next one
                 return BUSY
             self._running += 1
             return None
@@ -213,6 +220,12 @@ class Meter:
             if used is not None:
                 self._used = self.max_tokens if unread else self._used + tokens_of(used)
                 self._pending.setdefault((model, access), Used()).add(used)
+
+    def close(self) -> int | None:
+        """Let no request begin any more; what the run used, None while one is under way (what it uses is not known)."""
+        with self._lock:
+            self._closed = True
+            return None if self._running else self._used
 
     def take(self) -> dict[tuple[str, Access], Used]:
         with self._lock:
@@ -256,13 +269,40 @@ def model_in(body: bytes) -> str | None:
     return model
 
 
+START, DELTA, STOP = "message_start", "message_delta", "message_stop"
+METERING = (START, DELTA, STOP)
+"""The events of a stream that say what it used, and its last one."""
+
+
 @dataclass
 class Reading(guest_gateway.UsageMeter):
-    """The guest gateway's own reading of an answer, which also knows whether the answer said what it used."""
+    """The guest gateway's own reading of an answer, which also knows whether the answer said what it used in the end:
+    the guest's reading passes over what it cannot read, and here that is unknown usage (`unread`)."""
 
     said: bool = False
-    """The answer named its output tokens: a JSON answer in its `usage`, a stream in the `usage` of a `message_delta`
-    (its `message_start` names only what is known before the answer)."""
+    """The answer named its output tokens: a JSON answer in its `usage`, a stream in the `usage` of its last
+    `message_delta` (its `message_start` names only what is known before the answer, and a later `message_delta`
+    replaces what an earlier one said)."""
+    ended: bool = False
+    """The stream came to its `message_stop`: no later `message_delta` is missing."""
+
+    @property
+    def known(self) -> bool:
+        """What the answer used is known to its end."""
+        return self.said and not self.unread and (self.ended or not self.streaming)
+
+    def _event(self, raw: bytes) -> None:
+        if not any(name.encode() in raw for name in METERING):
+            return
+        lines = [line[5:].lstrip(b" ") for line in raw.split(b"\n") if line.startswith(b"data:")]
+        try:
+            event = parse_json(b"\n".join(lines))
+        except ValueError:
+            event = None
+        if not isinstance(event, dict) or not isinstance(event.get("type"), str):
+            self.unread = True
+            return
+        self._usage_event(event)
 
     def _message(self, message: object) -> None:
         super()._message(message)
@@ -271,14 +311,27 @@ class Reading(guest_gateway.UsageMeter):
 
     def _usage_event(self, event: object) -> None:
         super()._usage_event(event)
-        if isinstance(event, dict) and event.get("type") == "message_delta":
+        kind = event.get("type") if isinstance(event, dict) else None
+        if kind == DELTA:
             self._judge(event)
+        if kind in METERING:
+            self.ended = kind == STOP
+
+    def _usage(self, usage: object) -> None:
+        super()._usage(usage)
+        if usage is None:
+            return
+        values = [(name, usage.get(name)) for name in METERED] if isinstance(usage, dict) else [("", False)]
+        if any(value is not None and not self._took(name, value) for name, value in values):
+            self.unread = True
+
+    def _took(self, name: str, value: object) -> bool:
+        """The counter was read: the guest's reading leaves out what is no count or too large for one."""
+        return type(value) is int and self.tokens.get(name) == value
 
     def _judge(self, holder: object) -> None:
         usage = holder.get("usage") if isinstance(holder, dict) else None
-        value = usage.get("output_tokens") if isinstance(usage, dict) else None
-        if isinstance(value, int) and not isinstance(value, bool) and value >= 0:
-            self.said = True
+        self.said = isinstance(usage, dict) and self._took("output_tokens", usage.get("output_tokens"))
 
 
 @dataclass
@@ -310,13 +363,13 @@ class Call:
 
     @property
     def unread(self) -> bool:
-        """What the request used is not known: no answer came, a part of it could not be read, or a successful one never
-        said it. An error answer uses nothing."""
+        """What the request used is not known: no answer came, a part of it could not be read, or a successful one did
+        not say it to its end (`Reading.known`). An error answer uses nothing."""
         if not self.sent or self.free:
             return False
         if self.status is None or self.reading is None:
             return True
-        return self.status < ERROR and (self.reading.unread or not self.reading.said)
+        return self.status < ERROR and not self.reading.known
 
 
 @dataclass(frozen=True, repr=False)
@@ -370,8 +423,10 @@ INSERT = (
     " VALUES (%s, %s, %s, %s, %s)"
 )
 END = "UPDATE runner.run_grant SET ended_at = %s WHERE grant_id = %s AND ended_at IS NULL"
-COUNT = "UPDATE runner.run_grant SET used_tokens = GREATEST(used_tokens, %s) WHERE placement_id = %s"
-"""The whole count of the meter, so a limit used up by an unreadable answer stays used up after a restart."""
+RESERVE = "UPDATE runner.run_grant SET used_tokens = GREATEST(used_tokens, %s) WHERE grant_id = %s"
+"""The whole limit counts as used while the grant is served (`Runs._reserve`)."""
+KEEP = "UPDATE runner.run_grant SET used_tokens = %s WHERE placement_id = %s"
+"""What was really used takes the place of the reservation (`Runs.close`)."""
 LOAD = (
     "SELECT placement_id::text, grant_id::text, run_key, token_digest, used_tokens, issued_at, ended_at IS NOT NULL"
     " FROM runner.run_grant WHERE ended_at IS NULL OR placement_id = ANY(%s::uuid[])"
@@ -420,12 +475,18 @@ class Runs:
     """The grants the hub has not answered yet, by attempt: posted again with the same ID."""
     known: dict[str, Listed] = field(default_factory=dict)
     """The runs as the last whole pass read them, by attempt: what its entries were resolved for (`withdrawn`)."""
+    steady: frozenset[tuple[str, str]] | None = None
+    """The attempts, each with its key, that every list since the last settled pass named (`_settle`); None: there was
+    no list since. A stored grant of any other attempt was withdrawn meanwhile and ends, also when the newest list names
+    its attempt again. Kept as what stayed, not as what went, so it also holds for grants stored before a restart."""
 
     def withdrawn(self, desired: Mapping[str, Any], entries: Entries) -> Entries:
         """`entries`, the last pass's, without what `desired` takes away (module docstring): a run it no longer lists,
         or lists with another key, is gone with its grant, and one whose access is another keeps its grant and is
         served nothing until its new access is resolved. In memory, so nothing here can fail or wait."""
         now, digests, served = listed(desired), dict(entries[0]), dict(entries[1])
+        named = frozenset((placement, run.run_key) for placement, run in now.items())
+        self.steady = named if self.steady is None else self.steady & named
         for digest, (_grant_id, key) in entries[0].items():
             placement = key.removeprefix(KEY)
             run, before = now.get(placement), self.known.get(placement)
@@ -441,15 +502,12 @@ class Runs:
         held = await self._settle(runs, now)
         await self._issue(runs, held, now)
         await self._post(now, held)
+        await self._reserve(runs, held)
         found: Entries = ({}, {})
         for placement, grant in held.items():
             if grant.ended:
                 continue
-            run = runs[placement]
-            meter = self.meters.get(placement)
-            if meter is None:
-                until = grant.issued_at + LIFETIME
-                meter = self.meters[placement] = Meter(run.models, run.max_tokens, used=grant.used, until=until)
+            run, meter = runs[placement], self.meters[placement]
             served = await resolve(run.session, grant.grant_id)
             found[0][grant.token_digest] = (grant.grant_id, KEY + placement)
             # without the order's number: what an answer says of the access is reported by the session's own requests
@@ -461,13 +519,16 @@ class Runs:
         return found
 
     async def _settle(self, runs: Mapping[str, Listed], now: datetime) -> dict[str, Held]:
-        """The grants of the listed runs, ended ones included; every other grant and every one too old ends."""
+        """The grants of the listed runs, ended ones included; every other grant, every one too old and every one that
+        was withdrawn since the last settled pass (`steady`) ends."""
         held: dict[str, Held] = {}
+        steady = self.steady
         async with self.store.transaction() as conn:
             cursor = await conn.execute(LOAD, (sorted(runs),))
             for placement, grant_id, key, digest, used, issued_at, ended in await cursor.fetchall():
                 grant = Held(grant_id, key, bytes(digest), int(used), issued_at, ended)
                 over = placement not in runs or runs[placement].run_key != key or issued_at + LIFETIME <= now
+                over = over or (steady is not None and (placement, key) not in steady)
                 if over and not ended:
                     await conn.execute(END, (now, grant_id))
                     self.log(f"relay.run_grant_ended grant_id={grant_id} placement_id={placement}")
@@ -476,7 +537,37 @@ class Runs:
                     self.unposted.pop(placement, None)
                 if placement in runs:
                     held[placement] = grant
+        self.steady = None  # committed: what was withdrawn has ended in the store
         return held
+
+    async def _reserve(self, runs: Mapping[str, Listed], held: Mapping[str, Held]) -> None:
+        """Book the whole limit of every grant this daemon begins to serve, before the relay's book names it, and give
+        it its meter with what was used before (module docstring, "The restart"). The meter is kept as soon as the
+        reservation is written: a pass that fails later finds it, and never reads the reservation as usage."""
+        begun = [(runs[key], grant) for key, grant in held.items() if not grant.ended and key not in self.meters]
+        if not begun:
+            return
+        async with self.store.transaction() as conn:
+            for run, grant in begun:
+                await conn.execute(RESERVE, (run.max_tokens, grant.grant_id))
+        for run, grant in begun:
+            until = grant.issued_at + LIFETIME
+            self.meters[run.placement_id] = Meter(run.models, run.max_tokens, used=grant.used, until=until)
+
+    async def close(self) -> None:
+        """The daemon stops in order: refuse every new request, write what the runs used, and put the real count in the
+        place of the reservation of each run without a request under way. Whatever cannot be written stays reserved."""
+        closed = [(meter.close(), placement) for placement, meter in self.meters.items()]
+        await self.flush()
+        counts = [(used, placement) for used, placement in closed if used is not None]
+        if not counts:
+            return
+        try:
+            async with self.store.transaction() as conn:
+                for values in counts:
+                    await conn.execute(KEEP, values)
+        except Exception as exc:
+            self.log(f"relay.run_counts_unwritten count={len(counts)} error={type(exc).__name__}")
 
     async def _issue(self, runs: Mapping[str, Listed], held: dict[str, Held], now: datetime) -> None:
         """A grant for every listed run that never had one."""
@@ -529,7 +620,6 @@ class Runs:
                 continue
             try:
                 async with self.store.transaction() as conn:
-                    await conn.execute(COUNT, (meter.used, placement))
                     for (model, access), used in taken.items():
                         await self.enqueue(conn, "run_usage", self._body(placement, model, access, used))
             except BaseException as exc:

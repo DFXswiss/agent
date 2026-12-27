@@ -21,7 +21,7 @@ from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
 from agent_runner.credentials import subscriptions
 from agent_runner.model import gateways, operator
 from agent_runner.orgs.book import book_for
-from agent_runner.relay import loop, secrets, server, tasks
+from agent_runner.relay import loop, runs, secrets, server, tasks
 from agent_runner.sync import runtime as sync_runtime
 
 from ..central.kit import DEVICE, OTHER, Env, central, certificate, pid, reverify, world_with_other
@@ -160,14 +160,18 @@ def test_the_task_serves_and_passes(store_dsn: str, monkeypatch: pytest.MonkeyPa
         monkeypatch.setattr(loop.Relay, "flush", flush)
         monkeypatch.setattr(secrets, "refresh", _no_refresh)
         serving(monkeypatch, service)
-        stopped: list[bool] = []
+        stopped: list[str] = []
         original = server.Server.stop
 
         def stop(self: server.Server) -> None:
-            stopped.append(True)
+            stopped.append("server")
             original(self)
 
+        async def close(self: runs.Runs) -> None:
+            stopped.append("runs")
+
         monkeypatch.setattr(server.Server, "stop", stop)
+        monkeypatch.setattr(runs.Runs, "close", close, raising=False)
         second = central(env, DEVICE)
         replaced: list[Any] = []
         original_sleep = found.host.sleep
@@ -189,7 +193,7 @@ def test_the_task_serves_and_passes(store_dsn: str, monkeypatch: pytest.MonkeyPa
         # the failed pass of the new state is tried again in the next round
         assert passes == [desired, second, second]
         assert flushes == []
-        assert stopped == [True]
+        assert stopped == ["server", "runs"]  # what the runs used is counted once no request comes any more
         assert replaced == [({}, {})]
         text = found.log.getvalue()
         assert "runner.relay central_executor named=true" in text
@@ -205,6 +209,44 @@ def test_the_task_serves_and_passes(store_dsn: str, monkeypatch: pytest.MonkeyPa
 
 async def _no_refresh(held: Any, hub: Any) -> None:
     return None
+
+
+def test_a_hub_that_hangs_delays_no_withdrawal(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The request for the central secrets may wait for the hub for a minute: what the desired state withdraws from a
+    run has left the relay's book before."""
+
+    async def body(env: Env) -> None:
+        found = relay_ready(env, 2)
+        service = SimpleNamespace(
+            desired=central(env, DEVICE, relay={"sessions": [], "runs": []}),
+            clock=lambda: 0.0,
+            outbox=SimpleNamespace(enqueue=None),
+        )
+        seen: list[list[str]] = []
+
+        async def refresh(_held: Any, _hub: Any) -> None:
+            seen.append(getattr(found, tasks.ATTRIBUTE).book.sessions())
+
+        async def run_pass(self: loop.Relay, _desired: Any) -> None:
+            entries: Any = ({b"digest": ("grant", "run:1")}, {"run:1": object()})
+            self.run_entries = entries
+            self.book.amend(runs.KEY, *entries)
+
+        monkeypatch.setattr(loop.Relay, "run_pass", run_pass)
+        monkeypatch.setattr(secrets, "refresh", refresh)
+        serving(monkeypatch, service)
+        original_sleep = found.host.sleep
+
+        async def sleep(seconds: float) -> None:
+            await original_sleep(seconds)
+            assert getattr(found, tasks.ATTRIBUTE).book.sessions() == ["run:1"]
+            service.desired = central(env, DEVICE, relay={"sessions": [], "runs": []})
+
+        found.host.sleep = sleep
+        await tasks.run(found)
+        assert seen == [[], []]
+
+    in_world(store_dsn, body)
 
 
 def test_between_passes_the_reports_are_written(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
