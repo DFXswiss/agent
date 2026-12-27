@@ -19,7 +19,8 @@ notices for the sessions it runs, hands each one's text unchanged to its session
   `delivered` of a moved-target answer (`delivery.REPORT_UNLISTED`) is reported until the hub took it, also once the
   hub no longer lists it - its session took the prompt and works -, so the session's audit names the delivery and the
   hub's bound of answers in a row need not wait for it longer than its hold (`DELIVERY_HOLD_MAX` of
-  `agent_hub.movedtarget.store`, after which the hub counts the answer as delivered anyway); every other kind is
+  `agent_hub.movedtarget.store`, after which the hub counts the answer as delivered anyway); so is the one of the notes
+  of other tasks, and a further notice with one of those notes waits for it (`delivery._overlaps`); every other kind is
   forgotten with its listing.
 
 Nothing is logged with a text.

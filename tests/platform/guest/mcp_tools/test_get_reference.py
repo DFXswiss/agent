@@ -110,6 +110,22 @@ def test_every_operation_type_is_answered_with_its_entry_and_its_parameters(
         assert needed == sorted(needed, reverse=True), name
 
 
+ANSWER = 10_000
+"""The most bytes of one answer, far below the contract's bound of a text (65 536 characters): what a session reads in
+one step beside its work."""
+
+
+@pytest.mark.usefixtures("many_reads")
+def test_every_answer_stays_short_enough_to_be_read_at_once(mcp: McpClient, start: Meta, image: harness.Rules) -> None:
+    """The text as it reaches the session, with every switch on: entries with their parameters, topics, and the list an
+    unknown name is answered with."""
+    start(switches=tuple(sorted(harness.RULE_SWITCHES)))
+    asked = [{"operation": name} for name in image.operations] + [{"topic": name} for name in image.topics]
+    for arguments in [*asked, {"operation": "zzzz"}, {"topic": "zzzz"}]:
+        [item] = mcp.tool("get_reference", arguments)["content"]
+        assert len(item["text"].encode()) <= ANSWER, arguments
+
+
 @pytest.mark.usefixtures("start")
 def test_the_parameters_say_type_and_meaning(mcp: McpClient) -> None:
     rows = tool_json(mcp.tool("get_reference", {"operation": "github.list_issues"}))["parameters"]
@@ -167,8 +183,9 @@ def test_a_contract_that_refers_to_itself_has_its_parameters(schemas: SchemaSet)
 def test_a_topic_is_answered_with_its_text(
     mcp: McpClient, start: Meta, schemas: SchemaSet, image: harness.Rules
 ) -> None:
-    value = tool_json(mcp.tool("get_reference", {"topic": "reference"}))
-    assert value == {"found": True, "name": "reference", "text": image.topics["reference"].text.strip("\n")}
+    value = tool_json(mcp.tool("get_reference", {"topic": "tests"}))
+    text = harness.selected(image.topics["tests"].text, harness.Audience()).strip("\n")
+    assert value == {"found": True, "name": "tests", "text": text}
     assert schemas.errors(OUTPUT, value) == []
 
 
@@ -277,7 +294,7 @@ def test_the_contract_has_fixtures_of_the_tool(contracts_dir: Path) -> None:
 
 
 def test_exactly_one_kind_is_asked_for(mcp: McpClient, start: Meta, contracts_dir: Path) -> None:
-    for arguments in ({}, {"operation": "github.commit", "topic": "reference"}):
+    for arguments in ({}, {"operation": "github.commit", "topic": "tests"}):
         result = mcp.tool("get_reference", arguments)
         assert result["isError"] is True
         assert tool_json(result) == {
@@ -304,7 +321,7 @@ def test_the_reference_has_a_read_limit_of_its_own(
     mcp: McpClient, start: Meta, api_server: ApiHttpServer, context: ControlContext
 ) -> None:
     mcp_routes.server_for(api_server.context).limiter = mcp_core.ReadLimiter(burst=2, rate=0.0001)
-    ask = {"topic": "reference"}
+    ask = {"topic": "tests"}
     assert [mcp.tool("get_reference", ask)["isError"] for _ in range(4)] == [False, False, True, True]
     assert tool_json(mcp.tool("get_reference", ask))["error"] == "rate_limited"
     assert records(context) == [] or all(row["kind"] != "platform.refused" for row in records(context))
@@ -318,11 +335,11 @@ def test_an_unreadable_reference_or_an_unknown_session_is_unavailable(
 ) -> None:
     with monkeypatch.context() as patch:
         patch.setattr(harness, "RULES_FILE", "/nonexistent/RULES.md")
-        result = mcp.tool("get_reference", {"topic": "reference"})
+        result = mcp.tool("get_reference", {"topic": "tests"})
         assert (result["isError"], tool_json(result)) == (True, UNAVAILABLE)
-    assert tool_json(mcp.tool("get_reference", {"topic": "reference"}))["found"] is True
+    assert tool_json(mcp.tool("get_reference", {"topic": "tests"}))["found"] is True
     monkeypatch.setattr(sessions.SessionManager, "_meta", lambda self, session_id: {})
-    result = mcp.tool("get_reference", {"topic": "reference"})
+    result = mcp.tool("get_reference", {"topic": "tests"})
     assert (result["isError"], tool_json(result)) == (True, UNAVAILABLE)
 
 
@@ -438,9 +455,11 @@ def test_a_refusal_of_the_platform_keeps_its_words_and_gets_the_example(
 
 @pytest.mark.usefixtures("start")
 @pytest.mark.parametrize("kind", ["cloudflare.pages_deploy", "cloudflare.pages_rollback"])
-def test_each_entry_of_a_deployment_says_that_an_unclear_failure_is_not_repeated(mcp: McpClient, kind: str) -> None:
-    text = " ".join(tool_json(mcp.tool("get_reference", {"operation": kind}))["text"].split())
-    assert "check the project's deployments first" in text
+def test_each_entry_of_a_deployment_leads_to_the_rule_on_an_unclear_failure(mcp: McpClient, kind: str) -> None:
+    entry = " ".join(tool_json(mcp.tool("get_reference", {"operation": kind}))["text"].split())
+    assert "Read the topic `cloudflare` first" in entry
+    text = " ".join(tool_json(mcp.tool("get_reference", {"topic": "cloudflare"}))["text"].split())
+    assert "A failure of either type that says to check the project's deployments first" in text
     assert "check them before you request it again" in text
 
 

@@ -76,8 +76,9 @@ Small decisions of the session package (05-runner.md §4.1, §4.3, §4.4, §5.1,
        limits=(depth, parallel, total))`, which yields one bullet line each;
     2. `## Session`: session ID, task ID, parent session and depth, model, resource limits (known to the guest);
     3. `## Platform tools`: every tool of 03 §8.1 with one example call (the examples validate against
-       `contracts/mcp/tools/*.input.json`, placeholders aside);
-    4. `## Restarted session` (only when `resume_claude_session_id` is given or a suspended session is resumed):
+       `contracts/mcp/tools/*.input.json`, placeholders aside); removed by the small core of
+       [ADR-2944](../adr/2944-session-rules-are-a-core-with-a-reference-on-demand.md), the schemas say it;
+    4. the line `- Restarted session: …` at the end of block 2, once a block of its own (only when `resume_claude_session_id` is given or a suspended session is resumed):
        read the history with `get_task_messages`.
 11. `harness_version` = SHA-256 hex of the bytes of `RULES.md`, journaled with `sandbox_ready` and
     `agent_starting`.

@@ -312,6 +312,7 @@ def test_missing_facts_are_rebuilt_at_once_and_ready_and_merge_follow(
     selfmerge.bind(Switches("dev", frozenset({HUB_SELF_MERGE})))
     monkeypatch.setattr(live, "WRITER", [EveryOrg(True)])
     scene.desk.execute("UPDATE hub.core_repo SET full_name = 'dfxswiss/agent' WHERE id = %s", str(scene.repo.id))
+    support.merge_rule(scene.desk, "dfxswiss/agent")
     clock = scene.desk.hub.clock
     clock.advance((datetime.now(UTC) - clock()).total_seconds())  # the Ready rule reads the database's time
     row = {**FINISHED, "review2_on_head": False, "review2_result": None}
@@ -541,15 +542,21 @@ def test_the_job_builds_with_the_readers_guard_and_repositories(
     at = scene.context.clock().timestamp()
     stand_in, real = reader_app.guard, RateGuard()
     reader_app.guard = real
-    real.limit = 1000
-    real.observe(499, at + 60.0)
+    real.observe(499, at + 60.0, now=at, limit=1000)
+    real.observe(990, at + 90.0, now=at, limit=1000)  # neither the fresh other budget of `core` lifts it
+    real.observe(980, at + 3000.0, "graphql", now=at, limit=1000)  # nor the later window of GraphQL
     scene.builds = [built()]
     assert ready_job.run(scene.context) == 0
     assert not real.left_below(ready_job.RESERVE, at + 61.0)  # the reading's window is over
-    real.observe(500, at + 120.0)  # a new window with the reserve left
+    reader_app.guard = real = RateGuard()
+    real.observe(500, at + 120.0, now=at, limit=1000)  # the reserve is left
     assert ready_job.run(scene.context) == 1
-    real.limit = None
-    assert not real.left_below(ready_job.RESERVE, at)  # no answer named the quota yet
+    real.observe(499, at + 3000.0, "graphql", now=at, limit=1000)  # now GraphQL is below the reserve, `core` is not
+    scene.builds = [built()]
+    assert ready_job.run(scene.context) == 0
+    unnamed = RateGuard()
+    unnamed.observe(499, at + 60.0, now=at)
+    assert not unnamed.left_below(ready_job.RESERVE, at)  # no answer named the quota yet
     reader_app.guard = stand_in
     reader_app.guard.paused_until = lambda _at: 1.0
     assert ready_job.run(scene.context) == 0
@@ -594,7 +601,7 @@ READ = reads.Read(
         ({"draft": True, "review1": False}, "draft"),
         ({"review1": False, "review2": False}, "review1"),
         ({"review2": False, "ci": "pending"}, "review2"),
-        ({"review2": False, "repo": "DFXswiss/agent"}, "not_read_yet"),  # there Review 2 follows the merge
+        ({"review2": False, "review2_after": "develop"}, "not_read_yet"),  # by the setting Review 2 follows the merge
         ({"ci": "pending"}, "checks"),
         ({"ci": "failure"}, "checks"),
         ({"conflict": True}, "not_mergeable"),

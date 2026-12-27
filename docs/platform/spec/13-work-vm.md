@@ -131,6 +131,9 @@ time, lifetime, capacity, monitoring; (c) browser and web search; (d) web views,
   A device without those figures holds one open grant at a time, since the hub could not count several grants against its disk.
   A move weighs the bookings of at most four targets (`starts.WEIGHED`), the least occupied first among those with room by their reported RAM; when none of them has room after its bookings, the start stays on the caller's device.
   Polls keep waiting tickets alive for thirty seconds, and every answer renews the lease.
+  A judgement takes the placement lock alone, never the global audit lock.
+  A poll that meets the held placement lock or a held row of its start does not wait for it (ML-19): its ticket is judged right after the answer, which names in `poll_after_ms` how soon the runner asks again (`agent_hub.capacity.later`).
+  A first poll that cannot even write its ticket leaves none, and only the runner's next poll opens it: a start given up meanwhile is never placed.
   The disk decides like the RAM (WORK-DISK): a start whose disk does not fit the caller's device now gets no grant there, holds neither its grant nor its turn, and is weighed for a move to a device where it fits now.
   A start that no device the session may use can ever hold ends at once with `impossible` and a message that names the disk; a wait for the disk or for a move ends after 300 s with `impossible` and the reason `wait` (`starts.BACKSTOP`).
   The time a release request holds the caller's device closed does not count for that bound nor for the runner's own queue deadline (`starts._rollout`, at most 60 minutes of the pause, [ADR-3021](../adr/3021-a-restart-never-throws-away-a-test-run.md)).
@@ -951,27 +954,58 @@ refused address-independently; private ranges are in the table.
 
 ### 6.4 Fail-closed and test mode
 - Outside `TEST_MODE`, `workvm.request` succeeds only when `firewall check` passes; otherwise `workvm_unavailable`.
-  The daemon task checks every minute and ends every live VM when the check fails (`guard_pass`).
+  The daemon task `workvm_guard` checks every minute and ends every live VM when the check fails (`guard_pass`).
+  It is a task of its own, so no other pass that hangs keeps a VM running without the boundary.
+  Its first round follows the first try of the start reconciliation, at most a minute later.
   Without the client the check still passes (fail-closed anchor) and the VM runs without internet.
   The host filter is the boundary to the device and the other VMs, not only to the internet, so no VM runs without it.
 - What the guard does with a VM, all of them side by side:
   - the work VM of a session or task, and one the hub placed here: it gets at most 5 seconds to write its page cache to its disk, then its processes on the host are ended by force (`limactl stop -f`), and its network with them.
+    A start or stop in progress does not hold this up: the VM is ended by force first and settled once that step is over.
+    A VM in the middle of its stop gets the same 5 seconds before that, a VM that is only starting none.
+    It stays with its disk also when Lima's stop fails because of that end and nothing in it was unsaved.
+    When that step still holds the VM's lock 30 seconds later, the round ends without it and the next one goes on.
     It stays `stopped` with its disk (log `runner.workvm stopped … reason=failed unsaved=not_looked`): a look for unsaved work would keep it running, so it counts as unsaved.
     Its running jobs and processes end (`lost`).
-    One that Lima cannot end stays `stopping`, closed to every call, and the next round tries again: the slot pass sets no VM `running` while the boundary does not hold;
+    One that Lima cannot end stays `stopping`, and the next round tries again: the slot pass sets no VM `running` while the boundary does not hold.
+    The next request or call of its session asks for that end once more; while it is not confirmed the answer is `workvm_unavailable` and the files stay.
+    A start of a stopped VM that the guard ends is no failed start: the VM stays stopped with its files, also one with nothing unsaved in it, and the answer names the boundary (log `resume_kept … cause=boundary`);
   - a pool entry, a new VM that never ran, the VM of a test run, CI check, browser or login, and a VM of a slot the daemon cannot act as (§6.1): deleted (reason `failed`).
   - The log line `runner.workvm boundary_failed stopped=<n> deleted=<n>` counts both.
   - The pool entries are taken out of the pool before the live VMs are read, so a VM assigned from the pool meanwhile ends too.
   - Once begun, the ending goes on to its end also when the daemon stops meanwhile.
+  - When a step before the forced end fails or the store does not answer within 2 seconds, the forced end follows all the same, under the VM's lock, so it never meets a VM that was started again.
+    While the store has not named every live VM and pool entry, those Lima lists are ended, each after at most 5 seconds for its page cache, and a slot Lima cannot list is asked again every 5 seconds.
+    When the store names them within 30 more seconds, they are ended as if it had answered in time.
+    A VM the guard deletes is ended by force before its deletion begins, since that may wait for the store.
+    An end Lima refuses is tried again every 5 seconds beside the deletion, and the round waits at most 30 seconds for the end and the deletion, which go on after it.
+    A VM that came up since the store read its row as starting is no new VM: a session may have written to it, so it keeps its disk.
+    A new VM that becomes ready only after the guard began is refused and deleted, since no session had it yet.
+    The VM is not asked for its jobs then.
+    A new VM whose start the boundary refuses, or the guard ends, is answered `workvm_unavailable` with that reason, also when the boundary holds again by then.
+    A pool entry whose deletion Lima refuses is stopped by force, and the sweep deletes it.
+    The clone base a deleted pool entry leaves goes with the sweep as well, so the round does not wait for the store.
+  - An ending that the daemon's stop cuts off still hands over its `limactl stop -f`, and the daemon's end waits for that call within its time limit (log `runner.workvm boundary_cut_off instance=<name>`).
+    The reconciliation at the next start of the daemon then sets the row of a session's VM `stopped` with its disk and deletes the others.
+  - Every other work VM that Lima lists on the device as running, or possibly running, is ended by force as well and keeps its disk (log `runner.workvm boundary_rest slot=<slot> instance=<name> ended=true|false`).
+    That is one whose row or pool entry could not be read or taken out, one whose deletion failed, and one without a row.
+    The next round tries again what Lima refuses.
+  - A start that was asked for before the forced end or the deletion of its VM never leaves it running (`Lima.start`): it makes no further attempt, and after an attempt under way it ends the VM again.
+    The guard ends every start of a work VM asked for so far before it reads anything, so this holds for a VM no list names as well.
+    A new VM looks at the boundary and at its row again right before its clone.
+  - A VM that was started again since the guard began, after the boundary came back, stays: neither its row nor Lima's list ends it, and a start waits for a forced end still under way.
+  - After a restart of the daemon a VM listed neither as running nor as stopped (`Broken`) is `stopping`, not `stopped`, until its end is confirmed.
+  - Limit: when the process of the daemon ends before these calls do (its time limit at the stop, a crash), a VM may run on until the first round of the next daemon.
 - A stopped VM does not start while the boundary does not hold: the call or request is refused with the reason and the sentence that the VM is kept with its files.
   It starts again with its disk on the next call once the boundary holds (§7).
-  The time a stopped VM is kept (`decisions.idle.workvm_keep_stopped_s`) does not run meanwhile, since no session can fetch its files.
+  The time a stopped VM is kept (`decisions.idle.workvm_keep_stopped_s`) does not run meanwhile, since no session can fetch its files, and it is not deleted for its age then.
 - HOT-57: the runner's check includes the watcher: without a fresh `ok` state no new work VM starts (`watcher_down`)
   even when the anchor loaded once still looks right.
   Running work VMs are ended at once on every other problem;
   a watcher that is only missing (the filter itself matches; the pf anchor stays loaded without the watcher) is borne
   for 3 minutes - the reload of every `workvm install` leaves a gap of seconds without a fresh state, and an update
   must not end the running work VMs - and the check is repeated every 10 s meanwhile.
+  The alarm waits for the store beside the check, so it holds no end of a VM up.
   When the boundary does not hold
   (any other problem, or the watcher missing longer) the alarm goes up once: log line `runner.alert workvm_boundary
   problems=<codes>`, audit `runner.alert` (`{alert: workvm_boundary, value: <number of problems>}`, target kind
@@ -1110,8 +1144,12 @@ machine-id at first boot (cloud-init new instance-id).
   work VM could not start yet: " and that sentence (§6.1).
   A VM that does not start and may hold unsaved work stays stopped with its disk: the call or request is refused (`workvm_unavailable` or `unavailable`) with a sentence that says so and that `workvm.release` gives it and its files up.
   Without that it goes as every stopped VM does: after `decisions.idle.workvm_keep_stopped_s` since its last stop (a failed start does not renew it), when the disk is short and no VM without unsaved work is left, or with its session.
-  When neither `limactl stop` nor the end by force is confirmed after a failed start and Lima names the instance as running or cannot list its slot, the row is `stopping`, not `stopped`, so its slot stays taken and the guard and the slot pass go on with it.
-  An instance Lima does not name (the volume went away) leaves the row `stopped`; should it run after all, the next slot pass that finds it running makes the row `stopping`.
+  When neither `limactl stop` nor the end by force is confirmed after a failed start, the row is `stopping`, not `stopped`, so its slot stays taken and the guard and the slot pass go on with it, also when Lima does not name the instance (the volume went away).
+  The next request or call of its session asks for that end again: once it is confirmed the VM starts as any stopped one, else the answer is `workvm_unavailable` and its files stay.
+  Only Lima's status `Stopped` confirms an end: a VM listed `Broken` (one of its two processes is gone) is ended by force first, and it is `stopping` while that fails.
+  A VM that may have run until then gets at most 5 seconds before its end by force to write its page cache to its disk; one that only failed to start gets none.
+  A `stopped` VM whose instance runs after all is ended by force the same way and stays `stopped`: another VM may hold its slot.
+  The cleanup of a failed start leaves the VM alone when another call started it again meanwhile.
   One that held nothing unsaved at its stop, or whose instance is gone, is deleted (`failed`) and a new one obtained -
   unless Lima's start failed for a reason of a busy device (its host agent came up too late or ended during the start,
   already tried three times by `Lima.start`): then the VM stays stopped with its disk and the call or request is
@@ -1383,7 +1421,7 @@ machine-id at first boot (cloud-init new instance-id).
 - Both kinds are new in `enums/event-kinds.json` (hub before runner).
 
 ## 9. Harness
-The section "Your work VM" of RULES.md and the topic `work-vm` of the reference (`05-runner.md` §8) say (KOR-43): tests, lint and formatting checks go through `test.run` (a fresh VM with a copy of the
+The sections "Where work happens" and "What a pull request tests and measures" of RULES.md and the topics `work-vm`, `tests` and `vault` of the reference (`05-runner.md` §8) say (KOR-43): tests, lint and formatting checks go through `test.run` (a fresh VM with a copy of the
 workspace; bring files changed in the work VM back with `workvm_sync from_vm` first); everything else runs in the work
 VM without asking.
 Further: the session never executes anything in its own sandbox; for everything that needs execution it has a
@@ -1417,6 +1455,7 @@ A copy can keep a hung VM out of the alarm for at most the hub's `own_ask_max_s`
   An implicit request (`workvm_exec` without a VM) has no operation
   row, so it shows no countdown; the panel switches to `running` with the `created` event.
 - Since [ADR-3022](../adr/3022-what-the-hub-stops-keeping.md) the panel has the states `starting` (an open `workvm.request`), `measured` (the work VM the hub measured last for the session: ID, runtime, CPU, memory, last measurement), `none` (none measured) and `loading`, and says that commands in a work VM are not logged.
+  When the hub cut its list of the task's work VMs (1,000), a session none of the listed ones belongs to reads `unlisted` instead of `none`, and the time of a session is named "at least".
 - No release button (decision UI-1): operations are requested only by the session's device
   (`POST /v1/device/operations`); a user-initiated `workvm.release` needs a hub route, a right and a runner path for
   user-origin requests.
@@ -1447,6 +1486,8 @@ A copy can keep a hung VM out of the alarm for at most the hub's `own_ask_max_s`
   CPU time, the VM's MemAvailable and memory PSI every 5 s from start to end into `/var/lib/workvm/jobs/ID/memory.jsonl`
   and answers `workvm-job memory ID` with that timeline (peak and OOM kills of the job's cgroup); the runner sends it
   to the hub after the job ended (outbox item `job_memory`), and the cards of test runs and work VM jobs show it.
+  From version 11 it also counts the flushes and writes of the VM's virtual disks and names their slowest reading and the longest time without any end (JOB-DISK, 08-monitoring.md §4.1).
+  `workvm-job disk ID` answers that record; the runner asks for it only while the device state carries `report_job_disk`, and the item and `GET /v1/monitoring/job` carry it as `disk`.
 
 - Test runs (KOR-43): the chat item of `test.run` (state, kind, command, summary "Tests: 3 failed, 12 passed", exit code,
   duration, start time, tail; an event written since the owner decision of 2026-12-12 has no tail and, once the run ended, says "Output not stored:
@@ -1693,6 +1734,7 @@ it runs on the device whose controller holds its head archive.
   `test.run`, of a CI check (`.agent/ci.json`) and of a central build rule is at most 5280, the bound less both
   windows (`run_lifetime.TIMEOUT_MAX_SECONDS`); a larger one is refused with a text that names the limit (§12.1,
   16-ci-runners.md §18.1, 04-crypto.md §4.15i), never cut.
+  The one exception is `.agent/ci.json` (addendum of 2026-12-27): a value from 5281 to 21600, the maximum before that limit, is read as 5280, since the base branch of the pull request that corrects it may still hold it.
   Stored records keep their former bounds and stay readable: the stored parameters and events of a run (86400), the
   build orders of the device state (21600), the sealed order of a placed run (86400) and a check order at the CI area
   (21600, `ci/area.py` `ORDER_TIMEOUT_MAX`); such a value from before the rule is cut by the bound like any other.

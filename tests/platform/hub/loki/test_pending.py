@@ -7,19 +7,25 @@ from __future__ import annotations
 
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any
+from uuid import UUID
 
 import httpx
 import psycopg
 import pytest
+from fastapi.testclient import TestClient
 from psycopg_pool import ConnectionPool
 
+from agent_hub.app import create_app
 from agent_hub.config import HubConfig
 from agent_hub.device.features import LOKI_PENDING
 from agent_hub.loki import client, pending, routes, service
-from tests.platform.hub.conftest import FixedClock, start_hub
+from tests.platform.hub.conftest import FixedClock
+from tests.platform.hub.core.test_read_log_wait import audit_lock_held, waiting_rows
 from tests.platform.hub.loki.support import QUERY, TARGET, Logs, LogStore
 from tests.platform.hub.loki.test_query import failed, ready
+from tests.platform.hub.orgs.support import new_id
 
 PENDING = {"outcome": "pending"}
 
@@ -141,6 +147,40 @@ def test_an_answer_the_hub_would_no_longer_admit_is_withheld(
     assert len(store.requests) == 1
 
 
+@pytest.mark.parametrize("own", [True, False])
+def test_a_session_without_a_known_access_that_stops_during_the_check_withholds_the_answer(
+    logs: Logs, own: bool
+) -> None:
+    """The check judges one snapshot: the session of the query, or another one of its task, has no known access and
+    stops right after the first statement of the check."""
+    _task, session, operation = ready(logs)
+    unknown = session if own else new_id()
+    if own:
+        logs.desk.execute("UPDATE hub.session SET model_access = NULL WHERE id = %s", session)
+    else:
+        logs.desk.execute(
+            "INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, device_id, parent_session_id, depth, state,"
+            " model_access, created_at) SELECT %s, task_id, org_id, wg_id, owner_id, device_id, id, 1, 'working',"
+            " NULL, created_at FROM hub.session WHERE id = %s",
+            unknown,
+            session,
+        )
+    asked = service.Request(UUID(operation), UUID(session), 1, {})
+    with logs.ops.hub.pool.connection() as connection:
+        real = connection.execute
+
+        def execute(*args: Any, **kwargs: Any) -> Any:
+            answer = real(*args, **kwargs)
+            logs.desk.execute("UPDATE hub.session SET state = 'stopped', ended_at = now() WHERE id = %s", unknown)
+            return answer
+
+        with pytest.MonkeyPatch.context() as patch:
+            patch.setattr(connection, "execute", execute)
+            refused = service.withheld(connection, UUID(logs.ops.device.id), asked)
+    assert refused is not None
+    assert (refused.code, refused.message) == ("rights_denied", service.NOT_PERMITTED)
+
+
 def test_an_older_runners_answer_is_withheld_when_the_release_ended_while_the_query_ran(
     logs: Logs, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -180,6 +220,24 @@ def test_the_asks_for_an_answer_are_audited(logs: Logs, store: LogStore) -> None
     assert [tuple(row) for row in repeats] == [(1,)]
 
 
+def test_an_ask_never_waits_for_a_writer_of_the_audit_chain(
+    logs: Logs, hub_pool: ConnectionPool[psycopg.Connection[Any]]
+) -> None:
+    """The first ask of a window takes the answer while another transaction holds the audit lock: its row waits,
+    committed, and reaches the chain once the lock is free."""
+    operation, session = accepting(logs)
+    assert logs.answer(operation, session) == PENDING
+    ended()
+    logs.ops.hub.flush_read_log()
+    with ThreadPoolExecutor(max_workers=1) as worker, audit_lock_held(hub_pool):
+        asked = worker.submit(logs.answer, operation, session)
+        assert asked.result(timeout=10)["outcome"] == "ok"  # a regression waits for the lock here
+        assert [row[1:] for row in waiting_rows(hub_pool)] == [("request.write", None)]
+    logs.ops.hub.flush_read_log()
+    written = "SELECT result FROM hub.audit WHERE action = 'request.write' AND detail->>'route' = %s"
+    assert [tuple(row) for row in logs.desk.rows(written, TARGET)] == [("ok",)]
+
+
 def test_the_process_keeps_a_bounded_number_of_answers(
     logs: Logs, store: LogStore, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -203,6 +261,19 @@ def test_the_process_keeps_a_bounded_number_of_answers(
     assert logs.answer(first, session)["outcome"] == "ok"
     assert logs.fetched(third, session, attempt=2)["outcome"] == "ok"
     assert not pending._RESERVED
+
+
+def test_admissions_that_are_decided_at_once_share_the_places(monkeypatch: pytest.MonkeyPatch) -> None:
+    """An admission holds its place while it is decided, so a second one at the same moment counts it."""
+    monkeypatch.setattr(pending, "MAX_KEPT", 1)
+    with pending.place() as first:
+        with pending.place() as second:
+            assert (first, second) == (True, False)
+        # the refused one held nothing, so it freed nothing
+        with pending.place() as third:
+            assert third is False
+    with pending.place() as later:
+        assert later is True
 
 
 def test_an_older_runner_needs_no_place(logs: Logs, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -255,16 +326,18 @@ def test_a_hub_that_stops_waits_for_an_outcome_that_is_being_recorded(
 
 def test_the_orderly_stop_of_the_hub_ends_the_queries_before_its_pool_closes(
     hub_config: HubConfig,
-    hub_pool: ConnectionPool[psycopg.Connection[Any]],
     clock: FixedClock,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    """The hub opens its own pool here, as the served one does: only that pool is closed by its stop."""
+    app = create_app(hub_config, clock=clock, run_jobs=False)
     seen: list[bool] = []
 
     async def stopped() -> None:
-        seen.append(hub_pool.closed)
+        seen.append(app.state.hub.pool.closed)
 
     monkeypatch.setattr(pending, "stop", stopped)
-    for _hub in start_hub(hub_config, hub_pool, clock):
+    with TestClient(app, base_url=hub_config.public.origin):
         assert seen == []
     assert seen == [False]
+    assert app.state.hub.pool.closed

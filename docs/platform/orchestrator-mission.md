@@ -5,7 +5,6 @@ This file lists each duty of the mission with the rights and tools it needs, wha
 
 - `op <type>` is an operation type of the built-in profile `orchestrator` (`agent_hub.profiles.model.ORCHESTRATOR_OPERATIONS`).
 - `tool <command>` is a command of the agent tool that runs in the hosted orchestrator's session, as it runs for the user's local agents.
-- A need under `Open` is not built yet; it names the pull request that builds it and moves to `Needs` once it is built.
 
 `tests/platform/hub/agents/test_orchestrator_mission.py` holds this file: a duty that lacks one of its needs fails, and so does a duty that is missing here.
 The mission text, the repository list and the standing instructions of a user are the user's own content and never stand in this repository.
@@ -36,8 +35,7 @@ The mission text, the repository list and the standing instructions of a user ar
 ### D4: Missing heavy suites on develop, staging and main
 
 - Duty: start a missing heavy suite where the user's standing instructions allow it, one heavy run at a time.
-- Needs: `op github.get_checks`
-- Open: `tool workflow-run start` ([#2810](https://github.com/DFXswiss/agent/pull/2810))
+- Needs: `op github.get_checks`, `tool workflow-run start`
 - Before: no start of a workflow on these branches; only the heavy checks of a pull request, with `pr ci-start`.
 - Closed by: an action the hub carries out from a reviewed list, for the user's local agents alike.
 
@@ -55,12 +53,12 @@ The mission text, the repository list and the standing instructions of a user ar
 - Before: everything but the lead of a task and a pull request.
 - Closed by: the leads, which the hub also checks before a write.
 
-### D7: Merge blockers as a comment in the pull request
+### D7: Merge blockers as a note on the pull request
 
-- Duty: name the blocker, the head and what resolves it, with a new comment only on a change.
-- Needs: `op github.get_pull_request`, `op github.get_issue`, `op github.comment`
-- Before: the two reads; no comment.
-- Closed by: ADR-2807.
+- Duty: name the blocker, the head and what resolves it, with a new note only on a change; a comment only where the platform keeps no notes of the pull request.
+- Needs: `op github.get_pull_request`, `op github.get_issue`, `op pull.note`, `op pull.note_list`, `op github.comment`
+- Before: the two reads; no note and no comment.
+- Closed by: ADR-2807 for the comment, [ADR-2925](adr/2925-notes-about-a-pull-request-stay-on-the-platform.md) for the notes.
 
 ### D8: Stuck tasks
 
@@ -86,8 +84,7 @@ The mission text, the repository list and the standing instructions of a user ar
 ### D11: The label `ci`, the draft state and workflows a task cannot start
 
 - Duty: set the label `ci` on a draft only after Review 1 stands at the current head, and start or re-run a workflow that a task cannot start.
-- Needs: `op github.update_pull_request`, `op github.list_commits`
-- Open: `tool workflow-run start`, `tool workflow-run rerun` ([#2810](https://github.com/DFXswiss/agent/pull/2810))
+- Needs: `op github.update_pull_request`, `op github.list_commits`, `tool workflow-run start`, `tool workflow-run rerun`
 - Before: no write on a pull request.
 - Closed by: ADR-2807 for labels and draft state, the action of the hub for workflows.
 

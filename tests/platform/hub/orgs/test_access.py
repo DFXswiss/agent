@@ -23,6 +23,7 @@ import pytest
 from agent_hub.crypto.encoding import format_time
 from agent_hub.orgs import access_totals
 from tests.platform.hub.orgs.support import Actor, OrgDraft, World, insert_invite, new_id, new_invite_id
+from tests.platform.hub.seeding import storing
 
 POINT = b"\x04" + bytes(64)
 
@@ -68,7 +69,7 @@ def member(body: dict[str, Any], actor: Actor) -> dict[str, Any]:
 
 
 def execute(world: World, query: str, *params: object) -> None:
-    with world.hub.pool.connection() as connection, connection.transaction():
+    with storing(world.hub.pool) as connection:
         connection.execute(query, params)
 
 

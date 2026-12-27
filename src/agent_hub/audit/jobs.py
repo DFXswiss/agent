@@ -2,9 +2,10 @@
 (02-data-model.md section 2.9, `agent_hub.audit.checkpoint`), the summary rows of the events of `BATCHED_KINDS`
 (`agent_hub.audit.eventbatch`, ADR-063 section 4) and the stored verification of the chain that
 `GET /v1/orgs/{org}/audit/verify` answers (`agent_hub.audit.verification`, ADR-1191 section 4) and the kept counts
-per workgroup (`agent_hub.audit.counts`, V54).
+per workgroup (`agent_hub.audit.counts`, V54), first after one interval: until then the reads take the rows behind the
+cursor from the audit itself.
 
-The job runs every `CHECK_SECONDS` and writes a checkpoint of the current head when the newest checkpoint of the hub
+The first runs every `CHECK_SECONDS` and writes a checkpoint of the current head when the newest checkpoint of the hub
 key is at least `CHECKPOINT_INTERVAL` (one hour) old by the hub clock, or when there is none; a head that a checkpoint
 already covers gets none (`write_checkpoint`). Checking often instead of sleeping an hour keeps the rhythm across
 restarts: a hub that was down longer than an hour writes the missed checkpoint at its first check. Passes of several
@@ -50,5 +51,5 @@ JOBS = [
     Job("audit.checkpoint", CHECK_SECONDS, run_checkpoint, initial_delay_seconds=CHECK_SECONDS),
     Job("audit.event_batch", INTERVAL_SECONDS, run_summary, initial_delay_seconds=INTERVAL_SECONDS),
     Job("audit.verify", verification.CHECK_SECONDS, verification.run_verify, initial_delay_seconds=CHECK_SECONDS),
-    Job("audit.counts", counts.FOLD_SECONDS, counts.run_fold),
+    Job("audit.counts", counts.FOLD_SECONDS, counts.run_fold, initial_delay_seconds=counts.FOLD_SECONDS),
 ]

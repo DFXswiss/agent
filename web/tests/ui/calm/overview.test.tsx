@@ -68,9 +68,42 @@ describe('Overview', () => {
     expect(screen.queryByTestId('calm.overview.show-all')).toBeNull();
   });
 
+  it('names no number while the hub gives no total, and links while the hub has more', () => {
+    const view = mount(<Overview total={null} more allTo="/all" />);
+    const all = () => screen.queryByTestId('calm.overview.show-all');
+    expect(all()).toHaveTextContent(/^Show all$/);
+    expect(all()).not.toHaveAttribute('data-total');
+    view.update(<Overview total={null} more={false} allTo="/all" />);
+    expect(all()).toBeNull();
+    view.update(<Overview total={null} allTo="/all" />);
+    expect(all()).toBeNull();
+    view.unmount();
+    mount(<Overview total={null} more allTo="/all" />, 'de');
+    expect(all()).toHaveTextContent(/^Alle anzeigen$/);
+  });
+
+  it('takes the chosen filters along to the whole list', () => {
+    const filters = { state: 'open', owner: null, q: 'zen' };
+    mount(<Overview total={50} allTo="/all?tab=ci" filters={filters} />);
+    expect(screen.getByTestId('calm.overview.show-all')).toHaveAttribute('href', '/all?tab=ci&state=open#q=zen');
+  });
+
   it('says "Show all" in English', () => {
     mount(<Overview total={1234} allTo="/all" />);
     expect(screen.getByTestId('calm.overview.show-all')).toHaveTextContent(/^Show all 1,234$/);
+  });
+
+  it('says "Show all" without a number when the list has more and nobody knows how many', () => {
+    const view = mount(<Overview more allTo="/all" />, 'de');
+    const all = screen.getByTestId('calm.overview.show-all');
+    expect(all).toHaveTextContent(/^Alle anzeigen$/);
+    expect(all).toHaveAttribute('href', '/all');
+    expect(all).not.toHaveAttribute('data-total');
+    // a known number stays in the link
+    view.update(<Overview more total={11} allTo="/all" />);
+    expect(screen.getByTestId('calm.overview.show-all')).toHaveTextContent(/^Alle 11 anzeigen$/);
+    view.update(<Overview more={false} allTo="/all" />);
+    expect(screen.queryByTestId('calm.overview.show-all')).toBeNull();
   });
 
   it('leads to the page of a remainder group', () => {
@@ -148,6 +181,11 @@ describe('OverviewList', () => {
     expect(items).toHaveLength(3);
     expect(items[2]).toHaveAttribute('data-sub', 's2');
     expect(items[2]!.className).toContain('row-extra');
+  });
+
+  it('leaves out no item its caller asked for', () => {
+    mount(<OverviewList items={subs(30)} getKey={getKey} Row={Row} label="Subscriptions" limit={25} />);
+    expect(screen.getAllByTestId('calm.overview.list.item')).toHaveLength(25);
   });
 });
 

@@ -770,7 +770,7 @@ def test_the_invariant_holds_after_every_sequence_of_up_to_three_writes(ops: Ops
 
 
 def test_the_untold_figure_counts_the_counted_link_only(ops: Ops) -> None:
-    """`untold` of `counts` reads the same counted links as the rows (`store.untold_count_of` over `same.counted`)."""
+    """`untold` of `counts` reads the same counted links as the rows (`store.open_facts` over the rows of the list)."""
     hub, wg = ops.hub, UUID(ops.scene.wg)
     _first, creator = ops.session()
     assert link(ops, creator, 1) == (200, {"replayed": False})
@@ -778,13 +778,25 @@ def test_the_untold_figure_counts_the_counted_link_only(ops: Ops) -> None:
     _second, continuer = ops.session()
     assert resolve(ops, continuer, 2) == (200, {"replayed": False})
     hub.clock.advance(30 * DAY)  # past the bound of ADR-608 for both links (neither was read by the watch)
-    with hub.pool.connection() as connection:
-        before = store.untold_count_of(connection, wg, now=hub.clock(), person=None)
-    assert before == 2
+
+    def untold() -> int:
+        with hub.pool.connection() as connection:
+            found = store.list_links(
+                connection,
+                wg,
+                task_id=None,
+                cursor=None,
+                limit=10,
+                now=hub.clock(),
+                online_seconds=60,
+                open_only=True,
+            )
+        return int(found["counts"]["untold"])
+
+    assert untold() == 2
     with hub.pool.connection() as connection, connection.transaction():
         same.record(connection, wg, [(1, tag(1)), (2, tag(2))])
-    with hub.pool.connection() as connection:
-        assert store.untold_count_of(connection, wg, now=hub.clock(), person=None) == 1
+    assert untold() == 1
 
 
 # --- the counting rule: only a merged link ends a pull request; the watched link stands for it (Review 1 at 1a5c9094) -

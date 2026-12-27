@@ -649,13 +649,16 @@ describe('the lists', () => {
     mount(t, SCREEN, `${PATH}/tests`);
     await screen.findByTestId('github-owner.entry');
     toEnd();
-    expect(await screen.findByRole('alert')).toHaveTextContent('The next entries could not be loaded.');
+    const retry = await screen.findByTestId('github-owner.entries.rows.retry');
+    expect(screen.getByTestId('github-owner.entries.rows.older')).toHaveTextContent(
+      'The next entries could not be loaded.',
+    );
     expect(screen.getByTestId('github-owner.entry')).toHaveTextContent('first');
     expect(t.client.of(rows(t))).toHaveLength(2);
     fails = false;
-    fireEvent.click(screen.getByTestId('github-owner.entries.rows.retry'));
+    fireEvent.click(retry);
     await waitFor(() => expect(screen.getAllByTestId('github-owner.entry')).toHaveLength(2));
-    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.queryByTestId('github-owner.entries.rows.older')).toBeNull();
   });
 
   it('reads as many rows again on a live frame as are shown, and shows a row that moved between two pages once', async () => {
@@ -784,9 +787,12 @@ describe('the lists', () => {
     await again.give(page1('renewed'));
     expect(await screen.findByText('renewed')).toBeInTheDocument();
     expect(screen.queryByTestId('github-owner.entries.failed')).toBeNull();
-    expect(await screen.findByRole('alert')).toHaveTextContent('The next entries could not be loaded.');
+    const retry = await screen.findByTestId('github-owner.entries.rows.retry');
+    expect(screen.getByTestId('github-owner.entries.rows.older')).toHaveTextContent(
+      'The next entries could not be loaded.',
+    );
     fails = false;
-    fireEvent.click(screen.getByTestId('github-owner.entries.rows.retry'));
+    fireEvent.click(retry);
     await screen.findByText('second');
     expect(t.client.of(rows(t)).at(-1)!.target).toContain('after=100');
   });

@@ -785,7 +785,7 @@
 - where: `src/agent_runner/vnc/requests.py` `vnc_open` (212), `session_offer` (108); `src/agent_runner/mac/screen.py` `mac_offer` (90); `src/agent_runner/vnc/screens.py` `Screens.find` (49)
 - names: `agent_runner.vnc.requests:vnc_open`, `agent_runner.vnc.requests:session_offer`, `agent_runner.mac.screen:mac_offer`, `agent_runner.vnc.screens:Screens.find`
 - kind: policy-check
-- decides: that only the owner's own identity (never an agent) and only the owner of the session's task gets a screen.
+- decides: that only the owner of the session's task, or an active agent of that owner (ADR-106 section 3b), gets a screen.
 - inputs: the request's verified requester and user, the local session row's owner.
 - hub knows today: it decides the same thing for the agent's end of the tunnel (`agent_hub/vnc/routes.py`).
 - two devices differ: nothing harmful; the device can only refuse more.
@@ -901,7 +901,7 @@ A hub decision needs either a measurement the hub requests at placement time or 
 
 - the capacity warning: `Capacity.capacity_low` on the device and `LOW_DIVISOR` in `agent_hub/scheduler/core.py`;
 - the refusal and its retry: VM-07 and VM-08 on the device, `AGENT_HUB_REFUSAL_HOLD_SECONDS` in `agent_hub/scheduler/settings.py`;
-- the refusal of an agent for a screen: VM-54 and `agent_hub/vnc/routes.py`;
+- who gets a screen, the owner or an active agent of the owner: VM-54 and `agent_hub/vnc/routes.py`;
 - the credit state: the hub computes it, the device applies the consequence (VM-44).
 
 **Device settings that change behaviour across devices** (each listed once above): `MEMORY_RESERVE_MIB` (VM-01), `CPU_LOAD_MAX_PERCENT` (VM-03), `VM_CPUS`, `VM_MEMORY_MIB`, `VM_DISK_GIB` (VM-14; since ADR-1085 only `VM_POOL_CPUS`),

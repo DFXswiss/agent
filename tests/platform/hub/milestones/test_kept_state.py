@@ -1,7 +1,8 @@
 """The kept state of a pull request of a milestone (`hub.milestone_pr.state`, migration
 `20261226105659_milestone_pr_state`): it follows every write of the link row and of its watch, equals the state
 `rule.pr_state` names, an ended row keeps its last one, the job corrects a row that differs, and the milestone list
-counts what the milestone itself shows. A row that can be wrong has a mark (`hub.milestone_pr_check`).
+counts what the milestone itself shows. A row that can be wrong has a mark (`hub.milestone_pr_check`), and one write
+of a link corrects at most `MOST` rows (migration `20261227075200_milestone_link_bound`).
 
 The races have two connections and an order the test decides: a writer of link rows never waits for a row of
 `hub.milestone_pr`, and nobody waits for one under the audit lock. A `statement_timeout` ends a wait the design
@@ -9,6 +10,7 @@ forbids, so such a test fails instead of hanging."""
 
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Iterator
 from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import contextmanager
@@ -16,6 +18,7 @@ from types import SimpleNamespace
 from typing import Any
 from uuid import UUID
 
+import psycopg
 import pytest
 
 from agent_hub.contexts import store
@@ -31,6 +34,8 @@ OLD_MARKS = (
     " SELECT milestone_id, link_id, marked_at - interval '1 hour' FROM marks"
 )
 """Every mark as if it were an hour old (the writer may not change one)."""
+MOST = 100
+"""The rows one write of a link corrects."""
 
 
 def _linked(board: Board, milestone: str, link: Link) -> str:
@@ -46,6 +51,30 @@ def _kept(board: Board, link: Link) -> list[str]:
 def _marks(board: Board) -> int:
     [(count,)] = board.rows("SELECT count(*) FROM hub.milestone_pr_check")
     return int(count)
+
+
+def _in_many(board: Board, owner: psycopg.Connection[Any], count: int) -> Link:
+    """A link in `count` ended milestones without a mark, written through the owner's connection."""
+    link = board.link()
+    board.ended_before(owner, count)
+    owner.execute(
+        "INSERT INTO hub.milestone_pr (id, milestone_id, wg_id, epoch, tag, task_id, added_at, added_by)"
+        " SELECT gen_random_uuid(), m.id, %s, %s, %s, %s, %s, %s FROM hub.milestone m WHERE m.org_id = %s",
+        (link.wg, link.epoch, link.tag, link.task, board.now(), board.scene.admin.id, board.org),
+    )
+    owner.execute("DELETE FROM hub.milestone_pr_check")
+    return link
+
+
+def _merged_listed(board: Board) -> list[int]:
+    """The number of merged pull requests of every ended milestone, as all pages of the list name it."""
+    found: list[int] = []
+    after: dict[str, str] | None = {}
+    while after is not None:
+        page = board.listed(board.scene.admin, state="ended", limit="50", **after).json()
+        found += [item["figures"]["prs"]["merged"] for item in page["items"]]
+        after = {"cursor": page["next_cursor"]} if page["next_cursor"] else None
+    return found
 
 
 def _ended_as_shown(board: Board, *milestones: str) -> dict[str, Any]:
@@ -282,6 +311,47 @@ def test_a_held_row_of_an_ended_milestone_is_marked_and_corrected(board: Board) 
     _job(board)
     assert _marks(board) == 0
     assert _ended_as_shown(board, milestone)[milestone]["figures"]["prs"]["merged"] == 1
+
+
+def test_one_write_corrects_a_bounded_number_of_rows(
+    board: Board, owner: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A link in more milestones than one write corrects: one mark stands for all its rows, the list of the ended ones
+    is right at once, and the job corrects the rest by pages and removes the mark."""
+    count = MOST + 50
+    link = _in_many(board, owner, count)
+    board.outcome(link, "merged")
+    assert Counter(_kept(board, link)) == {rule.MERGED: MOST, rule.PR_OPEN: 50}
+    assert board.rows("SELECT milestone_id FROM hub.milestone_pr_check") == [(service.WHOLE_LINK,)]
+    assert _merged_listed(board) == [1] * count
+    monkeypatch.setattr(service, "REPAIR_PAGE", 40)
+    with ThreadPoolExecutor(max_workers=1) as worker, _open_transaction(board) as holder:
+        holder.execute(
+            "SELECT 1 FROM hub.milestone_pr WHERE tag = %s AND state = 'open' ORDER BY id LIMIT 1 FOR NO KEY UPDATE",
+            (link.tag,),
+        )
+        worker.submit(_job, board).result(timeout=20)
+        assert Counter(_kept(board, link)) == {rule.MERGED: count - 1, rule.PR_OPEN: 1}
+        assert _marks(board) == 1  # a held row keeps it
+    assert _merged_listed(board) == [1] * count
+    _job(board)
+    assert (Counter(_kept(board, link)), _marks(board)) == ({rule.MERGED: count}, 0)
+    assert _merged_listed(board) == [1] * count
+
+
+def test_as_many_rows_as_one_write_corrects_need_no_mark(board: Board, owner: psycopg.Connection[Any]) -> None:
+    link = _in_many(board, owner, MOST)
+    board.outcome(link, "merged")
+    assert (Counter(_kept(board, link)), _marks(board)) == ({rule.MERGED: MOST}, 0)
+
+
+def test_a_restore_corrects_every_row_of_a_link(board: Board, owner: psycopg.Connection[Any]) -> None:
+    """It runs alone and a backup carries no marks (`agent_hub.restoring`)."""
+    link = _in_many(board, owner, MOST + 50)
+    with owner.transaction():
+        owner.execute("SET LOCAL agent_hub.restoring = 'on'")
+        board.outcome(link, "merged", owner)
+    assert (Counter(_kept(board, link)), _marks(board)) == ({rule.MERGED: MOST + 50}, 0)
 
 
 def test_an_end_that_began_before_the_link_is_found_by_the_mark(board: Board) -> None:

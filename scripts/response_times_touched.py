@@ -12,7 +12,10 @@ change of it touches no endpoint by itself; the report names it with its count a
 
 The change is what differs between the checkout and its merge base with `origin/develop` (`--base` names another
 commit). Each touched endpoint needs a row in `docs/platform/measurements/response-times.csv` with a newer measurement
-than the base has: `scripts/measure_response_time.py "<endpoint>"` makes and enters it. The value itself is not judged
+than the base has: `scripts/measure_response_time.py "<endpoint>"` makes and enters it. When the base measured the same
+endpoint later and the branch took the base in, the newer row of the base stays, and the endpoint still counts as
+measured again: a commit of the branch entered a measurement of it (`renewed`). A row older than that one is none. So a
+head that only takes the base in needs no new measurement (ADR-2930). The value itself is not judged
 here; one over 100 ms is named. A row whose `ignored_until` lies ahead, by at most 30 days, holds nothing back and is
 named with that time; one further ahead or unreadable, in any row, is refused. `--list` only prints the touched
 endpoints, one per line. Exit code: 0 every touched endpoint is measured again or ignored, 1 one is not, 2 not judged
@@ -31,7 +34,7 @@ import functools
 import importlib.util
 import sys
 from collections import Counter
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from types import ModuleType
@@ -221,6 +224,87 @@ def missing(report: Report, held: Mapping[str, Any], before: Mapping[str, Any]) 
     ]
 
 
+def rows_at(root: Path, commits: Iterable[str]) -> dict[str, dict[str, Any]]:
+    """The rows of the response-time file at each of `commits`, without its entries, none where it is absent or has
+    another form; the light check has the history without the contents of its files, so all of them are fetched at
+    once."""
+    file = times.FILE.relative_to(times.ROOT).as_posix()
+    listed = {commit: raises.git(root, "ls-tree", commit, "--", file).decode().split() for commit in set(commits)}
+    blobs = {commit: entry[2] for commit, entry in listed.items() if entry}
+    texts = raises.read_blobs(root, sorted(set(blobs.values()))) if blobs else {}
+    rows: dict[str, dict[str, Any]] = {}
+    for blob, text in texts.items():
+        try:
+            rows[blob] = times.read(text)
+        except ValueError:
+            rows[blob] = {}
+    return {commit: rows[blobs[commit]] if commit in blobs else {} for commit in listed}
+
+
+def asked(root: Path) -> Callable[..., str]:
+    """git in the repository `root`, its output as text."""
+    return lambda *args: raises.git(root, *args).decode()
+
+
+def rows_of_base(root: Path, base: str, text: str | None) -> dict[str, Any]:
+    """The rows of the list at the commit `base`, whose file has this text, with its entries."""
+    texts = times.entries_at(asked(root), root, times.FILE.relative_to(times.ROOT), base)
+    rows: dict[str, Any] = times.with_entries(times.read(text or ""), texts)
+    return rows
+
+
+def entered(root: Path, base: str, names: Iterable[str]) -> dict[str, Any]:
+    """The newest measurement of each of the endpoints `names` in an entry the branch added since `base`."""
+    file = times.FILE.relative_to(times.ROOT)
+
+    @functools.cache
+    def before() -> Mapping[str, Any]:
+        text = base_text(root, base, [file.as_posix()])[file.as_posix()]
+        rows: Mapping[str, Any] = times.values_of(rows_of_base(root, base, text).values())
+        return rows
+
+    found: dict[str, Any] = {}
+    added = times.branch_entries(asked(root), root, file, times.entries.TIMES, start=base, base=base)
+    for name, values in times.runs_in(times.entries.TIMES, added, before):
+        row = times.row_of((name, *values))
+        if name in names and row is not None and times.newer(row, found.get(name)):
+            found[name] = row
+    return found
+
+
+def renewed(root: Path, base: str, names: Iterable[str]) -> dict[str, Any]:
+    """The newest measurement of each of the endpoints `names` that a commit since `base` entered: one no parent of the
+    commit has, newer than the ones they have, and no commit of the base ever had - a measurement of the base is none
+    of the branch, however it came here - or one of an entry the branch added (`scripts/list_entries.py`)."""
+    names = list(names)
+    file = times.FILE.relative_to(times.ROOT).as_posix()
+    result = entered(root, base, names)
+
+    def commits(*args: str) -> dict[str, list[str]]:
+        lines = raises.git(root, "log", "--full-history", "--format=%H %P", *args, "--", file).decode().splitlines()
+        return {line.split()[0]: line.split()[1:] for line in lines}
+
+    own = commits(f"{base}..HEAD")
+    at = rows_at(root, [*own, *(parent for parents in own.values() for parent in parents)])
+    found: dict[str, list[Any]] = {}
+    for commit, parents in own.items():
+        for name in names:
+            row = at[commit].get(name)
+            measured = row is not None and row.measured_at is not None
+            if measured and all(times.newer(row, at[parent].get(name)) for parent in parents):
+                found.setdefault(name, []).append(row)
+    if not found:
+        return result
+    first = min(row.measured_at for rows in found.values() for row in rows)  # no older commit holds one of them
+    held = rows_at(root, commits(f"--since={first.isoformat()}", base)).values()
+    for name, rows in found.items():
+        of_base = {row.measured_at for old in held if (row := old.get(name)) is not None}
+        mine = [row for row in rows if row.measured_at not in of_base]
+        if mine:
+            result[name] = max([*mine, *filter(None, [result.get(name)])], key=lambda row: row.measured_at)
+    return result
+
+
 def base_text(root: Path, base: str, paths: Sequence[str]) -> dict[str, str | None]:
     """The text of each of `paths` in the commit `base`, None where it has no such file."""
     if not paths:
@@ -261,7 +345,7 @@ def compare(root: Path, base: str, now: datetime) -> tuple[Report, Rows]:
             (method, route, _auth, _kind), _state = reader.read_route(path)
             added.append(endpoint_of(method, route))
     report = touched(served, Files(root), Files(root, before), paths, added)
-    held = times.read((root / file).read_text(encoding="utf-8"))
+    held = times.held_in(root / file)
     over = {
         name: held[name].duration_ms
         for name in report.touched
@@ -270,7 +354,14 @@ def compare(root: Path, base: str, now: datetime) -> tuple[Report, Rows]:
     states = {name: times.ignored(row.ignored_until, now) for name, row in held.items()}
     ignored = {name: held[name].ignored_until for name in report.touched if name in held and states[name][0]}
     wrong = {name: times.IGNORE_REASONS[reason][0] for name, (_until, reason) in states.items() if reason}
-    return report, Rows(missing(report, held, times.read(before[file] or "")), over, ignored, wrong)
+    lacking = missing(report, held, rows_of_base(root, base, before[file]))
+    own = renewed(root, base, lacking) if lacking else {}
+    # the row that stands is the branch's or a newer one of the base, never an older one
+    lacking = [name for name in lacking if name not in own or name not in held or times.newer(own[name], held[name])]
+    # a slow measurement of the branch stays named when a faster one of the base took its place
+    slow = {name: row.duration_ms for name, row in own.items() if float(row.duration_ms) > times.BOUND_MS}
+    over = {name: duration for name, duration in slow.items() if name not in lacking} | over
+    return report, Rows(lacking, over, ignored, wrong)
 
 
 def written(report: Report, rows: Rows) -> str:

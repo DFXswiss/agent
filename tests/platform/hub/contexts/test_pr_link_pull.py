@@ -1095,7 +1095,9 @@ def test_a_low_budget_ends_the_pass_between_repositories(ops: Ops, core_org: Cor
     original = github.graphql
 
     async def spend(query: str, variables: dict[str, Any]) -> GraphQLAnswer:
-        github.guard.observe(10, at(ops, 3600).timestamp())  # the first answer leaves the budget low
+        github.guard.observe(
+            10, at(ops, 3600).timestamp(), now=at(ops, 0).timestamp()
+        )  # the first answer leaves the budget low
         return await original(query, variables)
 
     github.graphql = spend  # type: ignore[method-assign]
@@ -1310,10 +1312,11 @@ def page(ops: Ops) -> dict[str, Any]:
 def test_two_links_of_one_pull_request_of_a_closed_task_whose_read_failed_count_once_in_untold(
     ops: Ops, core_org: CoreOrg
 ) -> None:
-    """The merge of #2214 into this change: `untold` of the open list's figures is `store.untold_count_of`, the
-    statement `watch._UNTOLD_COUNT` with the counted-link condition of `agent_hub.contexts.same`. The closed task's
-    links of `_UNREAD` are in it, and a pull request linked under two epochs and marked same counts once there, so the
-    figure equals the rows the list shows as `untold` (one row, its cause the failed read of the link it shows)."""
+    """The merge of #2214 into this change: `untold` of the open list's figures is the statement
+    `watch._UNTOLD_COUNT` over the counted links of the list (`store.open_facts`, `agent_hub.contexts.same`).
+    The closed task's links of `_UNREAD` are in it, and a pull request linked under two epochs and marked same counts
+    once there, so the figure equals the rows the list shows as `untold` (one row, its cause the failed read of the
+    link it shows)."""
     close(ops, one_pull_twice(ops, core_org, second_named=True))
     github = GitHub()
     github.refusal = GitHubAppError("unavailable", 502)

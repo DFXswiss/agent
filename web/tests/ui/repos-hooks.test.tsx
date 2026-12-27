@@ -75,7 +75,7 @@ describe('the read of the pull requests', () => {
     const { result } = renderHook(() => usePulls(t.org, { repo: 'a/b', cls: 'draft' }), { wrapper: wrapper(t) });
     expect(result.current.status).toEqual({ kind: 'loading' });
     await settle(() => pages[0]!.resolve({ pulls: [pull(1)], next: 'p1' }));
-    expect(result.current.status).toEqual({ kind: 'ready', pulls: [pull(1)], next: 'p1', more: false });
+    expect(result.current.status).toEqual({ kind: 'ready', pulls: [pull(1)], next: 'p1', more: false, failed: false });
     act(() => result.current.loadMore());
     expect(result.current.status).toMatchObject({ more: true });
     // a second request while one runs reads nothing
@@ -83,7 +83,13 @@ describe('the read of the pull requests', () => {
     expect(pages).toHaveLength(2);
     expect(pages[1]!.query).toMatchObject({ repo: 'a/b', cls: 'draft', after: 'p1' });
     await settle(() => pages[1]!.resolve({ pulls: [pull(2)], next: null }));
-    expect(result.current.status).toEqual({ kind: 'ready', pulls: [pull(1), pull(2)], next: null, more: false });
+    expect(result.current.status).toEqual({
+      kind: 'ready',
+      pulls: [pull(1), pull(2)],
+      next: null,
+      more: false,
+      failed: false,
+    });
     act(() => result.current.loadMore());
     expect(pages).toHaveLength(2);
     // a frame reads the first page again
@@ -92,6 +98,21 @@ describe('the read of the pull requests', () => {
     expect(pages[2]!.query).not.toHaveProperty('after', 'p1');
     await settle(() => pages[2]!.reject(new Error('unavailable')));
     expect(result.current.status).toMatchObject({ kind: 'error' });
+  });
+
+  it('keeps the pull requests when a further page fails, and reads that page again on request', async () => {
+    pages.length = 0;
+    const t = await taskWorld();
+    const { result } = renderHook(() => usePulls(t.org, { repo: 'a/b' }), { wrapper: wrapper(t) });
+    await settle(() => pages[0]!.resolve({ pulls: [pull(1)], next: 'p1' }));
+    act(() => result.current.loadMore());
+    await settle(() => pages[1]!.reject(new Error('unavailable')));
+    expect(result.current.status).toEqual({ kind: 'ready', pulls: [pull(1)], next: 'p1', more: false, failed: true });
+    act(() => result.current.loadMore());
+    expect(result.current.status).toMatchObject({ more: true, failed: false });
+    expect(pages[2]!.query).toMatchObject({ after: 'p1' });
+    await settle(() => pages[2]!.resolve({ pulls: [pull(2)], next: null }));
+    expect(result.current.status).toMatchObject({ pulls: [pull(1), pull(2)], failed: false });
   });
 
   it('drops the next page when a frame replaced the read', async () => {
@@ -103,7 +124,7 @@ describe('the read of the pull requests', () => {
     act(() => frames.pulls(t.store, { org_id: t.org }));
     await settle(() => pages[2]!.resolve({ pulls: [pull(9)], next: null }));
     await settle(() => pages[1]!.resolve({ pulls: [pull(2)], next: null }));
-    expect(result.current.status).toEqual({ kind: 'ready', pulls: [pull(9)], next: null, more: false });
+    expect(result.current.status).toEqual({ kind: 'ready', pulls: [pull(9)], next: null, more: false, failed: false });
     await settle(() => pages[1]!.reject(new Error('late')));
     expect(result.current.status).toMatchObject({ kind: 'ready' });
   });

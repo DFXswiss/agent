@@ -131,6 +131,33 @@ describe('the records of the head', () => {
     expect(document.body.textContent).not.toMatch(/can merge/i);
   });
 
+  it('names the head a review was carried over from and why the other one lapsed (ADR-2930)', async () => {
+    const t = await taskWorld();
+    const record = reviewRecord(R1, 1, {});
+    const review = { ...record.review, carried: { record_id: R3, head_sha: OLD, proof: 'lists' } };
+    const compared = { reviewed_head: OLD, at: AT };
+    t.client.on(PULL_ROUTE(t), () =>
+      pullAnswer({
+        head_records: [{ ...record, review }],
+        counts: counts(0, 0),
+        review_carry: [
+          { ...compared, run: 1, record_id: R3, proof: 'lists', reason: null },
+          { ...compared, run: 2, record_id: R4, proof: null, reason: 'own_change' },
+        ],
+      }),
+    );
+    features(t, { pull_records: true });
+    show(t);
+    const carried = await screen.findByTestId('records.review.carried');
+    expect(carried).toHaveAttribute('data-head', OLD);
+    expect(carried).toHaveAttribute('data-proof', 'lists');
+    expect(carried).toHaveTextContent(OLD.slice(0, 7));
+    const lapsed = screen.getAllByTestId('records.review.lapsed');
+    expect(lapsed).toHaveLength(1);
+    expect(lapsed[0]).toHaveAttribute('data-run', '2');
+    expect(lapsed[0]).toHaveTextContent("the pull request's own change is no longer the same");
+  });
+
   it('says that the platform keeps no records of a pull request the hub has no row of', async () => {
     const t = await taskWorld();
     features(t, { pull_records: true });
@@ -413,7 +440,14 @@ describe('the tasks and their to-dos', () => {
     );
     features(t, { pull_records: true, task_todos: true });
     show(t);
-    const rows = await screen.findAllByTestId('todos.row');
+    // the page holds the lists of up to ten tasks: each stands folded behind its count until it is asked for
+    const toggle = await screen.findByTestId('todos.folded.toggle');
+    expect(within(toggle).getByTestId('todos.summary')).toHaveTextContent('2 open to-dos');
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByTestId('todos.overview')).toBeNull();
+    expect(screen.queryByTestId('todos.add')).toBeNull();
+    fireEvent.click(toggle);
+    const rows = screen.getAllByTestId('todos.row');
     expect(rows.map((row) => row.getAttribute('data-left'))).toEqual(['false', 'true']);
     expect(within(rows[1]!).getByTestId('todos.left')).toHaveTextContent('Left by this pull request');
     expect(screen.getByTestId('records.task.link')).toHaveAttribute('href', `/o/${t.org}/t/${TASK}`);
@@ -435,7 +469,8 @@ describe('the tasks and their to-dos', () => {
     features(t, { pull_records: true, task_todos: true });
     show(t);
     await screen.findByTestId('records.reviews');
-    fireEvent.click(await screen.findByTestId('todos.actions.more'));
+    fireEvent.click(await screen.findByTestId('todos.folded.toggle'));
+    fireEvent.click(screen.getByTestId('todos.actions.more'));
     fireEvent.click(screen.getByTestId('todos.done'));
     expect(screen.getByTestId('todos.done.pull')).toHaveValue(`${REPO}#${NUMBER}`);
     fireEvent.click(screen.getByTestId('todos.done.dialog.confirm'));

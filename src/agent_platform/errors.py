@@ -609,15 +609,16 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "command again."
     ),
     ("invalid_argument", "human_only"): (
-        "Only a person does this, and this tool acts with an identity of its own. A login's check for humans: the user "
-        'clicks into the picture in the web ("Meine Abos"); an agent may only give the automation up (`subscriptions '
-        "check --relay`). The screen of a platform browser: `agent-platform vnc --session <session_id>` opens its "
-        'page, where the user presses "Bildschirm übernehmen".'
+        "The device takes a click into a login's check for humans only from the person. Open the screen of the check "
+        "for your user with `agent-platform vnc --login <request_id>`, or let your user click into the picture in the "
+        'web ("Meine Abos"); `agent-platform subscriptions check --request <request_id> --relay` gives the automation '
+        "up."
     ),
     ("invalid_argument", "owner_only"): (
-        "This command replaces passwords at the mail provider, so only the account's own identity runs it: run it with "
-        "this tool holding that identity (`agent-platform status` names the mode), not with an agent identity of its "
-        "own."
+        "This command replaces or shows the passwords of the mail provider; it needs the account's own identity, which "
+        "an agent of a person never holds. Your user sets a mailbox password in the provider's web panel; then store "
+        "it with `agent-platform subscriptions mailbox --id <subscription_id> --mailbox-password-stdin ...`. The "
+        'password of an organization\'s KAS login an admin of it reads in the web ("Passwort anzeigen").'
     ),
     ("invalid_argument", "kas_missing"): (
         "No KAS login is stored: store it once with `printf '%s' \"$KAS_PASSWORD\" | agent-platform credentials "
@@ -697,9 +698,9 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
     ("hub_refused", "human_only"): (
         "This step stays with the person. A session makes nobody an admin of an organization where the person cannot "
         "confirm it with a passkey. The hub never gives the organization's KAS login to a session, nor rotates an "
-        "organization that holds it for one, and shows its password only to the person's own identity, never to an "
-        "agent. The user runs the command with this tool signed in as the user (for the password `agent-platform "
-        "credentials reveal-kas --org <org_id>`)."
+        "organization that holds it for one, and shows its password to no agent of a person: an admin reads it in the "
+        "web (`agent-platform credentials show-kas --org <org_id>` names the login). The screen of a "
+        "sandbox opens only from the agent tool on your user's own computer (`agent-platform vnc`)."
     ),
     ("hub_refused", "kas_takeover_running"): (
         "Another run of `subscriptions mailbox --from-kas` holds the organization's KAS login until `until` (an admin "
@@ -762,11 +763,16 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
     ),
     ("invalid_argument", "vnc_target"): (
         "Name exactly one screen: `--login <request_id>` (a Claude login waiting for a check for humans), "
-        "`--session <session_id>` or `--task <task_id>` (an open platform browser)."
+        "`--session <session_id>` or `--task <task_id>` (an open platform browser), or `--mac <session_id>` (the "
+        "dedicated Mac of a session)."
     ),
     ("no_device", "device_offline"): (
         "A device can serve this, but none of them is online now; wait until one is back (`agent-platform device "
         "list`) and run the command again."
+    ),
+    ("no_device", "device_outdated"): (
+        "The device's version does not support this yet (`agent-platform device list`): run the command again once the "
+        "platform updated the device."
     ),
     ("no_device", "login_cli_missing"): (
         "No device can take this now: the login program (Claude Code at the version the golden pins) is missing on "
@@ -944,6 +950,33 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "nothing was sent. It is switched per environment by the platform, not by a setting of yours: a person with "
         "write access starts them with the comment `/agent-ci run <head sha> [<check> ...]` on the pull request, and "
         "run the command again once it is switched on."
+    ),
+    ("hub_refused", "workflow_run_not_kept"): (
+        "None of your organizations keeps this repository at the hub; nothing was sent. Check its name with "
+        "`agent-platform pr list --org <org_id>`, or name the organization with `--org`."
+    ),
+    ("hub_refused", "workflow_run_request_unknown"): (
+        "None of your organizations holds a request with this ID: the answer of `workflow-run start` and `workflow-run "
+        "rerun` names it as `request.id`; `--org` names its organization."
+    ),
+    ("hub_refused", "run_active"): (
+        "One run at a time holds this branch, and `run_id` or `request` names the one in the way; nothing was started. "
+        "Follow it with `agent-platform workflow-run list --repo <owner>/<name> --branch <branch>` or `agent-platform "
+        "workflow-run show <request>`, and ask again once it ended."
+    ),
+    ("hub_refused", "runs_unknown"): (
+        "The hub's copy of this repository's runs is not whole and current now, so it cannot tell whether one is going "
+        "on; nothing was started. Ask again later: `current` of `agent-platform workflow-run list --repo "
+        "<owner>/<name> --branch <branch>` is true once it can, and no unfinished run there lacks its `workflow`."
+    ),
+    ("hub_refused", "inputs_unknown"): (
+        "A re-run keeps the inputs its run was started with, and the hub cannot tell that they are the permitted ones; "
+        "nothing was started. Start the workflow anew with `agent-platform workflow-run start`, which gives it the "
+        "inputs of the hub's reviewed list."
+    ),
+    ("hub_refused", "not_permitted"): (
+        "The hub's reviewed list does not permit this workflow on this branch; nothing was started. `agent-platform "
+        "workflow-run list --repo <owner>/<name>` shows what it permits where."
     ),
     ("hub_refused", "ci_start_not_kept"): (
         "The hub keeps no such pull request of a repository it coordinates for your organizations; nothing was sent. "

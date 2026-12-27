@@ -35,8 +35,9 @@
   deadlock over one (`agent_hub.db.migrate.LOCK_TIMEOUT_MS`), is `failed lock`. The partial file or directory is
   removed.
 - `agent-hub restore --in <file> [--in <file> ...]` (`agent_hub.backup.restore`) needs the hub configuration and
-  `AGENT_HUB_OWNER_DATABASE`; it prints `restored <rows>` or `failed <step>`. The files are read line by line, never
-  as a whole (HOT-36).
+  `AGENT_HUB_OWNER_DATABASE`; it prints `restored <rows>` or `failed <step>`; `failed database` means that nothing is
+  restored. The files are read line by line, never as a whole (HOT-36). After `restored <rows>` it vacuums the tables
+  of the kept counts; `failed vacuum` means that everything is restored and only this vacuum is missing.
 - `agent-hub rebuild-projections [--check]` (`agent_hub.backup.rebuild`) prints one JSON line
   `{"ok","check","rebuilt","differences"}`.
 
@@ -69,7 +70,7 @@ from psycopg_pool import PoolTimeout
 
 from agent_hub.backup import rebuild
 from agent_hub.backup.export import OrgUnknown, write_export, write_split
-from agent_hub.backup.restore import SESSION_STATEMENTS, RestoreFailed, owner_string, restore
+from agent_hub.backup.restore import SESSION_STATEMENTS, RestoreFailed, owner_string, restore, settle
 from agent_hub.backup.tables import ValueUnwritable
 from agent_hub.config import ConfigError, HubConfig, load_config
 from agent_hub.db.migrate import OWNER_VARIABLE
@@ -419,6 +420,25 @@ def export_command(args: argparse.Namespace) -> int:
         return _refused(refused.line)
 
 
+def _restored(connection: psycopg.Connection[Any], role: str, contents: list[Path], config: HubConfig) -> int:
+    """Restore the files, tell their rows and vacuum the tables the restore counted; the exit code."""
+    try:
+        for statement in SESSION_STATEMENTS:
+            connection.execute(statement)
+    except psycopg.Error:  # nothing is restored yet
+        return _refused("failed database")
+    try:
+        count = restore(connection, role, contents, config)
+    except RestoreFailed as failure:
+        return _refused(f"failed {failure.step}")
+    print(f"restored {count}", flush=True)
+    try:
+        settle(connection)
+    except psycopg.Error:  # everything is restored: the vacuum alone is missing
+        return _refused("failed vacuum")
+    return 0
+
+
 def restore_command(args: argparse.Namespace) -> int:
     """`agent-hub restore` (module docstring)."""
     config = _config(os.environ)
@@ -441,15 +461,8 @@ def restore_command(args: argparse.Namespace) -> int:
     except psycopg.OperationalError:
         print("agent-hub: the hub database is not reachable", file=sys.stderr)
         return EXIT_UNAVAILABLE
-    try:
-        with connection:
-            for statement in SESSION_STATEMENTS:
-                connection.execute(statement)
-            count = restore(connection, owner.role, contents, config)
-    except RestoreFailed as failure:
-        return _refused(f"failed {failure.step}")
-    print(f"restored {count}")
-    return 0
+    with connection:
+        return _restored(connection, owner.role, contents, config)
 
 
 def rebuild_command(args: argparse.Namespace) -> int:

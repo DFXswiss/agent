@@ -24,8 +24,9 @@ states the line `Required summary: both `EN:` and `DE:` ...` (`_BOTH_RULE`) requ
 line (`**EN:** text`, `_LABEL`), as well as alone on its line. A missing block - the German one, or the English one with
 its label (`_no_english`) - refuses a new text and Ready, never a merge (`Broken.holds` false). Where the repository
 requires only the summary (no line `Required sections:`), no broken rule of a text holds a merge (`pull_request`). A
-label without its text is a missing block as well (`_missing`, `_no_german`), and a text that is refused for review
-results or misplaced labels names its missing blocks beside that (`_unfilled`), so Ready never passes without them.
+label without words under it is a missing block as well (`_missing`, `_no_german`), and a text that is refused for
+review results, misplaced labels or an unclosed `<details>` names its missing blocks beside that (`_unfilled`), so
+Ready never passes without them.
 
 **Sections of a pull request text** (ADR-702, `sections`): after its summary a pull request text may show the two
 sections `Production impact` and `Depends on` (also headed `Depends on / conflicts with`), in either order, each once
@@ -108,7 +109,6 @@ from __future__ import annotations
 import re
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass, replace
-from itertools import pairwise
 from typing import Any
 
 from agent_cli.a38_review import looks_like_review, mixes_report_and_review
@@ -529,13 +529,15 @@ def _inline_code(line: str, replace: Callable[[str], str]) -> str:
     return "".join(out)
 
 
-def without_code(body: str, *, inline: bool = True, escaped: bool = False) -> str:
+def without_code(body: str, *, inline: bool = True, escaped: bool = False, wordless: str = "code") -> str:
     """`body` with every line of a code block replaced by a line `code` and every inline code span by the word `code`:
     code is text, not markup, and a visible block counts with every line it shows. Code blocks as GitHub renders
     them: a fence of three or more backticks or tildes, closed by a fence of the same character at least as long or
     else open to the end of the text, and an indented block (four spaces or a tab) after a blank line. `inline` false
     keeps inline code: the lane lines of an A38 review comment quote their lane id that way; with `escaped` every `<`
-    inside it becomes `CODE_LT`, so its text stays text (`visible`, `required`)."""
+    inside it becomes `CODE_LT`, so its text stays text (`visible`, `required`). `wordless`: the line put for a
+    fence and for a line of a code block without a word (`_worded`), so an empty block reads as no text
+    (`_unfilled`)."""
     out: list[str] = []
     fence: str | None = None
     indented = False
@@ -545,12 +547,14 @@ def without_code(body: str, *, inline: bool = True, escaped: bool = False) -> st
             closing = _FENCE_CLOSE.match(line)
             if closing and closing.group(1)[0] == fence[0] and len(closing.group(1)) >= len(fence):
                 fence = None
-            out.append("code")
+                out.append(wordless)
+            else:
+                out.append(_code_line(line, wordless))
             continue
         opening = _FENCE_OPEN.match(line)
         if opening:
             fence = opening.group(1)
-            out.append("code")
+            out.append(wordless)
             blank = indented = False
             continue
         if not line.strip():
@@ -560,12 +564,17 @@ def without_code(body: str, *, inline: bool = True, escaped: bool = False) -> st
         indented = _INDENTED.match(line) is not None and (blank or indented)
         blank = False
         if indented:
-            out.append("code")
+            out.append(_code_line(line, wordless))
         elif inline:
             out.append(_inline_code(line, _code))
         else:
             out.append(_inline_code(line, _escaped) if escaped else line)
     return "\n".join(out)
+
+
+def _code_line(line: str, wordless: str) -> str:
+    """The line put for the line `line` of a code block (`without_code`)."""
+    return "code" if wordless == "code" or _worded(_escaped(line)) else wordless
 
 
 def plain(line: str) -> str:
@@ -578,14 +587,16 @@ def plain(line: str) -> str:
     return _EMPHASIS.sub("", text).strip()
 
 
-def visible(body: str, *, hidden: str | None = None, inline: bool = True) -> str | None:
+def visible(body: str, *, hidden: str | None = None, inline: bool = True, wordless: str = "code") -> str | None:
     """What GitHub shows of `body` unfolded; None when a `<details>` tag has no partner. Hidden: HTML comments and the
     content of a closed `<details>`. Shown: everything else, the content of a `<details open>` and the `<summary>` of a
     shown `<details>` (as its own line, `_label`); `<details>`, `<summary>`, `<br>` and `<p>` break the line. Code is
     text (`without_code`), so a tag inside it is no tag. `hidden`: a line put where a closed `<details>` outside any
     other starts. `inline` false keeps the text of inline code with its tags escaped (`without_code`, `CODE_LT`), so the
-    lines are those of the first reading (`required`: an answer that is only inline code)."""
-    text = _sub_tags(_BREAK, "\n", _uncommented(without_code(body, inline=inline, escaped=not inline)))
+    lines are those of the first reading (`required`: an answer that is only inline code). `wordless` as for
+    `without_code`."""
+    bare = without_code(body, inline=inline, escaped=not inline, wordless=wordless)
+    text = _sub_tags(_BREAK, "\n", _uncommented(bare))
     kept: list[str] = []
     shown: list[bool] = []  # per enclosing <details>: True when it is open
     closed = 0  # how many of `shown` are False, so no tag scans the list again (module docstring "Linear time")
@@ -775,7 +786,7 @@ def _labeled(lines: list[str], rule: Rule) -> list[Broken]:
         return [_no_english(rule)]
     stray = any(_LABELED.match(line) for line in lines if line not in (EN, DE))
     if stray or lines[0] != EN or lines.count(EN) != 1 or lines.count(DE) > 1:
-        return [_labels(rule), *_unfilled(lines, rule)]
+        return [_labels(rule)]
     split = lines.index(DE) if DE in lines else len(lines)
     english, german = lines[1:split], lines[split + 1 :]
     found: list[Broken] = []
@@ -792,16 +803,56 @@ def _labeled(lines: list[str], rule: Rule) -> list[Broken]:
     return found
 
 
-def _unfilled(lines: list[str], rule: Rule) -> list[Broken]:
-    """The missing and empty blocks of a summary whose labels are misplaced as well, under a rule that requires both
-    (`rule.both`): a label counts as filled when a line that is no label follows it."""
-    if not rule.both:
-        return []
-    filled = {label for label, line in pairwise(lines) if line not in (EN, DE)}
+def _unfilled(body: str, rule: Rule) -> list[Broken]:
+    """The blocks without words of the pull request text `body`, whose `<details>` are closed, under a rule that
+    requires both (`rule.both`), wherever its labels stand: a block goes from its label to the next label, section or
+    closed `<details>`, and a line of only tags, punctuation, spaces or a placeholder is no text (`_worded`), also
+    inside inline code and a code block."""
+    marked: list[str] = []
+    _scan((visible(body, hidden=_HIDDEN, inline=False, wordless="") or "").splitlines(), rule, marked)
+    labels: set[str] = set()
+    filled: set[str] = set()
+    current = ""
+    for line in marked:
+        if line == _HIDDEN:
+            current = ""
+            continue
+        label = _LABEL.match(line)
+        if label is not None:
+            current = f"{label.group(1)}:"
+            labels.add(current)
+        if current and _worded(label.group(2) if label is not None else line):
+            filled.add(current)
     found = [] if EN in filled else [_missing(rule)]
     if DE not in filled:
-        found.append(_no_german(rule) if DE in lines else _no_block(rule))
+        found.append(_no_german(rule) if DE in labels else _no_block(rule))
     return found
+
+
+def _worded(line: str) -> bool:
+    """True when a person reads a word in `line`: more than tags, character references (`&nbsp;`), the backticks of
+    inline code, the address of a link or an image, the marks the line starts with (`_MARKERS`) and an answer that is
+    no answer (`_PLACEHOLDER`)."""
+    text = _TARGET.sub(r"\1", _TARGET.sub(r"\1", _answer_text(line)))  # twice: an image may be the text of a link
+    text = _REFERENCE.sub(" ", text).replace("`", "").strip()
+    return _PLACEHOLDER.match(_MARKERS.sub("", text)) is None
+
+
+def _above_unclosed(body: str) -> str:
+    """The text above the first `<details>` tag without a partner, for a text that has one (`visible` is None)."""
+    text = _uncommented(without_code(body, inline=False, escaped=True, wordless=""))
+    opened: list[int] = []
+    for tag in _TAG.finditer(text, 0, _upto(text, ">")):
+        if tag.group(2).lower() != "details":
+            continue
+        if not tag.group(1):
+            opened.append(tag.start())
+        elif opened:
+            opened.pop()
+        else:
+            opened = [tag.start()]
+            break
+    return text[: opened[0]] if opened else text
 
 
 def summary(body: str, rule: Rule, *, pull: bool = False, page_line: bool = False) -> list[Broken]:
@@ -809,9 +860,11 @@ def summary(body: str, rule: Rule, *, pull: bool = False, page_line: bool = Fals
     needs the labels of a rule that has them also for one sentence and may show the sections (module docstring); with
     `page_line` (the switch `pull_page_link` is on) the first line of a pull request text that is exactly a page
     address counts for nothing (`unlinked`)."""
-    shown = visible(unlinked(body) if pull and page_line else body, hidden=_HIDDEN)
+    body = unlinked(body) if pull and page_line else body
+    shown = visible(body, hidden=_HIDDEN)
     if shown is None:
-        return [PULL_UNCLOSED if pull else UNCLOSED]
+        blocks = _unfilled(_above_unclosed(body), rule) if pull and rule.both else []
+        return [PULL_UNCLOSED if pull else UNCLOSED, *blocks]
     if pull:
         lines, found = sections(shown.splitlines(), rule)
         lines = _labels_apart(lines) if rule.both else lines
@@ -820,7 +873,10 @@ def summary(body: str, rule: Rule, *, pull: bool = False, page_line: bool = Fals
         lines, found = [line for line in every if line and line != _HIDDEN], []
     if not lines:
         return _once([*found, _missing(rule)])
-    return _once([*found, *_summary(lines, rule, pull=pull)])
+    found = [*found, *_summary(lines, rule, pull=pull)]
+    if pull and rule.both and all(item.holds for item in found):
+        found += _unfilled(body, rule)  # no block is named missing yet
+    return _once(found)
 
 
 def _labels_apart(lines: list[str]) -> list[str]:
@@ -853,13 +909,14 @@ def _summary(lines: list[str], rule: Rule, *, pull: bool) -> list[Broken]:
 def sections(lines: list[str], rule: Rule) -> tuple[list[str], list[Broken]]:
     """The non-blank stripped summary lines of a pull request text's visible `lines` (`_HIDDEN` where a closed
     `<details>` outside any other starts) and the broken rules of its sections (module docstring, ADR-702)."""
-    summary_lines, found, _texts = _scan(lines, rule)
+    summary_lines, found, _texts = _scan(lines, rule, [])
     return summary_lines, found
 
 
-def _scan(lines: list[str], rule: Rule) -> tuple[list[str], list[Broken], dict[str, list[str]]]:
+def _scan(lines: list[str], rule: Rule, marked: list[str]) -> tuple[list[str], list[Broken], dict[str, list[str]]]:
     """`sections`, and the visible lines of each section that is shown (the text after the `:` of its heading line
-    first, when there is one)."""
+    first, when there is one). `marked` takes the summary lines with `_HIDDEN` where a section or a closed
+    `<details>` ends a block of the summary (`_unfilled`)."""
     summary_lines: list[str] = []
     texts: dict[str, list[str]] = {}
     counted: dict[str, int] = {}
@@ -876,6 +933,7 @@ def _scan(lines: list[str], rule: Rule) -> tuple[list[str], list[Broken], dict[s
         block = _block(line, block_above, line_above)
         if line == _HIDDEN:
             current, above, block, last = None, "", "", ""
+            marked.append(_HIDDEN)
             continue
         if not line:
             continue
@@ -890,6 +948,7 @@ def _scan(lines: list[str], rule: Rule) -> tuple[list[str], list[Broken], dict[s
             counted[name] = counted.get(name, 0) + (sentences([rest]) if rest else 0)
             texts.setdefault(name, []).extend([rest] if rest else [])
             current = name
+            marked.append(_HIDDEN)
             if not (_HEADING.match(line) or _HTML_HEADING.match(line)):
                 block = _START
         elif block_above == _START and _UNDERLINE.match(line):
@@ -904,6 +963,7 @@ def _scan(lines: list[str], rule: Rule) -> tuple[list[str], list[Broken], dict[s
             texts[current].append(raw.rstrip())  # with its indent: a required line's answer may be its sub-item
         else:
             summary_lines.append(line)
+            marked.append(line)
     if early and summary_lines:
         found.append(_after_sections(rule))
     found += [_section_too_long(name, count) for name, count in counted.items() if count > SECTION_LIMIT]
@@ -1237,7 +1297,7 @@ def required(
     shown = visible(body, hidden=_HIDDEN)
     if shown is None:
         return []  # `details_unclosed` (`summary`)
-    _lines, _found, texts = _scan(shown.splitlines(), rule)
+    _lines, _found, texts = _scan(shown.splitlines(), rule, [])
     impact = texts.get(PRODUCTION_IMPACT)
     docs = impact is not None and len(impact) == 1 and DOCS_ONLY.match(_text(impact[0])) is not None
     # the lines of the shown sections; the docs-only line stands for the lines of `Production impact`, and a
@@ -1250,7 +1310,7 @@ def required(
     # the same sections with the text of inline code kept and its tags escaped (`CODE_LT`): an answer that is only
     # inline code is judged on its text, and a tag in code anywhere cannot make this reading fail or shift its lines
     coded = visible(body, hidden=_HIDDEN, inline=False)
-    raw = _scan(coded.splitlines(), rule)[2] if coded is not None else {}
+    raw = _scan(coded.splitlines(), rule, [])[2] if coded is not None else {}
     if markdown_only:
         return [*([] if docs else [_docs_only(rule, markdown_only=True)]), *unanswered(answered, rule, raw)]
     found: list[Broken] = []
@@ -1268,6 +1328,12 @@ _PLACEHOLDER = re.compile(r"^(?:todo|tbd|tba|n/?a)?[\W_]*$", re.IGNORECASE)
 """An answer that is no answer: nothing (also what is left of an HTML comment, the template's placeholder), only
 punctuation (`-`, `...`, `?`), `TODO`, `TBD`, `TBA` or `n/a`. One run of punctuation, never two in a row, which split
 a long run in every way before they failed (quadratic time)."""
+_REFERENCE = re.compile(r"&(?:#[xX]?[0-9a-fA-F]{1,7}|[A-Za-z][A-Za-z0-9]{1,31});")
+"""An HTML character reference (`&nbsp;`, `&#160;`): alone it is no word (`_worded`)."""
+_TARGET = re.compile(r"!?\[([^\[\]]*)\]\([^()]*(?:\([^()]*\)[^()]*)*\)")
+"""A link or an image with its address, which nobody sees; its text is group 1 (`_worded`)."""
+_MARKERS = re.compile(r"^(?:(?:[-+>]|#{1,6}|\d{1,9}[.)]|\[[ xX]\])(?:\s+|$))+")
+"""The marks a line starts with: list items, block quotes, headings and check boxes, also nested (`_worded`)."""
 _NONE = re.compile(
     r"^[\W_]*(?:none|nope|nothing|nobody|no|nein|keiner|keine?|nichts|not\s+applicable|not\s+needed)(?![^\W_])",
     re.IGNORECASE,

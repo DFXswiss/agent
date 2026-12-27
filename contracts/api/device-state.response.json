@@ -283,6 +283,11 @@
           "const": true,
           "description": "FLEET-ASSIGNMENT: this hub takes the assignment of a work VM (role, image, executing, the check of a CI VM) in its workvm metric samples; the runner names assignment only while the device state carries this field, so a newer runner never sends a field an older hub refuses"
         },
+        "report_job_disk": {
+          "type": "boolean",
+          "const": true,
+          "description": "JOB-DISK: this hub takes the disk record of a job in the item job_memory; the runner asks its work VMs for it and names disk only while the device state carries this field, so a newer runner never sends a field an older hub refuses"
+        },
         "review2_models": {
           "type": "object",
           "maxProperties": 64,
@@ -1349,7 +1354,7 @@
             "api": {
               "type": "integer",
               "minimum": 1,
-              "description": "subscriptions interface version; KOR-69 sends 1, KOR-75 sends 2 (the hub accepts usage.subscription_id, ADR-103), HOT-39 sends 3 (the hub accepts quota.account_ref, ADR-081 section 8), SUB-NEED sends 4 (the hub accepts quota.need, 05-runner.md section 10.6a), SUB-RELEASE-ORGS sends 5 (every row of shared carries orgs, ADR-788), ADR-818 sends 6 (the hub decides the model access of every session: sessions[].access, child_access of a registration answer, and it accepts the outbox items access_observation and access_refused and child_model of a registration), the owner decision of 2026-12-14 sends 7 (the hub accepts the renewal write of an owner's openai_subscription without a request, PUT /v1/device/credentials/{owner}/openai_subscription with renewal true, from the device it names for the owner in quota_poll_owners; a runner renews such a login only towards such a hub), and 8 (the hub accepts quota.family, the readings of an owner's own openai_subscription login kept under the family's own key; a runner reads that login's quota only towards such a hub), and 9 (ADR-1882 as amended on 2026-12-24: the hub lists an organization's openai_subscription records with kind of GET /v1/device/subscriptions, takes the renewal of a further one by its ID and keeps the quota.need of each; a runner lists, renews and reports them by ID only towards such a hub); 7, 8 and 9 only while the feature multi_agent is on, else 6"
+              "description": "subscriptions interface version; KOR-69 sends 1, KOR-75 sends 2 (the hub accepts usage.subscription_id, ADR-103), HOT-39 sends 3 (the hub accepts quota.account_ref, ADR-081 section 8), SUB-NEED sends 4 (the hub accepts quota.need, 05-runner.md section 10.6a), SUB-RELEASE-ORGS sends 5 (every row of shared carries orgs, ADR-788), ADR-818 sends 6 (the hub decides the model access of every session: sessions[].access, child_access of a registration answer, and it accepts the outbox items access_observation and access_refused and child_model of a registration), the owner decision of 2026-12-14 sends 7 (the hub accepts the renewal write of an owner's openai_subscription without a request, PUT /v1/device/credentials/{owner}/openai_subscription with renewal true, from the device it names for the owner in quota_poll_owners; a runner renews such a login only towards such a hub), and 8 (the hub accepts quota.family, the readings of an owner's own openai_subscription login kept under the family's own key; a runner reads that login's quota only towards such a hub), and 9 (ADR-1882 as amended on 2026-12-24: the hub lists an organization's openai_subscription records with kind of GET /v1/device/subscriptions, takes the renewal of a further one by its ID and keeps the quota.need of each; a runner lists, renews and reports them by ID only towards such a hub), and 10 (ADR-1882, amendment of 2026-12-27: the hub accepts quota.family together with quota.subscription_id, the reading of exactly that openai_subscription record of the owner; a runner names the record only towards such a hub); 7 to 10 only while the feature multi_agent is on, else 6"
             },
             "duplicates": {
               "type": "array",
@@ -1593,7 +1598,7 @@
             "api": {
               "type": "integer",
               "minimum": 1,
-              "description": "limits interface version; 2 (ADR-983): the hub also takes label_ci in an operation registration and refuses the types that set labels without it; 3 (ADR-1145): the hub also takes review_once in an operation registration and refuses the types that can write a review comment without it, only from a device that announced the feature review.once (ADR-1145 as amended 2026-12-15); 4 (ADR-1259): the hub also takes dispatch_pull in a registration of github.workflow_dispatch, decides from its own links of the task whether the branch belongs to one of its pull requests and answers the tag it matched; 5 (ADR-695 addendum of 2026-12-14): the hub names the release branches (release_bases, release_heads), takes merge_release in a registration of github.merge and refuses one without it; 6 (ADR-538 section 4b point 1): the hub takes the hand-over of a registration (handover, boot_key, boot_sig), routes only such a registration to a central executor, to the executor its newest route of the pre-check names, and refuses one it cannot route with params_lost; 7 (ADR-1145 as amended 2026-12-19): the hub also takes the optional model of a second run and of each posted review in review_once, and a second run of another known model is no repetition; 10 (pull-request-records.md, switch task_todos): the hub also takes task_todo in a registration of task.complete and answers todo with the refusal while the task has open to-dos; 11 (PR-2279): the hub also takes pull_page in a registration of github.create_pull_request and github.update_pull_request and answers the address of the pull request's page without its number while its switch pull_page_link is on; 12 (pull-request-records.md, switch pull_records): the hub also takes review_record in a registration of review.verdict and stores the review record or refuses it with its reason; 13 (pull-request-records.md, the kinds of record behind a switch of their own): the hub also takes local_ci_record in a registration of github.comment of a local CI report while local_ci_record of these limits is true, and stores the local CI record or names why it stored none; it also takes notice_record in a registration of github.update_issue and github.update_pull_request and stores the session's notice record or refuses it with its reason; it also takes visual_record in a registration of review.verdict and visual_comment in one of github.comment that carries a visual review record, stores the visual review record while pull_records and pull_records_visual_review are on and, while records_decide and pull_records_visual_review are on, answers decides and refuses the visual review comment; 14 (pull-request-records.md, Shapes): the hub also takes the optional automerge_class in review_record, the auto-merge class the review confirms, and stores it with the review record"
+              "description": "limits interface version; 2 (ADR-983): the hub also takes label_ci in an operation registration and refuses the types that set labels without it; 3 (ADR-1145): the hub also takes review_once in an operation registration and refuses the types that can write a review comment without it, only from a device that announced the feature review.once (ADR-1145 as amended 2026-12-15); 4 (ADR-1259): the hub also takes dispatch_pull in a registration of github.workflow_dispatch, decides from its own links of the task whether the branch belongs to one of its pull requests and answers the tag it matched; 5 (ADR-695 addendum of 2026-12-14): the hub names the release branches (release_bases, release_heads), takes merge_release in a registration of github.merge and refuses one without it; 6 (ADR-538 section 4b point 1): the hub takes the hand-over of a registration (handover, boot_key, boot_sig), routes only such a registration to a central executor, to the executor its newest route of the pre-check names, and refuses one it cannot route with params_lost; 7 (ADR-1145 as amended 2026-12-19): the hub also takes the optional model of a second run and of each posted review in review_once, and a second run of another known model is no repetition; 10 (pull-request-records.md, switch task_todos): the hub also takes task_todo in a registration of task.complete and answers todo with the refusal while the task has open to-dos; 11 (PR-2279): the hub also takes pull_page in a registration of github.create_pull_request and github.update_pull_request and answers the address of the pull request's page without its number while its switch pull_page_link is on; 12 (pull-request-records.md, switch pull_records): the hub also takes review_record in a registration of review.verdict and stores the review record or refuses it with its reason; 13 (pull-request-records.md, the kinds of record behind a switch of their own): the hub also takes local_ci_record in a registration of github.comment of a local CI report while local_ci_record of these limits is true, and stores the local CI record or names why it stored none; it also takes notice_record in a registration of github.update_issue and github.update_pull_request and stores the session's notice record or refuses it with its reason; it also takes visual_record in a registration of review.verdict and visual_comment in one of github.comment that carries a visual review record, stores the visual review record while pull_records and pull_records_visual_review are on and, while records_decide and pull_records_visual_review are on, answers decides and refuses the visual review comment; 14 (pull-request-records.md, Shapes): the hub also takes the optional automerge_class in review_record, the auto-merge class the review confirms, and stores it with the review record; 15 (ADR-2925): the hub also takes pull_note of pull.note and pull.note_list and plain_comment of a github.comment, and refuses such a comment with note_instead on a pull request of a listed and coordinated core repository"
             },
             "subagent_max_depth": {
               "$ref": "../common.json#/$defs/count"
@@ -1685,7 +1690,7 @@
             },
             "review2_after": {
               "type": "array",
-              "description": "ADR-1153, amendments of 2026-12-24 and 2026-12-27: the repositories (in lower case) and bases whose Review 2 follows the hub's merge, named only while hub_self_merge is true (empty while it is false); the device's approval gate holds no merge of such a pull request on a Review 2 that is not there yet, but one with a merge blocker holds it. Absent (an older hub): none",
+              "description": "ADR-1153, amendments of 2026-12-24, 2026-12-26 and 2026-12-27: the repositories (in lower case) and bases whose Review 2 follows the hub's merge of every pull request, by the organization's setting as it is now, named only to a device of that organization and only while hub_self_merge is true (else empty); a rule for the pull requests of admins alone is not named, the device asks per pull request (follows of device-core-reviews.request.json); the device's approval gate holds no merge of such a pull request on a Review 2 that is not there yet, but one with a merge blocker holds it. Absent (an older hub): none",
               "maxItems": 100,
               "items": {
                 "type": "object",
@@ -3496,6 +3501,39 @@
             ],
             "additionalProperties": false
           }
+        },
+        "vm_images": {
+          "type": "object",
+          "description": "ML-05 part 2 step 1 (ADR-2020 D-2020-8, ADR-538 section 4c): the same three parts GET /v1/device/images answers, built by the same store function (agent_hub.images.store.device_view, agent_hub.images.device_state), so the hub alone decides what a device builds, uploads and keeps - images: the current and previous image of each kind with its address while its executor serves images and the newest retired ones the device may delete; builds: the image builds placed on the device, each with its attempt (placements) and its executor's archive channel (one that has not started only while the device still takes builds); stores: while the device serves images itself (a valid central certificate, central.images announced, online, a usable channel), the builds whose image it keeps. Only while the switch central_images is on, to a platform device that announced vm.image_build or central.images; absent for every other device, whose answer is the one without this field",
+          "properties": {
+            "images": {
+              "type": "array",
+              "items": {
+                "$ref": "device-images.response.json#/$defs/image"
+              },
+              "maxItems": 20
+            },
+            "builds": {
+              "type": "array",
+              "items": {
+                "$ref": "device-images.response.json#/$defs/build"
+              },
+              "maxItems": 256
+            },
+            "stores": {
+              "type": "array",
+              "items": {
+                "$ref": "device-images.response.json#/$defs/store"
+              },
+              "maxItems": 256
+            }
+          },
+          "required": [
+            "images",
+            "builds",
+            "stores"
+          ],
+          "additionalProperties": false
         }
       },
       "required": [

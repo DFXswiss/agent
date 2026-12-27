@@ -22,7 +22,7 @@ task, the row of this table (`agent_hub.operations.review_records` holds the row
 The device's read of the review facts of a head (`agent_hub.pulls.device_reviews`, while `records_decide` is on as
 well) reads for a device of exactly one organization, the one its asking task works in: `LISTED` (one probe of
 `core_repo_listed_name`), `BY_NUMBER` (one probe of `pull_record_pull_key`) or `BY_HEAD` (one range of
-`pull_record_pull_head`), then `REVIEWS` (at most two rows of `pull_record_outside_review`). A device of several
+`pull_record_pull_head`), then `REVIEWS` (at most two rows by the head's records). A device of several
 organizations - a pool device, whose CI controller asks for the pull request, not for a task - reads in one statement
 the rows of all of them (`SEVERAL_BY_NUMBER`, `SEVERAL_BY_HEAD`, `kept_by_one`): they decide only while they all belong
 to one organization and none of the device's organizations lists the repository; else the comments decide, as before.
@@ -38,6 +38,7 @@ from uuid import UUID
 
 from agent_hub.crypto.ids import uuid7
 from agent_hub.features import PULL_RECORDS, PULL_RECORDS_ALL_REPOSITORIES
+from agent_hub.records import lists
 
 NOTED = frozenset({"created", "adopted", "pushed", "rebased"})
 """The involvement roles whose new row names the head of a pull request outside the core repositories (module
@@ -79,11 +80,22 @@ BY_HEAD: LiteralString = (
 """The rows of the repository of the organization whose head is the given one (one range of `pull_record_pull_head`,
 migration `20261224090004_pull_record_pull_head`), cut at the given number of rows."""
 REVIEWS: LiteralString = (
-    "SELECT run, blockers, models, at FROM hub.pull_record WHERE pull_id = %s AND head_sha = %s AND run IN (1, 2)"
-    " AND kind = 'review'"
+    "SELECT x.run, x.blockers, x.models, x.at FROM hub.pull_record x WHERE x.pull_id = %s AND x.head_sha = %s"
+    " AND x.run IN (1, 2) AND " + lists.DECIDING_OUTSIDE
 )
-"""The review records of the row at a head: at most one per run (unique index `pull_record_outside_review`), so at most
-two rows."""
+"""The review records that decide for the row at a head (`lists.DECIDING_OUTSIDE`): at most one per run, that of the
+head itself or the one carried over to it (ADR-2930), so at most two rows."""
+_BLOCKERS: LiteralString = (
+    "COALESCE((SELECT r.blockers FROM hub.pull_record r WHERE r.pull_id = p.id AND r.head_sha = p.head_sha"
+    " AND r.kind = 'review' AND r.run = {run}), (SELECT r.blockers FROM hub.pull_record r WHERE r.pull_id = p.id"
+    " AND r.head_sha = p.head_sha AND r.kind = 'carried_review' AND r.run = {run}))"
+)
+BLOCKERS_1: LiteralString = _BLOCKERS.replace("{run}", "1")
+BLOCKERS_2: LiteralString = _BLOCKERS.replace("{run}", "2")
+"""The merge blockers of the Review 1 and Review 2 that decide for a row `p` of `hub.pull_record_pull` at its head: the
+review of the head itself, else the one carried over to it (ADR-2930); null without either. Each is one probe of
+`pull_record_outside_review` and at most one of `pull_record_outside_carried`. Ready (`outside_ready`) and the merge
+(`outside_merge`) read both here."""
 _UNLISTED: LiteralString = (
     " AND NOT EXISTS (SELECT 1 FROM hub.core_repo r WHERE r.org_id = ANY(%(orgs)s) AND r.full_name = %(name)s"
     " AND r.unlisted_at IS NULL) LIMIT %(same)s"

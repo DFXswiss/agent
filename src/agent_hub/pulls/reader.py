@@ -32,10 +32,12 @@ pass at a time. A pass:
    holds due: a pull request in full (all pages of its comments and checks), written by
    `store.write_pull`; a repository or a branch by a reconciliation of the repository. GitHub's merge state
    `UNKNOWN` is read again after 2, 4, 8, 16 and 30 seconds and then every 30 seconds (reason `mergeable`);
-   After it the pass reads the lists of test runs and response times whose blob ID a reconciliation named as another
-   one than the hub holds (`agent_hub.pulls.lists`, ADR-2784): one query per repository for all of them, at most every
-   `LISTS_SECONDS`, also across a restart. A failure of that read is logged alone; the next reconciliation names the
-   files again, and until they are read the stored rows stay and `hub.core_list` says that a newer file waits;
+   After it the pass carries the reviews over to heads that only took the base branch in
+   (`agent_hub.pulls.review_carry.judge_due`, ADR-2930), before the builds that read the reviews. Then the pass reads
+   the lists of test runs and response times whose blob ID a reconciliation named as another one than the hub holds
+   (`agent_hub.pulls.lists`, ADR-2784): one query per repository for all of them, at most every `LISTS_SECONDS`, also
+   across a restart. A failure of that read is logged alone; the next reconciliation names the files again, and until
+   they are read the stored rows stay and `hub.core_list` says that a newer file waits;
 4. builds the facts of auto-merge of the due pull requests (`agent_hub.automerge.hubfacts.build_due`, ADR-1316 P5:
    after the reader wrote a pull request again, its head moved, or the build aged; up to `hubfacts.PER_PASS`, the
    changes first, `hubfacts.CONCURRENT` at once; the ones a merge waits for are built by the job `pulls.ready` beside
@@ -197,6 +199,10 @@ class Reader:
             with transaction(context.pool) as connection:
                 readable = [repo for repo in store.listed(connection) if self.permitted(repo)]
             await self._read_queue(context, {repo.id: repo for repo in readable}, changed)
+            # the reviews of heads that only took the base branch in (ADR-2930), before the builds that read the reviews
+            from agent_hub.pulls import review_carry  # noqa: PLC0415 - the records import the pulls area
+
+            changed |= await review_carry.judge_due(context, self.app, [repo.id for repo in readable])
             await self._read_lists(context, readable, changed)
             # the facts of auto-merge after the reader's own reads, on its loop and budget (ADR-1316 P5)
             await hubfacts.build_due(context, self.app, {repo.id: repo.org_id for repo in readable})
@@ -210,6 +216,9 @@ class Reader:
             # `pull_records_outside_hub`, `agent_hub.records.outside_read`); off, it reads nothing
             from agent_hub.records import outside_merge, outside_read  # noqa: PLC0415 - they import auto-merge's rules
 
+            # the reviews of their heads that only took the base branch in (ADR-2930), before what reads the reviews; no
+            # condition of it is the switch of the hub's own Ready and merge there
+            await review_carry.judge_outside(context, self._outside(context), self.scope)
             await outside_read.read_due(context, self._outside(context), self.scope)
             # and the facts of auto-merge of those ready for the hub's merge (`agent_hub.records.outside_merge`)
             await outside_merge.build_due(context, self._outside(context), self.scope)
@@ -225,13 +234,15 @@ class Reader:
 
     def _outside(self, context: Any) -> GitHubApp | None:
         """The client of the read outside the core repositories (`github_access.client_for` with `outside`), made on
-        the first pass that needs it while the hub acts for them; None while it is off or without a client. It shares
+        the first pass that needs it while the hub acts for them or carries reviews over there
+        (`review_carry.outside_on`); None without either or without a client. It shares
         the reader's rate guard (`GitHubApp.guard`): both read with the one installation and its one budget, so a hold
         of either holds both and the reader's state names it. The guard is tied on every pass, so a client made before
         the reader's own still takes its guard once that exists (a hint of Review 2 of #2549)."""
+        from agent_hub.pulls import review_carry  # noqa: PLC0415 - the records import the pulls area
         from agent_hub.records import outside_read  # noqa: PLC0415 - it imports auto-merge's rules
 
-        if self.outside is None and outside_read.acting_in(context):
+        if self.outside is None and (outside_read.acting_in(context) or review_carry.outside_on(context)):
             self.outside = github_access.client_for(context.config, outside=True)
         if self.outside is not None and self.app is not None:
             self.outside.guard = self.app.guard
@@ -315,19 +326,21 @@ class Reader:
 
     def _failed(self, context: Any, repo: store.Repo, error: GitHubAppError) -> None:
         """Record the failed read (`store.set_read_failure`, ADR-1316 P5): the code, status and message of GitHub's
-        answer, and the remaining points and reset of the guard of the repository's installation (`_guard_on`) - the
-        time a rate limit names, else the window's."""
-        guard = self._guard_on(repo)
-        reset = error.reset_at if error.reset_at is not None else guard.reset_at
+        answer, and the remaining points and reset of the guard of the repository's installation (`_guard_on`), of the
+        tightest live window of its two quotas (`RateGuard.tightest`) - the time a rate limit names, else the
+        window's."""
+        now = context.clock()
+        reading = self._guard_on(repo).tightest(now.timestamp())
+        reset = error.reset_at if error.reset_at is not None else reading.reset_at
         failure = store.Failure(
             code=error.code,
             status=error.status,
             message=error.message,
-            remaining=guard.remaining,
+            remaining=reading.remaining,
             reset_at=None if reset is None else datetime.fromtimestamp(reset, UTC),
         )
         with transaction(context.pool) as connection:
-            store.set_read_failure(connection, repo, failure, context.clock())
+            store.set_read_failure(connection, repo, failure, now)
         metrics.READ_FAILURES.count(error.code)  # after the record, which is the durable one
 
     async def reconcile(self, context: Any, repo: store.Repo) -> bool:
@@ -346,6 +359,7 @@ class Reader:
         branches = {f"branch{index}": f"refs/heads/{branch}" for index, branch in enumerate(repo.branches)}
         files = lists.specs(repo.full_name, repo.branches)
         branches |= {f"list{index}": spec.expression for index, spec in enumerate(files)}
+        branches |= {f"entries{index}": spec.entries for index, spec in enumerate(files)}
         seen: set[int] = set()
         queued: set[Key] = set()
         cursor: str | None = None
@@ -417,8 +431,12 @@ class Reader:
             for branch in page.branches:
                 changed = store.write_branch(connection, repo, branch, now) or changed
             files = lists.specs(repo.full_name, repo.branches)
-            named = {files[index]: sha for index, sha in page.lists.items()}
+            objects = {
+                files[index]: (blob, page.entries[index]) for index, blob in page.lists.items() if index in page.entries
+            }
+            named = {file: lists.identity(*found) for file, found in objects.items()}
             seen, wanted = lists.see(connection, repo, files, named, now)
+            wanted = tuple(lists.Wanted(item.spec, item.sha, *objects[item.spec]) for item in wanted)
         for file in files:
             if file not in named:
                 LOG.warning("pulls.read lists repo=%s %s of %s: GitHub failed", repo.id, file.list, file.branch)
@@ -452,18 +470,20 @@ class Reader:
         the repository (its next reconciliation keeps that read error)."""
         assert self.app is not None
         owner, name = _owner_name(repo)
-        blobs = {f"list{index}": item.sha for index, item in enumerate(wanted)}
-        answer = await self.app.graphql(lists_query(len(wanted)), variables(owner, name, **blobs))
+        objects = {f"list{index}": item.blob or item.sha for index, item in enumerate(wanted)}
+        folders = {index: item.tree for index, item in enumerate(wanted) if item.tree is not None}
+        objects |= {f"entries{index}": tree for index, tree in folders.items()}
+        answer = await self.app.graphql(lists_query(len(wanted), folders), variables(owner, name, **objects))
         if repository_error(answer) is not None:
             return False
-        for item, found in zip(wanted, parse_lists(answer, len(wanted)), strict=True):
+        for item, found in zip(wanted, parse_lists(answer, len(wanted), folders), strict=True):
             if found is None:
                 LOG.warning("pulls.read lists repo=%s %s of %s: no blob", repo.id, item.spec.list, item.spec.branch)
                 continue
             try:
                 if found.text is None or found.cut:
                     raise lists.ListUnreadable("too_large" if found.cut else "unreadable")
-                rows = lists.parse(item.spec.list, found.text)
+                rows = lists.parse(item.spec.list, lists.texts(item.spec.list, found.text, found.entries))
             except lists.ListUnreadable as error:
                 LOG.warning("pulls.read lists repo=%s %s of %s: %s", repo.id, item.spec.list, item.spec.branch, error)
                 with transaction(context.pool) as connection:

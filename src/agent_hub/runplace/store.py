@@ -60,7 +60,7 @@ from agent_hub.crypto import ids
 from agent_hub.crypto.encoding import format_time
 from agent_hub.db import kept
 from agent_hub.db.kept import Read
-from agent_hub.device.features import RUN_PLACED
+from agent_hub.device.features import RUN_PLACED, announced
 from agent_hub.errors import HubError
 
 Connection = Any
@@ -216,6 +216,17 @@ LIVE_OPERATION = ("accepted", "executing")
 """The states of a `test.run` operation whose run may be placed (`check_operation`)."""
 Ask = tuple[tuple[str, ...], int]
 """The model access a run asked for: its models and its token limit (`agent_hub.runplace.relay`)."""
+ASK_SQL = (
+    "(SELECT pg_catalog.jsonb_build_object('models', a.models, 'max_tokens', a.max_tokens)"
+    " FROM hub.run_relay_ask a WHERE a.operation_id = w.operation_id)"
+)
+"""The model access bound to the operation of the ticket `w`, as a column of the statement that reads the ticket
+(`ask_of`): one probe of the primary key, null for a ticket without an operation."""
+
+
+def ask_of(found: dict[str, Any] | None) -> Ask | None:
+    """What a statement found with `ASK_SQL`; None while nothing is bound."""
+    return None if found is None else (tuple(found["models"]), int(found["max_tokens"]))
 
 
 def check_operation(
@@ -228,7 +239,7 @@ def check_operation(
     cpus: int,
     key: tuple[Any, ...],
     ask: Ask | None,
-) -> Ask | None:
+) -> None:
     """The operation a run ticket names, before anything is placed or a duplicate is answered: a `test.run` of the
     authenticated session and its task, registered by the asking device, accepted or executing; else `404 not_found`
     (nothing about another session's operation is told). Its cores are bound for good to the first ticket that named
@@ -236,8 +247,8 @@ def check_operation(
     read the operation's parameters (they are sealed for the task, rule E-62), so the cores the first ticket names are
     the size every later ticket must repeat. The model access is bound the same way (ADR-2970,
     `agent_hub.runplace.relay.bind`): `ask` is what the request names, and it must be the bound one; once another ticket
-    named the operation, that also holds for none, so no later ticket brings model access to a run that asked for none.
-    Answers what is bound, None while nothing is. Two statements over primary and partial indexes."""
+    named the operation, that also holds for none, so no later ticket brings model access to a run that asked for none
+    (`check_bound`). Two statements over primary and partial indexes."""
     row = connection.execute(
         "SELECT o.session_id, o.task_id, o.device_id, o.type, o.state, a.models, a.max_tokens FROM hub.operation o"
         " LEFT JOIN hub.run_relay_ask a ON a.operation_id = o.id WHERE o.id = %s",
@@ -252,17 +263,39 @@ def check_operation(
         or row[4] not in LIVE_OPERATION
     ):
         raise HubError("not_found")
+    if row[5] is not None and (tuple(row[5]), int(row[6])) != ask:
+        raise HubError("id_conflict")
+    check_bound(connection, operation_id, session_id=session_id, cpus=cpus, key=key, ask=ask)
+
+
+def check_bound(
+    connection: Connection,
+    operation_id: UUID,
+    *,
+    session_id: UUID,
+    cpus: int,
+    key: tuple[Any, ...],
+    ask: Ask | None,
+) -> None:
+    """`409 id_conflict` when another ticket than `key` bound the operation to other cores, another session or another
+    model access than `ask`, none included (`check_operation`). A new ticket is checked again right before its row is
+    written, once no other request can write the operation's first ticket (`agent_hub.capacity.starts.opened`). One
+    statement over the index of the tickets' operations."""
     other = connection.execute(
-        "SELECT cpus, session_id FROM hub.work_start WHERE operation_id = %s"
-        " AND NOT (session_id = %s AND ticket = %s AND caller = %s AND kind = %s) ORDER BY seq LIMIT 1",
+        f"SELECT w.cpus, w.session_id, {ASK_SQL} FROM hub.work_start w WHERE w.operation_id = %s"
+        " AND NOT (w.session_id = %s AND w.ticket = %s AND w.caller = %s AND w.kind = %s) ORDER BY w.seq LIMIT 1",
         (operation_id, *key),
     ).fetchone()
-    if other is not None and (other[0] != cpus or other[1] != session_id):
+    if other is not None and (other[0] != cpus or other[1] != session_id or ask_of(other[2]) != ask):
         raise HubError("id_conflict")
-    bound = None if row[5] is None else (tuple(row[5]), int(row[6]))
-    if ask != bound and (bound is not None or other is not None):
-        raise HubError("id_conflict")
-    return bound
+
+
+CARRIED_SQL = (
+    "EXISTS (SELECT 1 FROM hub.run_placement o WHERE o.operation_id = w.operation_id AND o.work_start <> w.seq"
+    " AND (o.state IN ('placed', 'accepted', 'running') OR o.started_at IS NOT NULL))"
+)
+"""Whether another ticket carries the operation of the run ticket `w` (`of_operation`): two probes of the unique
+indexes of the operation's attempts, as a column of the statement that reads the ticket."""
 
 
 def of_operation(connection: Connection, operation_id: UUID, work_start: int) -> dict[str, Any] | None:
@@ -288,10 +321,11 @@ def of_operation(connection: Connection, operation_id: UUID, work_start: int) ->
     }
 
 
-def live(connection: Connection, work_start: int) -> Attempt | None:
-    """The ticket's live attempt, locked (`FOR UPDATE`), None without one."""
+def live(connection: Connection, work_start: int, *, locked: bool = True) -> Attempt | None:
+    """The ticket's live attempt, locked (`FOR UPDATE`) unless `locked` is false, None without one."""
     row = connection.execute(
-        f"SELECT {_COLUMNS} FROM hub.run_placement WHERE work_start = %s AND state = ANY(%s) FOR UPDATE",
+        f"SELECT {_COLUMNS} FROM hub.run_placement WHERE work_start = %s AND state = ANY(%s)"
+        f"{' FOR UPDATE' if locked else ''}",
         (work_start, list(LIVE)),
     ).fetchone()
     return None if row is None else _attempt(row)
@@ -371,16 +405,29 @@ def answer(attempt: Attempt) -> dict[str, Any]:
     }
 
 
+def of_id(connection: Connection, attempt_id: UUID) -> Attempt:
+    """The attempt `attempt_id`, which the caller found already, read without a lock (one statement by primary key)."""
+    row = connection.execute(f"SELECT {_COLUMNS} FROM hub.run_placement WHERE id = %s", (attempt_id,)).fetchone()
+    assert row is not None  # an attempt's row stays
+    return _attempt(row)
+
+
+def overdue(attempt: Attempt, now: datetime) -> str | None:
+    """Why the live attempt is over at `now` and only waits to be settled (`settle`): its workspace did not arrive in
+    `TRANSFER_WINDOW`, or its lease ran out. None while it stands. No statement."""
+    if attempt.state == "accepted" and attempt.accepted_at is not None and attempt.accepted_at <= now - TRANSFER_WINDOW:
+        return REASON_TRANSFER
+    return REASON_LOST if lapsed(attempt.expires_at, now) else None
+
+
 def settle(connection: Connection, attempt: Attempt, now: datetime) -> Attempt | None:
     """The ticket's live attempt as it stands at `now`: one whose lease ran out before its start ends `lost` and its
     grant goes back (None: place it again); one that ran out while running ends `lost` and the ticket closes (the
     command may have run: never again). Returns the attempt while it lives."""
-    stuck = (
-        attempt.state == "accepted" and attempt.accepted_at is not None and attempt.accepted_at <= now - TRANSFER_WINDOW
-    )
-    if not lapsed(attempt.expires_at, now) and not stuck:
+    reason = overdue(attempt, now)
+    if reason is None:
         return attempt
-    _end(connection, attempt.id, "lost", REASON_TRANSFER if stuck else REASON_LOST, now=now)
+    _end(connection, attempt.id, "lost", reason, now=now)
     if attempt.state == "running":
         connection.execute(
             "UPDATE hub.work_start SET closed_at = %s, target = NULL WHERE seq = %s AND closed_at IS NULL",
@@ -736,23 +783,22 @@ def orders_read(device: UUID) -> Read:
     """The read of `announced_orders`."""
     return Read(
         "SELECT p.id, p.operation_id, p.session_id, p.task_id, t.org_id, t.wg_id, p.source, p.cpus, p.state,"
-        " p.expires_at FROM hub.device d LEFT JOIN (hub.run_placement p JOIN hub.task t ON t.id = p.task_id)"
-        " ON p.target = d.id AND p.state IN ('placed', 'accepted', 'running')"  # the predicate of the partial index
-        " WHERE d.id = %s AND %s = ANY(d.features) ORDER BY p.created_at, p.id",
-        (device, RUN_PLACED),
+        " p.expires_at FROM hub.run_placement p JOIN hub.task t ON t.id = p.task_id"
+        " WHERE p.target = %s AND p.state IN ('placed', 'accepted', 'running')"  # the predicate of the partial index
+        " ORDER BY p.created_at, p.id",
+        (device,),
     )
 
 
 def announced_orders(connection: Connection, device: UUID) -> list[dict[str, Any]] | None:
     """`run_placements` of the device's desired state, None for a device that did not announce `run.placed`: its live
     attempts with what it needs to carry one out - the source to fetch from and seal to, the session and task the VM is
-    billed to, the cores; never the command, the workspace or a credential (those come sealed from the source). One
-    statement: the device by its primary key, its live attempts by `run_placement_target`
+    billed to, the cores; never the command, the workspace or a credential (those come sealed from the source). The
+    feature comes from the row the device state keeps, the live attempts by `run_placement_target`
     (`agent_hub.runplace.device_state`)."""
-    rows = kept.rows(connection, orders_read(device))
-    if not rows:
+    if not announced(connection, device, RUN_PLACED):
         return None
-    return [_order(row) for row in rows if row[0] is not None]
+    return [_order(row) for row in kept.rows(connection, orders_read(device))]
 
 
 def _order(row: Sequence[Any]) -> dict[str, Any]:

@@ -51,6 +51,8 @@ import { agentUser } from './agent-author';
 export const PAGE = 50;
 export const PULL = 100;
 export const REQUESTS = 20;
+/** The mutes of one page (the hub's most, 14-community.md section 4.1). */
+export const MUTES = 200;
 /** At most this many request pages are served in one run. */
 export const SERVE_ROUNDS = 5;
 export const POLL_MS = 60_000;
@@ -751,10 +753,17 @@ export class Community {
     this.#figures(parseFigures(body));
   }
 
-  /** The muted users, newest mute first (moderators). */
+  /** Every muted user, newest mute first (moderators): the hub's pages read to the last one. */
   async mutes(): Promise<{ readonly user: string; readonly mutedAt: number }[]> {
-    const body = await this.#call('GET', '/v1/community/mutes');
-    const rows: unknown[] = isRecord(body) && Array.isArray(body.mutes) ? body.mutes : [];
+    const rows: unknown[] = [];
+    let before: string | null = null;
+    do {
+      const from: string = before === null ? '' : `&before=${encodeURIComponent(before)}`;
+      const body = await this.#call('GET', `/v1/community/mutes?limit=${MUTES}${from}`);
+      const page: unknown[] = isRecord(body) && Array.isArray(body.mutes) ? body.mutes : [];
+      for (const row of page) rows.push(row);
+      before = isRecord(body) && isText(body.next_before) && page.length > 0 ? body.next_before : null;
+    } while (before !== null);
     return rows
       .filter((row) => isRecord(row) && isText(row.user))
       .map((row) => {

@@ -18,7 +18,8 @@ reaches it. All registries live on the event loop; publishers and the bus thread
   or from the bus) into one read of the stored frame per process and new frame, then into `browser_live` for the
   streams watching the session (`BrowserStream.offer_live`).
 - A `close_keys` frame (`agent_hub.stream.publish.CLOSE_KEYS`, from any process) ends the user's streams opened with
-  one of its keys (a revoked agent, an ended browser session; KOR-24); it is never sent to a browser.
+  one of its keys (a revoked agent, an ended browser session; KOR-24) and the screens held with one of them (ADR-106
+  section 3b, `agent_hub.vnc.relay`); it is never sent to a browser.
 - `close_all()` (shutdown): every stream gets `resync {hub_restart}` and ends, every device socket is closed with
   1012; new streams are refused with `503 unavailable` and new sockets with 1012 from then on. The command `agent-hub`
   calls it before uvicorn waits for open connections (`close_streams`), so the hub stops promptly with open streams.
@@ -81,6 +82,7 @@ from agent_hub.stream.sse import (
     watchable,
 )
 from agent_hub.stream.ws import HINT_BUFFER, INTERNAL, POLICY, RESTART, DeviceSocket
+from agent_hub.vnc.relay import TUNNELS
 from agent_hub.workplace import stream as workstream
 
 LOG = logging.getLogger("agent_hub.stream")
@@ -280,6 +282,7 @@ class StreamService:
             for stream in self._browsers(item.audience):
                 if stream.key_id in keys:
                     stream.close()
+            TUNNELS.close_keys(keys)
             return
         if item.audience.kind == "device":
             socket = self.devices.get(item.audience.id)
@@ -501,10 +504,12 @@ class StreamService:
         *,
         name: str | None = None,
         runner: runner_version.Reported | None = None,
+        host: str | None = None,
     ) -> None:
         """Serve one device socket from the upgrade to the disconnect (agent_hub.stream.ws); `features` are the
         capabilities the device announced (`agent_hub.device.features`), `name` the hardware name it proposed
-        (`agent_hub.device.name_hint`), `runner` the runner version it named (`agent_hub.device.runner_version`)."""
+        (`agent_hub.device.name_hint`), `host` its host name (`agent_hub.device.host_name`), `runner` the runner
+        version it named (`agent_hub.device.runner_version`)."""
         if self.closing:
             await websocket.close(RESTART)
             return
@@ -520,6 +525,7 @@ class StreamService:
             window,
             features=features,
             name=name,
+            host=host,
             effects=adopted,
             runner=runner,
         )

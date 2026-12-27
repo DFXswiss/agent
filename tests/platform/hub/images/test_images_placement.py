@@ -789,18 +789,18 @@ def _same(placing: Placing, seconds: int, figures: list[dict[str, Any]]) -> None
 
 def _between_plan_and_lock(monkeypatch: pytest.MonkeyPatch, write: Callable[[], object]) -> list[bool]:
     """Run `write` - a write of another connection, committed - once, after the placement pass read its plans and
-    right before it tries the placement's lock (`store._try_lock` with `occupancy.LOCK`); the list it returns names
+    right before it tries the placement's lock (`occupancy.try_lock`); the list it returns names
     that it ran."""
-    real = store._try_lock
+    real = occupancy.try_lock
     ran: list[bool] = []
 
-    def hooked(connection: Any, key: int) -> bool:
-        if key == occupancy.LOCK and not ran:
+    def hooked(connection: Any) -> bool:
+        if not ran:
             ran.append(True)
             write()
-        return real(connection, key)
+        return real(connection)
 
-    monkeypatch.setattr(store, "_try_lock", hooked)
+    monkeypatch.setattr(occupancy, "try_lock", hooked)
     return ran
 
 
@@ -947,20 +947,20 @@ def test_a_call_that_waits_for_the_audit_lock_gets_it_between_two_builds_of_a_pa
     the whole pass; the pass, which never waits for the lock, is held before its second transaction until then."""
     older = placing.hub.clock() - timedelta(seconds=2)
     builds = [_row(placing, store.WAITING, cpus=4, created=older + timedelta(seconds=n)) for n in range(2)]
-    real_lock, real_pass = store._try_lock, store.place_pass
+    real_lock, real_pass = occupancy.try_lock, store.place_pass
     seen: list[list[str]] = []
 
     def waits() -> None:
         with placing.hub.pool.connection() as other, other.transaction():
-            other.execute("SELECT pg_advisory_xact_lock(%s)", (occupancy.LOCK,))
+            other.execute("SELECT pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
             found = "SELECT state FROM hub.vm_image_build WHERE id = ANY(%s::uuid[]) ORDER BY created_at"
             seen.append([str(row[0]) for row in other.execute(found, (builds,)).fetchall()])
 
     waiting = threading.Thread(target=waits, daemon=True)
 
-    def hooked(connection: Any, key: int) -> bool:
-        taken = real_lock(connection, key)
-        if key == occupancy.LOCK and waiting.ident is None:
+    def hooked(connection: Any) -> bool:
+        taken = real_lock(connection)
+        if waiting.ident is None:
             assert taken
             waiting.start()
             deadline = time.monotonic() + 20
@@ -976,7 +976,7 @@ def test_a_call_that_waits_for_the_audit_lock_gets_it_between_two_builds_of_a_pa
             waiting.join(20)
         return real_pass(connection, **values)
 
-    monkeypatch.setattr(store, "_try_lock", hooked)
+    monkeypatch.setattr(occupancy, "try_lock", hooked)
     monkeypatch.setattr(store, "place_pass", step)
     assert placing.place() == 2
     assert seen == [["placed", "waiting"]]
