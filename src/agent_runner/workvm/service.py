@@ -1305,7 +1305,7 @@ def footprints_of(
     async def footprints(slots: Sequence[int]) -> dict[int, int]:
         from agent_runner.metrics.vm import top_argv  # noqa: PLC0415 - the monitoring imports the VM area
 
-        uids = accounts.wrapper_accounts(wrapper_text()) or {}
+        uids = accounts.wrapper_accounts(await host.blocking(wrapper_text)) or {}  # a file: never on the event loop
         pids: dict[int, int] = {}
         for slot in slots:
             uid = uids.get(slot_accounts[slot]) if slot < len(slot_accounts) else None

@@ -10,12 +10,27 @@
         "state": {
           "type": "string",
           "enum": [
-            "moving",
             "grant",
             "grant_yield",
             "closed"
           ],
           "description": "grant_yield: a grant whose disk fits only once the device's ready agent pool VMs (unassigned, state pool) give their disk back - the hub's order to give it (WORK-DISK.md)"
+        }
+      },
+      "required": [
+        "state"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "state": {
+          "const": "moving"
+        },
+        "rollout": {
+          "const": true,
+          "description": "as in the answer waiting (contracts/changes/PR-3021-WORK-START-ROLLOUT.md)"
         }
       },
       "required": [
