@@ -141,7 +141,8 @@ test('the view lists the readable workgroups, offers the form only where the use
   // in-app navigation: a page load would drop the coverage of the page before
   await navigateInApp(page, `/o/${user.org}/w/${'0'.repeat(8)}-0000-7000-8000-${'0'.repeat(12)}/pulls`);
   await expect(page.getByTestId('pulls.not-found')).toBeVisible();
-  // an organisation the user has no log of stays "loading"
+  // an organisation the user does not belong to is "not found" as a whole (ADR-2813)
   await navigateInApp(page, `/o/${'1'.repeat(8)}-0000-7000-8000-${'0'.repeat(12)}/w/${home}/pulls`);
-  await expect(page.getByTestId('pulls.screen.loading')).toBeVisible();
+  await expect(page.getByTestId('notfound.page')).toBeVisible();
+  await expect(page.getByTestId('pulls.screen')).toHaveCount(0);
 });

@@ -83,7 +83,7 @@ Since rule [E-96](KONZEPT.md#e-96) (2026-12-22) what a package of this inventory
 | low | 92 | 24 | 92 | 208 |
 | total | 424 | 69 | 110 | 603 |
 
-603 items in 1033 modules; 521 modules decide nothing (their line in the module table names why).
+603 items in 1039 modules; 526 modules decide nothing (their line in the module table names why).
 The figures were counted again from the summary and the module table on 2026-12-21, when the four items RG-01 to RG-04 (the GitHub gates, [additions-github-gates.md](runner-logic-inventory/additions-github-gates.md), ADR-1932) were added; their line numbers refer to b4a8ee6, and six module lines that had called them "decides no work" name them now.
 The item AP-01 (the admission of an admin's private organization's order, [additions-admin-private.md](runner-logic-inventory/additions-admin-private.md), ADR-1907) has the verdict `stays`; its line numbers refer to the head of #1907 that adds it, and the four modules it names had a line already.
 AP-01 also names `src/agent_runner/model/ordered.py` (`_program_org`, `_served_opened`): the session's device opens an organization's subscription of the second program and admits the record of an organization the private organization is served for by the same check; its module line names AP-01 beside MQ-33.
@@ -2952,7 +2952,7 @@ covers that.
   - Verdict: moves
   - Kind: fallback, retry-policy, threshold, local-state
   - Where: `src/agent_runner/workvm/manager.py` `WorkVms._boot` (1838), `WorkVms._start_stopped` (2615), `WorkVms._keep_stopped` (2653), `WorkVms._wait_ready` (2022), `WorkVms.stop` (2531-2535), `WorkVms._settle_slot` (2850)
-  - Decides: a stopped VM that fails to start is kept three times for a transient reason and then deleted with its disk; any other failure deletes it at once and the caller silently gets a new empty VM; a failed `limactl stop` deletes the VM; ready within 60 s or failed.
+  - Decides: a stopped VM that fails to start stays stopped with its disk and the caller learns why, unless it held nothing unsaved at its stop: then it is kept three times for a transient reason and deleted for any other failure; a failed `limactl stop` ends the VM by force, and deletes only one with nothing unsaved; ready within 60 s or failed.
   - Package: WP-03
 - ID: WV-27
   - Risk: medium
@@ -4653,7 +4653,7 @@ covers that.
   - Verdict: stays
   - Kind: measure-decide, threshold
   - Where: `src/agent_runner/workvm/service.py` `Boundary` (347), `boundary_status` (323); `manager.py` `WorkVms.guard_pass` (2947); `firewall.py` `check` (601)
-  - Decides: deletes every VM and pool entry when the host filter does not hold, and bears a missing watcher alone for 180 s.
+  - Decides: ends every VM at once when the host filter does not hold - a session's VM stays stopped with its disk and starts again once it holds, every other VM and pool entry is deleted -, and bears a missing watcher alone for 180 s.
   - Package: -
 - ID: WV-22
   - Risk: low
@@ -5136,6 +5136,8 @@ covers that.
   - Items: none - reads the usage of a Responses answer for the journal; decides nothing
 - Module: `src/agent_guest/routing.py`
   - Items: GU-14
+- Module: `src/agent_guest/rules_notice.py`
+  - Items: none - hands the rules of the start to a conversation that began under others, in parts
 - Module: `src/agent_guest/run_timeout.py`
   - Items: none - holds the hub's most a test run may ask for (`run_lifetime.TIMEOUT_MAX_SECONDS`, ADR-1849) and its refusal sentence, kept equal to it by a test; decides nothing
 - Module: `src/agent_guest/sandbox/__init__.py`
@@ -6881,6 +6883,8 @@ covers that.
   - `COLLECT_SECONDS` (transport): how long the VM may take to hand the files over, as the workspace mirror's transfer; a lifetime of the hub cuts it
   - `ENTRY_BYTES`, `LIST_BYTES`, `ROW_BYTES`, `PATH_MAX` (format): what a file and the names of a run may take in the tar and in `run.json`, so an untrusted VM or device never decides what the daemon holds
   - `LISTED`, `LISTED_BYTES` (format): how many names a result lists; its counts are complete
+- Module: `src/agent_runner/workvm/runkeep.py`
+  - Items: none - keeps the sealed files of a test run while its operation is open (WV-23 decides)
 - Module: `src/agent_runner/workvm/service.py`
   - Items: WV-02, WV-10, WV-17, WV-18, WV-20, WV-22, WV-27, WV-28, WV-29, WV-49
 - Module: `src/agent_runner/workvm/session_request.py`
