@@ -175,13 +175,14 @@ function StopDialog({ org, run, onClose, onDone }: DialogProps & { readonly run:
 /** The hub is writing the pull request of a run that publishes: a stop could come too late for it. */
 const stoppable = (run: Run): boolean => UNDER_WAY.has(run.state) && run.state !== 'publishing';
 
-/** What both pages share: the runs as rows, who may change something, and the open question before a stop. */
-export function useMeasuring(org: string) {
+/** What both pages share: the runs as rows (`all`: with their older pages), who may change something, and the open
+ *  question before a stop. */
+export function useMeasuring(org: string, all: boolean) {
   const { t } = useI18n();
   const { state: log, userId } = useOrgView(org);
   const directory = useDirectory(org, log !== null);
   const admin = log !== null && userId !== null && log.isAdmin(userId);
-  const runs = useRuns(org);
+  const runs = useRuns(org, all);
   const { page, reload } = runs;
   const [stopping, setStopping] = useState<string | null>(null);
   const items = useMemo<Item[]>(

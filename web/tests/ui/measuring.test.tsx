@@ -129,6 +129,20 @@ describe('the page of the measuring runs', () => {
     expect(reads.every((before) => before === null)).toBe(true);
   });
 
+  it('reads the newest page alone again, also when a run under way has left it', async () => {
+    const running = runRow(OLDER, { state: 'measuring', number: null, ended_at: null });
+    const { answer, reads } = await open(runPage([runRow(RUN), running], { next_before: OLDER }));
+    expect(await screen.findAllByTestId('measuring.run')).toHaveLength(2);
+    answer.now = runPage([runRow(TASK, { number: 8 }), runRow(RUN)], { next_before: RUN });
+    again();
+    expect(await screen.findByText('Pull request #8')).toBeInTheDocument();
+    expect(screen.getAllByTestId('measuring.run').map((run) => run.getAttribute('data-state'))).toEqual([
+      'done',
+      'done',
+    ]);
+    expect(reads).toEqual([null, null]);
+  });
+
   it('leads to every run while the hub has a further page, however few are shown', async () => {
     await open(runPage([runRow(RUN)], { next_before: RUN }));
     expect(await screen.findByRole('link', { name: 'Show all measuring runs' })).toBeInTheDocument();

@@ -21,7 +21,7 @@ const matches = (item: Item, values: Readonly<Record<string, string>>): boolean 
 
 function AllMeasuring({ org }: { readonly org: string }) {
   const { t } = useI18n();
-  const { runs, items, dialog } = useMeasuring(org);
+  const { runs, items, dialog } = useMeasuring(org, true);
   const { page } = runs;
   const filters = useMemo<FilterDef[]>(() => {
     // a repository that is not entered any more still has its runs
@@ -57,7 +57,6 @@ function AllMeasuring({ org }: { readonly org: string }) {
         loading={runs.more === 'reading'}
         failed={runs.more === 'failed'}
         onLoadMore={runs.loadMore}
-        byScroll
         intro={page !== null && runs.code !== null ? <Failure runs={runs} old /> : undefined}
         empty={
           page === null && runs.code !== null ? (

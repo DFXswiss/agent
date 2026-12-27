@@ -1,8 +1,8 @@
-// The measuring runs as their page shows them: the newest page, read again every `REFRESH_MS` while the page is visible,
-// after a reconnect and after a change of the page itself - with it an older page that shows a run under way -, and the
-// pages after it as the reader scrolls. The hub sends
-// no live frame for a run, whose counts move with every VM. A failed read leaves what is shown and names its code; an
-// answer of a read a newer one replaced is dropped.
+// The measuring runs as their pages show them: the newest page, read again every `REFRESH_MS` while the page is visible,
+// after a reconnect and after a change of the page itself. The list of every run reads the pages after it as the reader
+// scrolls, and an older one again that shows a run under way; the landing page reads the newest page and no other
+// (06-web.md section 12.3c, C3). The hub sends no live frame for a run, whose counts move with every VM. A failed read
+// leaves what is shown and names its code; an answer of a read a newer one replaced is dropped.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { extended, loadRuns, refreshed, rereadRuns, type RunPage } from '../../../core/measuring/runs';
 import { sendErrorCode } from '../../../core/tasks/send';
@@ -22,8 +22,9 @@ export interface Runs {
   readonly loadMore: () => void;
 }
 
-/** The runs of `org`; the caller gives the component a `key` per organization. */
-export function useRuns(org: string): Runs {
+/** The runs of `org`, with their older pages (`all`) or the newest page alone; the caller gives the component a `key` per
+ *  organization. */
+export function useRuns(org: string, all: boolean): Runs {
   const { app } = useAppEnv();
   const [page, setPage] = useState<RunPage | null>(null);
   const [code, setCode] = useState<string | null>(null);
@@ -37,17 +38,17 @@ export function useRuns(org: string): Runs {
 
   const reload = useCallback(() => {
     const mine = (newest.current += 1);
-    rereadRuns(app.tasks, org, shown.current).then(
+    (all ? rereadRuns(app.tasks, org, shown.current) : loadRuns(app.tasks, org)).then(
       (found) => {
         if (newest.current !== mine) return;
-        setPage((now) => (now === null ? found : refreshed(now, found)));
+        setPage((now) => (now === null || !all ? found : refreshed(now, found)));
         setCode(null);
       },
       (failure: unknown) => {
         if (newest.current === mine) setCode(sendErrorCode(failure));
       },
     );
-  }, [app, org]);
+  }, [app, org, all]);
 
   useEffect(() => {
     reload();

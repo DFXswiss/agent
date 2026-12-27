@@ -264,7 +264,7 @@ function Newest({
 
 function Measuring({ org }: { readonly org: string }) {
   const { t } = useI18n();
-  const { runs, items, admin, dialog } = useMeasuring(org);
+  const { runs, items, admin, dialog } = useMeasuring(org, false);
   const { page } = runs;
   const [asked, setAsked] = useState<Asked | null>(null);
   const [starts, setStarts] = useState<readonly Start[]>([]);
