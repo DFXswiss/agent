@@ -18,6 +18,7 @@ import { ownLookShown } from '../../src/ui/theme/ownLook';
 import { sessionRow, taskRow, type TaskWorld, taskWorld } from '../core/tasks/world';
 import { MAIN, mount, TASK, verified } from './chat-world';
 import { resized } from './resize-observer';
+import { readOn } from './reach';
 
 afterEach(() => vi.useRealTimers());
 
@@ -498,10 +499,11 @@ describe('the protocol opens at its newest line and follows it (pull request #10
     const protocol = screen.getByTestId('task.terminal.protocol');
     act(() => putEvents(t.store, t.wg, outputs(t, 260)));
     await waitFor(() => expect(within(protocol).getByText('Line 259')).toBeInTheDocument());
-    // twice "Show earlier items": the list window then holds the newest rows back
-    fireEvent.click(within(protocol).getByTestId('chat.earlier'));
-    fireEvent.click(within(protocol).getByTestId('chat.earlier'));
-    expect(within(protocol).getByTestId('chat.later')).toBeInTheDocument();
+    // the person scrolls up twice to the oldest line shown: the list window then holds the newest rows back
+    scrollTo(protocol, 0);
+    readOn('chat.timeline', protocol);
+    readOn('chat.timeline', protocol);
+    expect(within(protocol).getByTestId('chat.timeline.newer')).toBeInTheDocument();
     expect(within(protocol).queryByText('Line 259')).toBeNull();
     scrollTo(protocol, 0);
     const newest = screen.getByTestId('task.terminal.newest');
@@ -511,7 +513,7 @@ describe('the protocol opens at its newest line and follows it (pull request #10
     // the list's own jump focused its newest row
     expect(document.activeElement).toBe(itemsOf(protocol).at(-1));
     expect(document.activeElement).toHaveTextContent('Line 259');
-    expect(within(protocol).queryByTestId('chat.later')).toBeNull();
+    expect(within(protocol).queryByTestId('chat.timeline.newer')).toBeNull();
     await waitFor(() => expect(protocol.scrollTop).toBe(contentHeight(protocol) - geometry.client));
   });
 

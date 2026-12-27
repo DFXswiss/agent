@@ -1,6 +1,6 @@
 // The notification center (06-web.md section 6.2): the user's notifications newest first with client-side, content-free
 // texts and the time; unread rows are marked; a click marks the row read and navigates to its target; "Mark all read";
-// "Load more" for older rows. New rows of the active org arrive live.
+// older rows load as the list is scrolled. New rows of the active org arrive live.
 //
 // Volume (ADR-086 section 1): the rows are a `WindowedList` newest first (`WINDOW` rows at first, `PAGE` per move or
 // loaded page, at most `MAX_ROWS` rendered), memoized on the row and its names; the names of all rows come from one
@@ -186,9 +186,9 @@ export function NotificationsScreen() {
           maxRows={MAX_ROWS}
           className="flex flex-col divide-y divide-gray-200"
           testId="notifications.list"
-          testIds={{ loadMore: 'notifications.more' }}
           hasMore={list.nextBefore !== null}
           loading={list.status === 'loading'}
+          failed={list.status === 'error'}
           onLoadMore={() => void loadNotifications(app.tasks, true)}
         />
       </section>
