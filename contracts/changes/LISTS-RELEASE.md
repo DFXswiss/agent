@@ -11,7 +11,7 @@ A request without the new parameters gets exactly the answer of before.
 - Contract: `api/workgroup-release-overview.request.json` (`GET /v1/workgroups/{wg}/release-overview`)
   - Added: `limit` (`1` to `200`), `part` (`pulls`, `migrations`, `switches`, `checks`) and `before`, only with `part`.
 - Contract: `api/workgroup-release-overview.response.json`
-  - Added with `limit` alone: `switches_total`, `checks_total`, `checks_not_passed`, `open_total` and the `total` of each migration series.
+  - Added with `limit` alone: `switches_total`, `checks_total`, `checks_not_passed`, `open_total`, the `total` of each migration series and `checks_total` in `exception`.
   - Added with `part`: the second form of the answer, `{pull, head, base, read_at, part, <part>, total, next_before}`, for `checks` with `checks_state`, `open`, `exception` and `lock`.
 - Contract: `api/deploy-targets-list.request.json` (`GET /v1/workgroups/{wg}/deploy-targets`)
   - Added: `total` (`true`).
@@ -24,7 +24,7 @@ A request without the new parameters gets exactly the answer of before.
 The approval of a release is a person's decision on its checks (ADR-1821 section 12).
 The short list is a hint to that decision: `checks`, `open` and the names in `exception` hold at most `limit` entries, without an exception to this rule.
 It begins with the checks that failed, are missing or run, followed by those an exception must name, then by the release gate and the checks GitHub requires on `main`, then by the others.
-Beside it stand `checks_total`, `checks_not_passed` (failed, missing and running) and `open_total` (the ones an exception must name).
+Beside it stand `checks_total`, `checks_not_passed` (failed, missing and running) and `open_total` (the ones an exception must name), and in `exception` its own `checks_total` (the ones GitHub requires on `main`, when they are the reason why no exception is possible).
 The complete list is `part=checks`: every check, and on each of its pages `checks_state`, `open`, `exception` and `lock` whole, so a person confirms the approval and its exception there and nothing is hidden.
 The hub decides over every check, never over the short list: an exception that names only the shown ones is refused as before (`exception_mismatch`).
 The bound of 300 checks of the whole answer stays.
@@ -55,6 +55,6 @@ Both ship in one hub image and one release, so there is no separate deployment a
 
 - `api/workgroup-release-overview.request`: `valid/short.json`, `page.json`; `invalid/limit-over-200.json`, `part-unknown.json`.
 - `api/workgroup-release-overview.response`: `valid/short.json`, `short-unread.json`, `page-pulls.json`, `page-migrations.json`, `page-switches.json`, `page-checks.json`, `page-unread.json`;
-  `invalid/page-without-cursor.json`, `page-of-another-list.json`, `page-of-pulls-with-lock.json`, `page-of-checks-without-lock.json`, `overview-with-cursor.json`.
+  `invalid/page-without-cursor.json`, `page-of-another-list.json`, `page-of-pulls-with-lock.json`, `page-of-checks-without-lock.json`, `overview-with-cursor.json`, `exception-total-negative.json`.
 - `api/deploy-targets-list.request`: `valid/total.json`; `invalid/total-false.json`.
 - `api/deploy-targets-list.response`: `valid/total.json`; `invalid/total-over-bound.json`.

@@ -155,7 +155,7 @@ def test_the_hub_decides_over_every_check_and_the_short_list_has_ten(checkpoints
     assert [item["name"] for item in short["checks"]] == short["open"] == whole["open"][:10]
     assert [short[name] for name in COUNTS] == [15, 14, 14]
     assert (short["checks_state"], short["lock"]) == (whole["checks_state"], whole["lock"]) == ("red", "checks_red")
-    assert short["exception"] == {"reason": None, "checks": []}
+    assert short["exception"] == {"reason": None, "checks": [], "checks_total": 0}
     assert release.reason(release.give()) == "checks_red"
     assert release.reason(release.give(exception=short["open"])) == exception.MISMATCH
     page = read(checkpoints, part="checks", limit="10")
@@ -173,7 +173,7 @@ def test_the_names_github_requires_are_short_too_and_whole_on_the_page(checkpoin
     overview_row(checkpoints, required=tuple(names))
     required = [f"platform / {name}" for name in names]
     held = read(checkpoints, limit="10")["exception"]
-    assert held == {"reason": exception.REQUIRED, "checks": required[:10]}
+    assert held == {"reason": exception.REQUIRED, "checks": required[:10], "checks_total": 12}
     page = read(checkpoints, part="checks", limit="1")
     assert page["exception"] == {"reason": exception.REQUIRED, "checks": required}
     assert release.reason(release.give(exception=page["open"])) == exception.REQUIRED

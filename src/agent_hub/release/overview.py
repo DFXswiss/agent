@@ -215,13 +215,14 @@ def _confirmed(
 
 
 def _shortened(answer: dict[str, Any], found: exception.Found | None, limit: int) -> dict[str, Any]:
-    """The answer with its checks in short, and how many there are, did not pass and an exception has to name."""
+    """The answer with its checks in short, and how many there are, did not pass, an exception has to name and GitHub
+    requires (`exception.checks_total`)."""
     held = answer["exception"]
     return {
         **answer,
         "checks": [] if found is None else _checks(exception.shown(found, limit)),
         "open": answer["open"][:limit],
-        "exception": held and {**held, "checks": held["checks"][:limit]},
+        "exception": held and {**held, "checks": held["checks"][:limit], "checks_total": len(held["checks"])},
         "checks_total": 0 if found is None else len(found.checks),
         "checks_not_passed": 0 if found is None else exception.not_passed(found.checks),
         "open_total": len(answer["open"]),

@@ -63,7 +63,8 @@
     "reason": "github_requires_checks",
     "checks": [
       "release gate"
-    ]
+    ],
+    "checks_total": 1
   },
   "lock": "checks_missing",
   "switches_total": 1,
