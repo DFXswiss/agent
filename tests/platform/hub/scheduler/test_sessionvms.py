@@ -3,6 +3,7 @@ charged nothing there, and gets a new VM only where no such VM has room."""
 
 from __future__ import annotations
 
+import re
 from datetime import timedelta
 from typing import Any
 from uuid import UUID
@@ -218,12 +219,14 @@ def test_a_full_vm_leaves_a_new_one_only_where_the_cpu_holds_it(desk: Desk) -> N
     assert decide(desk) == Placement(device.id, 2500)  # the join asks the device for no core
 
 
-def test_the_plan_for_all_values_reads_the_fresh_samples_by_their_index(
-    desk: Desk, owner: psycopg.Connection[Any]
+@pytest.mark.parametrize("mode", ["force_generic_plan", "force_custom_plan"])
+def test_every_plan_reads_the_fresh_samples_by_their_index(
+    desk: Desk, owner: psycopg.Connection[Any], mode: str
 ) -> None:
-    """A registration plans the read once for all values (`agent_hub.operations.rehearsal.KEEP_PLANS`): also then the
-    fresh samples come by `metric_latest_recent`, never with the whole table, which keeps the last sample of every
-    ended session."""
+    """A registration plans the read once for all values (`agent_hub.operations.rehearsal.KEEP_PLANS`), a placement for
+    its own: in both the fresh samples come by `metric_latest_recent`, never with the whole table, which keeps the last
+    sample of every ended session. And both expect a share of the table: a plan that expects a single fresh row, as
+    statistics older than all of them suggest, may read the samples once per session."""
     device = desk.scene.device
     vm = vm_with(desk, device)
     now = desk.hub.clock()
@@ -245,15 +248,17 @@ def test_the_plan_for_all_values_reads_the_fresh_samples_by_their_index(
     for number, name in enumerate(values, start=1):
         text = text.replace(f"%({name})s", f"${number}")
     with desk.hub.pool.connection() as connection:
-        connection.execute("SET LOCAL plan_cache_mode = force_generic_plan")
+        connection.execute(sql.SQL("SET LOCAL plan_cache_mode = {}").format(sql.Identifier(mode)))
         connection.execute(f"PREPARE probe (uuid, uuid, timestamptz, timestamptz, timestamptz) AS {text}")
         run = sql.SQL("EXECUTE probe ({})").format(sql.SQL(", ").join(map(sql.Literal, values.values())))
         plan = "\n".join(row[0] for row in connection.execute(sql.SQL("EXPLAIN (ANALYZE) ") + run))
         found = [row[1] for row in connection.execute(run) if row[1] is not None]
         connection.execute("DEALLOCATE probe")
     assert found == [vm]
-    assert "metric_latest_recent" in plan, plan
     assert "Seq Scan on metric_latest" not in plan, plan
+    expected = re.search(r"metric_latest_recent.*?rows=(\d+)", plan)
+    assert expected is not None, plan
+    assert 20 <= int(expected[1]) <= 1000, plan  # 0.5 percent of the 20,000, whatever the statistics say
 
 
 # --- which VM takes one ---
