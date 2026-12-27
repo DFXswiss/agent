@@ -537,12 +537,32 @@ def _reader_key(account: Account, author: object, kind: str) -> bytes | None:
     return _device_key(account, author)
 
 
+def _names_kind(record: Mapping[str, Any], kind: str) -> bool:
+    """Whether the header of the record the hub answered names `kind`."""
+    header = record.get("header")
+    return isinstance(header, dict) and header.get("kind") == kind
+
+
+def closed_code(account: Account, kind: str, record: Mapping[str, Any], body: object) -> str:
+    """Why `read_record` gave no usable body of `kind`: `header_invalid` (the hub answered with a record of another
+    kind), `author_not_writer` (an author other than the user or this agent wrote it), `record_unreadable` (it does not
+    open), or `params_invalid` (its body is not one of the contract)."""
+    if not _names_kind(record, kind):
+        return "header_invalid"
+    if body is not None:
+        return "params_invalid"
+    author = record["header"].get("author")
+    return "record_unreadable" if author in (account.user_id, account.actor) else "author_not_writer"
+
+
 def read_record(account: Account, kind: str) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
     """`(stored record, its body)`: the body only when the user, this agent (the actor) or another active agent of the
     user authored it - for `telegram_bot` also a device entitled to the user's `CK`, the device that linked a Telegram
     account (`_reader_key`, ADR-706 section 3) - and a verified `CK` opens it - ADR-082 section 9.5; a record a former
     agent wrote is
-    opened again once the rotation of `CK` re-signed it (section 9.14), so nothing it wrote is kept or shown before."""
+    opened again once the rotation of `CK` re-signed it (section 9.14), so nothing it wrote is kept or shown before.
+    The signed header must name the user and `kind`: several kinds have the same body, so a hub could else answer with
+    the user's own record of another kind."""
     try:
         answer = account.call("GET", f"/v1/me/credentials/{kind}")
     except PlatformError as error:
@@ -559,19 +579,21 @@ def read_record(account: Account, kind: str) -> tuple[dict[str, Any] | None, dic
         if author is None:
             return record, None
         header = verify_credential(record, author)
+        if (header["owner"], header["kind"]) != (account.user_id, kind):
+            return record, None
         key = account.cred_keys()[int(str(header["epoch"]))]
         body = parse_json(open_credential(key, record, author))
     except (CryptoError, KeyError, ValueError):
         return record, None
-    if header["owner"] != account.user_id or not isinstance(body, dict):
-        return record, None
-    return record, body
+    return record, body if isinstance(body, dict) else None
 
 
 def _put(
-    account: Account, kind: str, body: dict[str, Any], guard: Guard | None, plain: Fields | None
+    account: Account, kind: str, body: dict[str, Any], guard: Guard | None, plain: Fields | None, new_id: str | None
 ) -> dict[str, Any]:
     record, current = read_record(account, kind)
+    if record is not None and not _names_kind(record, kind):
+        raise unverified("header_invalid")
     found = record.get("header") if record is not None else None
     if current is None and isinstance(found, dict) and found.get("author") in account.former_agents():
         # a former agent of the user (replaced or disconnected) wrote the current version: the rotation re-signs it
@@ -583,7 +605,7 @@ def _put(
     extra = {} if plain is None else dict(plain())
     header = record.get("header") if record is not None else None
     version = int(header["version"]) if isinstance(header, dict) else 0
-    record_id = str(header["id"]) if isinstance(header, dict) else uuid7()
+    record_id = str(header["id"]) if isinstance(header, dict) else new_id or uuid7()
     epoch, key = account.cred_key()
     fields = new_header(
         id=record_id,
@@ -599,14 +621,29 @@ def _put(
     return {"stored": True, "version": answer.get("version")}
 
 
+def _written_meanwhile(error: PlatformError) -> bool:
+    """Whether the hub refused a write because the stored record is not the one it was based on: another version, or
+    another record of the same version, since a record created after a deletion counts from 1 again."""
+    code = error.fields.get("hub_error")
+    other = code == "request_invalid" and error.detail.get("pointers") == ["/record/header/id"]
+    return code == "version_conflict" or other
+
+
 def put_record(
-    account: Account, kind: str, body: dict[str, Any], guard: Guard | None = None, plain: Fields | None = None
+    account: Account,
+    kind: str,
+    body: dict[str, Any],
+    guard: Guard | None = None,
+    plain: Fields | None = None,
+    *,
+    new_id: str | None = None,
 ) -> dict[str, Any]:
     """Store a new version of the user's record of `kind` (with the further plaintext fields of `plain`, asked for
-    only when it is written); one retry after `409 version_conflict`."""
+    only when it is written; `new_id` the ID of the record when none is stored); one retry when somebody else wrote,
+    deleted or created the record meanwhile (`_written_meanwhile`), for which `guard` judges the record stored then."""
     try:
-        return _put(account, kind, body, guard, plain)
+        return _put(account, kind, body, guard, plain, new_id)
     except PlatformError as error:
-        if error.fields.get("hub_error") != "version_conflict":
+        if not _written_meanwhile(error):
             raise
-    return _put(account, kind, body, guard, plain)
+    return _put(account, kind, body, guard, plain, new_id)

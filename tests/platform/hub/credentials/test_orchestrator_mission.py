@@ -166,6 +166,25 @@ def test_a_write_on_an_older_version_names_the_present_one(desk: Desk) -> None:
     assert writer.browser.get(f"/v1/me/credentials/{STATE}").json() == {"record": stored}
 
 
+@pytest.mark.parametrize("kind", KINDS)
+def test_a_write_on_a_deleted_record_never_replaces_the_one_created_after_it(desk: Desk, kind: str) -> None:
+    """One orchestrator read version 1, the other deletes the document and creates it again, which is version 1 again:
+    the first one's write names the deleted record and changes nothing."""
+    writer = desk.scene.writer
+    local, hosted = _agent(desk, writer)[1], _in_session(desk, hosted=True)
+    first = desk.record(writer, kind)
+    assert desk.put(writer, first, 0).status_code == 200
+    assert hosted.browser.delete(f"/v1/me/credentials/{kind}").status_code == 200
+    again = desk.record(writer, kind)
+    assert desk.put(hosted, again, 0).json() == {"version": 1}
+    late = desk.put(local, desk.record(writer, kind, version=2, record_id=first["header"]["id"]), 1)
+    assert (late.status_code, late.json()) == (
+        400,
+        {"error": "request_invalid", "detail": {"pointers": ["/record/header/id"]}},
+    )
+    assert writer.browser.get(f"/v1/me/credentials/{kind}").json() == {"record": again}
+
+
 def test_an_agent_s_write_notifies_the_user_except_for_the_state(desk: Desk) -> None:
     """The state is written in every pass of an orchestrator: it is audited, and no notification is left."""
     writer = desk.scene.writer

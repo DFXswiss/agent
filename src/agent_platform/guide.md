@@ -1913,7 +1913,7 @@ triggered it (`triggered_by`).
 
 ```sh
 agent-platform mission show                                      # all four documents, or --doc mission|repositories|instructions|state
-agent-platform mission set --doc state --file state.md --base-version 3
+agent-platform mission set --doc state --file state.md --base-version 3 --base-record <record>
 agent-platform mission repositories add --repo example-org/example-repo
 agent-platform mission repositories remove --repo example-org/example-repo
 agent-platform mission instructions add --text "Ask one question at a time." --date 2026-12-26
@@ -1925,11 +1925,14 @@ The hub never reads them.
 `mission` is the mission text (at most 20000 characters), `repositories` the repositories to look after (at most 200), `instructions` the user's standing instructions in the user's own words with their dates (at most 100 of 4000 characters), and `state` what the next pass needs (at most 40000 characters).
 A document also fits one record of 65520 bytes.
 While your user has stored no mission, `mission show` prints a general one with `status` `default` and `version` 0.
-`mission set` replaces a whole document: read it first and name the `version` you read with `--base-version`; only a document nobody has stored needs none.
-When another orchestrator wrote meanwhile, the call is refused (`mission_base_stale`) with the present `version`, and nothing is changed.
+`mission set` replaces a whole document: read it first and name the `version` and the `record` you read with `--base-version` and `--base-record`; only a document nobody has stored needs none.
+When another orchestrator wrote meanwhile, or deleted the document and created it again, the call is refused (`mission_base_stale`) with the present `version` and `record`, and nothing is changed.
+A write answers its `version` and `record`, the base of your next one.
 `--text -` reads the content from stdin; `repositories` takes one `owner/name` per line, `instructions` the JSON list `mission show` prints.
 `add` and `remove` need no version: they change the stored list, and an entry that is there already, or gone already, changes nothing.
 `mission history` lists the writes; a rotation of the credential key raises the version too and is not listed.
+It lists no version from before a deletion: a document created again is a new record.
+A document with `status` `unverifiable` has a `code` and no content; `header_invalid` means the hub answered with a record of another kind, and nothing is written on it.
 `agent-platform credentials delete --kind orchestrator_state` removes a document (`orchestrator_mission`, `orchestrator_repositories` and `orchestrator_instructions` likewise).
 The session of a task reads and writes none of them (`orchestrator_only`).
 

@@ -570,13 +570,14 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "the state that are done."
     ),
     ("invalid_argument", "mission_base_missing"): (
-        "The document is stored already (`version`): read it (`agent-platform mission show --doc <doc>`), carry your "
-        "change over and name the version you read with `--base-version`."
+        "The document is stored already (`version`, `record`): read it (`agent-platform mission show --doc <doc>`), "
+        "carry your change over and name what you read with `--base-version` and `--base-record`."
     ),
     ("invalid_argument", "mission_base_stale"): (
-        "Another orchestrator or the user wrote the document meanwhile (`version` is the present one; 0: nothing is "
-        "stored) and nothing was changed: read it again (`agent-platform mission show --doc <doc>`), carry your "
-        "change over and name that version with `--base-version`."
+        "Another orchestrator or the user wrote the document meanwhile, or deleted it and created it again (`version` "
+        "and `record` are the present ones; 0: nothing is stored), and nothing was changed: read it again "
+        "(`agent-platform mission show --doc <doc>`), carry your change over and name what you read with "
+        "`--base-version` and `--base-record`."
     ),
     ("invalid_argument", "mission_file"): (
         "`--file` is no readable UTF-8 text file: name another one, or give the content on stdin with `--text -`."

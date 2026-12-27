@@ -14,11 +14,13 @@ has stored none.
 
 - `mission show`: each document with its version, author and time. One that does not open is `unverifiable` with its
   code and never hides the others.
-- `mission set`: replaces a document. The call names the version it is based on (`--base-version`); on another version
-  it is refused with the present one, also when another orchestrator writes at the same time, so nobody's text is lost.
+- `mission set`: replaces a document. The call names the version and the record it is based on (`--base-version`,
+  `--base-record`); on any other it is refused with the present ones, also when another orchestrator writes at the same
+  time, so nobody's text is lost. The record counts too: a document created after a deletion starts at version 1 again.
 - `mission repositories add|remove` and `mission instructions add`: change the stored list. On a write of somebody else
   meanwhile they read it again and make the same change there. A stored list that does not open is never replaced.
-- `mission history`: who wrote which version when, from the account's audit; the hub never knows the content.
+- `mission history`: who wrote which version when, from the account's audit; the hub never knows the content. It
+  lists the stored record alone, so no version from before a deletion.
 
 The hub refuses the documents to an agent that acts as a session of a task (`orchestrator_only`) and gives them to no
 device.
@@ -38,12 +40,12 @@ from urllib.parse import urlencode
 
 from agent_platform.account import Account, unverified
 from agent_platform.commands import MAX_STDIN, Context, Tree
-from agent_platform.credentials import put_record, read_record, valid_body
+from agent_platform.credentials import Guard, closed_code, put_record, read_record, valid_body
 from agent_platform.errors import PlatformError
 from agent_platform.resign import Resigner
 from agent_runner.crypto.encoding import body_json
 from agent_runner.crypto.errors import CryptoError
-from agent_runner.crypto.ids import is_uuid7
+from agent_runner.crypto.ids import is_uuid7, uuid7
 
 MAX_BODY_BYTES = 65520
 """The largest body of a record: the 64 KiB of `contracts/common.json` `credential_record` without the 16 bytes of the
@@ -51,6 +53,10 @@ authentication tag."""
 HISTORY_PAGE = 50
 ACTION = "credential.put"
 ORCHESTRATOR_ONLY = "orchestrator_only"
+SET_EXAMPLE = (
+    "agent-platform mission set --doc state --file state.md --base-version 3"
+    " --base-record 0193002d-0000-7000-8000-0000000000a1"
+)
 
 
 @dataclass(frozen=True)
@@ -91,6 +97,11 @@ def _version(record: object) -> int:
     return version if isinstance(version, int) else 0
 
 
+def _record_id(record: object) -> object:
+    """The ID of the stored record, None without one."""
+    return _header(record).get("id")
+
+
 def _writer(account: Account, author: object) -> dict[str, object]:
     who = "user" if author == account.user_id else "this_agent" if author == account.agent_id else "agent"
     return {"id": author, "who": who}
@@ -102,22 +113,21 @@ def show_document(account: Account, name: str) -> dict[str, Any]:
     document = DOCUMENTS[name]
     record, body = read_record(account, document.kind)
     if record is None:
-        nobody = {"written_at": None, "author": None}
+        nobody = {"record": None, "written_at": None, "author": None}
         return {"doc": name, "status": "default", "version": 0, **nobody, document.field: _default(name)}
     header = _header(record)
-    author = header.get("author")
     found = {
         "doc": name,
         "status": "stored",
         "version": _version(record),
+        "record": _record_id(record),
         "written_at": header.get("ts"),
-        "author": _writer(account, author),
+        "author": _writer(account, header.get("author")),
     }
     if body is not None and valid_body(document.kind, body):
         return {**found, document.field: body[document.field]}
-    foreign = body is None and author not in (account.user_id, account.actor)
-    code = "author_not_writer" if foreign else "record_unreadable" if body is None else "params_invalid"
-    hint = Resigner(account).hint(record) if foreign else {}
+    code = closed_code(account, document.kind, record, body)
+    hint = Resigner(account).hint(record) if code == "author_not_writer" else {}
     return {**found, "status": "unverifiable", "code": code, document.field: None, **hint}
 
 
@@ -157,20 +167,35 @@ def parse_content(name: str, raw: str) -> Any:
         raise _invalid("mission_invalid") from None
 
 
-def replace(account: Account, name: str, raw: str, base: int | None) -> dict[str, Any]:
-    """Replace the document when `base` is its present version; without `base` only when nothing is stored."""
+def _write(account: Account, name: str, body: dict[str, Any], guard: Guard) -> dict[str, Any]:
+    """Store `body` when `guard` allows it; the answer names the version and the record the next write is based on."""
+    new_id = uuid7()
+    held: list[object] = []
+
+    def judged(asked: Mapping[str, Any], record: object, stored: Mapping[str, Any] | None) -> dict[str, Any] | None:
+        held[:] = [new_id if record is None else _record_id(record)]
+        return guard(asked, record, stored)
+
+    answer = put_record(account, DOCUMENTS[name].kind, body, judged, new_id=new_id)
+    return {"doc": name, **answer, "record": held[0]}
+
+
+def replace(account: Account, name: str, raw: str, base: int | None, base_record: str | None) -> dict[str, Any]:
+    """Replace the document when `base` is its present version and `base_record` its record; without them only when
+    nothing is stored. The hub holds the same two against the stored record as it writes."""
     document = DOCUMENTS[name]
     body = {document.field: parse_content(name, raw)}
     _check(document.kind, body)
 
     def guard(_body: object, record: object, _stored: object) -> None:
-        present = _version(record)
-        if base is None and present:
-            raise _invalid("mission_base_missing", doc=name, version=present)
-        if base is not None and base != present:
-            raise _invalid("mission_base_stale", doc=name, version=present)
+        version, held = _version(record), _record_id(record)
+        present = {"doc": name, "version": version, "record": held}
+        if record is not None and (base is None or base_record is None):
+            raise _invalid("mission_base_missing", **present)
+        if (base or 0, base_record) != (version, held):
+            raise _invalid("mission_base_stale", **present)
 
-    return {"doc": name, **put_record(account, document.kind, body, guard)}
+    return _write(account, name, body, guard)
 
 
 def change(account: Account, name: str, edit: Callable[[list[Any]], list[Any]]) -> dict[str, Any]:
@@ -189,7 +214,7 @@ def change(account: Account, name: str, edit: Callable[[list[Any]], list[Any]]) 
         _check(document.kind, body)
         return None
 
-    return {"doc": name, **put_record(account, document.kind, body, guard)}
+    return _write(account, name, body, guard)
 
 
 def add_repositories(account: Account, names: list[str]) -> dict[str, Any]:
@@ -221,6 +246,8 @@ def _versions(account: Account, name: str, before: str | None) -> tuple[list[dic
     record_id = _header(record).get("id")
     if not isinstance(record_id, str) or not is_uuid7(record_id):
         raise unverified("response_invalid")
+    if _header(record).get("kind") != DOCUMENTS[name].kind:
+        raise unverified("header_invalid")
     query = {"credential": record_id, "limit": str(HISTORY_PAGE), **({"before": before} if before else {})}
     answer = account.call("GET", f"/v1/me/audit?{urlencode(query)}")
     rows, following = answer.get("rows"), answer.get("next_before")
@@ -291,7 +318,7 @@ def _show(account: Account, args: argparse.Namespace, context: Context) -> dict[
 
 @_told
 def _set(account: Account, args: argparse.Namespace, context: Context) -> dict[str, Any]:
-    return replace(account, args.doc, _content(args, context), args.base_version)
+    return replace(account, args.doc, _content(args, context), args.base_version, args.base_record)
 
 
 @_told
@@ -324,7 +351,7 @@ def register(tree: Tree) -> None:
         "the shared mission of the user's orchestrators: mission text, repositories, standing instructions and state",
         example="agent-platform mission show",
         words="auftrag mission orchestrator repositories daueranweisungen stand übergabe lesen read state handover",
-        then="agent-platform mission set --doc state --file state.md --base-version 3",
+        then=SET_EXAMPLE,
     )
     shown.add_argument("--doc", choices=list(DOCUMENTS), help="only this document")
     shown.add_argument("--json", action="store_true", help="accepted; the answer is always one JSON object")
@@ -334,7 +361,7 @@ def register(tree: Tree) -> None:
         _set,
         "replace one document of the shared mission, based on the version you read",
         writes=True,
-        example="agent-platform mission set --doc state --file state.md --base-version 3",
+        example=SET_EXAMPLE,
         words="auftrag mission festlegen ändern speichern stand übergabe set replace save write state handover",
         then="agent-platform mission show --doc state",
     )
@@ -345,8 +372,9 @@ def register(tree: Tree) -> None:
     )
     content.add_argument("--file", help="the content from this UTF-8 file")
     changed.add_argument(
-        "--base-version", type=int, help="the version `mission show` printed; needed once the document is stored"
+        "--base-version", type=int, help="the `version` `mission show` printed; needed once the document is stored"
     )
+    changed.add_argument("--base-record", help="the `record` `mission show` printed; needed with it")
     repositories = tree.group("repositories", "the repositories the orchestrators look after", parent=group)
     for name, work, purpose, words in (
         ("add", _add_repositories, "add repositories to the shared mission", "hinzufügen aufnehmen add"),
