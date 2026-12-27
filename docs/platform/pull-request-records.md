@@ -42,7 +42,7 @@ On the same day the owner decided how the change is made: "ich will keine erglei
 - A task has a state and a title, and it may have sub-tasks: tasks of their own, each with its own assignee and status ([work management](adr/906-work-management.md)).
   A milestone has checklist items ([milestones](adr/1049-milestones.md)).
   A task has no list of what remains to be done.
-- Besides reviews, these records are posted as comments today: the local CI report, the visual review, the release record, the coordinator's closing comment, the lists of findings a session posts, notices that a pull request waits or is blocked, and the guard's own records wherever its code writes them.
+- Besides reviews, these records are posted as comments today: the local CI report, the visual review, the release record, the coordinator's closing comment, notices that a pull request waits or is blocked, and the guard's own records wherever its code writes them.
 
 Measured on the production hub on 2026-12-22 ([GitHub request inventory](github-request-inventory.md), section 0): the sessions of the platform's main workgroup made 28 comment operations in the measured hour; section 6.1 reckons each at about 6 GitHub requests.
 The inventory names no clock time for that hour of the session operations; section 6.1 sets them against the requests the devices counted in the hour 11:00 to 12:00 UTC.
@@ -119,7 +119,7 @@ Its kind comes from a closed list.
 | `closing` | the coordinator's closing comment | the hub |
 | `notice` | waits, blocks, cancelled or hand-started runs, lifecycle | the hub; a session for the reason of a wait or a close |
 
-A list of findings a session posts today as a comment of its own is no kind: findings exist only inside a review record.
+What a task found about a pull request outside a review, which it posted as a comment of its own, is no kind of record but a note (section "The notes of tasks").
 
 A record has two halves.
 
@@ -267,7 +267,7 @@ Who writes which record, each in the transaction that writes what it records, in
   A pull request without a responsible task gets no record, because a record belongs to a workgroup.
 - `notice`, a session: `github.update_issue` with `state` closed, or `github.update_pull_request` with a label `waits-for:<login>`, with the new optional parameter `notice` (`{text}`, sealed).
   Its runner names the clear facts beside the sealed parameters (`notice_record`: repository, number, whether it closes, the login), only toward a hub of `limits.api` 13; the hub checks them (check H3h, `agent_hub.operations.notice_records`) and stores the record with the head it keeps, the codes `closed` and/or `waits_for` and the login.
-  `not_core` and `not_kept` store nothing and refuse nothing: the update is done, and its result names the reason, so a session that posted no comment says it in one instead.
+  `not_core` and `not_kept` store nothing and refuse nothing: the update is done, and its result names the reason, so a session says it in a comment instead after `not_core`, and with `pull.note` once the hub has read the pull request after `not_kept`.
   The notice names exactly what the update carries out: `github.update_issue` on a pull request changes only its state, so its notice goes with `state` closed alone, and `github.update_pull_request` never closes, so its notice goes with the label; the runner refuses anything else with `params_invalid` before it registers.
   `notice_facts` (facts that name what the update does not carry out) and `not_worker` (the session's task has no link of the pull request) refuse the update with `params_invalid`.
   A second update under a new operation is a second notice, as a second comment was.
@@ -355,6 +355,20 @@ What a gate that reads them has to do:
   Anyone with write access can post a status of any name, but not as the App; such a status neither passes nor blocks.
 - Only the state `success` passes: a failed result, any other state, a missing status and a failed read never do.
 - No status starts the gate: a person runs it again once both results are written.
+
+### The notes of tasks
+
+A task writes what it found about a pull request, its own or another task's, with the operation `pull.note` ([ADR-2925](adr/2925-notes-about-a-pull-request-stay-on-the-platform.md), `agent_hub.records.notes`).
+This part is built and active without a switch.
+
+- A note is a row of `hub.pull_note` with its class (`merge_blocker`, `task_todo`, `hint`, `measurement`), the head it refers to, its author's session and task and the time; its text is sealed in the operation's parameters.
+- It is no kind of `hub.pull_record`: a record is never changed, while a note carries its delivery, and a loaded web client refuses an answer with a kind it does not know.
+- The task responsible for the pull request gets the notes of other tasks as a notice of the kind `note` (`agent_hub.notices.note`).
+- A note holds no merge and opens no to-do: only a review record does, and the responsible task judges the note on its merits.
+- The page shows the notes in a card of their own (`ui/records/PullNotes.tsx`), the newest five and a link to the list page of all (`ui/records/PullNotesAll.tsx`), and a session reads them with `pull.note_list`.
+- A `github.comment` that is a note and nothing else is refused on a pull request of a listed, coordinated core repository (`note_instead`).
+  Comments that another part of the platform or a check reads keep their own rules: review comments, local CI reports, visual review comments, release records and the commands of the CI controller.
+- Comments posted before stay on GitHub.
 
 ### What follows a record instead of a comment
 
@@ -722,6 +736,7 @@ Clear columns only; every text is a sealed event.
 |---|---|---|
 | `GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}` (exists) | also: the stored decision, the counts, the review record of each run at the head, the newest record of each other kind | two rows by key, then at most seven rows, each the first of an index range named above |
 | `GET …/pulls/{owner}/{name}/{number}/records` | the records, newest first, at most 50 per page (`limit`), of every or only the earlier heads (`heads`), and their total | the repository's organization by key, one index range for the page and at most two bounded ones for the total |
+| `GET …/pulls/{owner}/{name}/{number}/notes` | the notes of tasks, newest first, at most 50 per page, with their number up to 1000 (section "The notes of tasks") | the repository and the pull request by key, then two bounded reads of one index range |
 | `GET …/pulls/{owner}/{name}/{number}/todos` | the to-dos this pull request left, with their state, 50 per page | the repository's organization by key, then one index range |
 | `GET /v1/orgs/{org}/records/{record}/findings` | the record and at most 50 of its findings (`limit`), by position or merge blockers first (`order`), and their total | one row by key, its repository and organization by key, then one index range |
 | `GET /v1/tasks/{task}/todos` | the to-dos of a task, at most `limit` (1 to 50, 50 without one) per page, and their number over all pages (`total`) | the task's organization by key, then one index range, and the highest position of the task by the same index |
@@ -772,6 +787,7 @@ The limit and its measurement are those of [every hub API call answers within 10
 - Then the task and its to-do list, with the to-dos this pull request left marked.
 - Then the checks, and the other records of the head.
 - Then the earlier heads, folded, newest first, a page at a time.
+- Then, in a card of their own, the newest five notes of tasks and the link to all of them.
 - The page reads only the Agent API, shows what the database holds, and does not move while it is read: a new record appears as a line that offers to show it.
 - A pull request open at the activation whose reviews are only comments shows the one sentence of the section "What follows a record instead of a comment" until its reviews are records at its current head.
 - The page compares no comment with a record and shows no agreement.
@@ -1366,6 +1382,7 @@ Their precondition is that the hub decides Ready, CI and merge for every reposit
   A command counts only when its author is a person's account (GitHub type `User`, never a bot or an App) with the permission `admin`, `maintain` or `write` on the repository; a session posts it only on a person's explicit order.
   It starts the named checks of `.agent/ci.json`, light or heavy, for exactly the current head of an open pull request; without names, every heavy check of the base's definition.
   A named light check runs also on a draft without the label `ci`.
+  Where records decide, the light checks start by themselves on such a draft once its Review 1 record without a merge blocker is stored (ADR-889 section 2 point 2).
   On an ordinary head every check so started, light or heavy, still waits for the head's Review 1 comment ([ADR-655](adr/655-full-suite-after-review-1.md), `src/agent_runner/ci/controller.py:705` to `src/agent_runner/ci/controller.py:708`).
   The head of a configured release rule, also `develop` -> `staging`, counts as reviewed from its acceptance and waits for none (`src/agent_runner/ci/controller.py:2419` to `src/agent_runner/ci/controller.py:2429`, ADR-1929 point 4).
   Within one run of the controller a check that already has a run on the head starts again only when that run ended `error`.

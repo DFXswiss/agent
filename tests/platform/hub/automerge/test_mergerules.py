@@ -38,7 +38,7 @@ from tests.platform.hub.contexts.support import NOT_CONTRACT, Checkpoints, error
 from tests.platform.hub.contexts.test_pr_watch import scene
 from tests.platform.hub.pulls.routes.support import Seed
 
-MIGRATION = Path(agent_hub.__file__).parent / "db" / "migrations" / "20261227080737_core_merge_rule.sql"
+MIGRATION = Path(agent_hub.__file__).parent / "db" / "migrations" / "20261227090552_core_merge_rule.sql"
 
 
 @pytest.fixture(autouse=True)

@@ -1,7 +1,7 @@
 """The sections `limits` and `remote_children` of `GET /v1/device/state` (ADR-088 section 2, ADR-631 section 7;
 extension point `<area>/device_state.py:SECTION`).
 
-- `limits`: `{"api": 14, "subagent_max_depth", "subagent_max_running", "subagent_max_total",
+- `limits`: `{"api": 15,"subagent_max_depth", "subagent_max_running", "subagent_max_total",
   "subagent_max_runtime_seconds", "subagent_max_task_live" (optional), "subagent_max_device_waiting" (optional),
   "release_bases", "release_heads"}` - the release branches the runner measures a `github.merge` and an auto-merge
   candidate against (`agent_hub.operations.releases`) and the subagent limits of this hub (`AGENT_HUB_SUBAGENT_*`, as
@@ -28,7 +28,7 @@ extension point `<area>/device_state.py:SECTION`).
   organization's setting as it is now (`agent_hub.automerge.mergerules.for_all`; empty while it is off), so the device's
   approval gate holds no merge there for a missing Review 2 (`agent_runner.github.review_records.follows`). A rule for
   the pull requests of admins alone is not in it: the gate asks per pull request (`agent_hub.pulls.device_reviews`,
-  API 15).
+  API 16).
   `pull_records_outside_hub` is the hub's switch of that name (the hub's own light checks, Ready and merge outside the
   core repositories, `agent_hub.records.outside_read.acting`), which states the session rules as well.
 - `remote_children`: the children of the device's sessions that the hub placed on another device
@@ -64,7 +64,7 @@ from agent_hub.features import (
 from agent_hub.operations import releases, remote
 from agent_hub.records import kinds
 
-API = 15
+API = 16
 """1: the limits (ADR-088); 2: the hub also takes `label_ci` in a registration and refuses the types that set labels
 without it (ADR-983, `agent_hub.operations.labels`); 3: the hub also takes `review_once` in a registration and refuses
 the types that can write a review comment without it, only from a device that announced `review.once` (ADR-1145 as
@@ -100,8 +100,11 @@ reason (`agent_hub.operations.notice_records`); it takes `visual_record` in a re
 on, answers `decides` and refuses the visual review comment (docs/platform/pull-request-records.md, the kind
 `visual_review`); 14: the hub also takes the optional `automerge_class` in `review_record`, the auto-merge class the
 review confirms, and stores it with the review record (docs/platform/pull-request-records.md, "Shapes"); 15: the hub
-also takes the query `follows` of `GET /v1/device/core-reviews/{owner}/{name}/{head}` and answers `review2_follows` to
-it (ADR-1153, amendment of 2026-12-26)."""
+takes `pull.note` and `pull.note_list` with `pull_note` (`agent_hub.records.notes`), and `plain_comment` in a
+registration of `github.comment`, which it refuses with `note_instead` on a pull request of a listed coordinated core
+repository (ADR-2925); 16: the hub also takes the query `follows` of
+`GET /v1/device/core-reviews/{owner}/{name}/{head}` and answers `review2_follows` to it (ADR-1153, amendment of
+2026-12-26)."""
 
 
 def _rules_org(request: StateRequest) -> str | None:

@@ -1,5 +1,5 @@
--- 20261227080737_core_merge_rule: When the hub merges a pull request, a setting per repository and base in place of a constant (ADR-1153, amendment of 2026-12-26)
--- requires: 20261227044500_audit_wait_installation
+-- 20261227090552_core_merge_rule: When the hub merges a pull request, a setting per repository and base in place of a constant (ADR-1153, amendment of 2026-12-26)
+-- requires: 20261227081000_audit_wait_loki
 -- requires: 20261217195912_pull_overview
 --
 -- `hub.core_merge_rule` is an organization's setting of when the hub merges a finished pull request of a repository
@@ -116,6 +116,7 @@ ALTER TABLE hub.audit_read_wait ADD CONSTRAINT audit_read_wait_action_check
           detail->>'method' = 'POST'
           AND detail->>'route' IN ('/v1/device/measuring-jobs/{{id}}/start', '/v1/device/measuring-jobs/{{id}}/end')
         )
+        OR (detail->>'method' = 'POST' AND detail->>'route' = '/v1/device/loki/query')
       )
     ) IS TRUE
   ) NOT VALID;

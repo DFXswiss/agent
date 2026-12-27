@@ -9,17 +9,24 @@
 
 The indexes `audit_org_at`, `audit_actor_at` and `audit_agent_at` (hub migration `0084_audit_time_window`) serve the
 periods of the org audit and the account audit.
+
+`floor`, `ceil` and `ends` cut a period into the parts the kept counts hold (`agent_hub.audit.counts`,
+`agent_hub.analysis.counts`); every part begins at a multiple of its width after 1970-01-01, as the counts' are.
 """
 
 from __future__ import annotations
 
-from collections.abc import Mapping
-from datetime import datetime
+from collections.abc import Mapping, Sequence
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from agent_hub.crypto.encoding import parse_time
 from agent_hub.crypto.errors import CryptoError
 from agent_hub.errors import HubError
+
+_ORIGIN = datetime(1970, 1, 1, tzinfo=UTC)
+_END = datetime.max.replace(tzinfo=UTC)
+"""The last time there is: no whole part begins after it."""
 
 
 def query_time(params: Mapping[str, str | None], name: str) -> datetime | None:
@@ -41,3 +48,46 @@ def bounds(since: datetime | None, before: datetime | None, clauses: list[str], 
     if before is not None:
         clauses.append("at < %s")
         params.append(before)
+
+
+def floor(at: datetime, width: timedelta) -> datetime:
+    """The start of the part of `width` that holds `at`."""
+    return at - (at - _ORIGIN) % width
+
+
+def ceil(at: datetime, width: timedelta) -> datetime:
+    """The first start of a part of `width` at or after `at`."""
+    step = (_ORIGIN - at) % width
+    return at + step if step <= _END - at else _END
+
+
+def ends(low: datetime, high: datetime, widths: Sequence[timedelta]) -> list[tuple[datetime, datetime]]:
+    """`[low, high)` and, for each of the growing `widths`, the whole parts of that width inside the one before. Where
+    none fits, both ends are the end of the one before, so nothing lies in it or after it."""
+    found = [(low, high)]
+    for width in widths:
+        first, last = ceil(low, width), floor(high, width)
+        low, high = (first, last) if first < last else (high, high)
+        found.append((low, high))
+    return found
+
+
+def arms(statement: str, parts: Sequence[int]) -> str:
+    """`UNION ALL` of `statement` (its fields `part`, `low` and `high`) over the parts of `ends`, whose ends the caller
+    gives as the parameters `low0`, `high0`, `low1` and so on (`named`): each part before and after the next larger one,
+    the largest once."""
+    last = len(parts) - 1
+    each = []
+    for level, part in enumerate(parts):
+        cuts = [(f"low{level}", f"high{level}")]
+        if level < last:
+            cuts = [(f"low{level}", f"low{level + 1}"), (f"high{level + 1}", f"high{level}")]
+        each += [f"({statement.format(part=part, low=f'%({low})s', high=f'%({high})s')})" for low, high in cuts]
+    return " UNION ALL ".join(each)
+
+
+def named(cuts: Sequence[tuple[datetime, datetime]]) -> dict[str, datetime]:
+    """The ends of `ends` under the names `arms` reads them by."""
+    return {
+        f"{name}{level}": at for level, cut in enumerate(cuts) for name, at in zip(("low", "high"), cut, strict=True)
+    }

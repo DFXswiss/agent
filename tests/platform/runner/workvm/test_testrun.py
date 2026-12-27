@@ -202,6 +202,23 @@ def test_the_memory_timeline_of_a_run_goes_to_the_hub_under_its_run_id(world: Wo
     assert ("memory" in {command for _vm, command in world.shell_calls}) is True
 
 
+def test_the_disk_record_of_a_run_goes_along_while_the_hub_takes_it(world: World) -> None:
+    """JOB-DISK: the record is asked for with the run's timeline, before its VM goes."""
+    world.scripts["pytest -q"] = (PYTEST_FAIL, "exited", 1)
+    world.reported = []
+    world.timelines["*"] = TIMELINE
+    quiet = {"count": 0, "total_ms": 0, "slowest_ms": None, "slowest_at_ms": None}
+    world.disk_record = {"flushes": quiet, "writes": quiet, "slow_seconds": 0, "stall_ms": 90, "stall_at_ms": 14_000}
+
+    async def body(vms: WorkVms) -> dict[str, Any]:
+        vms.deps.reports_job_disk = lambda: True
+        return await runs_for(vms).execute(ctx({"cpus": 4, "kind": "unit", "command": "pytest -q"}))
+
+    world.run(body)
+    (item,) = world.reported
+    assert item["disk"] == world.disk_record
+
+
 def test_the_timeline_window_is_the_job_s_own_start_and_end(world: World) -> None:
     """JOB-TIMELINE: the runner's window of a run's timeline begins when the helper started the job (not when the run
     was requested: a cold VM takes minutes) and ends when the job ended."""

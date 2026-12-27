@@ -486,9 +486,11 @@ CORE_REPO_REFERRERS = (
     # ADR-2852 (migration `20261226105500_measuring_runs`): a measuring run of develop of a core repository, with the
     # number of the pull request of that repository it ended with
     "measuring_run",
-    # docs/platform/pull-request-records.md, "How a release is recorded" (migration
-    # `20261226105959_release_review_run`): the review of a release pull request a person started, one task per kind and
-    # head, with the number of that pull request
+    # ADR-2925 (migration `20261226153000_pull_note`): the notes of tasks about a pull request - its number, a head, the
+    # class and who wrote it - with the text sealed in the operation's event, no pull request state
+    "pull_note",
+    # docs/platform/pull-request-records.md, "Releases" (migration `20261226105959_release_review_run`): a review of a
+    # release a person started, by its task - the release pull request of a listed core repository by its number
     "release_review_run",
 )
 """The tables outside `CORE_PULL_TABLES` that reference `hub.core_repo`: no pull request table, but each names a core
@@ -515,7 +517,7 @@ CORE_SETTINGS = {
     # overview, at most one row per organization with the ordered `owner/name` of its repositories as an admin wrote
     # them; its counts are read from `hub.core_pull` (section 3), so it keeps no state of a pull request itself
     "core_pull_overview": ("org_id", "repos", "set_by", "set_at"),
-    # ADR-1153, amendment of 2026-12-26 (migration `20261227080737_core_merge_rule`): when the hub merges, one row per
+    # ADR-1153, amendment of 2026-12-26 (migration `20261227090552_core_merge_rule`): when the hub merges, one row per
     # organization, repository and base as an admin wrote it; it names no pull request
     "core_merge_rule": ("org_id", "repo", "base", "merge_after", "pulls", "set_by", "set_at"),
 }
@@ -654,6 +656,8 @@ def test_no_pull_request_table(ops: Ops) -> None:
         # repository, number, head and task in the clear, of one organization and behind the switch
         # `pull_records_all_repositories`; its records and to-dos name that row instead of a core repository
         ("pull_record_pull",),
+        # the notes of tasks about such a pull request (ADR-2925, `CORE_REPO_REFERRERS`), their texts sealed
+        ("pull_note",),
     ]
     # the declared deviation of the GitHub mirror (`ADR_2032_MIRROR_DEVIATION`), compared exactly with the rest
     assert sorted(tables) == sorted([*allowed, *((name,) for name in ADR_2032_MIRROR_DEVIATION)])

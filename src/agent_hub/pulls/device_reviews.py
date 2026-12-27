@@ -23,7 +23,7 @@ instead of the comments. The hub decides; the device applies the answer (KONZEPT
   Review 2 only of the model the approval policy decides for the base, or of the base's fallback model of a task that
   fell back, `store.counted_review`) and `clean` (it counts and has no merge blocker).
 
-With the query `follows=1` (a hub of `limits.api` 15 takes it) the answer with `records` true also holds
+With the query `follows=1` (a hub of `limits.api` 16 takes it) the answer with `records` true also holds
 `review2_follows`: whether Review 2 of exactly the named pull request follows the hub's merge, by the setting of its
 repository and base (`agent_hub.automerge.mergerules.FACT`, in the same statement) and while the switch
 `hub_self_merge` is on; false without a pull request, for another head than its current one and outside the core list.

@@ -181,7 +181,7 @@ Decision of the owner of 2026-12-26: a rule of the organization about a reposito
 The amendment of 2026-12-24 stood in the code as such a constant; it is now one value of a setting.
 
 - **The setting.**
-  `hub.core_merge_rule` (migration `20261227080737_core_merge_rule`) keeps, per organization, repository and target branch, when the hub merges a finished pull request.
+  `hub.core_merge_rule` (migration `20261227090552_core_merge_rule`) keeps, per organization, repository and target branch, when the hub merges a finished pull request.
   `review1`: after a clean Review 1, and Review 2 follows the merge as the amendment of 2026-12-24 says.
   `both`: after both reviews, which also holds without a rule.
 - **Whose pull requests.**
@@ -203,7 +203,7 @@ The amendment of 2026-12-24 stood in the code as such a constant; it is now one 
   It also writes the value the owner gave with this decision for `develop` of DFXswiss/app: `review1` for the pull requests of admins.
 - **The device's approval gate** (`agent/approval`).
   `limits.review2_after` of the device state names the rules for every pull request.
-  For a rule for admins the gate asks per pull request (`follows=1` of `GET /v1/device/core-reviews/{owner}/{name}/{head}`, hub API 15), and a runner from before that keeps holding such a merge on Review 2.
+  For a rule for admins the gate asks per pull request (`follows=1` of `GET /v1/device/core-reviews/{owner}/{name}/{head}`, hub API 16), and a runner from before that keeps holding such a merge on Review 2.
   A head the gate judged before a change is judged again on the pull request's next event or on the gate's hourly pass.
 - **The principle is a review rule.**
   A pull request that adds or widens a constant with such a rule has a merge blocker (`REVIEW.md`, "Three classes of finding").

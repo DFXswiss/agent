@@ -17,13 +17,13 @@ No feature switch.
   - Added: the routes `/o/:org/settings/merge-rules` and `/o/:org/settings/merge-rules/all` (the view type of the organization's settings)
 - Contract: `api/device-core-reviews.request.json`, `api/device-core-reviews.response.json`
   - Added: the optional query `follows=1` and, only in the answer to it, the field `review2_follows`: whether Review 2 of this pull request follows the hub's merge
-  - A runner sends it only to a hub whose `limits.api` is 15 or newer; the answer without it is unchanged.
+  - A runner sends it only to a hub whose `limits.api` is 16 or newer; the answer without it is unchanged.
 
 ## Changed
 
 - Contract: `api/device-state.response.json`
   - `limits.review2_after` keeps its form; its pairs come from the setting, only the rules for every pull request, and only to a device of the organization.
-  - `limits.api` is 15.
+  - `limits.api` is 16.
   - An older runner reads the field as before; for a rule for the pull requests of admins alone it holds the merge on Review 2 as without the rule.
 
 ## Fixtures

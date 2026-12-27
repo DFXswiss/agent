@@ -249,7 +249,7 @@ def test_a_read_without_a_number_takes_only_the_pull_request_whose_current_head_
 
 
 def test_whether_review_2_follows_is_asked_only_of_a_hub_that_answers_it(monkeypatch: pytest.MonkeyPatch) -> None:
-    """ADR-1153, amendment of 2026-12-26: a hub of `limits.api` 15 is asked with `follows=1` about a named pull request
+    """ADR-1153, amendment of 2026-12-26: a hub of `limits.api` 16 is asked with `follows=1` about a named pull request
     and its answer must hold `review2_follows`; an older hub is not asked, and Review 2 holds as before."""
     after = {**NO_RECORD, "review1": CLEAN, "review2_follows": True}
     hub = use(monkeypatch, {HEAD: after}, switch=True, api=review_records.FOLLOWS_API)

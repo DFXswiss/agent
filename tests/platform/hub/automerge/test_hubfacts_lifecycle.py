@@ -60,7 +60,9 @@ class Scene:
         guard = SimpleNamespace(
             paused_until=lambda _at: None, reconcile_seconds=lambda _at: 60, left_below=lambda _share, _at: False
         )
-        self.reader = pull_reader.Reader(SimpleNamespace(guard=guard, guard_on=lambda _repo: guard))  # type: ignore[arg-type]
+        # one installation, so every repository reads with the same guard (`GitHubApp.guard_on`, #2938)
+        app = SimpleNamespace(guard=guard, guard_on=lambda _repo: guard)
+        self.reader = pull_reader.Reader(app)  # type: ignore[arg-type]
         # the carry-over of ADR-1468 and the base merge of ADR-1469 off: this suite reads no coordinator
         config = SimpleNamespace(features=OFF)
         self.context = SimpleNamespace(pool=self.desk.hub.pool, clock=self.desk.hub.clock, config=config)

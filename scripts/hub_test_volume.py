@@ -163,6 +163,7 @@ COUNTS: dict[str, int] = {
     "core_pulls": 120,
     "core_list_rows": 700,
     "ci_starts": 120,
+    "pull_notes": 120,
     "pull_overview": 50,
     "merge_rules": 100,
     "children": 500,
@@ -201,6 +202,8 @@ sessions of the volume org in every five-minute slot of the last `value_usage_da
 sessions of another organization; the shared subscriptions get none, so "Who used how much" keeps its data.
 `core_pulls`: the core pull requests of the big task (TASK-GLANCE), more than the hub's cap of 100 of the task at a
 glance, so its head shows ten and its full list `/o/:org/t/:task/pulls` a hundred.
+`pull_notes`: the notes of tasks about the first pull request of `core_pulls` (ADR-2925), so its card shows five and its
+list page `/github/:owner/:repo/pull/:number/notes/:org` all, in more than one page.
 `core_list_rows`: the rows of each of the two lists (ADR-2784) of the core repository of `core_pulls`, about those of
 its test runs on `develop`, so every list behind the page `/github/DFXswiss` has more than one page of 100.
 `pull_overview`: the repositories of the org's setting of the open pull request overview (ADR-1516), the most it may
@@ -654,6 +657,7 @@ class Seeder:
             counts["core_pulls"],
             starts=(founder, counts["ci_starts"]),
             list_rows=counts["core_list_rows"],
+            notes=counts["pull_notes"],
         )
         lap("core pulls")
         self.pull_settings(org, founder, counts)
@@ -1892,14 +1896,22 @@ class Seeder:
             )
 
     def core_pulls(
-        self, org: Org, task: str, count: int, *, starts: tuple[Actor, int] | None = None, list_rows: int = 0
+        self,
+        org: Org,
+        task: str,
+        count: int,
+        *,
+        starts: tuple[Actor, int] | None = None,
+        list_rows: int = 0,
+        notes: int = 0,
     ) -> None:
         """`count` pull requests of a core repository linked to the big task (TASK-GLANCE; the glance lists at most
         100): every third one merged with its stages on `staging` (reached) and `main` (outstanding), the others open,
         and after them the open release pull requests of the repository's flow, linked to no task, as the pull reader of
         ADR-1137 and the job `glance.stages` write them - rows without content, inserted directly like the tasks
         themselves. `starts` (the actor and the number) adds the starts of checks of its first pull request
-        (`ci_starts`), `list_rows` the branches and the two lists of the repository (`core_lists`)."""
+        (`ci_starts`), `list_rows` the branches and the two lists of the repository (`core_lists`), `notes` the
+        notes of the big task about that first pull request (`pull_notes`)."""
         start = now() - timedelta(days=1)
         repo = str(uuid7())
         sha = "a" * 40
@@ -1965,6 +1977,7 @@ class Seeder:
         if starts is not None:
             self.ci_starts(org, *starts)
         self.core_lists(org, list_rows)
+        self.pull_notes(org, task, notes)
 
     def core_lists(self, org: Org, count: int) -> None:
         """The branches of the core repository of `core_pulls` and on `develop` its two lists with `count` rows each, as
@@ -2042,6 +2055,24 @@ class Seeder:
             cursor.executemany(
                 "INSERT INTO hub.core_merge_rule (org_id, repo, base, merge_after, pulls, set_by, set_at)"
                 " VALUES (%s, %s, 'develop', 'review1', %s, %s, %s)",
+                rows,
+            )
+
+    def pull_notes(self, org: Org, task: str, count: int) -> None:
+        """`count` notes of the big task about the first pull request of `core_pulls` (ADR-2925), each class in turn,
+        newest last - the clear facts without a sealed text, inserted directly like the core pull requests."""
+        start = now() - timedelta(days=1)
+        session = str(uuid7())
+        classes = ("merge_blocker", "task_todo", "hint", "measurement")
+        rows = [
+            (str(uuid7()), org.id, org.wg, classes[at % 4], "a" * 40, session, task, start + timedelta(minutes=at))
+            for at in range(count)
+        ]
+        with self.pool.connection() as connection, connection.transaction(), connection.cursor() as cursor:
+            cursor.executemany(
+                "INSERT INTO hub.pull_note (id, org_id, wg_id, repo_id, number, class, head_sha, session_id, task_id,"
+                " at) SELECT %s, %s, %s, id, 1, %s, %s, %s, %s, %s FROM hub.core_repo"
+                " WHERE full_name = 'dfxswiss/agent' AND unlisted_at IS NULL",
                 rows,
             )
 

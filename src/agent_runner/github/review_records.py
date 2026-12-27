@@ -52,7 +52,7 @@ from agent_runner.sync.runtime import runtime
 
 TARGET = "/v1/device/core-reviews/{owner}/{name}/{head}"
 NUMBERED = "?number={number}"
-FOLLOWS_API = 15
+FOLLOWS_API = 16
 """The `limits.api` from which the hub takes the query `follows` (`agent_hub.operations.device_state.API`)."""
 FOLLOWS_KEY = "review2_follows"
 REASONS = frozenset({"switch", "not_core"})

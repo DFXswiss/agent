@@ -453,8 +453,10 @@ SPEC_ATTENTION = {
         "since_desc",
         "idle closed unstarted"  # HOT-53: unstarted
         # an open pull request of an idle task (contracts/changes/PULL-LACKS.md)
-        " pull_draft pull_conflict pull_checks_red pull_review_defects pull_review_missing pull_checks_missing"
-        " pull_checks_running pull_person pull_held pull_undecided pull_unread pull_hub_merge",
+        " pull_late_silent pull_late_change_unread pull_late_merge_unknown pull_late_carry_pending"
+        " pull_late_light_missing pull_late_review2_unread"
+        " pull_draft pull_conflict pull_checks_red pull_review_defects pull_review_missing"
+        " pull_checks_missing pull_checks_running pull_person pull_held pull_undecided pull_unread pull_hub_merge",
     ),
 }
 # 04-crypto.md section 4.3: (kind, scope, author kind, right).
@@ -736,6 +738,9 @@ TOPIC_MOVE_AUDIT = "topic.move_retry"
 ML03_LAUNCHER_AUDIT = "device.launcher_order"
 """An order of the hub's queue for the minimal VM launcher was queued, ended by the device's result or expired
 (ADR-2020 section 4, contracts/changes/ML-03.md)."""
+ADR2925_AUDIT = "pr.note"
+"""A device reported the notes about a pull request delivered to its responsible task (ADR-2925,
+contracts/changes/ADR-2925.md)."""
 TASK_TODOS_AUDIT = "task.todo_add task.todo_done task.todo_drop task.todo_reopen"
 """A person or a session added a to-do to a task or marked it done, or a person dropped it or opened it again
 (pull-request-records.md, "The to-do list of a task", contracts/changes/TASK-TODOS.md); the reads come from

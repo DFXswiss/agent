@@ -791,6 +791,12 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
       'each task that links it there (at most OVERVIEW_LIMIT = 10; pull-request-records.md "The page") and the ' +
       'blockers of its stored decision (at most OVERVIEW_LIMIT = 10, the others folded; at most MAX_BLOCKERS = 64)',
   },
+  'src/ui/records/PullNotes.tsx': {
+    count: 2,
+    reason:
+      'the notes card per organisation that links or names the pull request (a handful) and its notes, the newest ' +
+      'NOTES_SHOWN = 5, the others on its list page, the WindowedList pulls.notes (ADR-2925)',
+  },
   'src/ui/release/ReleaseReviews.tsx': {
     count: 1,
     reason: 'the organisations of the user that keep the release (a handful); the reviews of each are an OverviewList',

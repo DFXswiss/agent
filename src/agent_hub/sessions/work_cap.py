@@ -40,6 +40,9 @@ REPORT_VM_PURPOSE = True
 REPORT_VM_ASSIGNMENT = True
 """The value of `report_vm_assignment` in every device state of this hub: it takes the `assignment` of a work VM
 sample (contracts/changes/FLEET-ASSIGNMENT.md); the runner names it only while the field is there."""
+REPORT_JOB_DISK = True
+"""The value of `report_job_disk` in every device state of this hub: it takes the `disk` of an item `job_memory`
+(contracts/changes/JOB-DISK.md); the runner asks its work VMs for it only while the field is there."""
 
 
 WORK_CAP_SCOPES = ("task", "session", "browser")

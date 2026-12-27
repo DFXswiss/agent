@@ -54,8 +54,9 @@ EMPTY_SECTIONS: dict[str, Any] = {
         # pull request records: `review_record` in a registration of `review.verdict` (12); `local_ci_record` in a
         # registration of a local CI report, `notice_record` in a registration of `github.update_issue` and
         # `github.update_pull_request`, and the visual review records `visual_record` and `visual_comment` (13); the
-        # auto-merge class a review confirms in `review_record` (14); the query `follows` of the core reviews (15)
-        "api": 15,
+        # auto-merge class a review confirms in `review_record` (14); the notes about a pull request (15); the query
+        # `follows` of the core reviews (16)
+        "api": 16,
         "subagent_max_depth": 5,
         "subagent_max_running": 0,  # no number running at once (ADR-075 addendum 2)
         "subagent_max_total": 0,
@@ -404,6 +405,7 @@ def test_unassigned_platform_device(fleet: Fleet) -> None:
         "work_cap_scopes": work_cap.work_cap_scopes(fleet.hub.config.features),
         "report_vm_purpose": True,
         "report_vm_assignment": True,
+        "report_job_disk": True,
         "run_vm_lifetime": run_lifetime.policy(fleet.hub.config.features),
         "test_run_files": run_files.policy(fleet.hub.config.features),
         # ADR-1882: the hub's Review 2 model of each base with a preferred one, whatever the acceptance says
