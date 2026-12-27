@@ -109,9 +109,10 @@ def unchanged(shown: dict[str, Any], answer: dict[str, Any]) -> None:
 # --- costs value ---
 
 
+@pytest.mark.usefixtures("account")
 @pytest.mark.parametrize("command", ["value", "value-settings"])
 def test_a_subscription_the_own_list_does_not_hold_is_named_by_the_address_of_its_row(
-    tool: Tool, on: HubFake, account: User, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, command: str
+    tool: Tool, on: HubFake, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, command: str
 ) -> None:
     """ADR-1892 section 6d: every subscription shows its address; the hub's sealed form is not printed."""
     _bob_tool, _bob, org, _wg = reader(tool, on, tmp_path)

@@ -273,6 +273,19 @@ def _queue_frames(pending: dict[UUID, tuple[UUID, UUID]]) -> None:
     frames.queue(pending)
 
 
+def _gave_none(item: ItemContext, body: QuotaBody, subscription: UUID | None, fetched: datetime) -> bool:
+    """Keep the cause of a measurement that gave no reading, or end the kept one with this report (module
+    docstring); True for a failure, whose item changes nothing else."""
+    owner = UUID(body.owner_id)
+    kind = "claude_subscription" if body.family is None else FAMILY_KINDS[body.family]
+    record = subscription or outcomes.primary(item.connection, owner, kind)
+    if record is not None and body.failure is not None:
+        outcomes.fail(item.connection, record=record, owner=owner, cause=body.failure, at=fetched, device=item.device)
+    elif record is not None:
+        outcomes.ended(item.connection, record=record, owner=owner, at=fetched)
+    return body.failure is not None
+
+
 def handle_quota(item: ItemContext, body: QuotaBody) -> None:
     """Store the windows of the owner when this device polls them (module docstring)."""
     if binding.family_ignored(body.family):
@@ -288,17 +301,8 @@ def handle_quota(item: ItemContext, body: QuotaBody) -> None:
         raise HubError("forbidden")
     fetched = moment(body.fetched_at)
     subscription = None if body.subscription_id is None else UUID(body.subscription_id)
-    owner = UUID(body.owner_id)
-    kind = "claude_subscription" if body.family is None else FAMILY_KINDS[body.family]
-    record = subscription or outcomes.primary(item.connection, owner, kind)
-    if body.failure is not None:
-        if record is not None:
-            outcomes.fail(
-                item.connection, record=record, owner=owner, cause=body.failure, at=fetched, device=item.device
-            )
+    if _gave_none(item, body, subscription, fetched):
         return  # the stored reading, limit and need stay as they are
-    if record is not None:
-        outcomes.ended(item.connection, record=record, owner=owner, at=fetched)
     if body.family is not None:
         windows = None if body.unavailable else [entry.model_dump() for entry in body.windows]
         store_family_reading(

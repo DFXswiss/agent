@@ -614,9 +614,7 @@ class QuotaBody(Strict):
     windows: list[QuotaWindow] = Field(default_factory=list, max_length=16)
     unavailable: Literal[True] | None = None
     failure: (
-        Literal[
-            "rate_limited", "unreachable", "provider_error", "invalid_answer", "no_windows", "unopened", "no_login"
-        ]
+        Literal["rate_limited", "unreachable", "provider_error", "invalid_answer", "no_windows", "unopened", "no_login"]
         | None
     ) = None
     """Why the measurement gave no reading (ADR-1892 section 6d, only towards `subscriptions.outcomes`), the third form

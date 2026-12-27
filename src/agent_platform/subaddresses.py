@@ -548,6 +548,21 @@ def _put(
     return stored, None
 
 
+def _to_write(
+    opener: Opener, entry: dict[str, Any], emails: Opened
+) -> tuple[tuple[int, str, str | None] | None, str | None]:
+    """The version, the signature and the address `store` writes for a record, or None with the reason it is skipped
+    (None: nothing is due). A record that names no address keeps the one the measuring device stored for it; after a
+    login between the two reads nothing is known of its address (`stale`)."""
+    record_id = str(entry["id"])
+    if record_id not in emails:
+        return None, "unreadable" if entry["due"] or entry["sealed"] else None
+    version, sig, email, _fallback = emails[record_id]
+    if email is None and entry["version"] != version:
+        return None, "stale"
+    return (version, sig, email or stored_address(opener, entry, version)), None
+
+
 def store(account: Any, args: Any, _context: Any) -> dict[str, Any]:
     """`subscriptions addresses [--org <org_id>]` (module docstring): `written` names each record with the
     organizations it stored the address in (`orgs`), or ended the stored one in because the record names none (`ended`),
@@ -574,16 +589,11 @@ def store(account: Any, args: Any, _context: Any) -> dict[str, Any]:
     skipped: list[dict[str, Any]] = []
     for entry in entries:
         record_id = str(entry["id"])
-        if record_id not in emails:
-            if entry["due"] or entry["sealed"]:
-                skipped.append(_skip(record_id, "unreadable"))
+        wanted, reason = _to_write(opener, entry, emails)
+        if wanted is None:
+            skipped += [] if reason is None else [_skip(record_id, reason)]
             continue
-        version, sig, email, _fallback = emails[record_id]
-        # a record that names no address keeps the one the measuring device stored for it
-        if email is None and entry["version"] != version:
-            skipped.append(_skip(record_id, "stale"))  # a login between the two reads: nothing is known of its address
-            continue
-        email = email or stored_address(opener, entry, version)
+        version, sig, email = wanted
         orgs = _targets(opener, entry, email)
         if not orgs:
             continue

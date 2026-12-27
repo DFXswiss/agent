@@ -9,12 +9,12 @@ import json
 from collections.abc import Awaitable, Callable
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
-from uuid import uuid4
 
 import httpx
 import pytest
 
 from agent_runner.credentials import subscriptions
+from agent_runner.crypto.ids import uuid7
 from agent_runner.crypto.log import vectors as v
 from agent_runner.crypto.subaddress import PROFILE_CLAIM, open_address
 from agent_runner.encoding import b64u_encode
@@ -230,7 +230,7 @@ def test_a_provider_without_an_answer_writes_nothing(store_dsn: str, answer: htt
 def test_an_organization_whose_key_the_device_does_not_hold_is_left(store_dsn: str) -> None:
     async def body(env: Env, hub: SubscriptionHub, routes: AddressHub, writer: Any, _seen: list[Any]) -> None:
         record = hub.add(subscription_body(), owner=ALICE)
-        routes.due[record] = [str(uuid4())]
+        routes.due[record] = [uuid7()]
         await synced(env)
         await writer.tick(DESIRED, [ALICE], NOW)
         assert (routes.asked, routes.puts) == (1, [])
@@ -256,7 +256,7 @@ def test_a_refused_write_is_tried_again_with_the_next_round(store_dsn: str) -> N
 def test_one_refused_organization_keeps_the_address_from_no_other(store_dsn: str) -> None:
     async def body(env: Env, hub: SubscriptionHub, routes: AddressHub, writer: Any, _seen: list[Any]) -> None:
         record = hub.add(subscription_body(), owner=ALICE)
-        other = str(uuid4())
+        other = uuid7()
         async with session(env.context.pool) as conn:
             await store_scope_key(conn, env.sync.storage_key, ("org", other, 1), KEY, source="wrap")
         routes.due[record] = [ORG_A, other]

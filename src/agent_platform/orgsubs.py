@@ -565,8 +565,8 @@ def org_list(account: Account, args: Any, _context: Context) -> dict[str, Any]:
             if record_id not in sealed:
                 raise subscriptions.Unverifiable("not_found")
             found = {"owner_id": org, "record": sealed[record_id]}
-            header, body = subscriptions.open_own(account, record_id, found, keys, org=org)
-            opened = int(str(header["version"]))
+            checked, body = subscriptions.open_own(account, record_id, found, keys, org=org)
+            opened = int(str(checked["version"]))
             entry.update(name=body.get("name"), email=body.get("email"), own_mailbox="mailbox" in body)
             entry["status"] = "logged_in" if "token" in body else "not_logged_in"
             body.pop("mailbox", {}).clear()

@@ -12,6 +12,7 @@ from uuid import UUID
 
 import pytest
 
+from agent_hub.central import store as central_store
 from agent_hub.subscriptions import history as samples
 from agent_hub.subscriptions import hours, outcomes
 from tests.platform.hub.kept import history
@@ -159,9 +160,13 @@ def test_only_the_measuring_device_reports_a_failure(meter: Meter) -> None:
     assert _pending(meter, record) == {record}
 
 
-def test_a_failed_measurement_of_the_second_program_leaves_no_sample(meter: Meter) -> None:
+def test_a_failed_measurement_of_the_second_program_leaves_no_sample(
+    meter: Meter, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """The history samples readings: a record whose measurement gave none, one of another owner and one that is gone
     leave no sample."""
+    # only a central executor that takes the measurement reports the second program's quota (ADR-1027)
+    monkeypatch.setattr(central_store, "measuring", lambda _connection, _root: [UUID(meter.low.id)])
     writer = meter.scene.writer
     record = _record(meter, writer, PROGRAM)
     failed = _failure(writer, "provider_error", meter.time(-1), record, family="openai")
@@ -179,7 +184,7 @@ def test_no_figure_counts_a_record_before_its_outcome(meter: Meter) -> None:
     record = _record(meter, writer)
 
     def named() -> tuple[set[str], set[UUID]]:
-        response = writer.browser.get("/v1/me/subscriptions/usage")
+        response = writer.browser.get("/v1/me/subscriptions/usage?period=week")
         assert response.status_code == 200, response.text
         with meter.hub.pool.connection() as connection:
             found = hours.listed(connection, UUID(str(writer.id)), None)

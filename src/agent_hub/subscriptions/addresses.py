@@ -66,6 +66,7 @@ from __future__ import annotations
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from datetime import datetime
+from functools import partial
 from typing import Any
 from uuid import UUID
 
@@ -459,7 +460,8 @@ def write(
     (`_check`, in the order of the request, whose pointers name its items). An item that repeats the organization's
     current row (`_same`) is left; the others are appended in one statement, sorted by organization (`INSERT`), so two
     writes of the record that name the same organizations in another order never deadlock."""
-    return _write(connection, record, user, lambda row: _targets(connection, row, user), opened, addresses, now)
+    rights = partial(_targets, connection, user=user)
+    return _write(connection, record, rights, opened, addresses, author=user, now=now)
 
 
 def write_measured(
@@ -486,16 +488,17 @@ def write_measured(
         reached = reach(connection, row[0], org=row[1] == "org", pooled=pooled, platform=platform)
         return held_by(connection, device, reached)
 
-    return _write(connection, record, device, rights_of, opened, addresses, now)
+    return _write(connection, record, rights_of, opened, addresses, author=device, now=now)
 
 
 def _write(
     connection: Connection,
     record: UUID,
-    author: UUID,
     rights_of: Rights,
     opened: Opened,
     addresses: Sequence[tuple[str, int, str | None]],
+    *,
+    author: UUID,
     now: datetime,
 ) -> Written:
     """The one write (`write`, `write_measured`): `rights_of` is asked before the locks and again under them."""

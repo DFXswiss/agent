@@ -485,6 +485,23 @@ def test_a_refused_shared_subscription_is_named_apart_in_the_preview(meter: Mete
         assert needs[usable] is None
 
 
+def _listed_by_its_outcome(meter: Meter, writer: Actor, reader: Actor) -> None:
+    """One whose measurement has no outcome is in no answer; one whose measurement failed is listed without a
+    figure, beside the one that was read (ADR-1892 section 6d)."""
+    unread = _signed(meter, reader)
+    _use(meter, unread, reader, orgs=[meter.desk.org])
+    meter.execute("DELETE FROM hub.subscription_failure WHERE credential_id = %s", unread)
+    listed = writer.browser.get("/v1/me/subscriptions/summary").json()["general"]
+    assert [row for row in listed["subscriptions"] if row["key"] == unread] == []
+    failed = {"owner_id": reader.id, "subscription_id": unread, "failure": "unreachable", "fetched_at": meter.time(-1)}
+    assert meter.status("quota", failed, meter.low) == ("ok", None)
+    listed = writer.browser.get("/v1/me/subscriptions/summary").json()["general"]
+    [bare] = [row for row in listed["subscriptions"] if row["key"] == unread]
+    assert (bare["source"], bare["figure"], bare["state"], bare["measured_at"]) == ("shared", None, None, None)
+    assert bare["failure"]["cause"] == "unreachable"
+    assert listed["sections"][0]["counted"] == 2
+
+
 def test_the_summary_counts_the_shared_subscriptions(meter: Meter) -> None:
     """The figures of the page (`GET /v1/me/subscriptions/summary`, ADR-091 section 3e) count a subscription of
     another owner the caller's sessions may use: listed by its ID with the source `shared` in "DFX Workspace", in the
@@ -529,19 +546,7 @@ def test_the_summary_counts_the_shared_subscriptions(meter: Meter) -> None:
     # the owner reads the same record among the own ones
     owned = reader.browser.get("/v1/me/subscriptions/summary").json()["general"]["subscriptions"]
     assert [row["source"] for row in owned if row["key"] == shared] == ["record"]
-    # one whose measurement has no outcome is in no answer; one whose measurement failed is listed without a figure
-    unread = _signed(meter, reader)
-    _use(meter, unread, reader, orgs=[meter.desk.org])
-    meter.execute("DELETE FROM hub.subscription_failure WHERE credential_id = %s", unread)
-    listed = writer.browser.get("/v1/me/subscriptions/summary").json()["general"]
-    assert [row for row in listed["subscriptions"] if row["key"] == unread] == []
-    failed = {"owner_id": reader.id, "subscription_id": unread, "failure": "unreachable", "fetched_at": meter.time(-1)}
-    assert meter.status("quota", failed, meter.low) == ("ok", None)
-    listed = writer.browser.get("/v1/me/subscriptions/summary").json()["general"]
-    [bare] = [row for row in listed["subscriptions"] if row["key"] == unread]
-    assert (bare["source"], bare["figure"], bare["state"], bare["measured_at"]) == ("shared", None, None, None)
-    assert bare["failure"]["cause"] == "unreachable"
-    assert listed["sections"][0]["counted"] == 2
+    _listed_by_its_outcome(meter, writer, reader)
     # a record the hub does not verify: the verdict its owner reads, and no figure, however its reading stands
     forged = _signed(meter, reader, forged=True)
     _use(meter, forged, reader, orgs=[meter.desk.org])
