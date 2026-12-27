@@ -115,9 +115,40 @@ def test_a_worker_that_failed_leaves_no_result_and_no_earlier_one(
     result = small(monkeypatch, tmp_path, "--bound-ms=60000", "--load=20", f"--load-dir={tmp_path / 'absent'}")
     result.parent.mkdir()
     result.write_text("{}", encoding="utf-8")
+    (result.parent / "database0.json").write_text("{}", encoding="utf-8")
     assert vm.main() == 2
-    assert "no result: load ended with 1" in capsys.readouterr().err
+    assert "no result: Failed: load ended with 1" in capsys.readouterr().err
     assert not result.exists()
+    assert not (result.parent / "database0.json").exists()
+
+
+@pytest.mark.parametrize("error", [PermissionError("chown"), LookupError("no such user: 'postgres'")])
+def test_a_failure_of_the_machine_never_reads_as_a_slow_value(
+    error: Exception, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def chown(*_: object) -> None:
+        raise error
+
+    monkeypatch.setattr(vm.shutil, "chown", chown)
+    monkeypatch.setattr(vm.Cluster, "run", lambda *_: "")
+    small(monkeypatch, tmp_path, "--no-idle", f"--database={tmp_path}")
+    assert vm.main() == 2
+    assert f"no result: {type(error).__name__}: {error}" in capsys.readouterr().err
+    assert not (tmp_path / "disk-measure-pg").exists()
+
+
+def test_a_tracer_that_does_not_end_is_killed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    programs = tmp_path / "bin"
+    programs.mkdir()
+    (programs / "bpftrace").write_text("#!/bin/bash\ntrap '' INT\necho $$\nexec sleep 600\n", encoding="utf-8")
+    (programs / "bpftrace").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{programs}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.setattr(vm, "ATTACH_SECONDS", 0.5)
+    monkeypatch.setattr(vm, "END_SECONDS", 0.1)
+    with pytest.raises(vm.subprocess.TimeoutExpired), vm.tracing(tmp_path / "trace", 20):
+        pass
+    with pytest.raises(ProcessLookupError):
+        os.kill(int((tmp_path / "trace").read_text(encoding="utf-8")), 0)
 
 
 def test_a_tracer_that_ended_early_is_no_measurement(
@@ -131,7 +162,7 @@ def test_a_tracer_that_ended_early_is_no_measurement(
     monkeypatch.setattr(vm, "ATTACH_SECONDS", 0.5)
     result = small(monkeypatch, tmp_path)
     assert vm.main() == 2
-    assert "no result: bpftrace ended with 3" in (said := capsys.readouterr().err)
+    assert "no result: Failed: bpftrace ended with 3" in (said := capsys.readouterr().err)
     assert "no kernel headers" in said
     assert not result.exists()
 

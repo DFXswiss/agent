@@ -19,11 +19,11 @@ The tool is `scripts/measure_vm_disk.py`; it runs in the VM.
   A second, small disk of the same VM answered within 2.7 ms at the same time, so neither the VM nor the whole device stopped.
   That disk is read-only, so this does not prove that a small writable disk stays fast.
 - GitHub's hosted runners have another cause: Linux writes out unwritten file data in bursts that fill the disk's queue.
-  With `vm.dirty_background_bytes` at 4 MiB none of 10,618 COMMITs took over 50 ms; without it 14 of 10,444 took over 100 ms.
-- On the test VMs no setting tried inside the VM removed the stalls:
+  With `vm.dirty_background_bytes` at 4 MiB none of 10,618 COMMITs took over 50 ms; without it 14 of 10,444 took over 100 ms (run 52143002585 of GitHub Actions).
+- On the platform's own VMs no setting tried inside the VM removed the stalls:
   - `vm.dirty_background_bytes` at 4 MiB: as many slow COMMITs beside copied databases as without it (6 and 6).
   - The same limit at 8 MiB: no value over 100 ms on the task volume in two runs, but 5 on the root disk.
-  - The VM's disk flushed every second: up to 144.3 ms.
+  - The VM's disk flushed every second, measured on a work VM: up to 144.3 ms.
 
 ## Figures
 

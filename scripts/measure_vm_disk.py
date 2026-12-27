@@ -56,6 +56,8 @@ LOAD_BLOCKS = 512
 POSTGRES = Path("/usr/lib/postgresql/16/bin")
 ATTACH_SECONDS = 8.0
 """The probes of `bpftrace` are attached by then."""
+END_SECONDS = 60.0
+"""`bpftrace` has written its last lines by then."""
 SETTINGS = ("fsync", "synchronous_commit", "full_page_writes", "wal_sync_method", "shared_buffers", "max_wal_size")
 
 TRACE = r"""
@@ -183,7 +185,12 @@ def tracing(out: Path, limit_ms: int) -> Any:
             running(tracer, out)
         finally:
             tracer.send_signal(signal.SIGINT)
-            tracer.wait(timeout=60)
+            try:
+                tracer.wait(timeout=END_SECONDS)
+            except subprocess.TimeoutExpired:
+                tracer.kill()
+                tracer.wait()
+                raise
 
 
 def running(tracer: subprocess.Popen[bytes], out: Path) -> None:
@@ -316,9 +323,6 @@ def finish(workers: dict[str, multiprocessing.Process]) -> None:
 
 
 def measure(options: argparse.Namespace, out: Path, name: str, targets: dict[str, Path], database: Path | None) -> int:
-    out.mkdir(parents=True, exist_ok=True)
-    for old in out.glob(f"{name}.*"):
-        old.unlink()
     workers = {}
     seconds = options.seconds
     commits: list[tuple[int, int]] = []
@@ -401,15 +405,18 @@ def main() -> int:
     targets = {"volume": options.volume, "root": options.root, "boot": options.boot}
     slow = 0
     try:
+        options.out.mkdir(parents=True, exist_ok=True)
+        # the results of an earlier run, also of a part this one may not reach
+        for old in (*options.out.glob("disk.*"), *options.out.glob("database*.*")):
+            old.unlink()
         if not options.no_idle:
             slow += measure(options, options.out, "disk", targets, None)
         for number, directory in enumerate(options.database):
             slow += measure(options, options.out, f"database{number}", targets if options.both else {}, directory)
-    except Failed as error:
-        print(f"no result: {error}", file=sys.stderr)
-        return 2
-    except subprocess.CalledProcessError as error:
-        print(f"no result: {error}: {error.stderr}", file=sys.stderr)
+    except (Failed, LookupError, OSError, ValueError, subprocess.SubprocessError) as error:
+        # 1 means a value over the bound, so no failure may end with the 1 of a traceback
+        said = getattr(error, "stderr", None)
+        print(f"no result: {type(error).__name__}: {error}{f': {said}' if said else ''}", file=sys.stderr)
         return 2
     return 1 if slow else 0
 
