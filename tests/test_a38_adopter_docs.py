@@ -21,8 +21,9 @@ def test_adopter_guide_is_the_checklist_not_a_second_engine() -> None:
         ".github/a38.json",
         ".github/pr-guard.json",
         ".github/workflows/a38-guard.yml",
+        "docs/ci-runner-budget.md",
     ):
-        assert path in text
+        assert f"\n- Path: `{path}`\n" in text
     assert "examples/a38-guard.yml" in text
     assert "USES_REF_PIN_ME" in text
     assert "agent a38 policy --file .github/a38.json" in text
@@ -40,6 +41,33 @@ def test_adopter_guide_is_the_checklist_not_a_second_engine() -> None:
     assert "if the default branch is `main`, list `main` in `a38.enforce`" in lowered
     assert "`A38_ATTRIBUTION_PATTERNS`" in text
     assert "a38-guard.md#attribution-patterns" in text
+
+
+def test_the_runner_budget_file_is_a_minimum_requirement_wherever_the_adopter_reads_the_rules() -> None:
+    """ADR-3413: a quality rule asks for the file, the budget rule names it beside the 10 minutes, and every list of the
+    files an adopter keeps holds it."""
+    root = Path(__file__).resolve().parents[1]
+    name = "`docs/ci-runner-budget.md`"
+    chapters = {part.split("\n", 1)[0]: part for part in _a38_md().split("\n## ")}
+    rules = chapters["Pull request quality rules"].split("\n### ", 1)[0]
+    rule = rules.split("\n7. ", 1)[1]
+    assert name in rule
+    assert "has an open deviation" in rule
+    assert "updates the file in the same pull request" in rule
+    budget = chapters["Start and budget of the checks"]
+    assert "at most 10 runner minutes together" in budget
+    assert name in budget
+    [owned] = [line for line in _a38_md().splitlines() if line.startswith("An adopting repository owns only")]
+    assert name in owned
+    guard_md = (root / "docs" / "a38-guard.md").read_text(encoding="utf-8")
+    for start in ("Adopters keep only", "The adopting repository's file checklist"):
+        [line] = [line for line in guard_md.splitlines() if line.startswith(start)]
+        assert name in line
+    design = (root / "DESIGN.md").read_text(encoding="utf-8")
+    [kept] = [line for line in design.splitlines() if line.strip().startswith("An adopter keeps only")]
+    assert name in kept
+    skill = (root / "src" / "agent_cli" / "skills" / "pr-review" / "SKILL.md").read_text(encoding="utf-8")
+    assert name in skill
 
 
 def test_guard_docs_describe_attribution_patterns_generically() -> None:
