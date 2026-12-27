@@ -376,6 +376,15 @@ describe('the history tab', () => {
     expect(all).toHaveAttribute('href', `/o/${t.org}/t/${TASK}/history`);
   });
 
+  it('leads to the rest of a short history whose first page the hub cut (its events are large)', async () => {
+    const t = await world();
+    const entries = urgencies(t, 8);
+    t.client.on(PATH, () => ({ entries: entries.slice(0, 3), next_before: 'c1', total: 8 }));
+    mount(t, <HistoryTab orgId={t.org} taskId={TASK} />);
+    expect(await screen.findByTestId('task.history.overview.show-all')).toHaveTextContent(/^Show all 8$/);
+    expect(screen.getAllByTestId('task.history.entry')).toHaveLength(3);
+  });
+
   it('names no number past the one the hub counts to', async () => {
     const t = await world();
     t.client.on(PATH, answer(urgencies(t, 30), 10_001));

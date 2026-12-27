@@ -82,6 +82,13 @@ describe('Overview', () => {
     expect(all()).toHaveTextContent(/^Alle anzeigen$/);
   });
 
+  it('leads to the whole list when the hub sent fewer rows than asked for, however short the list is', () => {
+    const view = mount(<Overview total={8} more allTo="/all" />);
+    expect(screen.getByTestId('calm.overview.show-all')).toHaveTextContent(/^Show all 8$/);
+    view.update(<Overview total={8} more={false} allTo="/all" />);
+    expect(screen.queryByTestId('calm.overview.show-all')).toBeNull();
+  });
+
   it('takes the chosen filters along to the whole list', () => {
     const filters = { state: 'open', owner: null, q: 'zen' };
     mount(<Overview total={50} allTo="/all?tab=ci" filters={filters} />);

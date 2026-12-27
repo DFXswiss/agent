@@ -45,9 +45,9 @@ export interface OverviewProps {
   /** The first rows of the list, rendered by the caller. */
   readonly children?: ReactNode;
   /** The size of the whole list as the hub names it, never a number the page counted itself: the link to the sub-page
-   *  (`allTo`) names it and appears when it is above `limit`. Null or absent: the hub's answer has no total, or one past
-   *  the bound of its count, which is no number of the list; the link then stands without a number (C3) and appears
-   *  while the hub has more than the rows shown (`more`). */
+   *  (`allTo`) names it and appears when it is above `limit`, or while the hub has more than the rows shown (`more`): a
+   *  page of the hub may end before the rows asked for. Null or absent: the hub's answer has no total, or one past the
+   *  bound of its count, which is no number of the list; the link then stands without a number (C3). */
   readonly total?: number | null;
   readonly more?: boolean;
   /** The entries the list shows here, at most `OVERVIEW_LIMIT`. */
@@ -70,7 +70,7 @@ const LINK = 'inline-flex min-h-11 items-center self-start text-sm text-blue-800
 export function Overview(props: OverviewProps) {
   const { figures = [], total = null, limit = OVERVIEW_LIMIT, allTo, remainder, testId = 'calm.overview' } = props;
   const { t, locale } = useI18n();
-  const whole = allTo !== undefined && (total === null ? props.more === true : total > limit);
+  const whole = allTo !== undefined && (props.more === true || (total !== null && total > limit));
   return (
     <section className="flex min-w-0 flex-col gap-4" data-testid={testId}>
       {/* the summary as the design's tiles: as many as fit in a row (at least 180 px each, 140 px below `md`), equal
