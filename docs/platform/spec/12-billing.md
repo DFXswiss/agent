@@ -96,7 +96,7 @@ field says USD.
   - Columns: `org_id` uuid PK, `balance_micro_usd` bigint, `booked_micro_usd` bigint default 0, `updated_at` timestamptz default now(), `refilled_at` timestamptz NULL
   - Notes: balance may be negative
   - `refilled_at` (migration `20261227164500_credit_account_refilled`): when the balance, less the pending charges, last rose from zero or less to more while a price list was in force (`03-api.md` §4.6.2 point 9).
-    The hub writes it with its bookings, a trigger at the change of a balance by hand (the time of the change itself since migration `20261227193500_credit_account_refilled_at`).
+    The hub writes it with its bookings, a trigger at the change of a balance by hand (migration `20261227193500_credit_account_refilled_at`: the time of the change itself, also of one back to the booked balance).
 - Table: `hub.credit_entry` [AO]
   - Columns: PK (`org_id` uuid, `n` integer ≥ 1, numbered per org), `at`, `kind` (`start`,`grant`,`set`,`manual`,`purchase`,`referral`), `amount_micro_usd` (signed), `balance_micro_usd` (after), `reason` text NULL (≤ 500), `actor` text (`operator`,`database`,`hub`)
   - Notes: history of credits
