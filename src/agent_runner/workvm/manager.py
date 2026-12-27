@@ -4011,14 +4011,18 @@ class WorkVms:
         not, or a condition of the deletion was lost during the mark, and the row goes back to `stopped`: a call began
         to wait for the VM (its start still waits for this lock, so it finds the row stopped), a round of the guard
         began, or the clock moved back before the end of the keep time. The guard renews the keep time only of rows
-        that are `stopped`, so it is renewed here once the row is back when a round began meanwhile."""
+        that are `stopped`, so it is renewed here: with the way back, and again when a round runs or ran during it."""
         guard = (self.guarding, self.guard_rounds)
         if not await records.claim_stopped(self.deps.db, vm, reason):
             return None
         if not (self._guarded(guard) or self.resuming[vm.id] or (claim == "age" and not self._expired(vm))):
             return True
-        await records.update(self.deps.db, vm.id, expect=("deleting",), state="stopped", delete_reason=None)
+        seen = (self.guarding, self.guard_rounds)
+        back: dict[str, Any] = {"state": "stopped", "delete_reason": None}
         if self._guarded(guard):
+            back["stopped_at"] = self.deps.now()
+        await records.update(self.deps.db, vm.id, expect=("deleting",), **back)
+        if self._guarded(seen):
             await records.update(self.deps.db, vm.id, expect=("stopped",), stopped_at=self.deps.now())
         return None
 
@@ -4373,7 +4377,9 @@ class WorkVms:
         """`limactl stop` a running VM (its jobs end and are recorded `lost`); False when it does not run. A stop for
         `idle` backs off while a call is in progress (a call counts before it reads the VM's state, `call`), with
         `unless_busy` also while a job runs or the VM is no longer `_unused` (a working session used it since the look
-        of `give_way`) - checked under the VM's lock, so nothing started in between is ended. Before the stop, once no
+        of `give_way`) - checked under the VM's lock, so nothing started in between is ended. A placed VM is looked at
+        for a new use at every stop for `idle`: a long-lived process of its session leaves no call in progress and
+        stands in no job list (`placed_target`). Before the stop, once no
         call can begin in it, a task or session VM is looked through for unsaved work (`_unsaved`): only one without
         any is given back while its session is suspended (`give_back_pass`). When Lima fails to stop it, a VM that may
         hold unsaved work is ended by force (`_halted`) and stays stopped with its disk; one that still runs then is
@@ -4387,7 +4393,9 @@ class WorkVms:
             if current is None or current.state != "running":
                 return False
             if reason == "idle" and (
-                self.calls[vm.id] or (unless_busy and (not await self._unused(current) or await self._busy(current)))
+                self.calls[vm.id]
+                or ((unless_busy or current.scope == PLACED_SCOPE) and not await self._unused(current))
+                or (unless_busy and await self._busy(current))
             ):
                 return False
             await records.update(self.deps.db, vm.id, state="stopping")

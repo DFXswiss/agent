@@ -3,7 +3,7 @@
 // `GET /v1/orgs/{org}/usage/hours` checked hour by hour and line by line (oldest hour first, every line in the order of
 // the hours), one series per person or per access kind in the hub's order with the hub's values, no series when nobody
 // used anything, and a malformed answer as `unavailable`.
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { HubError } from '../../../src/core/net/signedFetch';
 import { historyRange } from '../../../src/core/subscriptions/summary';
 import {
@@ -28,6 +28,7 @@ const ZONE = process.env.TZ;
 
 afterEach(() => {
   process.env.TZ = ZONE ?? 'UTC';
+  vi.useRealTimers();
 });
 
 /** An answer of the hub whose hours come newest first (the client orders them). */
@@ -56,7 +57,7 @@ const answer = {
 describe('the read of a workspace', () => {
   it('asks the hub for the organization and the span of the range in the hours of the viewer', async () => {
     expect(workspaceHoursTarget(ORG, { since: at('2026-12-02T06:30:00.000Z'), until: T, minute: 30 })).toBe(
-      `/v1/orgs/${ORG}/usage/hours?since=2026-12-02T06%3A30%3A00.000Z&until=2026-12-02T12%3A07%3A30.000Z&minute=30&partial=true`,
+      `/v1/orgs/${ORG}/usage/hours?since=2026-12-02T06%3A30%3A00.000Z&until=2026-12-02T12%3A07%3A30.000Z&minute=30`,
     );
     expect(workspaceHoursTarget('a/b', { since: T, until: T, minute: 0 })).toContain('/v1/orgs/a%2Fb/usage/hours?');
     const asked: string[] = [];
@@ -69,7 +70,8 @@ describe('the read of a workspace', () => {
       },
     } as never;
     const east = () => -330;
-    expect(await loadWorkspaceHours(context, ORG, historyRange('5h'), T, east)).toEqual(parseWorkspaceHours(answer));
+    const found = await loadWorkspaceHours(context, ORG, historyRange('5h'), T, undefined, east);
+    expect(found).toEqual(parseWorkspaceHours(answer));
     expect(asked).toEqual([
       `GET ${workspaceHoursTarget(ORG, { since: at('2026-12-02T06:30:00.000Z'), until: T, minute: 30 })}`,
     ]);
@@ -80,22 +82,44 @@ describe('the read of a workspace', () => {
     );
   });
 
-  it('asks an older hub, which refuses `partial`, once more without it', async () => {
+  it('asks again by the order until the hub has made the figures, and no longer once the read was replaced', async () => {
+    vi.useFakeTimers();
     const asked: string[] = [];
+    const none = { total: null, hours: null, people: null, categories: null };
+    const placed = { ...answer, ...none, order: { id: 'a'.repeat(22), state: 'working' } };
+    let answers: unknown[] = [placed, answer];
     const context = {
       client: {
         request: async (_method: string, target: string) => {
           asked.push(target);
-          if (target.includes('partial=')) throw new HubError('request_invalid', 400);
-          return answer;
+          return answers.length > 1 ? answers.shift() : answers[0];
         },
       },
     } as never;
-    const span = { since: at('2026-12-02T11:00:00.000Z'), until: T, minute: 0 };
-    const found = await loadWorkspaceHours(context, ORG, historyRange('1h'), T, () => 0);
-    expect(found).toEqual({ ...parseWorkspaceHours(answer), prepared: true });
-    expect(asked).toEqual([workspaceHoursTarget(ORG, span), workspaceHoursTarget(ORG, span, false)]);
-    expect(asked[1]).not.toContain('partial');
+    const target = workspaceHoursTarget(ORG, { since: at('2026-12-02T11:00:00.000Z'), until: T, minute: 0 });
+    let live = true;
+    const load = () =>
+      loadWorkspaceHours(
+        context,
+        ORG,
+        historyRange('1h'),
+        T,
+        () => live,
+        () => 0,
+      );
+    const read = load();
+    await vi.advanceTimersByTimeAsync(100);
+    expect(await read).toEqual(parseWorkspaceHours(answer));
+    expect(asked).toEqual([target, `${target}&order=${'a'.repeat(22)}`]);
+    asked.length = 0;
+    answers = [placed];
+    const replaced = expect(load()).rejects.toMatchObject({ code: 'unavailable' });
+    live = false;
+    await vi.advanceTimersByTimeAsync(5000);
+    await replaced;
+    expect(asked).toEqual([target]);
+    // a page from before the orders reads the answer without figures as malformed, never as no use
+    expect(() => parseWorkspaceHours(placed)).toThrow(HubError);
   });
 
   it("orders the hours oldest first and every line with them, keeping the hub's totals", () => {
