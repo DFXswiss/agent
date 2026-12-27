@@ -1069,7 +1069,7 @@ machine-id at first boot (cloud-init new instance-id).
     a Docker volume or of a container that no longer runs, and every `.git` there.
     Left out are only named places: the trees of the system and its package managers, the state of the image's services,
     and the caches, settings and histories the tools keep in a home directory (`SYSTEM_TREES`, `INSTALLED`,
-    `HOME_CACHES`, `HOME_FILES`);
+    `HOME_CACHES`, `HOME_FILES`), but not the private keys in `~/.ssh` and `~/.gnupg`;
   - every `.git` below `/workspace`, also in a git-ignored directory;
   - every file there that `workvm_sync` would bring back and that differs from the workspace: changed or new in the VM,
     or deleted there without the deletion being brought back;
@@ -1078,7 +1078,8 @@ machine-id at first boot (cloud-init new instance-id).
     Exempt are dependencies and caches a tool makes anew (`REMADE`, for example `node_modules`) and mirrored files that
     still have their content; only the execute bit of such a file is not compared.
 
-  Any doubt keeps the VM as a stopped one: a job, a background process of a job, a container, a service or cron table
+  Any doubt keeps the VM as a stopped one: a job, a background process of a job, also one started through `su -` or
+  `systemd-run`, a container, a service or cron table
   the task made or installed (whether it runs or not), or a call that still runs, a look that fails or takes longer than 30 seconds, a VM that does not answer, a runner restart since the last mirror, a last mirror of only a part of the workspace, a missing
   or incomplete checkpoint, a session VM that is gone or was replaced since (the work VM may then hold the only copy), a
   file that only the workspace of an ended session holds, a subagent's own VM (it has no checkpoint of its own).

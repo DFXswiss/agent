@@ -4,10 +4,11 @@ as a stopped VM until `decisions.idle.workvm_keep_stopped_s` passed.
 
 The looks run while the VM still runs, right before it is stopped (`WorkVms._unsaved`), together at most `LOOK_SECONDS`:
 
-- what still runs or could write after the looks, also while the VM shuts down, and what `workvm_sync` cannot bring
-  back (`first_argv`): a job, a process a job left in the background, a container, a service or cron table the task made
-  or installed; a `.git` below `/workspace` - also in a git-ignored directory -, whose commits may be nowhere else; a
-  name there the helper does not take and would leave out without a word.
+- what still runs or could write after the looks, also while the VM shuts down, and what `workvm_sync` cannot bring back
+  (`first_argv`): a job, a process a job left in the background or moved out of its own unit (`su -`, `systemd-run`), a
+  container, a service or cron table the task made or installed; a `.git` below `/workspace` - also in a git-ignored
+  directory -, whose commits may be nowhere else; a name there the helper does not take and would leave out without a
+  word.
 - outside `/workspace` (`outside_argv`): any file written since the task volume was first opened - a clone in `/root`, a
   report in `/tmp`, a volume or a stopped container of Docker - and any `.git`. Left out is only what is named here: the
   trees of the system and of its package managers (`INSTALLED`), the state of its services (`SYSTEM_TREES`) and the
@@ -32,7 +33,7 @@ MARK = "/var/lib/workvm-task/mnt/system"
 """Made once, at the end of the first opening of the task volume (`_overlay_all` of the VM's helper), after the image's
 own files were copied onto it: a file changed later than this directory was written by the task."""
 _STATE = (
-    "PackageKit app-info apparmor apport apt boltd cloud command-not-found containerd dbus dhcpcd dpkg git grub"
+    "PackageKit app-info apparmor apport apt boltd cloud command-not-found containerd dbus dhcpcd dpkg grub"
     " ieee-data landscape libuuid logrotate man-db misc os-prober pam plymouth polkit-1 private python sgml-base"
     " shells.state shim-signed snapd sudo swcatalog systemd ubuntu-advantage ubuntu-release-upgrader ucf udisks2"
     " update-manager update-notifier usb_modeswitch vim workvm workvm-browser workvm-guestlink workvm-image.done"
@@ -62,16 +63,19 @@ KEPT_DATA = (
 wrote, and the volumes."""
 HOME = "/(root|home/[^/]+)"
 HOME_CACHES = (
-    HOME
-    + r"/\.(bun|cache|cargo|deno|docker|dotnet|gem|gnupg|gradle|java|m2|mypy_cache|npm|nvm|oh-my-zsh|pki|pnpm-store"
-    r"|pyenv|rbenv|rustup|sdkman|ssh|yarn)"
+    HOME + r"/(\.(bun|cache|cargo|deno|docker|dotnet|gem|gradle|java|m2|mypy_cache|npm|nvm|oh-my-zsh|pki|pnpm-store"
+    r"|pub-cache|pyenv|rbenv|rustup|sdkman|yarn)|\.nuget/(packages|plugins-cache|v3-cache)|go/pkg/(mod|sumdb))"
 )
 """Not entered: what tools fetch or build there again, with the repositories some of them install themselves from."""
 HOME_FILES = (
     HOME + r"/(\.(config|local)/.*|\.(bash|zsh|python|node_repl|psql|sqlite|less|wget)[a-z_-]*(hist|history|hst|hsts)"
-    r"|\.(bashrc|bash_profile|gitconfig|npmrc|profile|sudo_as_admin_successful|viminfo|yarnrc|zprofile|zshenv|zshrc))"
+    r"|\.(bashrc|bash_profile|gitconfig|npmrc|profile|sudo_as_admin_successful|viminfo|yarnrc|zprofile|zshenv|zshrc)"
+    r"|\.ssh/(authorized_keys|config|known_hosts(\.old)?)|"
+    r"\.gnupg/(\.[^/]*|[^/]+\.(conf|db|kbx~?|lock)|pubring\.gpg~?|random_seed|sshcontrol|trustdb\.gpg"
+    r"|(crls|openpgp-revocs|public-keys)\.d/.*))"
 )
-"""Settings and histories the tools write; a `.git` below `.config` or `.local` counts."""
+"""Settings and histories the tools write; a `.git` below `.config` or `.local` counts, and so does a private key: no
+tool makes the same one again."""
 REMADE = (
     ".dart_tool", ".eggs", ".gradle", ".mypy_cache", ".next", ".nox", ".nuxt", ".parcel-cache", ".pytest_cache",
     ".ruff_cache", ".tox", ".turbo", ".venv", "*.egg-info", "*.pyc", "*.tsbuildinfo", "__pycache__", "node_modules",
@@ -80,7 +84,25 @@ REMADE = (
 """Names of what a tool makes anew from the workspace: dependencies and caches. Not here: names people also give their
 results, such as `build`, `dist` and `coverage`."""
 CGROUPS = "/sys/fs/cgroup"
-OWN_UNITS = ("lima-*", "sshd-vsock*", "workvm-*")
+_IMAGE_UNITS = (
+    "lima-guestagent.service lima-guestagent.service.d/workvm-control.conf sshd-vsock.socket sshd-vsock@.service"
+    " workvm-control.slice workvm-guestlink.service workvm-jobs.slice multi-user.target.wants/lima-guestagent.service"
+    " multi-user.target.wants/workvm-guestlink.service sockets.target.wants/sshd-vsock.socket"
+)
+_BOOT_UNITS = (
+    "netplan-ovs-cleanup.service systemd-networkd.service.wants/netplan-ovs-cleanup.service"
+    " systemd-networkd-wait-online.service.d/10-netplan.conf"
+)
+OWN_UNITS = (
+    *(f"/etc/systemd/system/{name}" for name in _IMAGE_UNITS.split()),
+    *(f"/run/systemd/system/{name}" for name in _BOOT_UNITS.split()),
+)
+"""What Lima, the image and netplan write there themselves, each by its whole path: a task may give a unit or a cron
+table of its own a similar name."""
+SSH_SESSIONS = "session-[0-9]*.scope"
+"""The scopes of the runner's own SSH connections, never of root. A session `su -` opens in a job is
+`session-c<n>.scope`; one of root, also through `ssh` or `login`, is in root's slice (`ROOT_SLICE`)."""
+ROOT_SLICE = f"{CGROUPS}/user.slice/user-0.slice"
 ODD_NAME = "*[^] -[^-~]*"
 """In the C locale: a name with any byte but printable ASCII, or with a backslash. The names the helper refuses are
 among them; `find` knows no test for exactly those."""
@@ -88,10 +110,12 @@ FIND_TIMEOUT = 10.0
 PACK_TIMEOUT = 25.0
 LOOK_SECONDS = 30.0
 """All looks of one stop together: the stop holds the VM's lock and waits for them, a start may wait for the stop."""
-LEFT_NAMES = 60_000
+LEFT_NAMES = 100_000
+LEFT_ADDED = len("'/workspace/' ")
 LEFT_LIMIT = 4 * 1024 * 1024
-"""At most so many characters of names of left out entries are compared (Linux takes 128 KiB in one argument, and the
-command reaches the VM as one), and so many bytes of their listing; more keep the VM."""
+"""At most so many characters of names of left out entries are compared, each with what the command adds to it (Linux
+takes 128 KiB in one argument, and the command reaches the VM as one), and so many bytes of their listing; more keep
+the VM."""
 UNREADABLE = "unreadable"
 IN_USE = "in_use"
 GIT = "git_directory"
@@ -156,19 +180,27 @@ def _any(test: str, patterns: Sequence[str]) -> list[str]:
 def first_argv() -> list[str]:
     """Prints the first sign of something that may still write, the first `.git` or the first odd name below
     `/workspace` (`cause_of`); nothing without one. systemd removes the cgroup of a job with its last process, so it
-    also shows what a job left in the background (`KillMode=process` of its unit). A service or cron table counts when
-    the task made or installed it (`MARK`), whether it runs or not: it may write while the VM shuts down. The units
-    Lima and the image write at a start (`OWN_UNITS`) do not. `find` takes an option only after the paths, and fails
-    for a path that does not exist: these are in every image."""
+    also shows what a job left in the background (`KillMode=process` of its unit). What runs outside that unit - after
+    `su -`, `systemd-run`, also as a scope, a timer or a unit of a user - is a transient unit of systemd, which ends
+    with its last process too; root's sessions and user units are in a slice that is not there at rest. A service or
+    cron table, also a link to one, counts when the task made or installed it (`MARK`), whether it runs or not: it may
+    write while the VM shuts down. The units Lima, netplan and the image write at a start (`OWN_UNITS`) do not. `find`
+    takes an option only after the paths, and fails for a path that does not exist: these are in every image."""
     running = (f"{CGROUPS}/*/workvm-job-*.service", f"{CGROUPS}/*/docker-*.scope", f"{CGROUPS}/*/libpod-*.scope")
     made = (
         *("/etc/cron*", "/etc/init.d/*", "/etc/rc.*", "/etc/systemd/*", "/usr/lib/systemd/*"),
-        *("/usr/local/lib/systemd/*", "/var/spool/cron/*"),
+        *("/usr/local/lib/systemd/*", "/var/spool/cron/*", "/run/systemd/system/*"),
     )
     return [
-        *(*_FIND, CGROUPS, "/run/systemd", "/etc", "/usr/lib/systemd", "/usr/local/lib", "/var/spool", "/workspace"),
-        *("-ignore_readdir_race", "(", *_any("-path", (*running, "/run/systemd/transient/*.service"))),
-        *("-o", *_any("-path", made), "-type", "f", "-cnewer", MARK, "!", *_any("-name", OWN_UNITS)),
+        *(*_FIND, CGROUPS, "/run/systemd", "/run/user", "/etc", "/usr/lib/systemd", "/usr/local/lib", "/var/spool"),
+        *(
+            "/workspace",
+            "-ignore_readdir_race",
+            "(",
+            *_any("-path", (*running, ROOT_SLICE, "/run/user/*/systemd/transient/*")),
+        ),
+        *("-o", "-path", "/run/systemd/transient/*", "!", "-name", SSH_SESSIONS),
+        *("-o", *_any("-path", made), *_any("-type", ("f", "l")), "-cnewer", MARK, "!", *_any("-path", OWN_UNITS)),
         *("-o", "-path", "/workspace/*", "-name", ".git"),
         *("-o", "-path", "/workspace/*", "!", "-path", "*/node_modules/*", "-name", ODD_NAME, ")", "-print", "-quit"),
     ]
@@ -231,7 +263,8 @@ def left_to_compare(pack: sync.Packed, saved: Mapping[str, str]) -> list[str] | 
     for path in saved:
         parts = path.split("/")
         known.update("/".join(parts[:index]) for index in range(1, len(parts) + 1))
-    return kept if sum(map(len, kept)) <= LEFT_NAMES and all(path in known for path in kept) else None
+    length = sum(len(path) + LEFT_ADDED for path in kept)
+    return kept if length <= LEFT_NAMES and all(path in known for path in kept) else None
 
 
 def left_argv(paths: Sequence[str]) -> list[str]:
