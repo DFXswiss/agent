@@ -69,10 +69,10 @@ _DUE = (
 )
 """The results to write (module docstring), all or the one of `task`: the few open release pull requests
 (`core_pull_open_release`), and of the head of each the finished review of a type that decides
-(`release_review_run_head`), whichever pull request it was started from: a status belongs to the commit. A failed review
-counts from its result (`updated_at`, which nothing changes after `review_runs.finish`), a passed one from its start, and
-of two at one time the failed one. So a pass decides only when no review of the commit failed after it was started. The
-number is that of the review's own pull request."""
+(`release_review_run_head`), whichever pull request it was started from: a status belongs to the commit. A failed
+review counts from its result (`updated_at`, which nothing changes after `review_runs.finish`), a passed one from its
+start, and of two at one time the failed one. So a pass decides only when no review of the commit failed after it was
+started. The number is that of the review's own pull request."""
 SUPERSEDED = "superseded"
 """The outcome of a result that was due when the pass began and is not when its turn comes: nothing is sent."""
 _POSTED = "UPDATE hub.release_review_run SET posted_at = %s WHERE task_id = %s AND posted_at IS NULL"
