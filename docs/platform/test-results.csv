@@ -175,7 +175,7 @@ hub/orchestration,2026-12-26T17:19:13Z,73.306,2,pass,
 
 hub/organizations,2026-12-27T05:28:38Z,243.095,4,pass,
 
-hub/outbox,2026-12-27T05:55:06Z,449.334,2,fail,2027-01-10T00:00:00Z
+hub/outbox,2026-12-27T07:00:31Z,297.021,2,pass,
 
 hub/placement,2026-12-26T22:12:52Z,149.244,4,fail,2027-01-10T00:00:00Z
 
