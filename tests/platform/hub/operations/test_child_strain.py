@@ -69,6 +69,7 @@ def placed(monkeypatch: pytest.MonkeyPatch, anywhere: bool) -> Any:
             item for item in items if capacity_room.has_room(item, placement.CHILD_MIB, 0)
         ],
     )
+    monkeypatch.setattr(load, "runtime_of", lambda *_args: None)
     # the scene's candidates are the workgroup's devices: another one with `capacity.move` lets a child wait (the task
     # is pinned to no program), and the task is below its bound of sessions that have not ended and the parent's device
     # below its bound of waiting first children

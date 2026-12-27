@@ -441,7 +441,7 @@ def _one(
     # the disk reservations are read once, after the lock (`load.refreshed`): the read of `candidates` was always
     # replaced unread (V7 of the hub call inventory, as `load.decide`)
     found = load.refreshed(connection, load.candidates(connection, wg, now, online_seconds, reserved_now=False))
-    able = _able(connection, task, found, now, online_seconds, session_id)
+    able = _able(connection, task, found, now, online_seconds, session_id=session_id)
     running = able.running
     # a child's attempt after a refusal for capacity, or a first child that waits since its registration: only on a
     # device that takes one placed later and runs its own program when it has one (a review child of ADR-1882 on a
@@ -502,6 +502,7 @@ def _able(
     found: list[Candidate],
     now: datetime,
     online_seconds: int,
+    *,
     session_id: UUID | None = None,
 ) -> _Able:
     """The candidates of `found` for a session of the task, judged for its owner, its program and its model.
