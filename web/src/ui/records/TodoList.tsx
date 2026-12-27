@@ -31,7 +31,6 @@ import { type FormEvent, useCallback, useId, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { formatNumber } from '../../core/i18n';
 import { HubError } from '../../core/net/signedFetch';
-import { refuse } from '../../core/org/batch';
 import { COUNTED_MAX } from '../../core/org/pages';
 import { parsePullAddress, pullLabel, type PullRef } from '../../core/pulls/address';
 import { deepLinkPath } from '../../core/pulls/deeplink';
@@ -111,9 +110,7 @@ function useWriteError(): (code: string) => string {
   const { t, error } = useI18n();
   return (code) => {
     if (code === REVIEW_RUNNING) return t('task.review_running');
-    return (TODO_REASONS as readonly string[]).includes(code) || code === 'pull_address_invalid'
-      ? t(`records.reason.${code}`)
-      : error(code).title;
+    return (TODO_REASONS as readonly string[]).includes(code) ? t(`records.reason.${code}`) : error(code).title;
   };
 }
 
@@ -365,9 +362,8 @@ function DoneDialog({
     pull?.ref ?? (origin !== null && origin.repo !== null ? { repo: origin.repo, number: origin.number } : null);
   const [address, setAddress] = useState(suggested === null ? '' : pullLabel(suggested));
   const run = async () => {
-    const ref = parsePullAddress(address);
-    // a refusal of the dialog itself, in the error type `ActionDialog` reads (`actionErrorCode`)
-    if (ref === null) refuse('pull_address_invalid');
+    // the dialog confirms only an address that names a pull request (`ready`)
+    const ref = parsePullAddress(address)!;
     // the head the hub keeps for the pull request: the page's when it is that pull request, else read from the hub
     const same =
       pull !== null && pull.headSha !== null && pullLabel(pull.ref).toLowerCase() === pullLabel(ref).toLowerCase();
@@ -479,22 +475,19 @@ function ReopenDialog({
   );
 }
 
-/** The form of a writer that adds a to-do at the end of the list. */
-export function AddForm({
-  org,
-  wg,
-  task,
-  onAdded,
-}: {
-  readonly org: string;
-  readonly wg: string;
-  readonly task: string;
-  readonly onAdded: (added: Added) => void;
-}) {
+/** What the form of a new to-do holds: the text not yet sent, whether it is being sent and why it was refused. */
+interface Adding {
+  readonly text: string;
+  readonly setText: (text: string) => void;
+  readonly busy: boolean;
+  readonly failed: string | null;
+  readonly submit: (event: FormEvent) => Promise<void>;
+}
+
+/** The state of the form of a new to-do, apart from the form: a folded list renders no form, and the text not yet
+ *  sent, a send on its way and its refusal have to outlast that. */
+function useAdding(org: string, wg: string, task: string, onAdded: (added: Added) => void): Adding {
   const { app } = useAppEnv();
-  const { t } = useI18n();
-  const errorText = useWriteError();
-  const field = useId();
   const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState<string | null>(null);
@@ -505,13 +498,33 @@ export function AddForm({
     setFailed(null);
     try {
       onAdded(await withReason(() => addTodo(app.tasks, org, wg, task, text.trim())));
-      setText('');
+      // only the text that was sent: another one written meanwhile is the next to-do
+      setText((current) => (current === text ? '' : current));
     } catch (caught) {
       setFailed(requestErrorCode(caught));
     } finally {
       setBusy(false);
     }
   };
+  return { text, setText, busy, failed, submit };
+}
+
+/** The form of a writer that adds a to-do at the end of the list. */
+export function AddForm(props: {
+  readonly org: string;
+  readonly wg: string;
+  readonly task: string;
+  readonly onAdded: (added: Added) => void;
+}) {
+  return <AddFields adding={useAdding(props.org, props.wg, props.task, props.onAdded)} />;
+}
+
+/** The field and the button of the form of a new to-do, for the state its caller holds. */
+function AddFields({ adding }: { readonly adding: Adding }) {
+  const { t } = useI18n();
+  const errorText = useWriteError();
+  const field = useId();
+  const { text, setText, busy, failed, submit } = adding;
   return (
     <form className={CARD_FORM} aria-label={t('records.todo.add')} data-testid="todos.add" onSubmit={submit}>
       <label className={FORM_LABEL} htmlFor={field}>
@@ -557,6 +570,7 @@ export function TodoList({
   const { t } = useI18n();
   const columns = useColumns();
   const { load, retry, replace, added } = useTodoPages(org, wg, task, OVERVIEW_LIMIT);
+  const adding = useAdding(org, wg, task, added);
   const [acting, setActing] = useState<Acting>(null);
   const act = useCallback((kind: TodoAction, row: TodoRow) => setActing({ kind, row }), []);
 
@@ -594,7 +608,7 @@ export function TodoList({
         )}
       </Overview>
       {writer ? (
-        <AddForm org={org} wg={wg} task={task} onAdded={added} />
+        <AddFields adding={adding} />
       ) : (
         <p className="m-0 text-xs text-gray-500" data-testid="todos.no_write">
           {t('records.todos.no_write')}

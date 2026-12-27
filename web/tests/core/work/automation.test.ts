@@ -420,6 +420,10 @@ describe('the writes of the rules', () => {
       rule: { ...rule(A), actions: [{ status: 'completed', kind: 'status' }], condition: {} },
     }));
     expect((await createRule(t.context, t.org, A, spec)).outcome).toBe('stored');
+    // the fields of its condition as well, whose order the hub's answer keeps
+    t.client.on(read, () => ({ rule: rule(A, { condition: { where: { state: 'open', labels: ['a'], due: null } } }) }));
+    const filtered = { ...spec, condition: { where: { due: null, labels: ['a'], state: 'open' } } };
+    expect((await createRule(t.context, t.org, A, filtered)).outcome).toBe('stored');
     // another admin changed it since (switched off, another action, another topic) or archived it: nothing is written
     // and the stored rule is told as changed
     for (const changed of [

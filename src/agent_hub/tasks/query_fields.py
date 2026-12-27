@@ -143,28 +143,38 @@ _OTHER_END = "SELECT CASE WHEN l.from_task_id = x.id THEN l.to_task_id ELSE l.fr
 _LINK_OF = "JOIN hub.task_link l ON x.id IN (l.from_task_id, l.to_task_id) AND (r.kind IS NULL OR l.kind = r.kind)"
 
 
-def _linked_batch(reader: Reader, calls: list[tuple[Any, ...]]) -> tuple[str, list[Any]]:
+def _linked_batch(
+    reader: Reader, calls: list[tuple[Any, ...]], numbers: list[int] | None = None
+) -> tuple[str, list[Any]]:
     """The tasks linked to any of several named ones (`QueryFunction.batch`): what `_linked` answers for each call,
     as one select of two parts - the tasks named by ID and those named by handle, each with the kind of its call or
-    none - so that forty-nine calls are planned as two parts, not as forty-nine sub-selects (ADR-1191)."""
-    by_id = [(call[0].id, call[1] if len(call) > 1 else None) for call in calls if call[0].id is not None]
-    by_number = [(call[0].number, call[1] if len(call) > 1 else None) for call in calls if call[0].id is None]
+    none - so that forty-nine calls are planned as two parts, not as forty-nine sub-selects (ADR-1191). With `numbers`,
+    one per call, each member stands behind the number of its call.
+
+    Each handle is one probe of `task_org_number` per organization, as in `_linked`; `OFFSET 0` keeps it one. Joined
+    freely, the numbers were looked up by a walk through every task (30 ms at 200,000 tasks)."""
+    named = range(len(calls)) if numbers is None else numbers
+    asked = [(call[0], call[1] if len(call) > 1 else None, n) for n, call in zip(named, calls, strict=True)]
+    by_id = [(ref.id, kind, n) for ref, kind, n in asked if ref.id is not None]
+    by_number = [(ref.number, kind, n) for ref, kind, n in asked if ref.id is None]
+    end, more, column = _OTHER_END, "", ""
+    if numbers is not None:
+        end, more, column = _OTHER_END.replace("SELECT ", "SELECT r.n, ", 1), ", %s::int[]", ", n"
     sql = (
-        f"{_OTHER_END} FROM unnest(%s::uuid[], %s::text[]) AS r(id, kind) JOIN hub.task x ON x.id = r.id"
+        f"{end} FROM unnest(%s::uuid[], %s::text[]{more}) AS r(id, kind{column}) JOIN hub.task x ON x.id = r.id"
         f" {_LINK_OF} WHERE x.wg_id = ANY(%s)"
-        f" UNION ALL {_OTHER_END} FROM hub.wg w JOIN hub.task x USING (org_id)"
-        f" JOIN unnest(%s::bigint[], %s::text[]) AS r(number, kind) ON x.number = r.number"
-        f" {_LINK_OF} WHERE w.id = ANY(%s) AND x.wg_id = w.id"
+        f" UNION ALL {end} FROM unnest(%s::bigint[], %s::text[]{more}) AS r(number, kind{column})"
+        " CROSS JOIN (SELECT DISTINCT w.org_id FROM hub.wg w WHERE w.id = ANY(%s)) o"
+        " CROSS JOIN LATERAL (SELECT y.id, y.wg_id FROM hub.task y WHERE y.org_id = o.org_id AND y.number = r.number"
+        f" OFFSET 0) x {_LINK_OF} WHERE x.wg_id = ANY(%s)"
     )
     readable = reader.readable()
-    return sql, [
-        [ref for ref, _kind in by_id],
-        [kind for _ref, kind in by_id],
-        readable,
-        [number for number, _kind in by_number],
-        [kind for _number, kind in by_number],
-        readable,
-    ]
+    params: list[Any] = []
+    for part, times in ((by_id, 1), (by_number, 2)):
+        params += [[ref for ref, _kind, _n in part], [kind for _ref, kind, _n in part]]
+        params += [] if numbers is None else [[n for _ref, _kind, n in part]]
+        params += [readable] * times
+    return sql, params
 
 
 def _day_function(edge: Any, unit: str) -> QueryFunction:

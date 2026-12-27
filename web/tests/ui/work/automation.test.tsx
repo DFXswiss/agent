@@ -1399,6 +1399,23 @@ describe('the page of a rule', () => {
     ]);
   });
 
+  it('says a day as the reader writes it, and one that is no day as the hub sent it', async () => {
+    const t = await world({ member: true });
+    hub(t, {
+      one: rule(t, RULE, {
+        actions: [
+          { kind: 'field', field: 'due_date', value: '2026-12-24' },
+          { kind: 'field', field: 'due_date', value: '2026-13-40' },
+        ],
+      }),
+    });
+    mount(t, rulePage(t));
+    await ready('automation.rule.page');
+    const actions = within(screen.getByTestId('automation.rule.actions')).getAllByRole('listitem');
+    expect(actions[0]).toHaveTextContent('Dec 24, 2026');
+    expect(actions[1]).toHaveTextContent('to "2026-13-40"');
+  });
+
   it('says both estimates with their seconds, zero and whole minutes and hours, in the reader language', async () => {
     const values = [1, 90, 0, 60, 3600, 3661, 9000, 36_000_000];
     const actions = values.map((value, index) => ({
@@ -2330,6 +2347,32 @@ describe('the prefixes, the read state and "New rule" after a write, a re-read o
     expect(screen.queryByTestId('automation.new')).toBeNull();
   });
 
+  it('says no failure of a catalog that fails after the reader lost the right to add a rule, also not later', async () => {
+    const t = await world();
+    hub(t);
+    let release = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    t.client.on(`GET /v1/orgs/${t.org}/rule-catalog`, async () => {
+      await gate;
+      throw new HubError('unavailable', 503);
+    });
+    mount(t, org(t));
+    await ready('automation.org');
+    fireEvent.click(screen.getByTestId('automation.new.open'));
+    let back = () => {};
+    act(() => (back = revoke(t, 'admin')));
+    await waitFor(() => expect(screen.queryByTestId('automation.new.open')).toBeNull());
+    await act(async () => release());
+    expect(screen.queryByTestId('automation.new.catalog.failed')).toBeNull();
+    // the right comes back: "New rule" is offered again, without the failure of the read before
+    act(() => back());
+    expect(await screen.findByTestId('automation.new.open')).toHaveTextContent('New rule');
+    expect(screen.queryByTestId('automation.new.catalog.failed')).toBeNull();
+    expect(screen.queryByTestId('automation.new')).toBeNull();
+  });
+
   it('closes an unsubmitted dialog when the reader loses the right, and keeps a submitted one to recover it', async () => {
     const t = await world();
     hub(t);
@@ -2672,6 +2715,60 @@ describe('the prefixes, the read state and "New rule" after a write, a re-read o
     expect(await screen.findByTestId('automation.org.all.not-open')).toBeInTheDocument();
     expect(screen.queryAllByTestId('automation.org.all.item')).toHaveLength(0);
     expect(screen.queryByTestId('automation.org.all.page.rows.older')).toBeNull();
+  });
+
+  it('says a failed re-read of a full list above its last state when the reader gets the scope back', async () => {
+    const t = await world();
+    const live = [rule(t, id(1)), rule(t, id(2))];
+    hub(t, { live });
+    mount(t, `${org(t)}/all`);
+    await waitFor(() => expect(screen.getAllByTestId('automation.org.all.item')).toHaveLength(2));
+    // the scope comes back while the hub fails: the rules read before with the reason
+    let back = () => {};
+    act(() => (back = revoke(t, 'scope')));
+    expect(await screen.findByTestId('automation.org.all.not-open')).toBeInTheDocument();
+    t.client.on(`GET /v1/orgs/${t.org}/rules`, () => {
+      throw new HubError('unavailable', 503);
+    });
+    act(() => back());
+    const failed = await screen.findByTestId('automation.org.all.stale.failed');
+    expect(failed).toHaveAttribute('data-code', 'unavailable');
+    expect(failed).toHaveTextContent('The rules could not be read again');
+    expect(screen.getAllByTestId('automation.org.all.item')).toHaveLength(2);
+    // read again on request, but the live and the archived answers differ twice: said in its own words
+    t.client.on(`GET /v1/orgs/${t.org}/rules`, (_body, target) =>
+      target.includes('archived=true')
+        ? { rules: [], next_before: null, figures: { enabled: 1, disabled: 0, archived: 1, live: 1 } }
+        : { rules: live, next_before: null, figures: { enabled: 2, disabled: 0, archived: 0, live: 2 } },
+    );
+    fireEvent.click(screen.getByTestId('automation.org.all.stale.reload'));
+    await waitFor(() =>
+      expect(screen.getByTestId('automation.org.all.stale.failed')).toHaveAttribute('data-code', 'rules_inconsistent'),
+    );
+    expect(screen.getByTestId('automation.org.all.stale.failed')).toHaveTextContent(
+      'The rules changed while they were read again. The list shows the last consistent state.',
+    );
+    expect(screen.getAllByTestId('automation.org.all.item')).toHaveLength(2);
+  });
+
+  it('says a failed re-read of the rule above its runs when the reader gets the scope back', async () => {
+    const t = await world({ member: true });
+    hub(t, { runs: [run(1)] });
+    names(t, [[RULE_KIND, RULE, { name: 'Busy work' }]]);
+    mount(t, `${rulePage(t)}/runs`);
+    await waitFor(() => expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Runs of Busy work'));
+    let back = () => {};
+    act(() => (back = revoke(t, 'scope')));
+    expect(await screen.findByTestId('automation.runs.not-open')).toBeInTheDocument();
+    t.client.on(`GET /v1/orgs/${t.org}/rules/${RULE}`, () => {
+      throw new HubError('unavailable', 503);
+    });
+    act(() => back());
+    const failed = await screen.findByTestId('automation.runs.page.rule.failed');
+    expect(failed).toHaveTextContent('The rule could not be read again');
+    // the rule read before still names the page, and its runs are read on their own
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Runs of Busy work');
+    await waitFor(() => expect(screen.getAllByTestId('automation.runs.item')).toHaveLength(1));
   });
 
   it('keeps no sealed name of a rule in the heading of its page or of its runs once the reader lost the scope', async () => {

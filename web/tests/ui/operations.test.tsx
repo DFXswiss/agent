@@ -633,7 +633,7 @@ describe('Operations tab', () => {
       transitions: [
         step(1, 'received', DEVICE),
         step(2, 'accepted', null),
-        step(3, 'failed', DEVICE, 'upstream_error'),
+        { ...step(3, 'failed', DEVICE, 'upstream_error'), at: 'no time either' },
       ],
     }));
     t.client.on(`GET /v1/scopes/${t.wg}/events`, () => ({ events: [], next_after: null }));
@@ -657,7 +657,11 @@ describe('Operations tab', () => {
     act(() => labelDevice(t.store, t.org, DEVICE, 'Build box'));
     expect(transitions[0]).toHaveTextContent('Build box');
     expect(transitions[1]).toHaveTextContent('hub');
+    expect(within(transitions[1]!).getByTestId('operations.transition.time')).toBeVisible();
+    // a time the browser cannot read stands as received
     expect(transitions[2]).toHaveTextContent('Failed');
+    expect(transitions[2]).toHaveTextContent('no time either');
+    expect(within(transitions[2]!).queryByTestId('operations.transition.time')).toBeNull();
     expect(within(detail).getByText('Can be retried')).toBeVisible();
     expect(within(detail).getByTestId('operations.detail.params')).toHaveTextContent('"repo": "dfx/agent"');
     expect(within(detail).getByTestId('operations.detail.result')).toHaveTextContent('"code": "upstream_error"');

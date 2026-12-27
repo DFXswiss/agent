@@ -116,11 +116,14 @@ measure only). The token is created on the device and never printed here.
   the hub sends it - `quota_percent` (in percent of one subscription's quota, `unit` says how), `quota_share`,
   `token_share`, the sums, `sessions` and the `subscriptions` the person used -, with `name` and `you` as above;
   `people_total` their figures together; with `--session` or `--task` they are built from the subscriptions and
-  people the filter keeps (a person counts only the subscriptions the person is kept on).
+  people the filter keeps (a person counts only the subscriptions the person is kept on). A chosen span (`range`) is
+  ordered and its answer fetched (SUB-USAGE-ORDER, `_usage_answer`); `hub_refused` (`usage_waiting`) when the hub has
+  not made it within a minute.
 - `session_served` (ADR-103 section 5, for `session show` and `task usage`): the subscriptions that served a session,
   each named as the user may read it (`OwnNames`: an own record as `list` names it; `foreign_label`: another owner's
   further one by its `label`, without `owner_id`, ADR-703, another person's primary one by `owner_id`),
-  `now` the one in use now or `none` beside the session's `access`, and `unattributed_tokens`.
+  `now` the one in use now or `none` beside the session's `access`, and `unattributed_tokens`; each with its
+  `provider` as the hub names it (null from an older hub).
 
 Side by side, with an own mailbox and registration (KOR-73, ADR-100; rule E-33), only with a device that announced
 `subscriptions.parallel` (the purpose `subscription_parallel`; `no_device` as above); every `claude.login` to such a
@@ -411,7 +414,8 @@ UNKNOWN_PROVIDER = "unknown"
 SUMMARY_COUNTS = (
     "a line of `summary` counts a category of the page, not a list of this answer: `DFX Workspace` counts every"
     " subscription your sessions may use - those under `shared`, the own ones released for sessions, your own login of"
-    " the second agent program and, for an operator, the token files, the last two of which are in neither list -,"
+    " the second agent program and, for an operator, the token files, the last two of which are in neither list; an own"
+    " one that does not verify is in the list with its `status` and counts in no line -,"
     " `View only` the own ones that are only measured; `providers` counts exactly the entries listed beside it"
 )
 """What the counts of `summary` are, so that nobody compares them with the length of a list."""
@@ -1795,6 +1799,7 @@ def _served_entry_valid(item: object) -> bool:
         isinstance(item, dict)
         and all(isinstance(item.get(k), str) for k in SERVED_TEXTS)
         and isinstance(item.get("primary"), bool)
+        and isinstance(item.get("provider", FIRST_PROVIDER), str)
         and _figures_valid(item)
         and isinstance(share, (int, float))
         and not isinstance(share, bool)
@@ -1811,6 +1816,7 @@ def _served_valid(block: dict[str, Any]) -> bool:
         and (current is None or (isinstance(current, dict) and isinstance(current.get("subscription_id"), str)))
         and (current is None or isinstance(current.get("owner_id"), str))
         and (current is None or isinstance(current.get("primary"), bool))
+        and (current is None or isinstance(current.get("provider", FIRST_PROVIDER), str))
         and (block.get("access") is None or isinstance(block.get("access"), str))
         and is_count(block.get("unattributed_tokens"))
     )
@@ -1819,8 +1825,8 @@ def _served_valid(block: dict[str, Any]) -> bool:
 def session_served(block: object, names: OwnNames) -> dict[str, Any] | None:
     """The hub's `subscriptions` of a session (ADR-103 section 5) as the tool shows it: every subscription that served
     it named (`OwnNames.named`), `now` the one in use now or `none` beside the session's `access` (an API key, the
-    platform), and the tokens no subscription holds. None from an older hub that sends none; a malformed one is
-    `response_invalid`."""
+    platform), and the tokens no subscription holds; each with its `provider`, null from a hub that names none. None
+    from an older hub that sends none; a malformed one is `response_invalid`."""
     if block is None:
         return None
     if not isinstance(block, dict) or not _served_valid(block):
@@ -1832,8 +1838,8 @@ def session_served(block: object, names: OwnNames) -> dict[str, Any] | None:
         current = {**current, "address": carried[str(current["subscription_id"])]}
     shown = {
         "access": block.get("access"),
-        "now": "none" if current is None else names.named(current),
-        "served": [names.named(item) for item in block["served"]],
+        "now": "none" if current is None else names.named({"provider": None, **current}),
+        "served": [names.named({"provider": None, **item}) for item in block["served"]],
         "unattributed_tokens": block.get("unattributed_tokens"),
     }
     if "decision" in block:
@@ -2121,19 +2127,40 @@ SESSIONS_NOTE = (
 """Why `by_session` of a person is null (ADR-103 section 8)."""
 
 
-def _usage_answer(account: Account, query: dict[str, str]) -> dict[str, Any]:
-    """The hub's answer. A hub before SUB-USAGE-SESSIONS refuses the unknown query parameter `subscription` without a
-    pointer (03-api.md section 1); it is asked once more without it, and the entry is taken from its full answer. Its
-    `people` count every subscription, so they are left out: the entry names its own."""
-    path = "/v1/me/subscriptions/usage?"
+USAGE_ROUTE = "/v1/me/subscriptions/usage"
+
+
+def _known_or_none(ask: Callable[[], dict[str, Any]]) -> dict[str, Any] | None:
+    """The answer of `ask`; None when the hub does not know a query parameter: it refuses one without a pointer
+    (03-api.md section 1), a wrong value with it."""
     try:
-        return account.call("GET", path + urlencode(query))
+        return ask()
     except PlatformError as error:
-        refused = error.fields.get("hub_error") == "request_invalid" and not error.detail
-        if "subscription" not in query or not refused:
-            raise
-    wanted = query["subscription"]
-    answer = account.call("GET", path + urlencode({k: v for k, v in query.items() if k != "subscription"}))
+        if error.fields.get("hub_error") == "request_invalid" and not error.detail:
+            return None
+        raise
+
+
+def _usage_answer(account: Account, query: dict[str, str]) -> dict[str, Any]:
+    """The hub's answer. A chosen span is ordered and fetched (SUB-USAGE-ORDER): it can cover 92 days, more than one
+    request may work on. An older hub is asked once more without what it does not know: one before SUB-USAGE-ORDER
+    without `order`, one before SUB-USAGE-SESSIONS without `subscription`, whose entry is then taken from its full
+    answer. The `people` of that one count every subscription, so they are left out: the entry names its own."""
+    if query["period"] == "range":
+        placed = {**query, "order": "new"}
+        made = _known_or_none(lambda: subsummary.ordered(account, USAGE_ROUTE, placed, waiting="usage_waiting"))
+        if made is not None:
+            return made
+    wanted = query.get("subscription")
+    every = USAGE_ROUTE + "?" + urlencode({name: value for name, value in query.items() if name != "subscription"})
+    if wanted is not None:
+        one = USAGE_ROUTE + "?" + urlencode(query)
+        made = _known_or_none(lambda: account.call("GET", one))
+        if made is not None:
+            return made
+    answer: dict[str, Any] = account.call("GET", every)
+    if wanted is None:
+        return answer
     rows = [
         row
         for row in rows_of(answer, "subscriptions")

@@ -479,7 +479,8 @@ function Node({ item }: { readonly item: NodeItem }) {
         // the ring and word from the read itself, the source of the row's group too (no state: an empty column)
         state={
           main === null ? undefined : main.state === null ? null : (
-            <WorkStateWord state={main.state} reason={main.reason ?? undefined} testId="starts.state" />
+            // a state comes with the reason of the same record (`startTask`)
+            <WorkStateWord state={main.state} reason={main.reason!} testId="starts.state" />
           )
         }
       />

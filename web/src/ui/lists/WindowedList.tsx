@@ -106,12 +106,23 @@ const NEWEST =
   'sticky z-10 min-h-11 self-center rounded-lg border border-gray-300 bg-white px-4 text-sm font-medium text-gray-900 ' +
   'hover:bg-gray-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-700';
 
-export interface WindowedListProps<T> {
+/** What a list shows of its items: rows of its own, or a window in another presentation, which needs no row. */
+type Content<T> =
+  | {
+      /** The row content (memoized here with `same`; a stable component, defined at module level). */
+      readonly Row: ComponentType<RowProps<T>>;
+      /** Renders the shared window in a presentation other than rows (for example a board). */
+      readonly renderWindow?: (items: readonly T[], context: WindowRenderContext) => ReactNode;
+    }
+  | {
+      readonly Row?: never;
+      readonly renderWindow: (items: readonly T[], context: WindowRenderContext) => ReactNode;
+    };
+
+export type WindowedListProps<T> = Content<T> & {
   readonly listId: ListId;
   readonly items: readonly T[];
   readonly getKey: (item: T) => string;
-  /** The row content (memoized here with `same`; a stable component, defined at module level). */
-  readonly Row: ComponentType<RowProps<T>>;
   /** Whether two builds of an item render the same (default: the same object). */
   readonly same?: (a: T, b: T) => boolean;
   /** At which display end new items appear: `end` for chat and logs, `start` for newest-first lists. */
@@ -150,12 +161,10 @@ export interface WindowedListProps<T> {
   readonly total?: number;
   /** Shown instead of the list when there are no items; the list reads on below it while `hasMore`. */
   readonly empty?: ReactNode;
-  /** Renders the shared window in a presentation other than rows (for example a board). */
-  readonly renderWindow?: (items: readonly T[], context: WindowRenderContext) => ReactNode;
   /** The window of `renderWindow` stands also without a row (a table whose head holds its filters, groups that are all
    *  collapsed), so nothing in it is built anew when the last row goes; `empty` is not shown then. */
   readonly frame?: boolean;
-}
+};
 
 interface Snapshot {
   readonly row: Element;
@@ -257,7 +266,7 @@ export function WindowedList<T>(props: WindowedListProps<T>) {
   );
   const keys = useMemo(() => items.map(getKey), [items, getKey]);
   const MemoRow = useMemo(
-    () => memo(Row, same === undefined ? undefined : (a, b) => same(a.item, b.item)),
+    () => Row && memo(Row, same === undefined ? undefined : (a, b) => same(a.item, b.item)),
     [Row, same],
   );
   const [state, setState] = useState<WindowState>(() => initialWindow(config));
@@ -705,6 +714,8 @@ export function WindowedList<T>(props: WindowedListProps<T>) {
               shownItems.map((item, index) => {
                 const key = shownKeys[index]!;
                 const { className: extraClass = '', ...data } = props.rowAttributes?.(item) ?? {};
+                // a list without a window of its own has a row (`Content`)
+                const ItemRow = MemoRow!;
                 return (
                   <li
                     key={key}
@@ -718,7 +729,7 @@ export function WindowedList<T>(props: WindowedListProps<T>) {
                     className={`${ROW} ${HEIGHT[props.rowHeight ?? 'md']} ${props.rowClassName ?? ''} ${extraClass}`}
                     {...data}
                   >
-                    <MemoRow item={item} />
+                    <ItemRow item={item} />
                   </li>
                 );
               })

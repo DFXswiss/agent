@@ -25,7 +25,7 @@
 // remain, a line says the figures miss them. The stored jobs have a pull of their own (`JOB_PAGES`) and are the first
 // the event store drops, so they never displace a test run or a Mac; they show once that pull is done, with a line
 // when older ones are missing and one for the events this browser could not read. A figure that was never measured
-// says "not measured", never 0. Every session row also names the Claude subscriptions that served it with their figures (ADR-103 section 5,
+// says "not measured", never 0. Every session row also names the subscriptions that served it with their figures (ADR-103 section 5,
 // `ui/subscriptions/served.ts`). The real charges of the task (its total and per session) are on the tab "Costs" only
 // (rule E-61, ADR-642: until then this tab repeated them).
 import { Card } from '../../calm/Card';
@@ -132,10 +132,10 @@ export function resultsText(t: Translate, locale: Locale, results: Readonly<Reco
 }
 
 /** The size a VM reserved: "4 × package (4 cores, 8.0 GiB)" for one of the packages of 1 CPU core, 2 GiB RAM, 15 GiB disk,
- * "standard (4 cores, 8.0 GiB)" for an older one (history); the old size alone when the hub's `sizes` do not name it;
- * "–" for a run that names neither. */
+ * "standard (4 cores, 8.0 GiB)" for an older one (history); the old size alone when the hub's `sizes` do not name it
+ * (a run names exactly one of the two, `parseTestRun`). */
 function sizeText(t: Translate, locale: Locale, row: TestRunRow): string {
-  if (row.cpus === null || row.memoryMib === null) return row.size ?? '–';
+  if (row.cpus === null || row.memoryMib === null) return row.size!;
   if (row.size === null)
     return t('consumption.size.package', {
       cpus: formatNumber(row.cpus, locale),

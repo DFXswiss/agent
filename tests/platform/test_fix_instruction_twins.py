@@ -1,4 +1,4 @@
-"""The three copies of the platform instruction "fix merge conflicts" v2 are one text (ADR-1088 section 9).
+"""The three copies of the platform instruction "fix merge conflicts" v3 are one text (ADR-1088 section 9).
 
 The hub (`agent_hub/autofix/instruction.py`), the tool and the runner (`agent_runner/github/fix_instruction.py`) and the
 web (`web/src/core/pulls/instruction.ts`) each hold the text, because no package may import another's
@@ -73,7 +73,7 @@ def test_the_web_holds_the_same_text() -> None:
 
 
 def test_the_e2e_65_spec_expects_the_same_text() -> None:
-    """E2E-65 asserts the prompt of "Fix conflicts" and `pr fix-conflicts` exactly (07-testing.md): its text is v2
+    """E2E-65 asserts the prompt of "Fix conflicts" and `pr fix-conflicts` exactly (07-testing.md): its text is v3
     without the reason line, and its version the hub's (defect 1 of Review 2 at 8d37cda)."""
     source = E2E_65.read_text(encoding="utf-8")
     version = re.search(r"const INSTRUCTION_VERSION = (\d+);", source)

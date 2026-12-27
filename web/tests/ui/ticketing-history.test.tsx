@@ -570,13 +570,14 @@ describe('the history tab names the rule of a change a rule made', () => {
   const RULE = '0190f000-0000-7000-8000-0000000e0001';
   const RUN = '0190f000-0000-7000-8000-0000000b0001';
 
-  async function ruled(on: boolean | null, named: boolean) {
+  async function ruled(on: boolean | null, named: boolean, prepare: (t: TaskWorld) => void = () => undefined) {
     cleanup();
     const t = await world();
     setSwitch(t.store, on);
     if (named)
       putSealed(t.store, t.org, [orgSealed(t.org, 50, 'rule.profile', RULE, { name: 'Close finished epics' })]);
     t.client.on(`GET /v1/scopes/${t.org}/events`, () => ({ events: [], next_before: null }));
+    prepare(t);
     const hub = { actor_id: null, actor_kind: 'hub' };
     const entries = [
       ofRow(row(t, 1, 'task.create', { captured: true })),
@@ -601,6 +602,30 @@ describe('the history tab names the rule of a change a rule made', () => {
           .some((call) => call.target.includes(`kinds=rule.profile&ref=${RULE}`)),
       ).toBe(true),
     );
+  });
+
+  const nameReads = (t: TaskWorld) =>
+    t.client.of(`GET /v1/scopes/${t.org}/events`).filter((call) => call.target.includes('kinds=rule.profile'));
+
+  it('as "A rule" for a reader who is no member of the organization, whose names are not read', async () => {
+    const { t, who: shown } = await ruled(true, true, (w) =>
+      w.store.update('me', (me) => ({ ...me, userId: STRANGER_ID })),
+    );
+    expect(shown).toContain('A rule');
+    expect(shown).not.toContain('Rule “Close finished epics”');
+    expect(nameReads(t)).toEqual([]);
+  });
+
+  it('as "A rule" when the names cannot be read, the history itself stays', async () => {
+    const { t } = await ruled(true, false, (w) =>
+      w.client.on(`GET /v1/scopes/${w.org}/events`, () => {
+        throw new HubError('unavailable', 503);
+      }),
+    );
+    await waitFor(() => expect(nameReads(t)).not.toEqual([]));
+    await act(async () => undefined);
+    expect(who()).toContain('A rule');
+    expect(screen.queryByTestId('task.history.error')).toBeNull();
   });
 
   it('as "A rule" without its name, and as the platform while the switch is off and on an older hub', async () => {

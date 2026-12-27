@@ -8,6 +8,7 @@
 // dropped one after a confirmation -, none for a reader.
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
+import { createI18n } from '../../src/core/i18n';
 import { HubError } from '../../src/core/net/signedFetch';
 import { pullPath } from '../../src/core/records/api';
 import { OPERATION_PARAMS, TASK_TODO } from '../../src/core/records/sealed';
@@ -34,6 +35,7 @@ import {
 import { taskWorld, type TaskWorld } from '../core/tasks/world';
 import { mount } from './chat-world';
 import { explained } from './explained';
+import { held } from './task-page/kit';
 
 const TODOS = `GET /v1/tasks/${TASK}/todos`;
 
@@ -336,6 +338,63 @@ describe('the actions of a person', () => {
         'This task is a review of a release that is still running.',
       ),
     );
+  });
+
+  it('says a refusal without a reason of its own by the error of the hub', async () => {
+    const t = await taskWorld();
+    serve(t, []);
+    t.client.on('POST /v1/events', () => {
+      throw new HubError('unavailable', 503);
+    });
+    feature(t, true);
+    show(t);
+    fireEvent.change(await screen.findByTestId('todos.add.text'), { target: { value: 'One more' } });
+    fireEvent.click(screen.getByTestId('todos.add.submit'));
+    const refused = await screen.findByTestId('todos.add.error');
+    expect(refused).toHaveAttribute('data-code', 'unavailable');
+    expect(refused).toHaveTextContent(createI18n('en').error('unavailable').title);
+    // the text stays for the next try
+    expect(screen.getByTestId('todos.add.text')).toHaveValue('One more');
+  });
+
+  it('sends no empty to-do with the Enter key, and one only once', async () => {
+    const t = await taskWorld();
+    serve(t, []);
+    const answer = held<unknown>();
+    t.client.on('POST /v1/events', () => answer.promise);
+    feature(t, true);
+    show(t);
+    const field = await screen.findByTestId('todos.add.text');
+    const form = screen.getByTestId('todos.add');
+    fireEvent.change(field, { target: { value: '   ' } });
+    fireEvent.submit(form);
+    expect(screen.getByTestId('todos.add.submit')).toHaveTextContent('Add');
+    fireEvent.change(field, { target: { value: 'One more' } });
+    fireEvent.submit(form);
+    expect(screen.getByTestId('todos.add.submit')).toHaveTextContent('Adding …');
+    fireEvent.submit(form);
+    await waitFor(() => expect(t.client.of('POST /v1/events')).not.toHaveLength(0));
+    await act(async () => answer.reject(new HubError('unavailable', 503)));
+    expect(t.client.of('POST /v1/events')).toHaveLength(1);
+  });
+
+  it("proposes a review's own pull request for Done, and none where the hub names no repository", async () => {
+    const t = await taskWorld();
+    const outside = reviewTodo(TODO2, 2, { pull: { repo: null, number: 7 } });
+    t.client.on(TODOS, () => todosAnswer([reviewTodo(TODO1, 1), outside], 2));
+    feature(t, true);
+    show(t);
+    const rows = await screen.findAllByTestId('todos.row');
+    for (const [row, value] of [
+      [rows[0]!, `${REPO}#${NUMBER}`],
+      [rows[1]!, ''],
+    ] as const) {
+      fireEvent.click(within(row).getByTestId('todos.actions.more'));
+      fireEvent.click(screen.getByTestId('todos.done'));
+      expect(screen.getByTestId('todos.done.pull')).toHaveValue(value);
+      fireEvent.click(screen.getByTestId('todos.done.dialog.cancel'));
+      await waitFor(() => expect(screen.queryByTestId('todos.done.dialog')).toBeNull());
+    }
   });
 
   it('marks a to-do done with the pull request named and the head the hub keeps', async () => {

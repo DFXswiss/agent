@@ -19,7 +19,7 @@ import { idOf } from '../core/log/world';
 import { taskRow, type TaskWorld, taskWorld } from '../core/tasks/world';
 import { appStandIn } from './app-stand-in';
 import { explained } from './explained';
-import { choices, choose } from './lists/choose';
+import { choices, chooseValue } from './lists/choose';
 import { readOn } from './reach';
 
 /** The full list (`/o/:org/tasks/all`); by default with "More filters" opened by the address (`?filters=1`). */
@@ -279,24 +279,29 @@ describe('task overview', () => {
     expect(stateCell.querySelector('svg')).not.toBeNull();
     const heads = screen.getAllByTestId('table.header').map((item) => item.dataset.column);
     expect(heads.indexOf('work_state')).toBe(heads.indexOf('title') + 1);
+    // the column orders by the design's order of the states, a task the hub names no state for last
+    const stateHead = screen.getAllByTestId('table.header').find((head) => head.dataset.column === 'work_state')!;
+    fireEvent.click(within(stateHead).getByTestId('table.sort'));
+    const tableOrder = () => screen.getAllByTestId('table.row').map((row) => row.dataset.task);
+    await waitFor(() => expect(tableOrder()).toEqual(['wait', 'work', 'idle', 'closed', 'missing']));
+    fireEvent.click(within(stateHead).getByTestId('table.sort'));
+    await waitFor(() => expect(tableOrder()).toEqual(['closed', 'idle', 'work', 'wait', 'missing']));
     fireEvent.click(screen.getByTestId('tasks.mode.list'));
     await waitFor(() => expect(screen.getByTestId('tasks.list')).toBeInTheDocument());
     const status = screen.getByTestId('tickets.filter.overview');
     expect(screen.getAllByTestId('tickets.filter.overview')).toHaveLength(1);
-    // more than ten choices: a searched field, which finds a choice with its number
-    const found = (query: string) => {
-      fireEvent.change(status, { target: { value: query } });
-      return choices(status).map((item) => item.textContent);
-    };
-    await waitFor(() => expect(found('Running')).toEqual(['Running (1)']));
-    expect(found('Waiting for an answer')).toEqual(['Waiting for an answer (1)']);
+    // more than ten situations: the field is searched
+    fireEvent.change(status, { target: { value: 'running' } });
+    await waitFor(() => expect(choices(status).map((option) => option.textContent)).toEqual(['Running (1)']));
+    fireEvent.change(status, { target: { value: 'an answer' } });
+    expect(choices(status).map((option) => option.textContent)).toEqual(['Waiting for an answer (1)']);
   });
 
   it('keeps a list situation choice while the board requests and shows every overview column', async () => {
     const t = await boardWorld();
     mount(t);
     await screen.findByTestId('tasks.list');
-    await waitFor(() => choose(screen.getByTestId('tickets.filter.overview'), 'Waiting for an answer (1)'));
+    chooseValue(screen.getByTestId('tickets.filter.overview'), 'answer', 'an answer');
     await waitFor(() =>
       expect(
         t.client.calls.some(
@@ -942,10 +947,7 @@ describe('task overview', () => {
     set('tasks.filter.wg', research);
     set('tasks.filter.work-state', 'noagent');
     set('tasks.filter', 'idle');
-    // more than ten choices: a searched field
-    const situation = screen.getByTestId('tickets.filter.overview');
-    fireEvent.click(situation);
-    fireEvent.click(choices(situation).find((item) => item.dataset.value === 'todo')!);
+    chooseValue(screen.getByTestId('tickets.filter.overview'), 'todo', 'no agent');
     set('tickets.filter.status', 'todo');
     set('tickets.filter.urgency', 'high');
     set('tickets.filter.assignee', 'none');
