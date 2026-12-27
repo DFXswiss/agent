@@ -1403,8 +1403,8 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
   The tile counts every
   organization, the list only the shown one; where the two differ, the line right below the list's heading names the
   split (`tileSplit`, the shown organization's count and the hub's `total` of `GET /v1/me/attention/summary`: "55
-  here, 2 in other organizations – 57 together, as in the tile" / "55 hier, 2 in anderen
-  Organizations – zusammen 57 wie in der Kachel"); where they are equal there is no such line (2026-12-01: tile 57,
+  here, 2 in other organizations – 57 together" / "55 hier, 2 in anderen
+  Organizations – zusammen 57"); where they are equal there is no such line (2026-12-01: tile 57,
   list 55, two tasks in the private organization).
 - **Entry** (the row building block `TaskItem` of the task lists, §5.1/§5.1a, extended by an attention line):
   title (opened in the browser), workgroup, responsible person (the signed owner), the card's one state (below), last
@@ -1890,7 +1890,7 @@ While that feature is on, the pages around it also keep what the start page offe
 - the full list `/o/:org/tasks/all` shows the same empty state, through the same component (`FirstTask`);
 - the link names the workgroup as the composer of the situation view did (`workgroupLabel`): its name, else "Default workgroup" (`home.wg.default`) for the default workgroup and "Workgroup" (`home.wg.unnamed`) for any other;
 - the sub-page `/o/:org/situation?show=<tile>` names below the name of the situation the split line of the situation view's list (`tileScope`) where other organizations have tasks of the situation (`home.situation.scope`, `data-count`);
-- that split line names no tile, which the sub-page has not, in the words of the start page's line without its end: "{here} here, {other} in other organizations – {total} together" (`attention.overview.list.split`), while the start page keeps "…, as in the tile";
+- that split line names no tile, which the sub-page has not: "{here} here, {other} in other organizations – {total} together" (`attention.overview.list.split`);
 - where none has, it names there the hub's number of the situation's tasks in this organization, which "Show all {n}" named ("{n} in this organization", `mainagent.situation.here`), and nothing while the counters are unknown;
 - on the sub-page of "Needs a decision", below its numbers, "Show all {n} subscriptions that need you" (`attention.subscriptions.all`, `home.situation.subscriptions`, `data-total`) leads to `/subscriptions/all?waiting=1` with the hub's `count` of `owner_requests`, the own ones, while there is one: the figure "Needs a decision" of the start page counts these subscriptions beside the tasks;
   while that number is not known (its newest read failed, or the read of the list it waits for; an older hub) and the tile counts one, the link is "Go to the list of subscriptions" to `/subscriptions/all`, without a number;
@@ -3596,7 +3596,6 @@ Until the setting names a task no run can start, and the page says so.
   draft / merged / closed and, for an open one, "Conflict" (`mergeable: false` alone), "Being checked"
   (`mergeable: null` – never "No conflict"; read once more after 10 s by itself, then "Check again") or "No
   conflict"; the link to GitHub (https only) and the task.
-  On the task page while its head is the task at a glance (§5.1e), the row of a pull request the head lists leaves out the state word open, draft, merged or closed and the conflict state, whose one place is then the head; a state of the row's own read (being read, not readable, failed) and everything else of the row stay.
   `github_not_connected` offers "Connect GitHub" in the row
   (§8.1, E-05); other failures show their reason and "Check again".
   A failed read says "State not readable" in the row and its reason in the row's "Details" (ADR-796 C6), so ten rows of the landing page stay within three phone screens (C2).

@@ -54,6 +54,15 @@ COVERING = (
 )
 """The ID of the order that covers the link `hub.pr_link {link}` of the task `hub.task {task}` (module docstring,
 "Covered"), null when none does."""
+COVERS_PULL = (
+    "EXISTS (SELECT 1 FROM hub.core_pull_task ct JOIN hub.pr_involvement i ON i.id = ct.id"
+    " JOIN hub.pr_link l ON l.wg_id = i.wg_id AND l.epoch = i.epoch AND l.tag = i.tag"
+    " JOIN hub.task t ON t.id = l.task_id"
+    " WHERE ct.repo_id = p.repo_id AND ct.number = p.number AND "
+    + COVERING.format(link="l", task="t")
+    + " IS NOT NULL)"
+)
+"""Whether an open order covers a link of a core pull request (`p` its row of `hub.core_pull`)."""
 _COLUMNS = "id, person_id, repo, base, until, set_by, set_at, ended_by, ended_at"
 
 

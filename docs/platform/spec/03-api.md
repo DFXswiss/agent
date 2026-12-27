@@ -1843,7 +1843,8 @@ later of the session's state and the prompt's arrival; a session that holds its 
 model quota, an access order that waits, a move) does not count in any state, nor does one that is working, resuming or
 interrupted.
 The wait begins at the earliest with the connection of the device, the end of such a hold and the end of a mark for a move, since the runner could not deliver before.
-A prompt that waited longer than 10 seconds and was taken up between two measurements counts for the alarm, not for the placement.
+For credit that is the time its used up balance was filled up again while a price list was in force (`credit_account.refilled_at`), also by hand in the database; more credit while some is left ends no hold.
+A prompt that waited longer than 10 seconds and was taken up between two measurements counts for the alarm, not for the placement, also when its session ended or was paused right after.
 The hub measures it from its own rows every 15 seconds (the job `scheduler.delivery`) and keeps it in the process; a
 measurement counts for 45 seconds for the placement, and without one no device is delayed.
 The device reports nothing for it, and its load score does not show it: the runner is one process, so it can be at its
@@ -4224,6 +4225,7 @@ row a reader does not see.
     Since the ADR-063 amendment of 2026-12-25 it also includes those of the write log for the pieces of a checkpoint and of an attachment (`readwait.PIECE_ROUTES`).
     Since ADR-1191 V23 and V66 it also includes those of the write log for a work start and for a placed test run's report and cancel (`readwait.WORK_START_ROUTES`).
     It also includes those of the write log for a device's asks for the answer of a log query (`readwait.LOKI_ROUTE`).
+    Since ADR-1191 V17 it also includes those of the write log for a report of the pull request watch (`readwait.PR_WATCH_ROUTE`).
     Since ADR-2813 it also includes those of `PUT /v1/orgs/{org}/unique-name` (its `org.unique_name` and the same two of its write log).
     Since ADR-1191 V52 it also includes those of `PUT /v1/github-identities/{id}/installation` (its `github.installation` and the same two of its write log).
     Since the amendment of 2026-12-26 of ADR-1153 it also includes those of `PUT /v1/orgs/{org}/merge-rules`.

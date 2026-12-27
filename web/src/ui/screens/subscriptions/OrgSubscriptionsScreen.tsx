@@ -66,7 +66,7 @@ function OrgList() {
     return list.entries.map((entry): Item => {
       const { row } = entry;
       const title = titleById(row.key, row.email);
-      return { entry, title, text: [title, row.name ?? '', named.get(row.org) ?? ''].join(' '), now };
+      return { entry, title, text: [title, row.name ?? '', named.get(row.org)].join(' '), now };
     });
   }, [list.entries, names, now, titleById]);
   const sorts = useMemo<readonly SortDef<Item>[]>(

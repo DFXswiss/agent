@@ -352,11 +352,6 @@ function columns(t: I18n['t']): readonly Column<OperationView>[] {
   ];
 }
 
-/** The rows of the window are the cells of `ResponsiveTable` (`renderWindow`): no row component of its own. */
-function Unused(): null {
-  return null;
-}
-
 const key = (view: OperationView): string => view.id;
 const attributes = (view: OperationView) => ({ 'data-testid': 'operations.item', 'data-operation': view.id });
 
@@ -419,7 +414,6 @@ export function OperationsTab({ orgId, taskId }: TaskTabProps) {
         listId="task.operations"
         items={views}
         getKey={key}
-        Row={Unused}
         newest="start"
         size={WINDOW}
         page={PAGE}

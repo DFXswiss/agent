@@ -19,6 +19,7 @@ import { SubscriptionsAllScreen } from '../../src/ui/screens/subscriptions/Subsc
 import { D, ORG_MAILBOX, orgDevices, orgPrograms, orgWorld } from '../core/credentials/org-hub';
 import { A, B, body, C } from '../core/credentials/sub-hub';
 import { type CredWorld, storedRecord, SUBSCRIPTION } from '../core/credentials/world';
+import { putVerified } from '../core/records/fixtures';
 import { sealed } from '../core/github/identity-hub';
 import { T0, TS } from '../core/log/world';
 import { account as sub, asked, SUMMARY, variant } from '../core/subscriptions/answer';
@@ -383,6 +384,12 @@ describe('the page as a full list (ADR-796 section 13)', () => {
     }));
     const { router } = open(t);
     await waitFor(() => expect([...keys()].sort()).toEqual([A, B, C, D]));
+    // each by its name once its profile is read
+    act(() => {
+      putVerified(t, 'org.profile', {}, { name: 'Acme' }, SECOND_ORG);
+    });
+    const options = within(screen.getByTestId('calm.filter.select')).getAllByRole('option');
+    expect(options.find((option) => (option as HTMLOptionElement).value === SECOND_ORG)).toHaveTextContent('Acme');
     fireEvent.change(screen.getByTestId('calm.filter.select'), { target: { value: SECOND_ORG } });
     await waitFor(() => expect(keys()).toEqual([D]));
     expect(count()).toHaveTextContent(/^1 of 4 entries$/);

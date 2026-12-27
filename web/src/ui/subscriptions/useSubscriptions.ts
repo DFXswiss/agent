@@ -173,8 +173,8 @@ export function useSummary(
       // the pages of the course one after the other (SUB-COURSE-PAGED): each shown at once and named incomplete
       // (`courseIncomplete`) until the last one is there - unless a complete course of the same range is shown, which
       // stays until the new one is complete
+      // (`loadSummary` calls it only while this read is live)
       const onPage = (partial: Summary) => {
-        if (!live) return;
         setFound((known) =>
           known !== null && known.range === rangeId && !courseIncomplete(known.summary)
             ? known

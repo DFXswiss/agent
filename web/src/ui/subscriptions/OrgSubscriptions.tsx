@@ -17,7 +17,6 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { formatNumber } from '../../core/i18n';
 import { requestErrorCode } from '../../core/requests/client';
 import {
-  adminOrgIds,
   loadOrgSubscriptions,
   type OrgSubscriptionRow,
   type OrgSubscriptions as Loaded,
@@ -26,11 +25,11 @@ import {
 import { CopyButton } from '../calm/CopyButton';
 import { COPIED_MS } from '../calm/NameWithId';
 import { TimeLabel } from '../calm/TimeLabel';
-import { useStore } from '../hooks/useStore';
 import { useI18n } from '../i18n';
 import { BUTTON } from '../settings/sections/credentials/DevicePicker';
 import { useReason } from '../settings/sections/github/reason';
 import { useAppEnv } from '../shell/context';
+import { useAdminOrgs } from './orgNames';
 import { OrgProgramLogin } from './OrgProgramLogin';
 import { SubscriptionLogin } from './SubscriptionLogin';
 import { SubscriptionMailbox } from './SubscriptionMailbox';
@@ -194,10 +193,8 @@ export interface OrgList {
 /** The subscriptions of the organizations (module comment); nothing for a person who is no active
  *  admin of one. */
 export function useOrgSubscriptions(): OrgList {
-  const { app } = useAppEnv();
-  // the joined IDs: a new list of the same organizations is no new value (no read again)
-  const joined = useStore((state) => adminOrgIds(state).join(','), app.store);
-  const ids = useMemo(() => (joined === '' ? [] : joined.split(',')), [joined]);
+  // a stable list: a new one of the same organizations is no new value (no read again)
+  const ids = useAdminOrgs();
   const { states, reload } = useOrgAnswers(ids);
   const [open, setOpen] = useState<Open>(null);
   // a second click on the open action closes it

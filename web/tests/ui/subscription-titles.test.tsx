@@ -176,6 +176,25 @@ describe('the one name of every subscription', () => {
       expect(hubAddress(malformed)).toBeNull();
   });
 
+  it('names a row that lacks its part by its ID, a token file by its key', async () => {
+    const t = await credWorld({ member: true });
+    setPhase(t.store, 'unlocked');
+    const row = (key: string, extra: Partial<SubscriptionRow>) =>
+      ({ ...base, key, source: 'record', use: 'own', ...extra }) as SubscriptionRow;
+    const rows = [
+      row(ORG_OWNED, { source: 'shared' }),
+      row('operator:seat-file', { source: 'operator' }),
+      program(null),
+      row(OWN, { status: 'unverifiable' }),
+    ];
+    mount(t, [{ path: '/', element: <Titles rows={rows} /> }], '/');
+    await waitFor(() => expect(titleOf(ORG_OWNED)).toBe(ORG_OWNED));
+    // a token file without a label is named by its key
+    expect(titleOf('operator:seat-file')).toBe('operator:seat-file');
+    expect(titleOf(PROGRAM)).toBe(PROGRAM);
+    expect(titleOf(OWN)).toBe(OWN);
+  });
+
   it('titles a served subscription of another owner by the address its entry carried', async () => {
     const t = await credWorld({ member: true });
     setPhase(t.store, 'unlocked');
