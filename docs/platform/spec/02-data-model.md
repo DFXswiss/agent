@@ -402,7 +402,9 @@ Size limits from `04-crypto.md` E8.
   - A session gets its row from the trigger of `session`; its figures are that row plus the rows of `session_figure_delta` of the session.
   - The trigger takes the figures of the row from `usage_counter`, `charge` and `operation` when a session is inserted or its ID changes, and the same statement deletes the changes of it that wait (#3000, hub migration `20261226190500_session_figure_identity`); so a session that comes back has its figures again.
   - A session that is deleted or takes another ID waits for a running step of the fold, by the fold's advisory lock (hub migration `20261227042814_session_figure_waiting`); no other write does, and the hub makes neither.
-  - Its figures change only by `hub.session_figure_fold(rows)` (owner's rights, an advisory lock), which the job `analysis.session_figures` calls every 10 s in steps of at most 1000 delta rows; it leaves the changes of a session without a row until that row is there (`20261227042814_session_figure_waiting`).
+  - Its figures change only by `hub.session_figure_fold(rows)` (owner's rights, an advisory lock), which the job `analysis.session_figures` calls every 10 s in steps of at most 1000 delta rows.
+    It leaves the changes of a session without a row until that row is there (`20261227042814_session_figure_waiting`), and those of a session whose row another transaction holds until the next pass, so it waits for no writer; the changes of the other sessions go on.
+    A step looks at no more than 20 times its number of changes, so its time has a bound (`20261227073010_session_figure_locked`).
   - Writer gets `SELECT` only; derived, so no export carries it (`agent_hub.backup.tables.EXCLUDED`) and the triggers fill it again in a restore.
   - Notes: `GET /v1/device/workgroups/{wg}/usage` reads its figures from it (`agent_hub.analysis.figures`).
 - Table: `session_figure_delta` (V54, #2866, hub migration `20261226123000_session_figures`)
@@ -2938,12 +2940,16 @@ may only read and insert; 08-monitoring.md section 4.1).
     The partial index `audit_wg_action` (`wg_id`, `action`, `seq` DESC) WHERE `wg_id` is set, which also carries `at` and `org_id`, holds the rows of a workgroup by action (V54, built concurrently, migration `20261226113001_audit_wg_action`).
     The partial indexes `audit_task` (`task_id`, `seq` DESC) and `audit_session` (`session_id`, `seq` DESC) also carry `action`, `result`, `at`, `wg_id`, `org_id` and the other scope's ID (V54, migration `20261226174500_audit_scope_indexes`), so the counts of a task or session read no row of the table.
     A vacuum runs every 10000 inserted rows (migration `20261214231626_insert_vacuum_routing_tables`), because only a vacuumed page is read from an index alone.
-- Table: `audit_count` (V54, #2865, #3168, hub migrations `20261226113000_audit_counts` and `20261227042009_count_weeks`)
+- Tables: `audit_count_open` and `audit_count_closed`, read through the view `audit_count` (V54, #2865, #3168, #3204, hub migrations `20261226113000_audit_counts`, `20261227042009_count_weeks` and `20261227073011_audit_count_closed`)
   - Columns: (`wg_id`,`org_id`,`minutes`,`start`,`action`,`result`) PK, `minutes` smallint CHECK in (10,1440,10080), `start` (the ten minutes, the UTC day or the seven days counted from 1970-01-01), `rows` bigint, `first_seq` and `last_seq` bigint: how many audit rows of the workgroup lie there and between which `seq`.
-    The PK carries `rows`, `first_seq` and `last_seq`, so a period is read from it alone; a vacuum runs every 10000 changed or inserted rows.
+    The PK carries `rows`, `first_seq` and `last_seq`, so a period is read from it alone; a vacuum runs every 10000 changed or inserted rows, of `audit_count_closed` every 1000 inserted ones.
+  - `audit_count_open` is what the folds write; `audit_count_closed` holds the days and seven days that are over (`minutes` 1440 and 10080), moved there as a whole and sorted, so the index of a long period is dense.
+    The number of a part, action and result is the sum over both, at every moment: a row that comes later for a moved day is counted in `audit_count_open` and moves with the next pass.
+    `audit_count` is the hub's one view: a reader needs not know where a day lies, and the hub code before #3204 reads the same name.
   - Rows no list shows (the spread row of a move) and rows without a workgroup or an organization are not counted.
     An audit row may name a workgroup of another organization, so a reader names both, as the lists do.
   - Written only by `hub.audit_count_fold(rows)` (owner's rights, an advisory lock), which the job `audit.counts` calls every 10 s in steps of at most 100 rows with a pause as long as the step after each, by a restore over all rows, and by `hub.prune_audit_reads`, which takes the rows it removes out of the counts.
+    After its folds the same job calls `hub.audit_count_close(false)`, which moves the oldest day or seven days of a workgroup, until none that is over is left; a restore moves all of them in one statement (`hub.audit_count_close(true)`).
     A step commits without waiting for the disk (`synchronous_commit` off for its transaction only): a crash forgets it as a whole, and it is done again.
   - Writer gets `SELECT` only; derived from `audit`, so no export carries it (`agent_hub.backup.tables.EXCLUDED`); a restore counts its rows before it commits, so the restored hub answers from it at once.
   - Notes: `GET /v1/device/workgroups/{wg}/audit` counts a period from the largest parts it holds, and a page of an action or a group learns from it which actions occur in the ten minutes and days that hold the page (`agent_hub.audit.counts`).
@@ -3222,7 +3228,7 @@ turns a delete of the previous hub code into nothing; `ui_health_slot` has the s
     `runner_usage_entity`, `runner_usage_last`, `runner_usage_2h`, `runner_usage_day` (recomputed from `metric_rollup`, whose rows `metric_rollup_removed` keeps, and from `metric_rollup_2h`)
   - Tables (ADR-1049 §3): `milestone_pr_check` (the rows of `milestone_pr` whose kept state the job `milestones.evaluate` checks again; the state is in `pr_link` and `pr_link_watch`)
   - Tables (ADR-103 section 6): `subscription_usage_hour` (the sums of `subscription_usage`, kept by its trigger and the job `subscriptions.fill_usage_hours`)
-  - Tables (V54): `audit_count` and `audit_prefix_count` (counted by the job `audit.counts` from `audit`)
+  - Tables (V54): `audit_count_open`, `audit_count_closed` and `audit_prefix_count` (counted by the job `audit.counts` from `audit`)
   - Tables (ADR-2880): `token_usage_person_day`, `token_usage_access_day`, `subscription_usage_org_day`, `subscription_usage_person_day` (the sums of `token_usage` and `subscription_usage` per day), `token_usage_late`, `subscription_usage_late` (differences on their way into them; the job `subscriptions.sum_usage_days` moves both)
   - Tables (V54): `session_figure`, `session_figure_delta` (summed by triggers and the job `analysis.session_figures` from `session`, `usage_counter`, `charge` and `operation`)
   - Tables (ADR-1811): `org_access_totals` (counted again by the job `orgs.access_totals` from `org_member`, `passkey`, `agent` and `browser_session`)
