@@ -1,0 +1,142 @@
+"""What the device keeps of a test run while its operation is open, so a restart of the runner loses none of it
+(PR 3021; docs/platform/spec/13-work-vm.md section 12, `testrun`).
+
+A daemon start empties `<runner home>/tmp`, where a run has its scratch directory, so these files lie next to the result
+files in `<runner home>/run-files` (`resultfiles.directory`), one of each kind per operation:
+
+- `workspace`: the exported workspace as it was when the run was requested - a hard link to the run's scratch file, no
+  second copy. A run the platform starts again tests exactly that state, not what the session changed since;
+- `begun`: what the next runner needs to go on with the run whose job is about to start (`testrun.TestRuns._begin`): the
+  job in its VM with its start and time limit, the VM's lifetime as it was fixed, the hash of the duplicate key and the
+  result files the run names and got;
+- `result`: the result of a run that ended, with its tail, written before its row says so. The row keeps no output
+  (ADR-776 section 2a), so without this file a restart between the end of the run and the end of its operation would
+  lose the result of a finished run;
+- `lost`: the same of a run a restart ended (`error`, `restart`), for the operation that starts it again.
+
+Every file is sealed with the task's key and named by the task, so the task's wipe removes it and no copy opens
+afterwards (`taskwipe`, `sealfile`); the hub gets none. A file goes once its operation is not `executing` any more
+(`Folder.sweep`). Keeping is help, never a condition: a file that cannot be written or read is logged and the run goes
+on without it."""
+
+from __future__ import annotations
+
+import contextlib
+import json
+import os
+import re
+from collections.abc import Callable, Collection, Mapping, Sequence
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+from agent_runner import bulkio, sealfile
+from agent_runner.crypto.errors import CryptoError
+from agent_runner.errors import RunnerError
+from agent_runner.identity import ensure_private_dir
+
+WORKSPACE = "workspace"
+BEGUN = "begun"
+RESULT = "result"
+LOST = "lost"
+PART = ".part"
+_NAME_RE = re.compile(r"^[0-9a-f-]{36}\.([0-9a-f-]{36})\.(?:workspace|begun|result|lost)(?:\.part)?$")
+
+
+def _names(root: Path) -> list[str]:
+    try:
+        return [name for name in os.listdir(root) if _NAME_RE.fullmatch(name)]
+    except FileNotFoundError:
+        return []
+
+
+def _link(source: Path, target: Path) -> None:
+    ensure_private_dir(target.parent)
+    with contextlib.suppress(FileNotFoundError):
+        os.unlink(target)
+    os.link(source, target)
+
+
+def _write(target: Path, task_id: str, data: bytes) -> None:
+    ensure_private_dir(target.parent)
+    part = target.with_name(target.name + PART)
+    sealfile.write_bytes(part, data, sealfile.task_seal(task_id))
+    os.replace(part, target)
+
+
+def _read(source: Path, task_id: str) -> bytes | None:
+    try:
+        return sealfile.read_bytes(source, sealfile.task_seal(task_id))
+    except FileNotFoundError:
+        return None
+
+
+def _remove(root: Path, names: Sequence[str]) -> None:
+    for name in names:
+        with contextlib.suppress(FileNotFoundError):  # the task's wipe was faster
+            os.unlink(root / name)
+
+
+@dataclass
+class Folder:
+    """The kept files of the open test runs of this device (module docstring)."""
+
+    directory: Path
+    log: Callable[[str], None]
+
+    def path(self, task_id: str, operation_id: str, kind: str) -> Path:
+        return self.directory / f"{task_id}.{operation_id}.{kind}"
+
+    def _failed(self, kind: str, operation_id: str, error: BaseException) -> None:
+        self.log(f"runner.testrun keep_failed kind={kind} operation_id={operation_id} error={type(error).__name__}")
+
+    async def keep_workspace(self, task_id: str, operation_id: str, exported: Path) -> None:
+        """Keep the run's exported workspace, a file sealed with the task's key in the run's scratch directory."""
+        try:
+            await bulkio.run(_link, exported, self.path(task_id, operation_id, WORKSPACE))
+        except (OSError, RunnerError) as error:
+            self._failed(WORKSPACE, operation_id, error)
+
+    async def take_workspace(self, task_id: str, operation_id: str, exported: Path) -> bool:
+        """Put the kept workspace of the operation to `exported`; False when there is none."""
+        try:
+            await bulkio.run(os.link, self.path(task_id, operation_id, WORKSPACE), exported)
+        except FileNotFoundError:
+            return False
+        except OSError as error:
+            self._failed(WORKSPACE, operation_id, error)
+            return False
+        return True
+
+    async def put(self, kind: str, task_id: str, operation_id: str, record: Mapping[str, Any]) -> bool:
+        """Keep a record of a run (`BEGUN`, `RESULT` or `LOST`), in place of an earlier one of the operation; False
+        when it could not be written."""
+        try:
+            await bulkio.run(
+                _write, self.path(task_id, operation_id, kind), task_id, json.dumps(dict(record)).encode("utf-8")
+            )
+        except (OSError, RunnerError, CryptoError) as error:
+            self._failed(kind, operation_id, error)
+            return False
+        return True
+
+    async def get(self, kind: str, task_id: str, operation_id: str) -> dict[str, Any] | None:
+        """The kept record of the operation, None without one."""
+        try:
+            data = await bulkio.run(_read, self.path(task_id, operation_id, kind), task_id)
+            found = None if data is None else json.loads(data)
+        except (OSError, RunnerError, CryptoError, ValueError) as error:
+            self._failed(kind, operation_id, error)
+            return None
+        return found if isinstance(found, dict) else None
+
+    async def names(self) -> list[str]:
+        """The kept files by name (`sweep`)."""
+        return await bulkio.run(_names, self.directory)
+
+    async def sweep(self, names: Sequence[str], going: Collection[str]) -> None:
+        """Remove those of `names` whose operation is not in `going`. The caller lists the names first and reads the
+        operations after: a file is written while its operation goes on, so one listed before is never a newer one."""
+        gone = [name for name in names if (found := _NAME_RE.fullmatch(name)) and found.group(1) not in going]
+        if gone:
+            await bulkio.run(_remove, self.directory, gone)

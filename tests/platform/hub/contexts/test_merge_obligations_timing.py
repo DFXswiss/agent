@@ -632,24 +632,26 @@ def completing(tasks: set[str]) -> dict[str, dict[str, str]]:
 
 
 def reads_only_candidates(owner: psycopg.Connection[Any]) -> None:
-    """The statement of the job `contexts.pulls_done` (`completion._ENDED`) reads the transitions of its candidates
-    alone, by their task, at the volume of `VOLUME`: never those of every task the hub ever had (ADR-1191)."""
+    """Both statements of the job `contexts.pulls_done` - `completion._ENDED_TODOS`, which `pulls_ended` runs while an
+    open to-do keeps a task open, and `completion._ENDED` - read the transitions of their candidates alone, each by its
+    task, at the volume of `VOLUME`: never those of every task the hub ever had (ADR-1191)."""
     parameters = {
         "final": list(completion.FINAL_OUTCOMES),
         "running": list(completion.RUNNING),
         "calm": list(completion.NO_AGENT),
         "limit": completion.RECONCILE_MAX,
     }
-    row = owner.execute("EXPLAIN (FORMAT JSON) " + completion._ENDED, parameters).fetchone()
-    assert row is not None
-    nodes, read = [row[0][0]["Plan"]], []
-    while nodes:
-        node = nodes.pop()
-        nodes += node.get("Plans", [])
-        if node.get("Relation Name") == "task_transition":
-            read.append(node.get("Index Cond") or node.get("Recheck Cond") or "")
-    assert read, row[0]
-    assert all("task_id" in condition for condition in read), row[0]
+    for statement in (completion._ENDED_TODOS, completion._ENDED):
+        row = owner.execute("EXPLAIN (FORMAT JSON) " + statement, parameters).fetchone()
+        assert row is not None
+        nodes, read = [row[0][0]["Plan"]], []
+        while nodes:
+            node = nodes.pop()
+            nodes += node.get("Plans", [])
+            if node.get("Relation Name") == "task_transition":
+                read.append(node.get("Index Cond") or node.get("Recheck Cond") or "")
+        assert read, row[0]
+        assert all("(task_id = " in condition for condition in read), row[0]
 
 
 def closed_by_the_job(checkpoints: Checkpoints, tasks: set[str]) -> None:

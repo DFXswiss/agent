@@ -201,6 +201,7 @@ Nothing of this section is extended on macOS; fixes until its package are allowe
     answers `runner.vm.cordon vm_id= state=cordoned` / `runner.vm.uncordon vm_id= state=open|replace` (`replace`: a requested replacement keeps it closed) with `working`, `resting` and `children` (the sessions on the VM now); refused like `vm replace` (`vm_id_invalid`, `vm_not_replaceable`, `store_unavailable`; ADR-075 addendum 10)
 - Command: `agent-runner operations drain [--wait S]` / `agent-runner operations resume`
   - Purpose: before a planned restart (a release, ADR-618): `drain` sets the drain marker (`runner.sync_state` `operations_drain`, the UTC time it began) under an exclusive advisory lock and waits up to `--wait` seconds (default 300, at most 900) until no operation is `executing`;
+    the types of `drain.RESUMABLE` (`test.run`, `subagent.request`, `subagent.instruct`) are left out, since the next daemon takes them up again (§12 step 6);
     from then on no executor starts (§12 step 6), also across the restart, until `resume` removes the marker or it is older than 1200 s; answers `runner.operations.drain state=drained executing=0 waited_s=<n>` (exit 0) or `state=busy executing=<n> waited_s=<n> types=<…> oldest_s=<n>` (exit 1) and `runner.operations.resume removed=yes|no`;
     refused `store_unavailable` (`operations/drain.py`, `operations/cli.py`)
 - Command: `agent-runner service install` / `service uninstall`
@@ -1669,7 +1670,8 @@ counts only while its VM is needed, and **the free resources, not a fixed number
   `running` with its files and jobs, a stopped one stays `stopped` with its disk, one whose instance stopped with the
   device becomes `stopped` (disk kept), one being stopped follows its instance; a VM of a slot Lima cannot list is
   kept as it is for the slot pass.
-  Deleted (`restart`) are only run, browser and login VMs (their owner went with the
+  The VM of a test run that is taken up again goes on as well (13 §12.2, ADR-3021).
+  Deleted (`restart`) are only the other run VMs, browser and login VMs (their owner went with the
   old process), a start or deletion the restart cut off, and a VM whose instance is gone; every own `wvm-` instance
   without a row too, and the mirror rows of requests of the old process are removed (`runner.workvm waits_cleared
   count=`).
@@ -2249,7 +2251,7 @@ A row without it gets no line.
 - Session notice (KOR-33, addon `hook_addons/notice.py`): after a resume or restore the first `PreToolUse`,
   `PostToolUse` or accepted `UserPromptSubmit` answer (normally the resumed prompt itself) carries the pending
   notice of §8 once as `additionalContext` (`contracts/mcp/objects.json#/$defs/session_notice`), before a ping
-  notice (joined by a blank line).
+  notice (joined by a blank line); what is over its 5 000 characters goes with the next such answers.
   Claude Code 2.1.330 sends no `SessionStart` hook (ADR-029), so the first decorated
   answer is the earliest point.
 - Draft pull request before the code (contracts/changes/DRAFT-PR.md, addon `hook_addons/draft_pr.py`,
@@ -3238,10 +3240,19 @@ registry of what a move closes is `agent_runner.sessions.moving`.
   by the api.sock op `session.notice` (§5.5) and its facts become known; the meta file is replaced atomically, so a
   restart of the control process neither loses nor repeats it.
   The conversation's history is never replaced.
-  When the organization's skills changed (ADR-433 section 4), the same notice names the new and changed ones with their
-  descriptions and the removed ones, in at most 3 000 characters and never more than the facts leave of 5 000 (Claude
-  Code adds at most 10 000 characters of a hook's context, which the sender line, the draft pull request notice, the
-  waiting instruction and a ping notice of the same answer share); the meta file keeps one digest per known skill.
+  A notice holds at most 5 000 characters: Claude Code adds at most 10 000 of a hook's context, which the sender line,
+  the draft pull request notice, the waiting instruction and a ping notice of the same answer share.
+  What does not fit follows in the next hook answers, each a notice of its own; the one before says so, and a fact line
+  of over 4 000 characters is told in pieces.
+  The meta file says what the conversation was last told and is renewed with every notice handed out: a resume with the
+  same facts goes on with what is still untold, also within a long line, and a fact that differs from what was last told
+  is told, also one that returned to an older value.
+  When a new start comes between two notices, unchanged facts of the older start may be told once more.
+  A program without hooks gets all of them with its first prompt.
+  When the organization's skills changed (ADR-433 section 4), the first notice names the new and changed ones with their
+  descriptions and the removed ones, and the meta file, which keeps one digest per known skill, records them with it.
+  Room for the two fixed sentences of this part - the first one, and the one that asks to list the set when a skill is
+  left out - is reserved before the facts; the part takes what the facts leave, at most 3 000 characters.
 
 ## 9. Pings (ADR-020)
 
@@ -4684,10 +4695,11 @@ The session must run on this device with its pane (`agent_starting`, `prompt_del
 `working`, `idle`) in a VM whose golden has the guest change `ADR-544`; a suspended session is woken first without a
 prompt - a main session by the prompt delivery (`prompts.deliver.Deliverer.wake_session`), a subagent by the subagent
 controller with its limits and harness line (`subagents.turns.Turns.wake_child`), both through
-`prompts.resume.Resumer.wake` (a wake to be tried again before its request went to the guest puts the session back to
-`suspended` when that wake moved it out of `suspended`, never a session that was `resuming` already), its `resuming`
-transition with the reason `terminal_wake` (a resume by `prompts.wake.wake_vm` for a monitor run or a platform prompt
-carries `platform_wake` and ends the same way, ADR-1495 section 7), kept as the row's
+`prompts.resume.Resumer.wake` (a wake to be tried again puts the session back to `suspended`, but only when the runner
+moved it to `resuming` and no request went to a guest since; one resume of a session runs at a time), its `resuming`
+transition with the reason `terminal_wake` (a resume for a monitor run or a platform prompt, also a
+notice of the conflict watch or of a merge obligation, a fix order and the continuation after a model error, carries
+`platform_wake` and ends the same way, ADR-1495 section 7), kept as the row's
 `resume_reason` - and its pane awaited (180 s): once its guest reports the
 resumed agent ready (`prompt_delivering`, no transition from `resuming`) the journal makes it `idle`
 (`sessions/journal.py`), also when the window closed meanwhile; else `failed no_terminal`.
@@ -5303,7 +5315,9 @@ Pipeline for every `request_operation`:
 6. Decision: `accepted` → execute (§12.1) with transitions `executing` → `succeeded|failed` - unless a drain holds it
    (`agent-runner operations drain`, §1.2, ADR-618): the marker is checked in the transaction that would set
    `executing`, under the drain's shared advisory lock, and a held operation stays `accepted` (`drain_held` in the log,
-   once) until the drain ends; `duplicate` → load
+   once) until the drain ends.
+   An operation found `executing` after a restart ends `timeout`, but one of `drain.RESUMABLE` (`test.run`, `subagent.request`, `subagent.instruct`) is taken up again on the attempt it was in ([ADR-3021](../adr/3021-a-restart-never-throws-away-a-test-run.md)).
+   `duplicate` → load
    the original's `operation.result` (if the original is not final yet: wait within the MCP wait time, else return
    `pending` with `duplicate_of`), return with `status:"duplicate"`; `denied`/`rejected` → return.
    The original

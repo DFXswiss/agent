@@ -14,6 +14,7 @@ from uuid import UUID
 
 import pytest
 
+from agent_hub.capacity import room as capacity_room
 from agent_hub.device.features import CAPACITY_MOVE
 from agent_hub.operations import placement
 from agent_hub.scheduler import load
@@ -30,9 +31,9 @@ def anywhere(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) ->
 
 @pytest.fixture
 def placed(monkeypatch: pytest.MonkeyPatch, anywhere: bool) -> Any:
-    """`placement.device_for` over the given candidates (no database): room is the capacity warning off; `older` names
-    the devices whose runner has not announced `capacity.move` (ADR-1284 decision 6), `below` those whose runner is
-    below the minimum runner version (KONZEPT E-89). It runs with the switch `anywhere` sets."""
+    """`placement.device_for` over the given candidates (no database): room is the really free RAM for a child without
+    bookings; `older` names the devices whose runner has not announced `capacity.move` (ADR-1284 decision 6), `below`
+    those whose runner is below the minimum runner version (KONZEPT E-89). It runs with the switch `anywhere` sets."""
     assert load.child_anywhere() is anywhere
     found: list[Candidate] = []
     older: set[str] = set()
@@ -58,9 +59,14 @@ def placed(monkeypatch: pytest.MonkeyPatch, anywhere: bool) -> Any:
     # the occupancy the candidates carry (ADR-1452): no database read again
     monkeypatch.setattr(load, "refreshed", lambda _connection, candidates: candidates)
     monkeypatch.setattr(load, "task_model", lambda *_args: False)
-    # room is the capacity warning off, in the candidates' order: both branches ask `with_room` once per placement
+    # room by the hub's own formula without bookings, in the candidates' order: both branches
+    # ask `with_room` once per placement
     monkeypatch.setattr(
-        placement, "with_room", lambda _connection, items, _now: [item for item in items if not item.capacity.low]
+        placement,
+        "with_room",
+        lambda _connection, items, _now: [
+            item for item in items if capacity_room.has_room(item, placement.CHILD_MIB, 0)
+        ],
     )
     # the scene's candidates are the workgroup's devices: another one with `capacity.move` lets a child wait (the task
     # is pinned to no program), and the task is below its bound of sessions that have not ended and the parent's device
@@ -98,7 +104,7 @@ def test_a_child_stays_on_a_parent_device_that_is_not_strained(placed: Any, anyw
 
 
 def test_a_child_leaves_a_parent_device_whose_work_would_wait(placed: Any) -> None:
-    """The parent device has room by its warning, but VMs wait in its queue: the child goes to a device without."""
+    """The parent device has room, but VMs wait in its queue: the child goes to a device without."""
     queued = studio(vms_queued=2, memory_queued_mib=8192)
     assert not queued.low
     chosen = placed(MINI, device(MINI, queued, 5, vm=True), device(ULTRA, studio(), 60))
@@ -106,11 +112,11 @@ def test_a_child_leaves_a_parent_device_whose_work_would_wait(placed: Any) -> No
 
 
 def test_a_child_of_the_finding_goes_to_the_least_strained_device(placed: Any) -> None:
-    """The Mac mini M6 of 2026-12-15 has no room; of the other two, the one with a free slot and one queued VM comes
-    before the one without a free slot, whatever the scores."""
-    full = studio(free=0, vms_queued=3, memory_queued_mib=8192)
+    """The Mac mini M6 of 2026-12-15 has no room; of the other two, the one whose queue waits for less RAM comes first,
+    whatever the scores."""
+    longer = studio(vms_queued=3, memory_queued_mib=24576)
     chosen = placed(
-        MINI, device(MINI, m6_mini(), 5, vm=True), device(STUDIO, full, 10, vm=True), device(ULTRA, m5_ultra(), 60)
+        MINI, device(MINI, m6_mini(), 5, vm=True), device(STUDIO, longer, 10, vm=True), device(ULTRA, m5_ultra(), 60)
     )
     assert chosen == UUID(ULTRA)
 
@@ -189,10 +195,10 @@ def test_a_child_goes_only_to_a_device_that_takes_a_remote_child(placed: Any, an
 def test_a_parent_strained_only_by_the_reason_queued_lets_its_child_go(
     placed: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Review 2 of #1284, point 7: a parent device strained by its queue through the reason `queued` alone (no
+    """Review 2 of #1284, point 7: a parent device strained by its queue through the RAM it waits for alone (no
     `vms_queued`) is strained in the key as well, so the child is not kept there even while the parent has room."""
     monkeypatch.setattr(placement, "with_room", lambda _connection, items, _now: list(items))
-    reason_only = studio(memory_queued_mib=95000)
+    reason_only = studio(memory_queued_mib=65536)
     assert reason_only.optional.get("vms_queued", 0) == 0
     assert reason_only.strain() == ("queue",)
     chosen = placed(STUDIO, device(STUDIO, reason_only, 5, vm=True), device(ULTRA, studio(), 60))
