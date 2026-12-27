@@ -120,6 +120,39 @@ def test_from_a_quarter_to_five_a_run_starts_without_its_lists(desk: Desk, seed:
     assert (run["night"], run["started_by"]) == ("2027-01-14", None)
 
 
+@pytest.mark.parametrize(
+    ("unread", "beside"),
+    [
+        ("UPDATE hub.core_branch SET lists_sha = NULL", ()),  # a push the reader has not followed
+        ("UPDATE hub.core_list SET failed_at = seen_at", ()),  # lists it could not read
+        ("SELECT 1", ("alias:back",)),  # a repository beside it whose develop it never read
+    ],
+)
+def test_a_night_that_cannot_even_start_is_kept_with_its_reason(
+    desk: Desk, seed: Seed, monkeypatch: pytest.MonkeyPatch, unread: str, beside: tuple[str, ...]
+) -> None:
+    monkeypatch.setattr(repositories, "measured", lambda: (repositories.Repository(CORE, 2, 30, beside=beside),))
+    seed.run(unread, {})
+    late = datetime(2027, 1, 14, 3, 45, tzinfo=UTC)
+    assert begun(desk, late.replace(minute=44)) == 0
+    assert listed(desk)["runs"] == []
+    assert begun(desk, late) == 1
+    [run] = listed(desk)["runs"]
+    assert (run["night"], run["state"], run["reason"]) == ("2027-01-14", "failed", plan.LISTS_NOT_READ)
+    assert begun(desk, late.replace(minute=46)) == 0
+
+
+def test_a_night_without_any_known_commit_is_named_in_the_log(
+    desk: Desk, seed: Seed, caplog: pytest.LogCaptureFixture
+) -> None:
+    seed.run("UPDATE hub.core_branch SET head_sha = NULL, lists_sha = NULL", {})
+    with caplog.at_level("INFO", logger="agent_hub.measuring"):
+        assert begun(desk, datetime(2027, 1, 14, 3, 45, tzinfo=UTC)) == 0
+    assert listed(desk)["runs"] == []
+    [found] = desk.fleet.rows("SELECT id FROM hub.core_repo WHERE alias = 'back'")
+    assert f"the night's run of repository {found[0]} waits: {plan.NOT_READ}" in caplog.text
+
+
 def test_a_run_by_hand_that_came_first_is_joined(desk: Desk, seed: Seed, monkeypatch: pytest.MonkeyPatch) -> None:
     def held(*_: Any) -> None:
         start(desk, CORE)

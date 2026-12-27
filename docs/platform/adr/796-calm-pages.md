@@ -11,6 +11,7 @@ Amended 2026-12-21 by the owner's order of one complete page ([ADR-1516](1516-op
 Amended 2026-12-26 by the owner's order of at most ten entries per list ([ADR-1516](1516-open-pull-request-overview-from-an-organization-setting.md) section 12; section 12 here): C3 holds for every page that shows anything else beside the list, C4 loads while scrolling, and `/o/:org/pulls` has no exception to C3 any more.
 Amended 2026-12-26 for `/subscriptions` (section 13): the list of the subscriptions left the page; `/subscriptions/all` is its one place, as one windowed list.
 Amended 2026-12-26 by the owner's order on explaining texts (the amendment at the end of the decision): a text that explains how something works stands behind an i symbol beside it, the new criterion C15.
+Amended 2026-12-26 by the owner's order of the charts of the platform overview ([ADR-3035](3035-the-fleet-page-shows-one-state-and-one-load-figure.md) point 4; the amendment "the charts of the platform overview" at the end of the decision): the landing page `/platform/fleet` shows its two charts open at load (C6); every other criterion stays.
 
 - [KONZEPT](../KONZEPT.md): [E-70](../KONZEPT.md#e-70)
 - Deviates from DESIGN.md: no
@@ -681,7 +682,14 @@ The owner's order of 2026-12-26, verbatim:
 - What a text says is kept where a person needs it, shortened; a text nobody needs is deleted, which section 1 rule 3 does not forbid, because it carries no information about the data and no function.
 - The existing pages are changed in pull requests of their own; until then a visible explanation is open work and no exception.
 
-## Consequences
+### Amendment 2026-12-26: the charts of the platform overview
+
+The owner ordered on 2026-12-26 that the platform overview show its charts ("Here I miss the charts", [ADR-3035](3035-the-fleet-page-shows-one-state-and-one-load-figure.md) point 4).
+The landing page `/platform/fleet` therefore shows its two charts, the platform's load and the work it carries, open at load below the tiles, with the range switch on the line of their heading.
+That is an exception to C6 for these two charts on this one page, as on "My subscriptions" (section 8): a click closes them, and the address keeps that choice (`?charts=0`).
+Every other criterion of the page stays, the height of C2 at both sizes included: the volume check measures it with the charts drawn.
+The chart of one device on its page `/platform/fleet/:device` has no exception: it stays closed until asked for (C6).
+
 
 - A person who opens a page sees its answer within one and a half screens; the long list is one click away and has a
   search.

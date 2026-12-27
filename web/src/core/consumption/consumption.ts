@@ -110,6 +110,8 @@ export interface ServedBy {
   readonly subscriptionId: string;
   readonly ownerId: string;
   readonly primary: boolean;
+  /** The provider family (`claude`, `openai`): `providerName` names it; null from an older hub, which names none. */
+  readonly provider: string | null;
   readonly firstAt: number;
   readonly lastAt: number;
   readonly requests: number;
@@ -217,6 +219,8 @@ function servedBy(value: unknown): ServedBy | null {
     subscriptionId: value.subscription_id,
     ownerId: value.owner_id,
     primary: value.primary,
+    // an older hub names none, also for a subscription of the second program: never guessed
+    provider: typeof value.provider === 'string' ? value.provider : null,
     firstAt,
     lastAt,
     requests: requests!,

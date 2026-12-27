@@ -3,7 +3,7 @@
 The owner on 2026-12-17, about open draft pull requests that stood still for hours while no open task worked on them:
 "das darf nicht passieren". The hub guarantees for every open pull request of a core repository it keeps (ADR-1137)
 and links to a task - by the task's own operation or by its title - that a session works on it, or that the pull
-request waits for a named person with the reason recorded on it.
+request waits for a person by the hub's row of the wait (`agent_hub.personwaits`).
 
 - `store`: the decision for one pull request (`step`) and the candidates of a pass (`candidates`).
 - `jobs`: the job `openpulls.sweep`, every minute.

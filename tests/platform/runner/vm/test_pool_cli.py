@@ -68,7 +68,7 @@ def test_status_without_store(status: Any) -> None:
     # no store, so no daemon applied the hub's switch yet (ADR-1824): nothing is kept and nothing filled
     assert out.splitlines() == [
         "runner.pool size=0 ready=0 golden=none refill=held warm=unknown",
-        "runner.capacity budget_mib=61440 used_mib=0 slots_total=7 slots_free=7 pool_ready=0 capacity_low=no",
+        "runner.capacity budget_mib=61440 used_mib=0 pool_ready=0 capacity_low=no",
     ]
 
 
@@ -92,7 +92,7 @@ def test_status_while_a_test_holds_the_pool_empty(status: Any) -> None:
 
 def test_status_before_the_hubs_first_decisions(status: Any) -> None:
     """Before the daemon kept the hub's first decisions (ADR-820) the command still answers, as `doctor status`: it
-    names the missing decision, keeps no pool and counts no slots in a size of the device's own; no hub is asked."""
+    names the missing decision and keeps no pool; no hub is asked."""
     decided.install(base=None)  # no first device state: the autouse fixture's decisions are dropped for this test
     status.exists["value"] = False
     code, out, err = status()
@@ -100,8 +100,7 @@ def test_status_before_the_hubs_first_decisions(status: Any) -> None:
     assert out.splitlines() == [
         "runner.pool.decisions missing=decisions",
         "runner.pool size=0 ready=0 golden=none refill=disabled warm=unknown",
-        "runner.capacity budget_mib=61440 used_mib=0 slots_total=unknown slots_free=unknown pool_ready=0"
-        " capacity_low=no",
+        "runner.capacity budget_mib=61440 used_mib=0 pool_ready=0 capacity_low=no",
     ]
 
 
@@ -134,7 +133,7 @@ def test_status_with_pool_vms(status: Any) -> None:
         "runner.pool.vm vm_id=vm-00000002 lima_name=wp-cli-arp-00000012 golden_version=g1"
         " created_at=2026-11-21T12:00:01Z instance=missing",
         "runner.pool size=1 ready=2 golden=g1 refill=full warm=on",
-        "runner.capacity budget_mib=61440 used_mib=16800 slots_total=7 slots_free=5 pool_ready=2 capacity_low=no",
+        "runner.capacity budget_mib=61440 used_mib=16800 pool_ready=2 capacity_low=no",
     ]
 
 

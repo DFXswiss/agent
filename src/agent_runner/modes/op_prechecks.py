@@ -5,7 +5,8 @@ Switching a mode on needs the quote of the person's instruction: `quote.instruct
 operation's own stamp of a typed turn (`Operation.actor_typed`, set at its receipt; ADR-636); anything
 else is refused locally with `mode_not_instructed` and the sentence of ADR-098 (registered `rejected`, never
 executed). Switching off needs no quote: every mode fails safe when it stops. The hub decides the rest bindingly at the
-device route (the mode is offered, the chooser holds `wg:write`, the needs are on).
+device route (the mode is offered, the chooser holds `wg:write`, the needs are on, the coordinator stays on while the
+task has an open pull request).
 """
 
 from __future__ import annotations

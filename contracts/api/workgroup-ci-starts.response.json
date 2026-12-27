@@ -35,7 +35,15 @@
             "description": "the named checks, light or heavy, sorted; empty: every heavy check of the base's definition"
           },
           "actor_id": {
-            "$ref": "../common.json#/$defs/uuid"
+            "description": "the member who asked for the start; null: the hub ordered it itself",
+            "anyOf": [
+              {
+                "$ref": "../common.json#/$defs/uuid"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "state": {
             "type": "string",

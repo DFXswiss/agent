@@ -16,7 +16,7 @@ The guard decides with ``GitHubReader`` (`a38_review.evaluate_review_gate`); the
 While the review records decide (``--records``), no class keeps an earlier review: a head whose line holds nothing but
 merges of the base gets Review 1 and Review 2 each as a reduced review of the conflict resolutions, and every other
 later head the full review (``reviewed_class``, ADR-3099). The base of the clone must also still hold the base commit
-named for the earlier review and the newest one proved since (``--reviewed-base``, ``--base-tip``, ``_same_base``):
+named for the review and the newest one proved since (``--reviewed-base``, ``--base-tip``, ``_same_base``):
 without that proof the class is ``full``.
 """
 
@@ -322,8 +322,9 @@ def _same_base(
     (ADR-3099): then the diff holds nothing of the base today that this review was not shown. A pull request moved to
     another base, or a base rewritten under its own name, has lost such a commit.
 
-    ``reviewed_base`` is the base commit named when ``reviewed`` came and ``base_tip`` the newest commit of the base
-    that is proved since; every state the base had in between lies in it. The caller names both, never from today's
+    ``reviewed_base`` is the tip of the base the hub's job names, or without a job the base commit the earlier
+    review names, and ``base_tip`` the newest commit of the base that is proved since; every state the base had in
+    between lies in it. The caller names both, never from today's
     base, which would prove itself. The clone proves the rest: ``base`` is the tip of a branch of its remote and does
     not hold ``head`` (so it is neither ``base_tip`` repeated nor the pull request's own branch), it holds ``base_tip``,
     and ``base_tip`` holds ``reviewed_base``. A base that only moved on holds them still; a rewritten one does not.
@@ -703,9 +704,9 @@ def add_scope_parser(sub: Any) -> None:
     scope_p.add_argument(
         "--reviewed-base",
         dest="reviewed_base",
-        help="With --records: the full SHA of the base commit the hub's job names for --reviewed, or else that review"
-        " as the one it read its diff against, never one computed now; without it, or when --base-tip does not contain"
-        " it, the class is full",
+        help="With --records: the full SHA of the base commit the hub's job names, or else the one the earlier review"
+        " names as the one it read its diff against, never one computed now; without it, or when --base-tip does not"
+        " contain it, the class is full",
     )
     scope_p.add_argument(
         "--base-tip",

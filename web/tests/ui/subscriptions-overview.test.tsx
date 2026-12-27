@@ -12,6 +12,7 @@ import { Prefs } from '../../src/core/account/prefs';
 import { type CollapseLocks, prefsCollapseLocks } from '../../src/core/calm/collapse';
 import { HubError } from '../../src/core/net/signedFetch';
 import { notificationTarget } from '../../src/core/notifications/text';
+import { setLog } from '../../src/core/store/slices/orgs';
 import { setPhase } from '../../src/core/store/slices/session';
 import { KIND } from '../../src/core/subscriptions/subscriptions';
 import { CollapseLocksProvider } from '../../src/ui/calm/collapse';
@@ -21,7 +22,7 @@ import { SubscriptionsScreen } from '../../src/ui/screens/subscriptions/Subscrip
 import { REFRESH_MS } from '../../src/ui/subscriptions/useSubscriptions';
 import { orgWorld as adminWorld } from '../core/credentials/org-hub';
 import { credWorld, type CredWorld, storedRecord, SUBSCRIPTION } from '../core/credentials/world';
-import { T0 } from '../core/log/world';
+import { actors, T0 } from '../core/log/world';
 import {
   account as sub,
   answer,
@@ -404,7 +405,9 @@ describe('My subscriptions: the overview', () => {
   });
 
   it('asks the hub for the numbers once when shown, and again when a subscription starts asking', async () => {
-    const t = await manyWorld();
+    const t = (await adminWorld()).t as CredWorld;
+    setPhase(t.store, 'unlocked');
+    t.client.on(SUMMARY, () => answer(NOW, variant(NOW, [sub(id(1))])));
     asking(t, 0);
     mount(t, PAGES, '/subscriptions');
     await screen.findByTestId('subscriptions.overview.figures');
@@ -647,6 +650,140 @@ describe('My subscriptions: the overview', () => {
     await minute();
     expect(await screen.findByTestId('subscriptions.waiting.orgs', {}, { timeout: 3000 })).toBeVisible();
     expect(screen.queryByTestId('subscriptions.orgs.link')).toBeNull();
+  });
+
+  it("warns of no organization's any more once the reader is no admin, whatever was read before", async () => {
+    const { t } = await adminWorld();
+    setPhase(t.store, 'unlocked');
+    t.client.on(SUMMARY, () => answer(NOW, variant(NOW, [sub(id(1))])));
+    across(t as CredWorld, 1, 1);
+    mount(t, PAGES, '/subscriptions');
+    await screen.findByTestId('subscriptions.overview.figures');
+    expect(await screen.findByTestId('subscriptions.waiting.orgs')).toBeVisible();
+    // the role ends; the hub is not asked for its number again yet
+    await t.world.admitUser(t.ada, (await actors('cara'))[0]!, 'admin');
+    await t.world.batch(t.ada, [{ type: 'role', subject: t.me.id, role: 'member' }]);
+    act(() => setLog(t.store, t.org, t.world.log!));
+    expect(screen.queryByTestId('subscriptions.waiting.orgs')).toBeNull();
+    expect(screen.queryByTestId('subscriptions.orgs.link')).toBeNull();
+    expect(t.client.of(ACROSS)).toHaveLength(1);
+  });
+
+  it("shows no failure of the operator's list once that role ended: the figures are read without it", async () => {
+    const t = await manyWorld();
+    const before = t.store.getState().orgs.platform;
+    await operatorOf(t);
+    t.client.on(LIST, () => {
+      throw new HubError('unavailable', 503);
+    });
+    mount(t, PAGES, '/subscriptions');
+    await withoutFigures();
+    act(() => t.store.update('orgs', (orgs) => ({ ...orgs, platform: before })));
+    expect(await screen.findByTestId('subscriptions.availability')).toBeVisible();
+    expect(screen.queryByTestId('subscriptions.load-failed')).toBeNull();
+    expect(screen.getByTestId('subscriptions.all.link')).toHaveAttribute('data-total', '13');
+  });
+
+  it.each([
+    ['figures', false],
+    ['failure', true],
+  ])("brings no %s of the operator's back with that role while the new read is still out", async (_, fails) => {
+    const t = await manyWorld();
+    const plain = t.store.getState().orgs.platform;
+    await operatorOf(t);
+    const operator = t.store.getState().orgs.platform;
+    if (fails)
+      t.client.on(LIST, () => {
+        throw new HubError('unavailable', 503);
+      });
+    mount(t, PAGES, '/subscriptions');
+    if (fails) await withoutFigures();
+    else expect(await screen.findByTestId('subscriptions.availability', {}, { timeout: 5000 })).toBeVisible();
+    // from here on nothing is answered any more
+    const pending = () => new Promise(() => undefined);
+    t.client.on(LIST, pending);
+    t.client.on(SUMMARY, pending);
+    const loading = async (platform: typeof plain) => {
+      act(() => t.store.update('orgs', (orgs) => ({ ...orgs, platform })));
+      await settled();
+      expect(screen.getByTestId('subscriptions.loading')).toBeVisible();
+      expect(screen.queryByTestId('subscriptions.availability')).toBeNull();
+      expect(screen.queryByTestId('subscriptions.load-failed')).toBeNull();
+    };
+    await loading(plain);
+    const reads = t.client.of(SUMMARY).length;
+    await loading(operator);
+    // the figures wait for the names of the new list, not for the rows of before
+    expect(t.client.of(SUMMARY)).toHaveLength(reads);
+  });
+
+  it('keeps a failure while the first part of new figures leaves the complete ones shown', async () => {
+    byMinutes();
+    const t = await manyWorld();
+    asking(t, 4);
+    const complete = t.client.routes.get(SUMMARY)!;
+    mount(t, PAGES, '/subscriptions');
+    await screen.findByTestId('subscriptions.overview.figures');
+    await settled();
+    failing(t, 4, 0);
+    await minute();
+    const old = () => {
+      expect(figureOf('free')).toHaveTextContent('48.8%');
+      expect(screen.getByTestId('subscriptions.load-failed')).toHaveAttribute('data-code', 'unavailable');
+      expect(screen.queryByTestId('subscriptions.waiting')).toBeNull();
+      expect(screen.getByTestId('subscriptions.all.link')).not.toHaveAttribute('data-total');
+    };
+    old();
+    // the next read brings a course in two pages; the second one is still out
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((done) => (release = done));
+    let pages = 0;
+    t.client.on(SUMMARY, async (body: unknown, target: string) => {
+      const found = (await complete(body, target)) as object;
+      pages += 1;
+      if (pages === 1) return { ...found, history_page: { next: 'second', counted: 0, total: 1 } };
+      await held;
+      return { ...found, history_page: { next: null, counted: 1, total: 1 } };
+    });
+    await minute();
+    expect(pages).toBe(2);
+    old();
+    release();
+    await settled();
+    expect(screen.queryByTestId('subscriptions.load-failed')).toBeNull();
+    expect(screen.getByTestId('subscriptions.waiting.link')).toHaveAttribute('data-total', '4');
+  });
+
+  it('keeps the newer figures when an earlier read answers later, or fails later', async () => {
+    byMinutes();
+    const t = await manyWorld();
+    asking(t, 1);
+    const newer = t.client.routes.get(SUMMARY)!;
+    asking(t, 4);
+    const older = t.client.routes.get(SUMMARY)!;
+    mount(t, PAGES, '/subscriptions');
+    await screen.findByTestId('subscriptions.overview.figures');
+    await settled();
+    const waiting = () => screen.getByTestId('subscriptions.waiting.link').dataset.total;
+    expect(waiting()).toBe('4');
+    for (const fails of [false, true]) {
+      // the read of one minute stays open, that of the next one answers first
+      let release: () => void = () => undefined;
+      const held = new Promise<void>((done) => (release = done));
+      t.client.on(SUMMARY, async (body: unknown, target: string) => {
+        await held;
+        if (fails) throw new HubError('unavailable', 503);
+        return older(body, target);
+      });
+      await minute();
+      t.client.on(SUMMARY, newer);
+      await minute();
+      expect(waiting()).toBe('1');
+      release();
+      await settled();
+      expect(waiting()).toBe('1');
+      expect(screen.queryByTestId('subscriptions.load-failed')).toBeNull();
+    }
   });
 
   it.each([
@@ -914,6 +1051,122 @@ describe('My subscriptions: the overview', () => {
 });
 
 describe('All subscriptions: the rows of the list', () => {
+  /** The clock of the minute refresh is the test's; real time passes for the answers. */
+  const byMinutes = () => {
+    vi.useRealTimers();
+    vi.useFakeTimers({ now: NOW, toFake: ['Date', 'setInterval', 'clearInterval'] });
+  };
+  const minute = async () => {
+    act(() => vi.advanceTimersByTime(REFRESH_MS));
+    await act(() => new Promise<void>((done) => setTimeout(done, 50)));
+  };
+  const unavailable = () => {
+    throw new HubError('unavailable', 503);
+  };
+  const UNKNOWN = 'It is not known right now whether a subscription is waiting for your login or check.';
+
+  it('keeps the rows of the newer list when the read before it answers later, or fails later', async () => {
+    byMinutes();
+    const t = await manyWorld();
+    const full = t.client.routes.get(LIST)!;
+    mount(t, PAGES, '/subscriptions/all');
+    await listed();
+    await waitFor(() => expect(row(id(12))).toHaveTextContent('Seat 12'));
+    for (const fails of [false, true]) {
+      let release: () => void = () => undefined;
+      const held = new Promise<void>((done) => (release = done));
+      t.client.on(LIST, async () => {
+        await held;
+        if (fails) unavailable();
+        return { subscriptions: [item(1)] };
+      });
+      await minute();
+      t.client.on(LIST, full);
+      await minute();
+      expect(keys()).toHaveLength(13);
+      release();
+      await act(() => new Promise<void>((done) => setTimeout(done, 200)));
+      expect(keys()).toHaveLength(13);
+      expect(screen.queryByTestId('subscriptions.load-failed')).toBeNull();
+    }
+  });
+
+  it('says that none waits only while the newest answers say so', async () => {
+    byMinutes();
+    const t = await manyWorld();
+    asking(t, 0);
+    const list = t.client.routes.get(LIST)!;
+    const figures = t.client.routes.get(SUMMARY)!;
+    mount(t, PAGES, '/subscriptions/all?waiting=1');
+    const says = () => screen.getByTestId('subscriptions.all.none');
+    const none = () => {
+      expect(says()).toHaveTextContent('No subscription is waiting for your login or check.');
+      expect(screen.getByTestId('subscriptions.all.count')).toHaveTextContent('0 entries');
+    };
+    const unknown = () => {
+      expect(says()).toHaveTextContent(UNKNOWN);
+      expect(screen.queryByTestId('subscriptions.all.count')).toBeNull();
+    };
+    await screen.findByTestId('subscriptions.all.none');
+    none();
+    for (const route of [SUMMARY, LIST]) {
+      t.client.on(route, unavailable);
+      await minute();
+      expect(screen.getByTestId('subscriptions.load-failed')).toBeVisible();
+      unknown();
+      t.client.on(SUMMARY, figures);
+      t.client.on(LIST, list);
+      await minute();
+      await waitFor(none);
+    }
+  });
+
+  it.each([
+    ['an older hub names none at all', undefined],
+    ['the hub names one the list does not hold', named([id(77)])],
+  ])('does not say that none waits while %s', async (_, requests) => {
+    const t = await manyWorld();
+    const served = t.client.routes.get(SUMMARY)!;
+    t.client.on(SUMMARY, async (body: unknown, target: string) => ({
+      ...((await served(body, target)) as object),
+      owner_requests: requests,
+    }));
+    mount(t, PAGES, '/subscriptions/all?waiting=1');
+    expect(await screen.findByTestId('subscriptions.all.none')).toHaveTextContent(UNKNOWN);
+    expect(screen.queryByTestId('subscriptions.all.count')).toBeNull();
+    cleanup();
+    mount(t, PAGES, '/subscriptions/all?waiting=1', 'de');
+    expect(await screen.findByTestId('subscriptions.all.none')).toHaveTextContent(
+      'Ob ein Abo auf deine Anmeldung oder Prüfung wartet, ist gerade nicht bekannt.',
+    );
+  });
+
+  it.each([
+    ['the hub names one the list does not hold', named([id(77)]), false],
+    ['an older hub names none at all', undefined, false],
+    ['the newest read failed', named([]), true],
+  ])('says that it is not known also without any entry while %s', async (_, requests, fails) => {
+    byMinutes();
+    const t = await world();
+    t.client.on(LIST, () => ({ subscriptions: [] }));
+    t.client.on(SUMMARY, () => ({ ...answer(NOW, variant(NOW, [])), owner_requests: requests }));
+    mount(t, PAGES, '/subscriptions/all?waiting=1');
+    if (fails) {
+      // the hub names none: then the general sentence is true
+      expect(await screen.findByTestId('subscriptions.empty')).toBeVisible();
+      t.client.on(SUMMARY, unavailable);
+      await minute();
+    }
+    expect(await screen.findByTestId('subscriptions.all.none')).toHaveTextContent(UNKNOWN);
+    expect(screen.queryByTestId('subscriptions.empty')).toBeNull();
+    if (fails) return;
+    // the whole list asks nothing about the waiting ones
+    cleanup();
+    mount(t, PAGES, '/subscriptions/all');
+    expect(await screen.findByTestId('subscriptions.empty')).toBeVisible();
+    expect(screen.queryByTestId('subscriptions.all.none')).toBeNull();
+  });
+
   it('shows every subscription once, one row each, with its figure, its time and its menu', async () => {
     const t = await manyWorld();
     const { router } = mount(t, PAGES, '/subscriptions/all');

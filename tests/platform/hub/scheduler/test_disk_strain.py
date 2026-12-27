@@ -28,8 +28,6 @@ NOW = datetime(2026, 12, 18, 4, 0, tzinfo=UTC)
 ROOM = {
     "vm_memory_budget_mib": 32768,
     "vm_memory_used_mib": 8192,
-    "vm_slots_total": 8,
-    "vm_slots_free": 7,
     "pool_ready": 2,
     "memory_free_mib": 40000,
 }

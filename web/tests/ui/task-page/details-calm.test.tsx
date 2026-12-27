@@ -128,9 +128,9 @@ describe('the detail column of a writer in a large organization (C3/C6)', () => 
     const landing = repeatedRows(column);
     expect(landing.rows, landing.where).toBeLessThanOrEqual(MAX_ROWS);
     expect(screen.queryAllByTestId('task.watchers.add.person.choice')).toHaveLength(0);
-    // on request the picker shows its bounded rows (at most 20, a search beyond) - the opened panel, not the landing view
+    // on request the picker shows its bounded rows (at most ten, a search beyond) - the opened panel, not the landing view
     fireEvent.click(screen.getByTestId('task.watchers.add.open'));
-    expect(await screen.findAllByTestId('task.watchers.add.person.choice')).toHaveLength(20);
-    expect(repeatedRows(column).rows).toBe(20);
+    expect(await screen.findAllByTestId('task.watchers.add.person.choice')).toHaveLength(10);
+    expect(repeatedRows(column).rows).toBe(10);
   });
 });

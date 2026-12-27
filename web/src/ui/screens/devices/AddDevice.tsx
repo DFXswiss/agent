@@ -24,6 +24,7 @@ import { CopyButton } from '../../calm/CopyButton';
 import { StateLabel } from '../../calm/StateLabel';
 import { TimeSentence } from '../../calm/TimeSentence';
 import { useI18n } from '../../i18n';
+import { CheckPicker } from '../../lists/CheckPicker';
 import { DialogActions } from '../../responsive/Sheet';
 import { useAppEnv } from '../../shell/context';
 import { BUTTON, PRIMARY } from '../members/ActionDialog';
@@ -66,7 +67,7 @@ function AddForm(props: {
       setBusy(false);
     }
   };
-  const toggle = (wg: string, on: boolean) => setWgs(on ? [...wgs, wg] : wgs.filter((item) => item !== wg));
+  const toggle = (wg: string) => setWgs(wgs.includes(wg) ? wgs.filter((item) => item !== wg) : [...wgs, wg]);
   return (
     <form
       className="flex min-w-0 flex-col gap-4"
@@ -83,17 +84,14 @@ function AddForm(props: {
             {t('devices.add.none')}
           </p>
         )}
-        {choices.map((wg) => (
-          <label key={wg} className="flex min-h-11 items-center gap-2 text-sm">
-            <input
-              type="checkbox"
-              checked={wgs.includes(wg)}
-              onChange={(event) => toggle(wg, event.target.checked)}
-              data-testid={`devices.add.wg.${wg}`}
-            />
-            <span>{directory.workgroups.get(wg) ?? t('devices.wg.unnamed')}</span>
-          </label>
-        ))}
+        <CheckPicker
+          options={choices.map((wg) => ({ id: wg, name: directory.workgroups.get(wg) ?? t('devices.wg.unnamed') }))}
+          chosen={wgs}
+          onToggle={toggle}
+          attributes={(wg) => ({ 'data-testid': `devices.add.wg.${wg}` })}
+          testId="devices.add.wgs"
+          label={t('lists.picker.workgroups')}
+        />
       </fieldset>
       <ExpirySelect label={t('devices.expiry')} value={hours} onChange={setHours} testId="devices.add.expiry" />
       {code !== null && (

@@ -11,7 +11,8 @@ from typing import Any
 import pytest
 from psycopg.types.json import Jsonb
 
-from agent_hub.ghmirror import ci, projector, sessionchecks
+from agent_doubles.github import webhooks as gh
+from agent_hub.ghmirror import ci, projector, sessionchecks, sessionread
 from agent_hub.pulls import derive
 from tests.platform.hub.contexts.support import NOT_CONTRACT, error
 from tests.platform.hub.contexts.test_core_pull_read import operation
@@ -49,7 +50,12 @@ class Checks(Scene):
                 seq = stored(self.writer, item, at or self.now)
             while projector.project_one(self.writer, self.now, checks_on=True) is not None:
                 pass
+        self.relayed()
         return seq
+
+    def relayed(self) -> None:
+        """The reader has read every stored delivery."""
+        self.write("UPDATE hub.github_delivery_relay SET seq = (SELECT max(seq) FROM hub.github_delivery_raw)")
 
     def agree(self, sha: str = HEAD) -> None:
         """The reader's row says what the mirror says."""
@@ -57,9 +63,16 @@ class Checks(Scene):
         state, counts = (found.state, found.counts) if found.state != ci.UNKNOWN else derive.rollup([])
         self.reader(ci=state, ci_counts=Jsonb(counts))
 
+    def asks_for(self, change: dict[str, Any]) -> tuple[str, object]:
+        return ("ref", change["ref"]) if "ref" in change else super().asks_for(change)
+
+    def operation_of(self, kind: str) -> str:
+        return self.asking["checks" if kind == "pull" else kind]
+
     def path(self, kind: str = "pull", **change: Any) -> str:
         kind = "checks" if kind == "pull" else kind  # the default of `Scene.read` and `Scene.reason`
         values = {"session": self.session, "operation": self.asking.get(kind), "number": NUMBER, **change}
+        values.setdefault("right_age", 0)
         if "ref" in change and "number" not in change:
             del values["number"]
         query = "&".join(f"{key}={value}" for key, value in values.items() if value is not None and key != "name")
@@ -135,11 +148,137 @@ def test_a_branch_of_a_fork_is_no_branch_of_the_repository(scene: Checks) -> Non
 
 def test_a_head_without_any_check(scene: Checks) -> None:
     assert scene.read() == {"kept": True, "head_sha": HEAD, "check_runs": [], "statuses": []}
-    assert scene.read("runs") == {"kept": True, "head_sha": HEAD, "total": 0, "runs": []}
     scene.reader(ci="success", ci_counts=Jsonb({"success": 1}))
     assert scene.reason() == "incomplete"  # the reader found a check the mirror never got
     scene.reader(ci="none", ci_counts=Jsonb({}), head_sha=NEXT_HEAD)
     assert scene.reason() == "incomplete"  # the mirror does not hold this head yet
+
+
+def test_a_head_the_reader_may_not_name_yet(scene: Checks, monkeypatch: pytest.MonkeyPatch) -> None:
+    last = scene.send(("status", status(21, "success", 1)))
+    scene.agree()
+
+    def unread(event: str, payload: dict[str, Any]) -> None:
+        with scene.writer.transaction():
+            stored(scene.writer, Sent(event, payload), scene.now)
+            while projector.project_one(scene.writer, scene.now, checks_on=True) is not None:
+                pass
+
+    unread("status", status(22, "success", 1))
+    scene.agree()
+    assert scene.reason() is None  # moves no head
+    unread("push", gh.push(scene.double, "refs/heads/feature", HEAD, NEXT_HEAD, scene.second))
+    for change in ({}, {"ref": "feature"}):
+        assert scene.reason(**change) == "projecting"
+    assert scene.reason(ref=HEAD) is None  # the commit itself is named
+    scene.relayed()
+    assert scene.reason() is None
+    scene.write("UPDATE hub.github_delivery_relay SET seq = %s", last)
+    scene.write("DELETE FROM hub.gh_status WHERE id = 22")
+    scene.agree()
+    monkeypatch.setattr(sessionread, "AHEAD", 1)
+    assert scene.reason() == "projecting"  # as many wait as are looked through
+
+
+def test_workflow_runs_that_may_be_missing(scene: Checks) -> None:
+    assert scene.reason() is None
+    assert scene.reason("runs") == "incomplete"  # a run held for an approval has no check run
+    scene.send(flow(900, 501), job(11, 501, "success"))
+    scene.agree()
+    assert scene.reason("runs") is None
+    began = scene.writer.execute("SELECT created_at FROM hub.gh_workflow_run").fetchone()
+    assert began is not None
+    lost = (
+        "INSERT INTO hub.gh_delivery_gap (hook, delivery_id, event, http_status, reason, delivered_at, listed_at)"
+        " VALUES ('app:1', %s, 'workflow_run', 0, 'failed', %s, now())"
+    )
+    scene.write(lost, "before", began[0] - timedelta(seconds=1))
+    assert scene.reason("runs") is None
+    scene.write(lost, "after", began[0])
+    assert scene.reason("runs") == "incomplete"
+    scene.write("DELETE FROM hub.gh_delivery_gap")
+    assert scene.reason("runs") is None
+    scene.write("UPDATE hub.gh_workflow_run SET created_at = NULL")
+    assert scene.reason("runs") == "incomplete"
+
+
+@pytest.mark.parametrize("event", ["check_run", "status", "workflow_run"])
+def test_a_lost_delivery_of_the_checks(scene: Checks, event: str) -> None:
+    """A check that runs again and whose delivery was lost: both witnesses still hold the old green result."""
+    scene.send(flow(900, 501), job(11, 501, "success"))
+    scene.agree()
+    assert scene.reason() is None
+    scene.write(
+        "INSERT INTO hub.gh_delivery_gap (hook, delivery_id, event, http_status, reason, delivered_at, listed_at)"
+        " VALUES ('app:1', 'lost', %s, 0, 'failed', %s, now())",
+        event,
+        scene.now,
+    )
+    for kind in KINDS:
+        assert scene.reason(kind) == "incomplete"
+    scene.write("DELETE FROM hub.gh_check_run")
+    scene.agree()
+    assert scene.reason() == "incomplete"  # nor is the head answered as one without any check
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_a_check_that_runs_again_is_not_answered_with_its_old_green_result(scene: Checks, kind: str) -> None:
+    scene.send(flow(900, 501), job(11, 501, "success"), job(12, 501, "success", name="lint"))
+    scene.agree()
+    assert scene.reason(kind) is None
+    scene.send(flow(900, 501, conclusion=None, attempt=2))  # the workflow runs again, its check runs come later
+    scene.agree()
+    assert scene.reason(kind) == "incomplete"
+    scene.send(job(13, 501, None))
+    scene.agree()
+    assert scene.reason(kind) == "incomplete"  # one of its two check runs is still the one of the first attempt
+    scene.send(job(13, 501, "success"), job(14, 501, "success", name="lint"), flow(900, 501, attempt=2))
+    scene.agree()
+    assert scene.reason(kind) is None
+    scene.send(flow(901, 502, conclusion=None))  # another workflow began and none of its check runs is held
+    scene.agree()
+    assert scene.reason(kind) == "incomplete"
+    scene.send(job(15, 502, None, name="build"))
+    scene.agree()
+    assert scene.reason(kind) is None
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_only_with_the_right_and_for_the_registered_commit(scene: Checks, kind: str) -> None:
+    scene.send(flow(900, 501), job(11, 501, "success"))
+    scene.agree()
+    assert scene.reason(kind, right_age=None) == "access"
+    assert scene.reason(kind, right_age=sessionread.RIGHT_S + 1) == "access"
+    scene.bind(scene.asking[kind], "ref", "feature")
+    assert scene.reason(kind, bound=False, ref="feature") is None
+    assert scene.reason(kind, bound=False, ref=HEAD) == "access"
+    assert scene.reason(kind, bound=False) == "access"
+
+
+@pytest.mark.parametrize("conclusion", [None, "success"])
+def test_a_head_with_a_workflow_run_alone_is_read_from_github(scene: Checks, conclusion: str | None) -> None:
+    """A workflow run arrives before its first check run. Neither witness counts it, so both say there is no check, but
+    the commit is not without any: the checks were answered as none while the workflow had begun."""
+    scene.send(flow(900, 501, conclusion=conclusion))
+    for kind in KINDS:
+        assert scene.reason(kind) == "incomplete"
+    # with its first check run the rows answer again
+    scene.send(job(11, 501, conclusion))
+    scene.agree()
+    assert [found["id"] for found in scene.read("runs")["runs"]] == [900]
+
+
+def test_a_head_with_a_check_run_the_reader_misses_is_never_without_any(scene: Checks) -> None:
+    last = scene.send(flow(900, 501), job(11, 501, "success"))
+    for kind in KINDS:
+        assert scene.read(kind) == {"kept": False, "reason": "projecting", "through": last}
+
+
+def test_the_rows_of_another_commit_or_owner_keep_no_answer_back(scene: Checks) -> None:
+    scene.send(flow(900, 501), ("status", status(21, "success", 1)))
+    scene.write("UPDATE hub.gh_workflow_run SET head_sha = %s", NEXT_HEAD)
+    scene.write("UPDATE hub.gh_status SET owner = 'other-org'")
+    assert scene.read()["check_runs"] == []
 
 
 def test_the_two_witnesses_must_agree(scene: Checks) -> None:
@@ -155,10 +294,11 @@ def test_the_two_witnesses_must_agree(scene: Checks) -> None:
 
 @pytest.mark.parametrize("state", ["pending", "success", "failure"])
 def test_the_hub_s_entry_of_the_light_checks_is_no_check(scene: Checks, state: str) -> None:
-    """ADR-2915: neither witness counts `agent/light-checks`, so its entry alone is a head without a check and beside
-    other checks it keeps no answer back."""
+    """ADR-2915: neither witness counts `agent/light-checks`, so beside other checks it keeps no answer back. Alone it
+    is no answer: GitHub names the entry, and the rows of a head without a counted check are not read."""
     scene.send(("status", status(31, state, 1, context=derive.LIGHT_STATUS)))
-    assert scene.read() == {"kept": True, "head_sha": HEAD, "check_runs": [], "statuses": []}
+    for kind in KINDS:
+        assert scene.reason(kind) == "incomplete"
     scene.send(("status", status(32, "success", 2)))
     scene.reader(ci="success", ci_counts=Jsonb({"success": 1}))
     assert scene.read()["statuses"] == [
@@ -204,6 +344,8 @@ def test_the_runs_with_their_failed_jobs(scene: Checks, monkeypatch: pytest.Monk
 @pytest.mark.parametrize("kind", KINDS)
 def test_who_is_answered_and_when(scene: Checks, kind: str) -> None:
     other = KINDS[1 - KINDS.index(kind)]
+    scene.send(flow(900, 501), job(11, 501, "success"))
+    scene.agree()
     assert scene.reason(kind) is None
     assert scene.reason(kind, operation=scene.asking[other]) == "access"
     assert scene.reason(kind, session=new_id()) == "session"

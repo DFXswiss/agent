@@ -72,7 +72,7 @@ tests:
           - exp_labels: { severity: warning, component: agent-platform, server: test-device }
 
   # Capacity low (bottleneck warning): 1 from the start fires at minute 10. A 5-minute low phase and a device with
-  # free slots never fire, checked after their window.
+  # free room never fire, checked after their window.
   - interval: 15s
     input_series:
       - series: 'agent_runner_device_capacity_low{server="test-device"}'

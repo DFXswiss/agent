@@ -16,8 +16,11 @@ The build VM runs `images/provision/chroot-build.sh` (`SCRIPT`) as root, one pha
 4. `close`: trimmed, unmounted and converted into a compressed qcow2 (`IMAGE_PATH`); its SHA-256 and size (`Built`) are
    what the device reports `built` and uploads to the executor with `archive.upload_image` and the kind `vm_image`.
 
-A failed phase runs `abort` (unmounted, the loop device detached, the work directory removed) and raises `RunnerError`
-`golden_chroot_failed` with the phase; `discard` does the same after the device copied the image out.
+A failed phase (an exit code other than 0, a shell that times out or cannot run it, or a `close` whose result is out of
+form or above the bound) announces `image.failed` with the phase, runs `abort` (unmounted, the loop device detached, the
+work directory removed) and raises `RunnerError` `golden_chroot_failed` with the phase; a phase is announced done
+(`image.step`) only after its output was read. `discard` runs `abort` after the device copied the image out; it never
+raises an `Exception`, so after a failed build the build's own error is the one raised.
 
 Not here (contracts/changes/ML-05.md, step 3): the steps of `golden.Builder` that read the built system under its own
 kernel (`inspect`: the Landlock ABI and the exec paths; the probes of the further programs; `build.json`) and the smoke
@@ -35,7 +38,7 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, TypeVar
 
 from agent_runner.errors import RunnerError
 from agent_runner.vm import golden
@@ -58,6 +61,7 @@ LARGEST_UID = 65533
 Shell = Callable[[list[str], float], tuple[int, str]]
 """Run an argument list as root in the build VM within a time in seconds: `(exit code, standard output)`."""
 Announce = Callable[[str, dict[str, str | int | bool]], None]
+T = TypeVar("T")  # not the 3.12 form `def f[T]`: the package supports Python 3.11 (CONTRIBUTING.md)
 
 
 @dataclass(frozen=True)
@@ -73,12 +77,13 @@ class Built:
 
 
 def built(text: str, max_bytes: int = MAX_IMAGE_BYTES) -> Built:
-    """The image the phase `close` names on its last line; `golden_chroot_failed` `close` for anything else, a digest
-    out of form, or a size of 0 or above `max_bytes`."""
+    """The image the phase `close` names on its last line; `golden_chroot_failed` `close` for anything else (a line that
+    is no JSON or nested too deep for the decoder, which raises `RecursionError`), a digest out of form, or a size of 0
+    or above `max_bytes`."""
     lines = text.strip().splitlines()
     try:
         found = json.loads(lines[-1]) if lines else None
-    except ValueError:
+    except (ValueError, RecursionError):
         found = None
     if not isinstance(found, dict) or set(found) != {"sha256", "size_bytes"}:
         raise RunnerError("golden_chroot_failed", "close")
@@ -121,19 +126,30 @@ class ChrootBuilder:
             raise RunnerError("usage", "user")
 
     def _phase(self, name: str, phase: list[str], timeout: float) -> str:
-        """One call of the builder; its time in `steps`, a failure announced as `image.failed step=<name>`."""
+        """One call of the builder and its standard output (`_read`)."""
+        return self._read(name, phase, timeout, str)
+
+    def _read(self, name: str, phase: list[str], timeout: float, read: Callable[[str], T]) -> T:
+        """One call of the builder, its output read by `read` before the phase counts as done: its time in `steps` and
+        `image.step`; a failed call, a shell that cannot run it (a timeout, a broken transport: any `Exception`, as the
+        Lima shell turns a timeout into a failed call) or an output `read` refuses announce `image.failed step=<name>`
+        and raise `golden_chroot_failed` with the phase."""
         start = self.clock()
         try:
             code, out = self.shell(["bash", f"{self.tree}/{SCRIPT}", phase[0], "--work", WORK, *phase[1:]], timeout)
-        except OSError:
+        except Exception:
             code, out = -1, ""
-        if code != 0:
+        try:
+            if code != 0:
+                raise RunnerError("golden_chroot_failed", name)
+            found = read(out)
+        except RunnerError:
             self.announce("image.failed", {"step": name})
-            raise RunnerError("golden_chroot_failed", name)
+            raise
         seconds = round(self.clock() - start, 3)
         self.steps[name] = seconds
         self.announce("image.step", {"step": name, "seconds": f"{seconds:.3f}"})
-        return out
+        return found
 
     def _run(self, name: str, *argv: str) -> str:
         """A step as root in the build's root (the phase `run`)."""
@@ -146,7 +162,7 @@ class ChrootBuilder:
             self._phase("open", ["open", "--user", self.user, "--uid", str(self.uid)], golden.INSTALL_TIMEOUT_S)
             self._phase("put", ["put", bundle, golden.GUEST_BUNDLE], golden.INSTALL_TIMEOUT_S)
             self._provision(source)
-            return built(self._phase("close", ["close"], golden.INSTALL_TIMEOUT_S), self.max_bytes)
+            return self._read("close", ["close"], golden.INSTALL_TIMEOUT_S, self._built)
         except BaseException:
             self.discard()
             raise
@@ -165,11 +181,16 @@ class ChrootBuilder:
             raise RunnerError("golden_chroot_failed", "claude_version")
         self._run("seal", "sh", "-c", golden.SEAL_SCRIPT, "sh", golden.TOKEN_FILE, bundle)
 
+    def _built(self, text: str) -> Built:
+        """The image the phase `close` names, within this builder's bound (`built`)."""
+        return built(text, self.max_bytes)
+
     def discard(self) -> None:
-        """Everything of the build removed from the build VM (the phase `abort`), the image too; never raises."""
+        """Everything of the build removed from the build VM (the phase `abort`), the image too; never raises an
+        `Exception` (a shell that cannot run it, a timeout), so the failure of a build stays the one raised."""
         try:
             self.shell(["bash", f"{self.tree}/{SCRIPT}", "abort", "--work", WORK], golden.INSTALL_TIMEOUT_S)
-        except OSError:
+        except Exception:
             return
 
 

@@ -31,6 +31,7 @@ from agent_hub.device import rehearsal, routes, state
 from agent_hub.device.rehearsal import DEVICES, prepare
 from agent_hub.device.routes import STATE_SNAPSHOT
 from agent_hub.http import timing
+from agent_hub.operations import rehearsal as registration
 from tests.platform.hub.conftest import HubDatabase, hub_environ
 from tests.platform.hub.device.support import Fleet
 from tests.platform.hub.device.varied_state import Varied
@@ -42,6 +43,13 @@ STATEMENTS = 20
 
 PREPARE_THRESHOLD = 5
 """psycopg's own: a statement is prepared at its sixth use."""
+
+
+@pytest.fixture(autouse=True)
+def state_alone(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The connections of these tests hold the statements of the device state alone: those of a registration, which the
+    warm-up prepares on both lanes, are `tests/platform/hub/operations/test_registration_rehearsal.py`'s."""
+    monkeypatch.setattr(registration, "prepare", lambda _connection: None)
 
 
 @pytest.fixture

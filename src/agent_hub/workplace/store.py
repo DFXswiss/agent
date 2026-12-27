@@ -24,7 +24,8 @@ keys the source reads from its own verified logs) and have a known class. Every 
 - `accepted`: its physical check obtained the VM (sized by its own class table); the ticket's grant goes back in the
   same statement, so the boot never holds the target's other starts. A refusal (`refused`) or a lease that ran out
   before the start (`lost`) ends only this placement: the next poll of the source places the start again with that
-  device left out for `REFUSAL_HOLD`.
+  device left out for `REFUSAL_HOLD`. The source's own device is left out the same way while its request says that it
+  can start no work VM now (`starts.Request.unready`, `admit`).
 - `running`: the VM booted (`started`); the ticket closes, and the source's poll of the closed ticket answers the
   placement (`closed_answer`), so the source records the target with the VM. The target reports `alive` within
   `ATTEMPT_LEASE`. A lease that runs out while running ends the placement `lost`: the source's VM is lost, as a VM whose
@@ -189,6 +190,8 @@ def ranked(candidates: Iterable[Candidate], now: datetime) -> list[Candidate]:
 
 
 Verdict = tuple[str, str | None]
+CLOSED = "closed"
+"""The verdict of `admit` on a start whose own device cannot take it now and that no other device could ever take."""
 
 
 def admit(
@@ -202,6 +205,7 @@ def admit(
     now: datetime,
     online: int,
     turn: bool,
+    unready: bool = False,
 ) -> tuple[Verdict, dict[str, Any] | None]:
     """A start of kind `work` placed on any eligible device (module docstring): the same checks for every device, the
     caller's own among them, in the order of ADR-1452 (`ranked`) - it offers the size in its own class and may take a
@@ -215,7 +219,12 @@ def admit(
     device may take it: the feature, the keys, the class), `refused` (only a device held back after its refusal could),
     `disk` (no eligible device holds the disk now), `busy` (one does, but its grant, CPU or RAM holds it back) - and
     is judged again after the retry time; `impossible` only when no eligible device can ever hold the disk. Nothing of
-    this moves a session or a task."""
+    this moves a session or a task.
+
+    `unready`: the caller's own device said with this request that it can start no work VM now (`starts.Request.
+    unready`). It is left out like a device that refused the ticket (`REFUSAL_HOLD`), for as long as the ticket's
+    requests say so; one without it judges the device like every other again. Where no other device could ever take the
+    start the verdict is `CLOSED`: a wait could end only at the caller, whose runner knows the reason and names it."""
     from agent_hub.capacity import starts  # noqa: PLC0415 - starts calls this module from its dispatch
 
     caller = str(device)
@@ -227,6 +236,9 @@ def admit(
     reads = disk.Reads(db, now)
     candidates = load.candidates(db, task.wg_id, now, online, reads=reads)
     classes, held = eligible(db, caller, [item.device_id for item in candidates], seq, now, org=task.org_id)
+    if unready:  # it is no candidate, neither now nor as the device a wait could end at
+        classes.pop(caller, None)
+        held.pop(caller, None)
     sized = {
         item.device_id: cls
         for item in candidates
@@ -234,6 +246,8 @@ def admit(
     }
     if not sized:
         wanted = any(cpus in CLASSES[cls].cpus for cls in held.values())
+        if unready and not wanted:
+            return (CLOSED, INELIGIBLE), None
         return ("waiting", starts.REFUSED if wanted else INELIGIBLE), None
     offering = starts._offering(db, list(sized), cpus, now)
     # the occupancy under the placement lock (the caller holds it) and this decision's round, then the reservations
@@ -276,8 +290,8 @@ def admit(
         if item.device_id in judged
         and disk.judge(item.capacity, disk.need_mib(cpus, judged[item.device_id])) != disk.NEVER
     }
-    if not ever:
-        return (starts.IMPOSSIBLE, starts.DISK), None
+    if not ever:  # with `unready` the caller was not judged, so nothing is said of it
+        return (CLOSED if unready else starts.IMPOSSIBLE, starts.DISK), None
     held_only = not fits_somewhere and ever <= set(held)
     return ("waiting", starts.REFUSED if held_only else starts.BUSY if fits_somewhere else starts.DISK), None
 
@@ -784,6 +798,7 @@ def dispatch(  # noqa: PLR0911 - closed, placed, waiting, ended and unjudged tic
         now=now,
         online=online,
         turn=ahead is not None,
+        unready=req.unready is not None,
     )
     if placed is not None:
         db.execute("UPDATE hub.work_start SET retry_at = %s WHERE seq = %s", (now + starts.RETRY, seq))
@@ -791,8 +806,9 @@ def dispatch(  # noqa: PLR0911 - closed, placed, waiting, ended and unjudged tic
             effects.hint(placed["device_id"], "reconcile", {})  # the target learns of it at once, after the commit
         return placed
     # without a placement no other device had room for the start now: nothing waits for the session's device alone
-    if result == starts.IMPOSSIBLE:
-        return starts._end(db, seq, reason, starts.impossible(None, disk_need, req.cpus), now, elsewhere=False)
+    if result in (CLOSED, starts.IMPOSSIBLE):
+        ended = {"state": CLOSED} if result == CLOSED else starts.impossible(None, disk_need, req.cpus)
+        return starts._end(db, seq, reason, ended, now, elsewhere=False)
     rollout, counted_from = starts._rollout(db, seq, created, now)
     if reason in starts.BOUNDED and now - counted_from >= starts.BACKSTOP:
         answered = starts.waited(None, disk_need, req.cpus, now - created, reason)

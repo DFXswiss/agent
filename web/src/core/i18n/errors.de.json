@@ -499,6 +499,11 @@
     "body": "Nur die Anweisung einer Person kann eine Arbeitsweise einschalten; die Session hat keine zitiert.",
     "action": "Nenne die Arbeitsweise in deiner Anweisung oder schalte sie auf der Aufgabenseite ein."
   },
+  "mode_stays_on": {
+    "title": "Die Arbeitsweise bleibt an",
+    "body": "Eine Session kann den Koordinator nicht ausschalten, solange ihre Aufgabe einen offenen Pull Request hat.",
+    "action": "Lass die Session weiterarbeiten oder schalte die Arbeitsweise selbst auf der Aufgabenseite aus."
+  },
   "model_access_unavailable": {
     "title": "Kein Modellzugang",
     "body": "Für diesen Task ist kein nutzbarer Modellzugang eingerichtet.",

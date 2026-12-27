@@ -1,7 +1,7 @@
 // U-WEB-ui-merge-rules (ADR-1153, amendment of 2026-12-26): the pages `/o/:org/settings/merge-rules` and `.../all` in
 // jsdom against the core task world and a fake hub - the first ten rules, read as ten, with the ways to the full list;
 // the full list with search and order and an admin's form of one rule (the stored values of the chosen repository and
-// base, both reviews without a rule, `both` for every pull request), a refused save, read-only for a member, a failed
+// base, both reviews without a rule, `both` for every pull request, the release gate for `main` alone), a refused save, read-only for a member, a failed
 // read with "Reload"; the core reads refuse an answer outside the contract.
 import { fireEvent, screen, waitFor } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
@@ -11,6 +11,7 @@ import { MergeRulesAllScreen, MergeRulesScreen } from '../../src/ui/screens/merg
 import { taskWorld } from '../core/tasks/world';
 import { mount } from './chat-world';
 import { withoutLazyScreens } from './lazy-screens';
+import { choose } from './lists/choose';
 
 // the screen is imported and mounted directly: no lazy screen
 withoutLazyScreens();
@@ -85,6 +86,20 @@ describe('the full list of the rules', () => {
     expect(field('pulls')).toHaveValue('admins');
   });
 
+  it('searches the repository of the rule among more than ten', async () => {
+    const repos = Array.from({ length: 12 }, (_, index) => `example-org/repo-${index}`);
+    const { saves } = await page({ read: () => ({ ...ANSWER, repos }) });
+    await screen.findByTestId('merge-rules.form');
+    expect(field('repo')).toHaveAttribute('role', 'combobox');
+    expect(field('repo')).toHaveValue('example-org/repo-0');
+    choose(field('repo'), 'example-org/repo-11');
+    expect(field('repo')).toHaveValue('example-org/repo-11');
+    fireEvent.click(field('save'));
+    await waitFor(() =>
+      expect(saves()).toEqual([{ repo: 'example-org/repo-11', base: 'develop', merge_after: 'both', pulls: 'all' }]),
+    );
+  });
+
   it('takes both reviews for every pull request only', async () => {
     const { saves } = await page();
     await screen.findByTestId('merge-rules.form');
@@ -98,6 +113,23 @@ describe('the full list of the rules', () => {
     );
   });
 
+  it('offers the release gate for main alone, for every pull request', async () => {
+    const { saves } = await page();
+    await screen.findByTestId('merge-rules.form');
+    const offered = () => [...field('merge').querySelectorAll('option')].map((option) => option.value);
+    expect(offered()).toEqual(['review1', 'both']);
+    change('base', 'main');
+    expect(offered()).toEqual(['both', 'release_gate']);
+    expect(field('merge')).toHaveValue('both');
+    change('merge', 'release_gate');
+    expect(field('pulls')).toHaveValue('all');
+    expect(field('pulls')).toBeDisabled();
+    fireEvent.click(field('save'));
+    expect(await screen.findByTestId('merge-rules.saved')).toBeInTheDocument();
+    expect(saves()).toEqual([{ repo: 'example-org/agent', base: 'main', merge_after: 'release_gate', pulls: 'all' }]);
+    expect(field('row')).toHaveTextContent('After the release gate');
+  });
+
   it('says a refused save and keeps the choices', async () => {
     await page({
       save: () => {
@@ -105,11 +137,11 @@ describe('the full list of the rules', () => {
       },
     });
     await screen.findByTestId('merge-rules.form');
-    change('base', 'main');
+    change('base', 'staging');
     change('merge', 'review1');
     fireEvent.click(field('save'));
     expect(await screen.findByTestId('merge-rules.failed')).toHaveAttribute('data-code', 'params_invalid');
-    expect(field('base')).toHaveValue('main');
+    expect(field('base')).toHaveValue('staging');
     expect(field('merge')).toHaveValue('review1');
     expect(screen.queryByTestId('merge-rules.saved')).toBeNull();
   });

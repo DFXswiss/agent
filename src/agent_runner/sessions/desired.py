@@ -249,10 +249,16 @@ def vm_size_choice(desired: Desired) -> dict[str, Any]:
     return {"size_named": False} if desired.vm_cpus is None else {"cpus": desired.vm_cpus}
 
 
+def vm_program(desired: Desired) -> dict[str, Any]:
+    """The argument `program` of `ensure_vm`: the session's agent program, left out where the hub named none."""
+    return {} if desired.agent_program is None else {"program": desired.agent_program}
+
+
 def vm_choice(desired: Desired) -> dict[str, Any]:
-    """The extra arguments of `ensure_vm` for the session: its size (`vm_size_choice`) and `dedicated` (its task) in a
-    test workgroup (ADR-112)."""
-    found = vm_size_choice(desired)
+    """The extra arguments of `ensure_vm` for the session: its size (`vm_size_choice`), `program`, its agent program
+    where the hub named one (a VM holds the sessions of one program, ADR-3028), and `dedicated` (its task) in a test
+    workgroup (ADR-112)."""
+    found = {**vm_size_choice(desired), **vm_program(desired)}
     if desired.vm_dedicated:
         found["dedicated"] = desired.task_id
     return found

@@ -1214,7 +1214,8 @@ row adds `R-` rows with their tests and replaces the row here.
   - Requirement: PR conflict auto-fix button; updates the PR branch, no automatic merge.
   - Status: gebaut
   - As built today: Pull requests per task and workgroup with a fresh conflict state ("being checked" while GitHub computes); "Fix conflicts" sends a fixed instruction to the original session (resume, ADR-072);
-    `github.merge_base` merges the base into the workspace with markers, the merge commit has two parents and is verified against the preparation, fast-forward push, never a merge of the pull request ([A2](../KONZEPT.md#a-2), [ADR-084](../adr/084-fix-conflicts-by-merge-commit.md)); the instruction asks for the tests with `test.run` before the merge commit (K-27).
+    `github.merge_base` merges the base into the workspace with markers, the merge commit has two parents and is verified against the preparation, fast-forward push, never a merge of the pull request ([A2](../KONZEPT.md#a-2), [ADR-084](../adr/084-fix-conflicts-by-merge-commit.md));
+    the instruction asks for the push of the merge commit first and for the targeted tests with `test.run` after it (K-27, [ADR-1088](../adr/1088-the-hub-orders-the-fix-of-a-conflict-as-priority-1.md)).
   - Package: KOR-48
 - ID: K-42
   - Ref: [Idee 42](../KONZEPT.md#k-idee-42)
@@ -1474,7 +1475,7 @@ interpretations A1–A21 (part C) have no rows of their own; the rows above and 
   - Rule (short): A check for humans (picture puzzle, Cloudflare, captcha) is never circumvented and does not just end the work: the platform pauses and opens the owner a remote control of the sandbox (live picture with click and input relay, like VNC) on agent.dfx.swiss; a check for humans is answered by the person.
     Changed on 2026-12-27: the person's paired agent opens the screen for its user completely, connected (ADR-106 §3b).
   - Status: teils
-  - Where: KOR-73 (subscription logins: live picture with clicks); [ADR-106](../adr/106-vnc-when-a-human-is-needed.md) (a real VNC connection to login and browser sandboxes for the owner, opened by the owner's agent); remote control on agent.dfx.swiss to follow
+  - Where: KOR-73 (subscription logins: live picture with clicks); [ADR-106](../adr/106-vnc-when-a-human-is-needed.md) (a real VNC connection to login and browser sandboxes for the owner, opened by the owner's agent or with the button on agent.dfx.swiss, §3a)
 - ID: E-40
   - Ref: [E-40](../KONZEPT.md#e-40)
   - Rule (short): A signed-in browser stays signed in and unlocked across reloads, closed and reopened tabs and browser restarts until the user signs out; the sign-in renews itself while the browser is used; selectable, on by default.
@@ -1588,6 +1589,7 @@ interpretations A1–A21 (part C) have no rows of their own; the rows above and 
   - Ref: [E-59](../KONZEPT.md#e-59)
   - Rule (short): What a pull request tests and measures says [`images/harness/topics/tests.md`](https://github.com/DFXswiss/agent/blob/develop/images/harness/topics/tests.md).
     A full suite counts and the checks of a head start only after the defect-free Review 1 of the same head; a new head needs a new Review 1 unless the hub carried the record over to it ([ADR-2930](../adr/2930-a-review-stays-valid-when-the-head-only-takes-develop-in.md)); markdown-only pull requests need no report; fork holds stay.
+    A heavy run of a pull request starts only when every light check of the head is green ([ADR-3478](../adr/3478-review-1-then-the-light-checks-then-the-heavy-runs.md)).
   - Status: gebaut
   - Where: [ADR-655](../adr/655-full-suite-after-review-1.md): the A38 guard refuses a local CI report whose run started before that comment, the runner holds `agent a38 run` and `agent a38 job` in `workvm_exec` and `test.run`, the CI controller holds the checks of a head (except the release pull request of a release rule, spec 16 §18.2, since 2026-12-06);
     [ADR-692](../adr/692-pull-request-ci-of-this-repository-after-review-1.md): this repository's own pull request suites on GitHub Actions wait for that comment as well.
@@ -1704,7 +1706,7 @@ interpretations A1–A21 (part C) have no rows of their own; the rows above and 
 - ID: E-75
   - Ref: [E-75](../KONZEPT.md#e-75)
   - Rule (short): Every member of a workspace sees the whole use of the workspace's subscriptions (another owner's subscription the member's sessions may use through one of the member's organizations, including the operator's pool granted to it) by the sessions of those organizations: the total, every person with their name and their sessions;
-    the bar chart "Token use per hour" counts everybody's use of the subscriptions the page lists, per category; with the feature `workspace_usage` (ADR-896 §8, 2026-12-12) it counts every session of the active workspace on any access, the operator's token files included (as pool), per person or per access kind.
+    the bar chart "Token use per hour" counts everybody's use of the subscriptions the page lists, per category and provider; with the feature `workspace_usage` (ADR-896 §8, 2026-12-12) it counts every session of the active workspace on any access, the operator's token files included (as pool), per person or per access kind.
     Subscriptions outside the workspace keep the member's own use only; another organization's use of a pool subscription stays hidden.
   - Status: gebaut
   - Where: [ADR-896](../adr/896-workspace-members-see-the-use-of-the-workspace.md): `agent_hub.subscriptions.usage` (`workspace`), `agent_hub.subscriptions.hours` (`lines`), the web's "Who used how much" and `HoursChart`, `agent-platform subscriptions usage` and `hours`;

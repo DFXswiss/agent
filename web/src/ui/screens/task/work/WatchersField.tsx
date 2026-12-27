@@ -9,7 +9,7 @@
 //   verified directory; "Show all {n} watchers" leads to the full list (`WatchersScreen.tsx`, calm pages C3/C4). A
 //   failed read is said as a failure with "Read again", never as "nobody".
 // - **Add a watcher** (a writer): the button "Add a watcher" opens, on request, the shared searchable picker of a person
-//   (`PersonPicker` of the merge views on `lists/Picker.tsx`: at most 20 rows shown, a search beyond) among the people
+//   (`PersonPicker` of the merge views on `lists/Picker.tsx`: at most ten rows shown, a search beyond) among the people
 //   who read the task's workgroup (`nameable`) - the landing view lists nobody to choose (calm pages C3/C6). The person
 //   is added with its own button, so the arrow keys never write; the hub judges again. Escape and "Cancel" close the
 //   picker with the focus back on its opener; after an addition the picker closes, the opener takes the focus and the

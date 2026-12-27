@@ -12,6 +12,8 @@ the platform CI controller follows the same rule; its start parts are superseded
 before a Review 1 comment names its current head, the gate `ci after review 1` dispatches the light checks, and the
 guard no longer runs once per pull request event
 Changed by [ADR-2559](2559-releases-need-fresh-results-of-the-heavy-tests.md): the heavy suites still start only by hand, and no release needs them on its head any more (see the addendum at the end).
+Amended by [ADR-3478](3478-review-1-then-the-light-checks-then-the-heavy-runs.md): on a pull request a start by hand waits for a Review 1 without a defect and green light checks of the head.
+Since [ADR-2852](2852-the-hub-measures-develop-every-night.md) the hub's measuring run starts the heavy test runs of `develop` every night by itself, in test VMs and not on GitHub; no check of a pull request starts one.
 
 - [KONZEPT](../KONZEPT.md): [E-59](../KONZEPT.md#e-59)
 - Deviates from DESIGN.md: no

@@ -667,7 +667,7 @@ describe('the start page link', () => {
       <AppEnvProvider value={{ app, credentials: {} as never, origin: 'https://hub.example' }}>
         <I18nProvider value={createI18n('en')}>
           <MemoryRouter>
-            <Overview org={t.org} show="answer" onShow={() => undefined} by="situation" onBy={() => undefined} />
+            <Overview org={t.org} show="answer" onShow={() => undefined} onBy={() => undefined} />
           </MemoryRouter>
         </I18nProvider>
       </AppEnvProvider>,

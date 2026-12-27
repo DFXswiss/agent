@@ -1,0 +1,1 @@
+{"kind": "rule", "reason": "An older runner reports what a login of the second program needs only for an organization and never after a refusal of the usage endpoint; this one reports it for every record of every owner, and never calls a login refused whose renewal failed for a passing reason."}

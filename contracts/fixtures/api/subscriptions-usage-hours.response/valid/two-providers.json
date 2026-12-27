@@ -1,0 +1,52 @@
+{
+  "since": "2026-12-01T12:00:00.000Z",
+  "until": "2026-12-01T14:20:00.000Z",
+  "minute": 0,
+  "hours": [
+    {
+      "start": "2026-12-01T12:00:00.000Z",
+      "tokens": 1250
+    },
+    {
+      "start": "2026-12-01T13:00:00.000Z",
+      "tokens": 400
+    },
+    {
+      "start": "2026-12-01T14:00:00.000Z",
+      "tokens": 37
+    }
+  ],
+  "lines": [
+    {
+      "category": "workspace",
+      "provider": "claude",
+      "tokens": [1000, 0, 20]
+    },
+    {
+      "category": "workspace",
+      "provider": "openai",
+      "tokens": [200, 400, 10]
+    },
+    {
+      "category": "view",
+      "provider": "claude",
+      "tokens": [0, 0, 0]
+    },
+    {
+      "category": "view",
+      "provider": "openai",
+      "tokens": [0, 0, 0]
+    },
+    {
+      "category": "other",
+      "provider": "claude",
+      "tokens": [50, 0, 0]
+    },
+    {
+      "category": "other",
+      "provider": "openai",
+      "tokens": [0, 0, 7]
+    }
+  ],
+  "prepared": true
+}

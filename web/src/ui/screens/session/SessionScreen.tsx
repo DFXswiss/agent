@@ -147,7 +147,7 @@ function SessionChat({ entry }: { readonly entry: SessionEntry }) {
 
 const NO_BLOCKS: readonly (SessionSubscriptions | null)[] = [];
 
-/** The subscriptions of either provider that served the session (ADR-103 section 5), from the session's detail answer. */
+/** The subscriptions that served the session (ADR-103 section 5), from the session's detail answer. */
 function SessionServed({ session }: { readonly session: string }) {
   const { app } = useAppEnv();
   const { t, locale } = useI18n();

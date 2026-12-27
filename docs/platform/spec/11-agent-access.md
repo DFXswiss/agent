@@ -492,6 +492,7 @@ Where this specification still keeps a step from one side (§11a, ADR-1528 secti
 A user's local sessions and the hosted orchestrator have one mission and share one claim on its passes and the leads per task and per pull request.
 A local session declares its name (`--as`, `AGENT_PLATFORM_LEAD`, header `Agent-Lead`), since the sessions of one computer share one agent; the hub names the hosted orchestrator `hosted` itself.
 While one of them leads a task or a pull request, the request pipeline refuses every write of the others on it (`409 conflict` `led_by_other` with the holder and the end); `agent_hub.orchestration.gate` lists these writes, and a new route on a task or a pull request fails its test until it is listed.
+The write's own transaction judges the lead once more under the audit lock, so a lead handed over in between refuses the write as well.
 A note about a pull request (`pull.note`, ADR-2925) is none of these writes: it is a finding for the responsible task, changes nothing of the pull request and is accepted while another one leads it.
 A pull request's own lead decides, without one that of its task.
 The person in the web, an agent without a name and an ordinary session are never held back by a lead.
@@ -506,6 +507,10 @@ Only the holder of the claim runs passes: a pass takes or renews the claim for t
 An event of a task another orchestrator leads wakes nobody; the next pass only reports it.
 The prompt is fixed text of the platform with task IDs and event kinds.
 The report that a pass was handed over renews the claim, so a late pass still starts with the whole of it.
+A session the model quota suspended in a pass may go on after the claim expired and another orchestrator took it.
+The pass prompt and the session's topic then have it run `mission claim take` first, which takes a free claim, and end the pass without a further write when another orchestrator holds it; the hub does not enforce that rule (ADR-2807 section 6).
+A lead on a task or a pull request still refuses such a write when the hub sees its target in the clear.
+It does not refuse a GitHub operation of that session, whose parameters are sealed: there only the agent's rules hold, as named above.
 A used-up model quota, credit or cost bound stops the passes: `mission passes show` names the reason and the next time, and the notification of the orchestrator's task tells the user as for every task.
 An event stays open meanwhile and goes with the first pass afterwards.
 
@@ -679,7 +684,8 @@ commands and options as `agent-platform <group> --help` lists them):
   an older hub sends the course in pages, which the tool still follows, and one that starts it again more than three times in a row ends as `hub_refused` with `course_changing`;
   `list`, `summary` and `history` end as `hub_refused` with `summary_waiting` when the hub has not made the figures within a minute),
   `subscriptions hours [--range 1h|5h|24h|7d|30d|90d] [--minute 0..55]`, `subscriptions workspace-hours --org O [--range 1h|5h|24h|7d|30d|90d] [--minute 0..55]` (the whole workspace per hour, per person and per access kind, the hub's sums;
-  ADR-896 §8) (SUB-HOURS: the tokens per hour of the local clock as the hub sums them, the bar chart of "My subscriptions"),
+  ADR-896 §8) (SUB-HOURS: the tokens per hour of the local clock as the hub sums them, the bar chart of "My subscriptions";
+  both order their figures and fetch them, SUB-HOURS-ORDER, end as `hub_refused` with `hours_waiting` when the hub has not made them within a minute, and have a `note` while tokens of older hours may be missing, SUB-HOURS-PREPARED),
   `subscriptions limits --id ID [--cursor C]` (SUB-LIMITS: the history of the limits of an own subscription as the hub names them, newest first, 50 a page, `next` the command of the next page)
   - Effect: further Claude subscriptions logged in on a platform device (ADR-090, ADR-092).
     `subscriptions list` lists the subscriptions of both agent programs: every entry of `subscriptions` and of `shared[].subscriptions` names its `provider` (`claude` or `openai`, `null` for a shared one of an older hub), and `providers` beside each of these lists counts exactly its entries per provider;
@@ -711,6 +717,7 @@ commands and options as `agent-platform <group> --help` lists them):
     The mailbox password is read from stdin (or the `add-many` file), never printed; `list` shows the mailbox's address only; `add`/`login --vnc` (ADR-106, only with a device that announced `vnc`): when the device answers `needs_human` with `vnc_available`, the tool opens the screen by VNC itself (`vnc`) and then follows the login again.
     KOR-75 (ADR-103): `usage` gives tokens, sessions and the estimated share of the quota per person and subscription (`GET /v1/me/subscriptions/usage`; the owner sees everybody, a member of a workspace everybody of the member's organizations on the workspace's subscriptions with the total and their names, ADR-896, rule E-75;
     everybody else their own use) and per person every session (`by_session`: session and task ID, first and last use, requests and tokens, the task's `title` where the user reads its workgroup, else null; ADR-103 §5), listed with `--subscription` (that subscription alone), `--session` or `--task`, else null (ADR-103 §8);
+    a chosen span (`--period range`) is ordered and fetched (ADR-103 §9, SUB-USAGE-ORDER): the tool asks again for about a minute, then it ends with `hub_refused`, `reason` `usage_waiting`;
     an own subscription that does not verify carries `status` `unverifiable`, its `code` and `next` as in `list` (ADR-082 §9.14).
     SUB-SUMMARY (ADR-091 §3e): `summary` prints the figures of "My subscriptions" exactly as the hub computes them for the page (`GET /v1/me/subscriptions/summary`;
     the query names the records that do not verify and the keys of the names): per category one line as the page shows it (number of subscriptions, "usable now: x of y", "net x% free", the next release, when it is 50, 75 and 100 % free again, and - as the sentence below the page's chart - the subscriptions that do not recover without an action, per reason:
@@ -1085,7 +1092,7 @@ commands and options as `agent-platform <group> --help` lists them):
 - Command: `task list|create|prompt|show|follow|close|operations|overview|charges|usage|github-identity|model-consent`, `task overview|list --order tokens|value|core_time|memory_peak|runtime|equivalent`
   - Effect: `usage --task` (ADR-477): what the task consumed (`GET /v1/tasks/{task}/consumption`) plus the work VM and Mac runtime and the test runs with their waiting and run time and the stored jobs with their run time from the task's sealed events (`machines`;
     since [ADR-3022](../adr/3022-what-the-hub-stops-keeping.md) the runtime of the work VMs is the measured one, and `machines.jobs` holds only the jobs stored before, with `jobs_note` saying so;
-    a run's cores and memory from the hub's `sizes`), the reserved capacity as the hub's `vcpu` and `memory` quantities of the USD equivalent (`total.equivalent.resources`), and the USD equivalent at market prices; per session also the Claude subscriptions that served it, named as in `session show` (ADR-103 §5);
+    a run's cores and memory from the hub's `sizes`), the reserved capacity as the hub's `vcpu` and `memory` quantities of the USD equivalent (`total.equivalent.resources`), and the USD equivalent at market prices; per session also the subscriptions that served it, named with their provider as in `session show` (ADR-103 §5);
     `--order` by a consumption figure lists the largest first with the six figures per row (`core_time` and `memory_peak` null when never measured, last).
     The category `stalled` (DFXswiss/agent#1258, `agent_platform.stalled`) is found by the person's own client, never by a device or the hub (ADR-820):
     an `idle` task whose main session is `idle` or `suspended`, whose attention record names the situation `result`, `merge` or `pull` (or no record),
@@ -1150,7 +1157,7 @@ commands and options as `agent-platform <group> --help` lists them):
   - Effect: a session with transitions, usage, VM and children, its runtime and whether the hub reaches its device, a stop or interrupt that has not taken effect in time with its reason (`undelivered_control`, CONTROL-DELIVERY), why it runs on its subscription (`subscriptions.decision`, ADR-818 §8:
     the hub's newest decision - the chosen subscription named as `subscriptions list` names it, its figure "net free" as `subscriptions summary` writes it, the other candidates with their figure or the reason they were excluded, and `text`, the line of the session's page;
     the chosen subscription and each candidate carry `address_fallback` beside `title` as the rows of `subscriptions summary` do, and `text` puts `[address_fallback: token_unreadable]` behind such a name, the one addition to the page's line;
-    nothing is computed in the tool), its model binding (`binding`: the provider family `claude` or `openrouter` and the model it runs for its whole lifetime, with a sentence; null while it is not bound; ADR-791), the Claude subscriptions that served it (`subscriptions`: each named as the user may read it, `now` the one in use or `none` with the access, `unattributed_tokens`;
+    nothing is computed in the tool), its model binding (`binding`: the provider family `claude` or `openrouter` and the model it runs for its whole lifetime, with a sentence; null while it is not bound; ADR-791), the subscriptions that served it (`subscriptions`: each named as the user may read it, with its `provider`, `now` the one in use or `none` with the access, `unattributed_tokens`;
     ADR-103 §5), its control, the terminal output as text, and its work VM (KOR-29, ADR-059: state, size, runtime of the session and the task, runs)
 - Command: `whiteboard list|history|add|edit|delete`
   - Effect: whiteboard entries of an organization, workgroup or task, sealed on this computer
