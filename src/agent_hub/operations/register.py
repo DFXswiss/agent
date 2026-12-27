@@ -6,14 +6,15 @@ registration runs in one transaction:
 
 1. `requested_at` lies at most `FUTURE_SKEW` ahead of the hub clock; `device:session`: the session exists
    (`404 not_found`) and runs on the device (`403 forbidden`).
-2. The `operation.params` event is stored with the event rules (`agent_hub.events.store.append_events`, author = the
-   device); its header must be of kind `operation.params` and name the operation (`ref`), the request's workgroup
-   (`scope_id`), task and session, and the epoch of the dedupe tag; the request's task and workgroup must be the
-   session's (`400 request_invalid` with the pointer otherwise). Then the global audit lock is taken explicitly:
-   `append_events` writes no audit row for the `operation.params` event (its kind is in
+2. The `operation.params` event is checked by the event rules (`agent_hub.events.store.check_events`, author = the
+   device) and stored by the last statement of the registration (`send_events`, `_store_params`), so the scope head of
+   the workgroup is held for that statement and the commit alone; its header must be of kind `operation.params` and
+   name the operation (`ref`), the request's workgroup (`scope_id`), task and session, and the epoch of the dedupe
+   tag; the request's task and workgroup must be the session's (`400 request_invalid` with the pointer otherwise). Then
+   the global audit lock is taken explicitly: the `operation.params` event gets no audit row of its own (its kind is in
    `agent_hub.audit.eventbatch.BATCHED_KINDS` since the owner decision of 2026-12-15, ADR-063 section 4), and a
    repetition stores nothing, so this explicit lock is what makes every registration hold it before the task row and
-   the dedupe slot - the lock order events → audit → task → slot of every registration.
+   the dedupe slot - the lock order organization row → audit → task → slot → scope head of every registration.
 3. Idempotency: the operation row is inserted in state `received` (transition 1, `at` = `requested_at`, by the
    device). An operation ID that exists already is a repetition: with the same content (session, task, workgroup,
    type, `requested_at`, dedupe slot, params event, local check and its error code, the hand-over's `boot_key` and
@@ -251,7 +252,7 @@ from agent_hub import compat
 from agent_hub.agents import combinations, pinning, review2_fallback, review_child
 from agent_hub.attention import store as attention
 from agent_hub.audit.agents import agent_kind
-from agent_hub.audit.chain import AUDIT_LOCK
+from agent_hub.audit.chain import AUDIT_LOCK, WAIT_AUDIT_LOCK
 from agent_hub.audit.recorder import unchanged
 from agent_hub.auth.fields import B64u32, B64u64, ModelId, Strict, Uuid7
 from agent_hub.capacity import marks
@@ -274,7 +275,7 @@ from agent_hub.device.features import (
     features_of,
 )
 from agent_hub.errors import HubError
-from agent_hub.events.store import StoredEvent, append_events
+from agent_hub.events.store import append_events, check_events, recheck_events, send_events
 from agent_hub.features import FINDING_CLASSES, OFF, RECORDS_DECIDE, TASK_TODOS, Switches
 from agent_hub.github import identities
 from agent_hub.handling import settings as handling_settings
@@ -579,8 +580,7 @@ def _session(connection: Connection, session_id: UUID, device: UUID) -> _Session
     return found
 
 
-def _check_header(request: RegistrationRequest, stored: StoredEvent) -> None:
-    header = stored.event["header"]
+def _check_header(request: RegistrationRequest, header: dict[str, Any]) -> None:
     expected = {
         "kind": PARAMS_KIND,
         "ref": request.operation_id,
@@ -2081,6 +2081,43 @@ def _new_task(request: RegistrationRequest) -> requests.PersonRequest | requests
     return None
 
 
+def _store_params(
+    connection: Connection,
+    request: RegistrationRequest,
+    events: list[Any],
+    device: UUID,
+    *,
+    now: datetime,
+    root_key: bytes,
+    created: dict[str, str],
+) -> tuple[str, Callable[[], object]]:
+    """Step 2: the checks of the registration's events, the audit lock and the check of the params event's header; the
+    ID of the params event and the call that stores it. The registration makes that call last: every append of the
+    workgroup waits for the scope head it takes, and nothing the registration runs reads the event. The registration of
+    a captured task stores its events at once, since the task's `task.meta` is read again in the same transaction; its
+    audit row takes the audit lock before the head there as well (`agent_hub.events.store`)."""
+    event = request.params_event
+    header = event.get("header")
+    if created or not isinstance(header, dict) or header.get("kind") != PARAMS_KIND:
+        stored = append_events(
+            connection, events, str(device), now=now, root_key=root_key, created_tasks=created, audits=True
+        )[0]
+        # held already when an event was stored now; a repetition stores none and holds no scope head either
+        connection.execute(WAIT_AUDIT_LOCK, (AUDIT_LOCK,))
+        _check_header(request, stored.event["header"])
+        return stored.id, lambda: None
+    # the organization's row, no scope head
+    ready = check_events(connection, events, str(device), now=now, root_key=root_key, origin_seqs=None)
+    connection.execute(WAIT_AUDIT_LOCK, (AUDIT_LOCK,))
+    ready = recheck_events(connection, ready)  # a repetition that waited for the first registration finds its event
+    _check_header(request, header)
+
+    def store_last() -> object:
+        return send_events(connection, ready, now=now)()
+
+    return str(header["id"]), store_last
+
+
 def _held_tasks(
     connection: Connection, request: RegistrationRequest, session: _Session, *, switches: Switches
 ) -> tuple[TaskRow, UUID | None]:
@@ -2158,6 +2195,14 @@ def _held_state(connection: Connection, request: RegistrationRequest, task: Task
     return state
 
 
+def _requested_at(request: RegistrationRequest, now: datetime) -> datetime:
+    """Step 1: the time the device asked, at most `FUTURE_SKEW` ahead of the hub clock."""
+    requested_at = moment(request.requested_at)
+    if requested_at > now + FUTURE_SKEW:
+        raise _invalid("/requested_at")
+    return requested_at
+
+
 def _register(
     connection: Connection,
     device: UUID,
@@ -2173,9 +2218,7 @@ def _register(
     """`register`, in the pipeline it opened for the type."""
     request.check_form()
     _fresh_review()  # this registration's review-child decision and its reviewer's device, each decided once
-    requested_at = moment(request.requested_at)
-    if requested_at > now + FUTURE_SKEW:
-        raise _invalid("/requested_at")
+    requested_at = _requested_at(request, now)
     session = _session(connection, UUID(request.session_id), device)
     events = [request.params_event]
     created: dict[str, str] = {}
@@ -2184,9 +2227,9 @@ def _register(
         requests.check_meta(asked, session.wg_id)
         events.append(asked.meta_event)
         created[asked.task_id] = str(session.wg_id)
-    stored = append_events(connection, events, str(device), now=now, root_key=root_key, created_tasks=created)[0]
-    connection.execute("SELECT pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
-    _check_header(request, stored)
+    params_event_id, store_params = _store_params(
+        connection, request, events, device, now=now, root_key=root_key, created=created
+    )
     _check_session(request, session)
     if request.type == SUBAGENT_REQUEST and request.github_identity is not None:
         identities.require_feature(connection, session.org_id, root_key)
@@ -2201,7 +2244,7 @@ def _register(
             request.type,
             None if request.dedupe is None else request.dedupe.epoch,
             None if request.dedupe is None else request.dedupe.tag,
-            stored.id,
+            params_event_id,
             requested_at,
             request.github_identity,
             request.triggered_by,
@@ -2210,7 +2253,9 @@ def _register(
         ),
     ).fetchone()
     if inserted is None:
-        return _replay(connection, request, stored.id, session, now, switches=switches, origin=origin)
+        replayed = _replay(connection, request, params_event_id, session, now, switches=switches, origin=origin)
+        store_params()
+        return replayed
     add_transition(connection, operation, "received", None, at=requested_at, by_id=device)
     task, responsible = _held_tasks(connection, request, session, switches=switches)
     session_state = _held_state(connection, request, task, device)
@@ -2359,4 +2404,5 @@ def _register(
     if child is None:
         # with a child its creation refreshed the task's attention after the decision was written (`refresh_task`)
         attention.refresh(connection, task.id, now, outcome.effects)
+    store_params()  # the workgroup's scope head last: held for this statement and the commit alone
     return outcome
