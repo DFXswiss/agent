@@ -639,8 +639,7 @@ Records decide only together with the switch `pull_records`, which the activatio
   stored no record, and no review comment counts there either: once the platform has read the pull request, a new
   review subagent gives the verdict with its record again, since a second verdict of the same session at the same head
   is the `duplicate` of its first.
-- A record counts only for exactly its head: in case (a) every later head gets its own Review 1 and Review 2 records
-  before Ready and the merge; when it only merged the base, read the topic `reduced-review`.
+- A record counts only for exactly its head: in case (a) every later head needs its own two before Ready and merge.
 - A second record of the same run at the same head is refused (`review_recorded`), so a review is recorded once.
 <!-- switch end -->
 <!-- switch: hub_self_merge records_decide -->

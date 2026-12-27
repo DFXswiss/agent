@@ -11,17 +11,24 @@ sent (the mirror, `hub.gh_*`, and the stored deliveries, `hub.github_delivery_ra
 - since that delivery every push to the base followed the one before it without force
   (`hub.core_branch.linear_since`, `agent_hub.pulls.handoff.LINEAR`): a base rewritten under its own name is not proved,
   nor one whose pushes the hub does not follow;
+- the newest of these pushes left the head the hub keeps for the base (`pushed_sha` and `head_sha`, both known and
+  equal; the reader moves the second one without a push, `agent_hub.pulls.store.write_branch`): a push the reader saw
+  and no delivery named is not proved;
 - the mirror's row names the present head and base and has no open reason, so it holds what came before that head.
 
-The result names the base commit of that delivery, which the job hands to `agent a38 review-scope --reviewed-base`: the
-command gives the reduced review only when the present base still holds it. GitHub may name an older commit of the base
-there, so it is evidence beside the history of the pushes and not in its place.
+The result names two commits of the base: the one that delivery names and the proved tip, the newest push. The job hands
+both to `agent a38 review-scope` (`--reviewed-base`, `--base-tip`), and the command gives the reduced review only when
+the present base of the clone still holds them. That is the evidence no delivery can spoil: whatever the base had since
+the reviewed head came lies in the proved tip, so a forced push the hub does not know yet, late or lost, shows in the
+clone as a base without that tip. GitHub may name an older commit of the base in the delivery, so that one is evidence
+beside the tip and not in its place.
 
 A lost delivery: without the one that brought the head there is no proof. A lost push breaks the history at the next
-push; until then the command still finds a rewrite that dropped the named commit. A single lost `edited` is seen, since
-the mirror's base, the reader's base or the `edited` of the way back then disagrees; only two lost ones, away and back
-again, are not. `hub.gh_delivery_gap` names no repository and no pull request, so its open rows cannot tell whose
-delivery is missing, and they are not read here (ADR-3099, "Consequences").
+push, and until then the tip disagrees with the reader's head or with the clone. A single lost `edited` is seen, since
+the mirror's base, the reader's base or the `edited` of the way back then disagrees. Only two missing deliveries that
+undo each other are not seen: a base moved away and back again, or a commit pushed to the base and taken off it again.
+`hub.gh_delivery_gap` names no repository and no pull request, so its open rows cannot tell whose delivery is missing,
+and they are not read here (ADR-3099, "Consequences").
 
 The proof starts with the head and not with its record, so a review that began before a change of the base and was
 recorded after it proves nothing. A fact that is missing or cannot be read is no proof: the review is the full one.
@@ -40,8 +47,8 @@ import psycopg
 
 HELD = (
     "SELECT x.sha, w.body, EXISTS (SELECT 1 FROM hub.gh_pull_event b WHERE b.pull_id = g.id AND b.action = 'edited'"
-    " AND b.detail IS NOT NULL AND b.at >= e.at) OR NOT EXISTS (SELECT 1 FROM hub.core_branch c WHERE c.repo_id = r.id"
-    " AND c.name = g.base_ref AND c.unlisted_at IS NULL AND c.linear_since <= e.at)"
+    " AND b.detail IS NOT NULL AND b.at >= e.at), (SELECT c.pushed_sha FROM hub.core_branch c WHERE c.repo_id = r.id"
+    " AND c.name = g.base_ref AND c.unlisted_at IS NULL AND c.linear_since <= e.at AND c.pushed_sha = c.head_sha)"
     " FROM hub.core_repo r JOIN hub.gh_pull g ON g.repository_id = r.github_id AND g.number = %(number)s"
     " AND g.owner = split_part(lower(r.full_name), '/', 1) CROSS JOIN unnest(%(heads)s::text[]) AS x(sha)"
     " JOIN hub.gh_pull_event e ON e.pull_id = g.id AND e.owner = g.owner"
@@ -52,26 +59,28 @@ HELD = (
     " AND s.owner = g.owner AND s.closed_at IS NULL)"
     " ORDER BY e.at, e.seq"
 )
-"""The deliveries that may have brought each head, the earliest first, each with whether the base changed or may have
-been rewritten since: the pull request and the base branch by their unique keys, the events by `gh_pull_event_once`,
-each delivery by its key."""
+"""The deliveries that may have brought each head, the earliest first, each with whether the base changed since and the
+proved tip of the base (none without one): the pull request and the base branch by their unique keys, the events by
+`gh_pull_event_once`, each delivery by its key."""
 _SHA = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
 
 
 def held(
     connection: psycopg.Connection[Any], repo_id: UUID, number: int, heads: Collection[str], *, head: str, base: str
-) -> dict[str, str]:
+) -> dict[str, tuple[str, str]]:
     """The heads of `heads` the pull request had with its present base, unchanged since (module docstring), each with
-    the commit of the base GitHub named when it came; `head` and `base` are the present ones the reader holds."""
+    the commit of the base GitHub named when it came and the proved tip of the base; `head` and `base` are the present
+    ones the reader holds."""
     if not heads:
         return {}
     values = {"repo": repo_id, "number": number, "head": head, "base": base, "heads": sorted(heads)}
-    found: dict[str, str | None] = {}
-    for sha, body, moved in connection.execute(HELD, values).fetchall():
+    found: dict[str, tuple[str, str] | None] = {}
+    for sha, body, moved, tip in connection.execute(HELD, values).fetchall():
         named = _named(bytes(body))
         if sha not in found and (named is None or named[0] == sha):
-            found[sha] = named[2] if named is not None and named[1] == base and not moved else None
-    return {sha: started for sha, started in found.items() if started is not None}
+            proved = named is not None and named[1] == base and not moved and tip is not None
+            found[sha] = (named[2], str(tip)) if named is not None and proved else None
+    return {sha: commits for sha, commits in found.items() if commits is not None}
 
 
 def _named(body: bytes) -> tuple[object, object, str] | None:

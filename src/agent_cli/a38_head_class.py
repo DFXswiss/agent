@@ -15,8 +15,9 @@ The guard decides with ``GitHubReader`` (`a38_review.evaluate_review_gate`); the
 
 While the review records decide (``--records``), no class keeps an earlier review: a head whose line holds nothing but
 merges of the base gets Review 1 and Review 2 each as a reduced review of the conflict resolutions, and every other
-later head the full review (``reviewed_class``, ADR-3099). The base must also still hold the commit the earlier review
-read its diff against (``--reviewed-base``, ``_same_base``): without that proof the class is ``full``.
+later head the full review (``reviewed_class``, ADR-3099). The base of the clone must also still hold the base commit
+named for the earlier review and the newest one proved since (``--reviewed-base``, ``--base-tip``, ``_same_base``):
+without that proof the class is ``full``.
 """
 
 from __future__ import annotations
@@ -163,6 +164,10 @@ class GitHubReader:
         return relation, github_file_paths(files)
 
 
+WHOLE = "--ignore-submodules=none"
+"""Every diff names it: `ignore` in `.gitmodules`, a file of the pull request, hides a moved submodule from git."""
+
+
 def _git(repo: Path, *args: str) -> subprocess.CompletedProcess[str]:
     return subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True, check=False)
 
@@ -188,9 +193,8 @@ class GitReader:
         ):
             return SAME_COMMIT, []
         ancestor = _git(self.repo, "merge-base", "--is-ancestor", earlier, later).returncode == 0
-        done = _git(
-            self.repo, "-c", "core.quotePath=false", "diff", "--name-only", "-z", "--no-renames", f"{earlier}...{later}"
-        )
+        names = ("diff", WHOLE, "--name-only", "-z", "--no-renames")
+        done = _git(self.repo, "-c", "core.quotePath=false", *names, f"{earlier}...{later}")
         if done.returncode != 0:
             return UNREADABLE, None
         return (AHEAD if ancestor else OTHER), [path for path in done.stdout.split("\0") if path]
@@ -219,8 +223,12 @@ class Scope:
     """The own content of each merge (``git show --remerge-diff``): the merge against git's automatic merge of its
     parents, empty for a merge without a resolution; None when git cannot show it or the size of what a merge brought,
     and the diff falls back to all that the merges changed in the files."""
+    base: str | None = None
+    """The base commit the head is classed against (``--base-sha``)."""
     reviewed_base: str | None = None
-    """The base commit the earlier review read its diff against, still in the base (``_same_base``)."""
+    """The base commit named when the reviewed head came, still in the base (``_same_base``)."""
+    base_tip: str | None = None
+    """The newest commit of the base proved since the reviewed head came, still in the base (``_same_base``)."""
 
 
 def _first_parent_line(repo: Path, reviewed: str, head: str) -> list[tuple[str, tuple[str, ...]]] | None:
@@ -302,31 +310,58 @@ def imports_of(path: str, source: str) -> Imports:
     return Imports()
 
 
-def _same_base(repo: Path, reviewed: str, base: str, reviewed_base: str | None) -> bool:
-    """Whether the base still holds ``reviewed_base``, the base commit the earlier review of ``reviewed`` read its diff
-    against (or the one its diff started at): then the diff starts no earlier today and holds nothing of the base that
-    review was not shown. A pull request moved to another base, or a base rewritten under its own name, has lost that
-    commit (ADR-3099). The caller names it from the time of that review; computed from today's base it would prove
-    itself. No ``reviewed_base``, several merge bases and a failed read prove nothing."""
-    if reviewed_base is None or _SHA.fullmatch(reviewed_base) is None:
+def _holds(repo: Path, later: str, earlier: str) -> bool | None:
+    """Whether the commit ``later`` contains ``earlier``; None when git cannot tell."""
+    return {0: True, 1: False}.get(_git(repo, "merge-base", "--is-ancestor", earlier, later).returncode)
+
+
+def _same_base(
+    repo: Path, *, reviewed: str, head: str, base: str, reviewed_base: str | None, base_tip: str | None
+) -> bool:
+    """Whether the base still holds every commit of it the earlier review of ``reviewed`` left out of its diff
+    (ADR-3099): then the diff holds nothing of the base today that this review was not shown. A pull request moved to
+    another base, or a base rewritten under its own name, has lost such a commit.
+
+    ``reviewed_base`` is the base commit named when ``reviewed`` came and ``base_tip`` the newest commit of the base
+    that is proved since; every state the base had in between lies in it. The caller names both, never from today's
+    base, which would prove itself. The clone proves the rest: ``base`` is the tip of a branch of its remote and does
+    not hold ``head`` (so it is neither ``base_tip`` repeated nor the pull request's own branch), it holds ``base_tip``,
+    and ``base_tip`` holds ``reviewed_base``. A base that only moved on holds them still; a rewritten one does not.
+    A value that is missing or no full commit ID, several merge bases and a failed read prove nothing."""
+    if reviewed_base is None or base_tip is None:
         return False
-    if _git(repo, "merge-base", "--is-ancestor", reviewed_base, base).returncode != 0:
+    if any(_SHA.fullmatch(sha) is None for sha in (reviewed, head, base, reviewed_base, base_tip)):
+        return False
+    tips = _git(repo, "for-each-ref", "--points-at", base, "--format=%(refname)", "refs/remotes")
+    if tips.returncode != 0 or not tips.stdout.split() or _holds(repo, base, head) is not False:
+        return False
+    if not (_holds(repo, base, base_tip) and _holds(repo, base_tip, reviewed_base)):
         return False
     found = _git(repo, "merge-base", "--all", reviewed, base)
     return found.returncode == 0 and len(found.stdout.split()) == 1
 
 
 def scope_of(
-    repo: Path, *, reviewed: str, head: str, base: str, records: bool = False, reviewed_base: str | None = None
+    repo: Path,
+    *,
+    reviewed: str,
+    head: str,
+    base: str,
+    records: bool = False,
+    reviewed_base: str | None = None,
+    base_tip: str | None = None,
 ) -> Scope:
     """The class of ``head`` and what its reduced review reads (local clone; ``records`` as in ``classify``). A line
     that cannot be walked down to ``reviewed``, or a list of files that cannot be read, makes the class ``full``: a
     reduced review never misses a merge without saying so. With ``records`` a merge is ``full`` as well unless
-    ``reviewed_base``, the base commit of the earlier review, proves the same base (``_same_base``)."""
+    ``reviewed_base`` and ``base_tip`` prove the same base (``_same_base``)."""
     head_class = classify(GitReader(repo), reviewed=reviewed, head=head, base=base, records=records)
-    if records and head_class == MERGE and not _same_base(repo, reviewed, base, reviewed_base):
-        return Scope(FULL, reviewed, head)
-    scope = Scope(head_class, reviewed, head, reviewed_base=reviewed_base)
+    if records and head_class == MERGE:
+        if not _same_base(
+            repo, reviewed=reviewed, head=head, base=base, reviewed_base=reviewed_base, base_tip=base_tip
+        ):
+            return Scope(FULL, reviewed, head)
+    scope = Scope(head_class, reviewed, head, base=base, reviewed_base=reviewed_base, base_tip=base_tip)
     if head_class == MARKDOWN:
         scope.files = GitReader(repo).compare(reviewed, head)[1] or []
     if head_class != MERGE:
@@ -383,9 +418,8 @@ def _numstat(repo: Path, branch: str, merge: str, paths: list[str]) -> list[dict
     None when git fails."""
     if not paths:
         return []
-    done = _git(
-        repo, "-c", "core.quotePath=false", "diff", "--numstat", "-z", "--no-renames", branch, merge, "--", *paths
-    )
+    sizes = ("diff", WHOLE, "--numstat", "-z", "--no-renames")
+    done = _git(repo, "-c", "core.quotePath=false", *sizes, branch, merge, "--", *paths)
     if done.returncode != 0:
         return None
     found: list[dict[str, str]] = []
@@ -399,7 +433,7 @@ def _numstat(repo: Path, branch: str, merge: str, paths: list[str]) -> list[dict
 def _resolution(repo: Path, merge: str) -> str | None:
     """What ``merge`` resolved itself: its difference from git's automatic merge of its parents; None when this git
     cannot show it (``--remerge-diff`` needs git 2.36)."""
-    done = _git(repo, "-c", "core.quotePath=false", "show", "--remerge-diff", "--format=", merge)
+    done = _git(repo, "-c", "core.quotePath=false", "show", WHOLE, "--remerge-diff", "--format=", merge)
     return done.stdout if done.returncode == 0 else None
 
 
@@ -495,19 +529,24 @@ def _resolved(scope: Scope, lines: list[str], pull: str, run: int) -> str:
         " request is no release base (staging, main or master), each merge below took in that base and nothing else,"
         " and no person's newest review requests changes.",
         "Check that the base is still the one the earlier review read its diff against: the platform job of this review"
-        f" names that head with the base commit {scope.reviewed_base}, which the hub does only for an unchanged base"
-        f" that was not rewritten, or the instruction or the summary of that review names {scope.reviewed_base} as its"
-        " base commit or the commit its diff started at. The command found that commit in today's base; a commit"
-        " computed from today's base proves nothing. A pull request moved to another base, or a base rewritten since,"
-        " holds code that review never read.",
+        f" names that head with the base commit {scope.reviewed_base} and the proved base tip {scope.base_tip}, which"
+        " the hub does only for an unchanged base that was not rewritten"
+        + (
+            f"; or the summary of that review names {scope.reviewed_base} as its base commit or the commit its diff"
+            " started at"
+            if scope.reviewed_base == scope.base_tip
+            else ""
+        )
+        + f". The command found both in {scope.base}, which must be the newest commit of the pull request's base"
+        " branch; a commit computed from today's base proves nothing. A pull request moved to another base, or a base rewritten"
+        " since, holds code that review never read.",
         f"Then check the earlier reviews of both runs. The list of verdicts is not truncated, {scope.reviewed} has a"
         " passed verdict, and every rejected verdict on an earlier head is older than every passed verdict on"
         f" {scope.reviewed}. The list names no run, so the clean record of Review {run} is shown by one of two facts:"
         " the platform job of this review (get_task_messages of your task) names that head as the last head with a"
         f" clean Review {run} record; or passed verdicts of two sessions name it, neither a visual review, and"
         " get_operation with each verdict_id answers review_record accepted: a head takes one record of each run, so"
-        " these are its Review 1 and its Review 2."
-        + (_JOB_ONLY if run == 2 else ""),
+        " these are its Review 1 and its Review 2." + (_JOB_ONLY if run == 2 else ""),
         f"Where one of these does not hold or cannot be read, review the complete diff of {pull}.",
     ]
     lines += [f"Merge {m['merge']}: branch {m['branch']} with base {m['base']}." for m in scope.merges]
@@ -584,19 +623,16 @@ def diff_of(repo: Path, scope: Scope) -> str:
     """The diff the reduced review reads: the changed text, or what each merge resolved itself (all it changed in
     the files above when git cannot show the resolution)."""
     if scope.head_class == MARKDOWN:
-        return _git(repo, "diff", scope.reviewed, scope.head, "--", *scope.files).stdout
+        return _git(repo, "diff", WHOLE, scope.reviewed, scope.head, "--", *scope.files).stdout
     if scope.head_class != MERGE:
         return ""
     if scope.resolutions is not None:
         merged = "".join(scope.resolutions.get(merge["merge"], "") for merge in scope.merges)
     else:
         paths = [*scope.files, *scope.dependencies]
-        merged = (
-            "".join(_git(repo, "diff", merge["branch"], merge["merge"], "--", *paths).stdout for merge in scope.merges)
-            if paths
-            else ""
-        )
-    texts = "".join(_git(repo, "diff", text["parent"], text["commit"]).stdout for text in scope.texts)
+        pairs = [(merge["branch"], merge["merge"]) for merge in scope.merges] if paths else []
+        merged = "".join(_git(repo, "diff", WHOLE, *pair, "--", *paths).stdout for pair in pairs)
+    texts = "".join(_git(repo, "diff", WHOLE, text["parent"], text["commit"]).stdout for text in scope.texts)
     return merged + texts
 
 
@@ -611,6 +647,7 @@ def _cmd_scope(args: argparse.Namespace) -> int:
         base=args.base_sha,
         records=args.records,
         reviewed_base=args.reviewed_base,
+        base_tip=args.base_tip,
     )
     if args.prompt:
         text = start_text(
@@ -653,13 +690,26 @@ def add_scope_parser(sub: Any) -> None:
         " is clean)",
     )
     scope_p.add_argument("--head", required=True, help="The current head")
-    scope_p.add_argument("--base-sha", required=True, dest="base_sha", help="The pull request's base commit")
+    scope_p.add_argument(
+        "--base-sha",
+        required=True,
+        dest="base_sha",
+        help="The pull request's base commit; with --records the full SHA of the newest commit of the base branch in"
+        " the clone, the tip of a branch of its remote",
+    )
     scope_p.add_argument(
         "--reviewed-base",
         dest="reviewed_base",
-        help="With --records: the full SHA of the base commit the clean review of --reviewed read its diff against, as"
-        " the hub's job or that review names it, never one computed now; without it, or when --base-sha does not"
-        " contain it, the class is full",
+        help="With --records: the full SHA of the base commit the hub's job names for --reviewed, or else that review"
+        " as the one it read its diff against, never one computed now; without it, or when --base-tip does not contain it,"
+        " the class is full",
+    )
+    scope_p.add_argument(
+        "--base-tip",
+        dest="base_tip",
+        help="With --records: the full SHA of the newest commit of the base the hub's job names as proved, or without a"
+        " job the commit of --reviewed-base again; without it, or when --base-sha does not contain it, the class is"
+        " full",
     )
     scope_p.add_argument("--pr", type=int, help="The pull request number named in the start text")
     scope_p.add_argument("--prompt", help="Write the reviewer's start text with its diff to this file")

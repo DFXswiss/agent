@@ -85,7 +85,7 @@ hub/contexts: pull request links and people,2026-12-26T11:57:58Z,387.933,2,pass,
 
 hub/contexts: pull request watch,2026-12-26T23:40:46Z,332.157,2,pass,
 
-hub/coordinator,2026-12-27T04:41:22Z,617.336,2,pass,
+hub/coordinator,2026-12-27T06:01:28Z,574.366,2,pass,
 
 hub/core,2026-12-26T23:50:28Z,408.065,4,fail,2027-01-10T00:00:00Z
 
@@ -239,7 +239,7 @@ hub/workflows,2026-12-27T01:23:56Z,166.146,4,pass,
 
 hub/worklogs,2026-12-26T18:13:33Z,93.563,2,pass,
 
-legacy/a38,2026-12-27T04:49:50Z,56.089,4,pass,
+legacy/a38,2026-12-27T06:10:15Z,57.271,4,pass,
 
 legacy/basics,2026-12-26T14:05:06Z,379.223,4,pass,
 

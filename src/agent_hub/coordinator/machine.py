@@ -126,8 +126,10 @@ not proved and the full review is mandatory, so a scoped Review 1 is left to the
 last head with a clean record of that run (`Facts.reviewed`, `Order.reviewed`). The session then classes the head with
 `agent a38 review-scope --records --run <run>`, and a head that only merged the base since gets a review of the conflict
 resolutions; every other head, and one whose class cannot be told, gets the job's own prompt, which is always the one
-of the whole diff. The head is named, with the base commit it was reviewed against, only while the base is that one,
-was not rewritten since and nobody requests changes; while the hub has not read the latter for the head yet
+of the whole diff. The head is named, with the base commit it was reviewed against and the proved tip of the base, only
+while the base is that one, was not rewritten since and nobody requests changes. A job no session has yet and one
+offered again are judged anew (`_renewed`): what the facts no longer prove leaves the job, and a scope or a request for
+a comment from before the records decided leaves it too (`under_records`). While the hub has not read a change request
 (`Facts.reviewed_unread`), the job of a run waits at most `CARRY_WAIT` for it - Review 1 from the observation of the
 head, Review 2 from its Review 1 - and is the full review after that.
 
@@ -490,9 +492,9 @@ class Scope:
         )
 
 
-Reviewed = tuple[str, str, str]
-"""An earlier head, the ID of its clean review record of one run and the commit of the base GitHub named when the head
-came (`Facts.reviewed`, `basehold.held`)."""
+Reviewed = tuple[str, str, str, str]
+"""An earlier head, the ID of its clean review record of one run, the commit of the base GitHub named when the head came
+and the proved tip of the base (`Facts.reviewed`, `basehold.held`)."""
 
 
 @dataclass(frozen=True)
@@ -747,9 +749,10 @@ class Order:
         carried = value.get("carried") or (None, None)  # a job of a state written before ADR-1468 names none
         scope = value.get("scope")  # none in a job written before ADR-1476
         woken = value.get("woken")  # neither in a job written before the delivery wait (2026-12-21)
-        reviewed: list[Any] = value.get("reviewed") or []  # nor before ADR-3099; none without its base commit
+        reviewed = [str(item) for item in value.get("reviewed") or ()]  # nor before ADR-3099
         return Order(
-            reviewed=(str(reviewed[0]), str(reviewed[1]), str(reviewed[2])) if len(reviewed) == 3 else None,
+            # none without its base commit and the proved tip of the base: such a job is the full review
+            reviewed=(reviewed[0], reviewed[1], reviewed[2], reviewed[3]) if len(reviewed) == 4 else None,
             overdue=value.get("overdue") is True,
             woken=None if woken is None else UUID(woken),
             runs=runs_of(value.get("runs")),  # a job stored before ADR-1467 has none
@@ -1117,6 +1120,7 @@ def _decide(facts: Facts | None, state: State, now: datetime, make_id: MakeId, w
         return _closed(state, now)
     state = _observed(facts, state, now)
     if state.waiting:
+        state = replace(state, order=_renewed(facts, cast(Order, state.order)))
         state = _unconfirmed(facts, state, now)
     elif facts.gone:
         state = _interrupted(facts, state, now, make_id)
@@ -1320,7 +1324,7 @@ def _interrupted(facts: Facts, state: State, now: datetime, make_id: MakeId) -> 
     if _answered(facts, order):
         return state
     again = replace(
-        order,
+        _renewed(facts, order),
         id=make_id(),
         at=now,
         delivered_at=None,
@@ -1331,6 +1335,26 @@ def _interrupted(facts: Facts, state: State, now: datetime, make_id: MakeId) -> 
         light=(),  # the light step reads only this; the base names a review's prompt and Review 2's model
     )
     return replace(state, order=again, since=now, wait_reason=None, wait_code=None, wait_read=())
+
+
+def under_records(order: Order) -> Order:
+    """The job as it is handed while the review records decide: a review job ordered before asks for the record as well
+    and carries no scope of ADR-1476 (the module docstring, "Scoped Review 1") and no label, which starts nothing then;
+    every other job is unchanged."""
+    if order.kind not in (REVIEW_1, REVIEW_2):
+        return order
+    return replace(order, records=True, scope=None, labels=None, hub=False)
+
+
+def _renewed(facts: Facts, order: Order) -> Order:
+    """A job no session has yet, or one offered again, while the records decide (`under_records`): it keeps the earlier
+    head it names only while the facts still name the same one with the same record and base commit, so a job kept over
+    a change of the base, a change request or a new record becomes the full review (ADR-3099)."""
+    if not facts.records or order.kind not in (REVIEW_1, REVIEW_2):
+        return order
+    named, kept = facts.reviewed[cast(int, order.run) - 1], order.reviewed
+    same = named is not None and kept is not None and named[:3] == kept[:3]
+    return replace(under_records(order), reviewed=kept if same else None)
 
 
 def _answered(facts: Facts, order: Order) -> bool:
@@ -1754,7 +1778,9 @@ def _review_facts(facts: Facts, state: State, run: int, reviews: Mapping[int, Re
     if run == 1:
         scope = state.scoped(facts.records)  # a scope of the other source is none: the whole diff
         scoped = facts.scope_on and scope is not None and scope.outcome == SCOPED and not facts.records
-        return {"run": 1, "scope": scope if scoped else None, "records": facts.records, "reviewed": reviewed}
+        # the step of an earlier head names the base branch
+        named = {} if reviewed is None else {"reviewed": reviewed, "base": facts.base or None}
+        return {"run": 1, "scope": scope if scoped else None, "records": facts.records, **named}
     review1 = cast(Review, reviews[1])  # run 2 is ordered only after a clean Review 1
     wanted = facts.draft and not facts.labelled and review1.carried_from is None and not facts.records
     labels = (*facts.labels, "ci") if wanted else None
