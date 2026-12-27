@@ -359,7 +359,7 @@ class Reads:
         if not isinstance(found, dict):  # a directory
             raise Unproven(UNREADABLE)
         if found.get("encoding") == "none":  # over 1 MB: this answer names the blob only
-            found = await self._blob(found.get("sha"), found.get("size"))
+            return await self._blob(found.get("sha"), found.get("size"))
         content = found.get("content")
         if found.get("encoding") != "base64" or not isinstance(content, str):
             raise Unproven(TOO_LARGE)
@@ -368,16 +368,24 @@ class Reads:
         except (binascii.Error, UnicodeDecodeError):
             raise Unproven(UNREADABLE) from None
 
-    async def _blob(self, sha: object, size: object) -> dict[str, Any]:
-        """GitHub's answer for the blob of a file over 1 MB, of at most `MAX_TEXT_BYTES`; nothing of it is kept."""
+    async def _blob(self, sha: object, size: object) -> str:
+        """The text of the blob of a file over 1 MB, of at most `MAX_TEXT_BYTES`: whole, of the size GitHub names for
+        the file, else it proves nothing. Nothing of the answer is kept."""
         if not isinstance(sha, str) or SHA.fullmatch(sha) is None or type(size) is not int:
             raise Unproven(UNREADABLE)
         if size > MAX_TEXT_BYTES:
             raise Unproven(TOO_LARGE)
         found = (await self.app.rest(f"/repos/{self.item.repo}/git/blobs/{sha}", keep=False)).data
-        if not isinstance(found, dict) or found.get("sha") != sha:
+        if not isinstance(found, dict) or found.get("sha") != sha or found.get("encoding") != "base64":
             raise Unproven(UNREADABLE)
-        return found
+        content = found.get("content")
+        try:
+            data = base64.b64decode("".join(content.split()), validate=True) if isinstance(content, str) else b""
+            if len(data) != size:  # cut
+                raise Unproven(UNREADABLE)
+            return data.decode()
+        except (binascii.Error, ValueError):
+            raise Unproven(UNREADABLE) from None
 
 
 def _absent(file: own_change.File, at: int) -> bool:

@@ -264,3 +264,21 @@ def test_the_script_has_the_limits_of_the_hub() -> None:
     text = SCRIPT.read_text(encoding="utf-8")
     assert f"MAX_STEPS = {review_carry.MAX_STEPS}\n" in text
     assert f"MAX_FILES = {review_carry.MAX_FILES}\n" in text
+    assert "MAX_TEXT_BYTES = 5 * 1024 * 1024\n" in text
+    assert review_carry.MAX_TEXT_BYTES == 5 * 1024 * 1024
+
+
+def test_a_text_over_the_limit_of_the_hub_proves_nothing(clone: Clone) -> None:
+    """Only a file whose text the comparison needs counts: develop changed it as well."""
+    large = "".join(f"{number:07d}\n" for number in range(review_carry.MAX_TEXT_BYTES // 8 + 1))
+    clone.git("switch", "-q", "--detach", "pull~1")
+    fork = clone.commit({"large.txt": large})
+    clone.reviewed = clone.commit({"large.txt": large.replace("0000005\n", "own\n")})
+    clone.git("switch", "-q", "--detach", fork)
+    clone.git("switch", "-qC", "develop")
+    clone.commit({"new.py": "x\n"})
+    assert clone.judge(clone.merge())[1]["valid"] is True
+    clone.git("switch", "-q", "develop")
+    clone.commit({"large.txt": large.replace("0000500\n", "base\n")})
+    code, found = clone.judge(clone.merge())
+    assert (code, found["reason"]) == (1, "too_large")

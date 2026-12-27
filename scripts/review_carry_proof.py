@@ -40,8 +40,13 @@ def comparison() -> ModuleType:
 own_change = comparison()
 MAX_STEPS = 20
 MAX_FILES = 300
+MAX_TEXT_BYTES = 5 * 1024 * 1024
 """The limits of the hub (`agent_hub.pulls.review_carry`), so both refuse the same heads."""
 STATUS = {"A": "added", "D": "removed", "R": "renamed", "C": "copied"}
+
+
+class TooLarge(Exception):
+    """A text the comparison needs is over `MAX_TEXT_BYTES`."""
 
 
 def git(*arguments: str) -> str:
@@ -69,7 +74,12 @@ def files(base: str, head: str) -> list[Any]:
 
 
 def content(revision: str, path: str) -> str:
-    return git("show", f"{revision}:{path}") if holds("cat-file", "-e", f"{revision}:{path}") else ""
+    """The text of a file at a commit, empty where it is absent."""
+    if not holds("cat-file", "-e", f"{revision}:{path}"):
+        return ""
+    if int(git("cat-file", "-s", f"{revision}:{path}")) > MAX_TEXT_BYTES:
+        raise TooLarge
+    return git("show", f"{revision}:{path}")
 
 
 def entry(revision: str, path: str) -> tuple[str, str] | None:
@@ -113,6 +123,19 @@ def judge(reviewed: str, head: str, base: str) -> dict[str, Any]:
         return {**answer, "reason": "too_large"}
     shared = {file.name: entries(file, places) for file in own_change.common(before, after)}
     found = own_change.difference(before, after, shared)
+    try:
+        kept, changed = texts(found, places)
+    except TooLarge:
+        if not found.changed:
+            return {**answer, "reason": "too_large"}
+        kept, changed = [], list(found.changed)
+    if changed:
+        return {**answer, "reason": "own_change", "files": sorted(changed)}
+    return {**answer, "valid": True, "proof": "lists" if kept else "patch", "kept": sorted(kept)}
+
+
+def texts(found: Any, places: tuple[str, str, str, str]) -> tuple[list[str], list[str]]:
+    """The CSV files whose rows are kept and every file that changed, by the texts of the files still open."""
     kept: list[str] = []
     changed = list(found.changed)
     changed += [
@@ -125,9 +148,7 @@ def judge(reviewed: str, head: str, base: str) -> dict[str, Any]:
     changed += [name for name in found.removed if entry(places[2], name) is not None]
     for name in found.lists:
         (kept if own_change.rows_kept(*(content(place, name) for place in places)) else changed).append(name)
-    if changed:
-        return {**answer, "reason": "own_change", "files": sorted(changed)}
-    return {**answer, "valid": True, "proof": "lists" if kept else "patch", "kept": sorted(kept)}
+    return kept, changed
 
 
 def main() -> int:

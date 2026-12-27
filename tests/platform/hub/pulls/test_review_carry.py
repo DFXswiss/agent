@@ -422,17 +422,21 @@ def test_a_comparison_github_may_have_cut_proves_nothing(app: App) -> None:
 def test_a_file_over_1_mb_is_read_by_its_blob(app: App) -> None:
     """GitHub's contents answer of such a file names its blob and holds no text (`encoding` `none`)."""
     most = review_carry.MAX_TEXT_BYTES
-    assert 4 * most / 3 * 62 / 61 < MAX_BODY_BYTES  # base64 with a line feed after every 60 characters
+    assert 4 * most / 3 * 62 / 60 < MAX_BODY_BYTES  # base64 with an escaped line feed after every 60 characters
     for head, proof in (("both", "lists"), ("lost", None)):
         listed(app, head)
         whole = dict(app.answers[f"contents/{LIST}@{HEAD}"])
-        large = {"sha": whole["sha"], "encoding": "none", "content": "", "size": most}
+        data = base64.b64decode(whole["content"])
+        large = {"sha": whole["sha"], "encoding": "none", "content": "", "size": len(data)}
         app.answers[f"contents/{LIST}@{HEAD}"] = large
         app.answers[f"git/blobs/{whole['sha']}"] = whole
         assert judge(app).proof == proof
         assert f"git/blobs/{whole['sha']}" in app.asked
-    app.answers[f"git/blobs/{whole['sha']}"] = whole | {"sha": "2" * 40}  # another blob
-    assert judge(app) == Judged(reason="unreadable")
+    # another blob, a cut one, an empty one, one with a character of no base64, one without its text
+    cut = base64.b64encode(data[:-3]).decode()
+    for change in ({"sha": "2" * 40}, {"content": cut}, {"content": ""}, {"content": "*" + cut}, {"encoding": "none"}):
+        app.answers[f"git/blobs/{whole['sha']}"] = whole | change
+        assert judge(app) == Judged(reason="unreadable")
     refused: dict[str, tuple[str, Any]] = {"too_large": ("size", most + 1), "unreadable": ("sha", "x")}
     for reason, (key, value) in refused.items():
         app.answers[f"contents/{LIST}@{HEAD}"] = large | {key: value}
