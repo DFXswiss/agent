@@ -485,7 +485,7 @@ def test_a_record_the_caller_cannot_open_is_read_the_same_way_for_both_programs(
     assert {entry["subscription_id"]: (entry["provider"], entry["primary"]) for entry in listed} == {
         record: (BOTH[kind], primary) for record, (kind, primary) in records.items()
     }
-    assert [(entry["own"], entry["workspace"], entry["total"]) for entry in listed] == [(False, False, None)] * len(kept)
+    assert [(entry["own"], entry["workspace"], entry["total"]) for entry in listed] == [(False, False, None)] * 3
     assert {entry["subscription_id"]: entry["measured"]["used_percent"] for entry in listed} == used
     # the caller alone used each of them: the estimated share is the whole measured use
     assert {entry["subscription_id"]: entry["people"][0]["estimated_percent"] for entry in listed} == used

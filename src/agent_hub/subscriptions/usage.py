@@ -505,11 +505,7 @@ def answer(
             if shared.id in listed
         ]
     foreign = connection.execute(FOREIGN, (caller, caller, slot_of(earliest), latest)).fetchall()
-    wanted += [
-        Wanted(record, owner, primary, kind)
-        for record, owner, primary, kind in foreign
-        if record not in listed
-    ]
+    wanted += [Wanted(record, owner, primary, kind) for record, owner, primary, kind in foreign if record not in listed]
     if narrow.subscription is not None:
         wanted = [item for item in wanted if item.record == narrow.subscription]
     if fixed is not None:
