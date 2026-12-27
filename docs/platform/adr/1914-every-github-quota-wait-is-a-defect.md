@@ -63,7 +63,17 @@ A defect is repaired by giving the credential enough margin (spreading the load,
   So a refusal for GitHub's rate limit, which GitHub does not deduct, counts as no request here either, as in S0.
 - Each of them measures into one meter of the hub process (`agent_hub.github_budgets.hub_meter`) only what S0 cannot see: every answer's rate headers (`x-ratelimit-limit`, `-remaining`, `-reset`, `-resource`), GitHub's word.
   Limit, remaining and reset are one answer's and stay together, as an hour keeps the word with the highest consumption (`store._PEAK`): within a window the answer with the most used keeps it, and a `401` names no word of the credential (its headers may be the per-address bucket's).
-  GitHub keeps two overlapping windows of one budget: while the kept word's window is live, a word of the other window, earlier or later, replaces it only when that window is live too and shows more used, or as much with a higher limit; once the kept word's window ended, a later window replaces it and an earlier one changes nothing.
+  Corrected on 2026-12-27 (#3241): what this section called two overlapping windows of one budget are two separate `core` budgets per credential, split by endpoint family.
+  A request lowers only its own budget, and the answers of both name `x-ratelimit-resource: core`; only the reset tells them apart.
+  Measured with `gh api -i` on 24 endpoints in three passes, the same split each time, with a person's token:
+  - budget 1: `GET /repos/{r}/pulls/{n}`, `/pulls`, `/commits/{sha}`, `/compare/...`, `/activity`, `/statuses/{sha}` and `/orgs/{o}`;
+  - budget 2: `/commits/{sha}/check-runs`, `/commits/{sha}/status`, `/actions/runs`, `/actions/workflows`, `/issues/{n}/timeline`, `/issues/{n}/comments`, `/pulls/{n}/reviews`, `/pulls/{n}/files`, `/contents/...`, `/rules/branches/...`, `/repos/{r}`, `/git/trees`, `/git/commits`, `/branches/{b}` and `/user`.
+
+  `GET /rate_limit` names budget 1 only.
+  Production shows the same picture for the installation: at 10:01 UTC the executors reported `core` with 3,551 left (reset 10:22:12) and with 7,652 left (reset 11:00:57) at the same time.
+  The reset of one and the same window differs by one second between answers.
+  The meter behaves as before: while the kept word's window is live, a word of another window, earlier or later, replaces it only when that window is live too and shows more used, or as much with a higher limit; once the kept word's window ended, a later window replaces it and an earlier one changes nothing.
+  So its one word per resource is that of the budget with the most used.
   Every request its guard refused (`throttled`) or GitHub refused for its rate limit (`rate_limited`, a `403`/`429` naming it, a GraphQL `RATE_LIMITED`) is a held one with the seconds of the wait.
 - The lanes follow the job a request is for: the readers, the provider and the installation's client are `read`, the merge writer is `write`.
 - The identity is the bucket GitHub's answer names, in the form of the executors' reports: an answer to a request with an installation token counts for the installation (`installation:<id>`), an answer to a request with the App's JWT - every token mint and the provider's reads of `GET /app...` - for the App's own bucket (`app:<id>`).
