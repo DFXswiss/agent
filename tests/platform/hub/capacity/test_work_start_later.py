@@ -898,6 +898,27 @@ def test_a_poll_of_an_ended_session_never_gets_what_its_held_ticket_still_has(sc
     assert scene.desk.rows(f"SELECT state, reason FROM hub.{table}") == ended
 
 
+def test_a_held_closed_ticket_of_a_started_vm_waits_until_its_placement_is_settled(
+    scene: Moves, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Placed while `work_vm_anywhere` was on, polled with it off, its target silent past the lease: while the ticket's
+    row is held the poll neither waits for it nor answers the placement as `running`; the worker settles it (`lost`)."""
+    found = start(scene, "placed")
+    placed = found.post().json()
+    scene.desk.execute("UPDATE hub.work_placement SET state = 'running', started_at = created_at")
+    scene.desk.execute("UPDATE hub.work_start SET target = NULL, closed_at = %s", scene.now())
+    monkeypatch.setattr("agent_hub.workplace.store.anywhere", lambda *_: False)
+    assert found.post().json() == {**placed, "placement_state": "running"}
+    scene.desk.execute("UPDATE hub.work_placement SET expires_at = created_at")
+    monkeypatch.setattr("agent_hub.workplace.store.lapsed", lambda expires, now: expires <= now)
+    with row_held(scene, found), ThreadPoolExecutor(max_workers=1) as asks:
+        assert asks.submit(found.post).result(timeout=3).json() == LEFT
+        assert scene.desk.rows("SELECT state FROM hub.work_placement") == [("running",)]
+    later.wait()
+    assert scene.desk.rows("SELECT state, reason FROM hub.work_placement") == [("lost", "device_lost")]
+    assert found.post().json() == {**placed, "placement_state": "lost", "reason": "device_lost"}
+
+
 def test_a_session_that_left_the_caller_during_its_poll_gets_no_unlocked_answer(scene: Moves) -> None:
     """`starts._owner` found the session on the caller, the next unlocked read does not any more."""
     found = start(scene, "work")

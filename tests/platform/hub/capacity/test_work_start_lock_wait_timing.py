@@ -19,7 +19,7 @@ Every measured request comes after an unmeasured one of the same device, so it r
 the audit chain outside the request (`agent_hub.audit.readwait`; V23, V66), which its own tests measure.
 
 A `close` whose ticket another transaction holds, a judgement for example, is answered within `BOUND` as well, and the
-worker ends the ticket once the row is free.
+worker ends the ticket once the row is free. So is the poll of a closed ticket whose VM or run started on a placement.
 """
 
 from __future__ import annotations
@@ -35,11 +35,13 @@ from agent_hub.audit.chain import AUDIT_LOCK
 from agent_hub.capacity import disk, later
 from agent_hub.scheduler import occupancy
 from tests.platform.hub.capacity.test_moves import ROOM, Moves
+from tests.platform.hub.capacity.test_run_placement import REPORT as RUN_REPORT
 from tests.platform.hub.capacity.test_run_placement import operation, run
 from tests.platform.hub.capacity.test_run_placement import placed as run_placed
 from tests.platform.hub.capacity.test_work_start import PATH, request, waits
 from tests.platform.hub.capacity.test_work_start_disk import sized
 from tests.platform.hub.capacity.test_work_start_locks import _held
+from tests.platform.hub.capacity.test_work_start_placed import REPORT as WORK_REPORT
 from tests.platform.hub.capacity.test_work_start_placed import announced
 from tests.platform.hub.device.support import Fleet, org_device_scene
 from tests.platform.hub.orgs.support import World
@@ -149,6 +151,49 @@ def test_a_close_answers_within_the_bound_while_its_ticket_is_held(scene: tuple[
         figures[f"{kind}, close of a held ticket"].append(hub_time.seconds[-1])
         later.wait()
         assert moves.desk.rows("SELECT count(*) FROM hub.work_start WHERE closed_at IS NULL") == [(0,)]
+    _shown(figures)
+
+
+@pytest.mark.parametrize("kind", ["work", "run", "placed"])
+def test_a_poll_of_a_started_placement_answers_within_the_bound_while_its_closed_ticket_is_held(
+    scene: tuple[Moves, HubTime], kind: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The VM started, so the ticket is closed and its poll settles the placement under the ticket's row. `work`: placed
+    while `work_vm_anywhere` was on and polled with it off (`starts._unjudged`): it waits for no row and names no
+    placement it did not settle; the next poll does. The two other paths answer the placement they read."""
+    moves, hub_time = scene
+    _, session = moves.task(state="working")
+    for device in (moves.short, moves.room):
+        moves.desk.online(device, HUGE)
+    (run_placed if kind == "run" else announced)(moves, moves.short, moves.room)
+    client = moves.fleet.client(moves.short)
+    body = run(session, operation(moves, session)) if kind == "run" else sized(session, 1, 1)
+    placed = client.post(PATH, json=body).json()
+    target = moves.short if placed["device_id"] == moves.short.id else moves.room
+    for event in ("accepted", "started"):
+        sent = {"placement_id": placed["placement_id"], "event": event}
+        if kind == "run" and event == "started":
+            sent["token"] = "a" * 32
+        report = RUN_REPORT if kind == "run" else WORK_REPORT
+        assert moves.fleet.client(target).post(report, json=sent).status_code == 200
+    if kind == "work":
+        monkeypatch.setattr("agent_hub.workplace.store.anywhere", lambda *_: False)
+    running = {**placed, "placement_state": "running"}
+    assert client.post(PATH, json=body).json() == running
+    name = f"{kind}, poll of a held closed ticket"
+    figures: dict[str, list[float]] = {name: []}
+    for _ in range(TRIES):
+        with ThreadPoolExecutor(max_workers=1) as worker, moves.desk.hub.pool.connection() as writer:
+            with writer.transaction():
+                writer.execute("SELECT 1 FROM hub.work_start WHERE session_id = %s FOR UPDATE", (session,))
+                since = time.monotonic()
+                asked = worker.submit(client.post, PATH, json=body)
+                time.sleep(max(HOLD_S - (time.monotonic() - since), 0))
+            answer = asked.result(timeout=20).json()
+        figures[name].append(hub_time.seconds[-1])
+        assert answer == ({"state": "waiting", later.POLL_AFTER: later.FIRST_POLL_MS} if kind == "work" else running)
+        later.wait()
+        assert client.post(PATH, json=body).json() == running
     _shown(figures)
 
 

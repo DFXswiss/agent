@@ -898,7 +898,8 @@ class Held(Exception):
 class Ended(Held):
     """`Held` of a request without the placement lock whose session or task is over (`over`), or whose session is the
     caller's no more, while its ticket's row is held: the unlocked read of the ticket is no answer then, since it may
-    name a grant or a placement. The request answers that its ticket waits and the worker ends it (`dispatch`)."""
+    name a grant or a placement. The request answers that its ticket waits and the worker ends it (`dispatch`). The
+    same for a closed ticket whose started placement is to be settled under that row (`_unjudged`)."""
 
 
 EXISTS_SQL = "SELECT 1 FROM hub.work_start WHERE session_id=%s AND ticket=%s AND caller=%s AND kind=%s"
@@ -1215,7 +1216,8 @@ def _unoffered_placed(
     The evidence that the hub placed it is any placement of the ticket (`PLACED_SQL`), live or ended: the job
     `workplace.switched_off` ends the unstarted placement of a silent source and leaves its ticket open, and a refusal
     or a lapsed lease ends one as well, so the source's late poll finds only the ended row, which the hub keeps (E-66).
-    The caller holds the task's and the session's rows; this takes the ticket's (`TICKET_SQL`)."""
+    This takes the ticket's row alone (`TICKET_SQL`): the judged path holds the task's and the session's rows,
+    `later.left` neither."""
     if req.kind != "work":
         return None
     row = ticket(db, TICKET_SQL, key)
@@ -1245,10 +1247,10 @@ def _unjudged(  # noqa: PLR0911 - a new, closed, placed, due and held ticket ans
     "Without the placement lock"), or None when the ticket is to be judged: a new ticket, a refusal, or a ticket
     without a live grant whose retry time has passed. Only the ticket's row is taken, `SKIP LOCKED`; while another
     transaction holds it the unlocked read answers, once the request names the ticket's size (`same`); `Ended` when the
-    session is over then. The branches are those of `dispatch` after the lock, so the answer
-    is the one the judged path would give - except for a closed ticket, which answers `closed` before the size and
-    session checks (it is final either way). A ticket of kind `run` has its own form (`_unjudged_run`, ADR-1776): its
-    size, grant and attempt follow its target."""
+    session is over then, or the ticket closed with a placement to settle. The branches are those of `dispatch` after
+    the lock, so the answer is the one the judged path would give - except for a closed ticket, which answers `closed`
+    before the size and session checks (it is final either way). A ticket of kind `run` has its own form
+    (`_unjudged_run`, ADR-1776): its size, grant and attempt follow its target."""
     key = (req.session_id, req.ticket, device, req.kind)
     if req.action != "poll" or req.kind == "run":
         return None
@@ -1262,7 +1264,9 @@ def _unjudged(  # noqa: PLR0911 - a new, closed, placed, due and held ticket ans
         if not started:
             return {"state": "closed"}
         with db.transaction():
-            db.execute("SELECT 1 FROM hub.work_start WHERE seq=%s FOR UPDATE", (seq,))
+            row = db.execute("SELECT 1 FROM hub.work_start WHERE seq=%s FOR UPDATE SKIP LOCKED", (seq,)).fetchone()
+            if row is None:
+                raise Ended  # a report or a cancel ends that placement right now: the next poll reads how it stands
             return work.closed_poll(db, seq, now)
     if req.kind == "work" and (placed or memory != _need(req, vm_class)):
         # a ticket the hub placed while `work_vm_anywhere` was on, now on this path (module docstring, "Room
@@ -1449,7 +1453,7 @@ def dispatch(
     except Ended:
         if not leave:
             raise
-        unjudged = later.waits(req)  # the worker ends the ticket, as `close_or_leave` leaves it
+        unjudged = later.waits(req)  # the worker ends or settles the ticket, as `close_or_leave` leaves it
     if unjudged is not None:
         return unjudged
     try:
