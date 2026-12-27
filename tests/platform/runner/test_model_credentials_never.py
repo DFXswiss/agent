@@ -25,7 +25,8 @@ anything. This net keeps it so:
   provisions; of the kinds `credential.check` checks, `login.requests.CHECK_KINDS`, its subscription, as ADR-1027's
   amendment of 2026-12-14 names that path for both programs and ADR-1882's of 2026-12-27 builds it) and never the
   family `google`: the kinds it checks and provisions, the device requests it handles and the features it announces;
-- `credential.check` of any other of these kinds (`UNCHECKED`) fails at once, before any credential is read or any provider called.
+- `credential.check` of any other of these kinds (`UNCHECKED`) fails at once, before any credential is read or any
+  provider called.
 """
 
 from __future__ import annotations
