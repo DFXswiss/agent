@@ -130,7 +130,7 @@ A turn the platform starts itself (`platform_prompt`) is no input of a person.
       - `done/pull_review_defects`: a review of its head found defects, or a reviewer requests changes;
       - `done/pull_review_missing`: a review that is asked for is missing at its head;
       - `done/pull_checks_running`, `done/pull_checks_missing`: the checks of its head run, or did not run;
-      - `done/pull_person`: a label says that it waits for a named person;
+      - `done/pull_person`: the hub keeps a wait for a person on it (`hub.pull_person_wait`);
       - `done/pull_held`: another condition of the decision is open, for example a frozen organization or a quiet time of the link;
       - `done/pull_undecided`: the hub has no decision for its head yet.
       The distance from the merge is the order `PULL_LACKS` of `agent_hub.attention.derive`: a late start of the hub, draft, conflict, checks red, review with defects, review missing, checks missing, checks running, person, held, undecided, unread, merge by the hub, merge by a person.
@@ -146,7 +146,7 @@ A turn the platform starts itself (`platform_prompt`) is no input of a person.
       A request of the hub that waits, runs or merged comes first (`done/pull_hub_merge`); otherwise an earlier pull request that is open again is `done/pull_held` at once.
       A request that ended without the merge leaves it to a person, unless the hub's newest build or the refusal names a condition a person's merge waits for as well (`done/pull_held`).
       A release base there is a person's merge only once no such condition is open.
-      What the row itself says is missing, a label that names a person as well, is named at once.
+      What the row itself says is missing, a wait for a person the hub keeps as well, is named at once.
       A check of GitHub's merge commit that is newer than the facts of the decision and did not pass ends the decision; a failed check of that commit is named also beside a newer one that runs.
       The row and the decision change without an event of the task, so the job `attention.recheck` compares them with the stored records every minute.
 

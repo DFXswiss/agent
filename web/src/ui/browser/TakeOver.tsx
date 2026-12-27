@@ -6,15 +6,20 @@
 // Sharing on the person's Mac through the link of `core/browser/takeover.ts`. When nothing took the link, the install
 // command of the helper is named (`ui/window-link.ts`). The password stays until the device says that the connection
 // ended; then the reason stands here, also after the browser closed, with the way to start again while it is open.
+//
+// `LoginTakeOver` is the same button beside the picture of a subscription login whose check for humans waits
+// (06-web.md section 8.2): whoever started the login on this page may take it over, while the device offers its screen.
 import './texts';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  offerLoginScreen,
   offerScreen,
   screenLink,
   screenPass,
   type TakeOverProgress,
   takeOverProgress,
 } from '../../core/browser/takeover';
+import type { VncEnd } from '../../core/requests/bodies';
 import { type PreparedRequest, requestErrorCode } from '../../core/requests/client';
 import { watchRequest } from '../../core/requests/watch';
 import { CopyButton } from '../calm/CopyButton';
@@ -140,26 +145,56 @@ function Offered({
 /** The take-over of the browser shown now: another session or browser starts anew, and one that closed (null) keeps
  *  the state of the browser before it, so the reason of its end stays visible. */
 export function TakeOver({ session, browser, open }: TakeOverProps) {
+  const { app } = useAppEnv();
   const [shown, setShown] = useState({ session, browser });
   if (session !== shown.session || (browser !== null && browser !== shown.browser)) setShown({ session, browser });
-  return (
-    <Screen
-      key={screenOf(shown.session, shown.browser)}
-      session={shown.session}
-      browser={shown.browser}
-      open={open && browser !== null}
-    />
-  );
+  const device = useOwnDevice(shown.session);
+  if (device === null) return null;
+  const screen = screenOf(shown.session, shown.browser);
+  const ask = () => offerScreen(app.tasks, device, shown.session, shown.browser as string);
+  return <Screen key={screen} screen={screen} open={open && browser !== null} ask={ask} />;
 }
 
-function Screen({ session, browser, open }: TakeOverProps) {
+/** The screen of a login (its `claude.login` request). */
+const loginScreenOf = (login: PreparedRequest): string => `login ${login.id}`;
+
+/** Whether the screen of `login` was asked for on this page. The connection's end arrives apart from the login's own,
+ *  so whoever shows such a login keeps it until the person closes it (`SubscriptionLogin`). */
+export const loginTakenOver = (store: object, login: PreparedRequest): boolean =>
+  HELD.get(store)?.has(loginScreenOf(login)) ?? false;
+
+/** The take-over of the login `login` (its `claude.login` request) while its check for humans waits (`open`); the
+ *  reason of its end stays after the check is gone. */
+export function LoginTakeOver({ login, open }: { readonly login: PreparedRequest; readonly open: boolean }) {
+  const { app } = useAppEnv();
+  const ask = () => offerLoginScreen(app.tasks, login);
+  const screen = loginScreenOf(login);
+  return <Screen key={screen} screen={screen} open={open} ask={ask} login />;
+}
+
+/** The text that says why a connection ended; two reasons name what the screen belonged to. */
+const endText = (reason: VncEnd, login: boolean) =>
+  login && (reason === 'ended' || reason === 'unreachable')
+    ? (`browser.takeover.login.${reason}` as const)
+    : (`browser.takeover.ended.${reason}` as const);
+
+/** The button of one screen (`screen` names it in `HELD`) and the state of its newest take-over; `ask` sends the
+ *  request for it. */
+function Screen({
+  screen,
+  open,
+  ask,
+  login = false,
+}: {
+  readonly screen: string;
+  readonly open: boolean;
+  readonly ask: () => Sending;
+  readonly login?: boolean;
+}) {
   const { app } = useAppEnv();
   const { t } = useI18n();
   const reason = useReason();
-  const device = useOwnDevice(session);
-  const [sending, setSending] = useState<Sending | null>(
-    () => HELD.get(app.store)?.get(screenOf(session, browser)) ?? null,
-  );
+  const [sending, setSending] = useState<Sending | null>(() => HELD.get(app.store)?.get(screen) ?? null);
   const [prepared, setPrepared] = useState<PreparedRequest | null>(null);
   const [progress, setProgress] = useState<TakeOverProgress | null>(sending === null ? null : { step: 'waiting' });
   useEffect(() => {
@@ -182,13 +217,13 @@ function Screen({ session, browser, open }: TakeOverProps) {
     };
   }, [app, sending]);
   const running = progress?.step === 'waiting' || progress?.step === 'offered';
-  const start = (from: string, shown: string) => {
-    const asked = offerScreen(app.tasks, from, session, shown);
-    hold(app.store, screenOf(session, shown), asked);
+  const start = () => {
+    const asked = ask();
+    hold(app.store, screen, asked);
     setProgress({ step: 'waiting' });
     setSending(asked);
   };
-  if (device === null || (!open && progress === null)) return null;
+  if (!open && progress === null) return null;
   return (
     <div className="flex flex-col gap-2" data-testid="browser.takeover" data-step={progress?.step ?? 'idle'}>
       {progress?.step === 'waiting' && (
@@ -199,7 +234,7 @@ function Screen({ session, browser, open }: TakeOverProps) {
       {progress?.step === 'offered' && prepared !== null && <Offered prepared={prepared} offer={progress} />}
       {progress?.step === 'ended' && (
         <p role="status" className="text-sm" data-testid="browser.takeover.ended" data-reason={progress.reason}>
-          {t(`browser.takeover.ended.${progress.reason}`, { command: INSTALL_COMMAND })}
+          {t(endText(progress.reason, login), { command: INSTALL_COMMAND })}
         </p>
       )}
       {progress?.step === 'failed' && (
@@ -212,13 +247,8 @@ function Screen({ session, browser, open }: TakeOverProps) {
           {t('browser.takeover.failed', { reason: reason(progress.code) })}
         </p>
       )}
-      {open && browser !== null && !running && (
-        <button
-          type="button"
-          className={PRIMARY}
-          onClick={() => start(device, browser)}
-          data-testid="browser.takeover.start"
-        >
+      {open && !running && (
+        <button type="button" className={PRIMARY} onClick={start} data-testid="browser.takeover.start">
           {t(progress === null ? 'browser.takeover.start' : 'browser.takeover.again')}
         </button>
       )}

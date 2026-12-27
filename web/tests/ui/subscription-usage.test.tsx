@@ -64,7 +64,7 @@ const person = (user: string, tokens: number, share: number, estimated: number |
 });
 
 /** One subscription of a person's detail: its ID, the person's tokens, share of its tokens and estimated share. */
-type Use = readonly [id: string, tokens: number, share: number, estimated: number | null];
+type Use = readonly [id: string, tokens: number, share: number, estimated: number | null, provider?: string];
 
 /** One person across subscriptions as the hub sends it. */
 const overall = (
@@ -86,8 +86,9 @@ const overall = (
   quota_percent: quota,
   quota_share: quotaShare,
   token_share: tokenShare,
-  subscriptions: uses.map(([subscription, used, share, estimated]) => ({
+  subscriptions: uses.map(([subscription, used, share, estimated, provider]) => ({
     subscription_id: subscription,
+    ...(provider === undefined ? {} : { provider }),
     tokens: used,
     token_share: share,
     estimated_percent: estimated,
@@ -254,8 +255,8 @@ describe('who used how much: the landing page', () => {
         0.6,
         12_950,
         [
-          [SUB, 12_000, 0.75, 30],
-          [POOL, 12_000, 0.75, 45],
+          [SUB, 12_000, 0.75, 30, 'claude'],
+          [POOL, 12_000, 0.75, 45, 'openai'],
           [OTHER, 950, 1, null],
         ],
         { sessions: 3, tokenShare: 0.7 },
@@ -319,6 +320,12 @@ describe('who used how much: the landing page', () => {
       'claude@example.com',
       'pool-team@example.com',
       'owners-own@example.com',
+    ]);
+    // each names its provider; one an older hub names none for says so
+    expect(subs.map((item) => within(item).getByTestId('subusage.people.sub.provider').textContent)).toEqual([
+      'Claude',
+      'ChatGPT',
+      'Provider not reported',
     ]);
     expect(within(subs[0]!).getByTestId('subusage.people.sub.link')).toHaveAttribute(
       'href',
@@ -788,13 +795,22 @@ describe('who used how much: the rest of the people and the subscriptions', () =
     const crowded = entry(t, {
       people: [person(t.me.id, 4, 0.4, 1), person(ADA, 3, 0.3, 1), person(OWNER, 2, 0.2, 1), person(OTHER, 1, 0.1, 1)],
     });
-    const pool = entry(t, { subscription_id: POOL, owner_id: OWNER, own: false, workspace: true });
+    const pool = entry(t, {
+      subscription_id: POOL,
+      owner_id: OWNER,
+      own: false,
+      workspace: true,
+      provider: 'openai',
+    });
     onUsage(t, () => answer('five_hour', [crowded, pool]));
     open(t, '/subscriptions/usage/all');
     await waitFor(() => expect(rows()).toHaveLength(2));
     const own = rows().find((row) => row.closest('li')!.dataset.key === SUB)!;
+    // every row names its provider (SUB-PROVIDER); an older hub names none, and the page guesses none
+    expect(within(own).getByTestId('subusage.row.provider')).toHaveTextContent(/^Provider not reported$/);
     expect(within(own).getByTestId('subusage.row.people')).toHaveTextContent(/^you 40%, .+ 30%, .+ 20%, \+1$/);
     const shared = rows().find((row) => row.closest('li')!.dataset.key === POOL)!;
+    expect(within(shared).getByTestId('subusage.row.provider')).toHaveTextContent(/^ChatGPT$/);
     await waitFor(() =>
       expect(within(shared).getByTestId('subusage.row.link')).toHaveTextContent(/^pool-team@example\.com$/),
     );

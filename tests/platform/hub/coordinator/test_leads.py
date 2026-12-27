@@ -18,6 +18,7 @@ from agent_hub.crypto.ids import uuid7
 from agent_hub.db.pool import transaction
 from agent_hub.pulls import handoff
 from agent_hub.sessions.taskstate import lock_task
+from tests.platform.hub import person_waits
 from tests.platform.hub.coordinator.test_coordinator import (
     HEAD,
     NUMBER,
@@ -95,9 +96,9 @@ def test_a_person_s_own_choice_and_a_wait_for_a_person_stay(ops: Ops) -> None:
     _off(ops, task)  # a person took the task out of the hub's hands
     assert _enrol(ops) == 0
     ops.desk.execute("UPDATE hub.task_mode SET reason = 'chooser_left' WHERE task_id = %s", task)
-    _set(ops, repo, labels=["waits-for:dev-one"])
+    person_waits.wait(ops.desk, repo_id=repo)
     assert _enrol(ops) == 0
-    _set(ops, repo, labels=["platform"])
+    person_waits.end(ops.desk, repo_id=repo)
     assert _enrol(ops) == 1  # an end nobody chose is no choice
 
 
@@ -240,7 +241,7 @@ def test_a_test_run_of_the_quick_checks_still_holds_review_1(ops: Ops) -> None:
     session pushed the other one last."""
     now = _now(ops)
     task, session = _two_pulls(ops, now)
-    ops.desk.execute("UPDATE hub.core_pull SET labels = ARRAY['waits-for:someone'] WHERE number = %s", NUMBER + 1)
+    person_waits.wait(ops.desk, number=NUMBER + 1)
     _sweep(ops, now)
     [job] = _jobs(ops)
     _post(ops, job["id"], session)
@@ -318,7 +319,7 @@ def test_a_review_of_a_job_stays_on_its_pull_request_whatever_it_reads(ops: Ops)
     the reviewed one counted as having no work, and the same review was ordered beside the running one."""
     now = _now(ops)
     task, session = _two_pulls(ops, now)
-    ops.desk.execute("UPDATE hub.core_pull SET labels = ARRAY['waits-for:someone'] WHERE number = %s", NUMBER + 1)
+    person_waits.wait(ops.desk, number=NUMBER + 1)
     for minute in (0, 1):  # the quick checks, then Review 1
         _sweep(ops, now + timedelta(minutes=minute))
         [job] = _jobs(ops)
@@ -350,7 +351,7 @@ def test_a_read_of_links_that_reached_its_bound_is_not_taken_for_complete(ops: O
     second read counted, and the pull request it reviews had no work."""
     now = _now(ops)
     task, session = _two_pulls(ops, now)
-    ops.desk.execute("UPDATE hub.core_pull SET labels = ARRAY['waits-for:someone'] WHERE number = %s", NUMBER + 1)
+    person_waits.wait(ops.desk, number=NUMBER + 1)
     for minute in (0, 1):  # the quick checks, then Review 1
         _sweep(ops, now + timedelta(minutes=minute))
         [job] = _jobs(ops)
@@ -394,7 +395,7 @@ def test_a_conflict_is_not_ordered_again_beside_the_fix_that_runs(ops: Ops, case
     now = _now(ops)
     task, session = _two_pulls(ops, now)
     [(repo,)] = ops.desk.rows("SELECT repo_id::text FROM hub.core_pull WHERE number = %s", NUMBER)
-    ops.desk.execute("UPDATE hub.core_pull SET labels = ARRAY['waits-for:someone'] WHERE number = %s", NUMBER + 1)
+    person_waits.wait(ops.desk, number=NUMBER + 1)
     ops.desk.execute("UPDATE hub.core_pull SET mergeable = 'conflict' WHERE number = %s", NUMBER)
     if case == "own_earlier_run":
         _test_run(ops, session, now - timedelta(minutes=1))  # after its push of the other one
@@ -623,15 +624,15 @@ def test_a_draft_without_a_change_is_led_from_its_first_push_on(ops: Ops) -> Non
 
 
 def test_auto_fix_keeps_the_conflicts_the_machine_gives_no_job_for(ops: Ops) -> None:
-    """Both reviews of #2620: a pull request held by its label, and a head on which the machine asked the person for a
-    reason a conflict does not end (`no_push`, `rounds`), as the task's pull request and as one of its others."""
+    """Both reviews of #2620: a pull request that waits for a person, and a head on which the machine asked the person
+    for a reason a conflict does not end (`no_push`, `rounds`), as the task's pull request and as one of its others."""
     task, _session_id = ops.session()
     repo = _pull(ops, task)
     _sweep(ops, _now(ops))
     assert _leading(ops, task, repo)
-    _set(ops, repo, labels=["waits-for:dev-one"])
+    person_waits.wait(ops.desk, repo_id=repo)
     assert not _leading(ops, task, repo)
-    _set(ops, repo, labels=["platform"])
+    person_waits.end(ops.desk, repo_id=repo)
     kept = {"repo": REPO, "number": NUMBER, "head": HEAD, "step": "asked"}
     for reason, led in (("no_push", False), ("rounds", False), ("no_verdict", True), ("checks", True)):
         own = {**kept, "order": {"reason": reason}}
@@ -688,18 +689,18 @@ def test_a_light_run_only_its_time_limit_ended_is_no_fix_job_yet(ops: Ops) -> No
 
 
 def test_auto_fix_never_orders_a_conflict_the_machine_ordered(ops: Ops) -> None:
-    """Review 1 of #2659: the label came, or the machine asked, after the conflict was ordered on this head."""
+    """Review 1 of #2659: the wait came, or the machine asked, after the conflict was ordered on this head."""
     task, _session_id = ops.session()
     repo = _pull(ops, task, mergeable="conflict")
     _sweep(ops, _now(ops))
     assert _driver(ops, task)["order"]["kind"] == "conflict"
-    _set(ops, repo, labels=["waits-for:dev-one"])
+    person_waits.wait(ops.desk, repo_id=repo)
     assert _leading(ops, task, repo)
     asked = {"repo": REPO, "number": NUMBER, "head": HEAD, "step": "asked", "conflict_given": True}
     kept = {**asked, "order": {"reason": "no_push"}}
     ops.desk.execute("UPDATE hub.task_mode SET driver_state = %s WHERE task_id = %s", Jsonb(kept), task)
     assert _leading(ops, task, repo)
-    _set(ops, repo, head_sha="d" * 40)  # another head: the label holds it, so auto-fix orders its conflict
+    _set(ops, repo, head_sha="d" * 40)  # another head: the wait holds it, so auto-fix orders its conflict
     assert not _leading(ops, task, repo)
 
 

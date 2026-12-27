@@ -36,7 +36,7 @@ It amends [ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.m
 3. Such a job is ordered again at the latest 6 hours after its delivery (`CHECKS_WAIT`), also while something still counts as work, so an operation that never ends holds it no longer.
    Three things hold it longer:
    - an open turn of the session: a session gets a job only after its turn, so the job is ordered when that turn ends;
-   - the label `waits-for:<login>`: such a pull request gets no job until the label is gone;
+   - a wait for a person the hub keeps (ADR-1517): such a pull request gets no job until that wait ends;
    - another job of the task whose turn may still run: a task has one job at a time (`store._one_job`), so the repeat waits behind it.
 4. When what the job `ask` came for is there by now - the checks ended, or the review run has a valid result - the head's steps go on without a new head.
 5. The job says that it came before.
