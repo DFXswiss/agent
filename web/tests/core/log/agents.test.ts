@@ -458,6 +458,14 @@ describe('several agents of one user (ADR-432)', () => {
     await other.batch(bob, [await beside(bob, bobBot, 1)]);
     await other.batch(bob, [await beside(bob, bobBot2, 2)]);
     expect(revokedAgents([other.state])).toEqual(new Set());
+    // an organization's credential readers leave out an admin's agent another log replaced
+    const own = await org();
+    await own.batch(alice, [await agentAdd(alice, aliceBot, 1)]);
+    const newer = await org();
+    await newer.batch(alice, [await agentAdd(alice, bobBot2, 2)]);
+    expect(credReaders([own.state], own.org).has(aliceBot.id)).toBe(true);
+    const across = credReaders([own.state, newer.state], own.org);
+    expect([across.has(alice.id), across.has(aliceBot.id)]).toEqual([true, false]);
     // removing one agent by its user revokes only that one
     await other.batch(bob, [{ type: 'remove', subject: bobBot.id }]);
     expect(other.state.activeAgents(bob.id).map((agent) => agent.id)).toEqual([bobBot2.id]);

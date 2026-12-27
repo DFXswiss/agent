@@ -126,10 +126,10 @@ function stepOf(value: Record<string, unknown>): Step | null {
   return { n, step: step as StepName, device, state, started, ended, cause };
 }
 
+/** The object of a line that begins with `{`, or null when it does not parse. */
 function objectOf(line: string): Record<string, unknown> | null {
   try {
-    const value = parseJson(utf8(line));
-    return isPlainObject(value) ? value : null;
+    return parseJson(utf8(line)) as Record<string, unknown>;
   } catch {
     return null;
   }
