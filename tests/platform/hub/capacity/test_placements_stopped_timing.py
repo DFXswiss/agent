@@ -75,28 +75,35 @@ def switches() -> Switches | None:
     return feature_switches.without(WORK_VM_ONE_CORE_ALL)
 
 
+def _estate(desk: Desk, migrated_db: HubDatabase) -> tuple[list[str], str]:
+    """The caller's running placements at the volume, on a target that is online, and their live session."""
+    scene = desk.scene
+    own = _volume(desk, migrated_db)
+    desk.online(scene.device)
+    desk.online(scene.other_device)
+    [(session,)] = desk.rows(_LIVE_SESSION, scene.device.id)
+    with seeding(desk.hub.pool) as connection:  # the test's own bulk rows, off the hub's timed pool
+        values = {"own": own, "session": session, "target": scene.other_device.id}
+        connection.execute(_LIVE_TICKETS, values)
+        connection.execute(_LIVE_PLACEMENTS, values)
+        connection.execute("ANALYZE hub.work_placement, hub.work_start")
+    quiet(migrated_db, "hub.work_placement", "hub.work_start")
+    return own, str(session)
+
+
 @pytest.mark.timing
 @pytest.mark.timeout(1200)
 def test_a_stop_and_a_resume_answer_within_100_ms_at_production_volume(
     world: World, fleet: Fleet, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     desk = Desk(org_device_scene(world))
-    scene, hub = desk.scene, desk.hub
-    own = _volume(desk, migrated_db)
-    desk.online(scene.device)
-    desk.online(scene.other_device)
-    [(session,)] = desk.rows(_LIVE_SESSION, scene.device.id)
-    with seeding(hub.pool) as connection:  # the test's own bulk rows, off the hub's timed pool
-        values = {"own": own, "session": session, "target": scene.other_device.id}
-        connection.execute(_LIVE_TICKETS, values)
-        connection.execute(_LIVE_PLACEMENTS, values)
-        connection.execute("ANALYZE hub.work_placement, hub.work_start")
-    quiet(migrated_db, "hub.work_placement", "hub.work_start")
+    hub = desk.hub
+    own, session = _estate(desk, migrated_db)
     stack = hub.app.middleware_stack
     assert stack is not None
     hub_time = HubTime(stack)
     monkeypatch.setattr(hub.app, "middleware_stack", hub_time)
-    source = fleet.client(scene.device)
+    source = fleet.client(desk.scene.device)
     figures: dict[str, list[float]] = {}
     client: dict[str, list[float]] = {}
     answers: dict[str, list[str]] = {}

@@ -85,11 +85,11 @@ def late(scene: Moves, action: str, placement: str, resumed_at: str | None) -> t
 
 def report(scene: Moves, device: Actor, placement: str, event: str, reason: str | None = None) -> Any:
     """The target's report of the newest attempt."""
-    return reported(scene, device, placement, event, attempt(scene, placement), reason)
+    return reported(scene, device, placement, event, attempt(scene, placement), reason=reason)
 
 
 def reported(
-    scene: Moves, device: Actor, placement: str, event: str, resumed_at: str | None, reason: str | None = None
+    scene: Moves, device: Actor, placement: str, event: str, resumed_at: str | None, *, reason: str | None = None
 ) -> Any:
     body = {"placement_id": placement, "event": event, "reason": reason, "resumed_at": resumed_at}
     return scene.fleet.client(device).post(REPORT, json=body)
@@ -390,7 +390,7 @@ def test_a_late_report_of_an_older_attempt_changes_nothing(scene: Moves, state: 
     before = row(scene, placement, "state, reason, kept_until, resumed_at, expires_at, ended_at")
     later(scene, 1)
     for older in (None, first):
-        assert reported(scene, scene.room, placement, event, older, "no_room").json() == {"state": "stopped"}
+        assert reported(scene, scene.room, placement, event, older, reason="no_room").json() == {"state": "stopped"}
         assert row(scene, placement, "state, reason, kept_until, resumed_at, expires_at, ended_at") == before
     assert report(scene, scene.room, placement, "alive").json() == {"state": state}
     release = {"placement_id": placement, "reason": "released"}
