@@ -26,8 +26,8 @@ first request (`at_start`, `agent_hub.jobs.runner.JobRunner.prepare`), again rig
 programs full find them made, ADR-1882). It only fills the kept checks, so a failure of it is logged and never stops the
 start; `subscriptions.prune_rotations` removes, every 5 minutes, the uploaded records no rotation of an organization's
 key can use any more (`agent_hub.subscriptions.orgowned.prune_uploads`). `subscriptions.fill_steps` is no job
-`at_start`: it begins right after the start, and the hub serves meanwhile. `subscriptions.check_newest` goes once after
-each start over the rows of the newest samples (`agent_hub.subscriptions.steps.check_newest`): a hub of an older release
+`at_start`: it begins after the start window of the jobs (`OFFSET_MAX_SECONDS`), and the hub serves meanwhile.
+`subscriptions.check_newest` goes once after each start over the rows of the newest samples (`agent_hub.subscriptions.steps.check_newest`): a hub of an older release
 that ran once more on this database, a rollback, stored samples without them, and deleted samples without their rows."""
 
 from __future__ import annotations
@@ -270,7 +270,7 @@ def prune_rotations(context: Any) -> int:
 JOBS = (
     Job("subscriptions.prune_history", float(SAMPLE_SECONDS), prune_history, initial_delay_seconds=60.0),
     Job("subscriptions.prune_steps", float(SAMPLE_SECONDS), StepSweep(), initial_delay_seconds=90.0),
-    Job("subscriptions.fill_steps", FILL_SECONDS, fill_steps, initial_delay_seconds=0.0),
+    Job("subscriptions.fill_steps", FILL_SECONDS, fill_steps, initial_delay_seconds=OFFSET_MAX_SECONDS),
     Job("subscriptions.fill_gaps", GAP_SECONDS, fill_gaps, initial_delay_seconds=GAP_SECONDS),
     # the pass at start of these two has just run, so the first one beside the requests comes after the start window
     Job(
