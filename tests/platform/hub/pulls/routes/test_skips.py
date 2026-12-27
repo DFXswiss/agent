@@ -198,6 +198,22 @@ def test_a_quote_in_a_regular_expression_opens_no_string(line: str) -> None:
     assert found(text) == [(line.count("\n") + 4, SKIP)]
 
 
+@pytest.mark.parametrize(
+    "line",
+    [
+        "await page.goto(`/login?next=/home`);",
+        "const a = b! / 2;",
+        "const a = b.return / 2;",
+        "const a = $return / 2;",
+        'const a = b.return / "/".length;',  # a property, so the `/` in the string closes nothing
+    ],
+)
+def test_a_comment_closes_no_regular_expression(line: str) -> None:
+    marker = "\nit.skip('a', () => {});\n"
+    assert found(f"{line} // see /* foo{marker}/** why */{marker}") == [(2, SKIP), (4, SKIP)]
+    assert found(f'{line} /* "why{marker}*/{marker}') == [(4, SKIP)]
+
+
 def test_the_lines_of_a_string_enclose_nothing() -> None:
     text = 'if a:\n    B = """\nx\n"""\n\n    @pytest.mark.skip\n    def test_a(): ...'
     assert found(text, PY) == []
