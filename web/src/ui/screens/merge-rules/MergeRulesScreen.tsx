@@ -400,7 +400,6 @@ export function MergeRulesAllScreen() {
       text={text}
       sorts={sorts}
       tableHead={<RuleHead />}
-      byScroll
       {...(admin &&
         read.status === 'ready' &&
         read.value.repos.length > 0 && {

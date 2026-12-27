@@ -79,7 +79,7 @@ def test_the_panel_of_a_session(tool: Tool, hub: HubFake, account: User) -> None
     assert code == 0, shown
     assert (shown["phase"], shown["vm"], shown["task_id"]) == ("none", None, task)
     assert shown["url"] == f"{hub.origin}/o/{org}/t/{task}"  # the task's page (`agent_platform.weblinks`)
-    assert shown["runtime"] == {"session_ms": 0, "task_ms": 0, "vms": 0}
+    assert shown["runtime"] == {"session_ms": 0, "task_ms": 0, "vms": 0, "partial": False}
     # the session asked for a VM: starting with the countdown, then overdue; a finished request counts no more
     request(hub, task, session, "succeeded", 30)
     add_operation(hub, task, session, "github.create_pr")
@@ -108,8 +108,17 @@ def test_the_panel_of_a_session(tool: Tool, hub: HubFake, account: User) -> None
     state_of(hub).operations[operation]["operation"]["created_at"] = "yesterday"
     known = tool.run("session", "workvm", "--session", session)[1]
     assert (known["phase"], known["vm"], known["elapsed_ms"]) == ("measured", newest, 0)
-    assert known["runtime"] == {"session_ms": 150_000, "task_ms": 160_000, "vms": 3}
+    assert known["runtime"] == {"session_ms": 150_000, "task_ms": 160_000, "vms": 3, "partial": False}
     assert "runs" not in known  # a work VM is not logged (ADR-3022)
+    # the hub lists the 1,000 work VMs measured last: beyond them the session's time is only the least it was, and a
+    # session none of them belongs to is not said to have none
+    answer["total"] |= {"workvms": 1003, "workvm_measured_ms": 9_160_000}
+    cut = tool.run("session", "workvm", "--session", session)[1]
+    assert (cut["phase"], cut["vm"]) == ("measured", newest)
+    assert cut["runtime"] == {"session_ms": 150_000, "task_ms": 9_160_000, "vms": 1003, "partial": True}
+    unlisted = add_session(hub, task, device=device)
+    left_out = tool.run("session", "workvm", "--session", unlisted)[1]
+    assert (left_out["phase"], left_out["vm"], left_out["runtime"]["partial"]) == ("unlisted", None, True)
 
 
 def test_the_chat_keeps_the_latest_run_of_a_job(tool: Tool, hub: HubFake, account: User) -> None:

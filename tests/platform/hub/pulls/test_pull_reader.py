@@ -593,7 +593,7 @@ def test_a_hold_of_a_further_installation_is_named_on_its_repositories_alone(
     monkeypatch.setattr(app, "guard_on", lambda repo: other if repo == DOCS_NAME else app.guard)
     until = FIXED_NOW.replace(microsecond=0) + timedelta(seconds=120)
     other.hold(until.timestamp())
-    other.observe(7, until.timestamp())
+    other.observe(7, until.timestamp(), now=FIXED_NOW.timestamp())
     scene.run()
     state = "SELECT reader, reader_reset_at, reconcile_seconds FROM hub.core_repo WHERE full_name = %s"
     assert scene.one(state, DOCS_NAME) == ("throttled", until, None)
@@ -887,7 +887,7 @@ AT = FIXED_NOW + timedelta(seconds=3)
 
 
 @pytest.mark.parametrize(
-    ("answer", "status", "message", "reset"),
+    ("answer", "status", "message", "remaining", "reset"),
     [
         (
             rate_refusal(
@@ -897,20 +897,22 @@ AT = FIXED_NOW + timedelta(seconds=3)
             ),
             403,
             "API rate limit exceeded for installation ID 77.",
+            0,  # the refusal's own window is the tightest live one, though it resets first
             FIXED_NOW.replace(microsecond=0) + timedelta(seconds=1800),  # GitHub names whole seconds
         ),
         (
             rate_refusal(429, "You have exceeded a secondary rate limit.", **{"retry-after": "45"}),
             429,
             "You have exceeded a secondary rate limit.",
+            4990,
             AT + timedelta(seconds=45),
         ),
-        (httpx.Response(429, headers={"x-ratelimit-remaining": "0"}), 429, None, AT + timedelta(seconds=60)),
+        (httpx.Response(429, headers={"x-ratelimit-remaining": "0"}), 429, None, 4990, AT + timedelta(seconds=60)),
     ],
     ids=["primary-403", "secondary-retry-after", "429-without-body"],
 )
 def test_a_spent_budget_is_recorded_with_githubs_words_and_the_reset(
-    scene: Scene, answer: httpx.Response, status: int, message: str | None, reset: Any
+    scene: Scene, answer: httpx.Response, status: int, *, message: str | None, remaining: int, reset: Any
 ) -> None:
     """Incident of 2026-12-15: a read GitHub refused for the rate limit was only logged. The reader now records it on
     the repository - GitHub's code, status and message, the points the guard saw remaining and the time GitHub names
@@ -919,7 +921,7 @@ def test_a_spent_budget_is_recorded_with_githubs_words_and_the_reset(
     scene.github.answers.append(answer)
     scene.reader.queue.enqueue(Key.pull(scene.repo().id, 11), "comment")
     scene.run(3)
-    assert scene.one(FAILURE, NAME) == ("rate_limited", status, message, AT, 4990, reset)
+    assert scene.one(FAILURE, NAME) == ("rate_limited", status, message, AT, remaining, reset)
     scene.run(1)
     assert scene.one("SELECT reader, reader_reset_at FROM hub.core_repo WHERE full_name = %s", NAME) == (
         "throttled",
