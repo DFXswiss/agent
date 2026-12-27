@@ -37,7 +37,7 @@ import {
 } from '../../core/release/approvalKeys';
 import { Disclosure } from '../calm/Disclosure';
 import type { SortDef } from '../calm/FullListPage';
-import { Info, InfoRow } from '../calm/Info';
+import { Info } from '../calm/Info';
 import { Overview, OverviewList } from '../calm/Overview';
 import type { RowProps } from '../lists/WindowedList';
 import { useStore } from '../hooks/useStore';
@@ -244,13 +244,8 @@ export function ApprovalKeys({
               {t(noKeyReason(found.signInUnusable))}
             </p>
           )}
-          <InfoRow
-            info={
-              <Info topic={t('release.keys.create')} testId="release.keys.create.info">
-                {t('release.keys.further.explain')}
-              </Info>
-            }
-          >
+          {/* one line that never wraps, as in `PageHead`: wrapped below it, the touch area of the (i) covers the button */}
+          <div className="flex min-w-0 items-center gap-x-1">
             <button
               type="button"
               className={PRIMARY}
@@ -260,7 +255,10 @@ export function ApprovalKeys({
             >
               {t('release.keys.create')}
             </button>
-          </InfoRow>
+            <Info topic={t('release.keys.create')} testId="release.keys.create.info">
+              {t('release.keys.further.explain')}
+            </Info>
+          </div>
           <button
             type="button"
             className={QUIET}
@@ -298,11 +296,12 @@ export function ApprovalKeys({
       )}
       {found !== null && keys.length > 0 && !listed && <OperatorDetails found={found} allTo={allTo} />}
       {keys.length > 0 && listed && (
-        <InfoRow info={<LinesInfo />}>
+        <div className="flex min-w-0 items-center gap-x-1">
           <Link className={QUIET} to={allTo} data-testid="release.keys.lines">
             {t('release.keys.lines')}
           </Link>
-        </InfoRow>
+          <LinesInfo />
+        </div>
       )}
     </div>
   );

@@ -16,42 +16,50 @@ export interface OpenStep {
   readonly attention: AttentionRow;
 }
 
-/** The steps read so far, whether the hub has more, and the hub's number of all of them. */
+/** The steps read so far, the cursor of the hub's next page (null: these are all), and the hub's number of all. */
 export interface OpenSteps {
   readonly steps: readonly OpenStep[];
-  readonly more: boolean;
+  readonly before: string | null;
   readonly total: number;
 }
 
 /** Steps per page of the full list (the hub's default). */
 export const STEPS_PAGE = 50;
 
-/** The first `pages` pages of the person's open steps, `limit` steps each. */
-export async function loadOpenSteps(context: TasksContext, pages: number, limit = STEPS_PAGE): Promise<OpenSteps> {
+/** The page of `limit` steps after `known` (none: the first one), joined to it; its tasks enter the store. A step that
+ *  moved behind the cursor meanwhile stands once, at its new place. */
+export async function loadStepsAfter(
+  context: TasksContext,
+  known: OpenSteps | null,
+  limit = STEPS_PAGE,
+): Promise<OpenSteps> {
   const { store } = context;
   const generation = store.generation;
-  const steps: OpenStep[] = [];
-  let before: string | null = null;
-  let total = 0;
-  for (let page = 0; page < pages; page += 1) {
-    const query = new URLSearchParams({ limit: String(limit), ...(before !== null && { before }) });
-    const answer = await context.client.request('GET', `/v1/me/open-steps?${query.toString()}`);
-    const valid =
-      isRecord(answer) &&
-      Array.isArray(answer.items) &&
-      answer.items.every(isItem) &&
-      (answer.next_before === null || typeof answer.next_before === 'string') &&
-      typeof answer.total === 'number';
-    if (!valid) throw new HubError('unavailable', 200);
-    steps.push(...(answer.items as OpenStep[]));
-    total = answer.total as number;
-    before = answer.next_before as string | null;
-    if (before === null) break;
-  }
-  if (store.generation === generation)
-    putTasks(
-      store,
-      steps.map((step) => step.task),
-    );
-  return { steps, more: before !== null, total };
+  const before = known?.before ?? null;
+  const query = new URLSearchParams({ limit: String(limit), ...(before !== null && { before }) });
+  const answer = await context.client.request('GET', `/v1/me/open-steps?${query.toString()}`);
+  const valid =
+    isRecord(answer) &&
+    Array.isArray(answer.items) &&
+    answer.items.every(isItem) &&
+    (answer.next_before === null || typeof answer.next_before === 'string') &&
+    typeof answer.total === 'number';
+  if (!valid) throw new HubError('unavailable', 200);
+  const items = answer.items as OpenStep[];
+  const tasks = items.map((step) => step.task);
+  if (store.generation === generation) putTasks(store, tasks);
+  const read = new Set(tasks.map((task) => task.task_id));
+  return {
+    steps: [...(known?.steps ?? []).filter((step) => !read.has(step.task.task_id)), ...items],
+    before: answer.next_before as string | null,
+    total: answer.total as number,
+  };
+}
+
+/** The first `pages` pages of the person's open steps, `limit` steps each. */
+export async function loadOpenSteps(context: TasksContext, pages: number, limit = STEPS_PAGE): Promise<OpenSteps> {
+  let found = await loadStepsAfter(context, null, limit);
+  for (let page = 1; page < pages && found.before !== null; page += 1)
+    found = await loadStepsAfter(context, found, limit);
+  return found;
 }
