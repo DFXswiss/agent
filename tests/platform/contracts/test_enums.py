@@ -661,6 +661,9 @@ ADR1516_AUDIT = "org.pull_overview"
 overview."""
 ADR2813_AUDIT = "org.unique_name"
 """ADR-2813 (contracts/changes/ADR-2813.md): an admin set, changed or removed the organization's unique name."""
+MERGE_RULES_AUDIT = "org.merge_rule"
+"""ADR-1153, amendment of 2026-12-26 (contracts/changes/ADR-1153-merge-rules.md): an admin changed when the hub merges
+the pull requests of a repository into a base."""
 PR_AGE_RESPONSIBLE_AUDIT = "pr.assignee"
 """contracts/changes/PR-AGE-RESPONSIBLE.md: a member set the responsible person of a pull-request link."""
 PR_LINK_PULLS_AUDIT = "pr.named"
@@ -745,6 +748,9 @@ INDEX.json."""
 CI_START_AUDIT = "pr.ci_start"
 """A member asked for a start of heavy checks, the hub refused it, or the CI controller ended it
 (pull-request-records.md, "The comments end", contracts/changes/CI-START.md); the reads come from INDEX.json."""
+WORKFLOW_RUN_AUDIT = "pr.workflow_run"
+"""A step of a user's start or re-run of a permitted workflow (contracts/changes/WORKFLOW-RUNS.md); the reads come from
+INDEX.json."""
 ADR2852_AUDIT = "measuring_run.start measuring_run.stop measuring_setting.set"
 """An admin of the organization started or stopped a measuring run of develop by hand or set its task (ADR-2852,
 contracts/changes/ADR-2852.md); the read comes from INDEX.json."""

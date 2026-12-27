@@ -676,6 +676,7 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "core_pull_ignore": ("entity", "one per core pull request a person ignores, an ended one kept (E-66)"),
         "core_pull_overview": ("entity", "at most one per org: its repositories of the open pull request overview"),
+        "core_merge_rule": ("entity", "at most 100 per org: when the hub merges, one per repository and base"),
         "core_pull_stage": ("entity", "one per merged core pull request and later branch of its flow (TASK-GLANCE)"),
         "core_pull_revert": ("record", "one per core pull request and the pull request that reverted it, append-only"),
         "release_todos_due": (
@@ -867,6 +868,10 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "ci_start": (
             "entity",
             "one per start of heavy checks a member asked for, at most one open per pull request head",
+        ),
+        "workflow_run_request": (
+            "entity",
+            "one per start or re-run of a workflow a user asked for, at most one open heavy one per branch",
         ),
         "merge_operation": (
             "record",

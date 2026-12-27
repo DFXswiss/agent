@@ -15,11 +15,22 @@ from agent_hub import features
 from agent_hub.crypto.encoding import format_time
 from agent_hub.features import Switches
 from agent_hub.pulls import device_reviews, store
+from tests.platform.hub.automerge.support import merge_rule
 from tests.platform.hub.contexts.support import NOT_CONTRACT, error
-from tests.platform.hub.contexts.test_core_pull_task import SHA, CoreOrg, core_org, fresh_budget, ops, pull_row, repo
+from tests.platform.hub.contexts.test_core_pull_task import (
+    SHA,
+    CoreOrg,
+    core_org,
+    fresh_budget,
+    link,
+    ops,
+    pull_row,
+    repo,
+)
 from tests.platform.hub.contexts.test_pr_involvement import REPO
 from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.orgs.support import new_id
+from tests.platform.hub.pulls.routes.support import Seed
 from tests.platform.hub.tasks.support import audit_rows
 
 __all__ = ["core_org", "fresh_budget", "ops"]  # the fixtures of the module they come from
@@ -167,6 +178,39 @@ def test_the_records_of_the_head_decide(ops: Ops, core_org: CoreOrg) -> None:
     assert error(client.get(path(number=None))) == (200, found)
     # the pull request the hub does not keep
     assert error(client.get(path(number=8)))[1] == {**nothing, "pull": None}
+
+
+def test_a_device_asks_whether_review_2_follows_the_merge_of_the_pull_request(ops: Ops, core_org: CoreOrg) -> None:
+    """`follows=1` (ADR-1153, amendment of 2026-12-26): the setting of the pull request's repository and base as it is
+    now, only for its current head and only while the hub merges by itself; a rule for admins holds for the pull
+    request of an admin's task alone. Without the query the answer is the one of before."""
+    client = ops.fleet.client(ops.device)
+    repo_id = repo(ops, REPO.lower())
+    pull_row(ops, repo_id, NUMBER, "01a2a474 - Records decide")
+    core_org(ops.scene.org)
+
+    def follows(head: str = SHA, number: int = NUMBER) -> Any:
+        return error(client.get(path(head, number) + "&follows=1"))[1]["review2_follows"]
+
+    assert follows() is False  # no rule: both reviews hold
+    merge_rule(ops.desk, REPO, base="next")
+    assert follows() is False  # a rule of another base
+    merge_rule(ops.desk, REPO)
+    assert follows() is True
+    assert follows(EARLIER) is False  # another head than the current one
+    assert follows(number=8) is False  # no such pull request
+    assert "review2_follows" not in error(client.get(path()))[1]
+    merge_rule(ops.desk, REPO, pulls_of="admins")
+    assert follows() is False  # nobody's task created it
+    task = Seed(ops.hub.pool, ops.scene.org, ops.hub.clock()).task(ops.desk.wg, str(ops.scene.admin.id))
+    link(ops, repo_id, NUMBER, task, role="created", at=0)
+    assert follows() is True
+    state = ops.hub.app.state
+    on = state.hub.config.features.on - {features.HUB_SELF_MERGE}
+    state.hub = replace(
+        state.hub, config=replace(state.hub.config, features=Switches(state.hub.config.features.environment, on))
+    )
+    assert follows() is False
 
 
 def test_a_review_2_of_another_model_does_not_count(

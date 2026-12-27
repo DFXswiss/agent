@@ -1,7 +1,7 @@
 """The sections `limits` and `remote_children` of `GET /v1/device/state` (ADR-088 section 2, ADR-631 section 7;
 extension point `<area>/device_state.py:SECTION`).
 
-- `limits`: `{"api": 15,"subagent_max_depth", "subagent_max_running", "subagent_max_total",
+- `limits`: `{"api": 16,"subagent_max_depth", "subagent_max_running", "subagent_max_total",
   "subagent_max_runtime_seconds", "subagent_max_task_live" (optional), "subagent_max_device_waiting" (optional),
   "release_bases", "release_heads"}` - the release branches the runner measures a `github.merge` and an auto-merge
   candidate against (`agent_hub.operations.releases`) and the subagent limits of this hub (`AGENT_HUB_SUBAGENT_*`, as
@@ -23,9 +23,12 @@ extension point `<area>/device_state.py:SECTION`).
   no section (an older hub) does no local pre-check and shows the limits as unknown.
   `pull_records_all_repositories` is the hub's switch of that name, which states the session rules as well.
   `hub_self_merge` is the hub's switch of that name (the hub merges by itself, docs/pull-request-lifecycle.md), which
-  states the session rules as well; `review2_after` names, only while it is on, the repositories and bases whose
-  Review 2 follows the merge (`agent_hub.automerge.selfmerge.REVIEW2_AFTER`; empty while it is off), so the device's
-  approval gate holds no merge there for a missing Review 2 (`agent_runner.github.review_records.follows`).
+  states the session rules as well; `review2_after` names, only while it is on and only to a device of the core
+  organization, the repositories and bases whose Review 2 follows the merge of every pull request by that
+  organization's setting as it is now (`agent_hub.automerge.mergerules.for_all`; empty while it is off), so the device's
+  approval gate holds no merge there for a missing Review 2 (`agent_runner.github.review_records.follows`). A rule for
+  the pull requests of admins alone is not in it: the gate asks per pull request (`agent_hub.pulls.device_reviews`,
+  API 16).
   `pull_records_outside_hub` is the hub's switch of that name (the hub's own light checks, Ready and merge outside the
   core repositories, `agent_hub.records.outside_read.acting`), which states the session rules as well.
 - `remote_children`: the children of the device's sessions that the hub placed on another device
@@ -44,7 +47,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
-from agent_hub.automerge import selfmerge
+from agent_hub.automerge import mergerules
 from agent_hub.db.kept import Read
 from agent_hub.device.features import SUBAGENT_RETRY
 from agent_hub.device.state import OMIT, Section, StateRequest
@@ -61,7 +64,7 @@ from agent_hub.features import (
 from agent_hub.operations import releases, remote
 from agent_hub.records import kinds
 
-API = 15
+API = 16
 """1: the limits (ADR-088); 2: the hub also takes `label_ci` in a registration and refuses the types that set labels
 without it (ADR-983, `agent_hub.operations.labels`); 3: the hub also takes `review_once` in a registration and refuses
 the types that can write a review comment without it, only from a device that announced `review.once` (ADR-1145 as
@@ -99,13 +102,32 @@ on, answers `decides` and refuses the visual review comment (docs/platform/pull-
 review confirms, and stores it with the review record (docs/platform/pull-request-records.md, "Shapes"); 15: the hub
 takes `pull.note` and `pull.note_list` with `pull_note` (`agent_hub.records.notes`), and `plain_comment` in a
 registration of `github.comment`, which it refuses with `note_instead` on a pull request of a listed coordinated core
-repository (ADR-2925)."""
+repository (ADR-2925); 16: the hub also takes the query `follows` of
+`GET /v1/device/core-reviews/{owner}/{name}/{head}` and answers `review2_follows` to it (ADR-1153, amendment of
+2026-12-26)."""
 
 
-def _self_merge(on: bool) -> dict[str, Any]:
-    """`hub_self_merge` and `review2_after` of `limits` (module docstring): the pairs only while the switch is on."""
-    pairs = sorted(selfmerge.REVIEW2_AFTER) if on else []
-    return {"hub_self_merge": on, "review2_after": [{"repo": repo, "base": base} for repo, base in pairs]}
+def _rules_org(request: StateRequest) -> str | None:
+    """The core organization while `review2_after` names its rules: the switch is on and the device belongs to it."""
+    org = request.config.core_repos_org if request.config.features.enabled(HUB_SELF_MERGE) else None
+    return None if org is None or request.view.org(org) is None else org
+
+
+def _ahead(request: StateRequest) -> tuple[Read, ...]:
+    """The read of `review2_after`, sent with those of the other areas, only where it is asked."""
+    org = _rules_org(request)
+    return () if org is None else (mergerules.for_all_read(org),)
+
+
+def _self_merge(request: StateRequest) -> dict[str, Any]:
+    """`hub_self_merge` and `review2_after` of `limits` (module docstring): the pairs only while the switch is on, one
+    statement by the key of the organization, which `_ahead` names."""
+    org = _rules_org(request)
+    pairs = [] if org is None else mergerules.for_all(request.connection, org)
+    return {
+        "hub_self_merge": request.config.features.enabled(HUB_SELF_MERGE),
+        "review2_after": [{"repo": repo, "base": base} for repo, base in pairs],
+    }
 
 
 def provide(request: StateRequest) -> Mapping[str, Any]:
@@ -133,7 +155,7 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
             # the records of the pull requests outside the core repositories (`agent_hub.records.outside`)
             "pull_records_all_repositories": request.config.features.enabled(PULL_RECORDS_ALL_REPOSITORIES),
             # the hub merges by itself (`agent_hub.automerge.selfmerge`): the rules' switch and where Review 2 follows
-            **_self_merge(request.config.features.enabled(HUB_SELF_MERGE)),
+            **_self_merge(request),
             # the hub's own light checks, Ready and merge outside the core repositories (`records.outside_read`)
             "pull_records_outside_hub": request.config.features.enabled(PULL_RECORDS_OUTSIDE_HUB),
         },
@@ -148,4 +170,4 @@ def lists(request: StateRequest) -> tuple[Read, ...]:
     return remote.listing_read(request.device_id, request.now), remote.refused_read(request.device_id)
 
 
-SECTION = Section(("limits", "remote_children", "refused_children"), provide, lists)
+SECTION = Section(("limits", "remote_children", "refused_children"), provide, lists, _ahead)

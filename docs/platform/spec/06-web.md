@@ -273,7 +273,7 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
   - Screen: the merged pull requests of the workgroup whose reviews or fixes are pending, with search (§5.6, ADR-1153 decision 8)
   - Right: wg:read (fix: wg:write)
 - Route: `/o/:org/w/:wg/pulls/release-keys`
-  - Screen: every key the person can approve a production release with, the sign-in passkeys first, each with its kind, fingerprint and allowed-signers line, with search (§5.6, ADR-1821 section 2); "Use key {n} for approvals" chooses the key the approval pages offer first
+  - Screen: every key the person can approve a production release with, the sign-in passkeys first, each with its kind, fingerprint and allowed-signers line, with search and two orders (§5.6, ADR-1821 section 2); "Use this key for approvals" chooses the key the approval pages offer first
   - Right: wg:read (the keys are the person's own, `GET /v1/me/approval-passkeys`)
 - Route: `/o/:org/pulls/all`, `/o/:org/pulls/people` and `/o/:org/pulls/obligations`
   - Screen: none: the default workgroup's addresses of before are replaced by the same page of the default workgroup (`/o/:org/w/:wg/pulls/all`, `/people`, `/obligations`), query and fragment kept (ADR-1516 section 6)
@@ -438,6 +438,9 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
   - Right: org:member (edit: admin)
 - Route: `/o/:org/settings/pull-overview`
   - Screen: the organization's list of repositories of the open pull request overview, one `owner/name` per line (ADR-1516 section 1)
+  - Right: org:member (edit: admin)
+- Route: `/o/:org/settings/merge-rules`, `…/all`
+  - Screen: when the hub merges, per repository and target branch: the first ten stored rules, and the full list (`FullListPage`, list `merge-rules`) with, for an admin, the form that sets one rule (ADR-1153, amendment of 2026-12-26)
   - Right: org:member (edit: admin)
 - Route: `/o/:org/milestones`, `…/all`, `…/new`, `…/:milestone`, `…/:milestone/edit`, `…/:milestone/prs`, `…/:milestone/tasks`, `…/:milestone/items`
   - Screen: milestones: the overview, the full list, the form, one milestone and the full lists of its three sections (ADR-1049 §9; hidden while the feature `milestones` is off)
@@ -1835,8 +1838,7 @@ One quiet control, "Situation"
 (`?situation=`, below), then the ten tasks with the newest activity and "Show all {n}" with the hub's total.
 With a situation chosen, the page shows the whole list of that situation in their place: the shared windowed list, without
 first ten entries and without "Show all".
-Present state: its "Load more" reads the hub's next page.
-Target (§12.3c C4): the next page comes by itself while scrolling.
+Its next page comes by itself while scrolling (§12.4).
 An address of the landing page that names a saved
 view, the grouping by responsible person or "My tasks" (`?view=`, `?group=person`, `?mine=`) opens the full list, so
 older links keep working.
@@ -1844,7 +1846,7 @@ older links keep working.
 **While the feature `start_net_free` is on** ([ADR-1189](../adr/1189-start-page-net-free.md) §5 and §6), whose start page lists no task, the landing page also holds what only the start page offered:
 
 - the badge of the tasks that wait for a decision of the user (`needs_decision_mine`, `shell.badge.attention`) on the navigation entry "Tasks" in the sidebar, on the icon rail and in the phone's bottom bar; "Home" keeps the red count of its card "Waiting for you";
-- below the list, `tasks.start-views`, which shows no situation: the numbers of the situations and the links to their sub-pages have their one place on the start page (§4.0, rule E-61);
+- above the list, because it reads on while scrolling and nothing stands below it, `tasks.start-views`, which shows no situation: the numbers of the situations and the links to their sub-pages have their one place on the start page (§4.0, rule E-61);
 - the link "By person" (`tasks.people`) to the sub-page `/o/:org/people`;
 - for a user who may write a workgroup, the closed control "Process analysis" (`tasks.org-analysis`) with "Optimize processes" of scope `org` (§4.0b), what it is behind the i symbol beside its label (C15);
 - for a user who may write no workgroup, in its place the note of the situation view (`home.read-only`);
@@ -3557,7 +3559,7 @@ Every frame `pulls` of the org reads the pages again; the pages compute no figur
   The hub sends the same frame when it writes a closed task's link from its own reader (ADR-608 amendment of 2026-12-22); the row takes it like any other.
   This holds also over an older answer of the hub's row: a kept state of another `checked_at`, from the frame or a reloaded list, wins over the answer (`supersede`), and the row reads anew only as above.
 - **Fix conflicts** (users with `task:write`, only for a conflict in the same repository) posts the fixed platform
-  instruction v2 without its reason line (ADR-1088 section 9: `core/pulls/instruction.ts`, one text with the hub's
+  instruction v3 without its reason line (ADR-1088 section 9: `core/pulls/instruction.ts`, one text with the hub's
   `agent_hub/autofix/instruction.py` and the tool's `agent_runner/github/fix_instruction.py`, kept equal by
   `tests/platform/test_fix_instruction_twins.py`) as an ordinary prompt to the linked task (`POST /v1/tasks/{task}/prompts`), so the task's own conversation resumes (ADR-072).
   After the send it
@@ -3677,13 +3679,19 @@ Every frame `pulls` of the org reads the pages again; the pages compute no figur
   The rows stand in the order "needs action first": a kept conflict, then past the bound, a stopped auto-merge, a link without a known state, the clean ones and the ended ones, the hub's order (newest first) within each; the order reads only the hub's fields, so it never moves while the rows read their state.
   "Merged, reviews or fixes pending" stands below the list and leads to the sub-page `.../pulls/obligations` (ADR-1153 decision 8): a merged pull request is no open one, so the open list never holds it, and that sub-page reads the hub's own list of the links whose merge obligation is open (`GET …/pr-links?state=obligation`).
   That sub-page shows each row with its words "Merged, review pending" or "Merged, fix pending" and a search over `owner/name#n`; further pages come while scrolling.
-  The approval keys of a production release stand in the dialog of the card "Production release" and in the release pull request (ADR-1821 section 2): "Details for an operator" shows the first ten, the sign-in passkeys first; these pages and the approval page of a deploy request read no more than ten (`limit=10`) and take the number of all from the hub's `total`.
-  With more than ten keys, "Show all {n}" leads to the sub-page `.../pulls/release-keys` (`ReleaseKeysScreen`, list `release.keys`, C3/C4) with every key and a search over number and fingerprint.
+  The approval keys of a production release stand in the dialog of the card "Production release" and in the release pull request (ADR-1821 section 2): "Details for an operator" shows the first ten, the sign-in passkeys first; these pages and the approval page of a deploy request read no more than ten (`limit=10`).
+  While the hub has a further page, "Show all" without a number leads to the sub-page `.../pulls/release-keys` (`ReleaseKeysScreen`, list `release.keys`, C3/C4); the hub names no number of all keys, which would cost work that grows with them (03-api.md section 4.1b).
+  That sub-page and the one of a deploy request show every key with a search over the fingerprint and the orders "Sign-in passkeys first" (the hub's order) and "By fingerprint" (`?sort=fingerprint`).
+  A key is named by its kind and its fingerprint on every page, never by a number: the order follows the last use of a passkey, so a number would change.
   The hub stores no fingerprint, so the browser computes and searches it and needs every key: the page reads them one page of 100 after the other, the exception of §12.4 for a list the hub cannot search; one page holds the keys of nearly every person.
-  What an operator does with a line stands behind the (i) of "Details for an operator" and of that sub-page's heading (C15).
-  Its quiet button "Use key {n} for approvals" on each row chooses that key: the release section and the approval page of a deploy request then read with `first=<credential ID>` and offer it before the others, so a key beyond the first ten approves as well.
-  The choice and the key's number in the full list are kept in the memory of the tab only and end with a reload or the sign-out (`core/store/slices/approvalKey.ts`); the way back leads to the page the person came from when the link carried it.
-  On the approval page of a deploy request the same link leads to that page's own sub-page `/deploy/:target/:request/keys`, which shows the allowed-signers line of every key as well and signs with any of them; a key that signs there is the chosen one from then on.
+  While a further page follows, this list and that of the deploy request say how many keys they have read so far; without a key that can approve, both say why with the sentence of the approval pages.
+  What an operator does with a line stands behind the (i) of "Details for an operator", of that sub-page's heading and, on the approval page of a deploy request, beside its link "Show the allowlist lines of your keys" (C15).
+  Its quiet button "Use this key for approvals" on each row chooses that key: the release section and the approval page of a deploy request then read with `first=<credential ID>` and offer it before the others, so a key beyond the first ten approves as well.
+  While the person has more than one key, the release section names the key its button asks for, for the first approval and for "Approve again" alike, and links the button to that name (`aria-describedby`), as the approval page of a deploy request does; it offers "Use another key" only while there is another one to approve with.
+  The choice is kept in the memory of the tab only and ends with a reload or the sign-out (`core/store/slices/approvalKey.ts`); the way back leads to the page the person came from when the link carried it.
+  On the approval page of a deploy request the same link leads to that page's own sub-page `/deploy/:target/:request/keys`, which shows the allowed-signers line of every key as well and signs with any of them.
+  A key that signs there is the chosen one once the mailbox holds its signature; a cancelled, refused or failed step leaves the earlier choice as it is.
+  That approval page lists each key once: its "Approval keys" links to the sub-page for the allowed-signers lines instead of listing the keys again.
   "Who worked on a pull request?" stands below the list, closed until asked for (C6).
   While the workgroup is being unlocked for the user (ADR-058 §2) both pages show that line in place of the list and offer no "Link a pull request", because a link is sealed with the key of the current epoch.
   The full list `.../pulls/all` is the sub-page shell (`FullListPage`) with the same rows, a search over `owner/name#n`, four filters and three orders; further pages come while scrolling.
@@ -3834,7 +3842,7 @@ Every frame `pulls` of the org reads the pages again; the pages compute no figur
   Only an organization that links or names the pull request says that its read failed.
   Each note shows its class, its head, a link to its author's task, its time and its text; a text longer than its first line, or than 280 characters, shows its beginning and folds the whole.
   The card reads and shows the newest five (C2: the page holds other sections too); with more, "Show all {n}" with the hub's total ("Show all, more than 1,000 notes" beyond the 1000 the hub counts) leads to the list page `/github/:owner/:repo/pull/:number/notes/:org` (`ui/records/PullNotesAll.tsx`).
-  That page lists every note in the shared sub-page shell (list `pulls.notes`), 20 a page from the hub (`limit`, `before`) while scrolling (the form `byScroll` of the shared list), newest or oldest first, filtered by class and searched by text, class, head and task number.
+  That page lists every note in the shared sub-page shell (list `pulls.notes`), 20 a page from the hub (`limit`, `before`) while scrolling, newest or oldest first, filtered by class and searched by text, class, head and task number.
   The texts are sealed and the hub filters no notes, so "oldest first" reads every further page by itself, one at a time, and a search or the filter goes on while scrolling; both say how many notes are read (§12.4).
   A further page that fails keeps the notes read so far and says so at their end with "Try again".
   The text is the `operation.params` event with `ref` = the note's ID of the author's workgroup, read by that reference and opened in the browser; one of a workgroup the person does not read, or that does not open, is said in words.
@@ -3849,6 +3857,7 @@ Every frame `pulls` of the org reads the pages again; the pages compute no figur
   The page of every pull request asks each organization of the user for them with `GET /v1/orgs/{org}/release-reviews`, whether a task links the pull request or not: the automation opens a release without a task, and only this answer says that it is one.
   An organization that answers `404` shows nothing and is not asked again until the page is opened anew, and several that keep the release are told apart by their name.
   The hub derives each state for exactly the present head: not started, running, passed, not passed, not finished, or outdated (a result exists only for an older head); the page counts nothing itself and refuses an answer of another form as a whole.
+  The result may be of a review another release pull request with the same head has; its task and its report are linked all the same.
   A row shows the state in words with its ring, the number of blocking findings, the time, the older head of an outdated result, and the links to the task and the report; a finding itself is never shown.
   The link to the report is the line `Report: <URL>` of the record's sealed text (`core/records/sealed.ts` `readReleaseTexts`), only for a GitHub address and only for a user whose browser opens that text; otherwise the row has no such link.
   The button stands only where the hub offers the start (a live release grant, a state that can start, a workgroup to start in, and a known commit of `main`).
@@ -3891,7 +3900,7 @@ Every frame `pulls` of the org reads the pages again; the pages compute no figur
   What holds a release stands in plain words (`holds.tsx`), one line per kind and all items of the gate in one, each number a link to its rows on the branch the release is judged on; an item of the gate the client does not know is shown with its name and state.
   From 1181 px two cards stand side by side, below one under the other; a single card takes the whole width.
 - Lists: `/github/:owner/tests`, `/github/:owner/endpoints` and `/github/:owner/ignored` in the shared sub-page shell (list `github-owner.entries`), filtered by the hub by repository (`?repo=`), state (`?state=`) and branch (`?branch=`), 100 a page while scrolling (§12.4).
-  They take the form `byScroll` of the shared list: no control brings rows, and a failed read of a further page keeps the rows and says so at their end with "Try again".
+  No control brings rows (§12.4), and a failed read of a further page keeps the rows and says so at their end with "Try again".
   A live frame reads as many rows again as are shown; one read is under way at a time, and a frame or a further page asked for meanwhile comes after or with it.
   A failed read keeps the rows and says so above them with "Read again"; when only a page after the rows shown fails, the rows read before it still count and the end of the list says it.
   On the overview the last page of the organization stays in the same way, with a notice that names the organization directly above its figures; the notice of an organization without a page stands above all.
@@ -4054,8 +4063,9 @@ Both pages are calm pages (ADR-796): a landing page (the newest ten conversation
   Target (§12.3c C3): a page that shows anything else as well reads at most ten members and the hub's total, and only the list page reads larger pages.
 - Hub paging (ADR-086 §2, `core/org/pages.ts`), present state: the open invitations (§7.1, §7.3), the devices (§7.3), the platform
   candidates (§7.3) and the platform invitations (§7.4) read the hub's list page by page (`before`/`limit`; 100 rows,
-  devices 200) – the first page, the next one only with the list's "Load more" (also when a page holds no row the
-  verified log keeps open).
+  devices 200) – the first page, the next one only with the control "Load more" below the list (also when a page holds no
+  row the verified log keeps open).
+  That control is an open place of the rule of §12.3c and no form of its own: each of these lists stands in the lists of open places (`web/tests/scripts/ten-entries/`), and the control goes when its area is brought to the rule.
   Target (§12.3c C3, C4): on a page that shows anything else as well each of these lists asks the hub for at most ten rows and the total; only its list page reads pages of 100 or 200 rows, the next one while scrolling.
   A re-read (log change, creation, revocation, the device presence poll) reads the loaded
   range again: the same number of pages from the newest one.
@@ -7121,6 +7131,8 @@ list then reads the further pages by itself, one request at a time, and says how
 A search in sealed texts goes on by itself while scrolling, in bounded steps, and says how far it has searched (§5.1a).
 This is the one way for the whole client: there are no numbered pages and no control such as "4 812 more entries – show",
 "Load more", "Load all" or "Search further"; "Jump to the newest" stays, because it leads back and brings no further entries.
+Until its area is brought to the rule, a list with other content below it names the form `byHand`: it moves and loads only on its buttons, so what stands below stays in place and in reach.
+Each such place stands as `form` in the lists of open places (`web/tests/scripts/ten-entries/`), which only shrink; the form goes with the last one, and no new list uses it.
 A page is shown when it arrives – its rows may land anywhere in the list (a chat ordered by time is paged by scope seq;
 rows of one millisecond), so the window is always taken from the rows actually shown, never from an index of the page.
 While a page is read the list says so at its end; a failed read shows its error there with "Try again" (at least
