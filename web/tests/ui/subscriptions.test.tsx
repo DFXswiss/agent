@@ -8,6 +8,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { formatClock, localTimeZone } from '../../src/core/i18n/format';
 import { HubError } from '../../src/core/net/signedFetch';
+import { notificationTarget } from '../../src/core/notifications/text';
 import { setPhase } from '../../src/core/store/slices/session';
 import { ed25519KeyPair } from '../../src/core/crypto/keys';
 import { Secret } from '../../src/core/crypto/secret';

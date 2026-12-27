@@ -11,6 +11,7 @@ import { HubError } from '../../src/core/net/signedFetch';
 import { setConfig } from '../../src/core/store/slices/config';
 import { CredentialsSection } from '../../src/ui/settings/sections/credentials';
 import { credWorld, type CredWorld, seed } from '../core/credentials/world';
+import { ownedEntry } from './addresses-world';
 import { mount } from './chat-world';
 
 const KEY = 'test-program-key-not-real-0002';
@@ -181,9 +182,12 @@ describe('the second agent program’s subscription login', () => {
     expect(input).toHaveValue(TOKEN);
   });
 
-  it('lists a login stored without expiry with no expiry element', async () => {
+  it('lists a login stored without expiry with no expiry element, by the address the hub holds for it', async () => {
     const t = await programWorld();
-    await seed(t, 'openai_subscription', { token: TOKEN });
+    const { header } = await seed(t, 'openai_subscription', { token: NAMELESS });
+    const { id } = header as { id: string };
+    const held = await ownedEntry(t.me.id, t.credKey, id, 'stored@example.com', { kind: 'openai_subscription' });
+    t.client.on('GET /v1/me/subscriptions', () => ({ subscriptions: [], own_addresses: [held] }));
     t.client.on('GET /v1/me/devices', () => ({ devices: [] }));
     setConfig(t.store, { models: {}, defaults: {}, features: { multi_agent: false } } as unknown as PlatformConfig);
     mount(t, [{ path: '/settings', element: <CredentialsSection /> }], '/settings');
@@ -192,10 +196,11 @@ describe('the second agent program’s subscription login', () => {
     expect(screen.getByTestId('credentials.item.openai_subscription.delete')).toBeVisible();
     expect(screen.queryByTestId('credentials.item.openai_subscription.expiry')).toBeNull();
     expect(item.querySelector('[role="alert"]')).toBeNull();
-    // named like every subscription: by its provider, with the account, or that its address is unknown
+    // named like every subscription: by its provider, with the account - here the address the hub holds sealed for the
+    // owner, since the record names none (ADR-1892 section 6e)
     expect(item).toHaveTextContent('ChatGPT subscription');
-    expect(item).toHaveTextContent('Account: e-mail unknown');
-    noSecrets();
+    expect(item).toHaveTextContent('stored@example.com');
+    expect(document.body.innerHTML).not.toContain(NAMELESS);
   });
 
   it('marks an expired login and deletes it like every record', async () => {

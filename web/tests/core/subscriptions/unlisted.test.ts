@@ -44,8 +44,10 @@ describe('the login of a subscription no list holds', () => {
     // the hub names the own login of the second program by its kind only
     const record = await storedRecord(t, 'openai_subscription', programBody(), { id: MINE });
     t.client.on('GET /v1/me/credentials/openai_subscription', () => ({ record }));
-    const program = await unlistedLogin(t.context, MINE);
-    expect(program).toMatchObject({ kind: 'page', path: expect.stringMatching(/^\/subscriptions\/access/) as string });
+    expect(await unlistedLogin(t.context, MINE)).toEqual({
+      kind: 'page',
+      path: '/subscriptions/access?renew=openai#settings-credentials',
+    });
     // any other ID is gone, or not the reader's to log in
     expect(await unlistedLogin(t.context, SEAT)).toBeNull();
   });

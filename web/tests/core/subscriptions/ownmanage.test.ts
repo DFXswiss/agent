@@ -23,6 +23,7 @@ const LOGIN = {
   kind: 'oauth_login',
   email: 'own@example.com',
 };
+const LOGGED_OUT = { relogin: 'logged_out', name: 'Mine', note: 'a note', email: 'own@example.com' };
 const AT = Date.parse(TS);
 
 /** The world with the switch `multi_agent`, and the own login `content` (none without one). */
@@ -167,14 +168,8 @@ describe('the own subscriptions of both providers in one list', () => {
 
   it.each([
     { slow: 'claude', route: LIST, first: [[PROGRAM, 'logged_in']] },
-    {
-      slow: 'openai',
-      route: SUMMARY,
-      first: [
-        [A, 'logged_in'],
-        [PROGRAM, 'unchecked'],
-      ],
-    },
+    // before the summary is read nobody knows whether the login may be listed: no part has it
+    { slow: 'openai', route: SUMMARY, first: [[A, 'logged_in']] },
   ])('shows what is read while the answer for $slow is still to come', async ({ slow, route, first }) => {
     const { t, hub } = await own(LOGIN);
     await hub.add(A, body());
@@ -183,7 +178,10 @@ describe('the own subscriptions of both providers in one list', () => {
     t.client.on(route, late.route);
     const { seen, reading, last } = parts();
     const read = loadOwnManaged(t.context, reading);
-    await vi.waitFor(() => expect(last()).toEqual(first));
+    await vi.waitFor(() => {
+      expect(t.client.of(SUMMARY)).toHaveLength(1);
+      expect(last()).toEqual(first);
+    });
     expect(seen.every((part) => !part.whole && part.failed === null)).toBe(true);
     late.release();
     const found = await read;
@@ -214,12 +212,15 @@ describe('the own subscriptions of both providers in one list', () => {
 });
 
 describe('the state of the own ChatGPT login', () => {
-  it('is "not logged in" without a token, and asks the hub for nothing', async () => {
-    const { t, load } = await own({ relogin: 'logged_out', name: 'Mine', note: 'a note', email: 'own@example.com' });
-    expect(await load()).toMatchObject([
-      { status: 'not_logged_in', code: null, name: 'Mine', note: 'a note', email: 'own@example.com', reading: null },
-    ]);
-    expect(t.client.of(SUMMARY)).toHaveLength(0);
+  it('is "not logged in" without a token, whatever the summary names of it and also when it fails', async () => {
+    const { t, named, load } = await own(LOGGED_OUT);
+    const row = { status: 'not_logged_in', code: null, name: 'Mine', note: 'a note', email: 'own@example.com' };
+    named({ cause: 'token_refused', blocker: 'manual', since: TS }, { measured_at: iso(AT) });
+    expect(await load()).toMatchObject([{ ...row, reading: { measuredAt: iso(AT) }, failure: null }]);
+    named(null, { failure: { cause: 'no_login', at: iso(AT) } });
+    expect(await load()).toMatchObject([{ ...row, reading: null, failure: { cause: 'no_login', at: AT } }]);
+    t.client.on(SUMMARY, unavailable);
+    expect(await load()).toMatchObject([{ ...row, reading: null, failure: null }]);
   });
 
   it.each([
@@ -250,10 +251,19 @@ describe('the state of the own ChatGPT login', () => {
     expect((await load())[0]!.failure).toEqual({ cause: 'provider_error', at: AT });
   });
 
-  it('is "logged in" for a stored login the summary does not name yet', async () => {
-    const { t, load } = await own(LOGIN);
+  it.each([
+    { record: 'a login', content: LOGIN, status: 'logged_in' },
+    { record: 'a record without a token', content: LOGGED_OUT, status: 'not_logged_in' },
+    { record: 'a record that does not verify', content: { token: 7 }, status: 'unverifiable' },
+  ])('is in no list, nor a part of one, until the summary names it: $record', async ({ content, status }) => {
+    const { t, named } = await own(content);
+    // its first measurement has no outcome yet (ADR-1892 section 6d)
     t.client.on(SUMMARY, () => answer(AT, variant(AT, [])));
-    expect(await load()).toMatchObject([{ status: 'logged_in', reading: null }]);
+    const { seen, reading } = parts();
+    expect(await loadOwnManaged(t.context, reading)).toEqual({ items: [], whole: true, failed: null });
+    expect(seen.flatMap(states)).toEqual([]);
+    named(null);
+    expect(states(await loadOwnManaged(t.context))).toEqual([[PROGRAM, status]]);
   });
 
   it('has a reading without the windows the provider did not name', async () => {
@@ -285,10 +295,13 @@ describe('the state of the own ChatGPT login', () => {
     const { t, load } = await own({ token: 7 });
     const broken = { status: 'unverifiable', name: null, email: null, reading: null, primary: true };
     expect(await load()).toMatchObject([{ ...broken, id: PROGRAM, code: 'params_invalid' }]);
-    // a record without a header
+    t.client.on(SUMMARY, unavailable);
+    expect(await load()).toMatchObject([{ ...broken, id: PROGRAM, code: 'params_invalid' }]);
+    expect(t.client.of(SUMMARY)).toHaveLength(2);
+    // a record without a header has no ID the summary could name
     t.client.on(RECORD, () => ({ record: 'junk' }));
     expect(await load()).toMatchObject([{ ...broken, id: KIND, code: 'header_invalid' }]);
-    expect(t.client.of(SUMMARY)).toHaveLength(0);
+    expect(t.client.of(SUMMARY)).toHaveLength(2);
   });
 
   it('gives no verdict on an author the logs do not name while a log is missing', async () => {

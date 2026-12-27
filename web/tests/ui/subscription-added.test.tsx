@@ -4,11 +4,16 @@
 // awaited primary login counts as held, so a second one never replaces it. A listed record whose newest measurement
 // failed names the cause on its card, without a reading and beside one. Every address is invented.
 import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { useCallback } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { loadOwnManaged, type OwnManaged, type Reading } from '../../src/core/subscriptions/ownmanage';
+import { useAppEnv } from '../../src/ui/shell/context';
+import { AddedNote, foundOf, useAdded, useLoaded } from '../../src/ui/subscriptions/managed';
 import { SubscriptionManager } from '../../src/ui/subscriptions/SubscriptionManager';
-import { manageDevices, manageWorld, P1, P2, programBody } from '../core/credentials/manage-hub';
+import { manageDevices, manageWorld, MINE, P1, P2, programBody } from '../core/credentials/manage-hub';
 import { A, B, body, reading, world } from '../core/credentials/sub-hub';
 import { TS } from '../core/log/world';
+import { SUMMARY } from '../core/subscriptions/answer';
 import { ownedEntry } from './addresses-world';
 import { mount } from './chat-world';
 import { device, features, PARALLEL } from './device-requests';
@@ -55,6 +60,48 @@ describe('an own subscription that was just logged in', () => {
     const after = t.client.of(OWN).length;
     await pause(100);
     expect(t.client.of(OWN)).toHaveLength(after);
+  });
+});
+
+/** The own list of both providers with what was just logged in, as "Manage subscriptions" reads it. */
+function OwnList() {
+  const { app } = useAppEnv();
+  const load = useCallback((read: Reading<OwnManaged>) => loadOwnManaged(app.tasks, read), [app]);
+  const { state, reload } = useLoaded<OwnManaged>(load);
+  const items = foundOf(state)?.items ?? null;
+  const { waiting, expect: added } = useAdded(state, items, reload);
+  return (
+    <>
+      <button type="button" data-testid="own.added" onClick={() => added([MINE])} />
+      <AddedNote waiting={waiting} testId="own" />
+      {(items ?? []).map((item) => (
+        <p key={item.id} data-testid={`own.${item.id}`}>
+          {item.status}
+        </p>
+      ))}
+    </>
+  );
+}
+
+describe('the own login of the second program that was just logged in', () => {
+  it('is in no list and waited for until the summary names it', async () => {
+    const w = await manageWorld();
+    await w.put(MINE, programBody({ email: 'mine@example.com' }), { program: true, own: true, primary: true });
+    w.unlisted.add(MINE);
+    mount(w.t, [{ path: '/s', element: <OwnList /> }], '/s');
+    fireEvent.click(await screen.findByTestId('own.added'));
+    expect(await screen.findByTestId('own.reading')).toHaveTextContent(READING);
+    const reads = w.t.client.of(SUMMARY).length;
+    await waitFor(() => expect(w.t.client.of(SUMMARY).length).toBeGreaterThan(reads + 1));
+    expect(screen.queryByTestId(`own.${MINE}`)).toBeNull();
+    expect(screen.getByTestId('own.reading')).toBeVisible();
+    w.unlisted.clear();
+    expect(await screen.findByTestId(`own.${MINE}`)).toHaveTextContent('logged_in');
+    await waitFor(() => expect(screen.queryByTestId('own.reading')).toBeNull());
+    // it is there: nothing is read again for it
+    const after = w.t.client.of(SUMMARY).length;
+    await pause(100);
+    expect(w.t.client.of(SUMMARY)).toHaveLength(after);
   });
 });
 

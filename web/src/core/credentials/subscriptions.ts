@@ -136,7 +136,7 @@ export const isMailbox = (value: unknown): value is Mailbox =>
 
 /** `login_needed`: the hub's need of the record asks its owner (a blocker; never "not readable", 2026-12-01).
  *  `unchecked`: no verdict yet - an author the logs do not name while a log of the user's orgs, or the platform log one
- *  of them needs, is missing; a record that could not be read; or a login whose need is not read yet (`ownmanage.ts`). */
+ *  of them needs, is missing; a record that could not be read; or a login whose need could not be read (`ownmanage.ts`). */
 export type SubscriptionStatus = 'logged_in' | 'not_logged_in' | 'login_needed' | 'unverifiable' | 'unchecked';
 
 export interface SubscriptionReading {
@@ -154,7 +154,7 @@ export interface Subscription {
   readonly id: string;
   readonly primary: boolean;
   readonly status: SubscriptionStatus;
-  /** The crypto or form code of an `unverifiable` record, or why an `unchecked` one has no verdict (null: still read). */
+  /** The crypto or form code of an `unverifiable` record, or why an `unchecked` one has no verdict. */
   readonly code: string | null;
   readonly name: string | null;
   readonly note: string | null;

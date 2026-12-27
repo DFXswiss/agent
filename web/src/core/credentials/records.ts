@@ -757,7 +757,9 @@ async function namedSummary(
   const record = { id: String(header.id), version: header.version as number, owner: String(header.owner) };
   const found = await ownStored(context, record, keys).catch(() => ({ email: null, missing: false }));
   if (found.missing) return null;
-  return summary.kind === 'claude_subscription' ? { ...summary, email: found.email } : summary;
+  // the summary of a subscription of either provider has its address (`summarize`)
+  const named = summary as Extract<Summary, { kind: 'claude_subscription' | 'openai_subscription' }>;
+  return { ...named, email: found.email };
 }
 
 /** Loads, opens and summarizes every record into the `credentials` slice (module comment). */

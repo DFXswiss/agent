@@ -105,6 +105,8 @@ describe('the subscriptions of both providers in the texts', () => {
     // the access preference `subscription`, which the hub reads as the Claude subscription only
     'model.access.subscription',
     'model.access.subscription.hint',
+    // the quota of exactly that provider's subscriptions, beside the general one
+    'model.urgency.quota.openai',
     // the hub refuses this for a Claude account only
     'errors.subscription_duplicate_account.body',
   ].sort();

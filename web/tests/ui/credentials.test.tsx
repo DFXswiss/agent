@@ -240,23 +240,28 @@ describe('credentials list', () => {
     }
   });
 
-  it('lists no subscription without an address, and one from before by the address the hub holds', async () => {
-    const t = await world();
-    const { header } = await seed(t, 'claude_subscription', { ...SUBSCRIPTION, email: null });
-    const { id } = header as { id: string };
-    let held: unknown[] = [];
-    t.client.on('GET /v1/me/subscriptions', () => ({ subscriptions: [], own_addresses: held }));
-    credentialsPage(t);
-    // the body names none and the hub holds none (ADR-1892 section 6e): not shown, not even as an entry without a text
-    expect(await screen.findByTestId('credentials.empty')).toBeVisible();
-    expect(screen.queryByTestId('credentials.item.claude_subscription')).toBeNull();
-    cleanup();
-    held = [await ownedEntry(t.me.id, t.credKey, id, 'stored@example.com')];
-    credentialsPage(t);
-    expect(await screen.findByTestId('credentials.item.claude_subscription.detail')).toHaveTextContent(
-      'stored@example.com',
-    );
-  });
+  it.each([
+    { kind: 'claude_subscription', content: { ...SUBSCRIPTION, email: null } },
+    { kind: 'openai_subscription', content: { token: 'program-login-not-real' } },
+  ])(
+    'lists no $kind without an address, and one from before by the address the hub holds',
+    async ({ kind, content }) => {
+      const t = await world();
+      const { header } = await seed(t, kind, content);
+      const { id } = header as { id: string };
+      t.client.on(`GET /v1/me/credentials/${kind}`, () => ({ record: t.hub.records.get(kind)!.record }));
+      let held: unknown[] = [];
+      t.client.on('GET /v1/me/subscriptions', () => ({ subscriptions: [], own_addresses: held }));
+      credentialsPage(t);
+      // the body names none and the hub holds none (ADR-1892 section 6e): not shown, not even as an entry without a text
+      expect(await screen.findByTestId('credentials.empty')).toBeVisible();
+      expect(screen.queryByTestId(`credentials.item.${kind}`)).toBeNull();
+      cleanup();
+      held = [await ownedEntry(t.me.id, t.credKey, id, 'stored@example.com', { kind })];
+      credentialsPage(t);
+      expect(await screen.findByTestId(`credentials.item.${kind}.detail`)).toHaveTextContent('stored@example.com');
+    },
+  );
 
   it('lists every kind with its summary, version and codes, never a secret', async () => {
     const t = await world();

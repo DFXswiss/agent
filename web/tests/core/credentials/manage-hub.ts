@@ -2,7 +2,8 @@
 // as amended on 2026-12-25), on top of `orgWorld`: every record lies in one place (`rows`) with its owner, so a move
 // between the user and the organization is a change of that owner; `program_records` with the primary one first; the
 // transfer jobs of `/v1/orgs/{org}/subscription-transfers` (one pending item per record, `done` or `failed`); and the
-// own login of the second program as `/v1/me/credentials/openai_subscription`.
+// own login of the second program as `/v1/me/credentials/openai_subscription`. The summary names the user's own records
+// of both programs, without the ones no list names yet (`unlisted`).
 import type { PlatformConfig } from '../../../src/core/config/check';
 import { b64uDecode } from '../../../src/core/encoding/b64u';
 import { formatTime } from '../../../src/core/encoding/time';
@@ -15,6 +16,7 @@ import { setConfig } from '../../../src/core/store/slices/config';
 import { sealed } from '../github/identity-hub';
 import type { Actor } from '../log/world';
 import { TS } from '../log/world';
+import { account, answer as summaryAnswer, SUMMARY, variant } from '../subscriptions/answer';
 import { type AddressedWrite, checkAddresses } from './address-rule';
 import { orgWorld } from './org-hub';
 import { body, type Row } from './sub-hub';
@@ -157,6 +159,14 @@ export async function manageWorld(options: { member?: boolean; on?: boolean; mul
     subscriptions: listed(me, false).map(([id, row]) => meta(id, row)),
     own_addresses: entries(me, stored.own),
   }));
+  t.client.on(SUMMARY, () => {
+    const now = Date.parse(TS);
+    const records = listed(me, false).map(([id]) => account(id));
+    const programs = listed(me, true).map(([id]) =>
+      account(id, { source: 'program', provider: 'openai', program: { need: needs.get(id) ?? null } }),
+    );
+    return summaryAnswer(now, variant(now, [...records, ...programs]));
+  });
   t.client.on('GET /v1/me/credentials/openai_subscription', () => {
     const found = of(me, true)[0];
     if (found === undefined) throw new HubError('not_found', 404);

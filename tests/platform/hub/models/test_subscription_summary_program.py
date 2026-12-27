@@ -276,7 +276,7 @@ def test_what_the_measuring_device_reports_a_login_needs_asks_its_owner(keys: Ke
 
 
 def test_the_second_programs_row_without_a_reading_and_with_an_unreadable_one(keys: Keys) -> None:
-    """Before the first reading the row has no figure and is left out of its headline (`unmeasured`), and nothing
+    """Without a reading the row has no figure and is left out of its headline (`failed`), and nothing
     asks; an unreadable reading (`unavailable`, the usage endpoint refused the token) asks its owner for a login
     since that reading, as a record of the first program does."""
     meter = keys.bill.meter
@@ -287,7 +287,7 @@ def test_the_second_programs_row_without_a_reading_and_with_an_unreadable_one(ke
     assert rows[PROGRAM]["program"] == {"need": None}
     [workspace] = _answer(writer)["general"]["sections"]
     assert [part for part in workspace["subscriptions"] if part["key"] == PROGRAM] == [
-        {"key": PROGRAM, "free_percent": None, "left": "unmeasured"}
+        {"key": PROGRAM, "free_percent": None, "left": "failed"}
     ]
     fetched = _program_reading(keys, unavailable=True)
     answer = _answer(writer)

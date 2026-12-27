@@ -55,7 +55,7 @@ export const STATUS_TONE: Readonly<Record<SubscriptionStatus, Tone>> = {
 export function cardRow(item: Subscription): SubscriptionRow {
   const own = item.owned === undefined;
   const broken = item.status === 'unverifiable';
-  // a login whose need is not read yet is named by the address its record holds, like every other one
+  // a login whose need could not be read is named by the address its record holds, like every other one
   const unchecked = item.status === 'unchecked' && item.email === null;
   return {
     key: item.id,

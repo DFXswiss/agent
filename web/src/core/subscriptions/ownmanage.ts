@@ -7,12 +7,13 @@
 //   the user's own sessions (`primary`), as the primary record of the other provider is. No token leaves this module.
 //   It is named by the address its record holds, else by the one the hub holds sealed for its owner; without any it is
 //   in no list (`ownStored`, ADR-1892 section 6e).
-// - Whether that login has to be renewed by a person is the hub's `need`, never a guess of the browser (owner rule
-//   2026-12-10). The hub names it only in the summary of the subscriptions (source `program`), which is read for a
-//   login that holds a token. Until it is there, and when it does not come, there is no verdict (`unchecked`), so a
-//   refused login never shows as logged in.
-// - Neither provider waits for the other: every row is handed on as soon as it is read (`Reading.onPart`), and a failure
-//   stays where it is. A listed record or a summary that cannot be read is its row's (`unchecked`); where nobody can say
+// - Whether that login may be listed, and whether a person has to renew it, is the hub's word, never a guess of the
+//   browser (owner rule 2026-12-10): both are in the summary of the subscriptions (source `program`). The summary names
+//   the login once its first measurement has an outcome (ADR-1892 section 6d), whatever its record holds; one it does
+//   not name is in no list, and there is no row before the summary was read. When the summary cannot be read, the row
+//   stays, without a verdict on a login that holds a token (`unchecked`), so a refused one never shows as logged in.
+// - Neither provider waits for the other: every row is handed on as soon as it is read (`Reading.onPart`), a row shown
+//   before stays while it is read again, and a failure stays where it is. A listed record or a summary that cannot be read is its row's (`unchecked`); where nobody can say
 //   which subscriptions of a provider there are - its list, its one record or the keys cannot be read -, the rows of the
 //   other one stay and the list says that it is not whole (`failed`).
 import { meOrgs } from '../account/session';
@@ -65,8 +66,8 @@ async function accountOf(context: RequestsContext, id: string, live: () => boole
 }
 
 /** The reading of a subscription as the list orders by it (`byRoom`), from its windows in the summary. */
-function readingOf(account: Account | null): SubscriptionReading | null {
-  if (account === null || account.measuredAt === null) return null;
+function readingOf(account: Account): SubscriptionReading | null {
+  if (account.measuredAt === null) return null;
   const windows = [...account.factors, ...account.uncounted];
   const used = (name: string) => windows.find((item) => item.window === name)?.usedPercent ?? null;
   const resets = (name: string) => {
@@ -88,18 +89,11 @@ const textOr = (value: unknown): string | null => (typeof value === 'string' ? v
 
 type Rows = readonly Subscription[];
 
-/** The own `openai_subscription` login (module comment), no row without one. `onPart` gets it before its need is known,
- *  unless the page shows it already (`shown`). */
-async function loadOwnProgram(
-  context: RequestsContext,
-  userId: string,
-  identity: Identity,
-  onPart: (rows: Rows) => void,
-  shown: Rows,
-  live: () => boolean,
-): Promise<Rows> {
+/** The own `openai_subscription` login as its record alone names it, null without one and for one without an address. One
+ *  that holds a token has no verdict yet: `unchecked` without a code. */
+async function recordRow(context: RequestsContext, userId: string, identity: Identity): Promise<Subscription | null> {
   const record = await fetchRecord(context, PROGRAM_KIND);
-  if (record === null) return [];
+  if (record === null) return null;
   const keys = await ownKeys(context, userId, identity);
   const header = isRecord(record) && isRecord(record.header) ? record.header : {};
   const base = {
@@ -120,29 +114,44 @@ async function loadOwnProgram(
     const known = meOrgs(me.profile).map((item) => item.org_id);
     // an author the logs do not name is no verdict while a log is missing (ADR-082 section 9.14)
     const open = code === 'author_not_writer' && logsIncomplete(orgs, known);
-    return [{ ...base, name: null, note: null, email: null, status: open ? 'unchecked' : 'unverifiable', code }];
+    return { ...base, name: null, note: null, email: null, status: open ? 'unchecked' : 'unverifiable', code };
   }
   const body = opened.body as Record<string, unknown>;
   let email = programEmail(body);
   if (email === null) {
     const target = { id: base.id, version: opened.header.version as number, owner: userId };
     const stored = await ownStored(context, target, keys);
-    if (stored.missing) return [];
+    if (stored.missing) return null;
     email = stored.email;
   }
-  const named = { ...base, name: textOr(body.name), note: textOr(body.note), email };
-  if (body.token === undefined) return [{ ...named, status: 'not_logged_in', code: null }];
-  if (shown.length === 0) onPart([{ ...named, status: 'unchecked', code: null }]);
+  const status = body.token === undefined ? 'not_logged_in' : 'unchecked';
+  return { ...base, name: textOr(body.name), note: textOr(body.note), email, status, code: null };
+}
+
+/** The own `openai_subscription` login with what the summary names of it (module comment), no row for one it does not
+ *  name. A record without an ID cannot be looked up there: its row says why it is not verifiable. */
+async function loadOwnProgram(
+  context: RequestsContext,
+  userId: string,
+  identity: Identity,
+  live: () => boolean,
+): Promise<Rows> {
+  const row = await recordRow(context, userId, identity);
+  if (row === null) return [];
+  if (row.id === PROGRAM_KIND) return [row];
+  // only a login that holds a token takes its verdict from the summary
+  const open = row.status === 'unchecked' && row.code === null;
   let account: Account | null;
   try {
-    account = await accountOf(context, base.id, live);
+    account = await accountOf(context, row.id, live);
   } catch (error) {
-    return [{ ...named, status: 'unchecked', code: requestErrorCode(error) }];
+    return [open ? { ...row, code: requestErrorCode(error) } : row];
   }
-  const blocked = (account?.program?.need?.blocker ?? null) !== null;
-  const failure = account?.failure ?? null;
-  const status = blocked ? 'login_needed' : 'logged_in';
-  return [{ ...named, reading: readingOf(account), failure, status, code: null }];
+  if (account === null) return [];
+  const measured = { ...row, reading: readingOf(account), failure: account.failure };
+  if (!open) return [measured];
+  const blocked = (account.program?.need?.blocker ?? null) !== null;
+  return [{ ...measured, status: blocked ? 'login_needed' : 'logged_in' }];
 }
 
 const ONCE: Reading<OwnManaged> = { shown: null, onPart: () => undefined, live: () => true };
@@ -180,9 +189,7 @@ export async function loadOwnManaged(
   if (shown !== null) part();
   await Promise.all([
     read('claude', (onRows) => loadSubscriptions(context, onRows, rows.claude)),
-    read('openai', (onRows) =>
-      both ? loadOwnProgram(context, userId, identity, onRows, rows.openai, live) : Promise.resolve([]),
-    ),
+    read('openai', () => (both ? loadOwnProgram(context, userId, identity, live) : Promise.resolve([]))),
   ]);
   return found(true);
 }

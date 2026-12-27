@@ -43,7 +43,7 @@ export async function unlistedLogin(context: RequestsContext, id: string): Promi
   if (!isRecord(answer)) {
     const program = headerOf(await fetchRecord(context, PROGRAM_KIND));
     return program.id === id
-      ? { kind: 'page', path: startLoginPath({ key: id, source: 'program', primary: false }) }
+      ? { kind: 'page', path: startLoginPath({ key: id, source: 'program', primary: false, provider: 'openai' }) }
       : null;
   }
   const { owner_id: owner, record } = answer;
@@ -62,7 +62,7 @@ export async function unlistedLogin(context: RequestsContext, id: string): Promi
     return { kind: 'openai', name: nameOf(body), org, ...(!plain && { subscriptionId: id }) };
   }
   if (org === undefined && primary)
-    return { kind: 'page', path: startLoginPath({ key: id, source: 'record', primary: true }) };
+    return { kind: 'page', path: startLoginPath({ key: id, source: 'record', primary: true, provider: 'claude' }) };
   const body = await (org === undefined ? ownKeys(context, userId, identity) : orgKeys(context, org))
     .then((keys) => openSubscription(context, id, answer, keys, org))
     .then(

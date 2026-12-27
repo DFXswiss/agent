@@ -259,7 +259,7 @@ describe.each([
   it('is there beside the others while the rest is still read, without a number of the list', async () => {
     const route = provider === 'claude' ? SUMMARY : 'GET /v1/me/subscriptions';
     const path = '/subscriptions/manage/all';
-    await page(path, async (hub, t) => {
+    const { t: world } = await page(path, async (hub, t) => {
       await ownSessions(provider, false)(hub, t);
       if (provider === 'claude') await storeCredential(t, 'openai_subscription', PROGRAM_BODY, { id: id(2) });
       t.client.on(route, () => new Promise(() => undefined));
@@ -269,10 +269,10 @@ describe.each([
     expect(screen.getByTestId('submanage.loading')).toBeVisible();
     expect(screen.queryByTestId('submanage.all.count')).toBeNull();
     if (provider !== 'claude') return;
-    // the login whose need is still read has its address, and no verdict
-    const waiting = within(await screen.findByTestId(`subcard.${id(2)}`));
-    expect(waiting.getByTestId('subcard.title')).toHaveTextContent(/^waiting@example\.com$/);
-    expect(waiting.getByTestId('subcard.state')).toHaveTextContent('Not checked yet');
+    // whether the other login may be listed is still read (ADR-1892 section 6d): no row of it yet
+    await waitFor(() => expect(world.client.of(SUMMARY)).toHaveLength(1));
+    expect(cards('submanage.all.rows')).not.toContain(id(2));
+    expect(screen.queryByTestId(`subcard.${id(2)}`)).toBeNull();
   });
 
   it('stays when the subscriptions of the other provider cannot be read, with a way to try again', async () => {
