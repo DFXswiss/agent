@@ -78,7 +78,7 @@ def test_the_late_prompts_are_measured_within_100_ms_at_production_volume(
         "INSERT INTO hub.session_transition (session_id, seq, state, at, received_at, ready_since)"
         " SELECT s.id, n, CASE WHEN n %% 2 = 0 THEN 'working' ELSE 'idle' END, %(old)s, %(old)s,"
         " CASE WHEN n %% 2 = 0 THEN %(old)s::timestamptz END"
-        " FROM unnest(%(ids)s::uuid[]) WITH ORDINALITY s(id, place), generate_series(%(first)s, %(last)s) n"
+        " FROM unnest(%(ids)s::uuid[]) WITH ORDINALITY s(id, place), generate_series(%(first)s::int, %(last)s::int) n"
         " WHERE n = %(last)s OR s.place <= %(long)s",
         {"old": now - timedelta(hours=2), "ids": crowd, "first": STEPS + 1, "last": LONG_STEPS, "long": LONG},
     )

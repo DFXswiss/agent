@@ -228,6 +228,8 @@ PATHS: dict[str, Callable[[Any], bool]] = {
     "retire": _some,
     "builds on a device": _some,
     "builds of an executor": _some,
+    "a device's read in one statement": lambda found: any(row[0] == 2 for row in found),
+    "an executor's read in one statement": lambda found: any(row[0] == 3 for row in found),
     "newest builds": _some,
     "current images of a kind": _some,
     "images of a device's read": _some,
@@ -533,6 +535,7 @@ class Scene:
         tasks = sorted({self.estate_task, str(bench.task)})
         now = bench.hub.clock()
         fresh = now - timedelta(seconds=store.FRESH_S)
+        online = bench.hub.config.device_online_seconds
         waiting = [str(row[0]) for row in bench.rows(store._KIND_WAITING, "golden", store.SUPERSEDE_LIMIT)]
         assert waiting  # the seeded waiting builds of the kind golden (the orders of the calls were of the kind work)
         update = {
@@ -597,8 +600,16 @@ class Scene:
             "RAM of the live image builds, read again under the lock": (diskroom.IMAGE_MEMORY_SQL, {"ids": devices}),
             "publish": (store._PUBLISH, ("e" * 64, "golden", SIZE, build, "0" * 40, executor, ordinal, now)),
             "retire": (store._RETIRE, (now, current[-1:])),
-            "builds on a device": (store._ON_DEVICE, (device, store.LISTED_BUILDS)),
-            "builds of an executor": (store._ON_EXECUTOR, (executor, store.LISTED_BUILDS)),
+            "builds on a device": (store._ON_DEVICE, {"device": device, "listed": store.LISTED_BUILDS}),
+            "builds of an executor": (store._ON_EXECUTOR, {"device": executor, "listed": store.LISTED_BUILDS}),
+            "a device's read in one statement": (
+                store._VIEW,
+                store.view_read(device, now=now, online_seconds=online).params,
+            ),
+            "an executor's read in one statement": (
+                store._VIEW,
+                store.view_read(executor, now=now, online_seconds=online).params,
+            ),
             "newest builds": (store._NEWEST_BUILDS, (store.LIST_LIMIT,)),
             "current images of a kind": (store._CURRENT, ("golden", store.KEPT)),
             "images of a device's read": (store._VIEW_IMAGES, {"device": device}),
