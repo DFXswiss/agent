@@ -258,13 +258,14 @@ def test_the_longest_span_stays_valid_when_its_answer_is_ordered_anew(meter: Met
     _use(meter, record, reader, orgs=[meter.desk.org])
     _used(meter, record, owner=reader, person=reader, slot=meter.hub.clock() - timedelta(hours=1), tokens=100)
     meter.sum_hours()
-    order = _first(writer, ME, **asked).json()["order"]["id"]
+    placed = _first(writer, ME, **asked).json()
+    order = placed["order"]["id"]
     assert _sums(_fetched(writer, ME, order, **asked).json()) == {"workspace": 100}
     meter.hub.clock.advance(7)
     _withdraw(meter, "sharing", record)
     again = _first(writer, ME, **asked, order=order)
     assert again.status_code == 200, again.text
-    assert (again.json()["since"], again.json()["lines"]) == (asked["since"], None)
+    assert (again.json()["since"], again.json()["lines"]) == (placed["since"], None)
     assert again.json()["order"]["id"] != order
     found = _fetched(writer, ME, again.json()["order"]["id"], **asked)
     assert found.status_code == 200, found.text
