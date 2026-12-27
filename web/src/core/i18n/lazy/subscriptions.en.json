@@ -23,6 +23,7 @@
   "figure.view": "View only",
   "acting": "Waiting for your login or check",
   "waiting.none": "No subscription is waiting for your login or check.",
+  "waiting.unknown": "It is not known right now whether a subscription is waiting for your login or check.",
   "all.title": "All subscriptions",
   "all.link": "Show all {n} subscriptions",
   "all.link.one": "Show 1 subscription",

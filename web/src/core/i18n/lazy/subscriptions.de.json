@@ -23,6 +23,7 @@
   "figure.view": "Nur Ansicht",
   "acting": "Warten auf deine Anmeldung oder Prüfung",
   "waiting.none": "Kein Abo wartet auf deine Anmeldung oder Prüfung.",
+  "waiting.unknown": "Ob ein Abo auf deine Anmeldung oder Prüfung wartet, ist gerade nicht bekannt.",
   "all.title": "Alle Abos",
   "all.link": "Alle {n} Abos anzeigen",
   "all.link.one": "1 Abo anzeigen",
