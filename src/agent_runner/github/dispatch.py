@@ -166,7 +166,10 @@ async def _open_heads(github: GitHubClient, repo: str, ref: str) -> tuple[list[t
     except GitHubError as error:
         refused = reach.refusal(github, repo, error)
         if refused is not None:
-            raise refused from None
+            try:
+                raise refused from None
+            finally:  # no cycle with its traceback (`GitHubClient._ask`)
+                del refused
         raise
     found: list[tuple[int, str]] = []
     base: dict[str, Any] = {}
@@ -200,7 +203,10 @@ async def _workflow_file(github: GitHubClient, repo: str, workflow: str, ref: st
             return None
         refused = reach.refusal(github, repo, error)
         if refused is not None:
-            raise refused from None
+            try:
+                raise refused from None
+            finally:
+                del refused
         raise
     found = answer.data
     return found if isinstance(found, dict) and found.get("type") == "file" else None
@@ -334,7 +340,10 @@ async def _compare(github: GitHubClient, repo: str, basehead: str, per_page: int
             raise CheckFailed("not_found", message=NO_HISTORY) from None
         refused = reach.refusal(github, repo, error)
         if refused is not None:
-            raise refused from None
+            try:
+                raise refused from None
+            finally:
+                del refused
         raise
     return ops.obj(answer.data)
 

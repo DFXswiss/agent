@@ -1,0 +1,209 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/me-orchestration-leads-post.request.json",
+  "title": "POST /v1/me/orchestration/leads request",
+  "description": "Body of POST /v1/me/orchestration/leads (ADR-2807): set the caller as the lead of a task or a pull request until a time at most 14 days ahead, hand a lead over (until: a new end) or end it; force: the user's word against another orchestrator's lead, audited as forced.",
+  "oneOf": [
+    {
+      "type": "object",
+      "properties": {
+        "action": {
+          "const": "set"
+        },
+        "target": {
+          "oneOf": [
+            {
+              "type": "object",
+              "properties": {
+                "task_id": {
+                  "$ref": "../common.json#/$defs/uuid"
+                }
+              },
+              "required": [
+                "task_id"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "repo": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}$"
+                },
+                "number": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 2147483647
+                }
+              },
+              "required": [
+                "repo",
+                "number"
+              ],
+              "additionalProperties": false
+            }
+          ]
+        },
+        "until": {
+          "$ref": "../common.json#/$defs/time"
+        },
+        "force": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "action",
+        "target",
+        "until"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "action": {
+          "const": "handover"
+        },
+        "target": {
+          "oneOf": [
+            {
+              "type": "object",
+              "properties": {
+                "task_id": {
+                  "$ref": "../common.json#/$defs/uuid"
+                }
+              },
+              "required": [
+                "task_id"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "repo": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}$"
+                },
+                "number": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 2147483647
+                }
+              },
+              "required": [
+                "repo",
+                "number"
+              ],
+              "additionalProperties": false
+            }
+          ]
+        },
+        "to": {
+          "description": "handover only: the orchestrator that takes over; hosted without an agent, every other name with the local agent it belongs to",
+          "oneOf": [
+            {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "const": "hosted"
+                },
+                "agent_id": {
+                  "type": "null"
+                }
+              },
+              "required": [
+                "name"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "agent_id": {
+                  "$ref": "../common.json#/$defs/uuid"
+                },
+                "name": {
+                  "type": "string",
+                  "pattern": "^[a-z][a-z0-9-]{0,31}$",
+                  "not": {
+                    "const": "hosted"
+                  }
+                }
+              },
+              "required": [
+                "agent_id",
+                "name"
+              ],
+              "additionalProperties": false
+            }
+          ]
+        },
+        "until": {
+          "$ref": "../common.json#/$defs/time"
+        },
+        "force": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "action",
+        "target",
+        "to"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "action": {
+          "const": "end"
+        },
+        "target": {
+          "oneOf": [
+            {
+              "type": "object",
+              "properties": {
+                "task_id": {
+                  "$ref": "../common.json#/$defs/uuid"
+                }
+              },
+              "required": [
+                "task_id"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "repo": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}$"
+                },
+                "number": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 2147483647
+                }
+              },
+              "required": [
+                "repo",
+                "number"
+              ],
+              "additionalProperties": false
+            }
+          ]
+        },
+        "force": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "action",
+        "target"
+      ],
+      "additionalProperties": false
+    }
+  ]
+}
