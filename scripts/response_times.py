@@ -50,8 +50,8 @@ merges lines of a test VM for endpoints no change touches, as the measuring run 
 database is smaller than production's, so a value of a test VM says nothing against a slow one of production:
 `production-values.csv` beside the file holds the values over `BOUND_MS` measured in production, and a row of one of
 them stays as it is, also its `ignored_until`, unless the test VM was slower than production. The row stays kept after
-such a slower value too, until a value within the bound is entered without this option. Standard output names each kept
-row with both values.
+such a slower value too, ignored or not, until a value no slower than production's is entered without this option.
+Standard output names each kept row with both values.
 
     python3 scripts/response_times.py --resolve
 
@@ -342,14 +342,12 @@ def merged(held: Mapping[str, Row], found: Mapping[str, Row]) -> list[Row]:
 
 def production_kept(held: Mapping[str, Row], found: Mapping[str, Row], production: Mapping[str, Row]) -> list[str]:
     """The endpoints of `found` whose row holds a value of production over the bound that a test VM cannot replace: the
-    row is still that value, or a slower one of a test VM that is ignored since, and the new one is no slower than
-    production was."""
+    row is still that value, or a slower one entered since, and the new one is no slower than production was."""
     kept = []
     for endpoint in sorted(found.keys() & held.keys() & production.keys()):
         row, real = held[endpoint], production[endpoint]
-        slow = row.measured_at is not None and not within(row)
-        same = row.measured_at == real.measured_at or bool(row.ignored_until)
-        if slow and same and float(found[endpoint].duration_ms) <= float(real.duration_ms):
+        same = row.measured_at == real.measured_at or float(row.duration_ms) > float(real.duration_ms)
+        if same and float(found[endpoint].duration_ms) <= float(real.duration_ms):
             kept.append(endpoint)
     return kept
 

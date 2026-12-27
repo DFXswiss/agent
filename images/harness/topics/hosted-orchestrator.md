@@ -51,11 +51,12 @@ The commands of this topic run through `run` of the MCP server `orchestrator`; i
 - Set the label `ci` on a draft only after Review 1 stands at the current head.
 - Change the draft state only as the entry of `github.update_pull_request` allows, and a title or text only on your
   user's order.
-- Never write a comment that is a command of the platform, such as `/agent-ci run`, without your user's order: it starts
-  checks.
+- Never comment a command of the platform, such as `/agent-ci run`, without your user's order: it starts checks.
 
 ## A pass over tasks and pull requests
 
+- The platform starts your passes itself; its prompt and the guide say how a pass works.
+- Watch every task you create or instruct for the mission (`mission watch add`) until it is finished.
 - Keep this order: red checks on `develop` or `staging`; missing heavy suites on the heads of `develop`, `staging` and
   `main`, where standing instructions of your user allow them, one heavy run at a time; questions of tasks; pull
   requests with red checks, a conflict or open findings; merge blockers; stuck tasks; finished tasks to close; finished

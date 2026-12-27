@@ -36,7 +36,7 @@ from agent_hub.audit.chain import AUDIT_LOCK, WAIT_AUDIT_LOCK
 from agent_hub.audit.recorder import unchanged
 from agent_hub.autofix.delivery import prompt_id
 from agent_hub.coordinator import store, texts
-from agent_hub.coordinator.machine import State
+from agent_hub.coordinator.machine import State, outdated
 from agent_hub.earlystop import store as earlystop
 from agent_hub.errors import HubError, busy
 
@@ -80,6 +80,7 @@ def listed(
     classes: bool = False,
     outside: bool = False,
     hub: bool = False,
+    records: bool = False,
     continued: datetime | None = None,
 ) -> list[dict[str, Any]]:
     """At most `limit` jobs the device is to hand now (module docstring), the oldest first: the room the route's answer
@@ -88,16 +89,17 @@ def listed(
     `finding_classes` of the hub, which the review prompts follow (`texts.text`, ADR-2294); `outside` is
     `agent_hub.records.outside.on`, which the hand-back follows (`texts.HAND_BACK_OUTSIDE`), and `hub`
     `agent_hub.records.outside_read.acting`, with which it names the hub's own Ready and merge there
-    (`texts.HAND_BACK_OUTSIDE_HUB`). `continued` is the time of the request while the switch `work_through` is on: the
-    jobs of a session whose early stop may still be continued then are left out (`earlystop.pending`); None while it
-    is off."""
+    (`texts.HAND_BACK_OUTSIDE_HUB`). `records` is the switch `records_decide`: a review job ordered before it was on is
+    left out then, and the next pass of the coordinator orders anew (`machine.outdated`). `continued` is the time of the
+    request while the switch `work_through` is on: the jobs of a session whose early stop may still be continued then
+    are left out (`earlystop.pending`); None while it is off."""
     rows = connection.execute(_LISTED, (store.MODE, device, list(store.TURN_ENDED), max(limit, 0))).fetchall()
     waiting = set() if continued is None else earlystop.pending(connection, [row[2] for row in rows], continued)
     found: list[tuple[datetime, dict[str, Any]]] = []
     for _task, value, session in rows:
         for state in () if session in waiting else _states(value):
             order = state.order
-            if order is None or order.delivered_at is not None:
+            if order is None or order.delivered_at is not None or (records and outdated(order)):
                 continue
             item = {
                 "id": str(order.id),

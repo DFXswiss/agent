@@ -3621,8 +3621,8 @@ On a platform device whose hub names `relay` in `central.functions` (a valid cen
   It
   issues the grants the hub lists (`POST /v1/device/relay-grants`) - for a session listed without a grant or with one
   it does not hold -, ends those of sessions no longer listed to it and changes nothing while the desired state
-  carries no list, checks the grant of every request, resolves the credential of the session's current access order,
-  injects it per family, streams the answer unchanged, and reports `access_observation`, `access_refused` and the
+  carries no list, resolves the credential of each session's current access order in every pass (after each desired
+  state and every 30 s, never inside a request), checks the grant of every request, injects the credential per family, streams the answer unchanged, and reports `access_observation`, `access_refused` and the
   windows of the answers (`quota`) to the hub; its own refusals (an unknown or ended grant, a route, no access) are no
   observation.
   At most 256 connections at once (one more is answered `503`), every socket operation of a client
@@ -3631,12 +3631,18 @@ On a platform device whose hub names `relay` in `central.functions` (a valid cen
 
 **Placed test runs at the relay** ([ADR-2970](../adr/2970-a-test-run-gets-model-access-through-a-grant-of-its-own.md), `agent_runner.relay.runs`).
 The central executor also serves the test runs of `central.relay.runs`: it issues one grant per attempt (`runner.run_grant`), posts it to `POST /v1/device/run-relay-grants` and matches a request's token against both kinds of grants.
-For a run it checks every request before it resolves a credential, with a refusal of its own that is no observation of the access:
+Its credential is resolved in every pass like a session's.
+Each request of a run is checked against what the last pass resolved, with a refusal of its own that is no observation of the access:
 
-- an unknown or ended grant is `401`, a body without a listed model `400`, a used-up token limit `403` and a request beyond 4 at once `429`;
+- an unknown or ended grant is `401`, a run without an access it can use `503`, a body without a listed model `400`, a used-up token limit `403` and a request beyond 4 at once `429`;
+- the grant and the access are looked up again after the body arrived and once more when the provider is connected, before the first byte is sent; the credential that holds then is the one sent;
 - the wire is the one of the first agent program (`anthropic-messages`), for the families `claude` and `openrouter`.
 
-The tokens of an answer - input, output and both kinds of cache tokens - count against the limit; an answer that does not say them uses up the rest.
+At the start of a pass a run the hub no longer lists, or lists with another key, leaves the relay, and one whose access changed is answered `503` until the new access is resolved.
+Nothing that fails later in the pass brings either back.
+The tokens of an answer - input, output and both kinds of cache tokens - count against the limit.
+A request that was sent counts in every case, and one whose usage stays unknown uses up the rest: no answer, one that broke off or cannot be read, or a successful one that does not name its output tokens.
+An error answer uses none, and neither does the route that counts tokens (`/v1/messages/count_tokens`).
 A grant ends once the hub no longer lists its attempt, and 90 minutes after its issue in any case.
 Every 2 seconds the executor writes the new usage of its runs as outbox items `run_usage` in one transaction with the count of the grant.
 A failure of this part leaves the sessions of the relay as they are.
@@ -7207,6 +7213,7 @@ mirror; no blocking call runs on the runner's event loop and no network wait ins
 4. Mirror (`telegram.mirror`, a pass every 2 s): every assistant text message of the served main session
    (`session.output` with text; tool calls and tool results are other kinds and never mirrored) goes at least once to every
    linked chat, in order - the answers to web prompts and the texts the orchestrator writes by itself as well.
+   Only the fixed answer of a pass that found nothing (`mirror.NOTHING_NEW`, ADR-2807) goes to no chat.
    A chat
    gets the messages written from its `linked_at` on.
    The mirror sends only with the cached record whose version
