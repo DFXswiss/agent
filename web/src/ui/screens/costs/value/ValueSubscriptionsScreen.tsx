@@ -56,7 +56,7 @@ function SubscriptionRow({ item }: RowProps<ValueSubscription>) {
     <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1" data-testid="value.subscription.row">
       <NameWithId name={name} id={item.subscriptionId} testId="value.subscription.name" />
       <span className={QUIET} data-testid="value.subscription.provider">
-        {providerName(item.provider)}
+        {item.provider === null ? t('value.subscription.provider.unknown') : providerName(item.provider)}
       </span>
       <label className="flex min-h-11 items-center gap-2 text-sm">
         <span className={QUIET}>{t('value.col.tier')}</span>
@@ -136,7 +136,7 @@ export function ValueSubscriptionsScreen() {
         getKey={(row) => row.subscriptionId}
         Row={SubscriptionRow}
         rowAttributes={(row) => ({ 'data-subscription': row.subscriptionId, 'data-pool': String(row.pool) })}
-        text={(row) => `${label(row)} ${providerName(row.provider)}`}
+        text={(row) => `${label(row)} ${providerName(row.provider ?? '')}`}
         searchLabel={t('value.subscriptions.search')}
         localSearch
         ready={answer !== null}

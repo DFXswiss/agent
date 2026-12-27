@@ -12,6 +12,7 @@ A subscription has one of two: `claude` for a `claude_subscription` record, `ope
 - `objects.json#/$defs/subscription_meta`: optional `provider`, in every row of `GET /v1/device/subscriptions`.
 - `api/org-costs-value.response.json`: optional `provider` in every entry of `subscriptions`.
 - `api/org-costs-value-settings.response.json` and `api/org-costs-value-settings-put.response.json`: optional `provider` in every entry of `assignments`, null when the record no longer exists.
+- The usage page and the AI value overview of the web say "Provider not reported" when an older hub names none: they guess no provider.
 
 An older hub sends none of them.
 The agent tool then names `claude` for an own row, whose list holds records of the first program only, and `null` for a shared one; the web shows `Claude`, as before.

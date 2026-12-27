@@ -38,6 +38,7 @@
   "row.bar": "Used share of the window of {name}",
   "row.reset": "Reset",
   "row.unmeasured": "No measurement of this window",
+  "row.provider.unknown": "Provider not reported",
   "row.foreign": "your use only",
   "row.unused": "not used",
   "row.person": "{name} {share}",

@@ -115,12 +115,9 @@ describe('the shared fixtures of the contract', () => {
     expect(found.subscriptions![0]).toMatchObject({ ownerId: '01930000-0000-7000-8000-000000000005', pool: false });
     expect(found.subscriptions![1]).toMatchObject({ tier: null, countedBy: 'served', ownerId: null, pool: true });
     expect(found.subscriptions!.map((row) => row.provider)).toEqual(['claude', 'openai']);
-    // an older hub names none
+    // an older hub names none, and none is guessed
     const older = (admin().subscriptions as object[]).map((row) => ({ ...row, provider: undefined }));
-    expect(parseValue(admin({ subscriptions: older })).subscriptions!.map((row) => row.provider)).toEqual([
-      'claude',
-      'claude',
-    ]);
+    expect(parseValue(admin({ subscriptions: older })).subscriptions!.map((row) => row.provider)).toEqual([null, null]);
     expect(found.tasks[1]).toMatchObject({ number: 43, readable: false, subscriptionMicroUsd: 20_000_000 });
     expect(found.models[1]).toMatchObject({ modelId: null, apiShare: 0.1111111111111111 });
     expect(found.series.subscription).toEqual([0, 0, 0, 0, 10_000_000, 10_000_000, 20_000_000, 20_000_000]);

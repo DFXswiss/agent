@@ -900,7 +900,11 @@ describe('the counted subscriptions and their tiers', () => {
 
   it('names such a record in German', async () => {
     const [first, ...rest] = answerOf().subscriptions as Record<string, unknown>[];
-    const subscriptions = [{ ...first, counted_by: 'served', owner_id: null, pool: false }, ...rest];
+    // an older hub names no provider, and the page guesses none
+    const subscriptions = [
+      { ...first, counted_by: 'served', owner_id: null, pool: false, provider: undefined },
+      ...rest,
+    ];
     open(
       PAGE,
       hub(() => answerOf({ subscriptions })),
@@ -910,6 +914,10 @@ describe('the counted subscriptions and their tiers', () => {
     expect(screen.getAllByTestId('value.subscription.name.text')[0]).toHaveTextContent(
       /^Kein aktives Mitglied der Organisation$/,
     );
+    expect(screen.getAllByTestId('value.subscription.provider').map((item) => item.textContent)).toEqual([
+      'Anbieter nicht gemeldet',
+      'ChatGPT',
+    ]);
   });
 });
 

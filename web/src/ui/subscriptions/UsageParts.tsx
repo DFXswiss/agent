@@ -184,9 +184,9 @@ export const usageAttributes = (item: UsageItem) => ({
   'data-used': item.usage.people.length > 0 ? 'yes' : 'no',
 });
 
-/** The text a search of the full list matches: the name, the provider and the people of the row. */
+/** The text a search of the full list matches: the name, the provider the hub names and the people of the row. */
 export const usageText = (item: UsageItem): string =>
-  [item.name, providerName(item.usage.provider), ...item.people.map((person) => person.name)].join(' ');
+  [item.name, providerName(item.usage.provider ?? ''), ...item.people.map((person) => person.name)].join(' ');
 
 const LINK = 'inline-flex min-h-11 min-w-0 items-center font-medium text-blue-800 underline [overflow-wrap:anywhere]';
 
@@ -223,7 +223,7 @@ export function UsageRow({ item }: RowProps<UsageItem>) {
           link
         )}
         <span className="text-xs text-gray-600" data-testid="subusage.row.provider">
-          {providerName(usage.provider)}
+          {usage.provider === null ? t('subusage.row.provider.unknown') : providerName(usage.provider)}
         </span>
         {/* another owner's outside the workspace: the user's own use only (ADR-896 section 4) */}
         {!usage.own && !usage.workspace && (

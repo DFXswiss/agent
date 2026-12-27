@@ -285,11 +285,11 @@ describe('periods and days', () => {
     expect(calls).toHaveLength(3);
   });
 
-  it('names the provider of every subscription, the first one for an older hub', () => {
+  it('names the provider of every subscription, and guesses none for an older hub', () => {
     const found = parseUsage(
       body('week', [entry({ provider: 'openai' }), entry({ subscription_id: OTHER, provider: undefined })]),
     );
-    expect(found.subscriptions.map((item) => item.provider)).toEqual(['openai', 'claude']);
+    expect(found.subscriptions.map((item) => item.provider)).toEqual(['openai', null]);
   });
 
   it('turns chosen days into a span of local midnights', () => {

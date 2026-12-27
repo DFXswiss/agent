@@ -778,8 +778,8 @@ describe('who used how much: the rest of the people and the subscriptions', () =
     open(t, '/subscriptions/usage/all');
     await waitFor(() => expect(rows()).toHaveLength(2));
     const own = rows().find((row) => row.closest('li')!.dataset.key === SUB)!;
-    // every row names its provider (SUB-PROVIDER); an answer without one is of the first program
-    expect(within(own).getByTestId('subusage.row.provider')).toHaveTextContent(/^Claude$/);
+    // every row names its provider (SUB-PROVIDER); an older hub names none, and the page guesses none
+    expect(within(own).getByTestId('subusage.row.provider')).toHaveTextContent(/^Provider not reported$/);
     expect(within(own).getByTestId('subusage.row.people')).toHaveTextContent(/^you 40%, .+ 30%, .+ 20%, \+1$/);
     const shared = rows().find((row) => row.closest('li')!.dataset.key === POOL)!;
     expect(within(shared).getByTestId('subusage.row.provider')).toHaveTextContent(/^ChatGPT$/);

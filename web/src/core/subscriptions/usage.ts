@@ -87,8 +87,8 @@ export interface SubscriptionUsage {
   readonly subscriptionId: string;
   readonly ownerId: string;
   readonly primary: boolean;
-  /** The provider family (`claude`, `openai`): `providerName` names it. */
-  readonly provider: string;
+  /** The provider family (`claude`, `openai`): `providerName` names it; null when the hub names none (an older one). */
+  readonly provider: string | null;
   /** The caller owns it (every person and the total are listed). */
   readonly own: boolean;
   /** A subscription of the caller's workspace (ADR-896): another owner's that the caller's sessions may use through
@@ -233,8 +233,8 @@ function subscription(value: unknown): SubscriptionUsage | null {
     subscriptionId: value.subscription_id,
     ownerId: value.owner_id,
     primary: value.primary === true,
-    // an older hub names none and lists records of the first program only
-    provider: typeof value.provider === 'string' ? value.provider : 'claude',
+    // an older hub names none, whatever program the record is of: never guessed
+    provider: typeof value.provider === 'string' ? value.provider : null,
     own: value.own,
     workspace,
     since,

@@ -38,6 +38,7 @@
   "row.bar": "Genutzter Anteil des Fensters von {name}",
   "row.reset": "Reset",
   "row.unmeasured": "Kein Messwert für dieses Fenster",
+  "row.provider.unknown": "Anbieter nicht gemeldet",
   "row.foreign": "nur deine Nutzung",
   "row.unused": "nicht genutzt",
   "row.person": "{name} {share}",

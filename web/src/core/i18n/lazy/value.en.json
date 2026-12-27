@@ -131,6 +131,7 @@
   "subscriptions.search": "Search by owner",
   "subscriptions.none": "The organization counts no subscription in this period.",
   "subscriptions.admin-only": "The single subscriptions are shown to an organization admin only. The sums per tier are on the assumptions page.",
+  "subscription.provider.unknown": "Provider not reported",
   "subscription.created": "Since {time}",
   "counted.use": "Assigned to the organization",
   "counted.served": "Served its sessions",
