@@ -3,7 +3,8 @@
 Claude Code keeps the system prompt of a conversation in its transcript and ignores a new one on ``--resume``, so a
 resumed or restored conversation works by the rules of the day it began. The session notice (``sessions.hand_notice``)
 therefore hands the current rules over, once per change. "The rules" are ``RULES.md`` as the session reads it
-(``harness.selected``), without the generated context, the organization's skills and the personal rules.
+with its operation types and the index of its topics (``harness.rules_text``), without the generated
+context, the organization's skills and the personal rules.
 
 The session's meta file keeps the key ``rules``:
 

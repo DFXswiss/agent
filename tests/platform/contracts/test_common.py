@@ -338,6 +338,16 @@ CASES: list[tuple[str, object, bool]] = [
     ("device_name_hint", "B\u00fcro " + "x" * 95, True),
     ("device_name_hint", "", False),
     ("device_name_hint", "x" * 101, False),
+    # the host name of a platform device (ADR-3033): one label of 1-100 code points, no white space, dot or control
+    ("device_host_name", "runner-07", True),
+    ("device_host_name", "b\u00fcro-07", True),
+    ("device_host_name", "x" * 100, True),
+    ("device_host_name", "", False),
+    ("device_host_name", "x" * 101, False),
+    ("device_host_name", "runner-07.example.org", False),
+    ("device_host_name", "runner 07", False),
+    ("device_host_name", "runner\u00a007", False),
+    ("device_host_name", "runner\u000707", False),
     # the reason of a device closed for new sessions (ADR-075 addendum 11): one line, not only spaces, 1-200
     ("placement_pause_reason", "Hardware maintenance", True),
     ("placement_pause_reason", "ä" * 200, True),
@@ -422,6 +432,44 @@ def test_the_refusals_of_the_todo_and_subscription_routes(
     subscriptions per agent program (`contracts/changes/org-program-subscriptions-limits.md`) refuse with are reasons
     of the error contract; another one is not."""
     assert check(contracts, "error", {"error": code, "detail": {"reason": reason}}) is valid
+
+
+@pytest.mark.parametrize(
+    ("code", "detail", "valid"),
+    [
+        *(("forbidden", {"reason": reason}, True) for reason in ("org_admin", "wg_write")),
+        *(
+            ("conflict", {"reason": reason}, True)
+            for reason in (
+                "not_permitted",
+                "branch_unknown",
+                "no_open_pull",
+                "several_pulls",
+                "fork_head",
+                "head_unknown",
+                "review1_missing",
+                "run_unknown",
+                "run_held",
+                "nothing_failed",
+                "inputs_unknown",
+                "not_the_head",
+                "runs_unknown",
+                "idempotency_mismatch",
+            )
+        ),
+        ("conflict", {"reason": "run_active", "run_id": 5}, True),
+        ("conflict", {"reason": "run_active", "request": "0193002d-0000-7000-8000-000000000042"}, True),
+        ("conflict", {"reason": "run_active", "run_id": 0}, False),
+        ("conflict", {"reason": "run_active", "request": "5"}, False),
+        ("conflict", {"reason": "workflow_unknown"}, False),
+    ],
+)
+def test_the_refusals_of_a_workflow_request(
+    contracts: Contracts, code: str, detail: dict[str, object], valid: bool
+) -> None:
+    """The reasons `POST /v1/orgs/{org}/workflow-run-requests` refuses with (`contracts/changes/WORKFLOW-RUNS.md`), and
+    the run or request `run_active` names, are of the error contract; others are not."""
+    assert check(contracts, "error", {"error": code, "detail": detail}) is valid
 
 
 def test_every_named_format_is_exercised(contracts: Contracts) -> None:

@@ -97,6 +97,10 @@ class Provider:
         return SimpleNamespace(client=client)
 
 
+UNDECIDED = "invented-org/not-answered-yet"
+"""A repository of an account GitHub did not answer for yet (`Scope.decides`)."""
+
+
 class Coordinating:
     """Whether and for whom the hub writes (`coordinator.writes.Coordination`): the provider is ready, acts for `org`,
     and the scope is known and names `repos`."""
@@ -114,8 +118,13 @@ class Coordinating:
     def known(self) -> bool:
         return self.scope_known
 
-    def permits(self, org: str, repo: str) -> bool:
-        return self.scope_known and org == str(self.org).lower() and repo.lower() in self.repos
+    def decides(self, repo: str) -> bool:
+        return self.scope_known and repo != UNDECIDED
+
+    def permission(self, org: str, repo: str) -> bool | None:
+        if not self.decides(repo):
+            return None
+        return org == str(self.org).lower() and repo.lower() in self.repos
 
 
 def _write(kind: str = "ci_dispatch", repo: str = REPO, org: UUID | None = ORG) -> Write:
@@ -193,6 +202,7 @@ def test_the_hub_holds_what_it_cannot_write_now() -> None:
     assert _dispatcher(Provider(), Coordinating(ready=False)).held(ORG) == "no_provider"
     assert _dispatcher(Provider()).held(UUID(int=7)) == "other_org"
     assert _dispatcher(Provider(), Coordinating(known=False)).held(ORG) == "scope_unknown"
+    assert [_dispatcher(Provider()).decides(repo) for repo in (REPO, UNDECIDED)] == [True, False]
 
 
 def test_the_dispatcher_answers_its_availability_and_the_light_list() -> None:
@@ -274,9 +284,13 @@ class Dispatching(Recording):
         self.holding = holding
         self.listed = listed
         self.trusted: list[tuple[str, ...]] = []
+        self.undecided: frozenset[str] = frozenset()
 
     def held(self, _org: UUID) -> str | None:
         return self.holding
+
+    def decides(self, repo: str) -> bool:
+        return repo not in self.undecided
 
     def lists(self, repo: str) -> bool:
         """`light.LIGHT` names the repository: every one unless `listed` says otherwise."""
@@ -400,6 +414,22 @@ def test_a_held_start_gets_no_record_and_is_tried_again(
     dispatcher.holding = None
     assert dispatch.run_pass(hub_pool, clock(), dispatcher, Assessing()) == {"done": 1}
     assert _runs(owner) == {start: "done"}
+
+
+def test_a_start_for_an_account_github_did_not_answer_for_is_held(
+    hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock
+) -> None:
+    """ADR-2842: the scope is known but does not decide on the start's repository, while one of another account runs;
+    before, the start was spent on `refused:not_found`."""
+    waiting = _start(owner, _seed(owner, name=UNDECIDED), clock())
+    start = _start(owner, _seed(owner), clock())
+    dispatcher = Dispatching()
+    dispatcher.undecided = frozenset({UNDECIDED})
+    assert dispatch.run_pass(hub_pool, clock(), dispatcher, Assessing()) == {"held:scope_unknown": 1, "done": 1}
+    assert (_claims(owner), _runs(owner)) == ({start}, {start: "done"})
+    dispatcher.undecided = frozenset()
+    assert dispatch.run_pass(hub_pool, clock(), dispatcher, Assessing()) == {"done": 1}
+    assert _runs(owner) == {start: "done", waiting: "done"}
 
 
 def _kept(owner: psycopg.Connection[Any], repo: UUID, head: str, light: Any) -> None:

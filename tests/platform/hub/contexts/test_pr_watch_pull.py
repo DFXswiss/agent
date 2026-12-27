@@ -18,6 +18,7 @@ from typing import Any
 
 import pytest
 
+from agent_hub.automerge import hubfacts
 from agent_hub.contexts import jobs
 from agent_hub.contexts import watch as hub_watch
 from agent_hub.crypto.encoding import format_time
@@ -260,10 +261,18 @@ def test_an_outdated_row_names_no_end(checkpoints: Checkpoints, core_org: CoreOr
     assert entry["pull"]["served_until"] == format_time(reconciled + timedelta(seconds=FRESH_S))
 
 
-def test_the_hub_decides_when_the_title_and_text_are_judged_again(checkpoints: Checkpoints, core_org: CoreOrg) -> None:
+def test_the_hub_decides_when_the_title_and_text_are_judged_again(
+    checkpoints: Checkpoints, core_org: CoreOrg, monkeypatch: pytest.MonkeyPatch
+) -> None:
     repo_id, updated = bound(checkpoints, core_org)
     mark = watched(checkpoints)["items"][0]["pull"]["text_mark"]
     assert mark == hub_watch.text_mark(HEAD, "develop", updated, BASE)
+    # judged under the check before a summary block needed words: due again, though nothing of the pull request moved
+    with monkeypatch.context() as earlier:
+        earlier.setattr(hubfacts, "TEXT_VERSION", "summary-both")
+        before = hub_watch.text_mark(HEAD, "develop", updated, BASE)
+    assert report(checkpoints, item(text=[], pull=named(text_mark=before)))[0] == 200
+    assert watched(checkpoints)["items"][0]["pull"]["text_due"] is True
     # the device judged them under the hub's mark: not due again while the reader's state stays
     assert report(checkpoints, item(text=["title_prefix"], pull=named(text_mark=mark)))[0] == 200
     assert watched(checkpoints)["items"][0]["pull"]["text_due"] is False

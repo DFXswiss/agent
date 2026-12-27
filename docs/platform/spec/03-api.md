@@ -521,13 +521,15 @@ A credential is in one of the two tables only, and "active approval key" means e
 
 - Endpoint: `GET /v1/me/approval-passkeys`
   - Right: user
-  - Request → Response: `?limit=&after=&first=` (all optional) → `{rp_id,approval_passkeys:[{credential_id,public_key,created_at}],sign_in_passkeys:[{credential_id,public_key,created_at}],sign_in_unusable,total,next_after}`
+  - Request → Response: `?limit=&after=&first=` (all optional) → `{rp_id,approval_passkeys:[{credential_id,public_key,created_at}],sign_in_passkeys:[{credential_id,public_key,created_at}],sign_in_unusable,next_after}`
     One page of the caller's active approval keys in one order over both kinds: the sign-in passkeys, then the dedicated ones; `limit` (1 to 100, default 100) is the most keys of both lists together.
     `after` is the `next_after` of the page before (null at the end; opaque, any other text `400 request_invalid`), so every active key is reached; a sign-in passkey used while the pages are read may move before them.
     `first` is the credential ID of a key to put at the front: an active usable key of the caller comes first on the first page and is left out of every later page that names it too; any other credential ID is ignored without a hint, a text that is none is `400 request_invalid`.
     `approval_passkeys` are the active dedicated ones, oldest first; `public_key` is the 65-byte point (b64u), from which the browser builds the allowed-signers line and the fingerprint.
     `sign_in_passkeys` are the caller's active sign-in passkeys, the most recently used first (`last_used_at`, then `credential_id`).
-    `sign_in_unusable` counts those this page left out because their stored key is no point of P-256; `total` is the number of the caller's active keys of both kinds without those.
+    A key whose stored key is no point of P-256 cannot approve and is on no page.
+    `sign_in_unusable` is the number of sign-in passkeys the page left out for that reason; a client adds it up over the pages it reads.
+    A page reads and checks its own rows and one more, and the answer names no number of all keys: only the point of each key tells whether it counts, so that number would cost work that grows with the person's keys on every page.
 - Endpoint: `POST /v1/me/approval-passkeys/register/begin`
   - Right: user
   - Request → Response: `{assertion}` (a fresh assertion of an active sign-in passkey over the challenge of `POST /v1/me/recovery/begin`, as for `passkeys/register/begin {add:true}`) → `{ceremony_id,options}`
@@ -745,6 +747,29 @@ The platform never writes an allowed-signers list: the line of a retired approva
     `state` is `open`, `taken` or `refused` (with the controller's one `reason` `unknown_check`).
     While the row stays open, a read derives from the kept pull request `not_open` (the pull request closed), `not_the_head` (its head was pushed over) or `expired` (older than one hour).
     Audit `pr.ci_start {event, state, reason, checks}`; read audit `read.workgroup.ci_starts`; while the switch is off the routes do not exist (`404`)
+- Endpoint: `POST /v1/orgs/{org}/workflow-run-requests` **(contracts/changes/WORKFLOW-RUNS.md)**
+  - Right: org:member, and the target's: org:admin for develop, staging and main (`403 forbidden` reason `org_admin`); for the branch of an open pull request org:admin, or wg:write in a workgroup of a task it is linked to (reason `wg_write`)
+  - Request → Response: `{action:"start", repo, workflow, branch, idempotency_key}` / `{action:"rerun", repo, run_id, all?, idempotency_key}` → the request `{id, repo, action, workflow, branch, number, head_sha, run_id, failed_only, actor_id, state, reason, created_at, ended_at, run}`, `state` `queued`.
+    The user in person, a local agent and the hosted orchestrator ask alike; the agent of a session is refused (`403 mode_needs_instruction`) and keeps its operations of ADR-1259.
+    What may run where is the reviewed list `agent_hub.workflowruns.catalog`; its hard deny (deploy, release, prd, prod, production, publish in the file name) is an assertion of its own that no entry lifts, and a re-run follows the same list.
+    At most one heavy run at a time holds the slot of a branch, whoever started it: an unfinished kept run (`hub.gh_workflow_run`) or a request that waits, is being sent or whose run the hub does not see yet (at most ten minutes).
+    Refusals `409 conflict`, each audited `denied`, by the target: `not_permitted`, `branch_unknown`, `no_open_pull`, `several_pulls`, `fork_head`,
+    `head_unknown` (the hub does not know the repository of the head yet, its reader or its mirror of the pull request is not current,
+    or a push of the branch to another commit arrived and no read of the reader that began more than five minutes after it names the reviewed head), `not_the_head` (reader and mirror name different heads) and `review1_missing` (any workflow on the branch of a pull request without a clean Review 1 of its head, because GitHub runs the branch's own workflow file).
+    By the run: `run_unknown` (not kept, or the hub does not know its branch or the repository of that branch), `fork_head` (a run of a fork), `run_held` (it waits for an approval), `nothing_failed`, `not_the_head`,
+    `inputs_unknown` (a re-run keeps its run's inputs: a run somebody else dispatched of a workflow that takes inputs),
+    `run_active` with `run_id` or `request` (what holds the slot) and `runs_unknown` (the hub's copy of the runs is not whole and current, a delivery of a run that may be the branch's could not be applied, or an unfinished run of it has a workflow file the hub does not know).
+    Before all of them, as for every write on a pull request: `led_by_other` while another orchestrator of the user leads the pull request of the branch or of the run (ADR-2807, `agent_hub.orchestration.gate`).
+    The same user's same `idempotency_key` answers the first request again, with other fields `409 conflict` reason `idempotency_mismatch`.
+    The job `workflowruns.send` (every 5 seconds) judges the request again, commits its claim and sends it once: `sent`, `refused` (also `expired` after one hour without a writer, `rights_lost`, `run_changed`, `no_open_pull` when the branch has another pull request by then, `led_by_other`, or GitHub's answer `http_<status>`) or `unsettled` (GitHub may have taken it; never sent again).
+    Right before the call, when it holds its token, it judges the claimed request once more as a whole - right, repository, pull request, slot and the attempt of a re-run - and ends it `refused` with that reason when it no longer applies (`base_mismatch` when the pull request got another base since the claim).
+    Audit `pr.workflow_run {event, action, reason}` with the acting agent
+- Endpoint: `GET /v1/orgs/{org}/workflow-run-requests/{request}` / `GET /v1/orgs/{org}/workflow-runs?repo=&branch=` **(contracts/changes/WORKFLOW-RUNS.md)**
+  - Right: org:member / org:member
+  - Request → Response: → the request, with `run` `{id, attempt, status, conclusion}` once the hub keeps the run GitHub named for it (without such an answer the only run it can be), else null / → `{repo, workflows:[{workflow, kind, start, rerun}], runs:[{id, attempt, workflow, kind, branch, head_sha, status, conclusion, created_at}], current, cut}`.
+    `workflows` are the permitted ones with the places they start and re-run at (`develop`, `staging`, `main`, `pull` for the branch of an open pull request); `runs` the newest 30 kept runs of the repository or of its own `branch`, each at its newest attempt; a run of a fork names its branch as `<repository ID>:<branch>`, and `branch` is null while the hub does not know it.
+    `current` is false while the hub's copy of the runs - with `branch` those of that branch - may miss some; nothing is read at GitHub.
+    `404 not_found` for a request or a repository the organization does not hold; read audit `read.org.workflow_run_request` / `read.org.workflow_runs`
 - Endpoint: `GET /v1/workgroups/{wg}/release-approvals?repo=&number=` / `POST …/release-approvals` **(ADR-1821, only while the switch `merge_requests` is on)**
   - Right: wg:read / wg:write, a person in the browser only (no agent, `agents.scope.EXCEPTIONS`; a session `403 mode_needs_instruction`)
   - Request → Response: → `{requests:[release_approval_request], target}` / `{target, seq, text, proposal_sig, credential_id, signature, exception?, review?}` → `release_approval_request`: one approval of the release text `dfx-agent-release-v1` the device of deploy target `target` proposed as mailbox entry `seq` (`hub.release_request`, `hub.release_approval`).
@@ -998,8 +1023,8 @@ The platform never writes an allowed-signers list: the line of a retired approva
     `release_review?` (pull-request-records.md "How a release is recorded"): `{repo, number, type, head_sha, base_sha, from_sha, builds_on}` as `GET /v1/orgs/{org}/release-reviews` answers it now; the task is this review of the release pull request.
     Only a person: every agent is `403 mode_needs_instruction`; without a live grant to merge the repository into `main` in the workgroup `403 forbidden` reason `no_grant`.
     `409 conflict` reason `not_open` (no open release pull request `staging` -> `main` the hub keeps, a fork's, or one whose head the hub does not know to be the repository's own), `stale_head` (the head moved),
-    `stale_base` (the head is the present one, but `base_sha`, `from_sha` or `builds_on` is not what the read answers now), `exists` (a review of the type runs or passed at the head) or `records_off` (the hub takes no release records).
-    An unfinished review of the type at the head is ended in the same transaction, and a job of the hub closes its task within half a minute (ADR-1191); a failed one stays and the newest counts.
+    `stale_base` (the head is the present one, but `base_sha`, `from_sha` or `builds_on` is not what the read answers now), `exists` (the read answers `running` or `passed` for the type) or `records_off` (the hub takes no release records).
+    An unfinished review of the type at the head is ended in the same transaction, and a job of the hub closes its task within half a minute (ADR-1191); a failed one stays and the review started after it counts.
     Never with a captured task, `start`, `analysis`, `orchestrator` or `release_request` (`400 request_invalid` at `/release_review`), a device in `placement` (`/placement`), a named handling `orchestrator` (`/handling`; without a name one session handles it, whatever the organization preselects), `modes` (`/modes`) or `todos` (`/todos`); a repetition names the same (`409 id_conflict`).
     The task gets no working mode, also not the preselected `coordinator`, and no link of the pull request, and is placed like every task.
     While the review runs, and until the task of an ended one is closed, a `prompt` into its task (this section's prompt route and `POST /v1/events`), a `whiteboard.entry`, `whiteboard.edit` or `task.todo` event that names it and switching on a working mode are `409 conflict` reason `release_review_running`, and a terminal of its sessions only reads.
@@ -1266,6 +1291,7 @@ The platform never writes an allowed-signers list: the line of a retired approva
   - Right: org:member
   - Request → Response: → `{repo,number,open,head_sha,base_sha,start_in,reviews}`: the release review and the security review of a release pull request `staging` -> `main` (pull-request-records.md "How a release is recorded"), always both in this order;
     each `{type,state,can_start,findings,at,head_sha,task,record_id,from_sha,builds_on}`, `state` `not_started`, `running`, `passed`, `failed`, `unfinished` or `outdated` for exactly the present head; `task` and `record_id` only when the caller reads the task's workgroup;
+    a result is the one that decides for the commit, also of another release pull request with the same head, unless a review of this pull request runs or is unfinished there;
     `from_sha` and `builds_on` say what the next start reviews, `builds_on.task_id` null unless the caller reads that workgroup or `start_in` is not empty; `start_in` at most 10 workgroups where the caller may start one (`release_review` of `POST /v1/tasks`); the hub's own rows only, nothing asks GitHub; read log `read.org.release_reviews`;
     `can_start` is false while the hub does not know that the head is the repository's own: neither its kept facts say so nor is the head the kept tip of `staging`;
     `404 not_found` for a repository that is no listed and coordinated core repository of the organization and for any other pull request, also one the kept facts call a fork's
@@ -4136,7 +4162,7 @@ row a reader does not see.
   - Right: platform:admin
   - Request → Response:
     →
-    `{devices:[{device_id,kind,state,owner_org,org_ids,org_ids_truncated?,online,last_seen_at,agent_version,pause,capacity,capacity_low,capacity_reasons,memory_use,load,session_limit,name_hint?,latest,stale,cpu_share,group_counts,active:{sessions,vms},vm_queue}],vms:[{vm_id,device_id,kind,state,broken,size:{cpus,memory_bytes,disk_bytes},org_id,wg_id,sessions,session_id,task_id,assignment,latest,stale,memory_share,group}],orgs:[{org_id,private,owner_id}],summary:{devices,online,paused,vms,memory_alarms,active_vms,active_sessions},hardware_total:{devices,cpus,cpus_devices,memory_total_mib,memory_devices,pool_ready},work_state:{queued,waiting_for_vm,queues_unknown,vms},images,assignment_cap,hub_starts?,ci_pulls:[{vm_id,session_id,sha,repo,number}],built_at?,outdated?,devices_truncated?,vms_truncated?,orgs_truncated?}`
+    `{devices:[{device_id,kind,state,owner_org,org_ids,org_ids_truncated?,online,last_seen_at,agent_version,pause,capacity,capacity_low,capacity_reasons,memory_use,load,session_limit,name_hint?,host_name?,latest,stale,cpu_share,group_counts,active:{sessions,vms},vm_queue}],vms:[{vm_id,device_id,kind,state,broken,size:{cpus,memory_bytes,disk_bytes},org_id,wg_id,sessions,session_id,task_id,assignment,latest,stale,memory_share,group}],orgs:[{org_id,private,owner_id}],summary:{devices,online,paused,vms,memory_alarms,active_vms,active_sessions},hardware_total:{devices,cpus,cpus_devices,memory_total_mib,memory_devices,pool_ready},work_state:{queued,waiting_for_vm,queues_unknown,vms},images,assignment_cap,hub_starts?,ci_pulls:[{vm_id,session_id,sha,repo,number}],built_at?,outdated?,devices_truncated?,vms_truncated?,orgs_truncated?}`
     (`group` of a VM: `broken`, `stopped` for a stopping or stopped one, else its kind; `group_counts` the device's listed VMs per group; `cpu_share` the `cpu_ratio` of the device's newest sample over its CPUs and a VM's `memory_share` the `mem_used_bytes` of its newest sample over its `size.memory_bytes`, each null without both or above 100 % (`agent_hub.monitoring.read.share`);
     every sample with the figures of `GET /v1/monitoring/overview`; `summary` counted over the whole platform before any cap; `agent_hub.platform.fleet`):
     every device that is not removed - a retired device is removed, ADR-1006 - (platform and org devices of every org, newest enrolment first, at most 10 000), the VMs of these devices (`kind` `agent` = workgroup VM, `pool` = reserve without a workgroup, `work` = work VM sampled within 15 min;
@@ -5426,6 +5452,7 @@ A measuring run renews every row of the two lists of a core repository at one co
 No feature switch: the repositories of `measuring/repositories.json` that the organization lists can be measured.
 A start writes only the run; the job `measuring.plan` plans its VMs outside of the request, once the hub holds both lists of the run's commit, the newest head of develop the hub knew at the start (`lists_moved`: they changed before the plan, `lists_not_read`: not held within 15 minutes; both end the run).
 After a lost delivery of a push the hub knows the head before it until the pull reader's next read, and a start measures that one.
+The job `measuring.night` starts the runs of the night (`night` their date, `started_by` null).
 The job `measuring.place` puts the VMs on runner devices, `measuring.source` fetches the links of their source, and `measuring.publish` writes the pull request (spec 16 §18.1b).
 
 - Method and path: `GET /v1/orgs/{org}/measuring-runs?before`
@@ -6214,7 +6241,7 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
   - Right: device
   - Request → Response: `{placement, outcome, reason?, rows?, changes?}` → `{taken}`: `done`, `lost` (the platform's fault, with the `rows` that were finished) or `refused` (no VM ever existed).
     `rows` are `{list, entry, line, verdict, milliseconds?}` with the line the repository's own script printed; the hub leaves out a row it cannot keep, which then stays not finished.
-    `changes` are `{list, entry, was, becomes}`, the lines of the lists the VM that enters the results changed; each list holds at most 200.
+    `changes` are `{list, entry, was, becomes}`, the lines of the lists the VM that enters the results changed; `rows` and `changes` hold at most 200 each.
     `taken` false: the report does not fit the job any more, or it says `done` or `lost` of a job the device never started; either way the device is done with it.
 - Endpoint: `GET /v1/device/pr-watch` **(ADR-608)**
   - Right: device:wg
@@ -6245,14 +6272,14 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     **ADR-1316 P3 (2026-12-21, contracts/changes/ADR-608.md):** every item carries `core` (boolean: the link's workgroup belongs to the core organization of `AGENT_HUB_CORE_REPOS_ORG`), and the answer `core_repos` (the coordinated core repositories, `owner/name` in lower case, as `GET /v1/device/core-repos` lists them; empty for a device outside the core organization).
     An item whose link a report named in the clear (`POST`, below) carries `pull` `{repo, number, state, head, head_sha, base, base_sha, text_due, text_mark}`, the hub's state of the link derived from its reader's row of ADR-1137
     (`hub.core_pull`: `merged`, `closed`, `checking` while GitHub's merge state is not computed for the current head and base, else `conflict` or `clean`; `base_sha` the tip of a conflict, else null),
-    with `text_due` true while the reader's head, base, base tip or GitHub's `updated_at` moved since the mark of the last judgement of the title and text (`pr_link_watch.text_mark`; false for an ended pull request) -
+    with `text_due` true while the reader's head, base, base tip or GitHub's `updated_at`, or the version of the text check (`hubfacts.TEXT_VERSION`, ADR-702), moved since the mark of the last judgement of the title and text (`pr_link_watch.text_mark`; false for an ended pull request) -
     only while `hub.core_pull_task` ties that pull request to the link's watching task and the reader keeps its repository current (`reader` `ok`, no `read_error`, no `read_failure`); an item whose kept pull request it does not tie carries no `pull`, the device reads it nowhere, and past the bound its `untold` names the hub's reason `untied` (no item carries `unbound` any more).
     The device reports that state as it is and reads GitHub only where the hub asks (`05-runner.md` §11.5).
     **ADR-2032 (contracts/changes/ADR-2032-rounds.md):** while the switch `rounds_from_hub` or `pr_outcomes_book` is on, the assignment reads three more columns of the rows it joins, and while the reader's row is at most `FRESH_S` (120 s, `pulls.device_pull`) old (`GREATEST(read_at, reconciled_at)`, ADR-1490) `pull` also names `ended_at`
     (GitHub's `merged_at` of a merge, else null) and `served_until` (that time plus `FRESH_S`), which the device's outcome round takes instead of its own read for a merge and the open state until then; a close it reads at GitHub.
     While `pr_outcomes_book` is on, `pull` also names `covered` (true) and `covered_ended_at` (GitHub's `merged_at` of a merge whatever the row's age, `closed_at` of a close only from a row at most `FRESH_S` old, else null: an outdated close never counts as ended): the hub books the link's outcome itself, and the device's outcome round reads nothing of it at GitHub (`05-runner.md` §11.5).
     **Pull request #3054 (contracts/changes/PR-3054-watch-text.md):** with such a row `pull` of a due title and text also names the hub's own judgement (`contexts.watch_text`).
-    `text_kept` (true) says that they keep the rule, from the facts of auto-merge (`hub.core_pull_facts`, the fact `wording`) built for exactly this head and base after the reader's newest change; the device reports `text` empty under the mark and reads nothing at GitHub.
+    `text_kept` (true) says that they keep the rule, from the facts of auto-merge (`hub.core_pull_facts`, the facts `wording` and `summary_both` both true) built for exactly this head and base after the reader's newest change with the current version of the text check (the fact `text_check`); the device reports `text` empty under the mark and reads nothing at GitHub.
     `text_due` stays false while the hub's build of those facts is outstanding, at most 120 s after GitHub's newest change of the pull request, or 600 s after a judgement since which only something else moved (the base tip).
     A broken text, a failed build and a pull request without facts ask the device as before.
     `changed_files` is the reader's count of the changed files of exactly `head_sha`.
@@ -6828,6 +6855,12 @@ returns it as the optional `name_hint` of the device rows of `GET /v1/orgs/{org}
 and `GET /v1/monitoring/overview`.
 The web shows it for a device without a label, and an admin's client writes it
 once as the label (`device.profile`); a label a person set is never replaced.
+It may also carry `Agent-Host-Name: <percent-encoded UTF-8>`, the first label of the device's host name (1–100 code points, no white space, dot or control character, never `localhost`; ADR-3033).
+The hub keeps the newest well-formed value in `device.host_name` only for a platform device; for an organization's own device it drops the header, and a missing or malformed header keeps the stored value.
+This header adds no host name for an organization's own device; the `name_hint` of such a computer without a model may still be its host name, as before.
+It returns it as the optional `host_name` of the device rows of `GET /v1/orgs/{org}/devices` and `GET /v1/platform/fleet` (absent while none is known), and decides nothing by it.
+The web names a platform device by it while its label is missing or only hardware, and an admin's client writes "<host name> · <hardware>" as the label of a device without one; a label that exists, also one that is only the hardware name, is never replaced (06-web.md §7.3).
+For a computer without a model, whose hardware name is its host name, the first label is the host name alone.
 
 Hints from hub to device (JSON frames `{"type":…}`): `hello {hub_time}`, `reconcile {}` (pull
 `/v1/device/state`), `session.start {session_id}`, `session.control {session_id,action}`, `session.orchestrator
@@ -7407,6 +7440,7 @@ A `github.comment` whose text is a visual review comment names `visual_comment:{
 While the visual record decides, on a listed coordinated core repository such a comment is `rejected` with `params_invalid` and answers `review_record:{refused:"visual_recorded"}`, so no visual review comment is posted; otherwise it is decided as without the field and answers none.
 A `github.comment` that is a note and nothing else names `plain_comment:{repo,number}` ([ADR-2925](../adr/2925-notes-about-a-pull-request-stay-on-the-platform.md)), only to a hub with `limits.api` 15 (the device state's `limits.api` is 15 since this change).
 Not such a note are an A38 review comment, a local CI report, a visual review comment, a comment with `release_record` or a release record's marker and a command of the CI controller (`/agent-ci run`); the runner leaves the field out for them.
+Neither is the closing comment of the coordinator, which a session posts unchanged while the hub does not keep the closing as a record (`agent_hub.coordinator.texts.closing_comment`): the runner knows it by its last fact line.
 On a pull request of a listed coordinated core repository such a comment is `rejected` with `params_invalid` and answers `review_record:{refused:"note_instead"}`, and nothing is posted; its message sends the session to `pull.note`.
 On an issue and in every other repository it is decided as without the field; the rule has no switch.
 H3h, the notice record of a `github.update_issue` that closes a pull request or a `github.update_pull_request` that sets `waits-for:<login>` (docs/platform/pull-request-records.md, "Closing and notice records"; `agent_hub.operations.notice_records`), is decided only while the switches `pull_records` and `pull_records_notice` are on.

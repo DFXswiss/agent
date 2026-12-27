@@ -13,7 +13,8 @@ cancellation, re-run or approval of exactly its runs - and a lifecycle write onl
 refused `not_this_write` before it is sent, a read of GitHub included (KONZEPT E-93).
 
 Before any call it refuses a write of another organization (`org_not_authorized`) and of a repository the installation
-does not reach as GitHub last reported it (`not_found`). It is available only while the provider is verified and GitHub
+does not reach as GitHub last reported it (`not_found`, or `scope_unknown` while that does not decide on it). It is
+available only while the provider is verified and GitHub
 has reported that scope, so a write never fails because the hub has just started: it waits (`live.OrgWriters.waits`).
 While the provider's rate guard holds every request (`paused`) the writes of `prflow.live` wait as well.
 """

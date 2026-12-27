@@ -73,6 +73,19 @@ describe('Overview', () => {
     expect(screen.getByTestId('calm.overview.show-all')).toHaveTextContent(/^Show all 1,234$/);
   });
 
+  it('says "Show all" without a number when the list has more and nobody knows how many', () => {
+    const view = mount(<Overview more allTo="/all" />, 'de');
+    const all = screen.getByTestId('calm.overview.show-all');
+    expect(all).toHaveTextContent(/^Alle anzeigen$/);
+    expect(all).toHaveAttribute('href', '/all');
+    expect(all).not.toHaveAttribute('data-total');
+    // a known number stays in the link
+    view.update(<Overview more total={11} allTo="/all" />);
+    expect(screen.getByTestId('calm.overview.show-all')).toHaveTextContent(/^Alle 11 anzeigen$/);
+    view.update(<Overview more={false} allTo="/all" />);
+    expect(screen.queryByTestId('calm.overview.show-all')).toBeNull();
+  });
+
   it('leads to the page of a remainder group', () => {
     mount(<Overview remainder={{ label: '12 ungenutzte Abos', to: '/subscriptions/unused' }} />, 'de');
     const link = screen.getByRole('link', { name: '12 ungenutzte Abos' });

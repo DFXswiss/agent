@@ -33,7 +33,6 @@ from agent_runner.profiles.model import Profile
 from agent_runner.profiles.session_request import harness_line as profile_line
 from agent_runner.prompts import speaker
 from agent_runner.sessions.harness import MAIN_LIMITS
-from agent_runner.subagents import rules as subagents
 from harness_evals.cases import REPO_ROOT, Case, digest_of, files_below
 
 RULES = REPO_ROOT / "images" / "harness" / "RULES.md"
@@ -186,12 +185,10 @@ def _render(
         limits=LIMITS,
         github=LOGIN if connected else None,
     )
-    if modes_on:
-        context += "\n" + modes.harness_line(modes_on)
+    if modes_on and not child:
+        context += "\n" + modes.harness_line(modes_on, short=True)
     if profile is not None:
-        context += "\n" + profile_line(profile, depth)
-    if child:
-        context += "\n" + subagents.harness_line(PARENT, TASK)
+        context += "\n" + profile_line(profile, depth, short=True)
     listed = guest_skills.listed(guest_skills.check(skills))
     limits: dict[str, Any] = {**MAIN_LIMITS.body()}
     facts = harness.SessionFacts(
@@ -213,7 +210,7 @@ def texts() -> str:
     """The SHA-256 over what a session reads besides its harness, which `version` does not hold: the line of the working
     modes, the wakes, the continuations with the rule that decides them, and the platform's tools."""
     said = {
-        "modes": modes.harness_line(["first", "second"]),
+        "modes": modes.harness_line(["first", "second"], short=True),
         "wakes": [wake.LINE, dict(wake.TEXTS)],
         "rule": [hub_rule.RULE, hub_store.MAX_CONTINUATIONS],
         "continuations": [speaker.PLATFORM + hub_texts.LINE, *map(hub_texts.text, hub_texts.CAUSES)],

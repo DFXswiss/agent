@@ -72,6 +72,9 @@ With write rights such a text could do harm, so the bound does not rest on the m
   The agent tool acts for the user as before: it can send a message to a member of the organization and ask for the start of a heavy check of a pull request (`pr ci-start`).
   While the switch `ci_start_action` is off, a comment `/agent-ci run <head sha>` of an account with write access starts such checks as well; the rules allow it only on an order of the user.
   Either start needs a Review 1 of exactly that head without a merge blocker, so no unreviewed code runs.
+  It can also have the hub start or re-run a GitHub workflow (`workflow-run start`, `workflow-run rerun`), only one of the hub's reviewed list, never one that deploys, releases or publishes, with the list's inputs and one heavy run at a time per branch.
+  On the branch of a pull request that needs the clean Review 1 of the head the hub knows; a push the hub does not know yet at its last check runs unreviewed ([ADR-1259](1259-sessions-start-allowed-workflows.md)).
+  On develop, staging and main it needs no Review 1 but the user's admin right in the organization: their commits were reviewed in their own pull requests, and what a deceived orchestrator can cause there is a run that takes the branch's one slot.
   A task that gets a wrong prompt still needs both reviews before anything of it is merged.
   A release merge under a grant the user holds for a release base stays possible for every agent of the user, as before ([ADR-1905](1905-an-authorized-agent-marks-ready-and-asks-the-hub-to-merge.md)); the rules leave it to the person, and `main` of this repository needs the person's release approval.
 
@@ -91,7 +94,7 @@ With write rights such a text could do harm, so the bound does not rest on the m
 - A device without the feature `orchestrator.lookups` still gets the profile without any type.
 - The rules of the session and its brief reach a device with the next golden image.
 - Rollback: an older hub keeps the wider snapshots and sends them unchanged; a migration would have to narrow them.
-- The parts still open are named in the matrix with the pull request that builds them.
+- No part of the matrix is open; its test fails for a duty without its right.
 
 ## Alternatives considered
 

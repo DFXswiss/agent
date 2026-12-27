@@ -177,6 +177,150 @@ def test_list_names_devices_without_a_label_by_their_hardware_once(tool: Tool, h
     assert labels == {unnamed: "Mac Studio M5 Ultra", labelled: "Build machine", malformed: None}
 
 
+def test_list_names_devices_by_their_host_names(tool: Tool, hub: HubFake, account: User) -> None:
+    """ADR-3033: a device without a label gets "<host name> · <hardware>", the host name alone without a hardware name,
+    the hardware name alone while the hub knows no (well-formed) host name."""
+    org = private_org(hub, account)
+    wg = hub.orgs[org].log.state.default_wg
+    both, host_only, malformed = (assign(tool, hub, wg)[0] for _ in range(3))
+    extra(hub).name_hints.update({both: "Mac mini M4", malformed: "Mac mini M4"})
+    extra(hub).host_names.update({both: "runner-07", host_only: "runner-08", malformed: "runner-09.example.org"})
+    listed = tool.run("device", "list", "--org", org)[1]["orgs"][0]
+    rows = {row["device_id"]: row for row in listed["devices"]}
+    assert sorted(listed["named"]) == sorted([both, host_only, malformed])
+    assert {device: rows[device]["label"] for device in rows} == {
+        both: "runner-07 · Mac mini M4",
+        host_only: "runner-08",
+        malformed: "Mac mini M4",
+    }
+    assert (rows[both]["hub"]["host_name"], "host_name" in rows[malformed]["hub"]) == ("runner-07", False)
+
+
+def test_list_never_writes_over_a_hardware_only_label(tool: Tool, hub: HubFake, account: User) -> None:
+    """ADR-3033: a label that exists is never replaced, also one that is exactly the hardware name (an earlier
+    proposal) of a device whose host name the hub knows; the list writes nothing and shows the labels as they are."""
+    org = private_org(hub, account)
+    wg = hub.orgs[org].log.state.default_wg
+    hardware, person, no_host, long = (assign(tool, hub, wg)[0] for _ in range(4))
+    hint = {hardware: "Mac mini M4", person: "Mac mini M4", no_host: "Mac mini M4", long: "x" * 95}
+    extra(hub).name_hints.update(hint)
+    extra(hub).host_names.update({hardware: "runner-07", person: "runner-08", long: "runner-10"})
+    labels = {**hint, person: "Build machine"}
+    for device, label in labels.items():
+        assert tool.run("device", "rename", "--device", device, "--name", label)[1]["label"] == label
+    stored = len(hub.events[org])
+    listed = tool.run("device", "list", "--org", org)[1]["orgs"][0]
+    assert "named" not in listed
+    assert {row["device_id"]: row["label"] for row in listed["devices"]} == labels
+    assert len(hub.events[org]) == stored
+
+
+def test_list_names_a_device_without_a_model_by_its_host_name_alone(tool: Tool, hub: HubFake, account: User) -> None:
+    """ADR-3033: a computer without a model proposes its host name as its hardware name; the label is the host name
+    once, and a label that is that name, also equal but for case, is never replaced."""
+    org = private_org(hub, account)
+    wg = hub.orgs[org].log.state.default_wg
+    unlabelled, labelled, cased = (assign(tool, hub, wg)[0] for _ in range(3))
+    extra(hub).name_hints.update({unlabelled: "runner-07.example.org", labelled: "runner-08", cased: "Runner-09"})
+    extra(hub).host_names.update({unlabelled: "runner-07", labelled: "runner-08", cased: "runner-09"})
+    for device, label in {labelled: "runner-08", cased: "Runner-09"}.items():
+        assert tool.run("device", "rename", "--device", device, "--name", label)[1]["label"] == label
+    listed = tool.run("device", "list", "--org", org)[1]["orgs"][0]
+    assert listed["named"] == [unlabelled]
+    labels = {row["device_id"]: row["label"] for row in listed["devices"]}
+    assert labels == {unlabelled: "runner-07", labelled: "runner-08", cased: "Runner-09"}
+    assert "named" not in tool.run("device", "list", "--org", org)[1]["orgs"][0]
+
+
+def test_list_never_replaces_a_label_set_between_its_read_and_its_write(
+    tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-3033: a label a person sets after the labels were read and before the write stays: the labels are read
+    again directly before each first label. A device with a hardware-only label gets no write at all, also when a
+    person renames it in between."""
+    org = private_org(hub, account)
+    wg = hub.orgs[org].log.state.default_wg
+    unlabelled, hardware = (assign(tool, hub, wg)[0] for _ in range(2))
+    extra(hub).name_hints.update({unlabelled: "Mac mini M4", hardware: "Mac mini M4"})
+    extra(hub).host_names.update({unlabelled: "runner-07", hardware: "runner-08"})
+    assert tool.run("device", "rename", "--device", hardware, "--name", "Mac mini M4")[1]["label"] == "Mac mini M4"
+    first_labelled, first_rename = devices.labelled, devices.device_rename
+    reads = {"labelled": 0}
+    writes: list[str] = []
+
+    def labelled(account_now: Account, org_id: str) -> frozenset[str] | None:
+        found = first_labelled(account_now, org_id)
+        reads["labelled"] += 1
+        if reads["labelled"] == 1:
+            # a person names both devices after the first read
+            first_rename(account_now, unlabelled, "Build machine", org_id)
+            first_rename(account_now, hardware, "Studio by the window", org_id)
+        return found
+
+    def device_rename(account_now: Account, device: str, label: str, org_id: str | None = None) -> dict[str, Any]:
+        writes.append(device)
+        return first_rename(account_now, device, label, org_id)
+
+    monkeypatch.setattr(devices, "labelled", labelled)
+    monkeypatch.setattr(devices, "device_rename", device_rename)
+    listed = tool.run("device", "list", "--org", org)[1]["orgs"][0]
+    assert "named" not in listed
+    # the decision for the unlabelled device was taken on the stale read and held back by the fresh one; the
+    # hardware-only label was never a candidate
+    assert reads["labelled"] == 2
+    assert writes == []
+    monkeypatch.undo()
+    again = tool.run("device", "list", "--org", org)[1]["orgs"][0]
+    assert "named" not in again
+    labels = {row["device_id"]: row["label"] for row in again["devices"]}
+    assert labels == {unlabelled: "Build machine", hardware: "Studio by the window"}
+
+
+@pytest.mark.parametrize(
+    ("hint", "expected"),
+    [
+        ("runner-07", True),
+        (" Runner-07 ", True),
+        ("RUNNER-07.Example.Org", True),
+        ("runner-070", False),
+        ("runner-07 box", False),
+        ("example.runner-07", False),
+        ("Mac mini M4", False),
+        (None, False),
+    ],
+)
+def test_is_host_hint(hint: str | None, expected: bool) -> None:
+    assert devices.is_host_hint("runner-07", hint) is expected
+    assert devices.is_host_hint(None, hint) is False
+    proposed = "runner-07" if expected or hint is None else f"runner-07 · {hint}"
+    assert devices.proposed_label("runner-07", hint) == proposed
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        (" runner-07 ", "runner-07"),
+        ("büro-07", "büro-07"),
+        ("runner-07.example.org", None),
+        ("runner 07", None),
+        ("LocalHost", None),
+        ("", None),
+        (7, None),
+    ],
+)
+def test_host_name(value: object, expected: str | None) -> None:
+    assert devices.host_name(value) == expected
+
+
+def test_proposed_label() -> None:
+    assert devices.proposed_label("runner-07", "Mac mini M4") == "runner-07 · Mac mini M4"
+    assert devices.proposed_label("runner-07", None) == "runner-07"
+    assert devices.proposed_label(None, "Mac mini M4") == "Mac mini M4"
+    assert devices.proposed_label(None, None) is None
+    long = "x" * (devices.LABEL_MAX - 3)
+    assert devices.proposed_label("runner-07", long) == long
+
+
 def forge_last_event(hub: HubFake, org: str) -> None:
     """Breaks the ciphertext of the newest stored event of the org scope: it stays stored but no longer verifies."""
     stored: Any = hub.events[org][-1]
