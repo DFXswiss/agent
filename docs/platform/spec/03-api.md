@@ -1871,8 +1871,8 @@ with the first point it failed on - `offline`, `keys`, `subscriptions` (point 2a
 rescheduled one only when the first choice opened none, so the choice was made again), `unpaid`, `none` (it never
 reported a score), `stale(<seconds>)`, `full(<what is short>)`, `refused`, `running_vm_elsewhere`, `strained(<strains joined by +>)`, `failing(<start
 failures>)`, `delayed(<prompts waiting>)` - or `-`.
-In the same transaction the hub decides the model access of the session it places, and of every child session it
-creates (ADR-818 §1, §8; `agent_hub.models.access`): the access order in `hub.session_access`, the decision with every
+In the same transaction the hub decides the model access of the session it places (ADR-818 §1, §8; `agent_hub.models.access`); only for a child its registration places on another device than its parent's it decides right after the answer (§8.3).
+The decision writes the access order in `hub.session_access`, the decision with every
 candidate in `hub.access_decision` and, on the same logger, the log line `access.chosen session= device= trigger=
 seq= kind= source= key= wait= reason= applied= candidates=<key>=<rank>|unmeasured|<reason>,…`.
 Until a runner obeys
@@ -3632,8 +3632,9 @@ Malformed query: `400 request_invalid` with the pointer |
 | `GET /v1/me/subscriptions/usage/hours` | user | `?since[&until][&minute][&partial=true]` → `{since,until,minute,hours:[{start,tokens}],lines:[{category,provider,tokens:[…]}][,prepared]}`: the token use per hour, from which the bar chart "Token use per hour" of "My subscriptions" is drawn (SUB-HOURS, ADR-896).
 Per hour the sum of the four token counts of the rows of `hub.subscription_usage` of the subscriptions the page lists – every row of a subscription the caller owns, every row of a subscription of the caller's workspace by the sessions of its workspace organizations and the caller's rows on it – and of the caller's own rows on any other subscription of another owner,
 so the hours of an answer add up to the overview's `total.tokens` of its own and workspace subscriptions plus the caller's `tokens` on the others for the answer's span (`period=range` from the answer's `since`, the start of the first hour, to its `until`).
-`lines` splits them by the lines of the course "net free": `workspace` (an own record that is primary, whose use names the pool or an organization or that does not verify by the hub's own verdict, and every workspace subscription) and `view` (every other own record), each listed when its category holds a subscription the page lists, in that order,
-and `other` (the caller's own use of subscriptions the page does not list) last, only when it holds tokens; `provider` `claude`; one value per hour of `hours`; `hours[].tokens` is their sum.
+`lines` splits them by the lines of the course "net free": `workspace` (an own record that is primary, whose use names the pool or an organization or that does not verify by the hub's own verdict, and every workspace subscription) and `view` (every other own record),
+and `other` (the caller's own use of subscriptions the page does not list), each with one line per `provider` of its subscriptions (SUB-HOURS-PROVIDER, a provider family as in SUB-PROVIDER).
+A line of `workspace` or `view` is listed when the page lists a subscription of that category and provider, one of `other` only when it holds tokens; in the order of these categories and in each by the provider's ID, as the summary's lines; at most 16; one value per hour of `hours`; `hours[].tokens` is their sum.
 A token file of a platform device has no rows there, adds nothing and makes no line.
 The span as `range` of the usage overview (`since` required, `until` default now, at most 92 days); `minute` (`0` to `55` in steps of 5, default `0`) the minute after the full UTC hour at which the viewer's hours begin (`30` at UTC+05:30).
 `since` of the answer is the start of the hour that holds the requested `since`; every hour from it that begins before `until` is listed, oldest first, also an hour without use (`tokens` 0); a five-minute slot lies in exactly one hour, the last hour counts only the slots before `until`.
@@ -6171,6 +6172,10 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     Stored in `hub.work_start` (no audit row of its own: the generic `request.write`), a run's attempts in `hub.run_placement`; see 13-work-vm.md §2, §7 and §12.2a.
     **ML-18**: while the switch `work_vm_anywhere` is on and the caller announced `work.placed`, a ticket of the kind `work` is placed on the first eligible device with room by the occupancy order, the caller's own device one candidate among the others, and no session or task moves for it (`agent_hub.workplace.store`).
     Its answer is `{state: placed, placement_id, device_id, placement_state, reason}` or `waiting` (a wait without any device names the reason `ineligible` in the ticket); a closed ticket whose VM booted answers its placement, and a `close` ends its placement that has not started.
+    A `poll` of that kind may name `unready` (`image`, `volume` or `boundary`, contracts/changes/ML-18-UNREADY-DEVICE.md): the caller's device can start no new work VM now.
+    Its device is then left out of that judgement like one that refused the ticket, and where no other device could ever take the start the ticket ends `closed`.
+    While nothing is placed for the caller (the switch off, or no `work.placed`) such a `poll` is answered like a `close`, but a ticket whose VM started on a placement answers that placement.
+    On another kind, and with `refuse` or `close`, the field is `400 request_invalid`; a judgement left to the hub's worker takes the word of the ticket's newest `poll`.
     Every other caller, and every caller while the switch is off, keeps the answers above; while it is off the hub looks for no new placement and still settles the placements it made before.
     The switch gates only new placements: a ticket placed while it was on that comes back on the path of these answers (the switch off, or its caller without `work.placed`) is never answered as the caller's own grant.
     A grant on another device, a live placement or a size of another class makes it judged anew in the caller's class, and its unstarted placement ends `cancelled` with the reason `withdrawn`.
@@ -7071,8 +7076,11 @@ Frames from device: `heartbeat {capacity,sessions:[{session_id,state}],vms:[{vm_
 Only the heartbeat of the 15 s period carries the load measurement (`cpu_use_pct`, `memory_use_pct` of the capacity, ADR-819 §2): the early one carries none and does not move the next regular one, and of a heartbeat split into several frames only the first frame carries it.
 A hint carries no content; the runner always fetches the data by signed HTTP.
 Frames of a placed run's stream (ADR-1776 section 4, `agent_hub.runplace.stream`; no hints): from the device `run.open`, `run.data`, `run.credit`, `run.close`, from the hub `run.paired`, `run.data`, `run.credit`, `run.closed`, each `{placement,phase,role}` with `data,more` (a fragment of at most 40 KiB of a record sealed between the two devices, base64url), `n` (credit, at most 16) or `reason`.
-The hub checks an end when it opens, against the attempt's recorded device, state and lease, and hands every `run.data` and `run.credit` to the other end's socket, behind that socket's hints (at most 136 waiting); a fragment beyond the receiver's credit, or a grant beyond the window of 16, ends the transfer (`flow`).
-One socket holds at most 4 ends; a further end gets `run.closed {reason: busy}`.
+The hub checks an end when it opens, against the attempt's recorded device, state and lease, and hands every `run.data` and `run.credit` to the other end's socket, behind that socket's hints; a fragment beyond the receiver's credit, or a grant beyond the window of 16, ends the transfer (`flow`).
+The frames for one end wait in a lane of their own, at most 34 with at most 16 fragments, and the socket sends one frame of each lane in turn, so a stalled placement neither delays nor ends another one.
+One socket holds at most 4 ends of placed runs and, apart from them, 16 of the phase `calls` (at most 12 in one role), and the hub process at most 128 streams of calls; a further end gets `run.closed {reason: busy}`.
+An end whose transfer the other side ended keeps its place until its waiting frames are sent.
+A device that leaves 256 refusals of its ends unread and opens a further one that is refused loses its socket (1008).
 An end that leaves with `run.close` gets no `run.closed` and may open the phase again at once; the other end gets `run.closed {reason: source_left | target_left}`.
 The phase `calls` (ML-18, `agent_hub.workplace.stream`) carries the calls of a work VM the hub placed on another device with the same frames.
 Its `placement` is a work placement, an end is admitted only for the placement's recorded source or target while it runs and its lease lives, and a source's end sends the target the hint `work.call`.
@@ -7709,9 +7717,11 @@ allows it - so the owner's default comes back with `required: true` as well, and
 binding -, else the default of the ordered kind: the platform default with `required: true` for DFX access, and
 `model_id: null` with `required: false` for a subscription or an API key (the agent's own default runs there; also
 for a parent's binding to its family's default).
-A child placed on another device (`child_elsewhere`) starts from its own device's state, never from this answer, so the hub decides its access right after the answer (ADR-1191 §4, `agent_hub.sessions.child_retry.begin`).
-Its answer has `child_access: null`, and its `child_model` names the model the access is then decided for.
+A child the registration places on another device (`child_elsewhere`) starts from its own device's state, never from this answer, so the hub decides its access right after the answer (ADR-1191 §4, `agent_hub.sessions.child_retry.begin`).
 Until that decision is made `GET /v1/device/state` of its device does not list it, and `GET /v1/me` counts it in `access_decisions`; the hint `session.start` follows the decision.
+A child that waits without a device (`child_elsewhere` as well) has no such open decision, so `GET /v1/me` does not count it: the hub decides its access in the transaction that places it (`agent_hub.sessions.child_retry.place`).
+For both the first answer has `child_access: null`, and its `child_model` names the model the access is then decided for.
+A repeated registration (`replayed: true`) answers the order as it stands at that moment: `null` until the hub decided, then the child's current order; the parent's runner carries out neither for a child on another device.
 While the order bound nothing (it names no access): the
 registration's `child_model`, else the subagent setting's, else the task's, with `required: true` unless the hub chose
 it as an executor or role model (ADR-1012 §4), else the owner's default with

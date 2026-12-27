@@ -334,6 +334,12 @@ def _inputs_query(task_ids: Sequence[UUID], now: datetime) -> tuple[str, dict[st
     return _INPUTS_ALL.format(person=person_input("t.id")), {"tasks": list(task_ids), "now": now}
 
 
+def rehearse(connection: Connection, unknown: UUID, now: datetime) -> None:
+    """The inputs' query of a refresh planned ahead for a task nobody has (`agent_hub.operations.rehearsal`); not the
+    queries after it, whose parameter types follow the values of the tasks' rows."""
+    connection.execute(*_inputs_query([unknown], now)).fetchall()
+
+
 def read_inputs_all(
     connection: Connection,
     task_ids: Sequence[UUID],

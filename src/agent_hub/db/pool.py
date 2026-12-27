@@ -229,7 +229,8 @@ block's own transaction only (`set_config` with `is_local`), so the connection k
 def configure_warm(connection: psycopg.Connection[Any]) -> None:
     """`configure`, then the parts of the warm-up (`warm_part`, each one simple query outside a transaction, under
     `thread pool`) over the `WARM_COUNT` tables: the connections of both lanes of the served hub (`open_served_pool`)
-    opened before the hub serves, and later those that replace one that reached its age (`agent_hub.db.opener`)."""
+    opened before the hub serves, and later those that replace one that reached its age (`agent_hub.db.opener`). Last
+    the reads of a `subagent.request` are prepared on it (`agent_hub.operations.rehearsal`)."""
     configure(connection)
     connection.autocommit = True
     try:
@@ -240,6 +241,10 @@ def configure_warm(connection: psycopg.Connection[Any]) -> None:
     tables = int(found[0]) if found is not None else 0
     for offset in range(0, tables, WARM_BATCH):
         _session(connection, warm_part(offset))
+    from agent_hub.operations import rehearsal  # noqa: PLC0415 - the operations use this module
+
+    with attributed(POOL_OWNER, "thread"):
+        rehearsal.prepare(connection)
 
 
 PREPARED_MAX = 500
