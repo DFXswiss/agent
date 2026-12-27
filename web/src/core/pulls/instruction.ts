@@ -1,4 +1,4 @@
-// The fixed platform instruction "fix merge conflicts" (KOR-48, ADR-084 section 3, version 2 of ADR-1088 section 9):
+// The fixed platform instruction "fix merge conflicts" (KOR-48, ADR-084 section 3, version 3 of ADR-1088 section 9):
 // the text "Fix conflicts" posts as one ordinary prompt to the task a pull request is linked to. It is versioned and
 // lives three times (ADR-1088 section 9): the hub's `src/agent_hub/autofix/instruction.py` (the order's text), the agent
 // tool's `src/agent_runner/github/fix_instruction.py` (`pr fix-conflicts` through `agent_platform/pulls.py`) and this
@@ -9,7 +9,7 @@
 import type { PullRef } from './address';
 
 /** The version named in the text; a changed text is a new version. */
-export const INSTRUCTION_VERSION = 2;
+export const INSTRUCTION_VERSION = 3;
 
 /** The characters of a commit the reason line names. */
 export const SHORT_SHA = 12;
@@ -26,7 +26,7 @@ function instructionText(ref: PullRef): string {
     '4. Resolve every listed conflict in the workspace directory of the repository, keeping the intent of both sides; remove every conflict marker; record a decision for every conflict without markers.',
     "5. Run the targeted tests of the files the merge changed, as far as the repository's rules allow them before a review, and fix what the merge broke before you commit.",
     "6. Call github.commit with merge: true on the pull request's branch, then github.push of that commit to the same branch.",
-    "7. The merge commit is a new head: repeat the reviews the repository's rules require for it (a new Review 1 comment for the new head before any CI of it), as for every new head.",
+    "7. The merge commit is a new head. When nothing conflicted, or only CSV files did, and nothing else was changed by hand, order no new review and post none: agent.dfx.swiss compares the two heads itself and keeps the reviews, and only the checks of the new head have to be green. Repeat the reviews the repository's rules require for a new head only when anything else changed, or when agent.dfx.swiss asks for one.",
     '8. Never merge, close or force-push the pull request; decide a resolution you are unsure of consistent with both sides and the repository, record it in the pull request and go on; only what would change the core the person decided is an open step of that person (person.request, reason order_conflict).',
     '9. Then go back to the work you were doing before this instruction.',
   ].join('\n');

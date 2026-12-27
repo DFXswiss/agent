@@ -36,6 +36,8 @@ def test_the_late_prompts_are_measured_within_100_ms_at_production_volume(
     desk = Desk(org_device_scene(world))
     task, session = _estate(desk, owner)
     device, now = UUID(desk.scene.device.id), desk.hub.clock()
+    # as in production: the hub matches steps to prompts by time since long before
+    owner.execute("UPDATE hub.prompt_steps_by_time SET since = %s", (now - timedelta(days=1),))
     crowd = [
         row[0]
         for row in owner.execute(

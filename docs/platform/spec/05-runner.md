@@ -1628,7 +1628,7 @@ counts only while its VM is needed, and **the free resources, not a fixed number
 - **New VMs** take the free slot with the fewest stopped VMs (then the lowest number), so the own slot of a stopped VM
   is mostly free when it is needed.
 - **Central admission** (WORK-START, 13 §2, 03-api.md §6.1): a runner connected to the hub keeps no queue of its own for the new work, browser, test run or CI VM of a task's session.
-  The request holds a ticket at the hub (`WorkVms._central_start`, `POST /v1/device/work-start`) and polls it every 2 s with `poll`; the runner reserves no place, slot or RAM while it waits (`WorkVms.hub_calls` keeps only the handle to cancel it).
+  The request holds a ticket at the hub (`WorkVms._central_start`, `POST /v1/device/work-start`) and polls it every 2 s with `poll`, or after the `poll_after_ms` the answer names (`manager.poll_after`, ML-19); the runner reserves no place, slot or RAM while it waits (`WorkVms.hub_calls` keeps only the handle to cancel it).
   On `grant` the runner makes one physical check with its own admission (below, §3.8); a start that does not fit gives the grant back with `refuse`, and the hub decides again.
   On `moving` the hub has asked to release the task's session to another device (§6.7), and the request waits for that.
   A poll the hub does not answer (transport, 429, 5xx) is asked again with the same ticket and action; a refusal of the hub (an older hub without the route answers 404) ends the request with `workvm_unavailable`, retryable.
@@ -4723,8 +4723,7 @@ Hermetic tests only (login-CLI double
 
 Root `{kind: "login"|"session"|"mac", id}`, slot `id`, no follow-ups (`vnc/requests.py`).
 With the kind `session` it may name the `browser_id` the person saw (the web always does): another open browser of the session is then `failed no_screen`.
-A request of the owner's agent is
-`failed forbidden` (`runner.vnc refused reason=agent`); no screen of the owner under the target (a login's offered
+The owner and an active agent of the owner get the same answer (ADR-106 §3b; the log line `runner.vnc offered` says `by=person` or `by=agent`); no screen of the owner under the target (a login's offered
 check, the open platform browser of a session whose task owner the requester is, or the assigned dedicated Mac of such
 a session, 17-dedicated-mac.md §3) is `failed no_screen`.
 Otherwise:
@@ -5393,9 +5392,11 @@ Pipeline for every `request_operation`:
 
 - **Git data travels over the Git protocol** (ADR-370 addendum of 2026-12-26, #3055): GitHub does not count its requests against the REST quota.
   The reads of a branch's tip, of commits, trees, blobs, archives and comparisons that the steps below name are sent over REST only when the Git protocol does not answer.
-  - Reads (`POST <web>/<r>.git/git-upload-pack`, protocol version 2): refs (`gitdata.tip`), the commit graph (`gitdata.merge_base`, `gitdata.contains`), listings of trees (`gitdata.listings`), contents (`objects.fetch`), the files of a commit (`archives.plain`).
+  - Reads (`POST <web>/<r>.git/git-upload-pack`, protocol version 2): refs (`gitdata.tip`), the commit graph (`gitdata.merge_base`, `gitdata.contains`), listings of trees (`gitdata.listings`), contents (`objects.fetch`), the files of a commit (`archives.plain`), a single file or directory (`gitfiles.contents` through `absent.contents`), the paths a branch changed (`gitfiles.changed`).
   - Every object is read under the ID its content has, so a wrong one is never taken for the one asked for.
   - Writes (`GET <web>/<r>.git/info/refs?service=git-receive-pack`, `POST <web>/<r>.git/git-receive-pack`): new blobs and trees with one push of a ref `refs/agent/transfer/<UUIDv7>` that is deleted again, also after a failure (`gitsend.held`); the creation and the move of a branch from exactly the commit it was seen at (`gitsend.move`).
+    More than 64 MiB of content (`gitsend.CONTENT_LIMIT`) goes over REST, one file after the other.
+  - A refused move of a branch that did not move meanwhile is answered with GitHub's refusal, not as `non_fast_forward`: a rule of the branch is the reason then.
   - `POST /repos/{r}/git/commits` stays, one per commit: GitHub signs an App's commit, or takes a person's signature, only there.
   - The token goes as HTTP Basic credential to the configured web host only, without a redirect; it reaches no VM and no log.
 
@@ -5515,7 +5516,7 @@ Pipeline for every `request_operation`:
     an added `ci` is written last, after every other write succeeded;
     a refused write fails `upstream_error` as `Label <name> refused by <writer>: <call> answered HTTP <status> (<kind>): <GitHub's message>` (masked),
     followed by `; already written: <+a, -b or nothing>; not written: <the refused write and the rest>.` (the earlier writes stay)
-    → `draft` `true` on a pull request that is no draft: GraphQL `convertPullRequestToDraft` with the node id (the one GraphQL mutation of the runner, ADR-1298's allowlist: REST cannot change the draft state;
+    → `draft` `true` on a pull request that is no draft: GraphQL `convertPullRequestToDraft` with the node id (on ADR-1298's allowlist: REST cannot change the draft state;
     `POST <api>/graphql`, for an API URL `<host>/api/v3` `<host>/api/graphql`) → `GET /repos/{r}/pulls/{n}` for the result; never a merge, review or close;
     `draft` `false` on a draft writes nothing (WP-29b of ADR-1932, ADR-1939): the hub decided Ready at the
     registration (check H3e on `ready_target`) and its own writer marks the draft ready; without the hub's acceptance
@@ -5531,7 +5532,7 @@ Pipeline for every `request_operation`:
     and a REST create only under the CI controller's sealed release permit of exactly its repository, head and base, which `ready_shapes.release_permit` gives only for a release rule of the repository from its own branch (`ready_shapes.release_create`, 16-ci-runners.md section 18.2);
     the query string of every write (of its path or URL and its `params`, every decoded reading, keys and values; `ready_shapes.query_refusal`, shared with `web.request`) refuses when it names either mutation, or `draft` other than `true` on a path of pull requests;
     every GraphQL write whose query text contains `createPullRequest` or `revertPullRequest` anywhere (any case, also in a comment or a string) is refused and never permitted, draft or not: the platform opens pull requests over REST only;
-    a GraphQL mutation goes out only when every top-level field of every mutation of its document is on the allowlist of the mutations the runner sends (`ready_shapes.ALLOWED_MUTATIONS`: `convertPullRequestToDraft` only, since WP-29b;
+    a GraphQL mutation goes out only when every top-level field of every mutation of its document is on the allowlist of the mutations the runner sends (`ready_shapes.ALLOWED_MUTATIONS`: `convertPullRequestToDraft` and `updateRefs` of `github.rebase`, since WP-29b;
     `ready_shapes.mutation_refusal`, read by `graphql_fields.mutation_fields`), judged only for a write to a GraphQL endpoint (`ready_shapes.graphql_path`: a last path segment `graphql` in any decoded reading, `/graphql` or `/api/graphql`, or a path still escaped)
     and there for a query of `graphql_read` whose text contains the word `mutation`; a REST body that merely contains the word goes out; a document it cannot classify is refused;
     an operation's refusal is `rights_denied` with `ready_rule=ready_not_permitted`;

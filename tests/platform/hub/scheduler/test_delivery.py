@@ -197,6 +197,8 @@ def test_the_textfile_names_the_late_prompts_per_device() -> None:
 @pytest.fixture
 def two(world: World) -> Desk:
     desk = Desk(org_device_scene(world))
+    # as in production: the hub matches steps to prompts by time since long before this session
+    desk.execute("UPDATE hub.prompt_steps_by_time SET since = %s", desk.hub.clock() - timedelta(days=1))
     online(desk)
     return desk
 
@@ -450,6 +452,49 @@ def test_a_follow_up_taken_up_late_counts_from_its_arrival(two: Desk, state: str
     assert taken(two, began) == {device.id: delivery.Waits(1, 45.0)}
 
 
+@pytest.mark.parametrize("reason", ["terminal_wake", "telegram_wake", "platform_wake", None])
+@pytest.mark.parametrize("then", ["idle", "platform turn", "still resuming"])
+def test_a_vm_that_started_without_a_prompt_is_no_late_delivery(two: Desk, reason: str | None, then: str) -> None:
+    """Review 1 of #3212: a session that rested for hours and woke for a terminal, for Telegram or for the platform
+    counted its whole rest as the wait of the prompt delivered before it."""
+    task, session = two.started()
+    device = placed_on(two, session)
+    two.walk(session, *READY, "working", "idle", "suspended", device=device)
+    pass_time(two, 3 * 3600)
+    began = two.hub.clock()
+    pass_time(two, 1)
+    two.transition(session, "resuming", reason, device=device)
+    pass_time(two, 2)
+    if then == "platform turn":
+        two.transition(session, "working", prompts.PLATFORM_TURN, device=device)
+    if then != "still resuming":
+        two.transition(session, "idle", device=device)
+    assert taken(two, began) == {}
+    # a prompt that comes now is measured by itself: the woken session takes it up at once
+    assert two.prompt(two.scene.writer, task).status_code == 200
+    pass_time(two, 2)
+    two.transition(session, "working", device=device)
+    assert taken(two, began) == {}
+
+
+def test_a_late_prompt_counts_although_the_next_one_came_in_time(two: Desk) -> None:
+    """Review 1 of #3212: each step was compared with the newest prompt, so a prompt taken up late dropped out once a
+    second one followed in the same window."""
+    task, session = two.started()
+    device = placed_on(two, session)
+    two.walk(session, *READY, "working", "idle", device=device)
+    pass_time(two, 600)
+    began = two.hub.clock()
+    assert two.prompt(two.scene.writer, task).status_code == 200
+    pass_time(two, 14)
+    two.walk(session, "working", "idle", device=device)
+    pass_time(two, 1)
+    assert two.prompt(two.scene.writer, task).status_code == 200
+    pass_time(two, 1)
+    two.transition(session, "working", device=device)
+    assert taken(two, began) == {device.id: delivery.Waits(1, 14.0)}
+
+
 def test_what_no_runner_delayed_is_no_late_delivery(two: Desk) -> None:
     """A prompt held for credit, a turn that no prompt of the queue began, a prompt taken up in time and one of a device
     that is not connected."""
@@ -524,5 +569,5 @@ def test_the_job_measures_and_the_placement_and_the_textfile_read_it(
 
 def test_the_job_is_registered() -> None:
     [found] = [job for job in jobs.JOBS if job.name == "scheduler.delivery"]
-    assert found.interval_seconds == delivery.INTERVAL_SECONDS
+    assert found.interval_seconds == found.initial_delay_seconds == delivery.INTERVAL_SECONDS
     assert delivery.FRESH_SECONDS == 3 * delivery.INTERVAL_SECONDS

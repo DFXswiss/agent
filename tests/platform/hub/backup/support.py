@@ -778,6 +778,12 @@ class Estate:
                 (merge_obligation, now),
             ),
             (
+                # the link a device's report attached to it: the obligation is open, so `merge_obligation_open` holds it
+                "INSERT INTO hub.merge_obligation_step (obligation_id, seq, at, kind, epoch, tag)"
+                " VALUES (%s, 2, %s, 'linked', 1, 'merged-link')",
+                (merge_obligation, now),
+            ),
+            (
                 # a merged link whose review facts the device has not read yet (ADR-1153)
                 "INSERT INTO hub.merge_review (wg_id, epoch, tag, seq, at) VALUES (%s, 1, 'merged-link', 1, %s)",
                 (wg, now),
@@ -1302,6 +1308,12 @@ class Estate:
                 # the organization's list of the open pull request overview (ADR-1516 section 1)
                 "INSERT INTO hub.core_pull_overview (org_id, repos, set_by, set_at) VALUES (%s, %s, %s, %s)",
                 (org, ["example-org/app", "example-org/docs"], writer.id, now),
+            ),
+            (
+                # when the hub merges the pull requests of a repository into a base (ADR-1153, amendment of 2026-12-26)
+                "INSERT INTO hub.core_merge_rule (org_id, repo, base, merge_after, pulls, set_by, set_at)"
+                " VALUES (%s, 'example-org/app', 'develop', 'review1', 'admins', %s, %s)",
+                (org, writer.id, now),
             ),
             (
                 # a complete snapshot of that list's open pull requests and its row of one person (ADR-1516 section 8)

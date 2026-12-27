@@ -237,8 +237,7 @@ class Incoming:
     person: bool = False
     """The requester is a person with its own identity acting for the owner, never an agent (ADR-100 section 4, E-39):
     the owner itself, or for a request about an organization's subscription (ADR-1892) an active admin of that
-    organization - the only senders whose click into a check for humans, whose consents and whose screen take-over
-    count."""
+    organization - the only senders whose click into a check for humans and whose consents count."""
 
     @property
     def slot(self) -> object:

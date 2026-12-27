@@ -50,11 +50,14 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import psycopg
 
 from agent_hub.sessions.derive import INTERRUPTED_SQL
+
+if TYPE_CHECKING:
+    from agent_hub.sessions import prompts
 
 Connection = psycopg.Connection[Any]
 INTERVAL_SECONDS = 15.0
@@ -92,12 +95,12 @@ READY_SQL = (
 suspended for model quota, whose credit `measure` still has to ask. Its cost follows the live sessions (the
 partial index `session_device_open`, the primary key of `hub.session_transition`), never the history."""
 TAKEN_SQL = (
-    "SELECT s.device_id::text, s.id::text, s.depth, s.state, t.received_at, b.began FROM hub.device_presence p"
+    "SELECT s.device_id::text, s.id::text, s.depth, t.state, t.received_at, b.began FROM hub.device_presence p"
     " JOIN hub.session s ON s.device_id = p.device_id AND s.state NOT IN ('stopped', 'failed')"
     " AND s.active_at > %(since)s"
-    " CROSS JOIN LATERAL (SELECT x.seq, x.received_at FROM hub.session_transition x WHERE x.session_id = s.id"
+    " CROSS JOIN LATERAL (SELECT x.seq, x.state, x.received_at FROM hub.session_transition x WHERE x.session_id = s.id"
     " AND x.received_at > %(since)s AND x.state IN ('working', 'resuming')"
-    " AND NOT COALESCE(x.reason = ANY(%(uncounted)s), false) ORDER BY x.seq DESC LIMIT 2) t"
+    " AND NOT COALESCE(x.reason = ANY(%(uncounted)s), false)) t"
     f" JOIN LATERAL (SELECT y.state, y.reason, {_BEGAN.format(state='y.received_at')} AS began"
     " FROM hub.session_transition y WHERE y.session_id = s.id AND y.seq = t.seq - 1) b"
     " ON b.state = 'prompt_delivering' OR (b.state IN ('idle', 'suspended') AND s.depth = 0)"
@@ -105,9 +108,10 @@ TAKEN_SQL = (
     " AND NOT COALESCE(b.reason = ANY(%(holding)s), false) AND t.received_at - b.began > %(late)s"
     " ORDER BY s.device_id, s.id, t.seq DESC"
 )
-"""The sessions of the connected devices that took a prompt up since `since` (`working`, or `resuming` for one in a
-stopped VM) after they could have for longer than `SLOW_SECONDS`: device, session, depth, state, when it was taken up
-and since when it could have been. A turn no prompt began (`prompts.UNCOUNTED_TURNS`) and one after a hold count not."""
+"""The steps since `since` with which a session of a connected device may have taken a prompt up (`working`, or
+`resuming` for one in a stopped VM) after it could have for longer than `SLOW_SECONDS`: device, session, depth, the
+step's state and time, and since when it could have been. A turn no prompt began (`prompts.UNCOUNTED_TURNS`) and one
+after a hold count not; whether a step of a main session took a prompt says `_taken_up`."""
 
 
 @dataclass(frozen=True)
@@ -232,10 +236,24 @@ def measure(connection: Connection, now: datetime, online_after: datetime) -> di
     return {device: Waits(len(found), round((now - min(found)).total_seconds(), 3)) for device, found in begins.items()}
 
 
+def _taken_up(queue: prompts.Routed, state: str, at: datetime) -> prompts.Prompt | None:
+    """The prompt of the queue the step `state` at `at` took up, None for a step that took none: a turn that began
+    without one, or a stopped VM that started for a wake alone. A `working` step took the prompt it delivered
+    (`Routed.steps`); a `resuming` one the oldest that had arrived and was not delivered yet, since its turn begins only
+    once the VM runs."""
+    from agent_hub.sessions.prompts import STEP_SKEW  # noqa: PLC0415 - the sessions area imports the scheduler
+
+    steps = list(zip(queue.delivered, queue.steps, strict=True))
+    if state == "working":
+        return next((prompt for prompt, step in steps if step == at), None)
+    waiting = [*(prompt for prompt, step in steps if step is not None and step >= at), *queue.pending]
+    return next((prompt for prompt in waiting if prompt.received_at <= at + STEP_SKEW), None)
+
+
 def delivered(connection: Connection, online_after: datetime, since: datetime) -> dict[str, Waits]:
     """The devices on which a prompt taken up since `since` had waited longer than `SLOW_SECONDS` (`TAKEN_SQL`), each
-    session once. A main session counts from the arrival of that prompt at the earliest; one that took none of the queue
-    (typed at its terminal) does not count."""
+    session once with its longest wait. A step of a main session counts from the arrival of the prompt it took up at the
+    earliest, and not at all when it took none (`_taken_up`)."""
     from agent_hub.failover import watchdog  # noqa: PLC0415 - the failover area imports the scheduler
     from agent_hub.sessions import prompts, transitions  # noqa: PLC0415 - the sessions area imports the scheduler
 
@@ -262,11 +280,10 @@ def delivered(connection: Connection, online_after: datetime, since: datetime) -
         arrived = None
         if depth == 0:
             queue = routed.get(session)
-            # a resuming session still waits for its VM with the prompt; every other one has it
-            taken_up = () if queue is None else queue.pending[:1] if state == "resuming" else queue.delivered[-1:]
-            if not taken_up:
+            prompt = None if queue is None else _taken_up(queue, state, taken)
+            if prompt is None:
                 continue
-            arrived = taken_up[0].received_at
+            arrived = prompt.received_at
         waits = taken - watchdog.delivering_since(began, arrived)
         if waits > late:
             found = waited.setdefault(device, {})

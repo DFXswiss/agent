@@ -1,6 +1,6 @@
 <!-- when: to take the base into a pull request or to resolve its conflicts -->
-- `github.merge_base` – take the base into a pull request (every merge is a new head to review): merges the base
-  into the pull request's branch
+- `github.merge_base` – take the base into a pull request (a merge is a new head; which reviews stay valid
+  there: topic `reduced-review`): merges the base into the pull request's branch
   in `repos/<owner>/<name>` of your workspace with conflict markers (`<<<<<<< pull request (…)`, `||||||| common
   ancestor`, `=======`, `>>>>>>> base (…)`) and lists every conflict with its kind; `up_to_date` means nothing to do.
   It refuses uncommitted changes in that directory (`workspace_dirty`): commit and push the changes that are
