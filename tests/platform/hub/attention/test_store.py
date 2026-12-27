@@ -241,19 +241,17 @@ def test_the_question_of_a_failed_main_session_stays_open_for_the_next_one(
     assert [item["reason"] for item in occasions] == ["question"]
 
 
-def test_a_report_of_the_task_done_leaves_the_open_question_open(situation: Situation) -> None:
-    """`task.complete` in a later turn does not book the task while its question waits (`completion.agent_done`), and
-    the record keeps showing the question."""
+def test_a_report_of_the_task_done_books_it_although_an_old_question_is_open(situation: Situation) -> None:
+    """Nothing waits for the answer of a question recorded before ADR-2911: `task.complete` in a later turn books the
+    task (`completion.agent_done`), and its record no longer shows the question."""
     task, session = situation.working()
-    question = situation.ask(session)
+    situation.ask(session)
     situation.step(session, "idle")
     situation.step(session, "working", prompts.PLATFORM_TURN)
     situation.succeeded(session, "task.complete")
     situation.step(session, "idle")  # the end of the turn, where `agent_done` would book it
-    assert situation.desk.rows("SELECT state FROM hub.task WHERE id = %s", task) == [("idle",)]
-    record = situation.record(task)
-    assert record is not None
-    assert (record.kind, record.ref_id) == (("needs_decision", "question"), question)
+    assert situation.desk.rows("SELECT state FROM hub.task WHERE id = %s", task) == [("closed",)]
+    assert situation.kind(task) == ("done", "closed")
 
 
 def test_a_question_asked_a_moment_before_working_is_reported_counts(situation: Situation) -> None:

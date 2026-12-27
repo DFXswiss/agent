@@ -219,8 +219,8 @@
      {inactive|Waits at most 14 min more.}
 
 ## model access
-{warning|●} {warning|This task needs access to an AI model. Connect your Claude subscription – the task continues by itself once it is connected.}
-{inactive|  ⎿  }{permission|Connect Claude subscription}
+{warning|●} {warning|This task needs access to an AI model. Connect a subscription – the task continues by itself once one its agent can use is connected.}
+{inactive|  ⎿  }{permission|Connect a subscription}
 
 ## start
 {claude|✻} {claude|Starting Claude Code in a VM – Assigning a VM ({seconds} s)}

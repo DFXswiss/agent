@@ -18,6 +18,10 @@ the device's rules (`agent_hub.automerge.rules`, each with a parity test against
   the rules of a build read the pull request, its files and the checks of its head several times, and the builds of a
   repository its branch rules and the files of its base (incident of 2026-12-22); only the last read of the pull
   request, which finds a head that moved, always asks (`AppRead.fresh`), and a git blob is never kept there either.
+  The builds share only what no delivery about a commit or a pull request changes (`_COMMON_RE`). The checks, statuses
+  and workflow runs of a commit and the lists of a pull request belong to the build that asked them (`one_build`): two
+  pull requests can have one head, and a workflow run that arrived between their builds was missing in the second one's
+  facts, which then said `light_missing` (ADR-2939, follow-up of #3313).
   The code-bearing answers fixed by their own SHAs - a commit and a comparison of two commits - stay across passes
   without any patch (`SETTLED`): before, every rebuild of facts that merely aged read them again as counted reads of
   the REST budget, since none of them has an ETag (follow-up of #2576, 2026-12-24); now a head that did not move
@@ -42,8 +46,8 @@ the device's rules (`agent_hub.automerge.rules`, each with a parity test against
   decision does not read it (`facts_of` takes only the fields of `Facts`).
 - **Merge assessment** (ADR-1688): while the switch `merge_executor` is on, every build adds the inputs of the merge
   assessment (`agent_hub.mergepolicy.inputs`, the key `merge_policy`: the trusted profile and the state of the
-  release gate the hub declares for the base and of every check its rulesets require); auto-merge's decision does not
-  read them either.
+  release gate the hub declares for the base or the organization's setting names, and of every check its rulesets
+  require); auto-merge's decision does not read them either.
 - **Fork approval** (ADR-1661 step 5): the build of a fork's head adds the fact `fork_approval` (`FORK_APPROVAL`,
   `fork_approval`): whether the trusted `.github/pr-guard.json` enables `workflow_approval`, whether the opener is
   listed in its `one_review_authors`, whether the guard's report waiver of a public repository holds
@@ -55,6 +59,10 @@ the device's rules (`agent_hub.automerge.rules`, each with a parity test against
   GitHub does not report as clean adds the fact `review_hold` (`agent_hub.automerge.release_hold`) when only the
   missing approving review holds it, which a merge request of origin `release` waits for; auto-merge's decision does
   not read it.
+- **Ignored test rows** (ADR-3374): where the merge rule of the repository and the base asks for it
+  (`mergerules.repair_ignores`), the build of a pull request that ignores a row of the list of test runs longer than its
+  base does judges the time and the task its entry names
+  (`agent_hub.automerge.ignores`); what does not hold is a failed check of the head.
 - **Visual carry by records** (docs/platform/pull-request-records.md, the kind `visual_review`): while the switch
   `records_decide` is on, `build_due` reads the visual review records of the due heads in one statement and the build
   of a head that has some adds the fact `visual_carried` (`agent_hub.automerge.visual_carry`), which the review
@@ -134,12 +142,13 @@ import contextvars
 import copy
 import hashlib
 import importlib
+import itertools
 import json
 import logging
 import re
 import threading
 import time
-from collections.abc import Awaitable, Callable, Collection, Iterable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from types import MappingProxyType
@@ -156,6 +165,7 @@ from agent_hub.automerge import (
     declared,
     heldchecks,
     holds,
+    ignores,
     mergerules,
     mirrored,
     release_hold,
@@ -267,8 +277,8 @@ migration series of the base did not read, not because a migration failed: the s
 (`agent_hub.attention.pulls`) tells the two apart by it. No part of auto-merge's facts key or decision (`facts_of`)."""
 MEMO_S = 30
 """How long `AppRead` gives an answer again without asking GitHub, in seconds of the reader's clock (module docstring,
-"Read"): far shorter than any rebuild (`REBUILD_S`) and than the age of facts the decision takes (`MAX_AGE_S`), long
-enough for the builds of one pass."""
+"Read"), an answer about a commit or a pull request only within its build (`one_build`): far shorter than any rebuild
+(`REBUILD_S`) and than the age of facts the decision takes (`MAX_AGE_S`), long enough for the builds of one pass."""
 
 
 def _query(params: Params | None) -> tuple[tuple[str, str], ...]:
@@ -286,6 +296,14 @@ _SETTLED_RE = re.compile(
 """The code-bearing answers fixed by the SHAs in their path (`SETTLED`): one commit, or a comparison of two commits."""
 _TREE_RE = re.compile(r"/repos/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+/git/trees/[0-9a-f]{40}")
 """A git tree by its own SHA: names, modes and SHAs, no content."""
+
+_COMMON_RE = re.compile(
+    r"/repos/[^/]+/[^/]+(?:/(?:rules/branches|contents|git/trees|compare|collaborators)/.+|/contents"
+    r"|/commits/[0-9a-f]{40})?"
+)
+"""The answers the builds of one pass share (`AppRead.memo`): the repository, the rules and files of a branch, the
+permission of a person, and what a SHA in the path fixes. Any other answer, one of a new path among them, belongs to one
+build."""
 
 _ANNOTATIONS_RE = re.compile(r"/repos/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+/check-runs/[0-9]+/annotations")
 """The annotations of a check run, which the rules ask only of one that ended (`coordinator.checks`); an empty list is
@@ -425,6 +443,34 @@ a failing value nobody can change (`checks` `failure`, no merge method), so they
 `agent_hub.pulls.told.AGAIN_S` (`_build_one`) instead of standing until they aged."""
 
 
+BUILD: contextvars.ContextVar[int] = contextvars.ContextVar("hubfacts_build", default=0)
+"""The number of the build that runs in this context (`one_build`), 0 outside one."""
+_BUILDS = itertools.count(1)
+
+
+@contextlib.contextmanager
+def one_build() -> Iterator[None]:
+    """The reads of one build, of its `warm` and of what follows it: an answer about a commit or a pull request
+    (every path but `_COMMON_RE`) is given again only in here. The build begins after the deliveries that made it due,
+    so it never meets an answer from before them (ADR-2939). Whoever builds more than one pull request with one
+    `AppRead` runs each in its own."""
+    token = BUILD.set(next(_BUILDS))
+    try:
+        yield
+    finally:
+        BUILD.reset(token)
+
+
+Key = tuple[str, str, tuple[tuple[str, str], ...], int]
+"""The key of a kept answer (`_key`)."""
+
+
+def _key(kind: str, path: str, query: tuple[tuple[str, str], ...] = ()) -> Key:
+    """The key of a read in `AppRead.memo`: `one` answer or a whole `list`, path, query, and the build it belongs to, 0
+    for an answer the builds share (`_COMMON_RE`)."""
+    return (kind, path, query, 0 if _COMMON_RE.fullmatch(path) is not None else BUILD.get())
+
+
 async def _heard(answer: Awaitable[Any]) -> Any:
     """`answer`, its failure noted in `FAULTS`."""
     try:
@@ -441,9 +487,11 @@ class AppRead:
     of one pass (`build_due`) and gives an answer it already read in the last `MEMO_S` again without a request
     (`memo`): the rules of one build read the same pull request, its files and the checks of its head several times,
     and the builds of one repository read the same repository, branch rules and files of the base (incident of
-    2026-12-22: each build was 30 to 40 sequential reads, about two builds a minute). A `not_found` is kept like an
-    answer; every other failure, a hold of the budget among them, is not, and neither is a git blob (E-67). `fresh`
-    always asks GitHub: the build's last read of the pull request, which finds a head that moved during the build.
+    2026-12-22: each build was 30 to 40 sequential reads, about two builds a minute). What a delivery changes, the
+    checks of a commit and the lists of a pull request, is given again only within one build (`one_build`). A
+    `not_found` is kept like an answer; every other failure, a hold of the budget among them, is not, and neither is a
+    git blob (E-67). `fresh` always asks GitHub: the build's last read of the pull request, which finds a head that
+    moved during the build.
     `clock` is the reader's own (`context.clock`, the time of its pass and of the facts it keeps)."""
 
     def __init__(
@@ -459,8 +507,8 @@ class AppRead:
         """The answers about the repository and its branches the builds share (`standing.STANDING`, which `build_due`
         and `build_told` hand over); None: none, every read as before."""
         self.clock = clock
-        self.memo: dict[tuple[str, str, tuple[tuple[str, str], ...]], tuple[datetime, Any]] = {}
-        """The kept answers by kind (`one` answer or a whole `list`), path and query, with the time they were asked."""
+        self.memo: dict[Key, tuple[datetime, Any]] = {}
+        """The kept answers by their key (`_key`), with the time they were asked."""
         self.asked = 0
         """The requests sent to the App client (a page is one), for the measurement of a pass."""
         self.settled_cache = settled
@@ -472,7 +520,7 @@ class AppRead:
         """The answers given from the ones the builds share (`standing`), for the measurement of a pass."""
         self.held = 0
         """The lists of a draft's checks given from the hub's own rows (`HELD`), for the measurement of a pass."""
-        self.flying: dict[tuple[str, str, tuple[tuple[str, str], ...]], asyncio.Future[Any]] = {}
+        self.flying: dict[Key, asyncio.Future[Any]] = {}
         """The reads in flight by the key of `memo`: a build that asks the same while another's read is on its way
         waits for that answer instead of sending its own (hint of Review 2 of #2576)."""
 
@@ -741,7 +789,7 @@ class AppRead:
             )
 
         return await self._kept(
-            ("one", path, query),
+            _key("one", path, query),
             lambda: self._pushed(path, query, lambda: self._stands("one", path, query, filed)),
         )
 
@@ -750,7 +798,7 @@ class AppRead:
         self.asked += 1
         return await self.app.rest(path, params, keep=keep)
 
-    async def _kept(self, key: tuple[str, str, tuple[tuple[str, str], ...]], ask: Callable[[], Any]) -> Any:
+    async def _kept(self, key: Key, ask: Callable[[], Any]) -> Any:
         """The answer kept under `key` while younger than `MEMO_S`, else the answer of the same read in flight, else
         `ask`'s, kept with the time it was asked (a `not_found` likewise, any other failure never); a copy either
         way."""
@@ -798,24 +846,24 @@ class AppRead:
             answer = await self.app.graphql(methods.SETTINGS_QUERY, {"owner": owner, "name": name})
             return RestAnswer(answer.data.get("repository"))
 
-        kept = self._kept(("settings", path, ()), lambda: self._stands("settings", path, (), ask))
+        kept = self._kept(_key("settings", path), lambda: self._stands("settings", path, (), ask))
         return (await _heard(kept)).data
 
     async def again(self, path: str) -> Any:
         """One answer asked of GitHub now and kept as the newest one (`warm`: GitHub had not computed all of it)."""
         now = self.clock()
         answer = await self._ask(path)
-        self.memo[("one", path, ())] = (now, answer)
+        self.memo[_key("one", path)] = (now, answer)
         return copy.deepcopy(answer.data)
 
     def known(self, path: str) -> Any:
         """The kept answer of `path` whatever its age, None without one: never a request."""
-        kept = self.memo.get(("one", path, ()))
+        kept = self.memo.get(_key("one", path))
         return None if kept is None or isinstance(kept[1], GitHubAppError) else copy.deepcopy(kept[1].data)
 
     def asked_at(self, path: str) -> datetime | None:
         """When the kept answer of `path` was asked, None without one."""
-        kept = self.memo.get(("one", path, ()))
+        kept = self.memo.get(_key("one", path))
         return None if kept is None else kept[0]
 
     def for_good(self, path: str) -> bool:
@@ -854,7 +902,7 @@ class AppRead:
 
         return cast(
             list[Any],
-            await _heard(self._kept(("list", path, query), lambda: self._pull_files(path, max_pages, ask))),
+            await _heard(self._kept(_key("list", path, query), lambda: self._pull_files(path, max_pages, ask))),
         )
 
     async def _pages(self, path: str, key: str | None, params: Params | None, max_pages: int) -> list[Any]:
@@ -1210,7 +1258,7 @@ async def _check_facts(
     except GitHubAppError as error:
         _swallow(error)
         migrations = None
-    checks_fact, light_missing, unread = "failure", False, both is None
+    checks_fact, light_missing, unread, alone = "failure", False, both is None, dict[str, Any]()
     ignored: frozenset[int] | None = frozenset()
     required_workflows: str | None = None  # the state of the required workflows; None: the lifecycle requires none
     names: tuple[str, ...] = ()
@@ -1246,6 +1294,7 @@ async def _check_facts(
             )
         if ignored is not None:
             checks_fact = checks.checks_with(checks.ran_state(*both, verdicts | {MIGRATIONS}, ignored), required)
+        alone = checks.light_alone(*both, verdicts, ignored, required, leave_out=verdicts | {MIGRATIONS})
         details = {
             "not_started": [] if runs is None else check_details.not_started(config, workflows, runs, *both),
             "helpers": check_details.helpers(both[0], ignored or frozenset()),
@@ -1261,6 +1310,7 @@ async def _check_facts(
         **({MIGRATIONS_UNREAD: True} if migrations is None else {}),
         # named for the release page (ADR-1821 section 12)
         **({} if still_open is None else {checks.LIFECYCLE_OPEN: still_open}),
+        **alone,
         **(
             checks.ignored_checks(ignored, runs=both[0], statuses=both[1], verdicts=verdicts)
             if both is not None and _github_merge(repo, base_ref, pull)
@@ -1272,7 +1322,10 @@ async def _check_facts(
     if triage and head_lists is not None and merge_lists is not None:
         facts["triage"] = await coordinator_checks.triage(
             read, repo, head, head_runs=head_lists[0], merge_runs=merge_lists[0],
-            statuses=[*head_lists[1], *merge_lists[1]], verdicts=verdicts, ran=verdicts | {MIGRATIONS},
+            statuses=[
+                item for item in (*head_lists[1], *merge_lists[1]) if not alone or item["context"] != checks.HEAVY_ROWS
+            ],
+            verdicts=verdicts, ran=verdicts | {MIGRATIONS},
             ignored=ignored, lifecycle=required_workflows, names=names,
         )  # fmt: skip
     merged = None if other == head or merge_lists is None else (other.lower(), merge_lists[0], merge_lists[1])
@@ -1449,8 +1502,8 @@ async def _gate_holds(
     rules: Mapping[str, Any], read: Any, repo: str, number: int, head: str, *, facts: dict[str, Any]
 ) -> None:
     """`checks` - and `checks` of the fact `triage` where the build wrote it - are `failure` where auto-merge's gate
-    rules hold the head (`build`)."""
-    held = False
+    rules hold the head (`build`). While the rows of the heavy runs are missing (`checks.LIGHT_ALONE`), the gate is red
+    for them already, so that fact and `triage`, which both leave them out, follow the light-check rule alone."""
     login = MERGE_GATE.get(repo.lower())
     if login is None:
         # a repository the hub does not gate (`MERGE_GATE`): the gate holds nothing, as on a device without `merge_gate`
@@ -1458,14 +1511,15 @@ async def _gate_holds(
     else:
         # a gated repository: the merge executor assesses these facts, so a head the gate holds is never merged (WP-29a)
         passes = await rules["gate"].gate_passes(read, repo, number, head, gated=True, login=login)
-    if not passes:
-        held = True
-    if not await rules["gate"].light_passes(read, repo, number, head, named=repo.lower() in NAMED_LIGHT):
-        held = True  # the light-check rule holds the merge as `github.merge` would
-    if held:
+    # the light-check rule holds the merge as `github.merge` would
+    light = await rules["gate"].light_passes(read, repo, number, head, named=repo.lower() in NAMED_LIGHT)
+    alone = facts.get(checks.LIGHT_ALONE)
+    if not (passes and light):
         facts["checks"] = "failure"
-        if "triage" in facts:
+        if "triage" in facts and not (light and alone is not None):
             facts["triage"]["checks"] = "failure"
+    if alone is not None and not light:
+        alone["checks"] = "failure"
 
 
 REVIEW2_MODEL_READ = "review2_model_read"
@@ -2332,7 +2386,8 @@ async def build_due(context: Any, app: GitHubApp, org_of: Mapping[UUID, UUID], *
                     with buildhours.measured(buildhours.READ, job.pull.trigger):
                         job = await _mirror(context, job)
                         if not _renew(context, state, job):
-                            await _build_one(context, read, org_of, state, job, records=review_columns.records())
+                            with one_build():
+                                await _build_one(context, read, org_of, state, job, records=review_columns.records())
                 finally:
                     state.flying -= 1
             except Exception as error:  # kept to end the other builds, raised once every builder ended
@@ -2377,6 +2432,8 @@ class _Job:
     where they are current (`heldchecks.head_of`)."""
     tips: standing.Tips = field(default_factory=dict)
     """The proven tips of the repository's branches (`standing.tips`)."""
+    gated: tuple[str, ...] = ()
+    """The bases whose releases wait for their release gate by the organization's setting (`mergerules.gated`)."""
 
 
 _IN_LANE: set[tuple[UUID, int]] = set()
@@ -2437,7 +2494,8 @@ def _job_of(connection: Connection, context: Any, org_of: Mapping[UUID, UUID], p
     mirrored = switches is not None and mirror_checks.enabled_in(switches)
     held = heldchecks.head_of(connection, pull.repo_id, pull.number, now, enabled=mirrored)
     tips = standing.tips(connection, pull.repo_id, now)
-    return _Job(pull, org_id, fell_back, tuple(visual), now, held, tips)
+    gated = mergerules.gated(connection, org_id, pull.full_name) if merge_inputs.enabled(switches) else ()
+    return _Job(pull, org_id, fell_back, tuple(visual), now, held, tips, gated)
 
 
 PROJECTED_S = 2.0
@@ -2494,7 +2552,7 @@ def _inputs(context: Any, job: _Job) -> str:
     switches = context.config.features
     on = switches is not None and (switches.enabled(FINDING_CLASSES), merge_inputs.enabled(switches))
     pull = job.pull
-    return repr((job.fell_back, job.visual, pull.coordinated, pull.conflicted, on, review_columns.records()))
+    return repr((job.fell_back, job.visual, pull.coordinated, pull.conflicted, on, review_columns.records(), job.gated))
 
 
 def _covers(read: AppRead, ask: Ask, job: _Job, base: str, merge: object) -> dict[str, str] | None:
@@ -2550,9 +2608,10 @@ def _remember(
     context: Any, read: AppRead, job: _Job, built: Built | None, asks: Collection[Ask], *, finished: bool
 ) -> None:
     """Remember what the kept build was built from, or that nothing is known of it (`unchanged`); `built` None for one
-    that failed or in which a read did."""
+    that failed or in which a read did. One that judged ignored rows is never remembered: a task they name may close
+    (`ignores`)."""
     seen = None
-    if built is not None and not _unread(built):
+    if built is not None and not _unread(built) and not ignores.judged(built):
         seen = _seen(context, read, job, built, asks, finished=finished)
     unchanged.UNCHANGED.keep((job.pull.repo_id, job.pull.number), seen)
 
@@ -2624,11 +2683,14 @@ async def _build_one(context: Any, read: AppRead, org_of: Mapping[UUID, UUID], s
             fell_back=job.fell_back,
             **_named(classes=classes),
         )
+        built = await ignores.with_ignores(
+            context, read, pull.full_name, pull.number, built, org_id=job.org_id, repo_id=pull.repo_id, now=job.at
+        )
         if pull.conflicted:  # ADR-1469: the files of both sides, only while the switch is on (`due`)
             built = await basemerge.with_overlap(read, pull.full_name, built)
         # ADR-1688: the inputs of the merge assessment, only while the executor is on
         if merge_inputs.enabled(switches):
-            built = await merge_inputs.with_inputs(read, pull.full_name, built)
+            built = await merge_inputs.with_inputs(read, pull.full_name, built, gated=job.gated)
         # the carry by the records (`visual_carry`): unchanged, and no read, without a visual record of the head
         built = await visual_carry.with_carry(read, pull.full_name, pull.number, built, job.visual)
     except GitHubAppError as error:
@@ -2718,20 +2780,20 @@ def _take_told(context: Any, org_of: Mapping[UUID, UUID], state: _Lane) -> _Job 
         return _job_of(connection, context, org_of, found[0], now)
 
 
-async def _next_told(context: Any, org_of: Mapping[UUID, UUID], state: _Lane) -> _Job | None:
-    """`_take_told`, and while others still build again whenever an event named another pull request: an event never
-    waits for the end of a build of something else."""
-    while True:
-        seen = TOLD.last
+async def _next_told(context: Any, org_of: Mapping[UUID, UUID], state: _Lane, going: Callable[[], bool]) -> _Job | None:
+    """`_take_told`, and while others still build again whenever an event named another pull request or a build asked
+    for once more became due: neither waits for the end of a build of something else. `going` is asked before each
+    take, also after a wait: the budget may have shrunk meanwhile."""
+    while going():
+        seen, due_then = TOLD.last, TOLD.asked().keys()
         job = _take_told(context, org_of, state)
         if job is not None:
             return job
-        while TOLD.last == seen:
+        while TOLD.last == seen and TOLD.asked().keys() <= due_then:
             if not state.now_at:
                 return None
             await asyncio.sleep(TOLD_POLL_S)
-        if not state.going(PER_PASS):
-            return None
+    return None
 
 
 async def _warm(read: AppRead, job: _Job) -> None:
@@ -2774,8 +2836,9 @@ async def build_told(context: Any, app: GitHubApp, org_of: Mapping[UUID, UUID], 
             with buildhours.measured(buildhours.READY, job.pull.trigger):
                 job = await _mirror(context, job)
                 if not _renew(context, state, job):
-                    await _warm(read, job)
-                    await _build_one(context, read, org_of, state, job, records=review_columns.records())
+                    with one_build():
+                        await _warm(read, job)
+                        await _build_one(context, read, org_of, state, job, records=review_columns.records())
             TOLD.served(key, state.knew[key])
             if key in state.missing:
                 state.missing.remove(key)
@@ -2790,10 +2853,13 @@ async def build_told(context: Any, app: GitHubApp, org_of: Mapping[UUID, UUID], 
             hubdecide.decide_finished(context.pool, context.clock, pulls=[key], patient=True)
 
     async def builder(first: bool) -> None:
-        # the budget may shrink during the call: then only the first builder goes on
-        while state.going(PER_PASS) and (first or not slow(app, context.clock())):
+        def going() -> bool:
+            # the budget may shrink during the call: then only the first builder goes on
+            return state.going(PER_PASS) and (first or not slow(app, context.clock()))
+
+        while going():
             try:
-                job = await _next_told(context, org_of, state)
+                job = await _next_told(context, org_of, state, going)
                 if job is None:
                     return
                 state.most = max(state.most, len(state.now_at) + 1)
@@ -2987,7 +3053,14 @@ def facts_of(found: Kept, conditions: Conditions, *, records: bool = False) -> F
     newer than it (`review_columns.released`), and the facts key follows them."""
     facts = dict(found.facts)
     alone = (REVIEW2_MODEL_READ, READY_HOLD, LIGHT_UNREAD, release_hold.KEY, check_details.KEY)
-    kept_apart = (checks.LIFECYCLE_OPEN, checks.IGNORED, GITHUB_MERGE, holds.AFTER_PULLS, mergerules.KEY)
+    kept_apart = (
+        checks.LIFECYCLE_OPEN,
+        checks.IGNORED,
+        checks.LIGHT_ALONE,
+        GITHUB_MERGE,
+        holds.AFTER_PULLS,
+        mergerules.KEY,
+    )
     for name in (*alone, MIGRATIONS_UNREAD, *kept_apart):
         # the Ready rule's, the light start's, a resting task's, the release executor's, the tree's or the release
         # page's alone: never part of auto-merge's key or decision; of the named earlier pull requests only

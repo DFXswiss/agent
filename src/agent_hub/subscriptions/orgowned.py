@@ -49,7 +49,7 @@ from agent_hub.credentials import notices, orgkas, records
 from agent_hub.crypto.encoding import format_time
 from agent_hub.errors import HubError
 from agent_hub.orgs import rights
-from agent_hub.subscriptions.store import provider_of
+from agent_hub.subscriptions.store import IS_SUBSCRIPTION, provider_of
 from agent_hub.wraps.rules import cred_epoch, org_cred_readers, store_wraps
 
 Connection = psycopg.Connection[Any]
@@ -546,7 +546,8 @@ def transfer_view(connection: Connection, org: UUID, transfer_id: UUID) -> dict[
         Item(UUID(str(row[0])), UUID(str(row[1])), UUID(str(row[2])), *row[3:]).json()
         for row in connection.execute(
             "SELECT i.credential_id, i.from_owner, i.to_owner, i.state, i.reason, i.updated_at, c.kind"
-            " FROM hub.subscription_transfer_item i LEFT JOIN hub.credential c ON c.id = i.credential_id"
+            " FROM hub.subscription_transfer_item i"
+            f" LEFT JOIN hub.credential c ON c.id = i.credential_id AND {IS_SUBSCRIPTION}"
             " WHERE i.transfer_id = %s ORDER BY i.credential_id",
             (transfer_id,),
         )

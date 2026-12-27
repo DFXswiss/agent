@@ -76,7 +76,7 @@ They read the session's own organization; for a session of P they also read the 
   The former access of a move (`Reader.former`) judges the very record the order names, P's or an X's.
   Only the owner's own record is held while its provider refuses it (`access._holds`).
   A session on a refused record of P or of an X leaves it for a free one, or looks again after `limits.PROBE` when nothing else serves it.
-  The hold by urgency judges such a session by no figure of the first program's subscriptions, as every session of that program (`figure_org` reads nothing for it).
+  The hold by urgency judges such a session by the figure of the second program's subscriptions of the organization that holds the record its order names, P or X (`figure_org`).
 - The hosted orchestrator keeps its own rule (`pool_org`); a session that is the hosted orchestrator gets no organizations X on top.
 - The same rule decides the model picker of P (`GET /v1/orgs/{org}/models`, `choice.shared_with`), the default access kind of a workgroup of P (`agent_hub.agents.defaults`), the occasions on which the hub decides again (`agent_hub.models.occasions`: a release or reading of X's record also looks at the waiting sessions of P) and the names an explanation shows (`agent_hub.models.explain`).
   For the second program's subscription the picker of P counts the records of the organizations X (`choice._family_pool`, `shared.admin_records`) in its pool, judged as those of the first program.

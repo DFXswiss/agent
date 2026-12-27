@@ -125,6 +125,9 @@ Telegram.)
 the one place of the agent vault in the web client, with the full list of one collection on its sub-page
 `/settings/connections/vault`; the entry "Connections" is current on it.)
 
+(Amended 2026-12-27 by the owner order that the subscriptions of both providers are treated the same: "Manage subscriptions" lists the own Claude and ChatGPT subscriptions, each named by its provider.
+The one of the own sessions, of either provider, is changed on "Model access", where its row links.)
+
 On a phone the bar keeps Home, Orchestrator, Tasks (the category "Tasks"), Notifications and More; More lists the
 other items of the top level, the settings and the security page.
 
@@ -280,7 +283,7 @@ also opens that page of the chosen one.
   where a record is used include "Telegram" on "Connections"; the register's row of the kind `telegram_bot` names the
   record with a link to its one place, the section "Telegram", instead of "delete", as that section connects,
   links and disconnects the bot.)
-- The Claude subscriptions that served a session (`servedText`, ADR-103 §5) in the header of the session page
+- The subscriptions that served a session (`servedText`, ADR-103 §5) in the header of the session page
   (`SessionServed`) and in the session's row on the tab "Consumption": the session page is the detail of one session
   (its chat, its work VM, what served it); the tab is the task's account of all its sessions.
   The same facts at

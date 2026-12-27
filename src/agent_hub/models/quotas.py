@@ -7,7 +7,8 @@ checks `org:member`):
   (`unreadable`) and the latest observed limit (`limited`, `hub.quota_limit`).
 - `operator`: `granted` when the verified platform log grants the organization the operator's subscriptions (the
   latest `org_operator_subscriptions`, ADR-079); only then `subscriptions`: the newest snapshot of every active
-  platform device that is an active member of the organization (`hub.operator_quota`), ordered by device and name.
+  platform device that is an active member of the organization (`hub.operator_quota`), ordered by device and name,
+  each with its `provider` as every list of subscriptions names it (`PROVIDER`; ADR-1882).
   `used_percent` / `resets_at` are those of the subscription's fullest window of the whole subscription
   (`five_hour`, `seven_day`; per-model windows do not count, ADR-081 section 2); null without one. `fable`: for
   using Fable only (ADR-091 section 3a) the fullest of the 5 hours, the week and the week of Fable - Fable use counts
@@ -65,6 +66,9 @@ MODEL_WEEK = "weekly:"
 FABLE = "fable"
 FAMILIES = (FABLE, "opus", "sonnet", "haiku")
 """The model families a week per model can count for (ADR-641 section 6)."""
+PROVIDER = "claude"
+"""The provider of every token file of a platform device: the first program's (ADR-1882, the amendment of 2026-12-27).
+Named here, since `agent_hub.subscriptions.store` with the same word reads this module."""
 
 
 def _when(value: datetime | None) -> str | None:
@@ -424,7 +428,11 @@ def org_quotas(
         "own": _own(connection, user),
         "operator": {
             "granted": granted,
-            "subscriptions": operator_subscriptions(connection, granted_to[0], now) if granted else [],
+            "subscriptions": [
+                {**entry, "provider": PROVIDER} for entry in operator_subscriptions(connection, granted_to[0], now)
+            ]
+            if granted
+            else [],
         },
         "platform": {"available": platform_available(connection, org, now, window)},
     }

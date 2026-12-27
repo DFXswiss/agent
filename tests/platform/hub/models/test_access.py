@@ -1129,13 +1129,24 @@ def test_a_record_the_hub_does_not_verify_is_no_candidate(keys: Keys) -> None:
     assert decided.key is None
 
 
-def org_further(keys: Keys, author: Actor, used: float, *, forged: bool = False) -> str:
+def org_further(
+    keys: Keys,
+    author: Actor,
+    used: float | None,
+    kind: str = "claude_subscription",
+    *,
+    primary: bool = False,
+    windows: list[Json] | None = None,
+    forged: bool = False,
+) -> str:
     """A subscription the organization owns (ADR-1892), released for its sessions, with a reading whose five-hour
-    window is `used` percent full: sealed under the organization's credential key of epoch 1, signed by `author`
-    (`forged`: with a stranger's key in its name), and held by the scene's device (a wrap of the current epoch,
+    window is `used` percent full (or with `windows`; without either: never read); `kind`: of the first agent program,
+    or `openai_subscription` of the second one, which needs no use - holding it is its release - and may be the
+    organization's `primary` record of the kind: sealed under the organization's credential key of epoch 1, signed by
+    `author` (`forged`: with a stranger's key in its name), and held by the scene's device (a wrap of the current epoch,
     `eligibility.ORG_KEY_HOLDER`); its record ID."""
     org = keys.org
-    record = org_credential(keys, org, "claude_subscription", author=author, forged=forged)
+    record = org_credential(keys, org, kind, primary=primary, author=author, forged=forged)
     keys.execute(
         "INSERT INTO hub.key_wrap (scope, scope_id, epoch, recipient_id, wrap, wrapped_by, sig, created_at)"
         " VALUES ('cred', %s, 1, %s, %s, %s, %s, %s) ON CONFLICT DO NOTHING",
@@ -1146,16 +1157,36 @@ def org_further(keys: Keys, author: Actor, used: float, *, forged: bool = False)
         b"\x00" * 64,
         T0,
     )
-    keys.execute(
-        "INSERT INTO hub.subscription_use (credential_id, owner_id, pool, orgs, set_at) VALUES (%s, %s, false, %s, %s)",
-        record,
-        org,
-        json.dumps([org]),
-        T0,
-    )
-    windows = [window("five_hour", used, format_time(LATER)), window("seven_day", 0, format_time(LATER))]
-    _read(keys, record, org, windows, T0)
+    if kind == "claude_subscription":
+        keys.execute(
+            "INSERT INTO hub.subscription_use (credential_id, owner_id, pool, orgs, set_at)"
+            " VALUES (%s, %s, false, %s, %s)",
+            record,
+            org,
+            json.dumps([org]),
+            T0,
+        )
+    if used is not None:
+        windows = [window("five_hour", used, format_time(LATER)), window("seven_day", 0, format_time(LATER))]
+    if windows is not None:
+        _read(keys, record, org, windows, T0)
     return record
+
+
+def test_a_subscription_the_organization_owns_serves_its_sessions(keys: Keys) -> None:
+    """The regression of 2026-12-22: a subscription an organization owns (ADR-1892) whose record its admin wrote is a
+    candidate of the organization's sessions by the hub's verdict - before, every such record was `unverifiable`, so
+    the decision gave it `not_eligible` and never placed a session on it. One a member that is no admin signed stays
+    `not_eligible`, however free its reading."""
+    scene = keys.bill.scene
+    owned = org_further(keys, scene.admin, 60)
+    foreign = org_further(keys, scene.reader, 5)
+    session = _session(keys)
+    _settings(keys, "subscription")
+    assert _decide(keys, session, T0) == Order("subscription", SHARED, owned)
+    found = _candidates(keys, session)
+    assert (found[owned]["reason"], found[owned]["free"]) == (None, pytest.approx(40.0))
+    assert (found[foreign]["reason"], found[foreign]["free"]) == ("not_eligible", None)
 
 
 def test_the_order_between_the_kinds_with_the_owners_own_accesses(keys: Keys) -> None:

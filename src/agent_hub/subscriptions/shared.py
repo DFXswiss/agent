@@ -82,7 +82,7 @@ import itertools
 import json
 import logging
 import threading
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 from uuid import UUID
@@ -266,6 +266,9 @@ class Shared:
     """False for a further login of a further program (not the organization's primary one) while no device of the
     organization runs sessions on it (`taking_further`, ADR-1882): the lists show it, because it exists, as not usable
     (`agent_hub.models.quotas.unopened`)."""
+    primary: bool = False
+    """A login of a further program that is the organization's primary one: the hub keeps the marks of the family's key
+    of the organization (`agent_hub.models.limits.own_key` with the family) for it as well."""
 
     def via(self) -> dict[str, Any]:
         return {"pool": self.pool, "orgs": list(self.orgs)}
@@ -295,23 +298,63 @@ def usable_by(
     ]
     # the organization's subscription login of a further program's family (ADR-1882 as amended on 2026-12-23): held,
     # released and shown like its first-program subscriptions, so it is one of the organization's for every member
-    if orgs:
-        held = connection.execute(ORG_PROGRAM, (orgs, sorted(ORG_PROGRAM_FAMILIES))).fetchall()
-        opening = taking_further(connection, {str(org) for _record, org, _kind, primary in held if not primary})
-        found += [
-            Shared(
-                UUID(str(record)),
-                UUID(str(org)),
-                False,
-                (str(org),),
-                family=ORG_PROGRAM_FAMILIES[str(kind)],
-                opened=bool(primary) or str(org) in opening,
-            )
-            for record, org, kind, primary in held
-        ]
+    found += org_programs(connection, orgs)
     if len(found) > SHARED_ANSWER:
         LOG.warning("subscriptions_shared_over_answer user=%s count=%d bound=%d", user, len(found), SHARED_ANSWER)
     return found
+
+
+def org_programs(connection: Connection, orgs: Sequence[str]) -> list[Shared]:
+    """The subscription logins of a further program's family the organizations `orgs` hold (`ORG_PROGRAM`), each for the
+    sessions of its own organization: what a list of the organization's subscriptions shows of that program
+    (`usable_by`) and what its figure "net free" counts (`agent_hub.subscriptions.summary.org_rows`). One statement,
+    and one more (`taking_further`) only while one of them holds a further record; none without an organization."""
+    if not orgs:
+        return []
+    held = connection.execute(ORG_PROGRAM, (list(orgs), sorted(ORG_PROGRAM_FAMILIES))).fetchall()
+    opening = taking_further(connection, {str(org) for _record, org, _kind, primary in held if not primary})
+    return [
+        Shared(
+            UUID(str(record)),
+            UUID(str(org)),
+            False,
+            (str(org),),
+            family=ORG_PROGRAM_FAMILIES[str(kind)],
+            opened=bool(primary) or str(org) in opening,
+            primary=bool(primary),
+        )
+        for record, org, kind, primary in held
+    ]
+
+
+STILL_USABLE = (
+    "SELECT count(*) FROM unnest(%(records)s::uuid[], %(orgs)s::text[]) s(id, org)"
+    " JOIN hub.credential c ON c.id = s.id"
+    " WHERE EXISTS (SELECT 1 FROM hub.org_member mine WHERE mine.principal_id = %(user)s AND mine.org_id::text = s.org"
+    " AND mine.removed_seq IS NULL)"
+    " AND ((c.kind = 'claude_subscription' AND NOT c.is_primary AND c.owner_id <> %(user)s"
+    " AND EXISTS (SELECT 1 FROM hub.subscription_use u WHERE u.credential_id = c.id AND ((u.orgs ? s.org AND "
+    + OWNER_IN_ORG.format(owner="c.owner_id", org="s.org")
+    + ") OR (u.pool AND s.org = ANY(%(granted)s::text[]) AND c.owner_id = ANY(%(operators)s::uuid[])))))"
+    " OR (c.owner_kind = 'org' AND c.kind = ANY(%(kinds)s::text[]) AND c.owner_id::text = s.org))"
+)
+"""Of the named pairs of a subscription and an organization those `usable_by` lists for the caller: its conditions
+(`RELEASED`, `_releases`, `ORG_PROGRAM`) for given pairs, each by its record's primary key and the membership's index. A
+test holds both to the same pairs."""
+
+
+def usable_names(user: UUID, pairs: Collection[tuple[UUID, str]], platform: PlatformState | None) -> dict[str, Any]:
+    """The values of `STILL_USABLE` for `pairs`, each a subscription and an organization whose sessions may use it
+    (`Shared.workspace`): `usable_by` still lists all of them for the caller when it counts as many as there are."""
+    orgs = [org for _record, org in pairs]
+    return {
+        "user": user,
+        "records": [record for record, _org in pairs],
+        "orgs": orgs,
+        "granted": [] if platform is None else [org for org in set(orgs) if platform.operator_subscribed(org)],
+        "operators": [] if platform is None else [holder for holder, role in platform.roles if role == OPERATOR],
+        "kinds": sorted(ORG_PROGRAM_FAMILIES),
+    }
 
 
 def without_device(reading: Mapping[str, Any] | None) -> dict[str, Any] | None:
@@ -725,6 +768,17 @@ def taking_further(connection: Connection, orgs: Iterable[UUID | str]) -> set[st
     if not wanted:
         return set()
     return {str(row[0]) for row in connection.execute(TAKES_FURTHER, {"orgs": wanted, "records": PROGRAM_RECORDS})}
+
+
+RECORDS_DEVICES = "SELECT id FROM hub.device WHERE id = ANY(%s::uuid[]) AND %s = ANY(features)"
+"""Those of some devices whose runner announced `model.program_records` (`records_devices`)."""
+
+
+def records_devices(connection: Connection, devices: Iterable[UUID | str]) -> list[UUID]:
+    """Those of `devices` whose runner keeps the further records of the second program by ID (ADR-1882,
+    `PROGRAM_RECORDS`): the condition of the decision on one device (`access.Facts.takes_further`) for several."""
+    asked = sorted({str(device) for device in devices})
+    return [UUID(str(row[0])) for row in connection.execute(RECORDS_DEVICES, (asked, PROGRAM_RECORDS)).fetchall()]
 
 
 def takes_further(connection: Connection, org: UUID | str) -> bool:

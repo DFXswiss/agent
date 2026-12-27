@@ -220,7 +220,9 @@ def due_at_commit(connection: Connection, route: str, object_id: UUID, now: date
 def unwritten(connection: Connection, opened_by: datetime | None, limit: int) -> tuple[int, datetime | None]:
     """How many windows are over and have no audit row yet, counted up to `limit`, and the time of the earliest request
     of those counted, which their row will name as `at` (None without one): those that ended early and those opened at
-    or before `opened_by` (None: the former alone). A sweep that fails leaves them so; an open window is not over."""
+    or before `opened_by` (None: the former alone). A sweep that fails leaves them so; an open window is not over.
+    With more of them than `limit` an earlier request may lie beyond those counted: no index orders the windows by
+    `opened_at`, so the earliest of all would need a read of every one of them."""
     found = connection.execute(_UNWRITTEN, (opened_by, limit)).fetchone()
     assert found is not None
     return int(found[0]), found[1]

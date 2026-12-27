@@ -42,6 +42,11 @@ INSERT INTO hub.merge_request (id, org_id, wg_id, repo, number, base, head_sha, 
 """
 """The requests of a repository that ended, and its listed branches (`standing.tips`)."""
 CLOSED, REFUSED, CHECKS, FACTS = 100_000, 50_000, 300, 20_000
+UNNAMED = 20_000
+"""Refusals for the owner without a repository: production holds 3 505 from before the ledger kept it (2026-12-27);
+those of the seed are older than the pull request, as they are for every later one."""
+LARGE = 5_000
+"""Pushes too large to store that the reader made good, which every build passes over."""
 CHECKED = "d" * 40
 LEDGER = f"""
 INSERT INTO hub.gh_delivery_gap (hook, delivery_id, event, http_status, reason, delivered_at, listed_at, repository_id,
@@ -51,6 +56,13 @@ INSERT INTO hub.gh_delivery_gap (hook, delivery_id, event, http_status, reason, 
   closed_at, closed_by) SELECT '{HOOK}', 'refused-' || k || '-' || n, CASE k WHEN 1 THEN 'pull_request_review'
   ELSE 'deployment' END, 403, 'owner', now(), now(), CASE k WHEN 1 THEN 4711 WHEN 2 THEN %(github)s END, now(),
   'settled' FROM generate_series(1, 3) k, generate_series(1, {REFUSED}) n;
+INSERT INTO hub.gh_delivery_gap (hook, delivery_id, event, http_status, reason, delivered_at, listed_at, closed_at,
+  closed_by) SELECT '{HOOK}', 'unnamed-' || n, (ARRAY['check_run', 'workflow_run', 'push', 'status'])[1 + n %% 4], 403,
+  'owner', now() - '20 years'::interval, now(), now(), 'settled' FROM generate_series(1, {UNNAMED}) n;
+INSERT INTO hub.gh_delivery_gap (hook, delivery_id, event, http_status, reason, delivered_at, listed_at, repository_id,
+  closed_at, closed_by) SELECT '{HOOK}', 'large-' || n, 'push', 413, 'size', r.reconciled_at - '2 minutes'::interval,
+  now(), CASE WHEN n %% 2 = 0 THEN r.github_id END, now(), 'settled'
+  FROM hub.core_repo r, generate_series(1, {LARGE}) n WHERE r.id = %(repo)s;
 INSERT INTO hub.gh_delivery_gap (hook, delivery_id, event, http_status, reason, delivered_at, listed_at)
   SELECT '{HOOK}', 'open-' || n, 'deployment', 500, 'failed', now(), now()
   FROM generate_series(1, {ledger.MAX_MISSING}) n;
@@ -66,8 +78,9 @@ INSERT INTO hub.core_pull_facts (repo_id, number, org_id, head_sha, base_ref, fa
   WHERE r.id = %(repo)s
 """
 """The ledger's gaps: stored ones, refused ones of another repository, of events of no fact in this one and without a
-repository, and as many open ones as are looked through (`mirrored.gapless`); the checks of a commit among many, and
-the kept facts of many pull requests (`unchanged.renew`)."""
+repository, those without a repository from before the pull request, large pushes the reader made good, and as many
+open ones as are looked through (`mirrored.gapless`); the checks of a commit among many, and the kept facts of many
+pull requests (`unchanged.renew`)."""
 
 
 @pytest.mark.timing
