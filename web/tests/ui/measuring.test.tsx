@@ -317,7 +317,11 @@ describe('the page of the measuring runs', () => {
   it('orders the list by repository, the newest run of each first', async () => {
     const api = { repo: null, alias: 'api' };
     await open(
-      runPage([runRow(RUN, { number: 4 }), runRow(OLDER, { ...api, number: 3 }), runRow(OLDEST, { ...api, number: 2 })]),
+      runPage([
+        runRow(RUN, { number: 4 }),
+        runRow(OLDER, { ...api, number: 3 }),
+        runRow(OLDEST, { ...api, number: 2 }),
+      ]),
       {},
       'en',
       '/runs/all',
