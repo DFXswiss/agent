@@ -282,8 +282,9 @@ export function HomeScreen() {
  * of the situation's tasks here (nothing while the counters are unknown). The other organizations with tasks of it
  * stand in the overview's own list (`ElsewhereList`). For "Needs a decision" the link to the user's subscriptions that
  * need their owner with the hub's number of them, and the one to those of the organizations that need the user as their
- * admin (`waiting`, each number the hub's own; the latter only for such an admin, `orgRequests`). While one of the two is not known (its read failed, or an older hub
- * names none) and the tile counts some (`requests`), the plain way there stands without a number.
+ * admin (`waiting`, each number the hub's own; the latter only for such an admin, `orgRequests`). While one of the two
+ * is not known (its read failed, or an older hub names none) and the tile counts some (`requests`), the plain way there
+ * stands without a number.
  */
 function SituationScope({
   org,

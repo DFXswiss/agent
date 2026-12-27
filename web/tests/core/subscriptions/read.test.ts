@@ -29,7 +29,11 @@ describe('the state of a repeated read', () => {
     expect(refused(newer, read(1), 'unavailable')).toBe(newer);
     expect(shown(answered(newer, read(3), to('newest')))).toEqual(['newest', false, null]);
     // the pages of one read follow each other
-    expect(shown(answered(newer, read(2), (held) => `${String(held)} and more`))).toEqual(['new and more', false, null]);
+    expect(shown(answered(newer, read(2), (held) => `${String(held)} and more`))).toEqual([
+      'new and more',
+      false,
+      null,
+    ]);
   });
 
   it('keeps the value after a failure, marked until that read or a later one answers', () => {
