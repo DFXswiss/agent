@@ -3,7 +3,6 @@ charged nothing there, and gets a new VM only where no such VM has room."""
 
 from __future__ import annotations
 
-import re
 from datetime import timedelta
 from typing import Any
 from uuid import UUID
@@ -225,8 +224,8 @@ def test_every_plan_reads_the_fresh_samples_by_their_index(
 ) -> None:
     """A registration plans the read once for all values (`agent_hub.operations.rehearsal.KEEP_PLANS`), a placement for
     its own: in both the fresh samples come by `metric_latest_recent`, never with the whole table, which keeps the last
-    sample of every ended session. And both expect a share of the table: a plan that expects a single fresh row, as
-    statistics older than all of them suggest, may read the samples once per session."""
+    sample of every ended session. And both build the samples once and join them to nothing, so no estimate can make a
+    plan compare every session with every sample."""
     device = desk.scene.device
     vm = vm_with(desk, device)
     now = desk.hub.clock()
@@ -255,10 +254,41 @@ def test_every_plan_reads_the_fresh_samples_by_their_index(
         found = [row[1] for row in connection.execute(run) if row[1] is not None]
         connection.execute("DEALLOCATE probe")
     assert found == [vm]
+    assert "metric_latest_recent" in plan, plan
     assert "Seq Scan on metric_latest" not in plan, plan
-    expected = re.search(r"metric_latest_recent.*?rows=(\d+)", plan)
-    assert expected is not None, plan
-    assert 20 <= int(expected[1]) <= 1000, plan  # 0.5 percent of the 20,000, whatever the statistics say
+    lines = [line.strip() for line in plan.splitlines()]
+    above = [lines[number - 1] for number, line in enumerate(lines) if "CTE Scan on sampled" in line]
+    assert above, plan
+    assert all(line.startswith("InitPlan") for line in above), plan  # read once, before the rows
+
+
+def test_the_read_of_every_device_finds_the_samples_as_the_read_of_one_does(desk: Desk) -> None:
+    """The two statements read the samples in two ways: a session with a sample, one whose sample names no memory, one
+    whose sample is old and one without any answer alike."""
+    device = desk.scene.device
+    vm = vm_with(desk, device)
+    sessions = [desk.started()[1] for _ in range(3)]
+    for session in sessions:
+        desk.execute("UPDATE hub.session SET vm_id = %s, state = 'working' WHERE id = %s", vm, session)
+    unnamed, old, _without = sessions
+    desk.hub.clock.advance(-sessionvms.FRESH.total_seconds())
+    sample(desk, device, "session", old, mem_used_bytes=MIB)
+    desk.hub.clock.advance(sessionvms.FRESH.total_seconds())
+    sample(desk, device, "session", unnamed)
+    now = desk.hub.clock()
+    values = {
+        "wg": desk.wg,
+        "fresh": now - sessionvms.FRESH,
+        "refused": now - sessionvms.REFUSED_FOR,
+        "await": now - sessionvms.AWAIT,
+    }
+    found = []
+    with desk.hub.pool.connection() as connection:
+        for text, one in ((sessionvms.STATEMENT, None), (sessionvms.DEVICE_STATEMENT, device.id)):
+            rows = connection.execute(text, {**values, "device": one}).fetchall()
+            [body] = [row[2] for row in rows if row[1] == vm]
+            found.append(sorted((row[3] or 0, row[4]) for row in body["sessions"]))
+    assert found[0] == found[1] == [(0, False), (0, False), (0, True), (400 * MIB, True)]
 
 
 # --- which VM takes one ---
