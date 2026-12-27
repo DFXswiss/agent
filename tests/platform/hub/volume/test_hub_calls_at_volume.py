@@ -355,6 +355,8 @@ class Bench:
     """The objects of the calls that write (module docstring, "The scene of a call")."""
     fleet: tuple[Actor, ...]
     """The workgroup's further devices, which carry the copies from the `scene.DEVICE_TASKS`-th on (`scene.fleet`)."""
+    database: HubDatabase
+    """The test's database: its own statements about the scene run on a connection of their own (`facts`)."""
     declared: Declared | None = None
     """The state the reading calls assert before each request, taken after the scene was built (`declare`)."""
     states: Iterator[str] = field(default_factory=lambda: iter(["working", "idle"] * 1000))
@@ -391,15 +393,22 @@ class Bench:
             ]
         assert offline == [], f"devices offline before a measured request (module docstring): {offline}"
 
+    def facts(self, query: str, *params: object) -> list[tuple[Any, ...]]:
+        """The rows of a statement of the test itself about its scene, as the database's superuser like the copy
+        (`isolate`): no work of the hub, so it takes no connection of the hub's pool, whose statements the budget counts
+        (`tests/platform/hub/statement_budget.py`)."""
+        with self.database.admin() as admin:
+            return admin.execute(query, params or None).fetchall()
+
     def one(self, query: str, *params: object) -> Any:
-        return self.desk.rows(query, *params)[0][0]
+        return self.facts(query, *params)[0][0]
 
     # --- the declared state of the reading calls, asserted before each of their requests (unmeasured) ---
 
     def batch(self) -> tuple[int, int, int]:
         """V1's object: the measured device's sessions, their transitions and the prompt events of their tasks."""
         device = self.desk.scene.device.id
-        row = self.desk.rows(
+        row = self.facts(
             "SELECT (SELECT count(*) FROM hub.session WHERE device_id = %s),"
             " (SELECT count(*) FROM hub.session_transition x JOIN hub.session s ON s.id = x.session_id"
             "  WHERE s.device_id = %s),"
@@ -432,7 +441,7 @@ class Bench:
         """The tasks V12's page is ordered from: the workgroup's tasks by their newest activity, as many as it lists."""
         return [
             str(row[0])
-            for row in self.desk.rows(
+            for row in self.facts(
                 "SELECT id FROM hub.task WHERE wg_id = %s ORDER BY last_activity_at DESC, id DESC LIMIT %s",
                 self.desk.wg,
                 STARTS_TASKS,
@@ -449,7 +458,7 @@ class Bench:
     def created_page(self) -> list[str]:
         return [
             str(row[0])
-            for row in self.desk.rows(
+            for row in self.facts(
                 "SELECT id FROM hub.task WHERE wg_id = %s ORDER BY created_at DESC, id DESC LIMIT %s",
                 self.desk.wg,
                 WG_PAGE,
@@ -489,9 +498,9 @@ class Bench:
         writes `PAGE_SEED` and makes the rows' own task and session on `other_device` (module docstring, the table)."""
         if self.page_session is None:
             values = {"org": self.desk.org, "now": self.desk.hub.clock(), "repo": PAGE_REPO}
-            with self.desk.hub.pool.connection() as connection:
+            with self.database.admin() as admin:
                 for statement in PAGE_SEED:
-                    connection.execute(statement, values if "%(" in statement else None)
+                    admin.execute(statement, values if "%(" in statement else None)
             assert self.one("SELECT count(*) FROM hub.core_repo") >= PAGE_REPOS, "the repositories were not written"
             _task, self.page_session = self.ops.session(self.desk.scene.other_device)
         return self.ops.request(
@@ -943,7 +952,7 @@ def test_every_call_holds_100_ms_at_production_volume(
     # the copies' times reach `TASKS` seconds past the template: the measurement runs a day later, the device online
     clock.advance(timedelta(days=1).total_seconds())
     own = isolate(desk, template, owned, outbox=outbox, database=migrated_db)
-    bench = Bench(desk, outbox, template, str(live), own, devices)
+    bench = Bench(desk, outbox, template, str(live), own, devices, migrated_db)
     # a runner of this release announces the withdrawal of a waiting prompt on its live channel (`device.features`)
     for device in bench.devices():
         desk.execute("UPDATE hub.device SET features = %s WHERE id = %s", ["prompt.withdraw"], device.id)
