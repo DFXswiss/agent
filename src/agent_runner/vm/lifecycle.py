@@ -178,7 +178,7 @@ Further rules:
   filled (`Pool.refill`, nothing while the pool keeps no VM); then `golden_switch.run_pass()` moves outdated workgroup
   VMs whose sessions are all paused with complete checkpoints to the newest golden (`vm.golden_switch`, ADR-093; it
   uses `restart_for_switch`, `stop_for_switch`, `replacement` and `retire_for_switch`, which never stop another
-  workgroup's VM for a slot; the successor is left stopped, and a VM without paused sessions gets none).
+  workgroup's VM for its room; the successor is left stopped, and a VM without paused sessions gets none).
 """
 
 from __future__ import annotations
@@ -352,7 +352,7 @@ class Placement:
     ADR-1872): taken only when steps 3 and 4 give no VM (`_withheld_last`)."""
     held: dict[str, VmRow] = field(default_factory=dict)
     """The running VMs of `withheld` step 2 passed over; while there is one, steps 3 and 4 stop no VM of another
-    workgroup for a slot (the hub's instruction, ADR-1872)."""
+    workgroup for its room (the hub's instruction, ADR-1872)."""
 
     def check(self, env: VmEnv, vm_id: str, result: str) -> None:
         """Count one room check (`room`, `full`, `disk`, `unmeasured`, `size`, `golden`, `cordoned`) and keep a VM
@@ -1138,7 +1138,7 @@ class VmManager:
         outdated: list[VmRow],
     ) -> VmRow:
         """Steps 3 and 4 and the last resorts after them. While the hub withheld a VM of step 2 (`placement.held`),
-        steps 3 and 4 stop no VM of another workgroup for a slot; when they give no VM - for any reason: no slot, a
+        steps 3 and 4 stop no VM of another workgroup for its room; when they give no VM - for any reason: no room, a
         clone or restart that failed, a VM set aside - the withheld VMs are taken in the hub's order through the room
         check (`_withheld_last`). When none of them has room either and the refusal was for lack of capacity, steps 3
         and 4 run once more as without the hub's order, eviction included. So the hub's order never refuses or evicts
@@ -1156,7 +1156,7 @@ class VmManager:
                 placement.held = {}  # none of them has room: as without the hub's order, eviction included
                 return await self._beyond_running(org_id, wg_id, live, golden=golden, placement=placement, lost=lost,
                                                   outdated=outdated)  # fmt: skip
-            # no slot for a VM of the newest golden: a running VM of an older golden with room takes the task rather
+            # no room for a VM of the newest golden: a running VM of an older golden with room takes the task rather
             # than refusing it (it keeps the older guest until it drains) - a new subagent's own preferred VM first,
             # where it stays with the code (ADR-075 addendum 9)
             if exc.code == "capacity_exhausted":
@@ -1239,7 +1239,7 @@ class VmManager:
         replaced for a new session."""
         env = self.env
         # a VM the hub withheld is still there for the session (`_withheld_last`): no VM of another workgroup is stopped
-        # for a slot (the hub's instruction, ADR-1872)
+        # for its room (the hub's instruction, ADR-1872)
         evict = not placement.held
         candidates = [
             row

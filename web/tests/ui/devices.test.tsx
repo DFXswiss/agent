@@ -1278,6 +1278,7 @@ describe('the load score with its two bars, and the reason of the warning (E-71,
       'a new session goes to a device where it joins a running VM of its workgroup, and only without one to a device with room for a new VM',
     );
     expect(text).toHaveTextContent('short of memory, CPU or disk takes the session only when no other is left');
+    expect(text).toHaveTextContent('enough free memory counts first, then enough disk, then the shorter queue');
     expect(text.textContent!.match(/CPU/g)).toHaveLength(1);
     expect(screen.queryByTestId('devices.capacity-low.why.cpu')).toBeNull();
     expect(screen.getByTestId('devices.capacity-low.why.memory')).toHaveTextContent(
