@@ -1,7 +1,8 @@
 """U-HUB-analysis (time, V54, ADR-1191): `GET /v1/device/workgroups/{wg}/operations` answers every request within 100 ms
 with 400,000 operations of one workgroup over the longest period of 92 days: a page, a page of a type or state that
 does not occur in the period or only at its far end, and the counts of the whole period. Every request is timed around
-the client's call, which includes the hub's whole answer."""
+the client's call, which includes the hub's whole answer. The counts of the whole period and the largest page of a type
+also touch few pages, so they stay fast with empty caches."""
 
 from __future__ import annotations
 
@@ -10,8 +11,9 @@ import time
 import pytest
 
 from agent_hub.analysis import counts
+from agent_hub.analysis.reads import OPERATION_STATES, operations_statement
 from agent_hub.crypto.encoding import format_time
-from tests.platform.hub.analysis.support import Reads
+from tests.platform.hub.analysis.support import Reads, pages_read
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.device.support import Fleet
 from tests.platform.hub.orgs.support import World
@@ -21,6 +23,9 @@ OPERATIONS = 400_000
 DAYS = 91
 CALLS = 20
 BOUND_MS = 100.0
+PAGES = 1_000
+"""At most this many visits of a page of a table or an index per request (ADR-1191). A page of 200 operations looks each
+one up by its ID, three or four visits each, most of them of the same few pages."""
 _SEED = """
 INSERT INTO hub.operation (id, org_id, wg_id, task_id, session_id, device_id, actor_id, type, state, error_code,
   created_at, finished_at)
@@ -49,7 +54,20 @@ def test_every_operations_request_stays_within_100_ms_at_volume(
         folded = counts.run_fold(connection)
         print(f"\nfold of {folded} delta rows: {(time.perf_counter() - started) * 1000:.1f} ms")
     quiet(migrated_db, "hub.operation", "hub.operation_count", "hub.operation_count_delta")
-    since = format_time(reads.ago(days=92))
+    first, last = reads.ago(days=92), reads.now()
+    page = {"wg": reads.wg, "since": first, "until": last, "type": "kind_d.run", "limit": 201}
+    page["states"] = sorted(OPERATION_STATES)
+    statement = operations_statement(op_type="kind_d.run", state=None, cursor="")
+    with reads.hub.pool.connection() as connection:
+        touched = {
+            "counts": pages_read(
+                connection, lambda at: counts.grouped(at, reads.wg, first, last, op_type=None, state=None, limit=201)
+            ),
+            "page of a type": pages_read(connection, lambda at: at.execute(statement, page)),
+        }
+    print(f"\npages: {touched}")
+    assert max(touched.values()) <= PAGES
+    since = format_time(first)
     calls = {
         "page": {},
         "page of a type": {"type": "kind_d.run"},

@@ -18,6 +18,8 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, BinaryIO
 
+from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
+
 from agent_runner import sealfile
 from agent_runner.ci.area import FETCH_SCRIPT
 from agent_runner.ci.build import COPY_SCRIPT
@@ -26,7 +28,7 @@ from agent_runner.operations.extensions import PrecheckRequest
 from agent_runner.sessions.records import LocalSession
 from agent_runner.store.pool import open_pool
 from agent_runner.vm import diskfit
-from agent_runner.vm.lima import Instance, LimaError, LimaNotFound
+from agent_runner.vm.lima import Asked, Instance, LimaError, LimaNotFound, end_starts
 from agent_runner.workvm import browser_helper, jobs, records, sync, unsaved
 from agent_runner.workvm.jobs import ShellResult
 from agent_runner.workvm.manager import OWNED_SCOPES, Deps, GuestGrant, GuestState, Settings, WorkVms
@@ -180,8 +182,10 @@ class FakeLima:
         self.world.slot_of[name] = self.slot
         self.world.instances[name] = "Stopped"
 
-    def start(self, name: str, **_: Any) -> None:
+    def start(self, name: str, *, asked: Asked | None = None, **_: Any) -> None:
         self._check("start")
+        if asked is not None and asked.over():  # as `Lima.start`
+            raise LimaError("lima_cut_off", "start")
         if name not in self.world.instances:  # as `Lima._require`: also an instance out of sight (`unmount`)
             raise LimaNotFound("start")
         self.world.instances[name] = "Running"
@@ -190,7 +194,15 @@ class FakeLima:
         self._check("stop")
         self.world.instances[name] = "Stopped"
 
+    def halt(self, name: str) -> None:
+        end_starts(name.__eq__)
+        self._check("halt")
+        if name not in self.world.instances:
+            raise LimaNotFound("stop")
+        self.world.instances[name] = "Stopped"
+
     def delete(self, name: str, *, missing_ok: bool = True) -> bool:
+        end_starts(name.__eq__)
         self._check("delete")
         existed = self.world.instances.pop(name, None) is not None
         if self.world.on_delete is not None:
@@ -346,6 +358,7 @@ class FakeHelper:
         self.jobs: dict[str, Job] = {}
         self.applied: list[tuple[str, bytes]] = []
         self.pack: bytes = b""
+        self.relay_key = X25519PrivateKey.generate()
 
     async def __call__(  # noqa: PLR0911, PLR0912, PLR0915 - one branch per helper command
         self,
@@ -427,6 +440,9 @@ class FakeHelper:
                 "duration_ms": 7,
             }
             return ShellResult(0, json.dumps(header).encode() + b"\n" + body, False)
+        if command == "relaykey":  # the key of the VM for a run's model access (ADR-2970)
+            public = self.relay_key.public_key().public_bytes_raw()
+            return ShellResult(0, base64.urlsafe_b64encode(public).rstrip(b"=") + b"\n", False)
         if command == "crypt":  # the task volume (ADR-776 section 4): idempotent in the VM
             assert isinstance(stdin, bytes)
             assert len(stdin) == 64
@@ -436,6 +452,8 @@ class FakeHelper:
             job = self.jobs[args[0]]
             job.state, job.exit_code = "killed", 143
             return ShellResult(0, b"{}", False)
+        if command == "disk":
+            return ShellResult(0, json.dumps(self.world.disk_record).encode() + b"\n", False)
         if command == "memory":
             answer = self.world.timelines.get(args[0], self.world.timelines.get("*", {"error": "not_found"}))
             return ShellResult(0, json.dumps(answer).encode() + b"\n", False)
@@ -716,6 +734,8 @@ class World:
     """VM paths `workvm-job packfile` brought out of a VM."""
     timelines: dict[str, Any] = field(default_factory=dict)
     """`workvm-job memory ID` answers per job, `*` for every job (JOB-TIMELINE); else `not_found`."""
+    disk_record: dict[str, Any] = field(default_factory=lambda: {"error": "not_found"})
+    """What `workvm-job disk ID` answers for every job (JOB-DISK)."""
     proc_answer: ShellResult = field(default_factory=lambda: ShellResult(0, PROC_TEXT, False))
     """What the CPU probe (`cpu.WORKVM_ARGV`) prints in every fake VM (CPU-HEALTH)."""
     disk_text: bytes = GUEST_DISK_TEXT

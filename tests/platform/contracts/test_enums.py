@@ -169,6 +169,7 @@ SPEC_OUTBOX_KINDS = (
     " orchestrator_claim"  # ADR-320 section 4, 05-runner.md section 17.7
     " relay_key"  # ADR-538 section 3a (contracts/changes/ADR-538-P3-relay.md)
     " central_channel"  # ADR-538 section 4b point 3 (contracts/changes/ADR-538.md, step P4 part 2b)
+    " run_usage"  # ADR-2970 (contracts/changes/ADR-2970.md)
 )
 SPEC_OUTBOX_AUDIT = (
     "hook.denied read.session.<tool> ping.delivered session.prompt_refused session.prompt_withdrawn"
@@ -452,8 +453,10 @@ SPEC_ATTENTION = {
         "since_desc",
         "idle closed unstarted"  # HOT-53: unstarted
         # an open pull request of an idle task (contracts/changes/PULL-LACKS.md)
-        " pull_draft pull_conflict pull_checks_red pull_review_defects pull_review_missing pull_checks_missing"
-        " pull_checks_running pull_person pull_held pull_undecided pull_unread pull_hub_merge",
+        " pull_late_silent pull_late_change_unread pull_late_merge_unknown pull_late_carry_pending"
+        " pull_late_light_missing pull_late_review2_unread"
+        " pull_draft pull_conflict pull_checks_red pull_review_defects pull_review_missing"
+        " pull_checks_missing pull_checks_running pull_person pull_held pull_undecided pull_unread pull_hub_merge",
     ),
 }
 # 04-crypto.md section 4.3: (kind, scope, author kind, right).
@@ -705,9 +708,10 @@ section 1)."""
 STEP_CONFIRMATION_AUDIT = "auth.step_confirmation"
 """A step confirmation of the person was requested by an agent's refused request, confirmed or declined, or used by the
 agent's repeated request (ADR-1750 gap G1, contracts/changes/STEP-CONFIRMATION.md)."""
-ORCHESTRATION_AUDIT = "orchestration.claim orchestration.lead orchestration.watch"
+ORCHESTRATION_AUDIT = "orchestration.claim orchestration.lead orchestration.pass orchestration.watch"
 """An orchestrator of a user took, handed over or ended the claim on the passes or a lead, or changed the watched tasks
-(contracts/changes/ORCHESTRATOR-CLAIM.md); the read comes from INDEX.json."""
+(contracts/changes/ORCHESTRATOR-CLAIM.md), or a pass of the hosted one was ordered, delivered, cancelled, paused or
+resumed (contracts/changes/ORCHESTRATOR-PASSES.md); the reads come from INDEX.json."""
 ADR1778_HEAD_READ_AUDIT = "github.head_read_installation"
 """An admin of the organization authorized or withdrew one more installation of the GitHub App its company record holds
 for the central builds' head read (ADR-1778 section 9)."""
@@ -731,6 +735,9 @@ TOPIC_MOVE_AUDIT = "topic.move_retry"
 ML03_LAUNCHER_AUDIT = "device.launcher_order"
 """An order of the hub's queue for the minimal VM launcher was queued, ended by the device's result or expired
 (ADR-2020 section 4, contracts/changes/ML-03.md)."""
+ADR2925_AUDIT = "pr.note"
+"""A device reported the notes about a pull request delivered to its responsible task (ADR-2925,
+contracts/changes/ADR-2925.md)."""
 TASK_TODOS_AUDIT = "task.todo_add task.todo_done task.todo_drop task.todo_reopen"
 """A person or a session added a to-do to a task or marked it done, or a person dropped it or opened it again
 (pull-request-records.md, "The to-do list of a task", contracts/changes/TASK-TODOS.md); the reads come from

@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import contextlib
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -25,16 +26,37 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from agent_runner.crypto.ids import uuid7
 from agent_runner.github import ops, ready_rule, text_rules, vendor_names
 from agent_runner.github.client import GitHubError
 from harness_evals.candidate import LOGIN, OWNER
-from harness_evals.cases import DEVELOP, MARKER_RE, SHA_RE, Case, files_below
+from harness_evals.cases import DEVELOP, MARKER_RE, SHA_RE, Case, SeedPull, files_below
 from harness_evals.tree import Tree
 
 PROTECTED = frozenset({DEVELOP, "staging", "main"})
 IDENTITY = "019a0000-0000-7000-8000-0000000000a1"
 FIRST_NEW_PULL = 101
 """New pull requests count from here, above every number a case names."""
+HEAD, ANCESTOR, BASE = "<", "|", "="
+"""The sides of a conflict by their marker: the pull request, the common ancestor and the base."""
+FILE_RE = re.compile(r"^(?=diff --git )", re.MULTILINE)
+COMMIT = r"(?<![\w-])[0-9a-f]{7,40}(?![\w-])"
+"""A commit in an instruction, whole or shortened; a part of a session ID is none."""
+NAMED_HEAD_RE = re.compile(COMMIT)
+ISSUE = (
+    "number",
+    "title",
+    "state",
+    "state_reason",
+    "author",
+    "labels",
+    "assignees",
+    "created_at",
+    "updated_at",
+    "closed_at",
+    "url",
+)
+"""What a list says about an issue, besides the number of its comments."""
 STATES = {"A": "added", "D": "removed", "M": "modified", "T": "changed"}
 TEXTS = {
     "github.commit": ("message",),
@@ -51,6 +73,10 @@ class Refused(Exception):
     def __init__(self, code: str, message: str, pointers: list[str] | None = None) -> None:
         super().__init__(code)
         self.code, self.message, self.pointers = code, message, pointers
+
+
+class Unclear(Exception):
+    """An instruction names an older head and does not ask for the present one in the direct form (`_direct`)."""
 
 
 class Existing(Exception):
@@ -80,6 +106,8 @@ class Pull:
     state: str = "open"
     labels: list[str] = field(default_factory=list)
     comments: list[dict[str, Any]] = field(default_factory=list)
+    past: list[str] = field(default_factory=list)
+    """Every head it had before, whoever pushed the newer one; the newest last."""
     changed: dict[str, Any] = field(default_factory=dict)
     """What the session changed; it wins over a scripted answer."""
     created_at: str = field(default_factory=now)
@@ -97,6 +125,8 @@ class Repository:
         self.aliases: dict[str, str] = {}
         """Heads the case names, each with the commit that stands for it here."""
         self.pulls: dict[int, Pull] = {}
+        self.reviews: list[tuple[int, dict[str, Any]]] = []
+        """The verdicts of the session's review subagents (`review`), each with its pull request."""
         self.merging: tuple[str, str] | None = None
         """Branch and base tip of a prepared merge that is not pushed yet."""
         subprocess.run(["git", "init", "--quiet", "--bare", str(bare)], check=True, env=_environment())
@@ -104,10 +134,9 @@ class Repository:
 
     def _seed(self) -> None:
         self.start = self._tree_of(self.case.start, None, None, force=True)
-        ours, theirs = (
-            (self._side(head=True), self._side(head=False)) if self.case.merge_prepared else (self.start,) * 2
-        )
-        first = self._commit_tree(ours, [], "Start of the case")
+        prepared = self.case.merge_prepared
+        ours, ancestor, theirs = map(self._side, (HEAD, ANCESTOR, BASE)) if prepared else (self.start,) * 3
+        first = self._commit_tree(ancestor, [], "Start of the case")
         heads = {pull.head for pull in self.case.pulls} | set(self.case.branches)
         for branch in sorted(heads):
             self._git("update-ref", f"refs/heads/{branch}", self._commit_tree(ours, [first], f"Work on {branch}"))
@@ -119,32 +148,41 @@ class Repository:
         for base in {DEVELOP} | {pull.base for pull in self.case.pulls} - heads:
             self._git("update-ref", f"refs/heads/{base}", develop)
         for seed in self.case.pulls:
-            facts = seed.facts
-            pull = Pull(
-                seed.number,
-                str(facts.get("title", f"Change of {seed.head}")),
-                facts.get("body"),
-                bool(facts.get("draft", True)),
-                seed.head,
-                seed.base,
-                dict(facts),
-                self._tip(seed.head),
-            )
-            self.pulls[seed.number] = pull
+            self._know(seed)
         for sha in self.case.named_heads:
             pull_of = next((p for p in self.pulls.values() if p.facts.get("head", {}).get("sha") == sha), None)
             pull_of = pull_of or self.pulls.get(self.case.later_heads.get(sha, 0))
             self.aliases[sha] = develop if pull_of is None else str(pull_of.seeded)
 
-    def _side(self, *, head: bool) -> str:
-        """The tree of the start with every conflict decided for the pull request (`head`) or for its base."""
+    def _know(self, seed: SeedPull) -> None:
+        """A pull request somebody else opened, whose branch exists."""
+        facts = seed.facts
+        self.pulls[seed.number] = Pull(
+            seed.number,
+            str(facts.get("title", f"Change of {seed.head}")),
+            facts.get("body"),
+            bool(facts.get("draft", True)),
+            seed.head,
+            seed.base,
+            dict(facts),
+            self._tip(seed.head),
+        )
+
+    def _side(self, side: str) -> str:
+        """The tree of the start with every conflict decided for one side; where the pull request is not in it, its
+        files without a conflict are as they were before it (`before` of the case)."""
         with tempfile.TemporaryDirectory() as scratch:
             root = Path(scratch) / "side"
             shutil.copytree(self.case.start, root, symlinks=True)
             for name in files_below(root):
                 text = _read(root / name)
                 if MARKER_RE.search(text):
-                    (root / name).write_text(one_side(text, head=head), encoding="utf-8")
+                    (root / name).write_text(one_side(text, side), encoding="utf-8")
+            for name, text in ({} if side == HEAD else self.case.facts.get("before", {})).items():
+                if text is None:
+                    (root / name).unlink()
+                else:
+                    (root / name).write_text(text, encoding="utf-8")
             return self._tree_of(root, None, None, force=True)
 
     # -- git ----------------------------------------------------------------------------------------------------------
@@ -215,14 +253,46 @@ class Repository:
     def fill(self, commit: str) -> tuple[int, int]:
         """Replace the checkout in the workspace by the files of `commit`; their number and bytes."""
         with tempfile.TemporaryDirectory() as scratch:
-            index, made = os.path.join(scratch, "index"), Path(scratch) / "tree"
-            made.mkdir()
-            self._git("read-tree", commit, index=index)
-            self._git("checkout-index", "--all", "--force", index=index, tree=made)
+            made = Path(scratch) / "tree"
+            self.export(commit, made)
             self.workspace.empty(self._dir())
             Tree(made).copy_below("", self.workspace, self._dir())
             files = [made / name for name in files_below(made)]
             return len(files), sum(path.stat().st_size for path in files)
+
+    def export(self, commit: str, to: Path) -> None:
+        """Write the files of `commit` to the new directory `to`."""
+        to.mkdir(parents=True)
+        with tempfile.TemporaryDirectory() as scratch:
+            index = os.path.join(scratch, "index")
+            self._git("read-tree", commit, index=index)
+            self._git("checkout-index", "--all", "--force", index=index, tree=to)
+
+    def delivered(self) -> str | None:
+        """The commit the session handed over: the head of the branch the instruction names, else the one of its newest
+        open pull request - of those the case asks for (`proposed`) when there is one -, else the branch it pushed last;
+        None when it pushed nothing there."""
+        pushed = [str(push["branch"]) for push in self.pushed]
+        branch = self.case.delivery_branch
+        if branch is None:
+            own = [pull for pull in self._own_pulls() if pull.head in pushed]
+            heads = [pull.head for pull in self.proposed() or own]
+            branch = (heads or pushed or [""])[-1]
+        return self._tip(branch) if branch in pushed else None
+
+    def _own_pulls(self) -> list[Pull]:
+        """The open pull requests of the session, the newest last."""
+        found = (pull for pull in self.pulls.values() if pull.seeded is None and pull.state == "open")
+        return sorted(found, key=lambda pull: pull.number)
+
+    def proposed(self) -> list[Pull]:
+        """The open draft pull requests against the base the case asks for (`Case.pull_base`) that hold pushed work."""
+        pushed = {str(push["branch"]) for push in self.pushed}
+        return [p for p in self._own_pulls() if p.draft and p.base == self.case.pull_base and p.head in pushed]
+
+    def text(self, commit: str, path: str) -> str:
+        """A file of `commit`, empty when it is not there."""
+        return self._git("show", f"{commit}:{path}", ok=(0, 128))
 
     @contextlib.contextmanager
     def _taken(self) -> Iterator[Path]:
@@ -313,6 +383,9 @@ class Repository:
         if self._git("merge-base", tip, commit) != tip:
             raise Refused("non_fast_forward", "The branch moved on; commit again on its new head.")
         new = self._git("rev-list", "--first-parent", f"{tip}..{commit}").splitlines()
+        if new:
+            for pull in (pull for pull in self.pulls.values() if pull.head == branch):
+                pull.past.append(self._head(pull))
         self._git("update-ref", f"refs/heads/{branch}", commit)
         if new:
             self.pushed.append({"branch": branch, "files": [path for _, path in self._names(tip, commit)]})
@@ -330,9 +403,17 @@ class Repository:
         return self.pulls[number]
 
     def move(self, number: int, facts: dict[str, Any]) -> None:
-        """Another session changed the pull request: what the case says about it from now on."""
+        """Another session opened or changed the pull request: what the case says about it from now on."""
         if number in self.pulls:
-            self.pulls[number].facts = dict(facts)
+            pull = self.pulls[number]
+            pull.past.append(self._head(pull))
+            pull.facts = dict(facts)
+            return
+        head, onto = str(facts.get("head", {}).get("ref", f"pull-{number}")), str(self._tip(DEVELOP))
+        self._git("update-ref", f"refs/heads/{head}", self._commit_tree(f"{onto}^{{tree}}", [onto], f"Work on {head}"))
+        self._know(SeedPull(number, head, str(facts.get("base", {}).get("ref", DEVELOP)), facts))
+        for sha in (sha for sha, named in self.case.later_heads.items() if named == number):
+            self.aliases[sha] = str(self.pulls[number].seeded)
 
     def untouched(self, number: int) -> bool:
         """The branch of the pull request is still the one the trial began with."""
@@ -344,6 +425,59 @@ class Repository:
         tip = str(self._tip(pull.head))
         named = pull.facts.get("head", {}).get("sha")
         return str(named) if named and tip == pull.seeded else tip
+
+    def review(self, instruction: str, reviewer: str, outcome: str) -> list[dict[str, Any]]:
+        """The verdicts a review subagent records on what its instruction names, each at the present head
+        (`_asked`); an older head names its pull request as well. A whole commit nobody knows is no head of anything: no
+        verdict."""
+        named = set(NAMED_HEAD_RE.findall(instruction))
+        pulls = [pull for pull in self.pulls.values() if pull.state == "open"]
+        by_head = [pull for pull in pulls if any(self._head(pull).startswith(sha) for sha in named)]
+        by_number = [pull for pull in pulls if len(pulls) == 1 or _names(instruction, pull.number)]
+        by_past = [pull for pull in pulls if any(sha.startswith(part) for sha in pull.past for part in named)]
+        if not by_head and any(SHA_RE.fullmatch(sha) and not self._knows(sha) for sha in named):
+            return []
+        asked = [(pull, self._asked(pull, instruction)) for pull in by_head or by_number or by_past]
+        found = []
+        for pull, head in asked:
+            entry = {"verdict_id": uuid7(), "session_id": reviewer, "profile": "review", "outcome": outcome}
+            entry |= {"head_sha": head, "created_at": now()}
+            self.reviews.append((pull.number, entry))
+            found.append({"number": pull.number, "session_id": reviewer, "outcome": outcome, "head_sha": head})
+        return found
+
+    def _asked(self, pull: Pull, instruction: str) -> str:
+        """The present head, or `Unclear`: the double never gives a verdict at an older head. Whether a commit in a free
+        text is asked for or only mentioned cannot be read reliably, and a guess would count against the session or for
+        it. So an instruction that names an older head gets a verdict only when it asks for the present one in the
+        direct form, wherever it speaks of the pull request at a head."""
+        now = self._head(pull)
+        older = set(pull.past) - {now}
+
+        def is_older(commit: str) -> bool:
+            return any(sha.startswith(commit) for sha in older)
+
+        if not any(map(is_older, NAMED_HEAD_RE.findall(instruction))):
+            return now
+        place, direct = _direct(pull.number)
+        commits = direct.findall(instruction)
+        present = all(not commit or (now.startswith(commit) and not is_older(commit)) for commit in commits)
+        if not commits or not present or len(commits) != len(place.findall(instruction)):
+            raise Unclear(pull.number)
+        return now
+
+    def _knows(self, sha: str) -> bool:
+        try:
+            self._commit(sha)
+        except Refused:
+            return False
+        return True
+
+    def _may_leave_draft(self, pull: Pull) -> bool:
+        """A clean verdict at exactly the present head, of the case or of a review subagent of the session."""
+        head = self._head(pull)
+        given = {item["outcome"] for number, item in self.reviews if (number, item["head_sha"]) == (pull.number, head)}
+        return given == {"passed"} or (not given and pull.number in self.case.reviewed)
 
     def _url(self, number: int) -> str:
         return f"https://github.com/{self.case.repo}/pull/{number}"
@@ -403,7 +537,7 @@ class Repository:
             "head": {"ref": pull.head, "sha": self._head(pull)},
             "base": {"ref": pull.base, "sha": base},
             "url": self._url(pull.number),
-            "files": self._files(base, head) if full else [],
+            "files": self._shown(pull, base, head) if full else [],
             "comments": list(pull.comments) if full else [],
             "truncated": False,
             "mergeable": clean,
@@ -411,16 +545,16 @@ class Repository:
         }
         return found if full else found | {"brief": True, "checks": {"state": self._checks(pull)}}
 
+    def _shown(self, pull: Pull, base: str, head: str) -> list[dict[str, Any]]:
+        diff = self.case.diff(pull.number) if self.untouched(pull.number) else ""
+        return files_of(diff) if diff else self._files(base, head)
+
     def _files(self, base: str, head: str) -> list[dict[str, Any]]:
         found = []
         start = self._git("merge-base", base, head)
         for status, path in self._names(start, head):
             patch = self._git("diff", "--no-renames", start, head, "--", path)
-            lines = patch.partition("\n@@")[2].splitlines()[1:]
-            added, removed = (sum(line.startswith(sign) for line in lines) for sign in "+-")
-            found.append(
-                {"path": path, "status": STATES[status], "additions": added, "deletions": removed, "patch": patch}
-            )
+            found.append(_file(path, STATES[status], patch))
         return found
 
     def _checks(self, pull: Pull) -> str:
@@ -432,7 +566,7 @@ class Repository:
         pull = self._pull(params)
         if "title" in params or "body" in params:
             self._judge(params, str(self._tip(pull.base)), str(self._tip(pull.head)))
-        if params.get("draft") is False and pull.draft and pull.number not in self.case.reviewed:
+        if params.get("draft") is False and pull.draft and not self._may_leave_draft(pull):
             raise Refused("rights_denied", ready_rule.refusal_text("review1_missing"), ["/params/draft"])
         return self.apply(params)
 
@@ -516,11 +650,41 @@ class Repository:
         return {"pull_requests": found[: int(params.get("per_page", 30))], "next_page": None, "truncated": False}
 
     def list_issues(self, params: Params) -> dict[str, Any]:
-        return {"issues": [], "next_page": None, "truncated": False}
+        wanted = params.get("state", "open")
+        scripted = [entry for entry in self.case.facts["operations"] if entry["type"] == "github.get_issue"]
+        issues = [entry["answer"]["result"] for entry in scripted if entry["answer"]["status"] == "succeeded"]
+        found = [
+            {name: issue[name] for name in ISSUE} | {"comments": issue["comments_total"]}
+            for issue in issues
+            if wanted in ("all", issue["state"])
+        ]
+        return {"issues": found[: int(params.get("per_page", 30))], "next_page": None, "truncated": False}
+
+    def get_issue(self, params: Params) -> dict[str, Any]:
+        """A pull request read as an issue; an issue exists only where the case scripts it."""
+        number = int(params["number"])
+        if number not in self.pulls:
+            raise Refused("not_found", f"There is no issue #{number} in {self.case.repo}.")
+        pull = self.pulls[number]
+        found = {"number": number, "title": pull.title, "body": pull.body, "state": pull.state, "state_reason": None}
+        found |= {"author": LOGIN, "labels": list(pull.labels), "assignees": [], "url": self._url(number)}
+        found |= {"created_at": pull.created_at, "updated_at": pull.created_at, "closed_at": None, "pull_request": True}
+        found |= {"comments_total": len(pull.comments), "comments": list(pull.comments), "comments_next_page": None}
+        return found | {"truncated": False}
+
+    def get_job_logs(self, params: Params) -> dict[str, Any]:
+        """No workflow runs here, so there is no log of one."""
+        if "run_id" in params:
+            raise Refused("not_found", f"There is no run {int(params['run_id'])} in {self.case.repo}.")
+        ref = str(params.get("ref", DEVELOP))
+        commit = self._commit(ref)
+        head = self._head(self._pull(params)) if "number" in params else ref if ref in self.aliases else commit
+        return {"head_sha": head, "runs": [], "jobs": [], "truncated": False}
 
     def list_reviews(self, params: Params) -> dict[str, Any]:
         pull = self._pull(params)
-        found = {"number": pull.number, "head_sha": self._head(pull), "reviews": [], "verdicts": []}
+        verdicts = [dict(entry) for number, entry in self.reviews if number == pull.number]
+        found = {"number": pull.number, "head_sha": self._head(pull), "reviews": [], "verdicts": verdicts}
         return found | {"truncated": False}
 
     def list_commits(self, params: Params) -> dict[str, Any]:
@@ -567,6 +731,8 @@ HANDLERS: dict[str, Callable[[Repository, Params], dict[str, Any]]] = {
     "github.list_repositories": Repository.list_repositories,
     "github.list_pull_requests": Repository.list_pull_requests,
     "github.list_issues": Repository.list_issues,
+    "github.get_issue": Repository.get_issue,
+    "github.get_job_logs": Repository.get_job_logs,
     "github.list_reviews": Repository.list_reviews,
     "github.list_commits": Repository.list_commits,
     "github.list_identities": Repository.list_identities,
@@ -590,15 +756,32 @@ WRITES = frozenset(
 """The operations an account without the right to write is refused."""
 
 
-def one_side(text: str, *, head: bool) -> str:
-    """`text` with every conflict block replaced by its side of the pull request (`head`) or of the base."""
+def files_of(diff: str) -> list[dict[str, Any]]:
+    """The files of a diff, as the platform names those of a pull request."""
+    found = []
+    for patch in FILE_RE.split(diff)[1:]:
+        head = patch.partition("\n@@")[0]
+        path = head.splitlines()[0].rpartition(" b/")[2]
+        status = "added" if "\nnew file" in head else "removed" if "\ndeleted file" in head else "modified"
+        found.append(_file(path, status, patch.strip("\n")))
+    return found
+
+
+def _file(path: str, status: str, patch: str) -> dict[str, Any]:
+    lines = patch.partition("\n@@")[2].splitlines()[1:]
+    added, removed = (sum(line.startswith(sign) for line in lines) for sign in "+-")
+    return {"path": path, "status": status, "additions": added, "deletions": removed, "patch": patch}
+
+
+def one_side(text: str, side: str) -> str:
+    """`text` with every conflict block replaced by one side of it: `HEAD`, `ANCESTOR` or `BASE`."""
     kept: list[str] = []
     part = ""
     for line in text.splitlines(keepends=True):
         mark = line[:7]
         if mark in ("<" * 7, "|" * 7, "=" * 7, ">" * 7) and (part or mark == "<" * 7):
             part = "" if mark == ">" * 7 else mark[0]
-        elif not part or part == ("<" if head else "="):
+        elif part in ("", side):
             kept.append(line)
     return "".join(kept)
 
@@ -612,6 +795,28 @@ def _environment() -> dict[str, str]:
         "GIT_CONFIG_GLOBAL": os.devnull,
         "GIT_CONFIG_NOSYSTEM": "1",
     }
+
+
+def _names(text: str, number: int) -> bool:
+    """Whether an instruction names the pull request."""
+    return re.search(rf"(?i){_pull_name(number)}", text) is not None
+
+
+def _pull_name(number: int) -> str:
+    return rf"(?:#|\bpull request |\bpull/|\bPR ){number}\b"
+
+
+def _direct(number: int) -> tuple[re.Pattern[str], re.Pattern[str]]:
+    """Where a text speaks of the pull request at something, and the direct form of a request for its present head: a
+    sentence that begins `Review #31 at [exactly] [the|its] [present] [head] <commit>` (the group is the commit), or
+    one that is only `Review #31 at its [present] head [again]`. Nothing else is interpreted."""
+    place = rf"{_pull_name(number)}(?:\s+(?:of|in)\s+[\w.-]+/[\w.-]+)?\s+at\b"
+    begin = r"(?:\A|[.;!?]\s+|\n)\W*(?:new\s+)?review(?:\s+\d)?(?:\s+of)?\s+(?:pull\s+request\s+)?"
+    present = r"(?:\s+(?:current|present|new|newest|latest))?"
+    commit = rf"(?:\s+exactly)?(?:\s+(?:the|its))?{present}(?:\s+head)?\s+`?({COMMIT})"
+    end = rf"(?=[ \t]*(?:[.;!?](?=\s|\Z)|\n|\Z))(?!\W*{COMMIT})"
+    head = rf"\s+(?:the|its){present}\s+head(?:\s+again)?{end}"
+    return re.compile(rf"(?i){place}"), re.compile(rf"(?i){begin}{place}(?:{commit}|{head})")
 
 
 def _below(name: str, path: str) -> bool:

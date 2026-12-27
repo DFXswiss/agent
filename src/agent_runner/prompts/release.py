@@ -80,6 +80,9 @@ decisions look again (`_stays`, `kept`, `contexts.leaving.kept`: a read, no expo
 checkpoint made a new one due, and its files are in none yet. A subagent has no checkpoint at all, and its files and its
 conversation end with it: while a subagent of the task that worked here (`LocalSession.prompt_turn`) has not ended, the
 answer is `subagent_files` - before any export, and again under the locks.
+What a cut turn writes between its export and the locks (`_scope` asks the work VMs for their jobs, at most `JOBS_S`) is
+in no checkpoint and is not looked for: an export under the locks would hold them for seconds, and the turn is delivered
+again from its prompt on the next session, which does those last seconds of its work anew.
 
 Each request is answered once (`answered`, keyed by the session and the request's `requested_at`, its identity: a
 request the hub asks again after `busy` or a timeout is a new one and is answered again); a request whose
@@ -565,8 +568,8 @@ class Releaser:
     async def _others(self, session: LocalSession) -> list[LocalSession]:
         """The other live sessions of the task on this device."""
         async with self.env.transaction() as conn:
-            local = await records.listed(conn)
-        return [other for other in local if other.task_id == session.task_id and other.id != session.id]
+            local = await records.listed(conn, task_id=session.task_id)
+        return [other for other in local if other.id != session.id]
 
     def _acting(self, session: LocalSession) -> str | None:
         """`browser` while a browser action of the task is in flight (`Moves.acting_of`). Read last, with no `await`
@@ -603,10 +606,10 @@ class Releaser:
         A session that ended meanwhile is `state`; a subagent the locks do not cover (it started since) is `scope`."""
         async with self.env.transaction() as conn:
             current = await records.get(conn, session.id)
-            local = await records.listed(conn)
+            local = await records.listed(conn, task_id=session.task_id)
         if current is None or current.state in ENDING:
             return "state"
-        others = [other for other in local if other.task_id == session.task_id and other.id != session.id]
+        others = [other for other in local if other.id != session.id]
         if {other.id for other in others} != {child.id for child in children}:
             return "scope"
         return current, others
@@ -643,12 +646,13 @@ class Releaser:
 
     async def _instructed(self, conn: Any, child_ids: list[str], seen: Seen) -> bool:
         """An instruction to a subagent waits to be handed over or to be accepted, or was accepted since the request
-        was read."""
+        was read; one the agent did not take (`Instruction.not_taken`) waits for nothing."""
         if not child_ids:
             return False
         cur = await conn.execute(
             "SELECT 1 FROM runner.subagent_instruction i WHERE i.child_session_id = ANY(%s::uuid[])"
-            f" AND ((i.accepted_at IS NULL AND {instructions.LIVE}) OR i.accepted_at >= %s) LIMIT 1",
+            f" AND ((i.accepted_at IS NULL AND i.ended_at IS NULL AND {instructions.LIVE})"
+            " OR i.accepted_at >= %s) LIMIT 1",
             (child_ids, datetime.fromtimestamp(seen.store_at, UTC)),
         )
         return await cur.fetchone() is not None

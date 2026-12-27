@@ -239,14 +239,14 @@ NEXT: dict[str, str] = {
         "could hold the request; `request_ambiguous`: more than one target holds the same request text; sign on "
         "the approval page of the "
         "right target; `release_request`: a "
-        "release of DFXswiss/agent is approved with an approval passkey on the pull request's page, see "
+        "release of DFXswiss/agent is approved with a passkey on the pull request's page, see "
         "`agent-platform release request`; `target_retired`: the "
         "target was retired meanwhile and takes no signature; `key_signed`: this "
         "key "
         "signed it already, a second signature needs another key; `proposal_signature_invalid`, "
         "`request_invalid`, `target_mismatch`, `entry_invalid`: the proposal does "
         "not pass the checks of the approval page, do not sign it and tell the target's operators; "
-        "`key_type_unsupported`: sign with an Ed25519 key (or with an approval passkey in the web client); "
+        "`key_type_unsupported`: sign with an Ed25519 key (or with a passkey in the web client); "
         "`not_confirmed`: you did not confirm; `no_terminal`: the confirmation is read only from a terminal, so the "
         "person who holds the key runs the command there (a session or script never signs); `signature_invalid`: "
         "the signature `ssh-keygen` made does not verify with the key of `--key`."
@@ -390,6 +390,10 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "Name this session: `--as <name>` (or AGENT_PLATFORM_LEAD), so your user's other orchestrators see who holds "
         "it."
     ),
+    ("hub_refused", "no_orchestrator"): (
+        "Your user has no hosted orchestrator, so there are no passes to pause or resume. Your user starts one on the "
+        "page Orchestrator."
+    ),
     ("invalid_argument", "lead_name_invalid"): (
         "The name of `--as` or AGENT_PLATFORM_LEAD is a lower-case word of at most 32 letters, digits and dashes, and "
         "never `hosted`, the hosted orchestrator's."
@@ -499,6 +503,10 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "database lists it today, such as `--tz Europe/Zurich` or `--tz Asia/Kolkata` - not an old name "
         "(`Asia/Calcutta`), an abbreviation (`CET`) or `localtime`."
     ),
+    ("hub_refused", "summary_waiting"): (
+        "The hub has not made the figures of the subscriptions within a minute; none are printed. Run the command "
+        "again shortly."
+    ),
     ("hub_refused", "course_changing"): (
         "The subscriptions of the course changed between its pages several times in a row (a subscription was added, "
         "removed or changed its use), so the hub started the course again each time; nothing is printed as complete. "
@@ -564,6 +572,29 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
     ("invalid_argument", "rules_invalid"): (
         "The personal rules come as Markdown on stdin: at least one character that is not white space, at most 20000 "
         "characters, no NUL character (`agent-platform rules set < rules.md`)."
+    ),
+    ("invalid_argument", "mission_invalid"): (
+        "The content does not fit the document. `mission`: 1-20000 characters; `state`: 1-40000 characters; "
+        "`repositories`: at most 200 `owner/name`, one per line, each once; `instructions`: at most 100, a JSON list "
+        'of {"text": 1-4000 characters, "date": "YYYY-MM-DD"} as `agent-platform mission show --doc instructions` '
+        "prints it. No text is only white space or holds a NUL character."
+    ),
+    ("invalid_argument", "mission_size"): (
+        "The document is larger than one record holds (`max_bytes`, UTF-8): shorten it, for example by the points of "
+        "the state that are done."
+    ),
+    ("invalid_argument", "mission_base_missing"): (
+        "The document is stored already (`version`, `record`): read it (`agent-platform mission show --doc <doc>`), "
+        "carry your change over and name what you read with `--base-version` and `--base-record`."
+    ),
+    ("invalid_argument", "mission_base_stale"): (
+        "Another orchestrator or the user wrote the document meanwhile, or deleted it and created it again (`version` "
+        "and `record` are the present ones; 0: nothing is stored), and nothing was changed: read it again "
+        "(`agent-platform mission show --doc <doc>`), carry your change over and name what you read with "
+        "`--base-version` and `--base-record`."
+    ),
+    ("invalid_argument", "mission_file"): (
+        "`--file` is no readable UTF-8 text file: name another one, or give the content on stdin with `--text -`."
     ),
     ("invalid_argument", "period_invalid"): (
         "The period of an analysis is `--days` (1-92) or `--since`, with an optional `--until`: ISO-8601 times with a "
@@ -657,6 +688,11 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "The KAS login belongs to the organization now, so no own KAS login is stored any more. Store the "
         "organization's with this version of the tool (`agent-platform credentials set-kas --login <login> --org "
         "<org_id>`, password on stdin) and move an own one with `agent-platform credentials move-kas --org <org_id>`."
+    ),
+    ("hub_refused", "orchestrator_only"): (
+        "The shared mission belongs to the user's orchestrators: the hub gives it to the user, to the user's own "
+        "agents and to the user's hosted orchestrator, never to the session of a task. Work on with the instruction "
+        "of your task."
     ),
     ("hub_refused", "human_only"): (
         "This step stays with the person. A session makes nobody an admin of an organization where the person cannot "

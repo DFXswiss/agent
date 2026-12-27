@@ -367,6 +367,8 @@ def test_a_protected_base_passed_verdicts_and_separate_duties_are_never_met(chec
     [
         ([], constraints.NOT_GREEN),  # a head without any check
         ([("status", checks.HUB_STATUS, "completed", "success")], constraints.NOT_GREEN),  # not a check
+        ([("status", checks.LIGHT_STATUS, "completed", "success")], constraints.NOT_GREEN),  # nor this one
+        ([("check_run", "lint", "completed", "success"), ("status", checks.LIGHT_STATUS, "pending", None)], None),
         ([("check_run", "lint", "in_progress", None)], constraints.NOT_GREEN),
         ([("check_run", "lint", "completed", "failure")], constraints.NOT_GREEN),
         ([("status", "agent/ci", "pending", None)], constraints.NOT_GREEN),

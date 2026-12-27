@@ -8,6 +8,7 @@ fixed hub clock and reads the four device routes `GET /v1/device/workgroups/{wg}
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
@@ -166,16 +167,18 @@ class Reads:
         at: datetime,
         *,
         wg: str | None = None,
+        org: str | None = None,
         result: str = "ok",
         task: str | None = None,
         session: str | None = None,
         actor: Actor | None = None,
         detail: dict[str, Any] | None = None,
     ) -> int:
-        """One audit row of the org (of the workgroup `wg`, the scene's when None; "" for none) with `detail` (a valid
-        detail of the action when None); its `seq`."""
+        """One audit row of the org `org` and the workgroup `wg` (the scene's when None; "" for none) with `detail` (a
+        valid detail of the action when None); its `seq`."""
         who = actor or self.scene.writer
         place = self.wg if wg is None else wg
+        owner = self.scene.org if org is None else org
         with self.hub.pool.connection() as connection:
             stored = append_audit(
                 connection,
@@ -185,7 +188,7 @@ class Reads:
                     actor_id=UUID(who.id),
                     action=action,
                     result=result,
-                    org_id=UUID(self.scene.org),
+                    org_id=UUID(owner) if owner else None,
                     wg_id=UUID(place) if place else None,
                     task_id=None if task is None else UUID(task),
                     session_id=None if session is None else UUID(session),
@@ -220,3 +223,26 @@ def invalid(pointer: str) -> tuple[int, dict[str, Any]]:
 
 
 NOT_FOUND = (404, {"error": "not_found"})
+
+
+def pages_read(connection: Any, read: Callable[[Any], object]) -> int:
+    """The pages of tables and indexes the slowest-growing statement of `read` touches, in memory or not: with empty
+    caches each of them is a read of the disk, whatever disk the test has."""
+    sent: list[tuple[Any, Any]] = []
+    execute = connection.execute
+
+    def record(query: Any, params: Any = None, **options: Any) -> Any:
+        sent.append((query, params))
+        return execute(query, params, **options)
+
+    connection.execute = record
+    try:
+        read(connection)
+    finally:
+        del connection.execute
+    most = 0
+    for query, params in sent:
+        [[plan]] = execute(f"EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) {query}", params, prepare=False).fetchall()
+        root = plan[0]["Plan"]
+        most = max(most, root["Shared Hit Blocks"] + root["Shared Read Blocks"])
+    return most

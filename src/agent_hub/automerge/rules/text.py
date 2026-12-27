@@ -35,7 +35,9 @@ states the line `Required summary: both `EN:` and `DE:` ...` (`_BOTH_RULE`) requ
 (`summary_missing` without it, `_no_block`). There a label may also be in bold and have its text behind it on the same
 line (`**EN:** text`, `_LABEL`), as well as alone on its line. A missing block - the German one, or the English one with
 its label (`_no_english`) - refuses a new text and Ready, never a merge (`Broken.holds` false). Where the repository
-requires only the summary (no line `Required sections:`), no broken rule of a text holds a merge (`pull_request`).
+requires only the summary (no line `Required sections:`), no broken rule of a text holds a merge (`pull_request`). A
+label without its text is a missing block as well (`_missing`, `_no_german`), and a text that is refused for review
+results or misplaced labels names its missing blocks beside that (`_unfilled`), so Ready never passes without them.
 
 **Sections of a pull request text** (ADR-702, `sections`): after its summary a pull request text may show the two
 sections `Production impact` and `Depends on` (also headed `Depends on / conflicts with`), in either order, each once
@@ -100,6 +102,7 @@ from __future__ import annotations
 import re
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass, replace
+from itertools import pairwise
 from typing import Any
 
 REVIEW_MARK = "A38-REVIEW:v1"
@@ -313,7 +316,7 @@ TEAM = Rule(en=1, de=0, labels=False, source="the team rule (one English sentenc
 @dataclass(frozen=True)
 class Broken:
     """One broken rule: its code (`CODES`) and the sentence that names the rule and the fix; `holds`: it holds the merge
-    of an existing pull request as well (false for a missing summary block, `_no_block` and `_no_english`, and for every
+    of an existing pull request as well (false for a missing or empty summary block of `Rule.both`, and for every
     rule of a repository that requires only the summary, `pull_request`)."""
 
     code: str
@@ -642,6 +645,7 @@ def _missing(rule: Rule) -> Broken:
         "summary_missing",
         f"Nothing outside <details> summarises the text, but {rule.source} asks for a summary; start {start} a"
         " one-sentence English summary.",
+        holds=not rule.both,
     )
 
 
@@ -650,6 +654,7 @@ def _no_german(rule: Rule) -> Broken:
     return Broken(
         "summary_missing",
         f"The DE: label has no text under it ({rule.source}); write the German summary under it{leave}.",
+        holds=not rule.both,
     )
 
 
@@ -744,7 +749,7 @@ def _labeled(lines: list[str], rule: Rule) -> list[Broken]:
         return [_no_english(rule)]
     stray = any(_LABELED.match(line) for line in lines if line not in (EN, DE))
     if stray or lines[0] != EN or lines.count(EN) != 1 or lines.count(DE) > 1:
-        return [_labels(rule)]
+        return [_labels(rule), *_unfilled(lines, rule)]
     split = lines.index(DE) if DE in lines else len(lines)
     english, german = lines[1:split], lines[split + 1 :]
     found: list[Broken] = []
@@ -758,6 +763,18 @@ def _labeled(lines: list[str], rule: Rule) -> list[Broken]:
         found.append(_too_long(sentences(english), rule.en, "English", rule))
     if sentences(german) > rule.de:
         found.append(_too_long(sentences(german), rule.de, "German", rule))
+    return found
+
+
+def _unfilled(lines: list[str], rule: Rule) -> list[Broken]:
+    """The missing and empty blocks of a summary whose labels are misplaced as well, under a rule that requires both
+    (`rule.both`): a label counts as filled when a line that is no label follows it."""
+    if not rule.both:
+        return []
+    filled = {label for label, line in pairwise(lines) if line not in (EN, DE)}
+    found = [] if EN in filled else [_missing(rule)]
+    if DE not in filled:
+        found.append(_no_german(rule) if DE in lines else _no_block(rule))
     return found
 
 
@@ -1385,11 +1402,13 @@ def pull_request(
     if release:
         return []
     shaped = pull_shape(title) + pull_shape(body)
-    if shaped:
-        return _once(shaped)
     found = title_of(title, rule)
-    if not body.strip():
-        found = _once([*found, MISSING])
+    if shaped:
+        # the text's content is judged alone, but a missing or empty summary block holds Ready beside it
+        blocks = summary(body, rule, pull=True, page_line=page_line) if rule.both else []
+        found = _once([*shaped, *(item for item in blocks if not item.holds)])
+    elif not body.strip():
+        found = _once([*found, MISSING, *([_no_block(rule)] if rule.both else [])])
     else:
         found = _once(
             [

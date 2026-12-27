@@ -59,6 +59,7 @@ ITEM_KINDS = (
     "orchestrator_claim",
     "relay_key",
     "central_channel",
+    "run_usage",
 )
 """A copy of `contracts/enums/outbox-item-kinds.json` (a test compares them)."""
 OUTBOX_AUDIT_ACTIONS = (
@@ -181,6 +182,7 @@ ItemKind = Literal[
     "orchestrator_claim",
     "relay_key",
     "central_channel",
+    "run_usage",
 ]
 Time = Annotated[
     str,
@@ -475,6 +477,18 @@ class UsageBody(Strict):
     subscription_id: Uuid7 | None = None
     """The Claude subscription record that served the request (ADR-103 section 1); null when the access was no
     subscription record, absent from an older runner."""
+
+
+class RunUsageBody(Strict):
+    """`run_usage` (ADR-2970): what a placed test run used of one model through its own grant of the central model relay
+    since the previous item, reported by the executor that issued the grant (`agent_hub.central.runs.facts`)."""
+
+    placement_id: Uuid7
+    model: ModelId
+    delta: UsageDelta
+    cost_basis: Literal["provider", "list_price", "subscription_equivalent"]
+    access_origin: Literal["own", "operator", "platform"]
+    at: Time
 
 
 BEARER_IDS: dict[str, str] = {"session": "session_id", "workgroup": "wg_id", "device": "device_id", "mac": "mac_id"}
@@ -1136,6 +1150,59 @@ def _point_ok(point: list[int | float | None]) -> bool:
     return type(offset) is int and 0 <= offset <= MAX_SAFE_INTEGER and counts_ok and percents_ok
 
 
+class JobDiskKind(Strict):
+    """What ended on the VM's virtual disks during a job, and its slowest reading (null when nothing ended)."""
+
+    count: Count
+    total_ms: Count
+    slowest_ms: Count | None
+    slowest_at_ms: Count | None
+
+    @model_validator(mode="after")
+    def _agrees(self) -> JobDiskKind:
+        if self.slowest_ms is None or self.slowest_at_ms is None:
+            agrees = self.slowest_ms == self.slowest_at_ms and self.count == self.total_ms == 0
+        else:
+            agrees = self.count > 0 and self.slowest_ms <= self.total_ms
+        if not agrees:
+            raise ValueError("count, total and slowest reading contradict each other")
+        return self
+
+
+JOB_DISK_SLOW_MS = 100
+"""The mean time from which a second counts as slow (`DISK_SLOW_MS` of the job helper)."""
+
+
+class JobDisk(Strict):
+    """The disk record of a job (JOB-DISK): its flushes, its writes, the seconds in which one of them was slow and the
+    longest time in which requests waited at a disk and none ended."""
+
+    flushes: JobDiskKind
+    writes: JobDiskKind
+    slow_seconds: Count
+    stall_ms: Count | None
+    stall_at_ms: Count | None
+
+    @model_validator(mode="after")
+    def _agrees(self) -> JobDisk:
+        slowest = max(self.flushes.slowest_ms or 0, self.writes.slowest_ms or 0)
+        if (self.slow_seconds > 0) != (slowest >= JOB_DISK_SLOW_MS):
+            raise ValueError("slow seconds without a slow reading, or the other way round")
+        if (self.stall_ms is None) != (self.stall_at_ms is None):
+            raise ValueError("a stall and its moment come together")
+        return self
+
+    def within(self, length_ms: int) -> bool:
+        """Every moment and the slow seconds lie within a job of `length_ms`."""
+        moments = (
+            self.flushes.slowest_at_ms or 0,
+            self.writes.slowest_at_ms or 0,
+            (self.stall_ms or 0) + (self.stall_at_ms or 0),
+            self.slow_seconds * 1000 - 1000,
+        )
+        return max(moments) <= length_ms
+
+
 class JobMemoryBody(Strict):
     """`job_memory` (JOB-TIMELINE): the memory and CPU timeline of one ended job of a work VM, offsets rising."""
 
@@ -1150,6 +1217,7 @@ class JobMemoryBody(Strict):
     peak_bytes: Count | None
     oom_kills: Count | None
     samples: list[JobMemoryPoint] = Field(max_length=JOB_MEMORY_POINTS)
+    disk: JobDisk | None = None
 
     @model_validator(mode="after")
     def _ordered(self) -> JobMemoryBody:
@@ -1160,6 +1228,8 @@ class JobMemoryBody(Strict):
         offsets = [cast(int, point[0]) for point in self.samples]  # every offset is an int (`_point_ok`)
         if offsets != sorted(offsets):
             raise ValueError("the offsets of the points do not rise")
+        if self.disk is not None and not self.disk.within((offsets[-1] if offsets else 0) + self.step_ms):
+            raise ValueError("a moment of the disk record lies outside the job")
         return self
 
 
@@ -1624,6 +1694,7 @@ BODIES: dict[str, type[Strict]] = {
     "orchestrator_claim": OrchestratorClaimBody,
     "relay_key": RelayKeyBody,
     "central_channel": CentralChannelBody,
+    "run_usage": RunUsageBody,
 }
 
 

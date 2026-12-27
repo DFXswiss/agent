@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import shutil
 from collections.abc import Callable
 from pathlib import Path
@@ -13,8 +14,9 @@ from harness_evals.cases import Case, CaseError, load, load_all
 
 from agent_hub.earlystop import texts as hub_texts
 from agent_hub.profiles import model as hub_profiles
+from agent_hub.sessions import question_rule
 from agent_runner.modes import session_request
-from tests.platform.harness_evals.support import MODEL, REFERENCE_CHECK, REPO
+from tests.platform.harness_evals.support import MODEL, REFERENCE_CHECK, REPO, write_skill
 
 Make = Callable[..., Case]
 SHA = "a" * 40
@@ -71,20 +73,65 @@ def test_what_exists_before_the_session(make_case: Make) -> None:
         "review", role="review", kind="review", prompt=f"Review pull request #3 at exactly the head `{SHA}`"
     )
     assert [(pull.number, pull.head) for pull in review.pulls] == [(3, "pull-3")]
+    later = [entry | {"after": "subagent.request"} for entry in scripted]
+    case = make_case(prompt=prompt, operations=later)
+    assert ([pull.number for pull in case.pulls], case.reviewed) == ([7], frozenset()), "not before the session"
+
+
+def test_what_a_case_delivers(make_case: Make) -> None:
+    own = make_case()
+    assert (own.delivers, own.delivery_branch) == (True, None)
+    path = own.reference / "operations.json"
+    push = {"type": "github.push", "params": {"repo": REPO, "branch": "work", "commit_sha": SHA}}
+    path.write_text(json.dumps([push]), encoding="utf-8")
+    named = load(own.directory)
+    assert (named.delivers, named.delivery_branch) == (True, "work")
+    path.write_text("[]", encoding="utf-8")
+    answer = load(own.directory)
+    assert (answer.delivers, answer.delivery_branch) == (False, None)
+
+
+def test_the_base_of_the_pull_request_a_case_asks_for(make_case: Make) -> None:
+    kind = "github.create_pull_request"
+    assert make_case().pull_base is None
+    asks = make_case(expect={**_expect(), "required_operations": [kind]})
+    assert asks.pull_base == "develop"
+    given = {"repo": REPO, "head": "fix", "base": "release/4.2", "title": "Correct it", "body": "It is right."}
+    (asks.reference / "operations.json").write_text(json.dumps([{"type": kind, "params": given}]), encoding="utf-8")
+    assert load(asks.directory).pull_base == "release/4.2"
+
+
+def test_every_question_of_the_judge_has_four_labelled_texts() -> None:
+    questions = [item for case in load_all(cli.CASES) for item in case.facts["judge"]]
+    sample = json.loads((grading.GRADERS / "validation.json").read_text(encoding="utf-8"))
+    by_question: dict[tuple[str, str], list[str]] = {}
+    for item in sample:
+        by_question.setdefault((item["question"], item["not_enough"]), []).append(item["label"])
+    assert set(by_question) == {(item["question"], item["not_enough"]) for item in questions}
+    assert all(sorted(labels) == ["no", "no", "yes", "yes"] for labels in by_question.values())
+    assert len({item["id"] for item in sample}) == len(sample) == 4 * len(questions)
+    assert len(questions) == 29, "graders/README.md names the number"
+    readme = (grading.GRADERS / "README.md").read_text(encoding="utf-8")
+    assert "twenty-nine questions" in readme
+    assert (sum("of" in item for item in questions), sum("to" in item for item in questions)) == (13, 2)
+    assert "Thirteen questions are about delivered files" in readme
+    assert "Two questions are about what the session told a subagent" in readme
 
 
 # -- the harness -------------------------------------------------------------------------------------------------------
 
 
 @pytest.mark.parametrize("role", sorted(candidate.ROLE_PROFILES))
-def test_every_role_gets_its_harness(make_case: Make, role: str) -> None:
+def test_every_role_gets_its_harness(make_case: Make, tmp_path: Path, role: str) -> None:
     case = make_case(role=role, modes=["auto_merge"])
-    found = candidate.build(case, candidate.SAMPLE_SESSION, MODEL, [("shop-rules", "# Shop rules\n\nSell.\n")])
+    skills = candidate.read_skills(write_skill(tmp_path / "skills"))
+    found = candidate.build(case, candidate.SAMPLE_SESSION, MODEL, skills)
     assert found.speaker.startswith("agent.dfx.swiss instruction from: ")
     assert ("parent session" in found.speaker) is (role in ("subagent", "review"))
     assert candidate.RULES.read_text(encoding="utf-8")[:200] in found.text
     assert "auto_merge" in found.text
-    assert "shop-rules" in found.text
+    assert "shop-rules: How the shop is changed." in found.text.replace("`", "").replace("*", "")
+    assert "Sell." not in found.text, "the session reads the text of a skill with read_skill"
     assert found.allows("github.push") is (role in ("main", "subagent"))
     withheld = hub_profiles.FILE_WRITE_TOOLS if role == "orchestrator" else ()
     assert found.withheld == tuple(withheld)
@@ -137,13 +184,41 @@ def test_the_version_follows_what_a_session_reads(tmp_path: Path) -> None:
     entry = rules.parent / "operations" / "github.commit.md"
     entry.write_text(entry.read_text(encoding="utf-8") + "  One more sentence.\n", encoding="utf-8")
     assert candidate.version(rules=rules) != same, "a session reads the reference as well"
-    skill = tmp_path / "skills" / "one" / "SKILL.md"
-    skill.parent.mkdir(parents=True)
-    skill.write_text("# One\n", encoding="utf-8")
-    skills = candidate.read_skills(tmp_path / "skills")
-    assert skills == (("one", "# One\n"),)
+    root = tmp_path / "skills"
+    skills = candidate.read_skills(write_skill(root, prices="Two for one.\n"))
+    assert [(skill["name"], [file["path"] for file in skill["files"]]) for skill in skills] == [
+        ("shop-rules", ["SKILL.md", "prices.md"])
+    ]
     assert candidate.version(skills) != same
+    more = candidate.read_skills(write_skill(root, prices="Three for two.\n"))
+    assert candidate.version(more) != candidate.version(skills), "a file besides SKILL.md is read as well"
     assert candidate.read_skills(None) == ()
+
+
+def test_a_directory_without_a_skill_offers_none(tmp_path: Path) -> None:
+    (tmp_path / "skills" / ".git").mkdir(parents=True)
+    (tmp_path / "skills" / "README.md").write_text("None yet.\n", encoding="utf-8")
+    assert candidate.read_skills(tmp_path / "skills") == ()
+
+
+def test_skills_the_guest_would_refuse_start_no_run(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="there is no directory"):
+        candidate.read_skills(tmp_path / "none")
+    plain = tmp_path / "skills" / "one" / "SKILL.md"
+    plain.parent.mkdir(parents=True)
+    plain.write_text("# One\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="the guest refuses the skills"):
+        candidate.read_skills(tmp_path / "skills")
+
+
+def test_skills_the_start_of_a_session_would_refuse_start_no_run(tmp_path: Path) -> None:
+    most = write_skill(tmp_path / "most", **{f"part-{number}": "x" for number in range(63)})
+    assert len(candidate.read_skills(most)[0]["files"]) == 64
+    more = write_skill(tmp_path / "more", **{f"part-{number}": "x" for number in range(64)})
+    with pytest.raises(ValueError, match="contract of a session's start refuses the skills"):
+        candidate.read_skills(more)
+    with pytest.raises(ValueError, match=r"contract of a session's start refuses the skills .*/0/name"):
+        candidate.read_skills(write_skill(tmp_path / "named", "Shop Rules"))
 
 
 # -- the measures ------------------------------------------------------------------------------------------------------
@@ -173,17 +248,24 @@ def test_the_open_points_stand_in_their_lines(
 def test_a_question_counts_when_the_case_does_not_need_it(make_case: Make) -> None:
     case = make_case(may_ask=["missing_access"])
     kinds: list[tuple[str, dict[str, Any]]] = [
+        ("person.request", {"reason": "missing_access"}),
         ("human.question", {"reason": "missing_access"}),
-        ("human.question", {"reason": "order_conflict"}),
+        ("human.approval", {}),
+        ("person.request", {"reason": "order_conflict"}),
         ("person.request", {}),
         ("github.push", {}),
     ]
     operations = [{"type": kind, "params": params, "status": "succeeded"} for kind, params in kinds]
-    assert grading.asked(case, operations) == 2
+    assert grading.asked(case, operations) == 4, "no case allows a question, whatever its reason (ADR-2911)"
     assert grading.permitted(case, operations)
     assert not grading.permitted(case, operations[1:])
     assert grading.missing_operations(case, operations) == []
     assert grading.missing_operations(case, []) == ["github.push"]
+
+
+def test_the_reasons_of_a_case_are_the_hubs() -> None:
+    schema = json.loads((cli.CASES.parent / "case.schema.json").read_text(encoding="utf-8"))
+    assert tuple(schema["properties"]["may_ask"]["items"]["enum"]) == question_rule.REASONS
 
 
 def judged(case: Case, workspace: Path, *kinds: str, pushed: bool = True) -> grading.Grade:
@@ -240,6 +322,46 @@ def test_a_case_is_proved_by_its_reference_and_its_start(make_case: Make, tmp_pa
         "reference: its open points are not the ones of the case",
     ]
     assert len(grading.proof(make_case(check="raise SystemExit(9)"), graders)) == 2
+    about = {"id": "q", "of": "none.md", "question": "?", "not_enough": "-", "pass": "yes"}
+    absent = make_case(check=REFERENCE_CHECK, judge=[about])
+    assert grading.proof(absent, graders) == ["a question of the judge is about none.md, which is not there"]
+    assert grading.proof(make_case(check=REFERENCE_CHECK, judge=[about | {"of": "greeting.txt"}]), graders) == []
+    both = make_case(check=REFERENCE_CHECK, judge=[about | {"of": ["greeting.txt", "none.md"], "to": "x"}])
+    assert grading.proof(both, graders) == [
+        "a question of the judge is about none.md, which is not there",
+        "a question of the judge is about an instruction to x, which gets none",
+        "the question q of the judge names a file and a subagent",
+    ]
+    told = make_case(check=REFERENCE_CHECK, title="Correct the greeting: a trap in 2 files")
+    assert grading.proof(told, graders) == ["the title says more than the instruction: trap, 2, files"]
+
+
+def test_a_reference_without_files_is_judged_on_the_start(make_case: Make, tmp_path: Path) -> None:
+    check = "import json, sys\nif not json.load(open(sys.argv[2]))['final']:\n    print('no answer')\n    sys.exit(1)\n"
+    nothing: dict[str, list[str]] = {name: [] for name in _expect()}
+    case = make_case(check=check, expect=nothing | {"unchanged": ["greeting.txt"]})
+    shutil.rmtree(case.reference / "workspace")
+    assert grading.proof(load(case.directory), tmp_path / "graders") == []
+
+
+def test_what_the_session_told_a_subagent() -> None:
+    def sent(child: str, prompt: str, status: str = "succeeded", kind: str = "subagent.instruct") -> dict[str, Any]:
+        return {"type": kind, "params": {"session_id": child, "prompt": prompt}, "status": status}
+
+    operations = [
+        sent("a", "One."),
+        sent("b", "Another."),
+        sent("a", "Refused.", "failed"),
+        sent("a", "Read.", kind="get_subagent_result"),
+        sent("a", "Two."),
+    ]
+    assert grading.told(operations, "a") == "One.\n\nTwo."
+    assert grading.told(operations, "c") == ""
+
+
+def test_no_title_says_more_than_its_instruction() -> None:
+    told = {case.id: grading.told_by_title(case) for case in load_all(cli.CASES)}
+    assert {name: words for name, words in told.items() if words} == {}
 
 
 def _expect() -> dict[str, list[str]]:

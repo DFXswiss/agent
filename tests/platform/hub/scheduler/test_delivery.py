@@ -13,15 +13,19 @@ from uuid import UUID
 
 import pytest
 
+from agent_hub.billing import credit
 from agent_hub.capacity import room, starts
+from agent_hub.operations import placement
 from agent_hub.scheduler import delivery, health, jobs, load
 from agent_hub.scheduler.core import Candidate, Placement, choose
 from agent_hub.scheduler.reschedule import reschedule
 from agent_hub.storage import textfile
+from agent_hub.storage.jobs import TEXTFILE_INTERVAL_SECONDS
 from agent_hub.workplace import store as workplace
 from tests.platform.hub.device.support import org_device_scene
-from tests.platform.hub.failover.test_watchdog import child_of, placed_on, waiting_with_a_prompt
+from tests.platform.hub.failover.test_watchdog import child_of, order_waits, placed_on, waiting_with_a_prompt
 from tests.platform.hub.orgs.support import Actor, World, new_id
+from tests.platform.hub.scheduler import test_symmetric as symmetric
 from tests.platform.hub.scheduler.test_core import NOW, A, B, C, dev
 from tests.platform.hub.tasks.support import Desk
 
@@ -84,11 +88,54 @@ def test_a_failing_device_never_makes_a_delayed_one_the_better_choice_and_the_ot
     assert f"{B}:failing({health.FAILING_THRESHOLD})" in three.detail
 
 
-def test_moves_children_test_runs_and_work_vms_skip_a_delayed_device_too() -> None:
-    found = [late(A), dev(B, load=60)]
-    assert [item.device_id for item, _fit in room.eligible(found, NOW)] == [B]
-    assert [item.device_id for item in starts._run_ranked(found, NOW)] == [B]
-    assert [item.device_id for item in workplace.ranked(found, NOW)] == [B]
+def test_moves_children_test_runs_and_work_vms_take_a_delayed_device_last() -> None:
+    """Their room is tested after the order (Review 2 of #3051): a delayed device comes after every other one, whatever
+    its score, and is never left out, so it takes the work when no other one has the room."""
+    found = [late(A), dev(B, load=60), dev(C, load=90)]
+    assert [item.device_id for item, _fit in room.eligible(found, NOW)] == [B, C, A]
+    assert [item.device_id for item in starts._run_ranked(found, NOW)] == [B, C, A]
+    assert [item.device_id for item in workplace.ranked(found, NOW)] == [B, C, A]
+    both = [late(A, load=60), late(B, LATE + 5)]
+    assert [item.device_id for item, _fit in room.eligible(both, NOW)] == [B, A]
+
+
+def test_a_child_takes_a_delayed_device_after_a_strained_one() -> None:
+    """Review 2 of #3095: the order of a child sorts by the strain again, which put a delayed device without strain
+    before every strained one."""
+    slow = replace(symmetric.dev(symmetric.A), prompts_waiting=LATE)
+    strained = symmetric.dev(symmetric.B, queued=1024)
+    ordered = placement.order([slow, strained], symmetric.NOW)
+    assert [item.device_id for item in ordered] == [symmetric.B, symmetric.A]
+    weights = {symmetric.A: 1, symmetric.B: 1}
+    parent = placement.balance_key((slow, slow.fit()), weights)
+    assert parent > placement.balance_key((strained, strained.fit()), weights)
+
+
+def test_a_delayed_device_changes_neither_the_turns_nor_the_weights_of_the_others() -> None:
+    """Review 2 of #3095: the devices left are weighed and ordered as if the delayed one were not there."""
+
+    def chosen(items: list[Candidate], turn: int) -> str:
+        found = choose([replace(item, turn=turn) for item in items], now=symmetric.NOW)
+        assert isinstance(found, Placement)
+        return found.device_id
+
+    first, second = symmetric.A, symmetric.B
+    slow = replace(symmetric.dev(symmetric.C), prompts_waiting=LATE)  # it reports no cores
+    equal = [symmetric.dev(first), symmetric.dev(second)]
+    assert [chosen([*equal, slow], turn) for turn in range(4)] == [first, second, first, second]
+    sized = [symmetric.dev(first, units=6, cores=36), symmetric.dev(second, units=4, cores=12)]
+    assert chosen(sized, 0) == first
+    assert chosen([*sized, slow], 0) == first
+
+
+def test_a_chosen_device_is_left_while_it_is_delayed() -> None:
+    found = choose([late(A), dev(B, load=60)], now=NOW, preferred=A)
+    assert isinstance(found, Placement)
+    assert found.device_id == B
+    assert f"preferred={A}:delayed({LATE})" in found.detail
+    alone = choose([late(A)], now=NOW, preferred=A)
+    assert isinstance(alone, Placement)
+    assert alone.device_id == A
 
 
 # --- the measurement in the process ---
@@ -100,6 +147,36 @@ def test_a_measurement_counts_for_three_intervals_and_then_says_nothing() -> Non
     assert delivery.STATE.counts(NOW + timedelta(seconds=delivery.FRESH_SECONDS + 1)) == {}
     delivery.STATE.keep(None)
     assert delivery.STATE.counts(NOW) == {}
+
+
+def test_every_late_prompt_stays_in_the_textfile_longer_than_the_rule_needs() -> None:
+    """The textfile is written once a minute and the rule fires after two minutes above 10 seconds: a delay one single
+    measurement saw stays in the written series that long, wherever the writes fall; the placement forgets it at
+    once."""
+    step = timedelta(seconds=delivery.INTERVAL_SECONDS)
+    for phase in range(int(TEXTFILE_INTERVAL_SECONDS)):
+        delivery.STATE.keep(None)
+        written: list[dict[str, delivery.Waits]] = []
+        for index in range(30):
+            at = NOW + index * step
+            delivery.STATE.keep(delivery.Measured(at, {A: delivery.Waits(2, 45.0)} if index == 0 else {}))
+            assert delivery.STATE.counts(at) == ({A: 2} if index == 0 else {})
+            for second in range(int(delivery.INTERVAL_SECONDS)):
+                now = at + timedelta(seconds=second)
+                if (now - NOW).total_seconds() % TEXTFILE_INTERVAL_SECONDS == phase:
+                    written.append(delivery.STATE.worst(now))
+        seen = [found for found in written if found]
+        assert all(found == {A: delivery.Waits(2, 45.0)} for found in seen)
+        assert len(seen) * TEXTFILE_INTERVAL_SECONDS > 120
+        assert written[-1] == {}
+
+
+def test_the_alarm_takes_the_largest_figures_of_its_window() -> None:
+    delivery.STATE.keep(delivery.Measured(NOW, {A: delivery.Waits(4, 20.0)}))
+    later = NOW + timedelta(seconds=60)
+    delivery.STATE.keep(delivery.Measured(later, {A: delivery.Waits(1, 80.0), B: delivery.Waits(1, 11.0)}))
+    assert delivery.STATE.worst(later) == {A: delivery.Waits(4, 80.0), B: delivery.Waits(1, 11.0)}
+    assert delivery.STATE.waits(later) == {A: delivery.Waits(1, 80.0), B: delivery.Waits(1, 11.0)}
 
 
 def test_the_textfile_names_the_late_prompts_per_device() -> None:
@@ -170,8 +247,9 @@ def test_a_follow_up_to_an_idle_session_waits_from_its_arrival(two: Desk) -> Non
 
 
 def test_a_prompt_that_waits_on_purpose_does_not_count(two: Desk) -> None:
-    """A prompt during a turn waits for its end, one of a suspended session for its VM, one of a session without credit
-    for the credit, and one of a session held back for a move for the move."""
+    """A prompt during a turn waits for its end, one of a resuming session for its VM, one of a session without credit
+    for the credit, and one of a session held back for a move for the move. A suspended session whose resume the runner
+    does not begin waits for the runner."""
     task, session = two.started()
     device = placed_on(two, session)
     two.walk(session, *READY, "working", device=device)
@@ -199,6 +277,50 @@ def test_a_prompt_that_waits_on_purpose_does_not_count(two: Desk) -> None:
     )
     two.transition(session, "suspended", device=device)
     pass_time(two, 60)
+    assert measured(two) == {device.id: delivery.Waits(1, 60.0)}
+    two.transition(session, "resuming", device=device)
+    pass_time(two, 60)
+    assert measured(two) == {}
+
+
+def test_a_session_suspended_for_model_quota_counts_once_nothing_holds_it(
+    two: Desk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #3095: the reason `model_quota_exhausted` outlives the wait. Such a session holds its prompt while
+    its access waits and while its organization's credit is used up, as the watchdog judges it; then its prompt waits
+    for the runner like every other one."""
+    unpaid = {"value": True}
+    monkeypatch.setattr(
+        credit, "exhausted_orgs", lambda _connection, orgs, _now: {str(org): unpaid["value"] for org in orgs}
+    )
+    _task, session, _prompt = waiting_with_a_prompt(two, "suspended")
+    device = placed_on(two, session)
+    two.execute(
+        "UPDATE hub.session SET state_reason = 'model_quota_exhausted', wait_until = %s WHERE id = %s",
+        two.hub.clock() + timedelta(hours=1),
+        session,
+    )
+    pass_time(two, 60)
+    assert measured(two) == {}
+    two.execute("UPDATE hub.session SET wait_until = NULL WHERE id = %s", session)
+    assert measured(two) == {}  # lifted, but the credit is used up
+    unpaid["value"] = False
+    assert measured(two) == {device.id: delivery.Waits(1, 60.0)}
+    order_waits(two, session)
+    assert measured(two) == {}
+
+
+def test_a_first_prompt_held_by_the_model_access_does_not_count(two: Desk) -> None:
+    """Review 1 of #3051: a session whose access waits (quota, an urgency hold) stays in `prompt_delivering` and keeps
+    its first prompt on purpose - by its `wait_until`, or by an access order without an access, which has none."""
+    _task, session, device = ready(two)
+    pass_time(two, 60)
+    assert measured(two) == {device.id: delivery.Waits(1, 60.0)}
+    two.execute("UPDATE hub.session SET wait_until = %s WHERE id = %s", two.hub.clock() + timedelta(hours=1), session)
+    assert measured(two) == {}
+    two.execute("UPDATE hub.session SET wait_until = NULL WHERE id = %s", session)
+    assert measured(two) == {device.id: delivery.Waits(1, 60.0)}
+    order_waits(two, session)
     assert measured(two) == {}
 
 

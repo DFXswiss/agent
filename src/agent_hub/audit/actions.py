@@ -155,8 +155,10 @@ AUDIT_ACTIONS = frozenset(
         "read.me.step_confirmations",  # ADR-1750 gap G1, decision of 2026-12-19
         "orchestration.claim",
         "orchestration.lead",
+        "orchestration.pass",
         "orchestration.watch",
         "read.me.orchestration",
+        "read.me.orchestration_passes",
         "mac_booking.book",
         "mac_booking.assign",
         "mac_booking.end",
@@ -186,6 +188,9 @@ AUDIT_ACTIONS = frozenset(
         "milestone.state",
         "read.milestones",
         "read.milestone",
+        "read.milestone.prs",
+        "read.milestone.tasks",
+        "read.milestone.items",
         "task.link",
         "task.unlink",
         "read.task.links",
@@ -271,6 +276,7 @@ AUDIT_ACTIONS = frozenset(
         "read.org.repairs",  # ADR-2778
         "read.org.github",  # ADR-2895
         "read.org.github_entries",  # ADR-2895
+        "read.org.pull_notes",  # ADR-2925
         "read.org.release_reviews",  # the review buttons of a release (`agent_hub.release.review_page`)
         "task.due",
         "read.org.topic.timeline",
@@ -441,6 +447,7 @@ AUDIT_ACTIONS = frozenset(
         "pr.assignee",
         "pr.conflict",
         "pr.unattended",
+        "pr.note",  # ADR-2925
         "pr.linked",
         "pr.outcome",
         "pr.involved",

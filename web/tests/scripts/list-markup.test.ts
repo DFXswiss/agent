@@ -44,8 +44,10 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
       'that file) and the release pull requests between them, and the organisations of the user (a handful)',
   },
   'src/ui/screens/github-owner/holds.tsx': {
-    count: 1,
-    reason: 'what holds one release pull request: the kinds of the hub (closed) and items of its gate (a handful)',
+    count: 2,
+    reason:
+      'what holds one release pull request: a line per kind of the hub (closed), and in it its counts or the items of the ' +
+      'gate (a handful)',
   },
   'src/ui/subscriptions/AddOrgSubscription.tsx': { count: 1, reason: 'the two agent programs (closed list)' },
   'src/ui/subscriptions/AddSeveral.tsx': {
@@ -781,6 +783,12 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
       'the section of the records per organisation that links the pull request (a handful), the to-do list of ' +
       'each task that links it there (at most OVERVIEW_LIMIT = 10; pull-request-records.md "The page") and the ' +
       'blockers of its stored decision (at most OVERVIEW_LIMIT = 10, the others folded; at most MAX_BLOCKERS = 64)',
+  },
+  'src/ui/records/PullNotes.tsx': {
+    count: 2,
+    reason:
+      'the notes card per organisation that links or names the pull request (a handful) and its notes, the newest ' +
+      'NOTES_SHOWN = 5, the others on its list page, the WindowedList pulls.notes (ADR-2925)',
   },
   'src/ui/release/ReleaseReviews.tsx': {
     count: 1,

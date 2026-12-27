@@ -87,6 +87,8 @@ export const LIST_IDS = [
   'pulls',
   // every responsible person of the open pull requests older than 24 hours of a workgroup (PR-STALE-BY-PERSON)
   'pulls.people',
+  // every approval key of the person, below the pull requests page of a workgroup (ADR-1821 section 2, C3 and C4)
+  'release.keys',
   'task.pulls',
   // the full list of the pull requests of the task at a glance (TASK-GLANCE, at most 100, calm pages C4)
   'task.glance.pulls',
@@ -95,6 +97,9 @@ export const LIST_IDS = [
   // every start of checks of one pull request in one workgroup, newest first, 20 a page from the hub (the sub-page of
   // the section "Heavy checks" of its page; docs/platform/pull-request-records.md, "The comments end")
   'ci.starts',
+  // every note of tasks about one pull request in one organization, newest first, 20 a page from the hub (the list page of
+  // the notes card of its page; ADR-2925)
+  'pulls.notes',
   // every approval key of the person on the sub-page of a production deploy request (ADR-849 section 7, C3 and C4)
   'deploy.keys',
   // the history of a task (ADR-455 section 1)

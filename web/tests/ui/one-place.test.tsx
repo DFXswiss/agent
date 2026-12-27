@@ -54,6 +54,8 @@ const OUTSIDE: Readonly<Record<string, string>> = {
   '/github/:owner/:repo/pull/:number/all': 'every link of that pull request, below its overview: "Show all {n}"',
   '/github/:owner/:repo/pull/:number/ci-starts/:wg':
     'every start of checks of that pull request in one workgroup, below its section "Heavy checks": "Show all starts"',
+  '/github/:owner/:repo/pull/:number/notes/:org':
+    'every note of tasks about that pull request in one organization, below its notes card: "Show all {n} notes"',
   '/github/:owner':
     'the overview page of a GitHub owner, reached by its address: that of the owner on GitHub with this host',
   '/github/:owner/tests': 'the test runs behind the figures of that page',
@@ -131,6 +133,8 @@ const VIEWS: Readonly<Record<string, string>> = {
   // starts, on that pull request's page only; every start is its sub-page (`CiStartsAllScreen`)
   CiStartSection: 'src/ui/screens/github-pull/PullDeepLinkScreen.tsx',
   CiStartsAllScreen: 'src/ui/screens/github-pull/routes.tsx',
+  // ADR-2925: every note of tasks about one pull request, the list page of the notes card of its page
+  PullNotesAllScreen: 'src/ui/screens/github-pull/routes.tsx',
   MergeGrantsSection: 'src/ui/screens/wg-settings/WgSettingsScreen.tsx',
   MergeManagersSection: 'src/ui/merges/MergeGrantsSection.tsx',
   // ADR-1821: the first use of the one-step production release of DFXswiss/agent - the card on the workgroup's pull
@@ -407,7 +411,7 @@ const SHARED: Readonly<Record<string, { readonly modules: readonly string[]; rea
       'task at a glance shows the waiting decision (TASK-GLANCE) - the same component and the same record, the ' +
       'next step at the two places where a person decides it',
   },
-  // ADR-1821 section 2: the person's approval key, set up inline where the release is approved
+  // ADR-1821 section 2: the keys the person approves with, shown inline where the release is approved
   ApprovalKeys: {
     modules: [
       'src/ui/release/ReleaseCard.tsx',
@@ -415,12 +419,12 @@ const SHARED: Readonly<Record<string, { readonly modules: readonly string[]; rea
       'src/ui/screens/deploy/DeployApprovalScreen.tsx',
     ],
     reason:
-      "the key step of the one-step release (no page to manage keys, the owner's order): in the dialog of the " +
+      "the approval keys of the one-step release (no page to manage keys, the owner's order; the page of every key " +
+      '`/o/:org/w/:wg/pulls/release-keys` lists them and chooses the one offered first): in the dialog of the ' +
       "card on the workgroup's pull request page while no release pull request is open, and inline in the release " +
-      'action of the release pull request, open without a registered key and closed for a further one after that - ' +
-      'one component, the ' +
-      'same read of `GET /v1/me/approval-passkeys`, never both on one page; and inline on the approval page of a ' +
-      'production deploy request (ADR-849 section 7) while the person has fewer than two keys',
+      'action of the release pull request, open without a usable key and closed otherwise - one component, the ' +
+      'same read of `GET /v1/me/approval-passkeys`, never both on one page; and in the same way on the approval ' +
+      'page of a production deploy request (ADR-849 section 7)',
   },
   // the building blocks of calm pages (ADR-796, `ui/calm`): each shows what its caller gives it
   Overview: { modules: [], reason: 'the summary figures and the first rows of a landing page (ADR-796)' },
@@ -1018,6 +1022,12 @@ const SUB_PAGES: Readonly<
     landing: '/o/:org/w/:wg/pulls',
     module: 'src/ui/screens/pulls/PullsObligationsScreen.tsx',
   },
+  // every approval key of the person (ADR-1821 section 2): the operator details of the card "Production release" and of
+  // the release pull request show the first ten
+  '/o/:org/w/:wg/pulls/release-keys': {
+    landing: '/o/:org/w/:wg/pulls',
+    module: 'src/ui/screens/pulls/ReleaseKeysScreen.tsx',
+  },
   // milestones (ADR-1049 section 9): every milestone, and the three lists of one milestone
   '/o/:org/milestones/all': {
     landing: '/o/:org/milestones',
@@ -1045,6 +1055,11 @@ const SUB_PAGES: Readonly<
   '/github/:owner/:repo/pull/:number/ci-starts/:wg': {
     landing: '/github/:owner/:repo/pull/:number',
     module: 'src/ui/cistart/CiStartsAll.tsx',
+  },
+  // every note of tasks about that pull request in one organization (ADR-2925): its notes card shows the newest five
+  '/github/:owner/:repo/pull/:number/notes/:org': {
+    landing: '/github/:owner/:repo/pull/:number',
+    module: 'src/ui/records/PullNotesAll.tsx',
   },
   // the rows behind the figures of a GitHub owner's page (ADR-2895)
   '/github/:owner/tests': {

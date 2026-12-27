@@ -36,10 +36,11 @@ the merge writer, the coordination writes and the approval check - takes its tok
 - **No raw token leaves the provider**: a caller gets a `ScopedClient`, which sends requests with the token but has no
   attribute, repr or error that holds it. The client sends only below `/repos/<owner>/<name>/` of its repository
   (`cross_repo` otherwise), sends a write only to the paths of its operation (`WRITES`; a ref update through
-  `/git/refs` is never one), refuses a commit status named like the approval check outside the role `approval`
-  (`approval_forgery`) or like the result of a review of a release outside the operation `status.release`
-  (`release_forgery`), which in turn writes only those (`RELEASE_CONTEXTS`, `body_refused` otherwise), sends the text
-  write of `pull.text` with exactly the field `body` (`TEXT_ONLY`, `body_refused` otherwise), and sends GraphQL only
+  `/git/refs` only by `measuring.results`, to its one branch and with the bodies of `results.Seen`), refuses a
+  commit status named like the approval check outside the role `approval` (`approval_forgery`) or like the result of a
+  review of a release outside the operation `status.release` (`release_forgery`), which in turn writes only
+  those (`RELEASE_CONTEXTS`, `body_refused` otherwise), sends the text write of `pull.text` with exactly the field
+  `body` (`TEXT_ONLY`, `body_refused` otherwise), and sends GraphQL only
   for an operation that allows it, a mutation only from the fixed texts of its operation (`MUTATIONS`); a protected
   operation sends only its merge (`PUT .../pulls/{number}/merge` with `sha` the authorized head) and the two queue
   mutations of ADR-1471.
@@ -75,8 +76,9 @@ the merge writer, the coordination writes and the approval check - takes its tok
   the same App on other GitHub accounts, through which every operation above reaches the repositories of those accounts
   (`binding.FURTHER_BOUND`). The installation of a repository is the one on its owner's account; its permissions, its
   tokens and its rate guard are its own (`guard_of`). `verify_further` checks each of them in the job `dfx_app.verify`
-  after the provider's own verification, and before each answer of `installed_repositories` until every one had a
-  definite result since the start or a refusal (`further_pending`): with the App JWT GitHub must name it as an
+  after the provider's own verification, and before each answer of `installed_repositories` while one is open
+  (`further_pending`): it had no definite result since the start, a refusal or its naming, or two checks at once
+  contradicted each other (`_take_further`). With the App JWT GitHub must name it as an
   installation of this App on exactly the named account (by its ID, of type Organization), not suspended, and the
   repositories its account's owners selected are read. A definite refusal, and a name the
   organization took off, end that installation alone and drop its tokens; an answer GitHub did not give
@@ -113,7 +115,7 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 
 from agent_hub import github_calls, github_echo
 from agent_hub.deliveryledger import listing as ledger_listing
-from agent_hub.dfx_app import boundary
+from agent_hub.dfx_app import boundary, results
 from agent_hub.dfx_app.binding import Binding
 from agent_hub.dfx_app.identity import LEVELS, Identity, Operation
 from agent_hub.github_access import MAX_INSTALLED
@@ -171,6 +173,9 @@ WRITES: Mapping[str, tuple[tuple[str, re.Pattern[str]], ...]] = {
     # the text of one pull request with the address of its page first (PR-2319, `agent_hub.pulls.page_link`): only the
     # field `body` (`TEXT_ONLY`), never its title, state, base or anything else of the pull request
     "pull.text": (("PATCH", re.compile(r"pulls/[0-9]{1,10}")),),
+    # the commit and the pull request with the results of a measuring run (ADR-2852), only in the bodies of
+    # `results.Seen.allowed`
+    "measuring.results": results.WRITES,
 }
 """The only write paths (below `/repos/<owner>/<name>/`) each operation may send; an operation not named writes
 nothing. `tests/platform/hub/dfx_app/test_identity_file.py` keeps this table and `dfx_app.json` in step."""
@@ -354,7 +359,8 @@ class Answer:
     """A REST or GraphQL answer the client passes on: the status, the JSON and GitHub's message (`_rest_message`);
     `json` false for a body that is no JSON (an empty one included), `etag` and `link` GitHub's headers of that name
     (empty without one), `size` the bytes of the body as it arrived (what a kept answer counts in the reader's ETag
-    cache, `agent_hub.pulls.github_app.KeptAnswers`)."""
+    cache, `agent_hub.pulls.github_app.KeptAnswers`), `location` where a redirect points, which the client never
+    follows: it may open a private repository to whoever holds it (`measuring.source`), so no repr shows it."""
 
     status: int
     data: Any
@@ -363,6 +369,7 @@ class Answer:
     etag: str = ""
     link: str = ""
     size: int = 0
+    location: str = field(default="", repr=False)
 
 
 def _account(value: object) -> Account | None:
@@ -1100,7 +1107,8 @@ class DfxAppProvider:
     def further_pending(self) -> bool:
         """Whether a further installation the organization named may be missing from `installed_repositories`: it has no
         definite answer yet (`TRANSIENT`), or two checks at once contradicted each other, from memory."""
-        return self._further_binding is not None and (self._further_open is None or bool(self._further_open))
+        still = self._further_open  # read once: another thread may replace it meanwhile
+        return self._further_binding is not None and (still is None or bool(still))
 
     def _current_further(self, installation_id: int) -> Further:
         """The verified further installation, while its verification is at most `VERIFY_SECONDS` old; an older one is
@@ -1201,6 +1209,11 @@ class DfxAppProvider:
         outcome: dict[int, Further | str] = {}
         for installation_id, account_id in wanted.items():
             with self._lock:
+                if self._further_named.get(installation_id) != account_id:
+                    # taken off the list while an installation before it was asked for: GitHub is not asked under a
+                    # name that no longer holds, so its answer never counts once the name is back
+                    outcome[installation_id] = "further_ended"
+                    continue
                 ask = self._further_asks[installation_id] = self._further_asks.get(installation_id, 0) + 1
             result: Further | str
             try:
@@ -1424,6 +1437,7 @@ class ScopedClient:
         self.repo = repo
         self._key = key
         self._authorization = authorization
+        self._results = results.Seen(repo)
 
     def __repr__(self) -> str:
         return f"ScopedClient(operation={self.operation.name!r}, repo={self.repo!r})"
@@ -1467,6 +1481,8 @@ class ScopedClient:
                 raise DfxAppError("authorization_mismatch")
         if name == "status.release" and not _release_status(body):
             raise DfxAppError("body_refused")
+        if name == "measuring.results" and not self._results.allowed(method, rest, body):
+            raise DfxAppError("body_refused")
         if name == "status.hub" and isinstance(body, dict):
             context = str(body.get("context", "")).strip().lower()
             if context in self._provider.approval_names:
@@ -1492,7 +1508,10 @@ class ScopedClient:
         if method != "GET":
             self._check_write(method, rest, json)
             etag = None
-        return self._sent(method, path, json=json, params=params, etag=etag)
+        answer = self._sent(method, path, json=json, params=params, etag=etag)
+        if self.operation.name == "measuring.results":
+            self._results.took(method, rest, answer.status, answer.data)
+        return answer
 
     def graphql(self, query: str, variables: Mapping[str, Any] | None = None) -> Answer:
         """One GraphQL request, only for an operation that allows it, and a mutation only from `MUTATIONS` of its
@@ -1552,4 +1571,5 @@ class ScopedClient:
             etag=headers.get("etag") or "",
             link=headers.get("link") or "",
             size=len(body),
+            location=(headers.get("location") or "") if 300 <= status < 400 else "",
         )

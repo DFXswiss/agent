@@ -181,6 +181,9 @@
       "SAVE_S": "SE-33",
       "WITHDRAW_S": "SE-33"
     },
+    "agent_runner.prompts.resume": {
+      "REST_S": "SE-29"
+    },
     "agent_runner.prompts.retention": {
       "RETAIN_S": "MI-19"
     },
@@ -293,6 +296,7 @@
       "PROOF_INTERVAL": "WV-45"
     },
     "agent_runner.workvm.proof": {
+      "GONE_S": "WV-52",
       "POLL_S": "WV-52",
       "RETRY_S": "WV-52",
       "SETTLE_S": "WV-52",

@@ -65,6 +65,8 @@ def words(text: str) -> set[str]:
 SPEC_GUEST = {
     ("GET", "/v1/health"): ("", "guest_version claude_version state org_id wg_id sessions landlock_abi boot_id"),
     ("POST", "/v1/assign"): ("vm_id org_id wg_id", ""),
+    # the session VM's own link to the hub: src/agent_guest/contract_changes/GUEST-HUB-LINK.json (ML-06 second part)
+    ("POST", "/v1/hub-link"): ("code expires_at hub", ""),
     ("POST", "/v1/sessions"): (
         # restore: contracts/changes/KOR-33.md; profile: contracts/changes/KOR-51.md; fs_key:
         # contracts/changes/GUEST-FSCRYPT.md; agent_program: src/agent_guest/contract_changes/ADR-1027-programs.json;
@@ -890,7 +892,7 @@ SPEC_OPS: dict[str, tuple[str, str, str, int | None]] = {
     "workvm.release": ("scope", "released workvm_id in_use", "", None),
     # KOR-43 (ADR-080 section 1; 13-work-vm.md section 12)
     "test.run": (
-        "kind command cwd timeout_seconds cpus vault files files_from",
+        "kind command cwd timeout_seconds cpus vault files files_from model",
         "run_id state exit_code duration_ms ready_ms summary log tail reason resources lifetime files files_from",
         "",
         None,
@@ -1071,6 +1073,9 @@ SPEC_OPS: dict[str, tuple[str, str, str, int | None]] = {
     "task.todo_drop": ("todo_id", "todo open_todos", "", None),
     # ADR-2778: the hub assigns the entry, or names its open target, when it accepts the registration
     "task.capture": ("repo list entry title text task_id number", "target existing", "", None),
+    # ADR-2925: the notes of tasks about a pull request, kept by the hub, their texts sealed
+    "pull.note": ("repo number class text head_sha", "id class head_sha told", "", None),
+    "pull.note_list": ("repo number before", "head_sha notes next", "", None),
 }
 SPEC_REPO = "^[A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,100}$"
 # 03-api.md section 9: (type, field, longest valid value length).
@@ -1091,6 +1096,7 @@ SPEC_TEXT_LIMITS = [
     ("task.capture", "text", 4000),
     ("task.capture", "title", 120),
     ("task.capture", "entry", 200),
+    ("pull.note", "text", 4000),
     ("mail.find", "from", 200),
     ("mail.find", "subject", 200),
     ("mac.request", "purpose", 500),
