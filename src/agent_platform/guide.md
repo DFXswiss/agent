@@ -377,6 +377,8 @@ agent-platform settings set --model-access subscription
 agent-platform org list
 agent-platform org create --name "Acme" --session-vm-cpus 4   # only when your user wants a team organization
 agent-platform org rename --org <org_id> --name "Acme Labs"   # admins; the default workgroup follows unless it was named otherwise
+agent-platform org unique-name --org <org_id>           # the name the organization's links carry instead of its ID
+agent-platform org unique-name --org <org_id> --set acme   # admins; --clear removes it (see "Names" below)
 agent-platform org invite --org <org_id> --name "Dora Example"   # invite_link: give it only to that person
 agent-platform org admit --org <org_id> --user <user_id|account code> --name "Bob Example"   # an existing account
 agent-platform org member-name --org <org_id> --user=<user_id|account code|invite_id> --name "Bob Example"   # "=": an ID may start with "-"
@@ -407,6 +409,13 @@ provisional) until the person's own name replaces it, which happens by itself wh
 `org show` lists `name_source` (`own`, `admin`, `invitation`, `none`) for each member; give a member with `none` a
 name with `org member-name`.
 An admitted account's open invitation is closed by `org admit` itself.
+
+An organization can also have a unique name for its links: with `acme` they read `https://agent.dfx.swiss/o/acme/…`.
+It is part of addresses and readable by the platform, unlike the encrypted display name of `org rename`: tell your user so before you set one.
+It holds 2 to 40 letters a-z, digits and hyphens, no hyphen at either end; capitals are stored in lower case.
+`org unique-name`, `org list` and `org show` print it as `unique_name` (null without one) and the earlier ones as `former_names`.
+Links with the ID and with a former name keep working for ever, so nobody else can take a name an organization had (`name_taken`), and an organization has at most 20 different ones over time (`names_limit`).
+The options of the tool take the organization's ID (`--org <org_id>`), never its name.
 
 Leave the choice of a device to the platform: a customer orders compute, never a certain device (rules E-78 and E-79
 of the platform).
@@ -448,7 +457,7 @@ agent-platform task prompt --task <task_id> --text "…"           # a further p
 # names a prompt an idle or paused session has not taken (prompt_undelivered; one that waits behind a running turn is
 # no finding, nor one a session holds on purpose in a model-quota wait - its state reason or the task's attention
 # record quota_wait/quota_choice - or a credit or budget stop) and the platform moves it
-# on after five minutes
+# on after five minutes; it also names a session that has been resuming for more than ten minutes (session_resume_stuck)
 agent-platform task prompt --task <task_id> --text "…" --file report.pdf   # with files or images (at most 10)
 agent-platform task create --wg <wg_id> --text "…" --attach attachments/<event_id>/1-photo.jpg   # pass a file on
 agent-platform task prompt --task <task_id> --text "…" --attach <other_task_id>:attachments/<event_id>/2-report.pdf
@@ -468,7 +477,7 @@ agent-platform task list --wg <wg_id> [--state open|closed]
 ```
 
 Every result that names one task carries `url` beside its `task_id`: the link of the task's page, for example
-`https://agent.dfx.swiss/o/<org_id>/t/<task_id>`.
+`https://agent.dfx.swiss/o/<unique name or org_id>/t/<task_id>`.
 When you report a task to your user - created, captured, started, answered, closed, or a row of a list - give this
 link, never the bare ID.
 
@@ -1597,9 +1606,9 @@ the first browser tool; ADR-085).
 `browser list` gives the browser sessions (`browser_id` `br-…`, `state`
 `starting|open|restarted|closed`, `implicit`, `url`, `actions`, `opened_at`, `closed_at`, `reason`, `workvm_id`).
 `browser show` gives the record of every action (`seq`, `at`, `tool`, `action`, `target`, `text` – `"••••"` for
-a password –, `url`, `title`, `ok`, `error`, `notice`) as text: the record holds no pictures, the hub stores none
-(ADR-085 amendment of 2026-12-12; an older entry is shown without its picture fields); `--limit N` keeps
-the newest N. `browser frames --output DIR` watches the session's open browser live (the newest open one, or
+a password and for a typing that did not succeed –, `url`, `title`, `ok`, `error`, `notice`) as text: the record
+holds no pictures, the hub stores none (ADR-085 amendment of 2026-12-12; an older entry is shown without
+its picture fields); `--limit N` keeps the newest N. `browser frames --output DIR` watches the session's open browser live (the newest open one, or
 `--browser`) for `--seconds` (default 60, at most 3600) or until Ctrl-C at `--kbps` (100-10000, default 1000), and
 writes each new picture as `live-<seq>.jpg`; pictures come only while someone watches and only when the page changes.
 `ended` says why it stopped (`deadline`, `interrupted`, `stream_closed`); `no_open_browser` means there is nothing to
@@ -2638,6 +2647,7 @@ window) have null figures.
 since when, which operator or production release and why it is closed for new sessions: `device pause`), and a `summary` of the whole
 platform counted before the lists are cut.
 Each device's `active` and the summary's `active_sessions` and `active_vms` count only the work its VMs carry now (a fresh sample, an agent VM with an occupying session or a running work VM); pool, stopped, set-aside and stale VMs count in `group_counts` and `vms` only, and `paused` counts the paused devices.
+It also names the hub time the answer was built for (`built_at`) and whether it is `outdated` (built more than 5 s before the read, as after a pause in reading); while it is outdated, or the hub has not stored an answer yet (`unavailable` with `retry_after`), the command reads again after a second, at most five times, and then prints the last answer with its `outdated` (or the refusal).
 
 Claude subscriptions (rule E-31): each subscription has its own login on a platform device, is measured and renewed
 there and never comes to a computer of your user.
@@ -3015,6 +3025,48 @@ commands.
 the last time a limit was observed (`limited_at`); it gives no count (the one count is that of "My subscriptions").
 Change `--fallback` only on your user's word.
 
+**Several orchestrators, one mission (ADR-2807).**
+Your user may run several orchestrators at once: local sessions like you and the hosted orchestrator.
+You share one mission, so never do the work of another one and never act against it.
+Name your session on every command with `--as <name>` (a lower-case word, for example `orchestrator` or `release-lead`), or once with the environment variable `AGENT_PLATFORM_LEAD`: the sessions of one computer share one agent, so without a name the hub cannot tell them apart.
+The hosted orchestrator needs no name, the hub knows it as `hosted`.
+
+Only the holder of the claim runs the passes:
+
+```sh
+agent-platform mission claim take --as orchestrator [--minutes 45]     # the passes are yours for 45 minutes (5 to 120); refused `claim_held` while another holds them
+agent-platform mission claim renew --as orchestrator                    # with every pass, before it expires
+agent-platform mission claim handover --as orchestrator --to hosted     # or --to <name> [--to-agent <agent_id>] of another computer
+agent-platform mission claim release --as orchestrator                  # when you stop: another one takes over at once
+agent-platform mission claim show                                       # who holds it, since when and until when
+```
+
+A lead says who works on one task (with its pull requests) or on one pull request:
+
+```sh
+agent-platform mission lead set --as release-lead --task <task_id> [--hours 24]       # at most 14 days; set again for a later end
+agent-platform mission lead set --as release-lead --pr <owner>/<name>#<n> [--until <time>]
+agent-platform mission lead handover --as release-lead --task <task_id> --to orchestrator
+agent-platform mission lead end --as release-lead --pr <owner>/<name>#<n>
+agent-platform mission lead list [--pr <owner>/<name>#<n>]                             # who leads what until when
+```
+
+While another orchestrator leads a task or a pull request, the hub refuses your writes on it - a prompt, a close, a stop, an edit, a merge, auto-merge - with `led_by_other`, its `holder` and `until`, and `pr ready` answers `blocked`.
+A pull request's own lead decides; without one the lead of its task does.
+Leave such a task or pull request alone everywhere: wake, answer, comment and merge nothing there, only report that it is led by the other one.
+What you do at GitHub, with your own login or with an operation of your session, the hub does not see: ask `mission lead list --pr` first.
+It is yours to take after a handover, its end or its expiry.
+`--force` sets, hands over or ends the lead of another one: only on your user's word, and the audit names it.
+Your user can instruct either of you at any time; a lead never holds the web client back.
+
+The passes watch the tasks on one list:
+
+```sh
+agent-platform mission watch add --task <task_id>
+agent-platform mission watch remove --task <task_id>
+agent-platform mission watch list
+```
+
 **Telegram channel of the hosted orchestrator (ADR-706).**
 Your user's own Telegram bot carries the hosted
 orchestrator's conversation: you connect the bot, read its state, link and unlink Telegram accounts and disconnect it
@@ -3240,7 +3292,7 @@ own merge rules (for example: only the owner merges into `main`; an agent asks t
 never writes one itself), and confirm a risky or destructive action with your user first.
 
 **Telling your user about a task.**
-Every answer you write to your user that names a task gives the task's link, the `url` of the tool's result (for example `https://agent.dfx.swiss/o/<org_id>/t/<task_id>`), never the bare task ID.
+Every answer you write to your user that names a task gives the task's link, the `url` of the tool's result (for example `https://agent.dfx.swiss/o/<unique name or org_id>/t/<task_id>`), never the bare task ID.
 This holds for a task you created, captured, started, instructed, waited for or closed, for every task of a list you pass on, and for answers that reach your user over Telegram.
 A handle (`#42`), a key or a title may stand next to the link, never instead of it.
 Your user opens the link in a browser; signed out, the page leads through the sign-in and then back to the task.

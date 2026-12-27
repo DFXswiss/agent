@@ -61,6 +61,13 @@ class Transient(RateLimitError):
         super().__init__("transient GitHub failure", retry_at=None)
         self.error = error
 
+    def taken(self) -> GitHubError:
+        """The failure, to be raised again: its context is then this one, so a name of it here would keep both, with
+        every body in the frames they passed."""
+        error = self.error
+        del self.error
+        return error
+
 
 class GuardApi:
     """The synchronous GitHub interface the guard calls (`request`, `paginate`), answered through `client` on `loop`
@@ -174,7 +181,7 @@ async def check(ctx: OperationContext, client: GitHubClient, repo: str, number: 
             check_comment, api, repo=repo, number=number, body=body, poster_id=poster, posted_at=posted_at, **named
         )
     except Transient as transient:
-        raise transient.error from None
+        raise transient.taken() from None
     timings["check"] = _ms(time.monotonic() - account_done)
     if verdict.reasons:
         timings["total"] = _since(created_at)

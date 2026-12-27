@@ -656,6 +656,8 @@ core repository in their own reads or no longer does."""
 ADR1516_AUDIT = "org.pull_overview"
 """ADR-1516 (contracts/changes/ADR-1516.md): an admin changed the organization's list of the open pull request
 overview."""
+ADR2813_AUDIT = "org.unique_name"
+"""ADR-2813 (contracts/changes/ADR-2813.md): an admin set, changed or removed the organization's unique name."""
 PR_AGE_RESPONSIBLE_AUDIT = "pr.assignee"
 """contracts/changes/PR-AGE-RESPONSIBLE.md: a member set the responsible person of a pull-request link."""
 PR_LINK_PULLS_AUDIT = "pr.named"
@@ -703,6 +705,9 @@ section 1)."""
 STEP_CONFIRMATION_AUDIT = "auth.step_confirmation"
 """A step confirmation of the person was requested by an agent's refused request, confirmed or declined, or used by the
 agent's repeated request (ADR-1750 gap G1, contracts/changes/STEP-CONFIRMATION.md)."""
+ORCHESTRATION_AUDIT = "orchestration.claim orchestration.lead orchestration.watch"
+"""An orchestrator of a user took, handed over or ended the claim on the passes or a lead, or changed the watched tasks
+(contracts/changes/ORCHESTRATOR-CLAIM.md); the read comes from INDEX.json."""
 ADR1778_HEAD_READ_AUDIT = "github.head_read_installation"
 """An admin of the organization authorized or withdrew one more installation of the GitHub App its company record holds
 for the central builds' head read (ADR-1778 section 9)."""

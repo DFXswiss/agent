@@ -12,8 +12,9 @@
 // - in a prop or the children of a component that shows them only behind the symbol (`<Hint text={t('…')} />`);
 // - in a component, a function or a constant that is itself used only behind the symbol.
 //
-// Whatever the scan cannot follow counts as visible, so it asks for a decision too often and never misses a text. The
-// topic of the symbol is a visible name and no explanation: only the children count.
+// Whatever the scan cannot follow counts as visible, so it rather asks for a decision too often than misses a text. It
+// misses one that is named only by a variable called `key` or `id`: such a variable mostly names a row or an entry of a
+// cache. The topic of the symbol is a visible name and no explanation: only the children count.
 import ts from 'typescript';
 
 /** The components whose children are shown only once a person opened the symbol. */
@@ -65,7 +66,10 @@ interface Place {
 type Shown = ReadonlyMap<string, readonly Place[]> | null;
 
 /** Attributes and fields that hold no text a person reads, though they may look like a key. */
-const NO_TEXT = /^(?:data-.*|testId|.*TestId|key|id|className|to|href)$/;
+const NO_TEXT = /^(?:data-.*|testId|.*TestId|className|to|href)$/;
+
+/** The same for an attribute and a variable: a field of these names may well hold the key of a text (`t(row.key)`). */
+const NO_TEXT_BUT_IN_A_FIELD = /^(?:key|id)$/;
 
 const component = (name: string): boolean => /^[A-Z]/.test(name);
 
@@ -76,12 +80,15 @@ const constant = (name: string): boolean => /^[A-Z][A-Z\d_]+$/.test(name);
  *  anything else only in its file. */
 class Names {
   private readonly shared = new Map<string, string>();
+  /** The names of whole files (`import * as texts`): what is read from one is the export of that name. */
+  private readonly wholes = new Set<string>();
   private readonly path: string;
 
   constructor(file: ts.SourceFile) {
     this.path = file.fileName;
     walk(file, (node) => {
       if (ts.isImportSpecifier(node)) this.shared.set(node.name.text, (node.propertyName ?? node.name).text);
+      if (ts.isNamespaceImport(node)) this.wholes.add(node.name.text);
       if (ts.isExportSpecifier(node)) this.shared.set((node.propertyName ?? node.name).text, node.name.text);
       if (
         (ts.isFunctionDeclaration(node) || ts.isVariableDeclaration(node)) &&
@@ -95,6 +102,15 @@ class Names {
 
   of(name: string): string {
     return this.shared.get(name) ?? (component(name) && !constant(name) ? name : `${this.path}#${name}`);
+  }
+
+  /** The name an identifier uses, null where it uses none. */
+  usedBy(node: ts.Identifier): string | null {
+    const up = node.parent;
+    if (ts.isPropertyAccessExpression(up) && up.name === node && this.wholes.has(up.expression.getText())) {
+      return node.text;
+    }
+    return isUse(node) ? this.of(node.text) : null;
   }
 }
 
@@ -163,8 +179,11 @@ function parts(node: ts.Node): string[] | null {
 /** Whether a node stands in an attribute or a field that holds no text a person reads. */
 function noText(node: ts.Node): boolean {
   for (let at = node.parent; at !== undefined && !ts.isStatement(at); at = at.parent) {
-    if (ts.isJsxAttribute(at) || ts.isPropertyAssignment(at)) return NO_TEXT.test(at.name.getText().replace(/'/g, ''));
-    if (ts.isVariableDeclaration(at)) return NO_TEXT.test(at.name.getText());
+    if (ts.isPropertyAssignment(at)) return NO_TEXT.test(at.name.getText().replace(/'/g, ''));
+    if (ts.isJsxAttribute(at) || ts.isVariableDeclaration(at)) {
+      const name = at.name.getText();
+      return NO_TEXT.test(name) || NO_TEXT_BUT_IN_A_FIELD.test(name);
+    }
   }
   return false;
 }
@@ -198,7 +217,8 @@ export function hiddenKeys(sources: readonly Source[], keys: Iterable<string>): 
       ) {
         add(components, node.name.text, shownBy(node, names));
       }
-      if (ts.isIdentifier(node) && isUse(node)) add(uses, names.of(node.text), placeOf(node, names));
+      const used = ts.isIdentifier(node) ? names.usedBy(node) : null;
+      if (used !== null) add(uses, used, placeOf(node, names));
       if (ts.isStringLiteralLike(node) && known.has(node.text) && !noText(node)) {
         add(named, node.text, placeOf(node, names));
       }

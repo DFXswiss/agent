@@ -130,6 +130,10 @@
             "ineligible"
           ],
           "description": "why a `test.run` is not placed yet: not judged yet, an older start of its device goes first, the eligible devices are busy or strained, none holds the disk now, a device that refused or lost the run is held back for a while (refused), or no device may take a placed run now"
+        },
+        "rollout": {
+          "const": true,
+          "description": "as in the answer waiting (contracts/changes/PR-3021-WORK-START-ROLLOUT.md)"
         }
       },
       "required": [
@@ -359,6 +363,10 @@
             "message"
           ],
           "additionalProperties": false
+        },
+        "rollout": {
+          "const": true,
+          "description": "PR 3021 (contracts/changes/PR-3021-WORK-START-ROLLOUT.md): a rollout holds the caller's device closed, so this wait does not count; the runner's queue deadline counts from the last answer that says so"
         }
       },
       "required": [

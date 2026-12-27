@@ -83,7 +83,7 @@ Since rule [E-96](KONZEPT.md#e-96) (2026-12-22) what a package of this inventory
 | low | 92 | 24 | 92 | 208 |
 | total | 424 | 69 | 110 | 603 |
 
-603 items in 1027 modules; 517 modules decide nothing (their line in the module table names why).
+603 items in 1031 modules; 521 modules decide nothing (their line in the module table names why).
 The figures were counted again from the summary and the module table on 2026-12-21, when the four items RG-01 to RG-04 (the GitHub gates, [additions-github-gates.md](runner-logic-inventory/additions-github-gates.md), ADR-1932) were added; their line numbers refer to b4a8ee6, and six module lines that had called them "decides no work" name them now.
 The item AP-01 (the admission of an admin's private organization's order, [additions-admin-private.md](runner-logic-inventory/additions-admin-private.md), ADR-1907) has the verdict `stays`; its line numbers refer to the head of #1907 that adds it, and the four modules it names had a line already.
 AP-01 also names `src/agent_runner/model/ordered.py` (`_program_org`, `_served_opened`): the session's device opens an organization's subscription of the second program and admits the record of an organization the private organization is served for by the same check; its module line names AP-01 beside MQ-33.
@@ -1542,8 +1542,9 @@ covers that.
   - Risk: medium
   - Verdict: moves
   - Kind: retry-policy, threshold, policy-check, local-state
-  - Where: `src/agent_runner/skills/fetch.py` `load` (287), `pin` (144), `_take` (178), `trim` (225); `src/agent_runner/skills/manifest.py` `plan` (229), `check_skill` (282), `fits_guest` (294)
+  - Where: `src/agent_runner/skills/fetch.py` `load` (287), `pin` (144), `_take` (178), `trim` (225); `src/agent_runner/skills/manifest.py` `plan` (229), `check_skill` (282), `fits_guest` (294), `fits_pasting_guest` (303)
   - Decides: that the set is pinned and read with the task owner's own GitHub connection, how long one request, one attempt and the whole load may take (30, 300, 480 s), that `source_unreachable` is tried again after 5 and 20 s, which files of the repository form a valid set (the manifest's limits and checks), and which sets the device keeps per commit.
+    Also which valid set is too large for a guest that pastes every `SKILL.md` into the harness (a block over 57 344 characters or more than 64 backticks in a row).
   - Package: WP-33
 - ID: AD-03
   - Risk: medium
@@ -1551,6 +1552,7 @@ covers that.
   - Kind: choose, admit, threshold
   - Where: `src/agent_runner/skills/session_request.py` `amend` (136), `_caught_up` (57); `src/agent_runner/skills/settings.py` `load` (86)
   - Decides: the source of a session (the workgroup's override, else the organization's source), how long the device catches up on the settings before it fails the start `settings_unreadable` (20 s), and that a start fails `skills_unavailable` or `guest_outdated` instead of starting without the set.
+    A set over the bounds of `fits_pasting_guest` (AD-02) is `guest_outdated` as well on a guest without `ADR-433-on-demand`.
   - Package: WP-33
 - ID: AS-01
   - Risk: medium
@@ -2571,7 +2573,7 @@ covers that.
   - Verdict: moves
   - Kind: fallback, threshold, local-state
   - Where: `src/agent_runner/sessions/service.py` `_interrupted` (236), `store_lost` (205); `src/agent_runner/subagents/controller.py` `Subagents.reconcile`, `_orphan`, `_interrupted` (846-918)
-  - Decides: that a start interrupted by a daemon restart fails `device_shutdown` (it is never taken up again), that a session the hub lists but the store does not know is reported `failed` or `stopped`, that an unstarted child fails `agent_start_failed`, and that a child the hub does not list yet is not stopped for 60 s.
+  - Decides: that a start interrupted by a daemon restart fails `device_shutdown` (only a child whose request is still executing is taken up again, ADR-3021), that a session the hub lists but the store does not know is reported `failed` or `stopped`, that an unstarted child fails `agent_start_failed`, and that a child the hub does not list yet is not stopped for 60 s.
   - Package: WP-07
 - ID: SE-17
   - Risk: medium
@@ -2697,7 +2699,7 @@ covers that.
   - Verdict: moves
   - Kind: fallback, policy-check
   - Where: `src/agent_runner/operations/pipeline.py` `_interrupted` (179), `process` (491)
-  - Decides: that such an operation ends `failed` / `timeout` and is never run twice, retryable for most types and not retryable for the types of a fixed list (the Pages deploy and rollback types).
+  - Decides: that such an operation ends `failed` / `timeout` and is never run twice, but for `test.run`, `subagent.request` and `subagent.instruct`, which are taken up again (ADR-3021); retryable for most types and not retryable for the types of a fixed list (the Pages deploy and rollback types).
   - Package: WP-08
 - ID: SE-50
   - Risk: medium
@@ -2936,7 +2938,7 @@ covers that.
   - Verdict: moves
   - Kind: policy-check, choose
   - Where: `src/agent_runner/workvm/manager.py` `WorkVms.reconcile` (3124), `WorkVms._take_up` (3189), `WorkVms._adoptable` (3225), `WorkVms._adopt` (3229); `testrun.py` `TestRuns.reconcile` (579), `TestRuns._salvage` (645)
-  - Decides: after a restart, task and session VMs are taken up again; run, browser, login and CI VMs are deleted; every running test run ends `error` (`restart`) and is never run again; waiting requests are dropped.
+  - Decides: after a restart, task and session VMs are taken up again; browser, login and CI VMs are deleted; a test run whose VM and job still run goes on, another one ends `error` (`restart`) and its operation runs it again within its attempts (ADR-3021); waiting requests are dropped.
   - Package: WP-03
 - ID: WV-24
   - Risk: medium
@@ -3249,8 +3251,8 @@ covers that.
   - Risk: low
   - Verdict: moves
   - Kind: policy-check
-  - Where: `src/agent_guest/skills.py` `check` (168), `imitates` (111)
-  - Decides: that the guest refuses a set with duplicate names or paths, a protected path segment, content that is not canonical, files, a set, a description, the paths of a skill or the harness block over the bounds, or a `SKILL.md` that imitates a line only the platform writes.
+  - Where: `src/agent_guest/skills.py` `check` (167), `imitates` (110)
+  - Decides: that the guest refuses a set with duplicate names or paths, a protected path segment, content that is not canonical, files, a set, a description or the harness block over the bounds, or a `SKILL.md` that imitates a line only the platform writes.
   - Package: WP-33
 - ID: AG-01
   - Risk: low

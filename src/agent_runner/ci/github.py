@@ -933,7 +933,7 @@ class AppGitHub:
                         posted_at=posted_at,
                     )
                 except Transient as transient:
-                    raise transient.error from None
+                    raise transient.taken() from None
                 except GuardError:
                     continue  # the guard could not read a fact: this comment does not count now
                 if not verdict.reasons and verdict.run == "first" and verdict.head == sha:

@@ -201,7 +201,10 @@ async def upstream_head(client: GitHubClient, upstream: str, onto: str) -> str |
     except GitHubError as error:
         refused = reach.forbidden(client, upstream, error)
         if refused is not None:
-            raise refused from None
+            try:
+                raise refused from None
+            finally:  # no cycle with its traceback (`GitHubClient._ask`)
+                del refused
         raise
 
 

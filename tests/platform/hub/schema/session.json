@@ -170,7 +170,8 @@
       "ADR-1191, #2046, migration 20261223230756_session_waiting_ordinary: the waiting sessions but the first children",
       "ADR-1191, #2046, migration 20261224093000_session_task_live: the sessions of a task that have not ended",
       "ADR-1191, #2046, migration 20261224093001_session_release_open_task: the open release marks of a task",
-      "ADR-1191, #2046, migration 20261224093004_session_waiting_parent_device: the waiting first children by device"
+      "ADR-1191, #2046, migration 20261224093004_session_waiting_parent_device: the waiting first children by device",
+      "ADR-2928, migration 20261226183519_session_device_awaited: a device's sessions whose VM is not known yet, by placement"
     ],
     "closed": [
       "ADR-631, migration 0103_task_move_marks",
