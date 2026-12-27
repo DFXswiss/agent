@@ -26,7 +26,7 @@ from agent_hub.errors import HubError
 from agent_hub.mergepolicy import engine
 from agent_hub.pulls import derive, own_change, review_carry, signals
 from agent_hub.pulls import store as pulls
-from agent_hub.pulls.github_app import GitHubAppError, GraphQLAnswer, GraphQLIssue, RestAnswer
+from agent_hub.pulls.github_app import MAX_BODY_BYTES, GitHubAppError, GraphQLAnswer, GraphQLIssue, RestAnswer
 from agent_hub.pulls.review_carry import Due, Judged, Pace
 from agent_hub.records import lists, store
 from agent_hub.records.store import Finding
@@ -548,8 +548,35 @@ def test_a_comparison_github_may_have_cut_proves_nothing(app: App) -> None:
     whole = app.answers[f"compare/develop...{HEAD}"]
     app.answers[f"compare/develop...{HEAD}"] = RestAnswer(whole, link='<x>; rel="next"')
     assert judge(app) == Judged(reason="too_large")
-    take_in(app, OTHER, HEAD)
-    app.answers[f"contents/docs/a.md@{HEAD}"] = {"sha": "2" * 40, "encoding": "none", "content": ""}
+
+
+def test_a_file_over_1_mb_is_read_by_its_blob(app: App) -> None:
+    """GitHub's contents answer of such a file names its blob and holds no text (`encoding` `none`)."""
+    most = review_carry.MAX_TEXT_BYTES
+    assert 4 * most / 3 * 62 / 60 < MAX_BODY_BYTES  # base64 with an escaped line feed after every 60 characters
+    app.compared(OTHER, OLD_BASE, file(TEXT))
+    app.compared(HEAD, MAIN, file(TEXT, "@@ -1 +1 @@\n-x\n+y"))
+    for head, proof in ((MERGED, "patch"), (MERGED + "by hand\n", None)):
+        texts(app, CODE, OWN, CODE.replace("four", "four base"), head)
+        whole = dict(app.answers[f"contents/{TEXT}@{HEAD}"])
+        data = base64.b64decode(whole["content"])
+        large = {"sha": whole["sha"], "encoding": "none", "content": "", "size": len(data)}
+        app.answers[f"contents/{TEXT}@{HEAD}"] = large
+        app.answers[f"git/blobs/{whole['sha']}"] = whole
+        assert judge(app).proof == proof
+        assert f"git/blobs/{whole['sha']}" in app.asked
+    # another blob, a cut one, an empty one, one with a character of no base64, one without its text
+    cut = base64.b64encode(data[:-3]).decode()
+    for change in ({"sha": "2" * 40}, {"content": cut}, {"content": ""}, {"content": "*" + cut}, {"encoding": "none"}):
+        app.answers[f"git/blobs/{whole['sha']}"] = whole | change
+        assert judge(app) == Judged(reason="unreadable")
+    refused: dict[str, tuple[str, Any]] = {"too_large": ("size", most + 1), "unreadable": ("sha", "x")}
+    for reason, (key, value) in refused.items():
+        app.answers[f"contents/{TEXT}@{HEAD}"] = large | {key: value}
+        app.asked.clear()
+        assert judge(app) == Judged(reason=reason)
+        assert not [address for address in app.asked if address.startswith("git/blobs/")]
+    app.answers[f"contents/{TEXT}@{HEAD}"] = {"type": "submodule", "sha": "2" * 40}
     assert judge(app) == Judged(reason="too_large")
 
 

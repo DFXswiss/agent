@@ -41,8 +41,13 @@ def comparison() -> ModuleType:
 own_change = comparison()
 MAX_STEPS = 20
 MAX_FILES = 300
+MAX_TEXT_BYTES = 5 * 1024 * 1024
 """The limits of the hub (`agent_hub.pulls.review_carry`), so both refuse the same heads."""
 STATUS = {"A": "added", "D": "removed", "R": "renamed", "C": "copied"}
+
+
+class TooLarge(Exception):
+    """A text the comparison needs is over `MAX_TEXT_BYTES`."""
 
 
 def git(*arguments: str) -> str:
@@ -71,7 +76,11 @@ def files(base: str, head: str) -> list[Any]:
 
 def content(revision: str, path: str) -> str | None:
     """The text of a file at a commit, None where it is absent."""
-    return git("show", f"{revision}:{path}") if holds("cat-file", "-e", f"{revision}:{path}") else None
+    if not holds("cat-file", "-e", f"{revision}:{path}"):
+        return None
+    if int(git("cat-file", "-s", f"{revision}:{path}")) > MAX_TEXT_BYTES:
+        raise TooLarge
+    return git("show", f"{revision}:{path}")
 
 
 def entry(revision: str, path: str) -> tuple[str, str] | None:
@@ -134,18 +143,28 @@ def judge(reviewed: str, head: str, base: str) -> dict[str, Any]:
     shared = {file.name: entries(file, places) for file in own_change.common(before, after)}
     found = own_change.difference(before, after, shared)
     changed = list(found.changed)
+    try:
+        proofs = proven(found, places)
+    except TooLarge:
+        if not changed:
+            return {**answer, "reason": "too_large"}
+        proofs = {}
+    changed += [name for name, proof in proofs.items() if proof is None]
+    if changed:
+        return {**answer, "reason": "own_change", "files": sorted(changed)}
+    kept = [*found.lists, *(name for name, proof in proofs.items() if proof == own_change.CONFLICT)]
+    return {**answer, "valid": True, "proof": "lists" if own or kept else "patch", "kept": sorted(kept)}
+
+
+def proven(found: Any, places: tuple[str, str, str, str]) -> dict[str, str | None]:
+    """What proves each file whose text decides (`settled`), None where nothing does."""
     unsure = [*found.markdown, *found.merged]
     unsure += [
         file
         for file in found.moved
         if not own_change.placed(file, *(content(place, file.base_name) or "" for place in (places[0], places[2])))
     ]
-    proofs = {file.name: settled(file, places) for file in unsure}
-    changed += [name for name, proof in proofs.items() if proof is None]
-    if changed:
-        return {**answer, "reason": "own_change", "files": sorted(changed)}
-    kept = [*found.lists, *(name for name, proof in proofs.items() if proof == own_change.CONFLICT)]
-    return {**answer, "valid": True, "proof": "lists" if own or kept else "patch", "kept": sorted(kept)}
+    return {file.name: settled(file, places) for file in unsure}
 
 
 def main() -> int:
