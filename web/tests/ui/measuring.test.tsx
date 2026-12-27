@@ -219,6 +219,12 @@ describe('the page of the measuring runs', () => {
     await waitFor(() => expect(screen.getByTestId('measuring.outcome')).not.toHaveTextContent('has begun'));
     expect(screen.getByTestId('measuring.outcome')).not.toHaveTextContent('under way already');
     expect(screen.getByTestId('measuring.outcome')).toHaveTextContent('api: not started');
+    // newer runs push the ended ones out of the page: nothing is said of them again
+    answer.now = runPage([runRow(OLDEST)]);
+    again();
+    await waitFor(() => expect(screen.getAllByTestId('measuring.run')).toHaveLength(1));
+    expect(screen.getByTestId('measuring.outcome')).not.toHaveTextContent('has begun');
+    expect(screen.getByTestId('measuring.outcome')).not.toHaveTextContent('under way already');
   });
 
   it('names who started and who stopped a run, once the organization has their name', async () => {

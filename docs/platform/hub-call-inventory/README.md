@@ -1,13 +1,18 @@
 # The files of the hub call inventory
 
 This directory holds the entries and the routes of the [inventory of the hub calls under rule E-87](../hub-call-inventory.md), one file each.
-Git merges by line, so two pull requests that add or change different entries or routes change different files here and never conflict in them.
+Git merges by line, so two pull requests that add or change different entries or routes, or add to the same entry, change different files here and never conflict in them.
 `tests/platform/hub_call_inventory.py` reads the files for every test, and `tests/platform/test_hub_call_inventory.py` checks them.
 
 ## Entries
 
 - An entry is the file `<ID>.md`, named by its ID: a kind letter and the number of the pull request that adds it, such as `M-PR2142.md`, and `M-PR2142-b.md`, `M-PR2142-c.md` for further entries of the same kind of that pull request.
 - So two pull requests never add the same file; the entries numbered before this rule, such as `V23.md` or `M3.md`, keep their names, and `tests/platform/test_hub_call_inventory.py` refuses a new numbered one.
+- What you add to an entry that is already on `develop` is a file of its own beside it, never a line more in the entry: `<ID>.PR<your number>.md`, such as `V7.PR3427.md` or `F-PR2752.PR3427.md` ([ADR-3427](../adr/3427-an-addition-to-an-inventory-entry-is-a-file-of-its-own.md)).
+  It opens with the line `# V7.PR3427` and a blank line, then the list items you add.
+  Whoever reads an entry reads its additions with it; they stand right beside it and count as its text for every test.
+- Lines of an entry that are no longer true, such as its `- Repair: `, are replaced in the entry itself, without making it longer.
+- `scripts/inventory_additions.py` refuses an entry that grew, in the light check; a branch that began before that script is exempt.
 - The kinds are `V` a violation, `M` a held call, `P` a partly measured call, `F` a finding, `A` a statement and `C` a candidate; [the index](../hub-call-inventory.md) describes each kind in its section.
 - The file opens with the line `# <ID>` and a blank line, then the entry's list as before, one sentence per line.
 - A violation has the lines `- Call: `, `- Cells over 100 ms`, `- Repair: `, a line of its source (`- Measured` or `- Volume and measurement`) and a figure; a held, partly measured or candidate entry has a line `- Call: `, `- Calls: ` or `- Calls of`; a finding has a line `- What: `.
