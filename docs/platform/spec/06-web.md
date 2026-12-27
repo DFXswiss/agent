@@ -4177,6 +4177,7 @@ Both pages are calm pages (ADR-796): a landing page (the newest ten conversation
   The full list
   (`/o/:org/messages/:member/all`) shows every message, newest first, whole, with a search in the texts and the order;
   further pages come while scrolling.
+  After a new message or a reconnect both full lists read every page they have loaded again and show them at once, so what the reader scrolled to stays.
 
 ## 7. Organization management
 

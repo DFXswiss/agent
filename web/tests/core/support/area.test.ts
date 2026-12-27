@@ -88,6 +88,35 @@ describe('releases', () => {
     expect(area()).toMatchObject({ status: 'ready', releases: [RELEASE], nextBefore: 'next' });
   });
 
+  it('reads as many pages again as it holds, shows them at once, and keeps them when one fails', async () => {
+    const s = await supportWorld();
+    const area = () => s.store.getState().support.area;
+    const asked: (string | null)[] = [];
+    let access = 'read';
+    let fail = false;
+    const rows = (from: number) =>
+      Array.from({ length: RELEASES_READ }, (_, index) => ({ ...RELEASE, wg_id: `w${from + index}`, access }));
+    s.client.on('GET /v1/support/releases', (_body, target) => {
+      const before = new URLSearchParams(target.split('?')[1]).get('before');
+      asked.push(before);
+      if (before !== null && fail) throw new HubError('unavailable', 503);
+      // a page of the new read alone is never shown
+      if (before !== null && access === 'write') expect(area().releases[0]!.access).toBe('read');
+      return { releases: rows(Number(before ?? 0)), next_before: String(Number(before ?? 0) + RELEASES_READ) };
+    });
+    await loadReleases(s.context);
+    await loadReleases(s.context, true);
+    expect(area().releases).toHaveLength(2 * RELEASES_READ);
+    access = 'write';
+    await loadReleases(s.context);
+    expect(asked).toEqual([null, '100', null, '100']);
+    expect(area()).toMatchObject({ releases: [...rows(0), ...rows(RELEASES_READ)], nextBefore: '200' });
+    fail = true;
+    await loadReleases(s.context);
+    expect(area()).toMatchObject({ status: 'error', code: 'unavailable', nextBefore: '200', reading: false });
+    expect(area().releases).toHaveLength(2 * RELEASES_READ);
+  });
+
   it('writes nothing after a sign-out', async () => {
     const s = await supportWorld();
     s.client.on('GET /v1/support/releases', () => {

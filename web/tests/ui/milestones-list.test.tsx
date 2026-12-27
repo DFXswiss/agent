@@ -328,6 +328,47 @@ describe('every milestone', () => {
     expect(screen.getAllByTestId('milestones.row')).toHaveLength(2);
   });
 
+  it('reads every loaded page again after a reconnect, and keeps the rows when that fails', async () => {
+    const t = await milestoneWorld();
+    const pages = [
+      await listAnswer(t, [milestoneRow(t)], { next_cursor: 'c1' }),
+      await listAnswer(t, [milestoneRow(t, { id: M2 })], { next_cursor: 'c2' }),
+      await listAnswer(t, [], { next_cursor: null }),
+    ];
+    const asked: (string | null)[] = [];
+    let fail = false;
+    let gate: Promise<void> | null = null;
+    t.client.on(`GET ${listPath(t)}`, async (_body, target) => {
+      const cursor = new URLSearchParams(target.split('?')[1]).get('cursor');
+      asked.push(cursor);
+      if (cursor === 'c2') await gate;
+      if (fail) throw new HubError('unavailable', 503);
+      return pages[['c1', 'c2'].indexOf(cursor ?? '') + 1];
+    });
+    const reconnect = () => act(() => t.store.update('connection', (state) => ({ ...state, round: state.round + 1 })));
+    open(t, `/o/${t.org}/milestones/all`);
+    await waitFor(() => expect(screen.getAllByTestId('milestones.row')).toHaveLength(1));
+    readOn('milestones.all.rows');
+    await waitFor(() => expect(screen.getAllByTestId('milestones.row')).toHaveLength(2));
+    reconnect();
+    await waitFor(() => expect(asked).toEqual([null, 'c1', null, 'c1']));
+    expect(screen.getAllByTestId('milestones.row')).toHaveLength(2);
+    // a further page that answers after the list was read again is dropped
+    let release = () => {};
+    gate = new Promise((resolve) => {
+      release = resolve;
+    });
+    readOn('milestones.all.rows');
+    await waitFor(() => expect(asked.at(-1)).toBe('c2'));
+    fail = true;
+    reconnect();
+    expect(await screen.findByTestId('milestones.all.more-error')).toHaveAttribute('data-code', 'unavailable');
+    fail = false;
+    await act(async () => release());
+    expect(screen.getByTestId('milestones.all.more-error')).toBeInTheDocument();
+    expect(screen.getAllByTestId('milestones.row')).toHaveLength(2);
+  });
+
   it('reads the milestones of one task when the address names it, with the way to every milestone', async () => {
     const t = await milestoneWorld();
     t.client.on(`GET ${listPath(t)}`, () => ({

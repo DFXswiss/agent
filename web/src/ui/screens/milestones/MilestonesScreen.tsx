@@ -14,13 +14,14 @@
 //   the hub page by page as it is scrolled, a search over the opened titles and the order by target or by title.
 // Every value is the hub's; the page reloads it with the data and keeps nothing.
 import '../../../core/i18n/lazy/calm';
-import { useCallback, useEffect, useId, useMemo, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { formatNumber } from '../../../core/i18n';
 import { withAddress } from '../../../core/calm/query';
 import { type Listed, listMilestones, milestoneErrorCode } from '../../../core/milestones/api';
 import type { Counts } from '../../../core/milestones/model';
 import { creatableScopes } from '../../../core/milestones/rights';
+import { appendRows } from '../../../core/org/pages';
 import type { Directory } from '../../../core/tasks/directory';
 import type { FilterDef } from '../../calm/FilterBar';
 import { FullListPage, type SortDef } from '../../calm/FullListPage';
@@ -420,20 +421,44 @@ const FILTER_WG = 'wg';
 /** The task whose milestones the list shows (`?task=`, the way from a task's tab "Details"); '' for every milestone. */
 const FILTER_TASK = 'task';
 
-/** Every page of the hub's list for the chosen state (open: every one or those of one `status`), workgroup and task,
- *  read again with the data (reading on adds the hub's next page). */
+/** What `useAllPages` holds of the list `key` names. */
+interface AllRead {
+  readonly key: string;
+  readonly items: readonly Listed[];
+  readonly next: string | null;
+  readonly loading: boolean;
+  readonly code: string | null;
+  /** The hub's counts of the newest page read (the same for every state and page). */
+  readonly counts: Counts | null;
+  /** How many pages the items are; a new read reads as many. */
+  readonly pages: number;
+}
+
+const unread = (key: string): AllRead => ({
+  key,
+  items: [],
+  next: null,
+  loading: true,
+  code: null,
+  counts: null,
+  pages: 1,
+});
+
+const listedId = (listed: Listed): string => listed.milestone.id;
+
+/** The pages of the hub's list for the chosen state (open: every one or those of one `status`), workgroup and task
+ *  (reading on adds the hub's next page). A new read - "Try again", a reconnect of the live channel - reads every
+ *  loaded page again, one after the other, and shows them at once; a failed one keeps the rows and says so. */
 function useAllPages(org: string, state: 'open' | 'ended', status: Status | null, wg: string, task: string) {
   const { app } = useAppEnv();
   const key = JSON.stringify([org, state, status, wg, task]);
-  const [read, setRead] = useState<{
-    readonly key: string;
-    readonly items: readonly Listed[];
-    readonly next: string | null;
-    readonly loading: boolean;
-    readonly code: string | null;
-    /** The hub's counts of the newest page read (the same for every state and page). */
-    readonly counts: Counts | null;
-  }>({ key, items: [], next: null, loading: true, code: null, counts: null });
+  const [read, setRead] = useState<AllRead>(() => unread(key));
+  // the newest state, for the reads that end after the render that started them
+  const newest = useRef(read);
+  const show = useCallback((next: AllRead) => {
+    newest.current = next;
+    setRead(next);
+  }, []);
   const [round, setRound] = useState(0);
   const reload = useCallback(() => setRound((n) => n + 1), []);
   useLiveReload(app.store, reload);
@@ -443,39 +468,48 @@ function useAllPages(org: string, state: 'open' | 'ended', status: Status | null
   );
   useEffect(() => {
     let live = true;
-    listMilestones(app.tasks, org, query).then(
-      (page) =>
-        live &&
-        setRead({ key, items: page.items, next: page.nextCursor, loading: false, code: null, counts: page.counts }),
-      (failure: unknown) =>
-        live &&
-        setRead({ key, items: [], next: null, loading: false, code: milestoneErrorCode(failure), counts: null }),
+    // asked before every page: one read by scrolling meanwhile counts too
+    const held = () => (newest.current.key === key ? newest.current : unread(key));
+    const readLoaded = async (): Promise<AllRead> => {
+      let page = await listMilestones(app.tasks, org, query);
+      let items = page.items;
+      let pages = 1;
+      while (live && page.nextCursor !== null && pages < held().pages) {
+        page = await listMilestones(app.tasks, org, { ...query, cursor: page.nextCursor });
+        items = appendRows(items, page.items, listedId);
+        pages += 1;
+      }
+      return { key, items, next: page.nextCursor, loading: false, code: null, counts: page.counts, pages };
+    };
+    readLoaded().then(
+      (next) => live && show(next),
+      (failure: unknown) => live && show({ ...held(), loading: false, code: milestoneErrorCode(failure) }),
     );
     return () => {
       live = false;
     };
-  }, [app, org, key, query, round]);
+  }, [app, org, key, query, round, show]);
   const more = () => {
     // offered only while the hub names a further page and no page is being read (`hasMore`, `loading`)
-    const cursor = read.next!;
-    setRead((before) => ({ ...before, loading: true }));
-    // a page that arrives after the filters changed belongs to a list that is no longer shown
-    const apply = (change: (before: typeof read) => typeof read) =>
-      setRead((before) => (before.key === key ? change(before) : before));
-    listMilestones(app.tasks, org, { ...query, cursor }).then(
+    const asked = { ...newest.current, loading: true };
+    // a page that arrives after the list was read again or its filters changed belongs to a list no longer shown
+    const settle = (change: Partial<AllRead>) => {
+      if (newest.current === asked) show({ ...asked, loading: false, ...change });
+    };
+    show(asked);
+    listMilestones(app.tasks, org, { ...query, cursor: asked.next }).then(
       (page) =>
-        apply((before) => ({
-          key,
-          items: [...before.items, ...page.items],
+        settle({
+          items: appendRows(asked.items, page.items, listedId),
           next: page.nextCursor,
-          loading: false,
           code: null,
           counts: page.counts,
-        })),
-      (failure: unknown) => apply((before) => ({ ...before, loading: false, code: milestoneErrorCode(failure) })),
+          pages: asked.pages + 1,
+        }),
+      (failure: unknown) => settle({ code: milestoneErrorCode(failure) }),
     );
   };
-  const current = read.key === key ? read : { key, items: [], next: null, loading: true, code: null, counts: null };
+  const current = read.key === key ? read : unread(key);
   // the first page is read (the list exists) unless it is still being read or its read failed
   const empty = current.items.length === 0;
   const ready = !(empty && (current.loading || current.code !== null));

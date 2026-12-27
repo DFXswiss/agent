@@ -63,7 +63,9 @@ export const topicAllPath = (org: string, topic: string) => `${topicPath(org, to
 function useRuleList(org: string, topic: string | undefined, full: boolean) {
   const { app } = useAppEnv();
   const { t } = useI18n();
-  const page = useRulesRead(org, topic, full);
+  // how many pages of archived rules the list holds: every read of it reads all of them again
+  const loaded = useRef(1);
+  const page = useRulesRead(org, topic, full, loaded);
   const readable = page.scope === 'readable';
   // the writes of the list: each reads the rules and the names of their topics again (06-web.md section 12.2a)
   const [written, setWritten] = useState(0);
@@ -73,7 +75,7 @@ function useRuleList(org: string, topic: string | undefined, full: boolean) {
   };
   const names = usePageNames(org, readable, written, 'list');
   const words = useRuleWords(org);
-  const more = useMoreRules(org, topic, page.read.value?.archived ?? null);
+  const more = useMoreRules(org, topic, page.read.value?.archived ?? null, loaded);
   const rules = useMemo<Rule[]>(() => {
     const value = page.read.value;
     if (value === null) return [];

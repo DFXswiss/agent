@@ -60,9 +60,19 @@ const isRelease = (value: unknown): value is SupportRelease =>
 /** The releases of one page. */
 export const RELEASES_READ = 100;
 
+/** The page of the active releases below `before` (null: the newest). */
+async function readReleases(context: Context, before: string | null) {
+  const from = before === null ? '' : `&before=${encodeURIComponent(before)}`;
+  const body = await context.client.request('GET', `/v1/support/releases?limit=${RELEASES_READ}${from}`);
+  if (!isRecord(body) || !Array.isArray(body.releases) || !body.releases.every(isRelease))
+    throw new HubError('unavailable', 200);
+  return { releases: body.releases, nextBefore: typeof body.next_before === 'string' ? body.next_before : null };
+}
+
 /**
- * Loads the newest page of the active releases into `support.area`, or with `more` the next one (nothing at the end or
- * while a read is on its way); failures are recorded, never thrown.
+ * Loads the active releases into `support.area`: as many pages as it holds, at least the newest one, read one after the
+ * other and shown at once; or with `more` the next page (nothing at the end or while a read is on its way). Failures
+ * are recorded, never thrown, and keep the releases read before.
  */
 export async function loadReleases(context: Context, more = false): Promise<void> {
   const { store } = context;
@@ -73,13 +83,17 @@ export async function loadReleases(context: Context, more = false): Promise<void
   setArea(store, { ...known, status: known.status === 'idle' ? 'loading' : known.status, read, reading: true });
   const current = () => store.generation === generation && store.getState().support.area.read === read;
   try {
-    const from = more ? `&before=${encodeURIComponent(known.nextBefore!)}` : '';
-    const body = await context.client.request('GET', `/v1/support/releases?limit=${RELEASES_READ}${from}`);
-    if (!isRecord(body) || !Array.isArray(body.releases) || !body.releases.every(isRelease))
-      throw new HubError('unavailable', 200);
-    if (!current()) return;
-    const nextBefore = typeof body.next_before === 'string' ? body.next_before : null;
-    const releases = more ? [...known.releases, ...body.releases] : body.releases;
+    const wanted = more ? 1 : Math.ceil(known.releases.length / RELEASES_READ);
+    let releases = more ? known.releases : [];
+    let nextBefore = more ? known.nextBefore : null;
+    let pages = 0;
+    do {
+      const page = await readReleases(context, nextBefore);
+      if (!current()) return;
+      releases = [...releases, ...page.releases];
+      nextBefore = page.nextBefore;
+      pages += 1;
+    } while (nextBefore !== null && pages < wanted);
     setArea(store, { status: 'ready', code: null, releases, nextBefore, read, reading: false });
   } catch (error) {
     if (!current()) return;
