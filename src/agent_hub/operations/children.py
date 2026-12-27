@@ -206,9 +206,9 @@ def create_child(
     connection.execute(
         "INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, device_id, vm_id, parent_session_id,"
         " parent_device_id, origin_operation_id, depth, state, agent_kind, created_at, triggered_by, github_identity,"
-        " agent_profile, requested_model, requested_by_role, subagent_setting_model, join_vm_id) VALUES (%s, %s, %s,"
-        " %s, %s, %s, %s, %s, %s, %s, %s, 'requested', %s, %s, %s, COALESCE(%s::uuid, (SELECT github_identity"
-        " FROM hub.session WHERE id = %s)), %s, %s, %s, %s, %s)",
+        " agent_profile, requested_model, requested_by_role, subagent_setting_model, join_vm_id, state_reason) VALUES"
+        " (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'requested', %s, %s, %s, COALESCE(%s::uuid,"
+        " (SELECT github_identity FROM hub.session WHERE id = %s)), %s, %s, %s, %s, %s, %s)",
         (
             child,
             task.id,
@@ -231,6 +231,7 @@ def create_child(
             requested_by_role,
             from_setting,
             joins,
+            None if waits is None else waits.reason,  # why it waits, until it is placed (`child_retry.keep_reason`)
         ),
     )
     if waits is None:
