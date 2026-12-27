@@ -1,21 +1,23 @@
-"""The kept counts of a workgroup's operations (V54, ADR-1191; migration `20261226160742_operation_counts`).
+"""The kept counts of a workgroup's operations (V54, ADR-1191; migrations
+`20261226160742_operation_counts` and `20261227042009_count_weeks`).
 
 `hub.operation_count` holds the number of operations per workgroup, type, state and error code (`''`: none) of each
-UTC hour (`hours` 1) and each UTC day (`hours` 24) of their creation; `hub.operation_count_delta` the changes that the
-triggers of `hub.operation` inserted since the last fold.
+UTC hour (`hours` 1), each UTC day (`hours` 24) and each seven days (`hours` 168) of their creation;
+`hub.operation_count_delta` the changes that the triggers of `hub.operation` inserted since the last fold.
 
-`grouped` counts a period from them: the whole days of the period from the days, the whole hours before and after them
-from the hours, the delta rows of all of these hours, and only the parts of an hour at both ends from the operations
-themselves. So a count reads no more operations than two hours hold, however long the period is, and its figures are
-those of `hub.operation` in the same snapshot."""
+`grouped` counts a period from the largest of these parts it holds, so 92 days are at most 13 times seven days, 12 days
+and 46 hours (`agent_hub.audit.period.ends`), the delta rows of all of these hours, and only the parts of an hour at
+both ends from the operations themselves. So a count reads no more operations than two hours hold, however long the
+period is, and its figures are those of `hub.operation` in the same snapshot."""
 
 from __future__ import annotations
 
-from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta
 from typing import Any
 
 import psycopg
+
+from agent_hub.audit.period import arms, ceil, ends, floor, named
 
 Connection = psycopg.Connection[Any]
 FOLD_SECONDS = 10.0
@@ -25,45 +27,11 @@ FOLD_ROWS = 1_000
 writes much at once (ADR-1191)."""
 FOLD_STEPS = 1_000
 """At most this many steps per pass of the job, each its own transaction: a million delta rows, so the hub catches up
-after a restore or a standstill of the job."""
-_ORIGIN = datetime(2000, 1, 1, tzinfo=UTC)
-_END = datetime.max.replace(tzinfo=UTC)
-"""The last time there is: no whole hour or day begins after it."""
+after a standstill of the job. A restore folds its delta rows itself (`agent_hub.backup.restore`)."""
+WIDTHS = (1, 24, 168)
+"""The hours of the parts `hub.operation_count` holds."""
 _HOUR = timedelta(hours=1)
-_DAY = timedelta(days=1)
-
-
-def _floor(at: datetime, width: timedelta) -> datetime:
-    return at - (at - _ORIGIN) % width
-
-
-def _ceil(at: datetime, width: timedelta) -> datetime:
-    step = (_ORIGIN - at) % width
-    return at + step if step <= _END - at else _END
-
-
-@dataclass(frozen=True)
-class Parts:
-    """A half-open period `[since, until)` cut at the first and last whole hour and the first and last whole day in it:
-    operations `[since, hour_from)` and `[hour_to, until)`, hours `[hour_from, day_from)` and `[day_to, hour_to)`, days
-    `[day_from, day_to)`. A period without a whole hour (or day) has empty parts for it."""
-
-    since: datetime
-    hour_from: datetime
-    day_from: datetime
-    day_to: datetime
-    hour_to: datetime
-    until: datetime
-
-
-def parts(since: datetime, until: datetime) -> Parts:
-    hour_from, hour_to = _ceil(since, _HOUR), _floor(until, _HOUR)
-    if hour_from >= hour_to:  # no whole hour: everything from the operations
-        return Parts(since, until, until, until, until, until)
-    day_from, day_to = _ceil(hour_from, _DAY), _floor(hour_to, _DAY)
-    if day_from >= day_to:  # no whole day: everything between from the hours
-        return Parts(since, hour_from, hour_to, hour_to, hour_to, until)
-    return Parts(since, hour_from, day_from, day_to, hour_to, until)
+_LARGER = tuple(timedelta(hours=hours) for hours in WIDTHS[1:])
 
 
 def grouped_statement(*, op_type: bool, state: bool) -> str:
@@ -75,20 +43,18 @@ def grouped_statement(*, op_type: bool, state: bool) -> str:
     )
     kept = (
         "SELECT type, state, error_code, operations FROM hub.operation_count"
-        f" WHERE wg_id = %(wg)s AND hours = {{hours}} AND start >= {{low}} AND start < {{high}}{only}"
+        f" WHERE wg_id = %(wg)s AND hours = {{part}} AND start >= {{low}} AND start < {{high}}{only}"
     )
-    arms = (
-        raw.format(low="%(since)s", high="%(hour_from)s"),
-        kept.format(hours=1, low="%(hour_from)s", high="%(day_from)s"),
-        kept.format(hours=24, low="%(day_from)s", high="%(day_to)s"),
-        kept.format(hours=1, low="%(day_to)s", high="%(hour_to)s"),
-        raw.format(low="%(hour_to)s", high="%(until)s"),
+    every = (
+        raw.format(low="%(since)s", high="%(low0)s"),
+        arms(kept, WIDTHS),
+        raw.format(low="%(high0)s", high="%(until)s"),
         "SELECT type, state, error_code, operations FROM hub.operation_count_delta"
-        f" WHERE wg_id = %(wg)s AND hour >= %(hour_from)s AND hour < %(hour_to)s{only}",
+        f" WHERE wg_id = %(wg)s AND hour >= %(low0)s AND hour < %(high0)s{only}",
     )
     return (
         "SELECT type, state, NULLIF(error_code, ''), sum(operations)::bigint FROM ("
-        + " UNION ALL ".join(f"({arm})" for arm in arms)
+        + " UNION ALL ".join(f"({arm})" for arm in every)
         + ") x GROUP BY 1, 2, 3 HAVING sum(operations) <> 0 ORDER BY 4 DESC, 1, 2, 3 LIMIT %(limit)s"
     )
 
@@ -105,14 +71,18 @@ def grouped(
 ) -> list[tuple[Any, ...]]:
     """The operations of the workgroup created in `[since, until)` per type, state and error code with their number,
     largest first (ties by the values, no error code last), at most `limit` (module docstring)."""
-    params: dict[str, Any] = {"wg": wg, "type": op_type, "state": state, "limit": limit, **vars(parts(since, until))}
+    low, high = ceil(since, _HOUR), floor(until, _HOUR)
+    if low >= high:  # no whole hour: everything from the operations
+        low = high = until
+    params: dict[str, Any] = {"wg": wg, "type": op_type, "state": state, "limit": limit, "since": since, "until": until}
+    params.update(named(ends(low, high, _LARGER)))
     statement = grouped_statement(op_type=op_type is not None, state=state is not None)
     return connection.execute(statement, params).fetchall()
 
 
 def fold(connection: Connection) -> int:
-    """One step of at most `FOLD_ROWS` delta rows into their hours and days (`hub.operation_count_fold`) in its own
-    transaction; the number of folded rows, -1 when another fold held the lock."""
+    """One step of at most `FOLD_ROWS` delta rows into their hours, days and seven days (`hub.operation_count_fold`) in
+    its own transaction; the number of folded rows, -1 when another fold held the lock."""
     with connection.transaction():
         row = connection.execute("SELECT hub.operation_count_fold(%s)", (FOLD_ROWS,)).fetchone()
     # a function call always answers one row

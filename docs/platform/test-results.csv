@@ -23,11 +23,11 @@ hub volume/tasks and topics,2026-12-27T04:38:03Z,964.603,4,fail,2027-01-24T00:00
 
 hub/agents,2026-12-27T07:59:18Z,211.910,4,pass,
 
-hub/analysis and attachments,2026-12-27T02:56:33Z,249.514,2,pass,
+hub/analysis and attachments,2026-12-27T05:56:11Z,248.723,2,fail,2027-01-10T00:00:00Z
 
 hub/attention,2026-12-27T07:48:11Z,179.541,4,pass,
 
-hub/audit,2026-12-27T06:21:36Z,195.748,4,pass,
+hub/audit,2026-12-27T08:28:21Z,170.699,4,pass,
 
 hub/auth,2026-12-27T07:53:04Z,155.264,4,pass,
 
@@ -45,7 +45,7 @@ hub/automerge: read reasons,2026-12-26T18:23:51Z,233.771,2,pass,
 
 hub/backup,2026-12-27T08:42:18Z,60.262,4,pass,
 
-hub/backup: restore,2026-12-27T00:26:36Z,300.691,2,fail,2027-01-10T00:00:00Z
+hub/backup: restore,2026-12-27T05:32:07Z,712.429,2,fail,2027-01-10T00:00:00Z
 
 hub/backup: split and memory,2026-12-27T00:14:46Z,460.051,4,pass,
 

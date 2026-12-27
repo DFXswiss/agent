@@ -348,13 +348,15 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "audit_count_cursor": ("latest", "one row: the last audit row the job audit.counts counted"),
         "audit_count": (
             "latest",
-            "one row per workgroup, organization, ten minutes and UTC day, action and result with audit rows: their"
-            " number and seq range, written only by the job audit.counts (V54, 20261226113000_audit_counts)",
+            "one row per workgroup, organization, action and result in ten minutes, a UTC day and seven days"
+            " with audit rows: their number and seq range, written by the job audit.counts and the restore, and lowered"
+            " by hub.prune_audit_reads (V54, 20261226113000_audit_counts, 20261227042009_count_weeks)",
         ),
         "audit_prefix_count": (
             "latest",
             "one row per workgroup, organization, prefix of an action, ten minutes and UTC day with audit rows: their"
-            " number and seq range, written only by the job audit.counts (V54, 20261226113000_audit_counts)",
+            " number and seq range, written by the job audit.counts and the restore, and lowered by"
+            " hub.prune_audit_reads (V54, 20261226113000_audit_counts)",
         ),
         "topic_move_scan": ("latest", "one row: the topic the round of the job workflows.moves looked at last"),
         "event_audit_cover": ("latest", "one row per scope: how far the audit job summarised"),
@@ -444,9 +446,9 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "operation_count": (
             "latest",
-            "one row per workgroup, UTC hour and day, type, state and error code with operations: their folded number,"
-            " written only by the job analysis.operation_counts, the row of a number that reaches 0 removed (V54,"
-            " 20261226160742_operation_counts)",
+            "one row per workgroup, UTC hour, day and seven days, type, state and error code with operations: their"
+            " folded number, written by the job analysis.operation_counts and the restore, the row of a number that"
+            " reaches 0 removed (V54, 20261226160742_operation_counts, 20261227042009_count_weeks)",
         ),
         "operation_count_delta": (
             "retention",
