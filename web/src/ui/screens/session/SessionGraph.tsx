@@ -10,7 +10,7 @@ import { Link } from 'react-router-dom';
 import { taskNumber } from '../../../core/agents/name';
 import { flatten, nodeHandle, type SessionNode, sessionMeta, sessionTree } from '../../../core/sessions/tree';
 import type { SessionEntry } from '../../../core/store/slices/tasks';
-import { loadTaskSessions } from '../../../core/tasks/sessions';
+import { loadTaskSessions, TASK_SESSIONS_COUNTED } from '../../../core/tasks/sessions';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
 import { useAppEnv } from '../../shell/context';
@@ -120,6 +120,7 @@ export function SessionGraph({ entry }: { readonly entry: SessionEntry }) {
       <div className="px-4 pb-4">
         <Overview
           total={total}
+          bound={TASK_SESSIONS_COUNTED}
           more
           limit={1}
           allTo={sessionsPath(org, task)}

@@ -23,6 +23,8 @@
   "prompt.too_late": "Could not be withdrawn: it had already reached the AI",
   "page.title": "Waiting instructions of {task}",
   "page.search": "Search the waiting instructions",
+  "page.sort.next": "Next to be delivered first",
+  "page.sort.last": "Last to be delivered first",
   "page.loading": "Loading the waiting instructions …",
   "page.empty": "No instruction waits.",
   "page.failed": "The waiting instructions could not be read: {reason}"

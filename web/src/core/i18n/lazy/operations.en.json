@@ -79,6 +79,8 @@
   "result.row": "{type} finished: {state}",
   "result.page": "{type}: the whole list, {task}",
   "result.search": "Search the list",
+  "result.sort.given": "Order of the result",
+  "result.sort.reverse": "Reverse order",
   "result.empty": "This operation answered with no list.",
   "labels.all": "All labels",
   "labels.all-named": "All labels of #{number}",

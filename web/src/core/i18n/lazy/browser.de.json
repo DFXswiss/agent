@@ -60,6 +60,7 @@
   "record.failed": "Das Protokoll konnte nicht geladen werden: {reason}. Es wird erneut versucht.",
   "record.loading": "Das Protokoll wird geladen …",
   "record.page.title": "Aktionsprotokoll von {task}",
+  "record.page.search": "Aktionsprotokoll durchsuchen",
   "record.page.back": "Zurück zur Sitzung",
   "record.ok": "Erledigt",
   "record.error": "Fehlgeschlagen: {error}",

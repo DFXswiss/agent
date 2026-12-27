@@ -12,7 +12,7 @@ import type { TasksContext } from './pull';
 export const SESSIONS_FIRST = 10;
 export const SESSIONS_READ = 100;
 /** The hub counts a task's sessions up to here; a higher number says "more than that". */
-const COUNTED = 10_000;
+export const TASK_SESSIONS_COUNTED = 10_000;
 
 export interface SessionsPage {
   readonly rows: readonly SessionRow[];
@@ -65,6 +65,6 @@ export async function loadTaskSessions(
     rows: listed.map((item) => item.session),
     started: new Map(listed.map((item) => [item.session.session_id, item.children])),
     next: body.next_before,
-    total: body.total > COUNTED ? null : body.total,
+    total: body.total,
   };
 }

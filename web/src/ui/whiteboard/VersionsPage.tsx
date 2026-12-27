@@ -10,10 +10,12 @@ import { FullListPage } from '../calm/FullListPage';
 import { useStore } from '../hooks/useStore';
 import { useI18n } from '../i18n';
 import { personName } from '../names/names';
+import { useListSorts } from '../screens/task/work/sorts';
 import { FailedRead } from '../screens/task/work/TaskOfPage';
 import { useDirectory, useOrgView } from '../screens/tasks/hooks';
 import { useAppEnv } from '../shell/context';
 import {
+  ACTION,
   NameContext,
   readFrom,
   sameVersion,
@@ -53,12 +55,20 @@ export function VersionsPage({ location, entry }: VersionsPageProps) {
   const paging = historyPaging(app.tasks, location, entry, load);
   const failed = load?.status === 'error' ? load.code : null;
   const reading = load === null || load.status === 'loading';
+  const sorts = useListSorts(items, versionKey, { given: 'newest', back: true }, paging);
+  // the search covers what the row says and what the version holds
+  const text = ({ version }: VersionItem): string =>
+    [t(ACTION[version.kind]!), name(version.author), version.text ?? ''].join(' ');
   const retry = paging.failed && paging.hasMore ? paging.loadMore : read;
   return (
     <NameContext.Provider value={name}>
       <FullListPage<VersionItem>
         title={t('whiteboard.history.title')}
         back={{ to: boardPath(location), label: t('whiteboard.history.back') }}
+        searchLabel={t('whiteboard.history.search')}
+        searchPlaceholder={t('whiteboard.history.search')}
+        text={text}
+        sorts={sorts}
         listId="whiteboard.history"
         items={items}
         getKey={versionKey}

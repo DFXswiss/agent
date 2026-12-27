@@ -35,6 +35,7 @@
   "close": "Schliessen",
   "mutes.open": "Stummgeschaltete Nutzer",
   "mutes.title": "Stummgeschaltete Nutzer",
+  "mutes.search": "Nach Namen suchen",
   "mutes.loading": "Wird geladen …",
   "mutes.empty": "Niemand ist stummgeschaltet.",
   "mutes.since": "stummgeschaltet seit {time}",

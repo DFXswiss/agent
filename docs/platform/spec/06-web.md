@@ -511,6 +511,7 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
 - Route: `/o/:org/milestones`, `…/all`, `…/new`, `…/:milestone`, `…/:milestone/edit`, `…/:milestone/prs`, `…/:milestone/tasks`, `…/:milestone/items`
   - Screen: milestones: the overview, the full list, the form, one milestone and the full lists of its three sections (ADR-1049 §9; hidden while the feature `milestones` is off).
     The page of one milestone reads and shows at most ten rows of each section and of "What is missing", with the hub's numbers on the ways to the lists; `?missing=1` on `…/prs` and `…/items` lists only what is missing.
+    The lists have a search; the pull requests stand with the not merged ones first, the tasks in the order they were added (or the newest first), the checklist in its own order, and each list can be ordered by name.
   - Right: org:member (a workgroup milestone: wg:read)
 - Route: `/platform/invites`
   - Screen: platform invitations (§7.4)
@@ -2998,6 +2999,16 @@ The task list links here
 - While the hub has work management on, the tab is in two columns (§5.2e); this section describes it while the switch
   is off, as before.
 
+**Search and order of the list pages of a task** (C4 of §12.3c; `useListSorts` of `ui/screens/task/work/sorts.ts`): each has a search over what its rows show and offers the hub's order first.
+
+- Sessions, their charges and consumption, operations, history, links, the action record and the versions of a whiteboard entry: newest first or oldest first; the links by name as well.
+- The files of a run: newest first, oldest first or by path.
+- The queue: the next one first or last.
+- Custom fields, labels and people: the order of the task or by name.
+- The charges per person: the highest amount first or by name.
+- Another order than the hub's is one of the whole list: while it is chosen, the page reads the hub's further pages one after the other.
+- Exception: the page of a whiteboard (`…/whiteboard`) has no search and no order, because it is the board itself, where people write and edit, with its notes newest first.
+
 ### 5.2e The tab Details in two columns (work management, WM-08; [ADR-906](../adr/906-work-management.md) §§1, 2, 10)
 
 Only while the hub publishes the feature `work_management` (`useWorkOn`, ADR-906 §11).
@@ -3210,7 +3221,7 @@ The columns of both: When (the kit's relative time with the exact local time on 
 On a phone the time and who stand on one line and the change below.
 Not a store of its own: the hub joins the task's audit rows and its sealed `task.meta` and `task.fields` events and answers them in pages, newest first, with the number of all entries (`GET /v1/tasks/{task}/history`, `before` and `limit`).
 An entry is one audit row or one event, with every field it changed as a line of its own; it comes with the values before it, an event with the event of its kind before it, so no page needs another one.
-The tab reads ten entries, shows at most ten changes of each (more: "Show all changes" to the list page), and its link names the hub's number of entries; past the 10000 the hub counts to, the link names none.
+The tab reads ten entries, shows at most ten changes of each (more: "Show all changes" to the list page), and its link names the hub's number of entries; past the 10,000 the hub counts to, it says "Show all, more than 10,000".
 On the list page the entries are a windowed list (list `task.history`, ADR-086) of pages of 100, read on while scrolling; its search looks at texts only the browser can open and reads the further pages by itself, one at a time.
 A refused read (for example `403`) is the reason with "Try again"; a failed further page is said above the list.
 Entries: created, captured or imported (`task.create`, with the initial status – to do when captured, else in progress – and the initial urgency, person and topic of a newer hub; an older task shows them as "not recorded").
@@ -3378,7 +3389,7 @@ table: Session (its name with its place, `#42` or `#42.1.2`, the link to `/o/:or
 "Details": a sheet with the device and its reachability, the runtime, the usage, the role, who triggered the session,
 why the hub ended it, how many subagents it started, a subagent's identity and purpose.
 The tab reads `GET /v1/tasks/{task}/sessions?limit=10`, newest first, and "Show all {n}" with the hub's `total` leads to the list page of the task's sessions `/o/:org/t/:task/sessions` (`SessionsScreen.tsx`, §12.3c C3).
-Above 10 000 sessions the hub counts no further, and the link names no number.
+The hub counts up to 10,000 sessions; above that the link says "Show all, more than 10,000".
 The list page has the same columns, a search over the session's name, state and ID, and the windowed list `task.sessions`; it reads pages of 100 while scrolling and marks the session named by `?session=`.
 A new session appears live in both; the hub's page and number are read again one second later, and after every reconnect.
 One selector delivers the task's sessions and their usage.
@@ -3492,7 +3503,7 @@ With more, "Show all" leads to the list page of that result, `/o/:org/t/:task/op
 The link names no number: the result is sealed, so the hub cannot count its entries.
 "All labels" opens the entry on GitHub.
 The tab reads and shows the ten newest (`limit=10`), and "Show all {n}" with the hub's `total` leads to the list page of the task's operations `/o/:org/t/:task/operations` (`OperationsScreen.tsx`, §12.3c C3).
-Above 10 000 operations the hub counts no further, and the link names no number.
+The hub counts up to 10,000 operations; above that the link says "Show all, more than 10,000".
 The list page has the same columns, a search over the operation and its state, and the windowed list `task.operations`; it reads pages of 100 while scrolling.
 A new operation appears live in both; the hub's page and number are read again one second later, and after every reconnect.
 "Details" opens the dialog on the page shown (`?op=<id>`), and closing it leaves the rest of the address as it was.

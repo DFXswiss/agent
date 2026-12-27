@@ -52,9 +52,8 @@ import { codeOf } from './codes';
 export const PAGE = 50;
 export const PULL = 100;
 export const REQUESTS = 20;
-/** The mutes of one page of their list, and up to which number the hub counts them (14-community.md section 4.1). */
+/** The mutes of one page of their list. */
 export const MUTES = 100;
-export const MUTES_COUNTED = 1_000;
 /** At most this many request pages are served in one run. */
 export const SERVE_ROUNDS = 5;
 export const POLL_MS = 60_000;
@@ -777,8 +776,8 @@ export class Community {
       });
     return {
       rows,
-      // above the bound of its count the hub knows only that there are more
-      total: typeof total === 'number' && total <= MUTES_COUNTED ? total : null,
+      // above `MUTES_COUNTED` (codes.ts) it says "more than" that bound
+      total: typeof total === 'number' ? total : null,
       nextBefore: isText(next) ? next : null,
     };
   }

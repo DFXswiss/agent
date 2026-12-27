@@ -2,7 +2,7 @@
 // `/o/:org/t/:task/sessions/:session/record`, below the session page, whose tab "Browser" shows the ten newest entries
 // and "Show all" to here. Every entry, newest first, read in pages of 100 as the list is scrolled, each as the row of
 // the tab. The page watches the browser like the tab, so a new action appears by itself; it shows no picture.
-import { useMemo, useSyncExternalStore } from 'react';
+import { useCallback, useMemo, useSyncExternalStore } from 'react';
 import { useParams } from 'react-router-dom';
 import type { RecordEntry } from '../../../core/browser/record';
 import type { BrowserWatch } from '../../../core/browser/watch';
@@ -11,9 +11,17 @@ import { newestFirst, RECORD_READ, recordAttributes, recordKey, RecordRow, useWa
 import { FullListPage } from '../../calm/FullListPage';
 import { useI18n } from '../../i18n';
 import { useTaskWords } from './work/parts';
+import { useListSorts } from './work/sorts';
 import { FailedRead, TaskOfPage } from './work/TaskOfPage';
 
 const NONE: readonly RecordEntry[] = [];
+/** What the row says of an entry: the tool and its action, the target, the typed text, the address and the title. */
+const entryText = ({ action }: RecordEntry): string =>
+  action === null
+    ? ''
+    : [action.tool, action.action, action.target, action.text, action.url, action.title, action.error, action.notice]
+        .filter((part) => part !== null)
+        .join(' ');
 const nothing = () => () => undefined;
 
 /** The record of `watch` as it is now, null before the watch started. */
@@ -32,6 +40,14 @@ function RecordPage({ row, session }: { readonly row: TaskRow; readonly session:
   // the record reads on by itself after a failure; the button asks at once
   const again = () => void (record?.more ? watch?.record.older() : watch?.record.pull());
   const failedFirst = code !== null && items.length === 0;
+  const loadMore = useCallback(() => void watch?.record.older(), [watch]);
+  const paging = {
+    hasMore: record?.more ?? false,
+    loading: record?.loading ?? false,
+    failed: code !== null,
+    loadMore,
+  };
+  const sorts = useListSorts(items, recordKey, { given: 'newest', back: true }, paging);
   return (
     <FullListPage<RecordEntry>
       title={t('browser.record.page.title', { task })}
@@ -39,16 +55,20 @@ function RecordPage({ row, session }: { readonly row: TaskRow; readonly session:
         to: `/o/${encodeURIComponent(org)}/s/${encodeURIComponent(session)}?tab=browser`,
         label: t('browser.record.page.back'),
       }}
+      searchLabel={t('browser.record.page.search')}
+      searchPlaceholder={t('browser.record.page.search')}
+      text={entryText}
+      sorts={sorts}
       listId="browser.record"
       items={items}
       getKey={recordKey}
       Row={RecordRow}
       rowAttributes={recordAttributes}
       ready={items.length > 0 || (record !== null && !record.loading && code === null)}
-      hasMore={record?.more ?? false}
-      loading={record?.loading ?? false}
-      failed={code !== null}
-      onLoadMore={() => void watch?.record.older()}
+      hasMore={paging.hasMore}
+      loading={paging.loading}
+      failed={paging.failed}
+      onLoadMore={loadMore}
       testId="browser.record.page"
       {...(code !== null &&
         !failedFirst && {

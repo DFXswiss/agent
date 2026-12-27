@@ -146,6 +146,22 @@ describe('the charges of a task per person', () => {
     expect(t.client.of(PEOPLE).map((call) => call.target.split('?')[1])).toEqual(['limit=100', 'before=c1&limit=100']);
   });
 
+  it('orders the people by name on demand', async () => {
+    const t = await world();
+    t.client.on(PEOPLE, () => ({ people: [person(null), person(t.me.id)], next_before: null, total: 2 }));
+    mountPath(
+      t,
+      '/o/:org/t/:task/charges/people',
+      <ChargesPeopleScreen />,
+      `/o/${t.org}/t/${TASK}/charges/people?sort=name`,
+    );
+    const rows = await screen.findByTestId('task.charges.people.page.rows');
+    const words = [...rows.querySelectorAll('[data-user]')].map((row) => row.textContent!);
+    expect(words).toHaveLength(2);
+    expect(words).toEqual([...words].sort((a, b) => a.localeCompare(b, 'en')));
+    expect(screen.getByTestId('task.charges.people.page.sort')).toBeInTheDocument();
+  });
+
   it('says a failed further page above the people read before, with Read again', async () => {
     const t = await world();
     let fail = true;

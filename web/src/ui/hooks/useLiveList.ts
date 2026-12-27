@@ -14,7 +14,7 @@ import { useStore } from './useStore';
 /** How long a list waits after a new entry before it reads the hub's page and number again. */
 export const LIVE_LIST_DEBOUNCE_MS = 1000;
 
-/** One page of the hub with its number of the whole list (null: none named, or past the bound of its count). */
+/** One page of the hub with its number of the whole list (null: none named). */
 export interface LivePage<T> {
   readonly rows: readonly T[];
   readonly next: string | null;

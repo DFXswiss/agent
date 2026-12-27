@@ -23,6 +23,7 @@ import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
 import { useAppEnv } from '../../shell/context';
 import { useTaskWords } from './work/parts';
+import { useListSorts } from './work/sorts';
 import { FailedRead, TaskOfPage } from './work/TaskOfPage';
 import '../../../core/i18n/lazy/operations';
 import '../../../core/i18n/lazy/watching';
@@ -59,6 +60,12 @@ function ResultPage({ row, operation }: { readonly row: TaskRow; readonly operat
     };
   }, [app, operation, round]);
   const { listing, issue } = view;
+  const entries = listing?.entries ?? NONE;
+  const comments = issue?.comments ?? NONE;
+  const given = { label: t('operations.result.sort.given') };
+  const back = { label: t('operations.result.sort.reverse') };
+  const entrySorts = useListSorts<ListEntry>(entries, entryKey, { given, back, name: (entry) => entry.title });
+  const commentSorts = useListSorts<IssueComment>(comments, commentKey, { given, back });
   const known = listing !== null || issue !== null;
   const shell = {
     title: t('operations.result.page', { type: typeLabel(view.type), task }),
@@ -92,7 +99,8 @@ function ResultPage({ row, operation }: { readonly row: TaskRow; readonly operat
     return (
       <FullListPage<IssueComment>
         {...shell}
-        items={issue.comments}
+        items={comments}
+        sorts={commentSorts}
         getKey={commentKey}
         Row={CommentRow}
         text={commentText}
@@ -102,7 +110,8 @@ function ResultPage({ row, operation }: { readonly row: TaskRow; readonly operat
   return (
     <FullListPage<ListEntry>
       {...shell}
-      items={listing?.entries ?? NONE}
+      items={entries}
+      sorts={entrySorts}
       getKey={entryKey}
       Row={EntryRow}
       text={entryText}

@@ -46,10 +46,13 @@ export interface OverviewProps {
   readonly children?: ReactNode;
   /** The size of the whole list as the hub names it, never a number the page counted itself: the link to the sub-page
    *  (`allTo`) names it and appears when it is above `limit`, or while the hub has more than the rows shown (`more`): a
-   *  page of the hub may end before the rows asked for. Null or absent: the hub's answer has no total, or one past the
-   *  bound of its count, which is no number of the list; the link then stands without a number (C3). */
+   *  page of the hub may end before the rows asked for. Null or absent: the hub's answer has no total; the link then
+   *  stands without a number (C3). */
   readonly total?: number | null;
   readonly more?: boolean;
+  /** The most entries the hub counts exactly. A total above it is no number of the list: the link says "more than" this
+   *  bound (C3). Absent: the hub counts every entry. */
+  readonly bound?: number;
   /** The entries the list shows here, at most `OVERVIEW_LIMIT`. */
   readonly limit?: number;
   readonly allTo?: string;
@@ -72,6 +75,8 @@ const LINK = 'inline-flex min-h-11 items-center self-start text-sm text-blue-800
 export function Overview(props: OverviewProps) {
   const { figures = [], total = null, limit = OVERVIEW_LIMIT, allTo, remainder, testId = 'calm.overview' } = props;
   const { t, locale } = useI18n();
+  const { bound } = props;
+  const over = total !== null && bound !== undefined && total > bound;
   const whole = allTo !== undefined && (props.more === true || (total !== null && total > limit));
   return (
     <section className="flex min-w-0 flex-col gap-4" data-testid={props.inner === true ? undefined : testId}>
@@ -133,11 +138,13 @@ export function Overview(props: OverviewProps) {
               to={addressWith(allTo, props.filters ?? {})}
               state={props.allState}
               data-testid={`${testId}.show-all`}
-              {...(total !== null && { 'data-total': total })}
+              {...(over ? { 'data-over': bound } : total !== null && { 'data-total': total })}
             >
               {total === null
                 ? t('calm.overview.show-all.more')
-                : t('calm.overview.show-all', { count: formatNumber(total, locale) })}
+                : over
+                  ? t('calm.overview.show-all.over', { count: formatNumber(bound, locale) })
+                  : t('calm.overview.show-all', { count: formatNumber(total, locale) })}
             </Link>
           )}
           {remainder !== undefined && 'to' in remainder && (

@@ -24,6 +24,8 @@ import {
   PAGE_SIZE,
 } from '../../core/whiteboards/actions';
 import { formatNumber } from '../../core/i18n';
+import '../../core/i18n/lazy/calm';
+import { COUNTED_MAX } from '../../core/org/pages';
 import {
   boardKey,
   boardListPath,
@@ -145,6 +147,7 @@ export function Board({ location, card = false, preview = false }: BoardProps) {
           {preview ? (
             <Overview
               total={total}
+              bound={COUNTED_MAX}
               more={more || view.items.length > BOARD_FIRST}
               allTo={boardListPath(location)}
               testId="whiteboard.overview"
@@ -186,7 +189,9 @@ export function Board({ location, card = false, preview = false }: BoardProps) {
         {/* the hub's number of the entries, none where it names none (rule E-58) */}
         {total !== null && (
           <span className={COUNT} data-testid="whiteboard.count">
-            {formatNumber(total, locale)}
+            {total > COUNTED_MAX
+              ? t('calm.list.over', { count: formatNumber(COUNTED_MAX, locale) })
+              : formatNumber(total, locale)}
           </span>
         )}
       </div>

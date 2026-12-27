@@ -32,6 +32,7 @@ import { Link } from 'react-router-dom';
 import { formatNumber } from '../../core/i18n';
 import { HubError } from '../../core/net/signedFetch';
 import { refuse } from '../../core/org/batch';
+import { COUNTED_MAX } from '../../core/org/pages';
 import { parsePullAddress, pullLabel, type PullRef } from '../../core/pulls/address';
 import { deepLinkPath } from '../../core/pulls/deeplink';
 import {
@@ -574,6 +575,7 @@ export function TodoList({
       {/* the compact overview: ten rows at most, the whole list on the sub-page (calm pages C3, C4) */}
       <Overview
         total={load.total}
+        bound={COUNTED_MAX}
         more={load.next !== null || items.length > OVERVIEW_LIMIT}
         allTo={todosPath(org, task)}
         testId="todos.overview"

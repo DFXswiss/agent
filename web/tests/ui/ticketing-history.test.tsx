@@ -388,11 +388,13 @@ describe('the history tab', () => {
     expect(screen.getAllByTestId('task.history.entry')).toHaveLength(3);
   });
 
-  it('names no number past the one the hub counts to', async () => {
+  it('says "more than" the number the hub counts to', async () => {
     const t = await world();
     t.client.on(PATH, answer(urgencies(t, 30), 10_001));
     mount(t, <HistoryTab orgId={t.org} taskId={TASK} />);
-    expect(await screen.findByTestId('task.history.overview.show-all')).toHaveTextContent(/^Show all$/);
+    expect(await screen.findByTestId('task.history.overview.show-all')).toHaveTextContent(
+      /^Show all, more than 10,000$/,
+    );
   });
 
   it('shows at most ten changes of an entry, with a link to the page that shows them all', async () => {

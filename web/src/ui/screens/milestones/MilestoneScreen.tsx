@@ -45,6 +45,8 @@ import { itemValid, ITEM_MAX } from '../../../core/milestones/sealed';
 import { WG } from '../../../core/log/state';
 import { parsePullAddress, type PullRef, pullLabel, pullUrl } from '../../../core/pulls/address';
 import type { PullLink } from '../../../core/store/slices/pulls';
+import { selectTaskRows } from '../../../core/attention/view';
+import { SEARCH_KEY, SORT_KEY } from '../../../core/calm/query';
 import type { Directory } from '../../../core/tasks/directory';
 import { ActionGroup } from '../../calm/ActionGroup';
 import type { FilterDef } from '../../calm/FilterBar';
@@ -64,6 +66,8 @@ import { useAppEnv } from '../../shell/context';
 import { LoadError } from '../errors/pages';
 import { ActionDialog, BUTTON, DANGER, PRIMARY } from '../members/ActionDialog';
 import { usePagedList } from '../members/usePagedList';
+import { readLinkedTask, useTaskNames } from '../task/TaskLinks';
+import { type ListOrders, useListSorts } from '../task/work/sorts';
 import { useDirectory, useOrgView, useTitle } from '../tasks/hooks';
 import {
   BackLink,
@@ -994,23 +998,29 @@ function PartList<T, R>({
   readonly form: (context: Context) => ReactNode;
   readonly rows: Pick<FullListPageProps<R>, 'listId' | 'getKey' | 'Row' | 'rowAttributes'> & {
     readonly item: (context: Context, row: T) => R;
-    readonly text?: (item: R) => string;
+    readonly text: (item: R) => string;
+    readonly orders: Pick<ListOrders<R>, 'given' | 'back'>;
   };
 }) {
   const { t } = useI18n();
   const name = useMilestoneName();
   const { org, id, read, detail, context } = page;
-  const { item, ...shown } = rows;
+  const { item, orders, ...shown } = rows;
+  const ready = detail !== null && context !== null && list.rows !== null;
+  const items = ready ? list.rows.map((row) => item(context, row)) : [];
+  const sorts = useListSorts(items, shown.getKey, { ...orders, name: shown.text }, list.paging);
   // the first page of the list decides like the milestone's own read: a failure of either is the shared error page
   const code = read.code ?? (list.rows === null ? list.code : null);
   if (code !== null) return <LoadError code={code} testId={`milestone.${part}.page.error`} retry={read.reload} />;
-  const ready = detail !== null && context !== null && list.rows !== null;
   return (
     <FullListPage<R>
       {...shown}
+      searchLabel={t(`milestone.${part}.search`)}
+      searchPlaceholder={t(`milestone.${part}.search`)}
+      sorts={sorts}
       title={t(`milestone.${part}.heading`)}
       back={{ to: milestonePath(org, id), label: name(detail?.profile ?? null) }}
-      items={ready ? list.rows.map((row) => item(context, row)) : []}
+      items={items}
       ready={ready}
       filters={page.filters}
       filteredByHub={page.missing}
@@ -1066,6 +1076,7 @@ const ITEM_ROWS = {
 } as const;
 
 export function MilestonePrsScreen() {
+  const { t } = useI18n();
   const { app } = useAppEnv();
   const page = usePartPage('prs');
   const workgroups = useLinkWorkgroups(page);
@@ -1081,12 +1092,15 @@ export function MilestonePrsScreen() {
       page={page}
       list={usePart(page.detail, read, prId)}
       form={(context) => <LinkPrForm context={context} workgroups={workgroups} />}
-      rows={PR_ROWS}
+      rows={{ ...PR_ROWS, orders: { given: { label: t('milestone.sort.unmerged') } } }}
     />
   );
 }
 
+const NO_TASKS: readonly MilestoneTask[] = [];
+
 export function MilestoneTasksScreen() {
+  const { t } = useI18n();
   const { app } = useAppEnv();
   const page = usePartPage('tasks');
   const { org } = page;
@@ -1094,18 +1108,42 @@ export function MilestoneTasksScreen() {
     (milestone: Pick<Milestone, 'id'>, cursor: string | null) => listTasks(app.tasks, org, milestone.id, { cursor }),
     [app, org],
   );
+  const list = usePart(page.detail, read, taskId);
+  const linked = list.rows ?? NO_TASKS;
+  // a row reads its task when it is shown; the search and the order by name need the title of every task
+  const [query] = useQueryParam(SEARCH_KEY);
+  const [sort] = useQueryParam(SORT_KEY);
+  const whole = query.trim() !== '' || sort === 'name';
+  useEffect(() => {
+    if (whole) for (const { task_id: task } of linked) void readLinkedTask(app, task);
+  }, [app, whole, linked]);
+  const known = useStore(
+    useMemo(() => selectTaskRows(linked.map((task) => task.task_id)), [linked]),
+    app.store,
+  );
+  const name = useTaskNames(org, known, whole);
+  const named = useMemo(() => new Map(known.map((row) => [row.task_id, row])), [known]);
+  const text = ({ task }: TaskItem): string => {
+    const row = named.get(task.task_id);
+    return row === undefined ? '' : name(row);
+  };
   return (
     <PartList<MilestoneTask, TaskItem>
       part="tasks"
       page={page}
-      list={usePart(page.detail, read, taskId)}
+      list={list}
       form={(context) => <LinkTaskForm context={context} />}
-      rows={TASK_ROWS}
+      rows={{
+        ...TASK_ROWS,
+        text,
+        orders: { given: { label: t('calm.list.sort.oldest') }, back: { label: t('calm.list.sort.newest') } },
+      }}
     />
   );
 }
 
 export function MilestoneItemsScreen() {
+  const { t } = useI18n();
   const { app } = useAppEnv();
   const page = usePartPage('items');
   const { org, missing } = page;
@@ -1120,7 +1158,7 @@ export function MilestoneItemsScreen() {
       page={page}
       list={usePart(page.detail, read, itemId)}
       form={(context) => <AddItemForm context={context} />}
-      rows={ITEM_ROWS}
+      rows={{ ...ITEM_ROWS, orders: { given: { label: t('milestone.sort.position') } } }}
     />
   );
 }

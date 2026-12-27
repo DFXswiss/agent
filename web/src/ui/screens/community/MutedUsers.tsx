@@ -3,7 +3,7 @@
 // shows the newest ten with the hub's number of all; "Show all {n}" leads to their list page (`MutesScreen.tsx`,
 // `/community/mutes`), which shows the same rows.
 import { useCallback, useEffect, useState } from 'react';
-import { codeOf } from '../../../core/community/codes';
+import { codeOf, MUTES_COUNTED } from '../../../core/community/codes';
 import type { Community, Mute, MutesPage } from '../../../core/community/engine';
 import type { CommunityMessage } from '../../../core/store/slices/community';
 import { Overview, OVERVIEW_LIMIT, OverviewList } from '../../calm/Overview';
@@ -120,6 +120,7 @@ function MutedList({ engine }: { readonly engine: Community }) {
       {mutes !== null && mutes.rows.length > 0 && (
         <Overview
           total={mutes.total}
+          bound={MUTES_COUNTED}
           more={mutes.nextBefore !== null}
           limit={OVERVIEW_LIMIT}
           allTo={MUTES_PATH}

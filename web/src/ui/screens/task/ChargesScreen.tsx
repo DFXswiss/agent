@@ -5,7 +5,7 @@
 // pages of 100 as well; the names are sealed for the hub, so the search by name reads the further pages by itself. A
 // failed read of a further page is said above the list with "Read again", a failed first read instead of the list.
 import { useCallback, useState } from 'react';
-import { loadTaskChargesPage, loadTaskChargesPeople } from '../../../core/billing/billing';
+import { loadTaskChargesPage, loadTaskChargesPeople, type SessionCharges } from '../../../core/billing/billing';
 import type { TaskRow } from '../../../core/store/slices/tasks';
 import { FullListPage } from '../../calm/FullListPage';
 import { useI18n } from '../../i18n';
@@ -16,8 +16,12 @@ import { sameValue } from '../members/lists';
 import { PagedNotes } from '../members/PagedNotes';
 import { type PagedList, usePagedList } from '../members/usePagedList';
 import { useTaskWords } from './work/parts';
+import { useListSorts } from './work/sorts';
 import { FailedRead, TaskOfPage } from './work/TaskOfPage';
 import '../../../core/i18n/lazy/watching';
+
+const NO_SESSIONS: readonly SessionCharges[] = [];
+const NO_PEOPLE: readonly PersonUsage[] = [];
 
 /** The way back to the tab of the task that shows the first ten. */
 function useBack(row: TaskRow) {
@@ -76,12 +80,18 @@ function SessionsPage({ row }: { readonly row: TaskRow }) {
     [app, row.task_id],
   );
   const list = usePagedList(read, sessionKey, round);
+  const rows = list.rows ?? NO_SESSIONS;
+  const sorts = useListSorts(rows, sessionKey, { given: 'newest', back: true }, list.paging);
   return (
     <FullListPage
       title={t('billing.task.sessions.page', { task })}
       back={back}
+      searchLabel={t('billing.task.sessions.search')}
+      searchPlaceholder={t('billing.task.sessions.search')}
+      text={sessionKey}
+      sorts={sorts}
       listId="task.charges"
-      items={list.rows ?? []}
+      items={rows}
       getKey={sessionKey}
       Row={SessionRow}
       same={sameValue}
@@ -113,19 +123,28 @@ function PeoplePage({ row }: { readonly row: TaskRow }) {
     [app, row.org_id, row.task_id],
   );
   const list = usePagedList(read, personKey, round);
+  const rows = list.rows ?? NO_PEOPLE;
+  const name = (item: PersonUsage): string => label(item.row.userId);
+  const sorts = useListSorts(
+    rows,
+    personKey,
+    { given: { label: t('billing.task.people.sort.amount') }, name },
+    list.paging,
+  );
   return (
     <FullListPage<PersonUsage>
       title={t('billing.task.people.page', { task })}
       back={back}
       searchLabel={t('billing.task.people.search')}
       searchPlaceholder={t('billing.task.people.search')}
+      sorts={sorts}
       listId="task.charges.people"
-      items={list.rows ?? []}
+      items={rows}
       getKey={personKey}
       Row={PersonUsageRow}
       same={sameValue}
       rowAttributes={personAttributes}
-      text={(item) => label(item.row.userId)}
+      text={name}
       ready={list.rows !== null}
       hasMore={list.more}
       loading={list.paging.loading}

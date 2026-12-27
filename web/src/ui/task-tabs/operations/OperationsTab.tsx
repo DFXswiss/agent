@@ -28,6 +28,7 @@ import {
   loadOperations,
   OPERATIONS_FIRST,
   pullOperationEvents,
+  OPERATIONS_COUNTED,
 } from '../../../core/operations/load';
 import {
   type OperationView,
@@ -442,6 +443,7 @@ export function OperationsTab({ orgId, taskId }: TaskTabProps) {
         <div className="px-4 pb-4">
           <Overview
             total={total}
+            bound={OPERATIONS_COUNTED}
             more={list.more}
             limit={OPERATIONS_FIRST}
             allTo={`/o/${encodeURIComponent(orgId)}/t/${encodeURIComponent(taskId)}/operations`}

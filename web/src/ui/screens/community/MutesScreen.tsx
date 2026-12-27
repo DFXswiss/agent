@@ -15,11 +15,13 @@ import { useAppEnv } from '../../shell/context';
 import { loginTarget } from '../../shell/guard';
 import { sameValue } from '../members/lists';
 import { usePagedList } from '../members/usePagedList';
+import { useListSorts } from '../task/work/sorts';
 import { FailedRead } from '../task/work/TaskOfPage';
 import { useCommunity } from './CommunityScreen';
 import { type MuteItem, muteKey, MuteRow, useMuteItems } from './MutedUsers';
 
 const muteId = (mute: Mute): string => mute.user;
+const muteName = (item: MuteItem): string => item.name ?? '';
 const attributes = (): RowAttributes => ({ 'data-testid': 'community.mutes.item' });
 const NONE: readonly Mute[] = [];
 
@@ -37,12 +39,17 @@ function MutesPage() {
   );
   const list = usePagedList(read, muteId, round);
   const { items, code } = useMuteItems(engine, list.rows ?? NONE, again);
+  const sorts = useListSorts(items, muteKey, { given: 'newest', back: true, name: muteName }, list.paging);
   const failedFirst = list.rows === null && list.code !== null;
   const failedLater = !failedFirst && list.code !== null;
   return (
     <FullListPage<MuteItem>
       title={t('community.mutes.title')}
       back={{ to: '/community', label: t('community.mutes.back') }}
+      searchLabel={t('community.mutes.search')}
+      searchPlaceholder={t('community.mutes.search')}
+      text={muteName}
+      sorts={sorts}
       listId="community.mutes"
       items={items}
       getKey={muteKey}

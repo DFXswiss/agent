@@ -23,14 +23,15 @@ export const PAGE_LIMIT = 50;
 export const OPERATIONS_FIRST = 10;
 export const OPERATIONS_READ = 100;
 /** The hub counts a task's operations up to here; a higher number says "more than that". */
-const COUNTED = 10_000;
+export const OPERATIONS_COUNTED = 10_000;
 
 /** One page of a task's operations as the hub answers it. */
 export interface OperationsPage {
   readonly rows: readonly OperationRow[];
   /** The cursor of the next page, null at the end. */
   readonly next: string | null;
-  /** All operations of the task; null when the hub names no number or more than it counts. */
+  /** All operations of the task; null when the hub names no number; above `OPERATIONS_COUNTED` it says
+   *  "more than" that bound. */
   readonly total: number | null;
 }
 
@@ -58,7 +59,7 @@ export async function loadOperations(
   const rows = body.operations.filter((row) => row.task_id === task);
   if (context.store.generation === generation) putOperations(context.store, rows);
   const total = body.total as number | undefined;
-  return { rows, next: body.next_before, total: total === undefined || total > COUNTED ? null : total };
+  return { rows, next: body.next_before, total: total ?? null };
 }
 
 const shared = new WeakMap<object, Map<string, Promise<unknown>>>();

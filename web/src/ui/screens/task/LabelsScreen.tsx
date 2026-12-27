@@ -9,6 +9,7 @@ import { useI18n } from '../../i18n';
 import type { RowProps } from '../../lists/WindowedList';
 import { labelText, useLabels, useTaskFieldSet } from '../tasks/fieldkit';
 import { useTaskWords } from './work/parts';
+import { useListSorts } from './work/sorts';
 import { FailedRead, TaskOfPage } from './work/TaskOfPage';
 import '../../../core/i18n/lazy/ticketing';
 import '../../../core/i18n/lazy/watching';
@@ -45,6 +46,10 @@ function LabelsPage({ row, again }: { readonly row: TaskRow; readonly again: () 
       })),
     [set, labels, t],
   );
+  const sorts = useListSorts(lines, lineKey, {
+    given: { label: t('watching.page.sort.task') },
+    name: (line) => line.name,
+  });
   const failed = code !== null && code !== 'fields_locked' ? code : null;
   return (
     <FullListPage<LabelLine>
@@ -55,6 +60,7 @@ function LabelsPage({ row, again }: { readonly row: TaskRow; readonly again: () 
       }}
       searchLabel={t('ticketing.labels.search')}
       searchPlaceholder={t('ticketing.labels.search')}
+      sorts={sorts}
       listId="task.labels"
       items={lines}
       getKey={lineKey}

@@ -27,7 +27,7 @@ import { parseTime } from '../../../core/encoding/time';
 import { formatDuration } from '../../../core/monitoring/units';
 import { runtimeRuns, runtimeSeconds } from '../../../core/sessions/runtime';
 import { nodeFacts, nodeHandle, selectSessionIndex, sessionMeta, type SessionNode } from '../../../core/sessions/tree';
-import { loadTaskSessions, SESSIONS_FIRST } from '../../../core/tasks/sessions';
+import { loadTaskSessions, SESSIONS_FIRST, TASK_SESSIONS_COUNTED } from '../../../core/tasks/sessions';
 import type { SessionEntry, SessionRow, TaskRow, TasksState } from '../../../core/store/slices/tasks';
 import type { SessionUsage } from '../../../core/store/slices/usage';
 import type { StoreState } from '../../../core/store/store';
@@ -573,6 +573,7 @@ export function SessionsTab({ orgId, taskId }: TaskTabProps) {
           <div className="px-4 pb-4">
             <Overview
               total={total}
+              bound={TASK_SESSIONS_COUNTED}
               more={list.more}
               limit={SESSIONS_FIRST}
               allTo={sessionsPath(orgId, taskId)}

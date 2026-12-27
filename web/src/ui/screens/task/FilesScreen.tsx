@@ -12,14 +12,19 @@ import { FileChange } from '../../chat-items/file/FileChange';
 import { fileKey } from '../../chat-items/files';
 import { useI18n } from '../../i18n';
 import type { RowProps } from '../../lists/WindowedList';
+import { isRecord } from '../../../core/registry';
 import { useAppEnv } from '../../shell/context';
 import { usePagedList } from '../members/usePagedList';
 import { useTaskWords } from './work/parts';
+import { useListSorts } from './work/sorts';
 import { FailedRead, TaskOfPage } from './work/TaskOfPage';
 import '../../../core/i18n/lazy/chat-list';
 import '../../../core/i18n/lazy/watching';
 
 const NONE: readonly TimelineItem[] = [];
+
+/** The path of a changed file, empty for a change that could not be read. */
+const filePath = ({ body }: TimelineItem): string => (isRecord(body) && typeof body.path === 'string' ? body.path : '');
 
 function FileRow({ item }: RowProps<TimelineItem>) {
   const { t } = useI18n();
@@ -49,6 +54,13 @@ function FilesPage({ row, session }: { readonly row: TaskRow; readonly session: 
     [app, org, wg, session, from, to],
   );
   const list = usePagedList(read, fileKey, round);
+  const rows = list.rows ?? NONE;
+  const sorts = useListSorts(
+    rows,
+    fileKey,
+    { given: 'newest', back: true, name: filePath, nameLabel: t('chat-list.files.sort.path') },
+    list.paging,
+  );
   const failedFirst = list.rows === null && list.code !== null;
   return (
     <FullListPage<TimelineItem>
@@ -57,8 +69,12 @@ function FilesPage({ row, session }: { readonly row: TaskRow; readonly session: 
         to: `/o/${encodeURIComponent(org)}/t/${encodeURIComponent(row.task_id)}?tab=chat`,
         label: t('watching.page.back'),
       }}
+      searchLabel={t('chat-list.files.search')}
+      searchPlaceholder={t('chat-list.files.search')}
+      text={filePath}
+      sorts={sorts}
       listId="chat.files"
-      items={list.rows ?? NONE}
+      items={rows}
       getKey={fileKey}
       Row={FileRow}
       ready={list.rows !== null}

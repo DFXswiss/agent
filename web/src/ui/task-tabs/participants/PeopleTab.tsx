@@ -6,7 +6,7 @@
 // (`screens/task/PeopleScreen.tsx`), which shows the same rows. The names come from the member directory (`usePeople`,
 // "you" for oneself). The consumption per person is the tab "Costs" (rule E-61).
 import { useCallback, useState } from 'react';
-import type { ListPage } from '../../../core/org/pages';
+import { COUNTED_MAX, type ListPage } from '../../../core/org/pages';
 import { loadTaskPeople, type TaskPerson } from '../../../core/tasks/task-people';
 import { Card } from '../../calm/Card';
 import { Overview, OVERVIEW_LIMIT, OverviewList } from '../../calm/Overview';
@@ -116,6 +116,7 @@ export function PeopleTab({ orgId, taskId }: TaskTabProps) {
             )}
             <Overview
               total={total}
+              bound={COUNTED_MAX}
               more={list.more}
               limit={OVERVIEW_LIMIT}
               allTo={`/o/${encodeURIComponent(orgId)}/t/${encodeURIComponent(taskId)}/people`}

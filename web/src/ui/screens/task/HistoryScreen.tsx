@@ -19,6 +19,7 @@ import {
   useTaskHistory,
 } from '../../task-tabs/history/HistoryTab';
 import { useTaskWords } from './work/parts';
+import { useListSorts } from './work/sorts';
 import { TaskOfPage } from './work/TaskOfPage';
 import '../../../core/i18n/lazy/watching';
 
@@ -27,6 +28,7 @@ function HistoryPage({ row }: { readonly row: TaskRow }) {
   const task = useTaskWords(row);
   const history = useTaskHistory(row.org_id, row.task_id, LIMIT);
   const { list } = history;
+  const sorts = useListSorts(history.items, historyItemKey, { given: 'newest', back: true }, list.paging);
   return (
     <FullListPage<HistoryItem>
       title={t('ticketing.history.page.title', { task })}
@@ -36,6 +38,7 @@ function HistoryPage({ row }: { readonly row: TaskRow }) {
       }}
       searchLabel={t('ticketing.history.page.search')}
       searchPlaceholder={t('ticketing.history.page.search')}
+      sorts={sorts}
       listId="task.history"
       items={history.items}
       getKey={historyItemKey}

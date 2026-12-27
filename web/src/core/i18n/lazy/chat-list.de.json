@@ -5,6 +5,8 @@
   "files.hide": "Dateien ausblenden",
   "files.label": "Geänderte Dateien",
   "files.page": "Geänderte Dateien von {task}",
+  "files.search": "Nach Pfad suchen",
+  "files.sort.path": "Nach Pfad",
   "files.loading": "Die Dateien werden geladen …",
   "files.empty": "Keine Datei wurde geändert.",
   "files.failed": "Die Dateien konnten nicht geladen werden: {reason}",

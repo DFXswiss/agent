@@ -208,12 +208,12 @@ describe('loaders', () => {
     });
   });
 
-  it('names no number the hub did not count to its end', async () => {
+  it('keeps the number that says "more than the hub counts", and none for what is no number', async () => {
     const t = await credWorld();
     const answer = { sessions: [], total_micro_usd: 1, next_before: null };
     for (const [total, named] of [
       [10_000, 10_000],
-      [10_001, null],
+      [10_001, 10_001],
       [-1, null],
       ['7', null],
     ]) {

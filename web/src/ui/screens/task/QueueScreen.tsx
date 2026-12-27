@@ -25,6 +25,7 @@ import {
 import { usePagedList } from '../members/usePagedList';
 import { useOrgView } from '../tasks/hooks';
 import { useTaskWords } from './work/parts';
+import { useListSorts } from './work/sorts';
 import { FailedRead, TaskOfPage } from './work/TaskOfPage';
 import '../../../core/i18n/lazy/queue';
 import '../../../core/i18n/lazy/watching';
@@ -61,6 +62,13 @@ function QueuePage({ row }: { readonly row: TaskRow }) {
   const list = usePagedList(read, promptKey, round);
   const actions = useQueueActions(row, writer, undefined, again);
   const said = useSender(row.org_id);
+  const rows = list.rows ?? NO_PROMPTS;
+  const sorts = useListSorts(
+    rows,
+    promptKey,
+    { given: { label: t('queue.page.sort.next') }, back: { label: t('queue.page.sort.last') } },
+    list.paging,
+  );
   const failedFirst = list.rows === null && list.code !== null;
   return (
     <QueueContext.Provider value={actions}>
@@ -73,7 +81,8 @@ function QueuePage({ row }: { readonly row: TaskRow }) {
         searchLabel={t('queue.page.search')}
         searchPlaceholder={t('queue.page.search')}
         listId="task.queue"
-        items={list.rows ?? NO_PROMPTS}
+        sorts={sorts}
+        items={rows}
         getKey={promptKey}
         Row={QueueRow}
         rowAttributes={promptAttributes}

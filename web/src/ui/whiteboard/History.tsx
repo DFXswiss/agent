@@ -7,6 +7,7 @@
 // the history (`VersionsPage.tsx`), which reads every version while it is scrolled. A diff needs the version right
 // before: where that one is not read yet, the row says so instead of comparing with an older one.
 import { createContext, useContext, useEffect, useMemo, useState } from 'react';
+import { COUNTED_MAX } from '../../core/org/pages';
 import type { Load } from '../../core/store/slices/whiteboards';
 import { BOARD_FIRST, loadHistory } from '../../core/whiteboards/actions';
 import { type BoardLocation, versionsPath } from '../../core/whiteboards/location';
@@ -19,7 +20,7 @@ import { useAppEnv } from '../shell/context';
 import { LineDiff } from './LineDiff';
 import { Time } from './Time';
 
-const ACTION: Readonly<Record<string, string>> = {
+export const ACTION: Readonly<Record<string, string>> = {
   'whiteboard.entry': 'whiteboard.history.created',
   'whiteboard.edit': 'whiteboard.history.edited',
   'whiteboard.delete': 'whiteboard.history.deleted',
@@ -143,6 +144,7 @@ export function History({ location, entry, name, onClose }: HistoryProps) {
       <NameContext.Provider value={name}>
         <Overview
           total={load?.total ?? null}
+          bound={COUNTED_MAX}
           more={items.length > BOARD_FIRST || (load !== null && load.next !== null)}
           allTo={versionsPath(location, entry.id)}
           testId="whiteboard.history.overview"

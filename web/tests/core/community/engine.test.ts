@@ -874,13 +874,13 @@ describe('read position, deletion and moderation', () => {
     expect(await mutes()).toEqual([]);
     hub.moderators.delete(c.id);
     expect(await mutes()).toEqual([{ user: solo.id, mutedAt: T0 }]);
-    // page by page with the hub's number; above the bound of its count there is no number
+    // page by page with the hub's number; above the bound of its count the number says "more"
     await A.engine.setMuted(b.id, true);
     const first = await A.engine.mutes(1);
     expect(first).toMatchObject({ total: 2, nextBefore: '1' });
     expect(await A.engine.mutes(1, first.nextBefore)).toMatchObject({ total: 2, nextBefore: null });
     hub.answer.set('GET /v1/community/mutes', (answer) => ({ ...(answer as object), total: 1_001 }));
-    expect((await A.engine.mutes(1)).total).toBeNull();
+    expect((await A.engine.mutes(1)).total).toBe(1_001);
     hub.answer.clear();
     await A.engine.setMuted(b.id, false);
     await A.engine.setMuted(c.id, false);

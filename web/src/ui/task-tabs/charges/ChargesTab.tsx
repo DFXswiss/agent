@@ -15,6 +15,7 @@ import {
   type PersonConsumption,
   type SessionCharges,
 } from '../../../core/billing/billing';
+import { COUNTED_MAX } from '../../../core/org/pages';
 import type { TaskTabProps } from '../../registries/task-tabs';
 import { useI18n } from '../../i18n';
 import type { RowProps } from '../../lists/WindowedList';
@@ -110,6 +111,7 @@ export function ChargesTab({ orgId, taskId }: TaskTabProps) {
           <PagedNotes list={list} note="billing.task.truncated" testId="charges" />
           <Overview
             total={counts.sessions}
+            bound={COUNTED_MAX}
             more={list.more || rows.length > OVERVIEW_LIMIT}
             allTo={pages}
             testId="charges.sessions.overview"
@@ -135,6 +137,7 @@ export function ChargesTab({ orgId, taskId }: TaskTabProps) {
             ) : (
               <Overview
                 total={counts.people}
+                bound={COUNTED_MAX}
                 more={people.length > OVERVIEW_LIMIT}
                 allTo={`${pages}/people`}
                 testId="charges.people.overview"

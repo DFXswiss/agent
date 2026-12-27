@@ -754,7 +754,7 @@ describe('Operations tab under volume', () => {
     expect(t.client.of(`GET /v1/tasks/${TASK}/operations`)).toHaveLength(2);
   });
 
-  it('names no number when the hub counts no further', async () => {
+  it('says "more than" the number the hub counts to', async () => {
     await page('?tab=operations', (w) =>
       w.client.on(`GET /v1/tasks/${TASK}/operations`, () => ({
         operations: [row(w)],
@@ -762,7 +762,7 @@ describe('Operations tab under volume', () => {
         total: 10_001,
       })),
     );
-    expect((await screen.findByTestId('operations.overview.show-all')).textContent).toBe('Show all');
+    expect((await screen.findByTestId('operations.overview.show-all')).textContent).toBe('Show all, more than 10,000');
   });
 
   it('clips a large result in the detail and offers "Show more" and "Download"', async () => {

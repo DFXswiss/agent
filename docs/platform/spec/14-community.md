@@ -270,7 +270,7 @@ Frame (`03-api.md` §5):
   a moderator - each confirmed; no menu without actions.
   A moderator sees the list of muted users (with the last known
   name and mark, else the mark) and can unmute.
-  The dialog reads and shows the newest ten (`limit=10`); with more, "Show all {n}" with the hub's `total` leads to their list page `/community/mutes`, which reads 100 at a time while it is scrolled (`06-web.md` §12.3c C5).
+  The dialog reads and shows the newest ten (`limit=10`); with more, "Show all {n}" with the hub's `total` leads to their list page `/community/mutes`, which reads 100 at a time while it is scrolled (`06-web.md` §12.3c C5), with a search over the names and the orders newest first, oldest first and by name; above 1,000 the link says "Show all, more than 1,000".
 - Background job `community`: join, bootstrap, request and open the key, serve requests (§4.2), the hub's unread
   count.
 - Settings section "Account" shows the user ID with a copy button (needed by the operator to grant the moderator role).

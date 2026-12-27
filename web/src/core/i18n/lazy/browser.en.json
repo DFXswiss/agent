@@ -60,6 +60,7 @@
   "record.failed": "The record could not be loaded: {reason}. It is tried again.",
   "record.loading": "Loading the record…",
   "record.page.title": "Action record of {task}",
+  "record.page.search": "Search the action record",
   "record.page.back": "Back to the session",
   "record.ok": "Done",
   "record.error": "Failed: {error}",

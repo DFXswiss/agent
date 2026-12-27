@@ -6,7 +6,7 @@
 // are read as well (at most 8 at a time), so the search covers what each row says. A failed read of a further page is
 // said above the list with "Read again", a failed first read instead of the list. "Add link" stays on the task page.
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { SEARCH_KEY } from '../../../core/calm/query';
+import { SEARCH_KEY, SORT_KEY } from '../../../core/calm/query';
 import { refuse } from '../../../core/org/batch';
 import type { ListPage } from '../../../core/org/pages';
 import { selectTaskRows } from '../../../core/attention/view';
@@ -31,6 +31,7 @@ import {
   useTaskNames,
 } from './TaskLinks';
 import { useTaskWords } from './work/parts';
+import { useListSorts } from './work/sorts';
 import { FailedRead, TaskOfPage } from './work/TaskOfPage';
 import '../../../core/i18n/lazy/ticketing';
 import '../../../core/i18n/lazy/watching';
@@ -59,7 +60,9 @@ function LinksPage({ row }: { readonly row: TaskRow }) {
   useLinkTitles(links);
   const { removing, code, remove } = useRemoveLink(row.task_id, again);
   const [query] = useQueryParam(SEARCH_KEY);
-  const searching = query.trim() !== '';
+  const [sort] = useQueryParam(SORT_KEY);
+  // the search and the order by name need the title of every link
+  const searching = query.trim() !== '' || sort === 'name';
   useEffect(() => {
     if (searching) for (const link of links) void readLinkedTask(app, otherTask(link));
   }, [app, searching, links]);
@@ -77,6 +80,11 @@ function LinksPage({ row }: { readonly row: TaskRow }) {
     removing,
     onRemove: (id) => void remove(id),
   }));
+  const titleOf = ({ link }: LinkItem): string => {
+    const other = named.get(otherTask(link));
+    return other === undefined ? '' : name(other);
+  };
+  const sorts = useListSorts(items, linkKey, { given: 'newest', back: true, name: titleOf }, list.paging);
   const failedFirst = list.rows === null && list.code !== null;
   const retry = list.paging.failed ? list.paging.loadMore : again;
   return (
@@ -88,6 +96,7 @@ function LinksPage({ row }: { readonly row: TaskRow }) {
       }}
       searchLabel={t('ticketing.links.page.search')}
       searchPlaceholder={t('ticketing.links.page.search')}
+      sorts={sorts}
       listId="task.links"
       items={items}
       getKey={linkKey}

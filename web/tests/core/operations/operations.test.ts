@@ -159,9 +159,9 @@ describe('loading', () => {
     }));
     expect(await loadOperations(t.context, TASK)).toMatchObject({ next: 'cursor', total: 7 });
     expect(Object.keys(t.store.getState().operations.rows)).toEqual([OP]);
-    // past the bound of its count the hub's number says "more than that": no number
+    // past the bound of its count the hub's number says "more than that": the link says it
     const last = await loadOperations(t.context, TASK, 10, 'cursor');
-    expect(last).toMatchObject({ next: null, total: null });
+    expect(last).toMatchObject({ next: null, total: 10_001 });
     expect(last.rows.map((item) => item.operation_id)).toEqual([OP]);
     expect(t.client.calls.at(-1)!.target).toBe(`/v1/tasks/${TASK}/operations?limit=10&before=cursor`);
     for (const bad of [

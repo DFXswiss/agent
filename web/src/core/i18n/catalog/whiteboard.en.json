@@ -30,6 +30,7 @@
   "item.missing": "This entry is not available.",
   "history": "History",
   "history.title": "History of the entry",
+  "history.search": "Search by author or text",
   "history.back": "Back to the whiteboard",
   "history.failed": "The versions could not be read: {reason}",
   "history.created": "Created",

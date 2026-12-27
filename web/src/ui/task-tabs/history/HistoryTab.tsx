@@ -15,7 +15,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { TimeLabel } from '../../calm/TimeLabel';
 import { AGENT, DEVICE } from '../../../core/log/state';
-import { countedTotal } from '../../../core/org/pages';
+import { COUNTED_MAX, countedTotal } from '../../../core/org/pages';
 import type { FieldDef } from '../../../core/tasks/fields';
 import {
   type HistoryChange,
@@ -103,7 +103,8 @@ function useRuleNamesOf(org: string, entries: readonly HistoryEntry[]): (rule: s
 export interface TaskHistory {
   /** The pages of the hub read so far. */
   readonly list: PagedList<HistoryRecord>;
-  /** The number of all entries the hub named with the newest page; null: not known, or more than it counts. */
+  /** The number of all entries the hub named with the newest page; null: not known; above `COUNTED_MAX` it says
+   *  "more than" that bound. */
   readonly total: number | null;
   /** The entries read, the newest first, with their texts. */
   readonly items: readonly HistoryItem[];
@@ -318,7 +319,7 @@ export function HistoryTab({ orgId, taskId }: TaskTabProps) {
         {items.length === 0 ? (
           <HistoryState history={history} />
         ) : (
-          <Overview total={total} more={list.more} allTo={page} testId="task.history.overview">
+          <Overview total={total} bound={COUNTED_MAX} more={list.more} allTo={page} testId="task.history.overview">
             <div className="-mx-4">
               <HistoryHead />
               <OverviewList

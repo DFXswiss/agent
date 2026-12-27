@@ -28,6 +28,7 @@ import {
   type MachineItem,
   machineItems,
   MachineNotes,
+  roleName,
   type SessionItem,
   SessionText,
   useConsumption,
@@ -37,6 +38,7 @@ import {
 import { sameValue } from '../members/lists';
 import { type PagedList, usePagedList } from '../members/usePagedList';
 import { useTaskWords } from './work/parts';
+import { useListSorts } from './work/sorts';
 import { FailedRead, TaskOfPage } from './work/TaskOfPage';
 
 const sessionKey = (row: SessionRow): string => row.sessionId;
@@ -132,11 +134,24 @@ function SessionsPage({ row }: { readonly row: TaskRow }) {
     () => rows.map((session): SessionItem => ({ kind: 'session', row: session, name, now })),
     [rows, name, now],
   );
+  const sorts = useListSorts(items, itemKey, { given: 'newest', back: true }, list.paging);
+  // the search covers what the row says of the session: its role, its ID, its model and its state
+  const text = ({ row: session }: SessionItem): string =>
+    [
+      roleName(t, session),
+      session.sessionId,
+      session.modelId ?? t('consumption.model.none'),
+      t(`task.state.${session.state}`),
+    ].join(' ');
   const testId = 'task.consumption.sessions.page';
   return (
     <FullListPage<SessionItem>
       title={t('consumption.sessions.page', { task })}
       back={back}
+      searchLabel={t('consumption.sessions.search')}
+      searchPlaceholder={t('consumption.sessions.search')}
+      text={text}
+      sorts={sorts}
       listId="task.consumption.sessions"
       items={items}
       getKey={itemKey}
@@ -180,6 +195,11 @@ function MachinesPage({ row }: { readonly row: TaskRow }) {
     const shown = list.more && last !== undefined ? testRuns.filter((run) => run.requestedAt >= last.lastAt) : testRuns;
     return machineItems(vms, shown, now);
   }, [vms, testRuns, list.more, now]);
+  const sorts = useListSorts<MachineItem>(items, itemKey, { given: 'newest', back: true }, list.paging);
+  const text = (item: MachineItem): string =>
+    item.kind === 'test'
+      ? `${item.row.runId} ${t(`consumption.result.${item.row.result}`)}`
+      : `${item.row.workvmId} ${item.row.sessionId}`;
   const testId = 'task.consumption.machines.page';
   const notes: ReactNode[] = [];
   if (machines.known !== true)
@@ -195,6 +215,10 @@ function MachinesPage({ row }: { readonly row: TaskRow }) {
     <FullListPage<MachineItem>
       title={t('consumption.machines.page', { task })}
       back={back}
+      searchLabel={t('consumption.machines.search')}
+      searchPlaceholder={t('consumption.machines.search')}
+      text={text}
+      sorts={sorts}
       listId="task.consumption"
       items={items}
       getKey={itemKey}

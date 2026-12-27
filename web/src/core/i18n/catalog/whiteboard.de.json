@@ -30,6 +30,7 @@
   "item.missing": "Dieser Eintrag ist nicht verfügbar.",
   "history": "Historie",
   "history.title": "Historie des Eintrags",
+  "history.search": "Nach Person oder Text suchen",
   "history.back": "Zurück zum Whiteboard",
   "history.failed": "Die Versionen konnten nicht gelesen werden: {reason}",
   "history.created": "Erstellt",

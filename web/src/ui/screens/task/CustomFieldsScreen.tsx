@@ -12,6 +12,7 @@ import { useOrgView } from '../tasks/hooks';
 import { valueText } from '../tasks/fieldkit';
 import { type CustomLine, CustomFieldLine, useCustomLines } from './TaskCustomFields';
 import { useTaskWords } from './work/parts';
+import { useListSorts } from './work/sorts';
 import { FailedRead, TaskOfPage } from './work/TaskOfPage';
 import '../../../core/i18n/lazy/ticketing';
 import '../../../core/i18n/lazy/watching';
@@ -39,6 +40,10 @@ function FieldsPage({ row, again }: { readonly row: TaskRow; readonly again: () 
   const { state, userId } = useOrgView(row.org_id);
   const writer = state !== null && userId !== null && state.canWriteWg(userId, row.wg_id);
   const { topic, lines, known, locked, code } = useCustomLines(row);
+  const sorts = useListSorts(lines, lineKey, {
+    given: { label: t('watching.page.sort.task') },
+    name: (line) => line.def?.name ?? '',
+  });
   const context = useMemo(() => ({ row, writer }), [row, writer]);
   return (
     <LineContext.Provider value={context}>
@@ -50,6 +55,7 @@ function FieldsPage({ row, again }: { readonly row: TaskRow; readonly again: () 
         }}
         searchLabel={t('ticketing.custom.search')}
         searchPlaceholder={t('ticketing.custom.search')}
+        sorts={sorts}
         listId="task.custom-fields"
         items={lines}
         getKey={lineKey}

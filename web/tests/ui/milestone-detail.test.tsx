@@ -580,6 +580,28 @@ describe('the full lists of a milestone', () => {
     expect(screen.getByTestId('milestone.link-task')).toBeInTheDocument();
   });
 
+  it('finds a task by its title and orders the tasks by the time they were added and by title', async () => {
+    const t = await milestoneWorld();
+    putTasks(t.store, [taskRow(t, { task_id: TASK }) as TaskRow, taskRow(t, { task_id: TASK2 }) as TaskRow]);
+    const second = title(t, TASK2, 'Alpha');
+    putEvents(t.store, t.wg, [
+      title(t, TASK, 'Beta'),
+      { ...second, scopeSeq: 2, header: { ...second.header!, id: 'title-2' } },
+    ]);
+    const tasks = [taskLink(t), { ...taskLink(t), id: LINK2, task_id: TASK2 }];
+    await page(t, { ...(await showAnswer(t)), tasks }, `/o/${t.org}/milestones/${M1}/tasks`, 'milestone.task');
+    const shown = () => screen.getAllByTestId('milestone.task').map((row) => row.dataset.task);
+    expect(shown()).toEqual([TASK, TASK2]);
+    expect(screen.getByTestId('milestone.tasks.page.sort')).toBeInTheDocument();
+    for (const sort of ['reverse', 'name']) {
+      cleanup();
+      open(t, `/o/${t.org}/milestones/${M1}/tasks?sort=${sort}`);
+      await waitFor(() => expect(shown()).toEqual([TASK2, TASK]));
+    }
+    fireEvent.change(screen.getByTestId('calm.filter.search'), { target: { value: 'beta' } });
+    await waitFor(() => expect(shown()).toEqual([TASK]));
+  });
+
   it('lists the checklist with its search and the form to add an item', async () => {
     const t = await milestoneWorld();
     await page(t, await showAnswer(t), `/o/${t.org}/milestones/${M1}/items`, 'milestone.checklist-item');
@@ -587,6 +609,7 @@ describe('the full lists of a milestone', () => {
     expect(screen.getByTestId('milestone.add-item')).toBeInTheDocument();
     fireEvent.change(screen.getByTestId('calm.filter.search'), { target: { value: 'team' } });
     expect(screen.getAllByTestId('milestone.checklist-item').map((row) => row.dataset.item)).toEqual([ITEM2]);
+    expect(screen.getByTestId('milestone.items.page.sort')).toBeInTheDocument();
   });
 
   it('finds no item by a text this browser cannot open', async () => {

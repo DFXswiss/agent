@@ -28,6 +28,7 @@ import {
   useSessionRows,
 } from '../../task-tabs/sessions/SessionsTab';
 import { useTaskWords } from './work/parts';
+import { useListSorts } from './work/sorts';
 import { FailedRead, TaskOfPage } from './work/TaskOfPage';
 import '../../../core/i18n/lazy/watching';
 
@@ -87,6 +88,7 @@ function SessionsPage({ row }: { readonly row: TaskRow }) {
   const own = `/o/${encodeURIComponent(row.org_id)}`;
   const { rows, sheet } = useSessionRows(items);
   const { list, again } = live;
+  const sorts = useListSorts(items, sessionKey, { given: 'newest', back: true }, list.paging);
   const failedFirst = list.rows === null && list.code !== null;
   return (
     <RowsContext.Provider value={rows}>
@@ -99,6 +101,7 @@ function SessionsPage({ row }: { readonly row: TaskRow }) {
         }
         searchLabel={t('task.sessions.page.search')}
         searchPlaceholder={t('task.sessions.page.search')}
+        sorts={sorts}
         listId="task.sessions"
         items={items}
         getKey={sessionKey}

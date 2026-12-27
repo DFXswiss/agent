@@ -92,6 +92,24 @@ describe('the full list of the sessions of a task', () => {
     expect(screen.getByTestId('task.sessions.page.back')).toHaveAttribute('href', `/o/${t.org}/s/s-0?tab=children`);
   });
 
+  it('orders by the start both ways and reads every page for the other way', async () => {
+    const t = await world();
+    t.client.on(SESSIONS, (_body, target) =>
+      target.includes('before=')
+        ? { sessions: [listed(t, 0, 2)], next_before: null, total: 3 }
+        : { sessions: [listed(t, 2), listed(t, 1)], next_before: 'c1', total: 3 },
+    );
+    show(t, '?sort=oldest');
+    await waitFor(() =>
+      expect(screen.getAllByTestId('sessions.link').map((link) => link.getAttribute('href')!.split('/s/')[1])).toEqual([
+        's-0',
+        's-1',
+        's-2',
+      ]),
+    );
+    expect(t.client.of(SESSIONS)).toHaveLength(2);
+  });
+
   it('says a failed first read instead of the list, then that there is none', async () => {
     const t = await world();
     let fail = true;

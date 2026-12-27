@@ -242,7 +242,7 @@ export function SessionText({ item }: { readonly item: SessionItem }) {
 }
 
 /** "Main session", "Subagent (level 2)". */
-function roleName(t: Translate, row: SessionRow): string {
+export function roleName(t: Translate, row: SessionRow): string {
   return row.role === 'main' ? t('consumption.role.main') : t('consumption.role.subagent', { depth: row.depth });
 }
 

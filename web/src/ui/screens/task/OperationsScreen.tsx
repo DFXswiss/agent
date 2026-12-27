@@ -20,6 +20,7 @@ import {
   useTaskOperations,
 } from '../../task-tabs/operations/OperationsTab';
 import { useTaskWords } from './work/parts';
+import { useListSorts } from './work/sorts';
 import { FailedRead, TaskOfPage } from './work/TaskOfPage';
 import '../../../core/i18n/lazy/operations';
 import '../../../core/i18n/lazy/watching';
@@ -63,6 +64,7 @@ function OperationsPage({ row }: { readonly row: TaskRow }) {
   const task = useTaskWords(row);
   const typeLabel = useTypeLabel();
   const { list, shown: views, again } = useTaskOperations(row.org_id, row.wg_id, row.task_id, OPERATIONS_READ);
+  const sorts = useListSorts(views, operationKey, { given: 'newest', back: true }, list.paging);
   const failedFirst = list.rows === null && list.code !== null;
   return (
     <>
@@ -74,6 +76,7 @@ function OperationsPage({ row }: { readonly row: TaskRow }) {
         }}
         searchLabel={t('operations.page.search')}
         searchPlaceholder={t('operations.page.search')}
+        sorts={sorts}
         listId="task.operations"
         items={views}
         getKey={operationKey}

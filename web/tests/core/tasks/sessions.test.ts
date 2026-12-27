@@ -25,8 +25,8 @@ describe('loadTaskSessions', () => {
     expect(first.rows.map((row) => row.session_id)).toEqual(['own']);
     expect(first.started.get('own')).toBe(3);
     expect(Object.keys(t.store.getState().tasks.sessions)).toEqual(['own']);
-    // past the bound of its count the hub's number says "more than that": no number
-    expect(await loadTaskSessions(t.context, TASK, 100, 'c1')).toMatchObject({ next: null, total: null });
+    // past the bound of its count the hub's number says "more than that": the link says it
+    expect(await loadTaskSessions(t.context, TASK, 100, 'c1')).toMatchObject({ next: null, total: 10_001 });
     expect(t.client.calls.at(-1)!.target).toBe(`/v1/tasks/${TASK}/sessions?limit=100&before=c1`);
   });
 

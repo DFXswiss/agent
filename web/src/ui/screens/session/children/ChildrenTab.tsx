@@ -8,7 +8,7 @@ import '../../../../core/i18n/lazy/children';
 import { Link } from 'react-router-dom';
 import { formatNumber } from '../../../../core/i18n';
 import type { SessionEntry } from '../../../../core/store/slices/tasks';
-import { SESSIONS_FIRST } from '../../../../core/tasks/sessions';
+import { SESSIONS_FIRST, TASK_SESSIONS_COUNTED } from '../../../../core/tasks/sessions';
 import { Overview, OverviewList } from '../../../calm/Overview';
 import { useI18n } from '../../../i18n';
 import type { RowProps } from '../../../lists/WindowedList';
@@ -86,6 +86,7 @@ export function ChildrenTab({ entry }: { readonly entry: SessionEntry }) {
       {items.length > 0 && (
         <Overview
           total={total}
+          bound={TASK_SESSIONS_COUNTED}
           more={list.more}
           limit={SESSIONS_FIRST}
           allTo={sessionsPath(org, task)}

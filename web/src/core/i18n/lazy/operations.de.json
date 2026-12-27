@@ -79,6 +79,8 @@
   "result.row": "{type} beendet: {state}",
   "result.page": "{type}: die ganze Liste, {task}",
   "result.search": "Liste durchsuchen",
+  "result.sort.given": "Reihenfolge des Ergebnisses",
+  "result.sort.reverse": "Umgekehrte Reihenfolge",
   "result.empty": "Diese Operation hat keine Liste geliefert.",
   "labels.all": "Alle Labels",
   "labels.all-named": "Alle Labels von #{number}",

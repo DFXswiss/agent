@@ -35,6 +35,7 @@
   "close": "Close",
   "mutes.open": "Muted users",
   "mutes.title": "Muted users",
+  "mutes.search": "Search by name",
   "mutes.loading": "Loading…",
   "mutes.empty": "Nobody is muted.",
   "mutes.since": "muted since {time}",

@@ -23,6 +23,8 @@
   "prompt.too_late": "Konnte nicht zurückgezogen werden: Sie hatte die KI bereits erreicht",
   "page.title": "Wartende Anweisungen von {task}",
   "page.search": "Wartende Anweisungen durchsuchen",
+  "page.sort.next": "Nächste Zustellung zuerst",
+  "page.sort.last": "Letzte Zustellung zuerst",
   "page.loading": "Wartende Anweisungen werden geladen …",
   "page.empty": "Keine Anweisung wartet.",
   "page.failed": "Die wartenden Anweisungen konnten nicht gelesen werden: {reason}"
