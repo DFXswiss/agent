@@ -811,7 +811,7 @@ DELETE /v1/orgs/{org}/agent-profiles/{name},2.7,2026-12-26T09:29:48.471Z,
 
 PUT /v1/orgs/{org}/agent-profiles/{name},2.2,2026-12-26T09:29:48.460Z,
 
-GET /v1/orgs/{org}/attention,10.2,2026-12-26T10:20:18.157Z,
+GET /v1/orgs/{org}/attention,9.8,2026-12-27T04:59:44.469Z,
 
 GET /v1/orgs/{org}/attention/summary,4.2,2026-12-26T11:01:32.871Z,
 
