@@ -265,7 +265,8 @@ describe('the test inventory', () => {
         },
       ],
     };
-    expect(testsOf(stopped)).toEqual([
+    // not by its name alone: `vitest list` takes `testsOf(stopped)` for a test called "stopped"
+    expect(testsOf({ ...stopped })).toEqual([
       { key: 'desktop › a.spec.ts:3:3 › group › one', ran: true, failed: false },
       { key: 'desktop › a.spec.ts:3:3 › group › two', ran: false, failed: false },
     ]);

@@ -22,7 +22,7 @@ constants (`agent_runner.vm.diskfit`).
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from enum import Enum
 from typing import Any, Final
@@ -411,23 +411,6 @@ class Reads:
             self._found.update(reservations(self._connection, missing, self.now))
             self._read.update(missing)
         return {device: self._found[device] for device in wanted if device in self._found}
-
-    def placed_image(self, device: str, disk_mib: int, memory_mib: int) -> None:
-        """Count a live image build the caller placed on `device` in its own transaction after this read, with the disk
-        and the RAM its placement recorded (`agent_hub.images.store.place_pass`, which ranks up to `PLACE_LIMIT` builds
-        under one hold of the placement lock with one `Reads`): a read again would find the build not started and so
-        count both whole (`IMAGE_RESERVED_SQL`), so the device's reservation is the one a read again would give,
-        without the statement. Nothing while the hub counts no image build (`occupancy.counting_images`, as the read)
-        or for a device not read."""
-        found = self._found.get(device)
-        if found is None or not occupancy.counting_images():
-            return
-        self._found[device] = replace(
-            found,
-            work_mib=found.work_mib + disk_mib,
-            image_mib=found.image_mib + disk_mib,
-            image_memory_mib=found.image_memory_mib + memory_mib,
-        )
 
 
 def _restarts(found: Iterable[str]) -> tuple[tuple[str, int, int], ...]:
