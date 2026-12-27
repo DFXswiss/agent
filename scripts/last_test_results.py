@@ -201,14 +201,16 @@ def junit(text: str, cores: str, root: Path) -> Cases:
         for case in suite.findall("testcase"):
             bad = case.find("failure") is not None or case.find("error") is not None
             result = "fail" if bad else "" if case.find("skipped") is not None else "pass"
-            run = ran(suite.get("timestamp", ""), float(case.get("time", "0")), cores, result)
+            seconds = float(case.get("time", "0"))
             classname, name = case.get("classname", ""), case.get("name", "")
             if not classname:
                 raise ReportError(f"{name}: not collected, so the report names no test")
             key = pytest_junit(classname, name, root)
-            # a failed test with an error in its teardown has two test cases
-            if key not in cases or result == "fail":
-                cases[key] = run
+            # a failed test with an error in its teardown has two test cases, the second with the teardown's time alone
+            if earlier := cases.get(key):
+                seconds += float(earlier.seconds)
+                result = "fail" if result == "fail" else earlier.result
+            cases[key] = ran(suite.get("timestamp", ""), seconds, cores, result)
     return some(cases)
 
 
