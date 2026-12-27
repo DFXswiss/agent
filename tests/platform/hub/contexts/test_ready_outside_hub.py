@@ -380,6 +380,30 @@ def test_a_refusal_of_the_writer_is_its_outcome(ops: Ops) -> None:
     assert marks(ops) == [(HEAD, OWN, "refused:not_found", True)]
 
 
+UNDECIDED = live.WriteRefused(live.SCOPE_UNKNOWN, unsent=True)
+"""The writer's refusal while GitHub's answer does not decide on the repository (ADR-2842): nothing was sent."""
+
+
+def test_a_ready_whose_repository_became_undecided_after_the_claim_waits_again(ops: Ops) -> None:
+    """Before, the row ended `refused:scope_unknown` and nobody marked the pull request ready."""
+    accepted(ops)
+    assert carried(ops, Lifecycle(error=UNDECIDED)) == {"deferred": 1}
+    assert marks(ops) == [(HEAD, OWN, None, True)]
+    assert carried(ops, Lifecycle()) == {"done": 1}
+
+
+def test_a_way_back_to_draft_that_was_not_sent_is_compared_with_the_next_read(ops: Ops) -> None:
+    class Halfway(Lifecycle):
+        def write(self, write: live.Write) -> str | None:
+            if write.kind != "ready":
+                raise UNDECIDED
+            return super().write(write)
+
+    accepted(ops)
+    assert carried(ops, Halfway(answered=NEWER)) == {outside_write.UNCONFIRMED: 1}
+    assert marks(ops) == [(HEAD, OWN, outside_write.UNCONFIRMED, True)]
+
+
 def test_the_writer_waits_for_a_fresh_read_and_a_writer_and_drops_what_changed(ops: Ops) -> None:
     accepted(ops)
     read(ops, age=outside_ready.FRESH.total_seconds())

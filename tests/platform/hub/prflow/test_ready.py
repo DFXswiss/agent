@@ -190,7 +190,12 @@ def test_without_any_writer_nothing_is_read(hub_pool: Pool, owner: psycopg.Conne
 
 @pytest.mark.parametrize(
     ("error", "outcome"),
-    [(live.WriteRefused("graphql_error"), "refused:graphql_error"), (RuntimeError("lost"), "failed")],
+    [
+        (live.WriteRefused("graphql_error"), "refused:graphql_error"),
+        (RuntimeError("lost"), "failed"),
+        # nothing was sent: named so, and the planner does not take it for a Ready GitHub was asked for (ADR-2842)
+        (live.WriteRefused(live.SCOPE_UNKNOWN, unsent=True), "refused:unsent_scope_unknown"),
+    ],
 )
 def test_a_write_that_raises_is_recorded_once(
     hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock, error: BaseException, outcome: str

@@ -166,6 +166,24 @@ def test_the_job_waits_for_the_first_read_and_a_known_scope(ops: Ops) -> None:
     assert started(ops, Provider(ops.desk.org, client)) == {"done": 1}
 
 
+def test_a_start_whose_repository_became_undecided_after_the_claim_waits_again(ops: Ops) -> None:
+    """ADR-2842: nothing was sent, so the claimed row has no outcome and a later pass starts it."""
+    marked(ops)
+    client = Client()
+    found: Any = Provider(ops.desk.org, client)
+    scope: Any = Installation(ops.desk.org)
+
+    class Meanwhile(outside_light.Dispatches):
+        def write(self, write: Any, names: tuple[str, ...]) -> None:
+            scope.known = False
+            super().write(write, names)
+
+    writer = Meanwhile(lambda: scope, lambda: found)
+    assert outside_light.run_pass(ops.hub.pool, ops.hub.clock(), writer) == {"wait": 1}
+    assert (client.sent, lights(ops)) == ([], [(HEAD, None)])
+    assert started(ops, found) == {"done": 1}
+
+
 def test_a_claim_a_stopped_hub_left_is_settled_after_a_while(ops: Ops) -> None:
     marked(ops)
     ops.desk.execute("UPDATE hub.pull_record_pull SET light_outcome = 'claimed'")

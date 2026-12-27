@@ -1251,6 +1251,42 @@ def test_the_pass_ends_at_a_rate_limit_or_an_unsent_write_and_only_the_unsent_on
     )
 
 
+class Undecided(Recording):
+    """A writer whose installation's scope does not decide on the repositories `undecided` yet (`Scope.decides`)."""
+
+    undecided: frozenset[str] = frozenset()
+
+    def decides(self, repo: str) -> bool:
+        return repo not in self.undecided
+
+
+def test_a_write_to_an_account_github_did_not_answer_for_waits_without_a_record_and_holds_no_other(
+    hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock
+) -> None:
+    """ADR-2842: before, it was claimed and refused unsent, which ended the pass and held every write for `HOLD`."""
+    other = "another-org/site"
+    waiting = _intent(owner, _seed(owner, name=other), "status", clock() - timedelta(minutes=1))
+    going = _intent(owner, _seed(owner), "status", clock())
+    writer, pace = Undecided(), live.Pace()
+    writer.undecided = frozenset({other})
+    assert live.run_pass(hub_pool, clock(), _org(writer), Assessing(), pace=pace) == {"held:scope_unknown": 1, "done": 1}
+    assert (_claims(owner), _runs(owner)) == ({going}, {going: "done"})
+    writer.undecided = frozenset()
+    assert live.run_pass(hub_pool, clock(), _org(writer), Assessing(), pace=pace) == {"done": 1}
+    assert _runs(owner) == {going: "done", waiting: "done"}
+
+
+def test_an_answer_that_stops_deciding_after_the_claim_loses_that_write_alone(
+    hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock
+) -> None:
+    spent = _intent(owner, _seed(owner, name="another-org/site"), "status", clock() - timedelta(minutes=1))
+    going = _intent(owner, _seed(owner), "status", clock())
+    writer = Refusing(WriteRefused(live.SCOPE_UNKNOWN, unsent=True))
+    lost = "refused:unsent_scope_unknown"  # planned again under a new key (`store.read_done`)
+    assert live.run_pass(hub_pool, clock(), _org(writer), Assessing(), pace=live.Pace()) == {lost: 1, "done": 1}
+    assert _runs(owner) == {spent: lost, going: "done"}
+
+
 def test_a_timeout_of_the_write_itself_is_spent(
     hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock
 ) -> None:
