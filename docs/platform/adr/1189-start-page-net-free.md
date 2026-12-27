@@ -222,7 +222,7 @@ The charts "Net free over time" and "Token use per hour" never stand side by sid
   Both charts share the axis with the switch "Preview" on and off, in the drawings below 861 px too: without the preview it ends where the last step of the course ends, one step after its last point.
 - **The full width below 861 px too.**
   On a phone and a tablet the drawing of each of the two charts spans the content width of its card, 128 px high, with the names and values of its lines below it, and the bars stand on the axis of the course with its line "now" at the same x (`fullSpark` of `ChartProps`).
-  Only these two charts set it: every other sparkline of the app stays the small drawing beside its label.
+  Only these two charts and the chart "GitHub quota" below them set it: every other sparkline of the app stays the small drawing beside its label.
 - **States as on "My subscriptions".**
   Without use in the range the chart says "No data"; a person without a subscription sees the token use per hour alone with a range switch of its own (`TokenUseSection`); a failed read of the hours is one line with "Reload" in place of that chart.
 - **Nothing waits for it.**

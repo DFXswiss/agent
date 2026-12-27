@@ -16,8 +16,9 @@ minute of a six-hour step reads as 0. Four rules keep it honest:
 - A minute has the share of the words whose window had not ended (`share_min`): an idle executor keeps reporting the
   word of a window that ended, so a quota at 0 before its reset is not at 0 after it. A minute from before that column
   (`limit_live` null) never shows more used than its hour, which leaves such words out (`store.touches`).
-- An hour in which an identity has no minute - only the hub's own clients asked GitHub then, which `store.record_hub`
-  counts per hour alone - gives its value to every step of it; an hour with a minute is read from its minutes.
+- An hour in which no minute of an identity has a live word gives its value to every step of it: only the hub's own
+  clients asked GitHub then, which `store.record_hub` counts per hour alone, whether an idle executor went on repeating
+  the word of an ended window or not. An hour with a live minute is read from its minutes.
 - An hour keeps the lowest share left (`share_min`), not only its word with the highest consumption, so a quota that was
   used up stays 0 when GitHub raises the limit within the hour.
 
@@ -281,9 +282,9 @@ def _steps(
 def _by_minutes(
     connection: Any, identities: Sequence[str], start: datetime, end: datetime, step: int
 ) -> dict[str, _Steps]:
-    """The steps of a range below an hour's step: from the minutes, and in an hour without any minute of the identity
-    from the hour. Both are read from the start of the first hour, so an hour whose minutes all lie before the window
-    counts as told by them; the steps before the window are left out at the end."""
+    """The steps of a range below an hour's step: from the minutes, and in an hour without a live minute of the identity
+    from the hour. Both are read from the start of the first hour, so an hour whose live minutes all lie before the
+    window counts as told by them; the steps before the window are left out at the end."""
     begun = _hour(start)
     before, per_hour = int((start - begun).total_seconds()) // step, HOUR_S // step
     count = int((end - begun).total_seconds()) // step
@@ -292,10 +293,10 @@ def _by_minutes(
     found: dict[str, _Steps] = {}
     for identity in identities:
         told, whole = minutes.get(identity, _Steps()), hours.get(identity, _Steps())
-        silent = whole.held.keys() - {index // per_hour for index in told.held}
+        silent = whole.shares.keys() - {index // per_hour for index in told.shares}
         shares = {index - before: share for index, share in told.shares.items() if index >= before}
         for index in range(before, count):
-            if index // per_hour in silent and index // per_hour in whole.shares:
+            if index // per_hour in silent:
                 shares[index - before] = whole.shares[index // per_hour]
         held = {index - before: number for index, number in told.held.items() if index >= before}
         for hour, number in whole.held.items():  # the hub's own holds, at the first step of the hour in the window

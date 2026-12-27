@@ -272,6 +272,23 @@ def test_the_current_figure_is_the_word_with_the_most_used_also_the_hub_s_own(wa
     assert watch.desk.rows("SELECT remaining FROM hub.github_budget_word") == [(0,)]
 
 
+@pytest.mark.parametrize("left", [0, 3000])
+def test_an_idle_executor_never_hides_the_word_of_the_hub(watch: Watch, left: int) -> None:
+    """It goes on repeating the word of a window that ended hours ago; its minutes tell nothing but their holds."""
+    _at(watch, 20)
+    old = item(watch, left, reset_in=600)
+    report(watch, watch.shared, old)
+    _at(watch, 20, hours=2)
+    report(watch, watch.shared, {**old, "held": {**old["held"], "read": 4}})
+    _hub(watch, 0, held=3)
+    for range_id, steps in (("1h", 21), ("5h", 5), ("24h", 5), ("7d", 1)):
+        found = _read(watch, range_id)
+        line = _line(found)
+        assert line["values"][-steps:] == [0] * steps, range_id
+        assert line["values"][-steps - 1] is None, range_id
+        assert (line["held"], line["now"]["percent"], found["scarcest"]) == (7, 0, "installation:31"), range_id
+
+
 def test_the_hub_s_word_moves_as_github_s_word_does(watch: Watch) -> None:
     kept = "SELECT rate_limit, remaining FROM hub.github_hub_word"
     _at(watch, 5)
