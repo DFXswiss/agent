@@ -26,12 +26,13 @@ from tests.platform.hub.merging.support import (
     grants_path,
     managers_path,
     open_order,
+    own,
     pull,
     requests_path,
     session_client,
-    switch_on,
 )
 from tests.platform.hub.merging.test_executor import run, state
+from tests.platform.hub.merging.test_handoff_conditions import account
 
 NOT_MANAGER = (403, {"error": "forbidden", "detail": {"reason": "not_merge_manager"}})
 GRANT_KEYS = {"id", "person_id", "repo", "base", "release", "until", "set_by", "set_at", "revoked_by", "revoked_at"}
@@ -167,19 +168,20 @@ def test_at_the_cutover_an_admin_appoints_the_first_manager_and_nothing_else_is_
 
 def test_neither_a_session_nor_the_hubs_own_paths_need_a_merge_manager(checkpoints: Checkpoints) -> None:
     """(d) A session's request is refused `mode_needs_instruction` as under #1660, with or without a manager;
-    auto-merge, a merge order and the coordinator enqueue and merge with no manager in the organization."""
+    auto-merge, a merge order and the coordinator enqueue and merge with no manager in the organization (the
+    coordinator needs the workgroup's merge account, `requests.coordinator_hold`)."""
     scene_, desk, hub = checkpoints.scene, checkpoints.outbox.desk, checkpoints.outbox.hub
     no_manager(checkpoints)
     pull(checkpoints, 73)
     agent = session_client(checkpoints, scene_.admin.id)
     assert ask(checkpoints, agent, 73) == (403, {"error": "mode_needs_instruction"})
-    switch_on(checkpoints)
+    account(checkpoints)
     order = UUID(open_order(checkpoints))
     engine, writer = Engine(), Writer()
     policy.configure(assessor=engine)  # each request is pinned to the engine's policy version
     made: dict[str, Any] = {}
     for number, origin in ((74, "auto_merge"), (75, "merge_order"), (76, "coordinator")):
-        pull(checkpoints, number)
+        own(checkpoints, number, pull(checkpoints, number))
         extra = {"order": order} if origin == "merge_order" else {}
         with hub.pool.connection() as connection, connection.transaction():
             made[origin] = requests.enqueue_automatic(

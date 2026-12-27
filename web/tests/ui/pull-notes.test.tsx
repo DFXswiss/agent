@@ -306,13 +306,18 @@ describe('the list page', () => {
 
   it('goes on below a filter without a match and says how many notes are read', async () => {
     const t = await taskWorld();
-    single(t);
+    // two matches on the second page: the focus goes on to the first one, and only at the last one it asks for more
+    t.client.on(ROUTE(t), (_body, target) =>
+      target.includes('before=')
+        ? { notes: [3, 2].map((n) => note(t, n, { class: 'measurement' })), next: id(2), total: 4 }
+        : { notes: [note(t, 4, { class: 'hint' })], next: id(4), total: 4 },
+    );
     open(t, `${PAGE}/notes/${t.org}?class=measurement`);
     expect(await screen.findByTestId('notes.all.read')).toHaveTextContent(/^Notes read so far: 1$/);
     expect(screen.queryAllByTestId('notes.note')).toHaveLength(0);
     reachEnd();
-    await waitFor(() => expect(shown()).toEqual([id(3)]));
-    expect(screen.getByTestId('notes.all.read')).toHaveAttribute('data-count', '2');
+    await waitFor(() => expect(shown()).toEqual([id(3), id(2)]));
+    expect(screen.getByTestId('notes.all.read')).toHaveAttribute('data-count', '3');
   });
 
   it('keeps the notes read so far when a further page fails, and reads it again', async () => {

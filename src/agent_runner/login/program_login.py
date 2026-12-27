@@ -262,6 +262,9 @@ async def _store(flow: Flow, body: dict[str, Any], record_id: str | None = None)
         raise Failed("upstream_unreachable") from None
     finally:
         body.clear()
+    from agent_runner.quota import after_login  # noqa: PLC0415 - the quota task imports this area
+
+    after_login.soon(flow.context, flow.user)
 
 
 async def _fail(flow: Flow, code: str) -> None:
