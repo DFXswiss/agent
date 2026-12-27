@@ -357,7 +357,7 @@ def hand_back(order: Order, repo: str | None, number: int | None, *, outside: bo
     reason = cast(str, order.reason)
     first = HAND_BACK_STEPS[0].format(reason=reason, why=HAND_BACK_REASON.get(reason, reason))
     head = HAND_BACK_HEAD.format(what=what, id=order.id)
-    steps = (*_outside_steps(hub), *HAND_BACK_STEPS[2:]) if outside else HAND_BACK_STEPS[1:]
+    steps: tuple[str, ...] = (*_outside_steps(hub), *HAND_BACK_STEPS[2:]) if outside else HAND_BACK_STEPS[1:]
     if order.leads:  # the job comes again and ends (ADR-3398)
         steps = tuple(HAND_BACK_STEP_AGAIN if step == HAND_BACK_STEPS[2] else step for step in steps)
     again = (AGAIN,) if order.leads and order.reoffered else ()

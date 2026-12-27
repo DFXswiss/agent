@@ -85,9 +85,7 @@ def _handed(ops: Ops, reason: str) -> tuple[str, str, datetime]:
 
 
 @pytest.mark.parametrize("reason", ["not_named", "not_core", "read_failed", "not_read_yet"])
-def test_a_hand_back_nobody_works_on_is_ordered_again_without_an_end(
-    ops: Ops, core_org: CoreOrg, reason: str
-) -> None:
+def test_a_hand_back_nobody_works_on_is_ordered_again_without_an_end(ops: Ops, core_org: CoreOrg, reason: str) -> None:
     core_org(ops.scene.org)
     task, session, at = _handed(ops, reason)
     for number, bound in enumerate((15, 30, 60, 120, 120), start=1):
