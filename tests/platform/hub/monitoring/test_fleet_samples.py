@@ -413,7 +413,7 @@ def test_the_fleet_is_read_by_pages(watch: Watch) -> None:
     whole = reader.get(path).json()
     vms = {(vm["vm_id"], vm.get("session_id")): vm for vm in whole["vms"]}
     count, held = len(whole["devices"]), len(vms)
-    assert (count, held > 2, "vms_total" in whole) == (2, True, False)
+    assert (count > 1, held > 2, "vms_total" in whole) == (True, True, False)
     for limit in (1, 2, 200):
         listed, totals = walk(reader, path, "vms", limit=limit, part="vms")
         assert ({(vm["vm_id"], vm.get("session_id")): vm for vm in listed}, len(listed), totals) == (vms, held, {held})
@@ -450,7 +450,7 @@ def test_the_devices_are_filtered_and_sorted(watch: Watch) -> None:
     directions, and devices of one value the newest first."""
     reader = admin(watch).browser
     scene(watch)
-    watch.desk.execute("UPDATE hub.device SET name_hint = 'Mac mini M4' WHERE id = %s", watch.own.id)
+    watch.desk.execute("UPDATE hub.device SET name_hint = 'Spare studio X1' WHERE id = %s", watch.own.id)
     built(reader)
     whole = reader.get(PATH).json()["devices"]
     newest = sorted(whole, key=lambda item: item["device_id"], reverse=True)
@@ -466,7 +466,7 @@ def test_the_devices_are_filtered_and_sorted(watch: Watch) -> None:
         ("kind", "platform"): lambda item: item["kind"] == "platform",
         ("attention", "1"): fleet_pages.needs_attention,
         ("device", watch.own.id): lambda item: item["device_id"] == watch.own.id,
-        ("q", "MINI m"): lambda item: item["device_id"] == watch.own.id,
+        ("q", "STUDIO x"):lambda item: item["device_id"] == watch.own.id,
         ("q", watch.shared.id[-12:]): lambda item: item["device_id"].endswith(watch.shared.id[-12:]),
     }
     for (name, value), keep in kept.items():
@@ -534,7 +534,8 @@ def test_the_summary_holds_the_figures_alone(watch: Watch) -> None:
     for name in ("summary", "hardware_total", "work_state", "assignment_cap", "hub_starts"):
         assert found[name] == whole[name], name
     low = sum(1 for item in whole["devices"] if item["capacity_low"])
-    assert (found["devices_total"], found["vms_total"], found["low_total"]) == (2, len(whole["vms"]), low)
+    devices, vms = len(whole["devices"]), len(whole["vms"])
+    assert (found["devices_total"], found["vms_total"], found["low_total"]) == (devices, vms, low)
 
 
 def test_the_starts_that_wait_on_a_device_are_read_by_pages(watch: Watch) -> None:

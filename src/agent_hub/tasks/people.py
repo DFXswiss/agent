@@ -114,6 +114,7 @@ def answer(
         none = (0, 0, (0,) * len(WORK_STATES))
         named = [(person, *(held[person][1:] if person in held else none)) for person in chosen]
         found = sorted(named, key=lambda row: (-row[1], str(row[0])))
+    most = PEOPLE_MAX if chosen is None else len(found)
     return {
         "items": [
             {
@@ -122,7 +123,7 @@ def answer(
                 "active": int(row[2]),
                 "by_work_state": {state: int(count) for state, count in zip(WORK_STATES, row[3], strict=True)},
             }
-            for row in found[:PEOPLE_MAX]
+            for row in found[:most]
         ],
-        "complete": len(found) <= PEOPLE_MAX,
+        "complete": len(found) <= most,
     }
