@@ -169,6 +169,8 @@ export const LIST_IDS = [
   'milestone.prs',
   'milestone.tasks',
   'milestone.items',
+  // every rule of when the hub merges, per repository and base (ADR-1153, amendment of 2026-12-26; at most 100)
+  'merge-rules',
 ] as const;
 
 export type ListId = (typeof LIST_IDS)[number];

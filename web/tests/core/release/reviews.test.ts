@@ -194,6 +194,13 @@ describe('loadReport', () => {
     expect(await load()).toBe(REPORT);
   });
 
+  it('opens the report of another release pull request of the same head, whose result the hub names', async () => {
+    const { t, load } = await world(record({ number: 1 }));
+    comment(t, { body: `Report: ${REPORT}2` });
+    comment(t, { number: 1 });
+    expect(await load()).toBe(REPORT);
+  });
+
   it('asks nothing without a record or its task', async () => {
     const { t, load } = await world();
     expect(await load({ record_id: null })).toBeNull();
@@ -205,7 +212,6 @@ describe('loadReport', () => {
     const others = [
       record({ release: { ...FACTS, type: 'release_review', base: 'main' } }),
       record({ release: undefined }),
-      record({ number: 1 }),
       record({ task_id: TASK2 }),
     ];
     for (const given of others) {

@@ -118,6 +118,9 @@ const VIEWS: Readonly<Record<string, string>> = {
   // their sub-pages lead there then, so every view of the pull requests has this one place
   OnePullsPage: 'src/ui/screens/open-pulls/routes.tsx',
   PullOverviewScreen: 'src/ui/screens/pull-overview/routes.tsx',
+  // ADR-1153 (amendment of 2026-12-26): when the hub merges, on its page of the category "Organization"
+  MergeRulesScreen: 'src/ui/screens/merge-rules/routes.tsx',
+  MergeRulesAllScreen: 'src/ui/screens/merge-rules/routes.tsx',
   // ADR-1811: the accounts and access of the members (`screens/members/AccessParts.tsx`), on the members page only - the
   // summary above the member card and a person's details in the dialog of its row's menu, no second list
   AccessSummary: 'src/ui/screens/members/MembersScreen.tsx',
@@ -954,6 +957,11 @@ const SUB_PAGES: Readonly<
   '/o/:org/settings/issue-types/all': {
     landing: '/o/:org/settings/issue-types',
     module: 'src/ui/screens/work-config/IssueTypesScreen.tsx',
+  },
+  // every rule of when the hub merges, with the form that sets one (ADR-1153, amendment of 2026-12-26)
+  '/o/:org/settings/merge-rules/all': {
+    landing: '/o/:org/settings/merge-rules',
+    module: 'src/ui/screens/merge-rules/MergeRulesScreen.tsx',
   },
   '/o/:org/settings/resolutions/all': {
     landing: '/o/:org/settings/resolutions',

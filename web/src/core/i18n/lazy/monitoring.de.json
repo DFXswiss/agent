@@ -72,8 +72,6 @@
   "vm-state.deleted": "Gelöscht",
   "truncated": "Angezeigt werden die {shown} zuletzt aktiven von {total} Sessions.",
   "devicesTruncated": "Angezeigt werden die ersten {shown} Geräte; der Hub hat weitere.",
-  "tree.more": "{count} weitere Zeilen – anzeigen",
-  "tree.above": "{count} Zeilen darüber – anzeigen",
   "tree.top": "Zurück zum Anfang",
   "chart.table.cut": "Angezeigt werden die neuesten {shown} von {total} Punkten.",
   "capacity.title": "Netto frei im Verlauf",

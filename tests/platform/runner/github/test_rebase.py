@@ -46,10 +46,13 @@ class Git:
         self.fork: dict[str, Any] = {
             "fork": True,
             "parent": {"full_name": UPSTREAM},
+            "node_id": "R_fork",
             "html_url": f"https://github.example/{FORK}",
             "permissions": {"push": True},
         }
         self.patch_error: int | None = None
+        self.patch_answer: dict[str, Any] | None = {"clientMutationId": None}
+        self.patch_done = True
         self.moved_by_patch: str | None = None
         self.on_read_ref: Callable[[], None] | None = None
         self.wrong_tree = False  # answers a new tree with another SHA than git computes
@@ -84,6 +87,10 @@ class Git:
         if request.url.path.endswith("/git-upload-pack"):
             return httpx.Response(404)  # no Git fetch here: the contents come from the REST reads (`objects.fetch`)
         body: Any = json.loads(request.content) if request.content else None
+        if path == "/graphql":
+            asked = body["variables"]
+            assert (body["query"], asked["repository"]) == (rebase.MOVE, "R_fork")
+            return self._patch(FORK, asked["name"].removeprefix("refs/heads/"), asked)
         if method == "GET" and path == f"/repos/{FORK}":
             return httpx.Response(200, json=self.fork)
         for repo in (FORK, UPSTREAM):
@@ -126,13 +133,22 @@ class Git:
         return httpx.Response(404, json={"message": "Not Found"})
 
     def _patch(self, repo: str, branch: str, body: dict[str, Any]) -> httpx.Response:
+        """The mutation `rebase.MOVE`: GitHub moves the branch only from the commit its text hands to `beforeOid`. The
+        update of REST names none, and neither does a mutation without that field: GitHub then moves the branch from
+        wherever it is (`force`)."""
         self.patches.append(body)
         if self.moved_by_patch is not None:
             self.refs[(repo, branch)] = self.moved_by_patch
         if self.patch_error is not None:
             return httpx.Response(self.patch_error, json={"message": "Reference update failed"})
-        self.refs[(repo, branch)] = body["sha"]
-        return httpx.Response(200, json={"object": {"sha": body["sha"]}})
+        if "before" not in body:
+            self.refs[(repo, branch)] = body["sha"]
+            return httpx.Response(200, json={})
+        if "beforeOid: $before" in rebase.MOVE and self.refs[(repo, branch)] != body["before"]:
+            return httpx.Response(200, json={"data": None, "errors": [{"message": "the ref is not at beforeOid"}]})
+        if self.patch_done:
+            self.refs[(repo, branch)] = body["after"]
+        return httpx.Response(200, json={"data": {"updateRefs": self.patch_answer}})
 
     def _ancestors(self, sha: str) -> list[str]:
         line = [sha]
@@ -251,7 +267,7 @@ def context(git: Git, params: dict[str, Any], data: dict[str, Any] | None = None
         params={"repo": FORK, "branch": "feat", "onto": "develop", **params},
         data={**found, "commit": ATTRIBUTION, "when": WHEN, **(data or {})},
         attempt=1,
-        env=None,
+        env=SimpleNamespace(log=lambda _line: None),
     )
 
 
@@ -309,7 +325,8 @@ def test_the_branch_is_replayed_signed_and_moved_with_the_lease() -> None:
         {"sha": git.commits[new]["parents"][0], "verification": valid},
     ]
     assert git.refs[(FORK, "feat")] == new
-    assert git.patches == [{"sha": new, "force": True}]
+    named = {"repository": "R_fork", "name": "refs/heads/feat"}
+    assert git.patches == [{**named, "before": c["c2"], "after": new}]  # GitHub compares `before` as it moves
     second = git.commits[new]
     first = git.commits[second["parents"][0]]
     assert first["parents"] == [c["u1"]]
@@ -374,7 +391,7 @@ def test_a_retry_after_a_lost_answer_of_the_moved_branch_succeeds() -> None:
     original = git._patch
 
     def patch(repo: str, branch: str, body: dict[str, Any]) -> httpx.Response:
-        git.moved_by_patch = body["sha"]
+        git.moved_by_patch = body["after"]
         return original(repo, branch, body)
 
     git._patch = patch  # type: ignore[method-assign]
@@ -398,7 +415,7 @@ def test_a_retry_after_a_lost_answer_replays_onto_the_tip_of_the_precheck() -> N
     original = git._patch
 
     def patch(repo: str, branch: str, body: dict[str, Any]) -> httpx.Response:
-        git.moved_by_patch = body["sha"]
+        git.moved_by_patch = body["after"]
         return original(repo, branch, body)
 
     git._patch = patch  # type: ignore[method-assign]
@@ -518,10 +535,57 @@ def test_a_refused_update_is_settled_by_reading_the_branch() -> None:
     git.patch_error = 422
     git.moved_by_patch = c["c1"]  # someone else won
     assert fails(git).code == "non_fast_forward"
+    ruled, _c2 = world()
+    ruled.patch_error = 422  # a rule of the branch: it did not move, so GitHub's refusal is the answer
+    with pytest.raises(GitHubError) as refused:
+        run(ruled)
+    assert refused.value.kind == "unprocessable"
     git3, _c3 = world()
     git3.patch_error = 500
     with pytest.raises(GitHubError):
         run(git3)
+
+
+def test_a_commit_pushed_between_the_look_and_the_move_is_never_overwritten() -> None:
+    """GitHub took no push, the branch was still where the check saw it, and somebody else pushed before the move
+    arrived: the move names the commit it expects, so it is refused and their commit stays."""
+    git, c = world()
+    theirs = git.commit({"a": "theirs\n"}, [c["c2"]], "Somebody else.")
+    git.moved_by_patch = theirs
+    assert fails(git).code == "non_fast_forward"
+    assert git.refs[(FORK, "feat")] == theirs
+    assert all("before" in asked for asked in git.patches)
+
+
+@pytest.mark.parametrize("done", [True, False], ids=["moved", "not moved"])
+def test_an_answer_without_the_move_is_settled_by_reading_the_branch(done: bool) -> None:
+    """GitHub answers `updateRefs: null` and names no error: the branch tells whether it moved."""
+    git, c = world()
+    git.patch_answer, git.patch_done = None, done
+    if done:
+        result = run(git)
+        assert git.refs[(FORK, "feat")] == result["new_sha"] != c["c2"]
+        return
+    with pytest.raises(GitHubError) as failed:
+        run(git)
+    assert failed.value.kind == "unprocessable"
+    assert git.refs[(FORK, "feat")] == c["c2"]
+
+
+def test_an_answer_without_the_move_of_a_branch_somebody_else_moved_is_the_lease() -> None:
+    git, c = world()
+    theirs = git.commit({"a": "theirs\n"}, [c["c2"]], "Somebody else.")
+    git.patch_answer, git.patch_done = None, False
+    look = git._patch
+
+    def patch(repo: str, branch: str, body: dict[str, Any]) -> httpx.Response:
+        answer = look(repo, branch, body)
+        git.refs[(repo, branch)] = theirs
+        return answer
+
+    git._patch = patch  # type: ignore[method-assign]
+    assert fails(git).code == "non_fast_forward"
+    assert git.refs[(FORK, "feat")] == theirs
 
 
 def test_a_refused_update_that_reached_the_new_head_succeeds() -> None:
@@ -531,7 +595,7 @@ def test_a_refused_update_that_reached_the_new_head_succeeds() -> None:
     original = git._patch
 
     def patch(repo: str, branch: str, body: dict[str, Any]) -> httpx.Response:
-        git.moved_by_patch = body["sha"]
+        git.moved_by_patch = body["after"]
         return original(repo, branch, body)
 
     git._patch = patch  # type: ignore[method-assign]

@@ -1,0 +1,173 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/org-workflow-run-request.response.json",
+  "title": "GET /v1/orgs/{org}/workflow-run-requests/{request} response",
+  "description": "Body of a successful response to GET /v1/orgs/{org}/workflow-run-requests/{request}: the request, a request to start or re-run a workflow (contracts/changes/WORKFLOW-RUNS.md): queued until the hub's job sends it to GitHub, claimed while it does, then sent, refused (nothing ran) or unsettled (GitHub may have taken it; it is never sent again).",
+  "type": "object",
+  "properties": {
+    "id": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "repo": {
+      "type": "string",
+      "pattern": "^[a-z0-9-]{1,39}/[a-z0-9._-]{1,100}$"
+    },
+    "action": {
+      "type": "string",
+      "enum": [
+        "start",
+        "rerun"
+      ]
+    },
+    "workflow": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9._-]{1,95}\\.ya?ml$"
+    },
+    "branch": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 255
+    },
+    "number": {
+      "description": "the open pull request whose head branch it is; null for develop, staging and main",
+      "anyOf": [
+        {
+          "type": "integer",
+          "minimum": 1
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "head_sha": {
+      "description": "of a start the branch's head the hub keeps, of a re-run the commit the run tested",
+      "type": "string",
+      "pattern": "^([0-9a-f]{40}|[0-9a-f]{64})$"
+    },
+    "run_id": {
+      "description": "of a re-run: the run it names",
+      "anyOf": [
+        {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "failed_only": {
+      "description": "of a re-run: whether only its failed jobs run again",
+      "anyOf": [
+        {
+          "type": "boolean"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "actor_id": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "state": {
+      "type": "string",
+      "enum": [
+        "queued",
+        "claimed",
+        "sent",
+        "refused",
+        "unsettled"
+      ]
+    },
+    "reason": {
+      "description": "why it was refused or stayed unsettled, null in every other state",
+      "anyOf": [
+        {
+          "type": "string",
+          "pattern": "^[a-z0-9_]{1,40}$"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "created_at": {
+      "$ref": "../common.json#/$defs/time"
+    },
+    "ended_at": {
+      "anyOf": [
+        {
+          "$ref": "../common.json#/$defs/time"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "run": {
+      "description": "the run a sent request made as the hub keeps it, null while the hub sees none",
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991
+            },
+            "attempt": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "status": {
+              "type": "string",
+              "pattern": "^[a-z_]{1,40}$"
+            },
+            "conclusion": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^[a-z_]{1,40}$"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "id",
+            "attempt",
+            "status",
+            "conclusion"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "required": [
+    "id",
+    "repo",
+    "action",
+    "workflow",
+    "branch",
+    "number",
+    "head_sha",
+    "run_id",
+    "failed_only",
+    "actor_id",
+    "state",
+    "reason",
+    "created_at",
+    "ended_at",
+    "run"
+  ],
+  "additionalProperties": false
+}
