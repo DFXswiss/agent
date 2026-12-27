@@ -147,8 +147,8 @@ class Folder:
         return found if isinstance(found, dict) else None
 
     async def placed(self) -> list[tuple[str, str]]:
-        """The task and the attempt of every kept `PLACED` record; none when the directory cannot be read, so the runs of
-        this device are judged all the same."""
+        """The task and the attempt of every kept `PLACED` record; none when the directory cannot be read, so the runs
+        of this device are judged all the same."""
         try:
             names = await bulkio.run(_names, self.directory, _PLACED_RE)
         except OSError as error:

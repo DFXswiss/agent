@@ -558,7 +558,7 @@ class TestRuns:
         if own is None:  # the run of another operation, which this one joined with its own workspace
             return bool(snapshot.get("anew"))
         if requested is not None:
-            return own != requested
+            return own != str(requested)
         return own != next(iter(digests.values())) or (bool(snapshot.get("anew")) and own == snapshot.get("digest"))
 
     @staticmethod
@@ -866,6 +866,7 @@ class TestRuns:
         if ended is not None:
             outcome.end(str(ended["state"]), reason=ended["reason"], exit_code=ended["exit_code"])
             outcome.duration_ms, outcome.ended = int(ended["duration_ms"]), (str(ended["tail"]), ended["log"])
+            outcome.job_id = None  # nothing is asked of its VM any more, which goes or is gone
         taken = TakenUp(outcome, _life_of(begun, now, clock), int(begun["job_seconds"]), int(gone))
         files, ready_ms = _files_of(begun, scratch), int(begun["ready_ms"])
         run.begun, run.files, run.ready_ms = dict(begun), files, ready_ms  # only a record that was read as a whole
@@ -1486,9 +1487,9 @@ class TestRuns:
     async def _checkpoint(self, run: Run, outcome: Outcome, *, stopping: bool = False) -> None:
         """Keep the end of the run's output (`runkeep.TAIL`; of an attempt in its record, `runkeep.PLACED`): the mirror
         goes with this process and the VM may not outlive the restart, and the operation is told what the lost run
-        printed last. Only of a run that goes on over a restart (`Run.begun`), when there is more output than kept, at most every `CHECKPOINT_SECONDS` - or at once
-        when this runner stops. Help, never a condition: a mirror that cannot be read is logged. At most one per run at
-        a time (`Outcome.saving`): two would write the same file."""
+        printed last. Only of a run that goes on over a restart (`Run.begun`), when there is more output than kept, at
+        most every `CHECKPOINT_SECONDS` - or at once when this runner stops. Help, never a condition: a mirror that
+        cannot be read is logged. At most one per run at a time (`Outcome.saving`): two would write the same file."""
         spool, saved, now = outcome.spool, outcome.saved, self.clock()
         if self.keep is None or run.begun is None or spool is None:
             return
@@ -1845,9 +1846,7 @@ class TestRuns:
         beside: list[asyncio.Task[bool]] = []
         cut = False
         try:
-            if outcome.ended is not None:
-                tail, log = outcome.ended
-            elif outcome.job_id is not None and life is None:
+            if outcome.job_id is not None and life is None:
                 tail, log = await self._collect(vm, run, outcome, ended, beside=beside)
             elif outcome.job_id is not None and life is not None:
                 until = life.finalize_until(self.clock())
@@ -1856,11 +1855,10 @@ class TestRuns:
                 if kept is None:
                     self.store.log(f"runner.testrun finalize_cut run_id={run.run_id} done={int(done)}")
                 tail, log = kept if kept is not None else await self._mirrored(outcome)
-            elif outcome.saved is not None:  # taken up after a restart, but its job cannot be named any more
-                tail, log = await self._mirrored(outcome)
+            elif outcome.ended or outcome.saved:  # taken up after a restart, with no job to ask for any more
+                tail, log = outcome.ended or await self._mirrored(outcome)
             if run.files.ask is not None:  # after the tail, within the same window (ADR-2488)
-                gone = outcome.ended is not None  # its files went with the runner before this one
-                none_taken = resultfiles.NOT_COLLECTED if gone else await self._gather(vm, run, outcome, until)
+                none_taken = await self._gather(vm, run, outcome, until)
             await self._handed_over(run, beside, until)
             await self._keep_end(run, outcome, tail, log)
         except asyncio.CancelledError:
