@@ -58,7 +58,7 @@ _program: list[Case] = [FIRST]
 """The agent program the helpers of the test drive (`access`): its tasks, their failure and the stored credential."""
 
 
-@pytest.fixture(params=PROGRAMS.values(), ids=PROGRAMS)
+@pytest.fixture(params=list(PROGRAMS.values()), ids=list(PROGRAMS))
 def access(request: pytest.FixtureRequest) -> Iterator[Case]:
     """The test runs once per agent program."""
     _program[0] = request.param

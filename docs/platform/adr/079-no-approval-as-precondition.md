@@ -15,7 +15,8 @@ write), by the same rules: at most one attempt per task and stored credential, a
 Only such a write marks: a key rotation, an org-owned subscription moving to a user or the re-seal of an org's key
 starts no attempt.
 Amended (2026-12-27, #3392), section 4 (g): the attempt after a stored credential, the card and the platform's own attempt hold for both agent programs alike.
-A session that finds no access fails `model_access_unavailable`, or `combination_unavailable` with the detail `credential` when its task is pinned to a combination ([ADR-1027](1027-agent-programs-provider-families-and-access-kinds.md)); a stored credential continues exactly the tasks it serves: a pinned task the kind of its pin, any other task a kind its owner's preference walks (`agent_hub.sessions.model_kinds`).
+A session that finds no access fails `model_access_unavailable`, or `combination_unavailable` with the detail `credential` when its task is pinned to a combination ([ADR-1027](1027-agent-programs-provider-families-and-access-kinds.md)).
+A stored credential continues exactly the tasks it serves: a pinned task the kind of its pin, any other task a kind its owner's preference walks (`agent_hub.sessions.model_kinds`).
 
 - [KONZEPT](../KONZEPT.md): [Grundprinzip](../KONZEPT.md#k-gp), [§1](../KONZEPT.md#k-1), [§3](../KONZEPT.md#k-3), [§4](../KONZEPT.md#k-4), [E-05](../KONZEPT.md#e-05), [E-11](../KONZEPT.md#e-11), [E-19](../KONZEPT.md#e-19)
 - Deviates from DESIGN.md: no

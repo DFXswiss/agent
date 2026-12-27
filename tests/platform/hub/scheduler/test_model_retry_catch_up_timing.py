@@ -3,8 +3,8 @@ per statement whatever the history: the credential write's read of the owner's f
 at most `IN_REQUEST + 1` rows), and the job `scheduler.reschedule` (`model_retry.catch_up`) when nothing is due and when
 a write's mark is due.
 
-The test runs once per agent program: the tasks that are not pinned and fail `model_access_unavailable`, and tasks pinned
-to the second program that fail `combination_unavailable`, each with the credential that serves them.
+The test runs once per agent program: the tasks that are not pinned and fail `model_access_unavailable`, and tasks
+pinned to the second program that fail `combination_unavailable`, each with the credential that serves them.
 
 The scene, chosen, not read from production (production records how often a task fails for want of model access, not
 this history):
@@ -128,7 +128,7 @@ _HISTORY_SEED = (
     " WHERE state = 'failed' AND state_reason = %(reason)s AND %(program)s::text IS NOT NULL"
     " ON CONFLICT (task_id) DO NOTHING",
     "INSERT INTO hub.session_access (session_id, seq, cause, applied, decided_at)"
-    " SELECT id, 1, '{\"trigger\": \"start\", \"detail\": \"credential\"}'::jsonb, false, %(at)s FROM hub.session"
+    ' SELECT id, 1, \'{"trigger": "start", "detail": "credential"}\'::jsonb, false, %(at)s FROM hub.session'
     " WHERE state = 'failed' AND state_reason = %(reason)s AND %(program)s::text IS NOT NULL"
     " ON CONFLICT (session_id) DO UPDATE SET cause = EXCLUDED.cause",
 )
@@ -212,7 +212,8 @@ def _scene(desk: Desk, database: HubDatabase, case: Case) -> list[tuple[str, str
         at,
         at,
     )
-    quiet(database, "hub.task", "hub.session", "hub.model_retry_due", "hub.credential", "hub.audit", "hub.session_access")
+    quiet(database, "hub.task", "hub.session", "hub.model_retry_due", "hub.credential", "hub.audit")
+    quiet(database, "hub.session_access")
     return started
 
 
@@ -261,9 +262,7 @@ def _volume(desk: Desk, owner: str, case: Case) -> tuple[int, int, int, int]:
     """The scene as the test reads it: the owner's tasks, the tasks that failed for want of model access, such main
     sessions and the done marks, each asserted against the module docstring."""
     [(owned,)] = desk.rows("SELECT count(*) FROM hub.task WHERE owner_id = %s", owner)
-    [(entries,)] = desk.rows(
-        "SELECT count(*) FROM hub.task WHERE state = 'failed' AND state_reason = %s", case.reason
-    )
+    [(entries,)] = desk.rows("SELECT count(*) FROM hub.task WHERE state = 'failed' AND state_reason = %s", case.reason)
     [(failed_sessions,)] = desk.rows(
         "SELECT count(*) FROM hub.session WHERE depth = 0 AND state = 'failed' AND state_reason = %s",
         case.reason,
@@ -391,11 +390,11 @@ def test_the_reads_after_a_credential_stay_within_100_ms(
     over = [(item.shape.text, round(item.largest * 1000, 1)) for item in job + worker if item.largest >= BOUND]
     assert over == []
     assert model_retry.catch_up(context) == 0
-    _raising(desk, context, sweep, tasks, monkeypatch, case)
+    _raising(desk, context, sweep, tasks, monkeypatch=monkeypatch, case=case)
 
 
 def _raising(
-    desk: Desk, context: Any, sweep: Any, tasks: list[str], monkeypatch: pytest.MonkeyPatch, case: Case
+    desk: Desk, context: Any, sweep: Any, tasks: list[str], *, monkeypatch: pytest.MonkeyPatch, case: Case
 ) -> None:
     """Part 4 (defect of Review 1 at 8c3b007): the `TASKS` fail again for want of model access (as data, as the scene
     wrote them), a new write marks the owner due for `REFUSED + TASKS` tasks, and the attempt of the oldest of them
@@ -446,14 +445,14 @@ def _raising(
     worker = [item for item in statements if item.owner == WORKER]
     per_walk = sorted(count for _owner, count in walk)
     print(
-        f"ADR-2431 model_retry of {case.kind} with one task raising on every attempt: a mark due for {REFUSED + TASKS} tasks;"
-        f" the walk: {len(walk)} passes in {walked:.1f} s, every due task once, statements per pass largest"
-        f" {per_walk[-1]}, median {per_walk[len(per_walk) // 2]}; {READS} runs of the job during the back-off,"
-        f" statements per pass {sorted({count for _owner, count in waiting})}; {model_retry.MAX_RETRIES} retries"
-        f" ({len(retried)} passes, statements per pass {[count for _owner, count in retried]}), the raising task"
-        f" tried {len(tries)} times, then given up and the mark done; all job statements {sum(i.count for i in job)},"
-        f" largest {max(i.largest for i in job) * 1000:.1f} ms; all worker statements {sum(i.count for i in worker)},"
-        f" largest {max(i.largest for i in worker) * 1000:.1f} ms"
+        f"ADR-2431 model_retry of {case.kind} with one task raising on every attempt: a mark due for"
+        f" {REFUSED + TASKS} tasks; the walk: {len(walk)} passes in {walked:.1f} s, every due task once, statements per"
+        f" pass largest {per_walk[-1]}, median {per_walk[len(per_walk) // 2]}; {READS} runs of the job during the"
+        f" back-off, statements per pass {sorted({count for _owner, count in waiting})}; {model_retry.MAX_RETRIES}"
+        f" retries ({len(retried)} passes, statements per pass {[count for _owner, count in retried]}), the raising"
+        f" task tried {len(tries)} times, then given up and the mark done; all job statements"
+        f" {sum(i.count for i in job)}, largest {max(i.largest for i in job) * 1000:.1f} ms; all worker"
+        f" statements {sum(i.count for i in worker)}, largest {max(i.largest for i in worker) * 1000:.1f} ms"
     )
     assert len(walk) == -(-(REFUSED + TASKS) // model_retry.RETRY_BATCH)
     assert per_walk[-1] <= PASS_STATEMENTS

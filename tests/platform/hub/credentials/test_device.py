@@ -301,7 +301,7 @@ def test_the_second_programs_subscription_is_renewed_without_a_request_like_the_
     by_other = desk.record(writer, "openai_subscription", author=other, version=2, record_id=record_id, body=renewed)
     assert _renew(desk.client(device), writer, both, 1).json() == {"error": "forbidden"}
     continued: list[str] = []
-    monkeypatch.setattr(model_retry, "after_credential", lambda _connection, _owner, kind, *_rest: continued.append(kind))
+    monkeypatch.setattr(model_retry, "after_credential", lambda _c, _owner, kind, *_rest: continued.append(kind))
     assert _renew(desk.client(other), writer, by_other, 1).json() == {"version": 2}
     assert continued == []  # a renewal is no login: no task that waits for an access gets an attempt for it
     [*_earlier, (actor_kind, actor_id, *_rest)] = desk.audit("credential.put")

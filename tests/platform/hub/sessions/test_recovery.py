@@ -459,9 +459,9 @@ def test_a_person_who_writes_ends_the_wait(desk: Desk) -> None:
 
 @pytest.mark.parametrize("case", PROGRAMS.values(), ids=PROGRAMS)
 def test_a_model_sign_in_the_platform_could_not_use(desk: Desk, case: Case) -> None:
-    """A session of either agent program found no access although the owner holds a model credential: the platform could not use it (a lost
-    or unreadable sign-in) - started again. Without any credential the owner must connect one first (ADR-079), and the
-    other program's credential serves the task no better."""
+    """A session of either agent program found no access although the owner holds a model credential: the
+    platform could not use it (a lost or unreadable sign-in) - started again. Without any credential the owner
+    must connect one first (ADR-079), and the other program's credential serves the task no better."""
     other_kind = (SECOND if case is FIRST else FIRST).kind
     owner = str(desk.scene.writer.id)
     stored(desk, owner, other_kind, desk.hub.clock() - timedelta(hours=1))

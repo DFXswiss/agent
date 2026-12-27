@@ -5,8 +5,9 @@ worker that places them afterwards stays within 100 ms.
 - `PUT /v1/tasks/{task}/placement`: `SINGLE` waiting session per request (`TRIES` requests) and `PLACEMENT_HEAVY`
   waiting sessions of the workgroup (`HEAVY_TRIES` requests). Before ADR-2431 the request re-placed them inside itself:
   #2397 measured 293.3 ms for 20 on `develop` 6b89102 (V-PR2431 of `docs/platform/hub-call-inventory`).
-- `PUT /v1/me/credentials/{kind}` with a model credential of either agent program: `SINGLE` failed task per request and `CREDENTIAL_HEAVY`
-  (`HEAVY_TRIES` requests). Before ADR-2431 each attempt was placed inside the request: 259.4 ms for 20 (V48).
+- `PUT /v1/me/credentials/{kind}` with a model credential of either agent program: `SINGLE` failed task per
+  request and `CREDENTIAL_HEAVY` (`HEAVY_TRIES` requests). Before ADR-2431 each attempt was placed inside the
+  request: 259.4 ms for 20 (V48).
   `PUT /v1/device/credentials/{owner}/{kind}` runs the same function (`model_retry.after_credential`) and is not driven.
 
 Each request is judged by the hub's own measure (`_hub_each`, the line `hub.request ... ms=` of
@@ -184,8 +185,9 @@ def test_placement_choices_answer_within_100_ms_and_leave_the_placements_to_the_
 def test_model_credentials_answer_within_100_ms_and_leave_the_attempts_to_the_worker(
     desk: Desk, caplog: pytest.LogCaptureFixture, statements: timing.Timings, case: Case
 ) -> None:
-    """`PUT /v1/me/credentials/{kind}` with a credential of either agent program: the tasks' main sessions failed for want of model access before they
-    delivered their prompt (written as test data, the task left out of `model_retry.FAILED_SQL` until its request);
+    """`PUT /v1/me/credentials/{kind}` with a credential of either agent program: the tasks' main sessions
+    failed for want of model access before they delivered their prompt (written as test data, the
+    task left out of `model_retry.FAILED_SQL` until its request);
     before each request its group's tasks become `failed` and the record is sealed. The request creates the group's
     attempts waiting and answers; the worker places each afterwards."""
     # the first sessions on the scene's device, which reports their transitions; the attempts go to either device

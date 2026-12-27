@@ -1,6 +1,6 @@
 """U-TOOL (ADR-1027 section 6): `agent-platform task show` names the combination a task is pinned to and, while it
-cannot run, the missing part and the step that connects it - the first two as the hub answers them (`combination` of the task row, `combination_detail` of the
-session row)."""
+cannot run, the missing part and the step that connects it - the first two as the hub answers them (`combination` of
+the task row, `combination_detail` of the session row)."""
 
 from __future__ import annotations
 

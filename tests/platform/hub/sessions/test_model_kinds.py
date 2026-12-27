@@ -36,9 +36,7 @@ def _serving(
     preference: str | None = None,
 ) -> set[str]:
     pinned = None if pin is None else [pin.program, pin.family, pin.kind]
-    return set(
-        model_kinds.serving({"reason": reason, "detail": detail, "pinned": pinned, "preference": preference})
-    )
+    return set(model_kinds.serving({"reason": reason, "detail": detail, "pinned": pinned, "preference": preference}))
 
 
 def test_the_kinds_of_both_programs_are_named() -> None:

@@ -1239,21 +1239,21 @@ own decision (`recovery._applies`) that it reads per session: whether the sessio
 task (`recovery._eligible`), whether its start got no model access because of its device (`health.DEVICE_ACCESS`, as
 `health.device_access` reads it) and which model credentials the owner holds (`recovery._model_credential`) - the
 last two only for a failure whose reason needs them (`CASE`). The stop is a scalar subquery with `LIMIT 1` and the
-credentials an array of the owner's kinds, never `EXISTS`: the planner may turn an `EXISTS` correlated by equality alone into a hashed subplan that
-reads every `session.control` row of the index, or every model credential, once per statement (their generic plans
-did). Then the two facts `_conflict` decides before it wakes a task: whether a reported conflict of the session's task
-is untold - the key a session of the task was told of (`_TOLD`) differs from the item's key; an item whose key was told
-is answered `told` - read once per reported link (each watch row by its primary key in a scalar subquery) and
-aggregated per session (`u`, joined by the session), so the read grows with the report's links, never with their
-product with the candidates - and whether the task row is free for a writer's lock
-(`taskstate.ROW_LOCK` with `SKIP LOCKED`, which also holds the key share of `_task_free` that keeping the notice takes).
-Last, what decides which credential serves a session without an access (`model_kinds.FACTS`, in place of `<access>`),
-and before it HOT-51's count of attempts of the task (`recovery.ATTEMPT_NUMBER_SQL`, the one expression of
-`recovery.attempt_number`, in place of `<attempts>`: `start_facts`), only for a failure whose reason HOT-51 may answer
-(`CASE`), so a report reads one statement for all its candidates instead of one more per such task (hint 3 of Review 1
-at 8c3b007). `_startable` runs the statement in a savepoint it rolls back, so the probe keeps no lock: the report takes
-its prompt and audit locks before any row (`_lock`)."""
-
+credentials an array of the owner's kinds, never `EXISTS`: the planner may turn an `EXISTS` correlated by equality
+alone into a hashed subplan that reads every `session.control` row of the index, or every model credential, once per
+statement (their generic plans did). Then the two facts `_conflict` decides before it wakes a task: whether a reported
+conflict of the session's task is untold - the key a session of the task was told of (`_TOLD`) differs from the
+item's key; an item whose key was told is answered `told` - read once per reported link (each watch row by its
+primary key in a scalar subquery) and aggregated per session (`u`, joined by the session), so the
+read grows with the report's links, never with their product with the candidates - and whether the task
+row is free for a writer's lock (`taskstate.ROW_LOCK` with `SKIP LOCKED`, which also holds the key share of `_task_free`
+that keeping the notice takes). Last, what decides which credential serves a session without an access
+(`model_kinds.FACTS`, in place of `<access>`), and before it HOT-51's count of attempts of the task
+(`recovery.ATTEMPT_NUMBER_SQL`, the one expression of `recovery.attempt_number`, in place of `<attempts>`:
+`start_facts`), only for a failure whose reason HOT-51 may answer (`CASE`), so a report reads one statement for all its
+candidates instead of one more per such task (hint 3 of Review 1 at 8c3b007). `_startable` runs the statement in a
+savepoint it rolls back, so the probe keeps no lock: the report takes its prompt and audit locks before any row
+(`_lock`).""" 
 
 def start_facts() -> str:
     """`_START_FACTS` with HOT-51's count of attempts of each candidate's task (`recovery.ATTEMPT_NUMBER_SQL` over
@@ -1378,8 +1378,8 @@ def _may_restart(connection: Connection, task: TaskRow, session: UUID) -> bool:
     """The limits of the platform's own restarts (HOT-51, `agent_hub.sessions.recovery`), decided as HOT-51 decides
     them: a session that failed is started again only for a failure HOT-51 answers with its own attempt
     (`recovery._applies`: a reason of `recovery.CAUSES`, a missing model access only while the owner holds a credential
-    that serves the session, `agent_hub.sessions.model_kinds`, or a start without a model access because of its device) and only while HOT-51 has not given up on
-    the task (`recovery.attempt_number` within
+    that serves the session, `agent_hub.sessions.model_kinds`, or a start without a model access because of its
+    device) and only while HOT-51 has not given up on the task (`recovery.attempt_number` within
     `recovery.MAX_ATTEMPTS`: an exhausted task stays `failed` for a person's "Retry") - never for a credit, budget,
     runtime, quota or refusal stop a person must change; a session the closing of its task ended (audit `task.close`
     after the session started) is never started again, also when the task was reopened since without a session (by a

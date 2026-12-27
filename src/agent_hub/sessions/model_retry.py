@@ -12,7 +12,7 @@ transition `requested` carries `model_access_unavailable` and takes over the und
 whose rules decide: newest main session of an open task, not stopped by the user, prompts pending). The task continues
 by itself; nobody repeats the instruction.
 
-- `after_credential(connection, owner, now, effects)` runs in the transaction that stores the credential (the
+- `after_credential(connection, owner, kind, now, effects)` runs in the transaction that stores the credential (the
   credential row is no lock of the tasks area; the tasks are locked one by one, oldest failure first). It creates each
   attempt waiting, its task `scheduling` without a reason, and leaves its placement to the scheduler's worker right
   after the answer (`agent_hub.scheduler.core.after_answer`, ADR-2431): the worker places it by the rule of every
@@ -37,9 +37,10 @@ by itself; nobody repeats the instruction.
 - All take the advisory lock of the owner (`lock_owner`) before any task lock, so a credential written in the same
   moment as the failure is seen by one of them.
 - `planned(connection, task, session_id, reason, now)` runs in the transaction that stores the failure: a credential
-  that serves the session, stored after the failed session was created (it arrived while the start ran) gets its attempt at once; otherwise
-  the next credential write creates it. So every stored credential leads to at most one attempt per task: an attempt
-  that fails again for the same reason (the device could not open the credential yet) waits for the next write.
+  that serves the session, stored after the failed session was created (it arrived while the start ran) gets its
+  attempt at once; otherwise the next credential write creates it. So every stored credential leads to at most one
+  attempt per task: an attempt that fails again for the same reason (the device could not open the
+  credential yet) waits for the next write.
 """
 
 from __future__ import annotations
