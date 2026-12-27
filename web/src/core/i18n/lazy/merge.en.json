@@ -421,7 +421,7 @@
   "reason.switch_off": "The workgroup's auto-merge switch is off.",
   "reason.order_ended": "The merge order behind this merge ended.",
   "reason.opt_out": "A link of this pull request is set off for auto-merge; the hub merges it automatically no more.",
-  "reason.task_closed": "Every task of the workgroup for this pull request is closed.",
+  "reason.task_closed": "No open task of the workgroup holds a link of this pull request that auto-merge would still take.",
   "reason.no_merge_account": "The workgroup has no merge account.",
   "reason.link_conditions": "A link of this pull request has conditions of its own, which auto-merge judges.",
   "reason.pull_unknown": "The hub no longer holds this pull request for the workgroup.",
