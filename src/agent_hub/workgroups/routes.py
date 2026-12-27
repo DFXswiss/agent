@@ -1,6 +1,7 @@
 """Routes of the workgroups area (03-api.md section 4.5): `GET /v1/workgroups/{wg}` (`wg:read`),
 `GET /v1/workgroups/{wg}/device-candidates` (`wg:write`) and `GET /v1/orgs/{org}/devices` (`org:member`); both device
-lists take the optional `before`/`limit` of ADR-086 section 2 (`agent_hub.workgroups.read`).
+lists take the optional `before`/`limit` of ADR-086 section 2 (`agent_hub.workgroups.read`), with their `total` on
+every page; the candidates also take `search`, the devices of an organization `retired`.
 
 While the feature `multi_agent` is on (ADR-1027) `GET /v1/workgroups/{wg}` also answers the workgroup's default
 combination (`agent_default`) and the table of allowed combinations (`agent_combinations`), and
@@ -66,18 +67,36 @@ def _agent_default(context: HubContext, user: UUID, wg: UUID, body: AgentDefault
         return defaults.set_default(connection, user, wg, combination, model=model, now=context.clock())
 
 
-def _candidates(context: HubContext, user: UUID, wg: UUID, window: paging.Window) -> dict[str, Any]:
+def _candidates(context: HubContext, user: UUID, wg: UUID, window: paging.Window, search: str | None) -> dict[str, Any]:
     with context.pool.connection() as connection:
         rights.require(connection, user, rights.WG_WRITE, wg_id=wg)
-        return read.candidates(connection, wg, context.clock(), context.config.device_online_seconds, window)
+        return read.candidates(
+            connection, wg, context.clock(), context.config.device_online_seconds, window, search=search
+        )
 
 
-def _org_devices(context: HubContext, user: UUID, org: UUID, window: paging.Window) -> dict[str, Any]:
+def _org_devices(
+    context: HubContext, user: UUID, org: UUID, window: paging.Window, retired: str | None
+) -> dict[str, Any]:
     with context.pool.connection() as connection:
         rights.require(connection, user, rights.ORG_MEMBER, org_id=org)
         return read.org_devices(
-            connection, org, context.clock(), context.config.device_online_seconds, user=user, window=window
+            connection,
+            org,
+            context.clock(),
+            context.config.device_online_seconds,
+            user=user,
+            window=window,
+            retired=retired,
         )
+
+
+def _limit(text: str | None) -> str | None:
+    """The `limit` of a page with its length bounded first: a text longer than the largest limit is `400
+    request_invalid` before `agent_hub.events.routes.parse_count` converts it, which fails on thousands of digits."""
+    if text is not None and len(text) > len(str(paging.LIST_MAX)):
+        raise HubError("request_invalid", detail={"pointers": ["/limit"]})
+    return text
 
 
 @router.get("/v1/workgroups/{wg}", auth="browser", right="wg:read", read_resource="workgroup")
@@ -101,17 +120,31 @@ async def put_agent_default(
     read_resource="workgroup.device_candidates",
 )
 async def get_device_candidates(
-    context: Context, principal: CurrentPrincipal, wg: str, before: str | None = None, limit: str | None = None
+    context: Context,
+    principal: CurrentPrincipal,
+    wg: str,
+    *,
+    before: str | None = None,
+    limit: str | None = None,
+    search: str | None = None,
 ) -> dict[str, Any]:
     user = cast(UUID, principal.principal_id)
     wg_id = path_id(wg)
-    return await asyncio.to_thread(_candidates, context, user, wg_id, read.device_window(before, limit))
+    window = read.device_window(before, _limit(limit))
+    return await asyncio.to_thread(_candidates, context, user, wg_id, window, read.device_search(search))
 
 
 @router.get("/v1/orgs/{org}/devices", auth="browser", right="org:member", read_resource="org.devices")
 async def get_org_devices(
-    context: Context, principal: CurrentPrincipal, org: str, before: str | None = None, limit: str | None = None
+    context: Context,
+    principal: CurrentPrincipal,
+    org: str,
+    *,
+    before: str | None = None,
+    limit: str | None = None,
+    retired: str | None = None,
 ) -> dict[str, Any]:
     user = cast(UUID, principal.principal_id)
     org_id = path_id(org)
-    return await asyncio.to_thread(_org_devices, context, user, org_id, read.device_window(before, limit))
+    window = read.device_window(before, _limit(limit))
+    return await asyncio.to_thread(_org_devices, context, user, org_id, window, read.retired_filter(retired))

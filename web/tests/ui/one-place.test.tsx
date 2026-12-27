@@ -71,12 +71,12 @@ const VIEWS: Readonly<Record<string, string>> = {
   // the subscriptions of the user's organizations that wait for an admin (ADR-1892): on the landing page of "My
   // subscriptions" (the first ten) and on its full list of the waiting ones (`?waiting=1`, all of them), one module
   OrgSubscriptions: 'src/ui/screens/subscriptions/SubscriptionsScreen.tsx',
-  // the course of net free, inside the one section both pages that show it share (`NetFreeChart`, ADR-1189)
+  // the course of net free, inside the one section both pages that show it share (`NetFreeChart`, `SHARED`)
   FreeChart: 'src/ui/subscriptions/NetFree.tsx',
-  // the token use per hour (SUB-HOURS): its one place is the chooser of WS-HOURS (ADR-896 section 8), which the page
-  // renders as `TokenUseChart`
+  // the token use per hour (SUB-HOURS): its one place is the chooser of WS-HOURS (ADR-896 section 8), which the shared
+  // sections of `NetFree.tsx` (`SHARED`) render as `TokenUseChart`
   HoursChart: 'src/ui/subscriptions/WorkspaceHoursChart.tsx',
-  TokenUseChart: 'src/ui/screens/subscriptions/SubscriptionsScreen.tsx',
+  TokenUseChart: 'src/ui/subscriptions/NetFree.tsx',
   UsageOverview: 'src/ui/screens/subscriptions/SubscriptionUsageScreen.tsx',
   SubscriptionManager: 'src/ui/settings/sections/subscription-logins/index.tsx',
   AddSubscription: 'src/ui/subscriptions/SubscriptionManager.tsx',
@@ -120,6 +120,8 @@ const VIEWS: Readonly<Record<string, string>> = {
   // summary above the member card and a person's details in the dialog of its row's menu, no second list
   AccessSummary: 'src/ui/screens/members/MembersScreen.tsx',
   AccessDialog: 'src/ui/screens/members/MembersScreen.tsx',
+  // ADR-2813: the unique name of an organization in its links, set, changed and removed on the page "Workgroups" only
+  UniqueNameDialog: 'src/ui/screens/workgroups/WorkgroupsScreen.tsx',
   // ADR-775: the release of a workgroup for production logs and the record of its log queries
   ProductionLogsSection: 'src/ui/screens/wg-settings/WgSettingsScreen.tsx',
   // ADR-1660: the merge of one pull request by the hub, on that pull request's page only, and the merge grants, the
@@ -231,6 +233,21 @@ const SHARED: Readonly<Record<string, { readonly modules: readonly string[]; rea
       'the compact to-do list of one task: canonical on the task page (the card "To-dos" of the tab "Details"), and ' +
       'on the page of a pull request the same list of each task that links it, presented with the to-dos that pull ' +
       'request left marked; both show the first ten and lead to the one full list, the sub-page /o/:org/t/:task/todos',
+  },
+  // the two charts of the subscriptions on the start page (ADR-1189 sections 7 and 11): the course of net free and,
+  // below it, the token use per hour stand on the start page as well
+  NetFreeChart: {
+    modules: ['src/ui/screens/home/ModelAvailability.tsx', 'src/ui/screens/subscriptions/SubscriptionsScreen.tsx'],
+    reason:
+      'the course of net free and the token use per hour one below the other on "My subscriptions" and (ADR-1189 ' +
+      'sections 7 and 11) in the card "Model availability" of the start page: ' +
+      'one component with the same reads, the same range switch and one time axis',
+  },
+  TokenUseSection: {
+    modules: ['src/ui/screens/home/ModelAvailability.tsx', 'src/ui/screens/subscriptions/SubscriptionsScreen.tsx'],
+    reason:
+      'the token use per hour alone for a person without a subscription of their own, on the same two pages for the ' +
+      'same reason as `NetFreeChart`',
   },
   TaskTable: {
     modules: [

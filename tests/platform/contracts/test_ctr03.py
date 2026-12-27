@@ -44,6 +44,7 @@ SPEC_SSE_FRAMES = (
     " pulls"  # ADR-1137 section 7: the stored pull requests of an organization's core repositories changed
     " pr_watch"  # contracts/changes/PR-LIST-OPEN.md: the kept merge state of a link, live
     " direct_message"  # ADR-1050 C6: a new direct message of a conversation
+    " org"  # ADR-2813: the unique name of an organization changed
 )
 # 04-crypto.md section 4.7 (membership-log entry types) and section 4.8 (platform-log entry types).
 SPEC_MEMBERSHIP_TYPES = (
@@ -366,10 +367,11 @@ def test_operation_bodies_cover_every_type_and_read_tool(contracts: Contracts) -
             ]
         else:
             assert variant["properties"]["params"] == whole
+    # a tool without a read audit writes no event either: it returns text of the image (get_reference, ADR-2944)
     tools = [
         t["tool"]
         for t in load_json(CONTRACTS / "mcp" / "INDEX.json")["tools"]
-        if t["via"] == "platform.query" or t["via"] == "local"
+        if t["via"] in ("platform.query", "local") and t["read_audit"] is not None
     ]
     reads = events["body_platform_read"]["oneOf"]
     assert [v["properties"]["tool"]["const"] for v in reads] == tools

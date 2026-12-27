@@ -34,6 +34,7 @@ import {
 } from '../../../../core/github/connection';
 import { type PreparedRequest, requestErrorCode, type RequestView } from '../../../../core/requests/client';
 import { watchRequest } from '../../../../core/requests/watch';
+import { Info, InfoRow } from '../../../calm/Info';
 import { CodeExpiry } from '../../../countdown/CodeExpiry';
 import { useI18n } from '../../../i18n';
 import { useProfileDeviceNames } from '../../../screens/devices/labels';
@@ -270,10 +271,22 @@ export function ConnectFlow({
   const retry = () => setPhase({ kind: 'devices' });
   return (
     <section className="flex flex-col gap-4 rounded-lg border border-gray-300 p-4" data-testid="github.flow">
-      <h3 className="font-semibold">{method === 'token' ? t('github.token.title') : t('github.flow.title')}</h3>
+      {method !== 'token' && <h3 className="font-semibold">{t('github.flow.title')}</h3>}
       {method === 'token' && (
         <>
-          <p className="text-sm">{t('github.token.intro')}</p>
+          <InfoRow
+            info={
+              <Info topic={t('github.token.title')} testId="github.token.info">
+                {t('github.token.intro')}
+              </Info>
+            }
+          >
+            <h3 className="font-semibold">{t('github.token.title')}</h3>
+          </InfoRow>
+          {/* who holds the token the person enters is a consent: it stays in the open (C15) */}
+          <p className="text-sm text-gray-700" data-testid="github.token.stored">
+            {t('github.token.stored')}
+          </p>
           <p className="text-sm text-gray-700" data-testid="github.token.recommend">
             {t('github.token.recommend')}
           </p>

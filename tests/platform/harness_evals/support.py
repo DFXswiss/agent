@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import socket
 import sys
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -13,6 +13,7 @@ from harness_evals import candidate
 from harness_evals.cases import MARKER_RE, Case, files_below, load
 from harness_evals.double import Platform
 from harness_evals.gateway import Access
+from harness_evals.isolation import with_env
 from harness_evals.jobs import Machines
 from harness_evals.repository import Repository
 from harness_evals.trial import CONTRACTS, Setup
@@ -99,11 +100,12 @@ class Open:
     def agent(self, argv: Sequence[str], *, cwd: Path, settings: Path) -> list[str]:
         return ["/usr/bin/env", f"STUB_SETTINGS={settings}", *argv]
 
-    def command(self, shell: str, *, workspace: Path, tmp: Path, cwd: str) -> list[str]:
+    def command(self, shell: str, *, workspace: Path, tmp: Path, cwd: str, env: Mapping[str, str]) -> list[str]:
         def real(text: str) -> str:
             return text.replace("/workspace", str(workspace))
 
-        return ["/bin/bash", "-c", 'cd "$1" && exec /bin/bash -c "$2"', "command", real(cwd), real(shell)]
+        shell = real(shell)
+        return [*with_env(env), "/bin/bash", "-c", 'cd "$1" && exec /bin/bash -c "$2"', "command", real(cwd), shell]
 
     def owner(self, *, to_agent: bool) -> None:
         """Everything belongs to the one user."""

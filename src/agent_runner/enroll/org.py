@@ -67,6 +67,7 @@ from agent_runner.crypto.log.verify import VerifiedLog, verify_log
 from agent_runner.crypto.storage import scope_key_context, seal_local, storage_key
 from agent_runner.encoding import b64u_decode
 from agent_runner.errors import RunnerError
+from agent_runner.httpshare import AsyncClient
 from agent_runner.identity import (
     Device,
     DeviceKeys,
@@ -151,9 +152,7 @@ async def lookup(hub_url: str, secrets: InviteSecrets, transport: httpx.AsyncBas
     no redirects, no proxy, bounded size."""
     request = {"invite_id": secrets.invite_id, "lookup_sig": sign_lookup(secrets)}
     origin = hub_origin(hub_url)
-    async with httpx.AsyncClient(
-        transport=transport, follow_redirects=False, timeout=TIMEOUT_S, trust_env=False
-    ) as client:
+    async with AsyncClient(transport=transport, follow_redirects=False, timeout=TIMEOUT_S, trust_env=False) as client:
         try:
             async with client.stream(
                 "POST",

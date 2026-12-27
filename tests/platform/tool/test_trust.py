@@ -15,6 +15,7 @@ from typing import Any
 import pytest
 
 from agent_platform import credkey, keywraps, membership, revoke, selfadd, trust, upkeep
+from agent_platform.account import LogUnverifiable
 from agent_platform.errors import PlatformError
 from agent_runner.crypto.log import vectors as v
 from agent_runner.crypto.log.verify import VerifiedLog, verify_log
@@ -102,6 +103,30 @@ def test_an_organization_counts_as_agreed_until_the_agent_that_joined_it_is_repl
     confirmed.add("trust", "alice", subject=ALICE)
     stub.logs[v.ORG] = verify_log(confirmed.entries, v.sig_pk("alice"))
     assert trust.agreed(stub, [v.ORG, v.ORG_B]) == {v.ORG, v.ORG_B}  # type: ignore[arg-type]
+
+
+def test_with_an_untrusted_log_only_what_the_person_signed_counts_as_agreed() -> None:
+    """The untrusted log may be the one that revokes the agent, so an agent's entry counts for nothing then."""
+
+    class Untrusting(Stub):
+        def org_log(self, org: str) -> VerifiedLog:
+            if org == v.W1:
+                raise LogUnverifiable("hub_refused", reason="founder_untrusted")
+            return super().org_log(org)
+
+    by_agent = founded_by_agent()
+    stub = Untrusting({v.ORG: by_agent, v.ORG_B: superseding()})
+    # joined by the person's own key: agreed, whatever the untrusted log says
+    assert trust.agreed(stub, [v.ORG_B, v.W1]) == {v.ORG_B}  # type: ignore[arg-type]
+    # joined by an agent no readable log revokes: agreed only while every log can be read
+    assert trust.agreed(stub, [v.ORG]) == {v.ORG}  # type: ignore[arg-type]
+    assert trust.agreed(stub, [v.ORG, v.W1]) == frozenset()  # type: ignore[arg-type]
+    # the confirmation of that agent does not change it, the person's own does
+    for signer, expected in (("bot", frozenset()), ("alice", {v.ORG})):
+        confirmed = v.LogBuilder(v.ORG, by_agent.entries)
+        confirmed.add("trust", signer, subject=ALICE)
+        stub.logs[v.ORG] = verify_log(confirmed.entries, v.sig_pk("alice"))
+        assert trust.agreed(stub, [v.ORG, v.W1]) == expected  # type: ignore[arg-type]
 
 
 def test_org_trust_plans_the_trust_entry_only_where_it_waits(monkeypatch: pytest.MonkeyPatch) -> None:

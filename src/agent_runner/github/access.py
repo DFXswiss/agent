@@ -43,7 +43,10 @@ async def client(request: PrecheckRequest) -> AsyncIterator[GitHubClient]:
         # repository check, never the general sentence
         refused = reach.forbidden(opened, request.params.get("repo"), error)
         if refused is not None:
-            raise refused from None
+            try:
+                raise refused from None
+            finally:  # no cycle with its traceback (`GitHubClient._ask`)
+                del refused
         if error.kind == "unauthorized":
             raise CheckFailed("github_not_connected", message=ops.NOT_CONNECTED) from None
         if error.sso:
@@ -59,7 +62,10 @@ async def repository(github: GitHubClient, repo: str, *, write: bool = False) ->
     except GitHubError as error:
         refused = reach.refusal(github, repo, error)
         if refused is not None:
-            raise refused from None
+            try:
+                raise refused from None
+            finally:
+                del refused
         raise
     found = ops.obj(answer.data)
     if write:
