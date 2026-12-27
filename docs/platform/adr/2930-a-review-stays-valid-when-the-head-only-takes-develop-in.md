@@ -117,7 +117,8 @@ Amended by [ADR-3245](3245-two-branches-never-conflict-in-a-result-list.md) (202
 
 What stays uncovered: a CSV file both sides added under the same path, one that was renamed or got another mode, and one GitHub gives no text of (over 1 MB) get a new review.
 The same holds for some correct resolutions the hub cannot prove:
-- a CSV file whose rows cannot be told apart, because one stands there twice or the first column holds the value: it keeps the reviews only when every changed row of both sides is there, and where both changed how often one row stands, either count may stand;
+- a list of measurements in which only one side changed a row and set it back, or a list of requests whose script takes a count out: the hub expects the row of that side, or the count;
+- a CSV file whose rows cannot be told apart, because one stands there twice: it keeps the reviews only when every changed row of both sides is there, and where both changed how often one row stands, either count may stand;
 - a CSV file, except a list of results, in which both sides took the same row out and put different ones in;
 - a CSV file, except a list of results, in which both sides added a row of the same name with other values: these may be one row or two;
 - a list of results in which both sides changed a row, be it only its `ignored_until`, and one of the two times has another form than its script writes: UTC with a `T` and a `Z`, whole seconds for a run and also milliseconds for a measurement; the same holds for a duration of a measurement that is no number;
@@ -127,9 +128,10 @@ The same holds for some correct resolutions the hub cannot prove:
 What names a row and which script judges it is read from the two sides and their merge base, never from the new head.
 So a file that holds both rows of a conflict gets a new review.
 That includes a row one side changed beside the rows the other side put in when it took that row out: one of them may be the same row renamed.
+Without that changed row the reviews stay: of a row one side renamed and the other changed, as in a file whose first column holds the value, the renamed one may stand alone.
 A blank first line or a carriage return neither side has gets a new review as well.
 A list of runs or measurements keeps the column `ignored_until` while one side has it, as its script does, and a row may carry the time without the column.
-A script judges only a file whose whole header is one its lists have, and of a row both sides changed a time counts only in the form the script writes.
+A script judges only a file whose whole header is one its lists have and whose rows all have its width on both sides, else the row of either side stands as in every other CSV file, and of a row both sides changed a time counts only in the form the script writes.
 In every other CSV file a value more or less makes another row.
 Two measurements of the same millisecond are of one time, as the script writes and compares them.
 Of a measurement both sides changed, the newer row stands, as the script keeps it.
