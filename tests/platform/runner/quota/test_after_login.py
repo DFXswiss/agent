@@ -10,6 +10,7 @@ from typing import Any
 import httpx
 import pytest
 
+from agent_runner.central import role
 from agent_runner.credentials import program_records
 from agent_runner.credentials.hints import HANDLERS
 from agent_runner.credentials.reconcile import step
@@ -52,7 +53,7 @@ def scene(
     """A daemon whose last desired state is `before` and whose newer one is `after`; the state reads are counted."""
     rounds, begun = Rounds(), []
     service = SimpleNamespace(env=SimpleNamespace(desired=before))
-    context = SimpleNamespace(log=Log())
+    context = SimpleNamespace(log=Log(), service=service)
     setattr(context, after_limit.ROUND, rounds)
 
     async def begin() -> None:
@@ -63,7 +64,7 @@ def scene(
 
     monkeypatch.setattr(after_login, "running_service", lambda _context: service)
     monkeypatch.setattr(after_login, "engine_for", lambda _context: SimpleNamespace(begin=begin))
-    monkeypatch.setattr(after_login.role, "current", lambda _context: acts)
+    monkeypatch.setattr(role, "current", lambda _context: acts)
     return context, rounds, begun
 
 
@@ -124,7 +125,7 @@ def test_a_failure_is_logged_and_leaves_the_next_login_its_round(monkeypatch: py
         await after_limit.settle(context)
         assert context.log == [f"runner.quota read_after_login_failed owner={ORG_A} error=RuntimeError\n"]
         assert rounds.ran == 0
-        after_login.running_service(context).env.desired = STATE
+        context.service.env.desired = STATE
         after_login.soon(context, ORG_A)
         await after_limit.settle(context)
         assert rounds.ran == 1

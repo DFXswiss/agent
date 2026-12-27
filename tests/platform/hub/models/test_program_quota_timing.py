@@ -184,9 +184,8 @@ def _org_holds_the_record(keys: Keys) -> None:
     """The organization's primary record of the family's subscription (ADR-1882 as amended on 2026-12-21) and its
     credential key held by the scene's device, which is then the organization's polling device (`polling.poll_owners`
     of an organization), with a session pinned to the family on the record (its order `shared` with the record's ID)."""
-    from tests.platform.hub.models.test_review_child_org import _pinned_main  # noqa: PLC0415
-
     from tests.platform.hub.models.test_org_program_records import _further  # noqa: PLC0415
+    from tests.platform.hub.models.test_review_child_org import _pinned_main  # noqa: PLC0415
 
     _pinned_main(keys)
     _further(keys)  # a second one, whose readings name it by its ID
