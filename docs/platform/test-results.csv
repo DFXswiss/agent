@@ -107,7 +107,7 @@ hub/devices,2026-12-27T02:43:47Z,355.691,4,pass,
 
 hub/early stop,2026-12-25T14:38:40Z,203.858,2,pass,
 
-hub/evaluation and glance,2026-12-25T11:53:56Z,144.199,4,pass,
+hub/evaluation and glance,2026-12-26T16:39:20Z,122.719,2,pass,
 
 hub/failover,2026-12-25T02:37:48Z,106.871,4,pass,
 
@@ -217,7 +217,7 @@ hub/stream: terminal,2026-12-25T03:53:59Z,15.366,4,pass,
 
 hub/subscriptions,2026-12-27T00:37:22Z,563.458,4,fail,2027-01-20T00:00:00Z
 
-hub/supervision,2026-12-26T15:43:34Z,311.363,4,pass,
+hub/supervision,2026-12-26T16:49:43Z,160.712,2,pass,
 
 hub/tasks,2026-12-27T00:15:35Z,274.838,2,pass,
 
@@ -345,7 +345,7 @@ runner/organizations,2026-12-24T13:40:37Z,91.103,4,pass,
 
 runner/prompts,2026-12-26T23:57:22Z,362.510,4,pass,
 
-runner/queries,2026-12-26T17:12:31Z,133.410,2,pass,
+runner/queries,2026-12-26T22:25:30Z,64.803,4,pass,
 
 runner/quota,2026-12-26T22:14:39Z,48.461,2,pass,
 
@@ -435,7 +435,7 @@ web core/work management,2026-12-26T18:29:05Z,1.469,4,pass,
 
 web e2e devices/agents,2026-12-19T07:26:57Z,525.582,4,pass,2027-01-24T00:00:00Z
 
-web e2e devices/attention,2026-12-24T16:05:51Z,77.250,4,pass,
+web e2e devices/attention,2026-12-26T18:35:05Z,129.511,4,pass,
 
 web e2e devices/attention at volume,2026-12-19T07:27:27Z,349.957,4,pass,2027-01-24T00:00:00Z
 
@@ -443,7 +443,7 @@ web e2e devices/basics,2026-12-19T07:28:51Z,225.351,4,pass,2027-01-24T00:00:00Z
 
 web e2e devices/chat and sessions,2026-12-19T07:27:42Z,181.655,4,pass,2027-01-24T00:00:00Z
 
-web e2e devices/dashboard and home,2026-12-26T21:31:14Z,176.370,4,pass,
+web e2e devices/dashboard and home,2026-12-27T00:25:18Z,167.865,4,pass,
 
 web e2e devices/github and pulls,2026-12-27T02:46:27Z,66.101,4,pass,
 
@@ -465,7 +465,7 @@ web e2e volume/devices and monitoring,2026-12-19T07:36:14Z,368.587,4,pass,2027-0
 
 web e2e volume/github and pulls,2026-12-19T07:36:36Z,484.632,4,pass,2027-01-24T00:00:00Z
 
-web e2e volume/home and overview,2026-12-26T22:22:51Z,963.838,2,fail,2027-01-10T00:00:00Z
+web e2e volume/home and overview,2026-12-27T00:27:28Z,472.320,4,pass,
 
 web e2e volume/organization,2026-12-27T01:23:15Z,755.784,8,pass,
 
@@ -511,7 +511,7 @@ web ui/monitoring and devices,2026-12-27T01:42:58Z,12.586,4,pass,
 
 web ui/organization and members,2026-12-27T02:45:35Z,33.367,4,pass,
 
-web ui/pulls and release,2026-12-27T00:22:30Z,29.228,4,pass,
+web ui/pulls and release,2026-12-27T00:24:28Z,23.867,4,pass,
 
 web ui/task page,2026-12-26T12:16:01Z,23.734,4,pass,
 

@@ -440,8 +440,7 @@
    "MAX_LIST": "page"
   },
   "src/agent_guest/policy.py": {
-   "MAX_SYMLINKS": "integer",
-   "QUESTION_MAX": "size"
+   "MAX_SYMLINKS": "integer"
   },
   "src/agent_guest/routing.py": {
    "MAX_JSON_BODY": "size",
@@ -3956,6 +3955,9 @@
   },
   "contracts/api/me-invitees.response.json": {
    "/properties/invitees/maxItems": "answer"
+  },
+  "contracts/api/me-open-steps.response.json": {
+   "/properties/items/maxItems": "page"
   },
   "contracts/api/me-orchestrator-get.response.json": {
    "/properties/orchestrators/maxItems": "page"
