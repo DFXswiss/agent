@@ -322,6 +322,9 @@ def test_a_subscription_the_provider_refused_is_named_apart_in_the_preview(keys:
     limit(f"own:{writer.id}", "blocked", None)
     found = preview()
     assert found["held"] == [{"reason": "blocked", "count": 2, "subscriptions": [POOL, PRIMARY]}]
+    # a page names the first `limit` of them, with the number of all
+    page = _summary(writer, **query, limit="1").json()["general"]["preview"]["lines"][0]
+    assert page["held"] == [{"reason": "blocked", "count": 2, "subscriptions": [POOL]}]
     # the others recover to 100 % within the week
     assert found["values"][-1] == 100.0
 

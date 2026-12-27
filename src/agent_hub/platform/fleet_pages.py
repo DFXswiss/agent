@@ -14,24 +14,29 @@ part of it:
 
 `images` names the images of the listed VMs only, and a VM's `assignment.image` its place in that list.
 
+What an operator changed since the build (`fleet.Marks`) is laid over the rows, the orders, the filters and the figures
+(`View`), also for the whole answer (`View.whole`).
+
 **Order.** Devices by ID descending (a UUIDv7 begins with its time, so the newest comes first), or by `sort`, where
 devices of the same value come the newest first in both directions. VMs by kind, then ID. The labels of the devices are
 sealed: `sort=name` and `q` know only the names the hub itself has, the host name and the hardware name. A cursor names
 the place of the last row and stays valid in the next stored answer; a device whose figure changed may move.
 
-**Cost.** The answer is cut into the texts of its rows once per stored answer and process (`Index`, kept by
-`fleet_store.Copies`), without reading them; a row is read from its JSON when a page or a filter first needs it. Read
-whole, an answer of 10,000 devices and 10,000 VMs took up to 245 ms in the first request after each build.
+**Cost.** The build prepares what a page needs beside its rows and stores it with the answer (`prepared`): where each
+row begins, its rank in every order, and what the filters compare. A request reads of it only the sections its page
+uses (`Index`), and of the answer only the rows it lists: an answer of 10,000 devices and 10,000 VMs (32 MB) cut into
+its rows by the first request after each build took up to 181 ms.
 """
 
 from __future__ import annotations
 
 import json
 import re
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping, Sequence, Set
 from dataclasses import dataclass
 from datetime import datetime
 from functools import cached_property
+from itertools import accumulate, chain
 from typing import Any
 from uuid import UUID
 
@@ -40,7 +45,7 @@ from agent_hub.crypto.encoding import format_time
 from agent_hub.errors import HubError
 from agent_hub.events import ordered
 from agent_hub.events.routes import parse_uuid
-from agent_hub.monitoring.read import is_stale, stale_at
+from agent_hub.monitoring.read import is_stale, share, stale_at
 from agent_hub.platform import fleet
 
 DEVICES, VMS, QUEUE, SUMMARY = PARTS = ("devices", "vms", "queue", "summary")
@@ -63,11 +68,9 @@ _NAME_BYTES = 100
 _STATE = re.compile(r"[a-z_]{1,32}")
 _NUMBER = re.compile(r"\d+")
 
-_DEVICE_HEAD, _VM_HEAD, _ORG_HEAD = b'{"device_id":"', b'{"vm_id":"', b'{"org_id":"'
-_VM_PLACE = re.compile(rb'\{"vm_id":"([^"]*)","device_id":"([^"]*)","kind":"([^"]*)"')
-_VM_SESSION = re.compile(rb'"session_id":"([^"]*)"')
-_ID = 36
 VM_PLACE = (int, str, str, str)
+_IMAGE = re.compile(rb'"image":(\d+)')
+"""The image in the text of a VM: a text inside the row escapes its quotes, so it holds none."""
 
 
 @dataclass(frozen=True)
@@ -86,116 +89,218 @@ class Asked:
     state: str | None = None
 
 
-class Rows:
-    """The rows of one list by their number in it: their JSON texts, each read once when it is first needed."""
+ONLINE, PAUSED, PLATFORM, ACTIVE, TROUBLE, LOW = (1 << place for place in range(6))
+"""The marks of a device in the section `flags`: what the filters, the order `state` and `low_total` compare. `TROUBLE`:
+it needs attention whatever its `state` (`_trouble`)."""
+_FLAGS = range(64)
+_NEWEST = "newest"
+_SEPARATOR = "\0"
+"""Between the texts of a row that `q` compares; no text of the database holds it and `asked` refuses it."""
 
-    def __init__(self, texts: list[bytes]) -> None:
-        self.texts = texts
-        self._read: list[dict[str, Any] | None] = [None] * len(texts)
 
-    def __len__(self) -> int:
-        return len(self.texts)
+def _vm_place(vm: dict[str, Any]) -> tuple[int, str, str, str]:
+    """The place of a VM: its kind, its ID, and the device and the session, which tell two reports of one ID apart."""
+    return fleet.KIND_ORDER[vm["kind"]], vm["vm_id"], vm["device_id"], vm.get("session_id") or ""
 
-    def __getitem__(self, number: int) -> dict[str, Any]:
-        row = self._read[number]
-        if row is None:
-            row = self._read[number] = json.loads(self.texts[number])
-        return row
+
+def prepared(body: dict[str, Any], places: dict[str, list[int]], pulls: Sequence[dict[str, Any]]) -> bytes:
+    """The index of the answer `body` that `fleet.written` wrote with its rows at `places`, and of the orgs' own parts
+    `pulls` of its CI checks (`fleet.CI_PULLS`): one line of JSON per section, the first the names of the others. A row
+    is named by its number in its list.
+
+    - `rest`: the answer's members beside its lists; `devices`, `vms`, `orgs`: where the rows begin;
+    - per device `flags`, the `names` that `q` compares and its rank in each of `SORTS` (`by_...`) but `state`, which
+      follows from the flags; `newest`: the devices, the newest first;
+    - `vm_order`: the VMs in the order of the pages; `vm_owned`: those of one device after the other, those of device
+      `n` from `vm_from[n]`;
+    - per VM `vm_groups`, `vm_states`, the `vm_names` that `q` compares, its `vm_images` and its organization
+      (`vm_orgs`, a number as well);
+    - per CI check the JSON of its entry in `ci_pulls` (`pulls`), its organization's ID (`pull_orgs`) and its VM
+      (`pull_vms`)."""
+    devices, vms = body[DEVICES], body[VMS]
+    newest = sorted(range(len(devices)), key=lambda number: devices[number]["device_id"], reverse=True)
+    sections: dict[str, Any] = {
+        "rest": {key: value for key, value in body.items() if key not in fleet.LISTS},
+        **places,
+        "flags": [_flags(device) for device in devices],
+        "names": [_joined(device.get("host_name"), device.get("name_hint"), device["device_id"]) for device in devices],
+        _NEWEST: newest,
+    }
+    for sort, (value, _) in SORTS.items():
+        if sort != "state":
+            values = [value(device) for device in devices]
+            ranks = {found: rank for rank, found in enumerate(sorted(set(values)))}
+            sections[f"by_{sort}"] = [ranks[found] for found in values]
+    order = sorted(range(len(vms)), key=lambda number: _vm_place(vms[number]))
+    owned: dict[str, list[int]] = {device["device_id"]: [] for device in devices}
+    for number in order:
+        owned.setdefault(vms[number]["device_id"], []).append(number)
+    sections["vm_order"] = order
+    sections["vm_owned"] = list(chain.from_iterable(owned.values()))
+    sections["vm_from"] = list(accumulate(map(len, owned.values()), initial=0))
+    sections["vm_groups"] = [vm["group"] for vm in vms]
+    sections["vm_states"] = [vm["state"] for vm in vms]
+    sections["vm_names"] = [_joined(vm["vm_id"], vm.get("session_id"), vm.get("task_id")) for vm in vms]
+    sections["vm_images"] = [(vm.get("assignment") or {}).get("image") for vm in vms]
+    org_numbers = {org["org_id"]: number for number, org in enumerate(body["orgs"])}
+    sections["vm_orgs"] = [org_numbers.get(vm["org_id"]) for vm in vms]
+    reports = {(vm["vm_id"], vm.get("session_id")): number for number, vm in enumerate(vms)}
+    sections["pull_vms"] = [reports.get((pull["vm_id"], pull["session_id"])) for pull in pulls]
+    parts = fleet.ci_pull_parts(pulls)
+    sections["pull_orgs"] = [org for org, _ in parts]
+    sections["pulls"] = [part.decode() for _, part in parts]
+    return b"\n".join((_json(list(sections)), *(_json(section) for section in sections.values())))
+
+
+def _joined(*names: str | None) -> str:
+    return _SEPARATOR.join((name or "").casefold() for name in names)
 
 
 class Index:
-    """One stored answer cut into its rows. What only some pages need - the places of the VMs, the values of a sort - is
-    worked out when the first of them asks; two requests that ask at once work out the same."""
+    """One stored answer with its index (`prepared`), each section read when a page first needs it."""
 
-    def __init__(self, answer: bytes) -> None:
+    def __init__(self, answer: bytes, stored: bytes) -> None:
         self.answer = answer
-        devices, vms, orgs, self.rest = _pieces(answer)
-        self.devices, self.vms = Rows(devices), Rows(vms)
-        self._orgs = orgs
-        self._values: dict[str, list[ordered.Key]] = {}
-        start = len(_DEVICE_HEAD)
-        self.device_ids = [text[start : start + _ID].decode() for text in devices]
+        head, *self._texts = stored.split(b"\n")
+        self._place = {name: place for place, name in enumerate(json.loads(head))}
+        self._read: dict[str, Any] = {}
 
-    @cached_property
-    def number_of(self) -> dict[str, int]:
-        """The number of each device by its ID."""
-        return {device: number for number, device in enumerate(self.device_ids)}
+    @classmethod
+    def made(cls, answer: bytes, pulls: Sequence[dict[str, Any]]) -> Index:
+        """The index of an answer a hub of a release before it stored, until the next build of this release."""
+        body = json.loads(answer)
+        answer, places = fleet.written(body)
+        return cls(answer, prepared(body, places, pulls))
 
-    @cached_property
-    def orgs(self) -> dict[str, bytes]:
-        """The text of each organization by its ID."""
-        start = len(_ORG_HEAD)
-        return {text[start : start + _ID].decode(): text for text in self._orgs}
-
-    @cached_property
-    def vm_places(self) -> list[tuple[int, str, str, str]]:
-        """The place of each VM (`_vm_place`)."""
-        return [_vm_place(text) for text in self.vms.texts]
-
-    @cached_property
-    def of_device(self) -> dict[str, list[int]]:
-        """The numbers of the VMs of each device, in the order of the pages."""
-        places = self.vm_places
-        found: dict[str, list[int]] = {}
-        for number in sorted(range(len(places)), key=places.__getitem__):
-            found.setdefault(places[number][2], []).append(number)
-        return found
-
-    def values(self, sort: str) -> list[ordered.Key]:
-        """The values of every device in the order `sort`."""
-        found = self._values.get(sort)
+    def __getitem__(self, section: str) -> Any:
+        found = self._read.get(section)
         if found is None:
-            value = SORTS[sort][0]
-            found = self._values[sort] = [value(self.devices[number]) for number in range(len(self.devices))]
+            found = self._read[section] = json.loads(self._texts[self._place[section]])
+        return found
+
+    def text(self, kind: str, number: int) -> bytes:
+        """The JSON of row `number` of the list `kind`."""
+        places = self[kind]
+        return self.answer[places[number] : places[number + 1] - 1]
+
+    def rows(self, kind: str, left: Set[int], instead: Mapping[int, bytes]) -> bytes:
+        """The rows of the list `kind`, joined, without those `left` out and with other texts `instead` of some."""
+        places = self[kind]
+        pieces = []
+        start = 0
+        for number in (*sorted(left | instead.keys()), len(places) - 1):
+            if start < number:
+                pieces.append(self.answer[places[start] : places[number] - 1])
+            if number in instead and number not in left:
+                pieces.append(instead[number])
+            start = number + 1
+        return b",".join(pieces)
+
+    @cached_property
+    def orgs(self) -> dict[str, int]:
+        """The number of each organization by its ID."""
+        start = len('{"org_id":"')
+        end = start + 36
+        return {self.answer[at + start : at + end].decode(): number for number, at in enumerate(self["orgs"][:-1])}
+
+    @cached_property
+    def numbers(self) -> dict[str, int]:
+        """The number of each device by its ID."""
+        return {names.rsplit(_SEPARATOR, 1)[1]: number for number, names in enumerate(self["names"])}
+
+    def pulls(self, orgs: Set[str], vms: Set[int] | None = None) -> bytes:
+        """`ci_pulls` of the reader of `orgs` as JSON, with `vms` only the entries of those VMs."""
+        found = [number for number, org in enumerate(self["pull_orgs"]) if org in orgs] if orgs else []
+        if vms is not None:
+            of = self["pull_vms"]
+            found = [number for number in found if of[number] in vms]
+        texts = self["pulls"] if found else ()
+        return _list(texts[number].encode() for number in found)
+
+    def owned(self, device: int) -> list[int]:
+        """The VMs of a device in the order of the pages."""
+        first = self["vm_from"]
+        found: list[int] = self["vm_owned"][first[device] : first[device + 1]]
         return found
 
 
-def _vm_place(text: bytes) -> tuple[int, str, str, str]:
-    """The place of a VM: its kind, its ID, and the device and the session, which tell two reports of one ID apart."""
-    found = _VM_PLACE.match(text)
-    session = _VM_SESSION.search(text)
-    if found is None:
-        raise RuntimeError("fleet: a VM of the stored answer does not begin with its ID, device and kind")
-    vm, device, kind = (part.decode() for part in found.groups())
-    return fleet.KIND_ORDER[kind], vm, device, "" if session is None else session[1].decode()
+class View:
+    """An answer with what an operator changed since its build (`fleet.Marks` of the changed devices): a retired device
+    (`removed`, or no row any more) leaves it with its VMs, and a changed `state`, `pause` or `vm_class` takes the
+    device's place."""
+
+    def __init__(self, index: Index, marks: fleet.Marks) -> None:
+        self.index = index
+        self._changed: dict[int, tuple[dict[str, Any], int]] = {}
+        self.dropped: set[int] = set()
+        for device in marks:
+            number = index.numbers.get(device)
+            if number is None:
+                continue
+            state, pause, vm_class = marks[device]
+            if state in (None, "removed"):
+                self.dropped.add(number)
+                continue
+            row = {**json.loads(index.text(DEVICES, number)), "state": state, "pause": pause, "vm_class": vm_class}
+            self._changed[number] = row, _flags(row)
+        self.dropped_vms = {vm for number in self.dropped for vm in index.owned(number)}
+
+    @cached_property
+    def flags(self) -> list[int]:
+        """The section `flags` as the devices stand now."""
+        flags: list[int] = self.index["flags"]
+        if self._changed:
+            flags = list(flags)
+            for number, (_, now) in self._changed.items():
+                flags[number] = now
+        return flags
+
+    @cached_property
+    def rest(self) -> dict[str, Any]:
+        """The members of the answer beside its lists, the figures as they stand now (`fleet.figures_after`)."""
+        rest: dict[str, Any] = self.index["rest"]
+        if not self._changed and not self.dropped:
+            return rest
+        before = self.index["flags"]
+        paused = sum(bool(now & PAUSED) - bool(before[number] & PAUSED) for number, (_, now) in self._changed.items())
+        devices = [json.loads(self.index.text(DEVICES, number)) for number in self.dropped]
+        vms = [json.loads(self.index.text(VMS, number)) for number in self.dropped_vms]
+        return {**rest, **fleet.figures_after(rest, devices, vms, paused)}
+
+    @property
+    def totals(self) -> tuple[int, int]:
+        """The number of the devices and of the VMs."""
+        index = self.index
+        return len(index[DEVICES]) - 1 - len(self.dropped), len(index[VMS]) - 1 - len(self.dropped_vms)
+
+    def device(self, number: int) -> dict[str, Any]:
+        changed = self._changed.get(number)
+        row: dict[str, Any] = json.loads(self.index.text(DEVICES, number)) if changed is None else changed[0]
+        return row
+
+    def whole(self) -> bytes:
+        """The whole answer; only the changed rows and the figures are written again."""
+        if not self._changed and not self.dropped:
+            return self.index.answer
+        changed = {number: _json(row) for number, (row, _) in self._changed.items()}
+        lists = {
+            DEVICES: self.index.rows(DEVICES, self.dropped, changed),
+            VMS: self.index.rows(VMS, self.dropped_vms, {}),
+            "orgs": self.index.rows("orgs", set(), {}),
+        }
+        return _object({name: _list([text]) for name, text in lists.items()}, self.rest)
 
 
-def _pieces(answer: bytes) -> tuple[list[bytes], list[bytes], list[bytes], dict[str, Any]]:
-    """The texts of the devices, VMs and organizations of the answer as `fleet.encode` writes it, and its other members.
-    The marks between the lists and rows hold quotes that JSON escapes inside a text, so no text can hold one. An
-    answer of another form is read whole and written again."""
-    marks = (b'{"devices":[', b'],"vms":[', b'],"orgs":[', b'],"summary":')
-    ends = []
-    at = 0
-    for mark in marks:
-        at = answer.find(mark, at)
-        if at < 0:
-            return _whole(answer)
-        ends.append((at, at + len(mark)))
-        at += len(mark)
-    parts = [answer[ends[place][1] : ends[place + 1][0]] for place in range(3)]
-    devices, vms, orgs = (_rows(part, head) for part, head in zip(parts, _HEADS, strict=True))
-    rest = json.loads(b"{" + answer[ends[3][0] + 2 :])
-    if ends[0][0] != 0 or rest["hardware_total"]["devices"] != len(devices):
-        return _whole(answer)
-    return devices, vms, orgs, rest
+def _object(lists: Mapping[str, bytes], members: Mapping[str, Any]) -> bytes:
+    """A JSON object of `lists`, whose values are JSON, and then `members`."""
+    texts = [_json(name) + b":" + text for name, text in lists.items()]
+    if members:
+        texts.append(_json(members)[1:-1])
+    return b"{" + b",".join(texts) + b"}"
 
 
-_HEADS = (_DEVICE_HEAD, _VM_HEAD, _ORG_HEAD)
-
-
-def _rows(text: bytes, head: bytes) -> list[bytes]:
-    """The objects of the list `text`, each of which begins with `head`."""
-    if not text:
-        return []
-    first, *others = text.split(b"," + head)
-    return [first, *(head + other for other in others)]
-
-
-def _whole(answer: bytes) -> tuple[list[bytes], list[bytes], list[bytes], dict[str, Any]]:
-    body = json.loads(answer)
-    devices, vms, orgs = ([_json(row) for row in body.pop(name)] for name in (DEVICES, VMS, "orgs"))
-    return devices, vms, orgs, body
+def _list(rows: Iterable[bytes]) -> bytes:
+    return b"[" + b",".join(rows) + b"]"
 
 
 def _json(value: Any) -> bytes:
@@ -236,7 +341,7 @@ def asked(*, part: str | None, before: str | None, limit: str | None, **given: s
     if "state" in named and _STATE.fullmatch(named["state"]) is None:
         raise _invalid("state")
     search = named.get("q")
-    if search is not None and (len(search) > SEARCH_MAX or not search.strip()):
+    if search is not None and (len(search) > SEARCH_MAX or not search.strip() or _SEPARATOR in search):
         raise _invalid("q")
     try:
         device = parse_uuid(named.get("device"))
@@ -262,15 +367,36 @@ def needs_attention(device: dict[str, Any]) -> bool:
     """The device needs attention for its host (08-monitoring.md section 1.2, the rule of the web's
     `deviceNeedsAttention`): offline, not certified, not reachable, low on capacity or with an outdated runner. A VM
     set aside or short of memory is an event of that VM and does not count."""
-    latest = device["latest"]
+    return device["state"] != "active" or _trouble(device)
+
+
+def _trouble(device: dict[str, Any]) -> bool:
+    """`needs_attention` for another reason than the device's `state`."""
+    latest = fleet.view(device["latest"])
     runner = device.get("runner_version")
     return bool(
         not device["online"]
-        or device["state"] != "active"
         or (latest is not None and latest.get("reachable") is False)
         or device["capacity_low"]
         or (runner is not None and runner["state"] == "below_minimum_version")
     )
+
+
+def _flags(device: dict[str, Any]) -> int:
+    marks = {
+        ONLINE: device["online"],
+        PAUSED: device["pause"] is not None,
+        PLATFORM: device["kind"] == "platform",
+        ACTIVE: device["state"] == "active",
+        TROUBLE: _trouble(device),
+        LOW: device["capacity_low"],
+    }
+    return sum(mark for mark, held in marks.items() if held)
+
+
+def _attention(flags: int) -> bool:
+    """`needs_attention` of the device with these flags."""
+    return bool(flags & TROUBLE or not flags & ACTIVE)
 
 
 def _name(device: dict[str, Any]) -> tuple[str]:
@@ -288,12 +414,26 @@ def _name(device: dict[str, Any]) -> tuple[str]:
 
 def _state(device: dict[str, Any]) -> tuple[int]:
     """What needs attention first, then online before offline, then open before paused."""
-    return (4 * (not needs_attention(device)) + 2 * (not device["online"]) + (device["pause"] is not None),)
+    return (_state_rank(_flags(device)),)
+
+
+def _state_rank(flags: int) -> int:
+    return 4 * (not _attention(flags)) + 2 * (not flags & ONLINE) + bool(flags & PAUSED)
+
+
+_STATE_RANKS = [_state_rank(flags) for flags in _FLAGS]
 
 
 def _share(value: float | None) -> tuple[float]:
     """A share; a device without one comes before every other."""
     return (-1.0 if value is None else float(value),)
+
+
+def _used(device: dict[str, Any], what: str) -> tuple[float]:
+    """The share of its memory (`mem`) or disk in use, as the device's newest sample names it (`mem_share`), worked out
+    from its values: the sample the build holds names no share (`fleet.Latest`)."""
+    latest = fleet.view(device["latest"])
+    return _share(None if latest is None else share(latest[f"{what}_used_bytes"], latest[f"{what}_limit_bytes"]))
 
 
 def _vms_of(device: dict[str, Any]) -> int:
@@ -304,126 +444,141 @@ def _vms_of(device: dict[str, Any]) -> int:
 SORTS: dict[str, tuple[Callable[[dict[str, Any]], ordered.Key], tuple[type[ordered.Scalar], ...]]] = {
     "name": (_name, (str,)),
     "state": (_state, (int,)),
-    "memory": (lambda device: _share((device["latest"] or {}).get("mem_share")), (float,)),
+    "memory": (lambda device: _used(device, "mem"), (float,)),
     "cpu": (lambda device: _share(device["cpu_share"]), (float,)),
-    "disk_use": (lambda device: _share((device["latest"] or {}).get("disk_share")), (float,)),
+    "disk_use": (lambda device: _used(device, "disk"), (float,)),
     "active": (lambda device: (int(device["active"]["sessions"]), int(device["active"]["vms"])), (int, int)),
     "vms": (lambda device: (_vms_of(device),), (int,)),
 }
 """The orders of the devices, ascending as the web's `deviceOrder`: the values of a device and their types."""
 
 
-def _device_kept(device: dict[str, Any], wanted: Asked) -> bool:
+def _flags_kept(flags: int, wanted: Asked) -> bool:
     presence = wanted.presence
     if presence is not None:
-        held = device["pause"] is not None if presence == "paused" else device["online"] is (presence == "online")
+        held = flags & PAUSED if presence == "paused" else bool(flags & ONLINE) is (presence == "online")
         if not held:
             return False
-    if wanted.kind is not None and device["kind"] != wanted.kind:
+    if wanted.kind is not None and bool(flags & PLATFORM) is not (wanted.kind == "platform"):
         return False
-    if wanted.attention and not needs_attention(device):
-        return False
-    names = (device.get("host_name"), device.get("name_hint"), device["device_id"])
-    return wanted.search is None or _holds(names, wanted.search)
+    return not wanted.attention or _attention(flags)
 
 
-def _vm_kept(vm: dict[str, Any], wanted: Asked) -> bool:
-    if wanted.group is not None and vm["group"] != wanted.group:
-        return False
-    if wanted.state is not None and vm["state"] != wanted.state:
-        return False
-    return wanted.search is None or _holds((vm["vm_id"], vm.get("session_id"), vm.get("task_id")), wanted.search)
-
-
-def _holds(names: Iterable[str | None], search: str) -> bool:
-    return any(search in name.casefold() for name in names if name is not None)
-
-
-def _devices(index: Index, wanted: Asked) -> ordered.Page[int]:
+def _devices(view: View, wanted: Asked) -> ordered.Page[int]:
     """The numbers of the devices of the page."""
-    numbers: Iterable[int] = range(len(index.devices))
+    index, sort, descending = view.index, wanted.sort, wanted.descending
+    numbers = index[_NEWEST]
+    if sort is not None:  # devices of one value stay the newest first in both directions
+        ranks = list(map(_STATE_RANKS.__getitem__, view.flags)) if sort == "state" else index[f"by_{sort}"]
+        numbers = sorted(numbers, key=ranks.__getitem__, reverse=descending)
     if wanted.device is not None:
-        numbers = [index.number_of[wanted.device]] if wanted.device in index.number_of else []
-    if wanted.presence or wanted.kind or wanted.attention or wanted.search is not None:
-        numbers = [number for number in numbers if _device_kept(index.devices[number], wanted)]
-    values = None if wanted.sort is None else index.values(wanted.sort)
-    forms = () if wanted.sort is None else SORTS[wanted.sort][1]
-    sign = 1 if wanted.descending else -1  # devices of one value: the newest first in both directions
+        numbers = [index.numbers[wanted.device]] if wanted.device in index.numbers else []
+    if view.dropped:
+        numbers = [number for number in numbers if number not in view.dropped]
+    if wanted.presence or wanted.kind or wanted.attention:
+        kept = {flags for flags in _FLAGS if _flags_kept(flags, wanted)}
+        numbers = [number for number in numbers if view.flags[number] in kept]
+    if wanted.search is not None:
+        numbers = [number for number in numbers if wanted.search in index["names"][number]]
+    value, forms = (None, ()) if sort is None else SORTS[sort]
+    sign = 1 if descending else -1  # devices of one value: the newest first in both directions
 
     def place(number: int) -> ordered.Key:
-        newest = sign * int(index.device_ids[number].replace("-", ""), 16)
-        return (newest,) if values is None else (*values[number], newest)
+        device = view.device(number)
+        newest = sign * int(device["device_id"].replace("-", ""), 16)
+        return (newest,) if value is None else (*value(device), newest)
 
     page = wanted.page
-    return ordered.page(
-        list(numbers), place, (*forms, int), before=page.before, limit=page.limit, descending=wanted.descending
+    return ordered.page_of_sorted(
+        numbers, place, (*forms, int), before=page.before, limit=page.limit, descending=descending
     )
 
 
-def _vms(index: Index, wanted: Asked) -> ordered.Page[int]:
+def _vms(view: View, wanted: Asked) -> ordered.Page[int]:
     """The numbers of the VMs of the page."""
-    numbers: Iterable[int] = range(len(index.vms)) if wanted.device is None else index.of_device.get(wanted.device, [])
-    if wanted.group is not None or wanted.state is not None or wanted.search is not None:
-        numbers = [number for number in numbers if _vm_kept(index.vms[number], wanted)]
+    index = view.index
+    if wanted.device is None:
+        numbers = index["vm_order"]
+    else:
+        numbers = index.owned(index.numbers[wanted.device]) if wanted.device in index.numbers else []
+    if view.dropped_vms:
+        numbers = [number for number in numbers if number not in view.dropped_vms]
+    for section, value in (("vm_groups", wanted.group), ("vm_states", wanted.state)):
+        if value is not None:
+            held = index[section]
+            numbers = [number for number in numbers if held[number] == value]
+    if wanted.search is not None:
+        names = index["vm_names"]
+        numbers = [number for number in numbers if wanted.search in names[number]]
+
+    def place(number: int) -> ordered.Key:
+        return _vm_place(json.loads(index.text(VMS, number)))
+
     page = wanted.page
-    return ordered.page(list(numbers), index.vm_places.__getitem__, VM_PLACE, before=page.before, limit=page.limit)
+    return ordered.page_of_sorted(numbers, place, VM_PLACE, before=page.before, limit=page.limit)
 
 
-def cut(index: Index, wanted: Asked) -> dict[str, Any]:
-    """The part of the answer the request asks for (module docstring), without `ci_pulls`. The rows it reads form no
-    cycle, so the search for cycles pauses meanwhile (`agent_hub.collector`)."""
+def cut(view: View, wanted: Asked, orgs: Set[str], own: Mapping[str, Any]) -> bytes:
+    """The part of the answer the request asks for (module docstring), as JSON: with `ci_pulls` beside VMs, the listed
+    ones' entries for the reader of `orgs` (`Index.pulls`), and the members `own` of the process. The rows it reads
+    form no cycle, so the search for cycles pauses meanwhile (`agent_hub.collector`)."""
     with collector.PAUSE:
-        return _cut(index, wanted)
+        return _cut(view, wanted, orgs, own)
 
 
-def _cut(index: Index, wanted: Asked) -> dict[str, Any]:
-    part = wanted.page.part
+def _cut(view: View, wanted: Asked, orgs: Set[str], own: Mapping[str, Any]) -> bytes:
+    part, limit = wanted.page.part, wanted.page.limit
+    devices_total, vms_total = view.totals
     if part == SUMMARY:
-        low = sum(text.count(b'"capacity_low":true') for text in index.devices.texts)
-        totals = {"devices_total": len(index.devices), "low_total": low, "vms_total": len(index.vms)}
-        return {"part": SUMMARY, **{key: value for key, value in index.rest.items() if key != "images"}, **totals}
+        low = sum(1 for number, flags in enumerate(view.flags) if flags & LOW and number not in view.dropped)
+        totals = {"devices_total": devices_total, "low_total": low, "vms_total": vms_total}
+        rest = {key: value for key, value in view.rest.items() if key != "images"}
+        return _json({"part": SUMMARY, **rest, **totals, **own})
     if part == VMS:
-        page = _vms(index, wanted)
-        vms, images = _with_images(index, page.rows)
-        return {"part": VMS, VMS: vms, "orgs": _orgs(index, vms), "images": images, **page.extra()}
-    found = _devices(index, wanted)
-    listed = [index.devices[number] for number in found.rows]
-    devices = [{**device, "vms_total": _vms_of(device)} for device in listed]
+        page = _vms(view, wanted)
+        lists, named = _vm_lists(view, page.rows, orgs)
+        return _object({**lists, "orgs": _orgs(view, named)}, {"part": VMS, **page.extra(), **own})
+    found = _devices(view, wanted)
+    texts: list[bytes] = []
+    named = set()
+    numbers = view.index.orgs
+    for number in found.rows:
+        device = view.device(number)
+        named.update(numbers[org] for org in (device["owner_org"], *device["org_ids"]) if org in numbers)
+        texts.append(_json({**device, "vms_total": _vms_of(device)}))
     if part == DEVICES:
-        return {"part": DEVICES, DEVICES: devices, "orgs": _orgs(index, devices), **found.extra()}
-    first = [vm for device in devices for vm in index.of_device.get(device["device_id"], [])[: wanted.page.limit]]
-    vms, images = _with_images(index, first)
-    lists = {DEVICES: devices, VMS: vms, "orgs": _orgs(index, [*devices, *vms]), "images": images}
-    return {**index.rest, **lists, "devices_total": found.total, "vms_total": len(index.vms)}
+        lists = {DEVICES: _list(texts), "orgs": _orgs(view, named)}
+        return _object(lists, {"part": DEVICES, **found.extra(), **own})
+    first = [vm for number in found.rows for vm in view.index.owned(number)[:limit]]
+    lists, more = _vm_lists(view, first, orgs)
+    rest = {key: value for key, value in view.rest.items() if key != "images"}
+    totals = {"devices_total": devices_total, "vms_total": vms_total}
+    return _object({DEVICES: _list(texts), **lists, "orgs": _orgs(view, named | more)}, {**rest, **totals, **own})
 
 
-def _with_images(index: Index, numbers: Iterable[int]) -> tuple[list[dict[str, Any]], list[str]]:
-    """The VMs of `numbers` and the images they name, ascending; each VM names its image by the place in them."""
-    vms = [index.vms[number] for number in numbers]
-    whole = index.rest.get("images", [])
-    used = sorted({vm["assignment"]["image"] for vm in vms if vm.get("assignment")} - {None})
-    place = {image: number for number, image in enumerate(used)}
-    listed = [
-        {**vm, "assignment": {**given, "image": place[given["image"]]}}
-        if (given := vm.get("assignment")) and given["image"] is not None
-        else vm
-        for vm in vms
-    ]
-    return listed, [whole[image] for image in used]
+def _vm_lists(view: View, numbers: list[int], orgs: Set[str]) -> tuple[dict[str, bytes], set[int]]:
+    """The VMs of `numbers` with the images they name, ascending, each named by its place in them, and with their
+    entries of `ci_pulls` for the reader of `orgs`; and the organizations they name. Up to 10,000 VMs (the first
+    `limit` of `limit` devices): their texts are passed on without being read."""
+    index = view.index
+    vms = _list([index.text(VMS, number) for number in numbers])
+    image_of, org_of = index["vm_images"], index["vm_orgs"]
+    used = sorted({image_of[number] for number in numbers} - {None})
+    if used != list(range(len(used))):
+        place = {b"%d" % image: b'"image":%d' % number for number, image in enumerate(used)}
+        vms = _IMAGE.sub(lambda found: place[found[1]], vms)
+    images = view.rest.get("images", [])
+    lists = {
+        VMS: vms,
+        "images": _json([images[image] for image in used]),
+        fleet.CI_PULLS: index.pulls(orgs, set(numbers)),
+    }
+    return lists, {org_of[number] for number in numbers} - {None}
 
 
-def _orgs(index: Index, rows: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
-    """The organizations the rows name, by ID."""
-    names: set[str] = set()
-    for row in rows:
-        names.update(org for org in (row.get("owner_org"), row.get("org_id"), *row.get("org_ids", ())) if org)
-    return [json.loads(index.orgs[name]) for name in sorted(names) if name in index.orgs]
-
-
-def pulls(whole: bytes, vms: Iterable[dict[str, Any]]) -> bytes:
-    """The entries of the reader's own `ci_pulls` (JSON) that belong to the listed VMs."""
-    listed = {(vm["vm_id"], vm.get("session_id")) for vm in vms}
-    return _json([item for item in json.loads(whole) if (item["vm_id"], item["session_id"]) in listed])
+def _orgs(view: View, numbers: set[int]) -> bytes:
+    """The organizations of `numbers`, by ID (each row begins with it)."""
+    return _list(sorted(view.index.text("orgs", number) for number in numbers))
 
 
 QUEUE_SQL = (

@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import json
 import math
+from bisect import bisect_left
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -132,3 +133,23 @@ def page[T](
         behind = [item for item in placed if item[0] > after]
     kept, more = paging.cut(behind, limit)
     return Page([rows[place] for _, place in kept], cursor(kept[-1][0]) if more else None, len(rows))
+
+
+def page_of_sorted[T](
+    rows: Sequence[T],
+    key: Callable[[T], Key],
+    forms: Sequence[type[Scalar]],
+    *,
+    before: str | None,
+    limit: int,
+    descending: bool = False,
+) -> Page[T]:
+    """`page` of `rows` that stand in the order of their keys already: only the keys on the way to the cursor's place
+    and the one of the last row are worked out."""
+    start = 0
+    if before is not None:
+        after = parsed(before, forms)
+        behind = (lambda row: key(row) < after) if descending else (lambda row: key(row) > after)
+        start = bisect_left(rows, True, key=behind)
+    kept, more = paging.cut(list(rows[start : start + limit + 1]), limit)
+    return Page(kept, cursor(key(kept[-1])) if more else None, len(rows))

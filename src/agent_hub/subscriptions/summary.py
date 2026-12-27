@@ -1500,12 +1500,26 @@ def variant(
         "orders": orders(shown, now),
         "sections": sections(shown, now),
     }
-    return {
+    found = {
         **(listed if page is None else _listed(listed, shown, now, page)),
         "preview": preview(shown, lines, now),
         "ahead": None if ahead is None else preview(shown, lines, now, ahead),
         "history": course,
     }
+    if page is not None:
+        for name in ("preview", "ahead"):
+            found[name] = found[name] and _first_held(found[name], page.limit)
+    return found
+
+
+def _first_held(shown: dict[str, Any], limit: int) -> dict[str, Any]:
+    """A preview with at most `limit` keys per reason in the `held` of its lines; their `count` stays the number of
+    all."""
+    lines = [
+        {**line, "held": [{**item, "subscriptions": item["subscriptions"][:limit]} for item in line["held"]]}
+        for line in shown["lines"]
+    ]
+    return {**shown, "lines": lines}
 
 
 def _place(values: Mapping[str, tuple[int, float]], key: str) -> tuple[int, float, str]:

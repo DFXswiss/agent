@@ -16,9 +16,9 @@ from agent_hub.capacity import starts
 from agent_hub.events import ordered, paging
 from agent_hub.health import restarts
 from agent_hub.monitoring import read
-from agent_hub.platform import fleet, fleet_pages, routes
+from agent_hub.platform import fleet, fleet_pages, fleet_store, routes
 from agent_hub.sessions import work_cap
-from tests.platform.hub.fleet_beat import built
+from tests.platform.hub.fleet_beat import built, builds, idle
 from tests.platform.hub.monitoring.support import Watch
 from tests.platform.hub.monitoring.test_fleet import CI_WVM, WVM, admin, scene
 from tests.platform.hub.monitoring.test_stream import MEMORY
@@ -224,7 +224,7 @@ def test_the_rules_read_the_values_sample_json_gives(watch: Watch) -> None:
     found = fleet.sample_of(columns)
     assert isinstance(found, fleet.Latest)
     expected = json.loads(_written(watch))
-    read_keys = ("ts", "state", "cpu_ratio", "mem_used_bytes", "mem_alarms", "disk_used_bytes", "disk_limit_bytes")
+    read_keys = ("ts", *fleet._READ)
     assert found.values == {key: expected[key] for key in read_keys}
     # the free disk of a device (#1909) is the same from a written sample as from the hub's own
     assert fleet.disk_free(fleet.view(found)) == fleet.disk_free(expected)
@@ -572,26 +572,116 @@ def test_the_starts_that_wait_on_a_device_are_read_by_pages(watch: Watch) -> Non
     assert reader.get(PATH, params=path).json() == empty
 
 
-def test_an_answer_is_cut_into_its_rows_whatever_its_texts_hold() -> None:
-    """The marks between the rows cut nothing inside a text, and an answer of another form is read whole."""
-    text = '"],"vms":[{"vm_id":"x"},{"device_id":"y"}],"orgs":[],"summary":'
-    device = {"device_id": "019b0000-0000-7000-8000-000000000001", "name_hint": text}
-    vm = {"vm_id": "vm-1", "device_id": device["device_id"], "kind": "work", "state": "running", "session_id": None}
-    org = {"org_id": "019c0000-0000-7000-8000-000000000001", "private": False, "owner_id": None}
-    body = {"devices": [device], "vms": [vm, {**vm, "vm_id": "vm-2"}], "orgs": [org], "summary": {"note": text}}
-    figures = {"hardware_total": {"devices": 1}}
-    for answer in (
-        fleet.encode({**body, **figures}),
-        json.dumps({**figures, **body}).encode(),  # with spaces and in another order
-    ):
-        index = fleet_pages.Index(answer)
-        assert [index.devices[0], index.vms[0], index.vms[1]] == [device, *body["vms"]]
-        assert ({key: json.loads(value) for key, value in index.orgs.items()}, index.rest["summary"]) == (
-            {org["org_id"]: org},
-            {"note": text},
-        )
-    bare = fleet.encode({"devices": [], "vms": [], "orgs": [], "summary": {}, "hardware_total": {"devices": 0}})
-    assert (len(fleet_pages.Index(bare).devices), len(fleet_pages.Index(bare).vms)) == (0, 0)
+def _without_total(devices: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    return [{key: value for key, value in device.items() if key != "vms_total"} for device in devices]
+
+
+def test_the_pages_show_an_operators_change_at_once(watch: Watch) -> None:
+    """A pause, a class and a removal since the build are in every page and figure as in the whole answer, whose figures
+    are those of the lists it holds then."""
+    reader = admin(watch).browser
+    scene(watch)
+    built(reader)
+    before = reader.get(PATH).json()
+    watch.desk.execute(
+        "UPDATE hub.device SET placement_paused_at = %s, placement_paused_by = %s, placement_pause_reason = %s,"
+        " vm_class = 'M5' WHERE id = %s",
+        watch.now(),
+        watch.admin.id,
+        '],"vms":[{"vm_id":"x"',
+        watch.own.id,
+    )
+
+    def check(devices: int) -> None:
+        whole = reader.get(PATH).json()
+        assert (len(whole["devices"]), whole["summary"]["devices"]) == (devices, devices)
+        assert whole["summary"] == fleet.summary_of(whole["devices"], whole["vms"])
+        assert whole["hardware_total"] == fleet.hardware_total(whole["devices"])
+        assert whole["work_state"] == fleet.work_state_of(whole["devices"], whole["vms"])
+        paused = [device["device_id"] for device in whole["devices"] if device["pause"] is not None]
+        assert [device["device_id"] for device in _pages(reader, presence="paused")] == paused
+        for params in ({}, {"sort": "state"}, {"sort": "vms", "dir": "desc"}):
+            listed = _without_total(_pages(reader, **params))
+            assert sorted(listed, key=lambda item: item["device_id"]) == sorted(
+                whole["devices"], key=lambda item: item["device_id"]
+            )
+            if "sort" in params:
+                values = [fleet_pages.SORTS[params["sort"]][0](device) for device in listed]
+                assert values == sorted(values, reverse="dir" in params)
+        vms, totals = walk(reader, PATH, "vms", limit=1, part="vms")
+        assert (len(vms), totals or {0}) == (len(whole["vms"]), {len(whole["vms"])})
+        assert {vm["device_id"] for vm in vms} == {vm["device_id"] for vm in whole["vms"]}
+        figures = reader.get(PATH, params={"part": "summary"}).json()
+        first = reader.get(PATH, params={"limit": "200"}).json()
+        for found in (figures, first):
+            assert (found["devices_total"], found["vms_total"]) == (devices, len(whole["vms"]))
+            assert {name: found[name] for name in ("summary", "hardware_total", "work_state")} == {
+                name: whole[name] for name in ("summary", "hardware_total", "work_state")
+            }
+
+    check(len(before["devices"]))
+    own = next(device for device in reader.get(PATH).json()["devices"] if device["device_id"] == watch.own.id)
+    assert (own["pause"]["reason"], own["vm_class"]) == ('],"vms":[{"vm_id":"x"', "M5")
+    watch.desk.execute("UPDATE hub.device SET state = 'removed' WHERE id = %s", watch.own.id)
+    check(len(before["devices"]) - 1)
+
+
+def test_an_answer_without_its_index_is_read_as_well(watch: Watch) -> None:
+    """A hub of an earlier release stores an answer without an index and leaves the one of an older answer in its place
+    (`fleet_store.STORE_SQL`): the reader sees by its number that it belongs to another and makes it itself."""
+    user = admin(watch)
+    reader = user.browser
+    scene(watch)
+    built(reader)
+    idle(reader)
+    builder = builds(reader)
+    assert builder is not None
+    pool, wanted = watch.hub.pool, fleet_pages.asked(part="devices", before=None, limit="200", sort="vms")
+    assert wanted is not None
+
+    def page() -> tuple[fleet_store.Copy, Any]:
+        stored = fleet_store.read(pool, user.id, fleet_store.Copies())
+        assert stored is not None
+        return stored.copy, json.loads(fleet_pages.cut(stored.view, wanted, stored.orgs, {}))
+
+    copy, prepared = page()
+    assert (copy.pages is None, copy.checks) == (False, None)
+    watch.desk.execute("UPDATE hub.fleet_answer SET seq = seq + 1")
+    copy, made = page()
+    assert (copy.pages, copy.checks) == (None, [])
+    assert made == prepared
+    watch.desk.execute("UPDATE hub.fleet_answer SET pages = NULL, pages_of = NULL")
+    assert page()[1] == prepared
+
+
+def test_an_index_finds_the_rows_whatever_their_texts_hold(watch: Watch) -> None:
+    """Texts with the marks of JSON in them move no row, whether they are ASCII or not, and rows are left out and
+    replaced in their places."""
+    reader = admin(watch).browser
+    scene(watch)
+    built(reader)
+    body = {key: value for key, value in reader.get(PATH).json().items() if key != fleet.CI_PULLS}
+    text = '"],"vms":[{"vm_id":"\u00e9\U0001f600"},{"device_id":"y"}],"orgs":[],"summary":'
+    body["devices"] = [{**device, "name_hint": text} for device in body["devices"]]
+    vms = len(body["vms"])
+    org = body["orgs"][0]["org_id"]
+    pull = {"org_id": org, "vm_id": "vm-x", "session_id": None, "sha": "a" * 40, "repo": text, "number": 1}
+    answer, places = fleet.written(body)
+    index = fleet_pages.Index(answer, fleet_pages.prepared(body, places, [pull]))
+    assert json.loads(answer) == body
+    for kind in fleet.LISTS:
+        assert [json.loads(index.text(kind, number)) for number in range(len(body[kind]))] == body[kind]
+    assert json.loads(b"[" + index.rows("vms", {0, vms - 1}, {1: b"1"}) + b"]") == [1, *body["vms"][2 : vms - 1]]
+    assert json.loads(b"[" + index.rows("vms", set(range(vms)), {}) + b"]") == []
+    assert [json.loads(index.pulls(orgs))[0:1] for orgs in ({org}, set())] == [
+        [{key: pull[key] for key in fleet.CI_PULL_KEYS}],
+        [],
+    ]
+    assert json.loads(index.pulls({org}, set(range(vms)))) == []  # the entry of no listed VM
+    bare = {**body, "devices": [], "vms": [], "orgs": []}
+    answer, places = fleet.written(bare)
+    view = fleet_pages.View(fleet_pages.Index(answer, fleet_pages.prepared(bare, places, [])), {})
+    assert (view.totals, view.whole(), json.loads(answer)) == ((0, 0), answer, bare)
 
 
 def test_the_names_are_ordered_by_their_numbers_and_fit_a_cursor() -> None:

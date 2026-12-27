@@ -333,24 +333,15 @@ def _finished(shared: bytes, pulls: bytes, now: datetime, built_at: datetime, ou
     return b"".join((memoryview(shared)[:-1], *own, stand))
 
 
-def _fleet_page(
-    copies: fleet_store.Copies,
-    stored: fleet_store.Stored,
-    asked: fleet_pages.Asked,
-    now: datetime,
-    outdated: bool,
-) -> bytes:
-    """The part of the stored answer a request asks for (`fleet_pages.cut`), with the last members of `_finished`; a
-    page of `part` names no `hub_starts` (the figures of `part=summary` do) and `ci_pulls` only beside VMs."""
-    found = fleet_pages.cut(copies.index(stored.answer), asked)
-    part = asked.page.part
-    if part is None:
-        return _finished(_json(found), fleet_pages.pulls(stored.pulls, found["vms"]), now, stored.built_at, outdated)
-    if part == fleet_pages.VMS:
-        found[fleet.CI_PULLS] = json.loads(fleet_pages.pulls(stored.pulls, found["vms"]))
-    if part == fleet_pages.SUMMARY:
-        found["hub_starts"] = restarts.STATE.served(now)
-    return _json({**found, "built_at": format_time(stored.built_at), "outdated": outdated})
+def _fleet_body(stored: fleet_store.Stored, asked: fleet_pages.Asked | None, now: datetime, outdated: bool) -> bytes:
+    """The stored answer for its reader (`_finished`), or the part of it a request asks for (`fleet_pages.cut`) with the
+    same last members; a page of `part` names no `hub_starts` (the figures of `part=summary` do)."""
+    if asked is None:
+        return _finished(stored.answer, stored.pulls, now, stored.built_at, outdated)
+    own: dict[str, Any] = {"built_at": format_time(stored.built_at), "outdated": outdated}
+    if asked.page.part in (None, fleet_pages.SUMMARY):
+        own["hub_starts"] = restarts.STATE.served(now)
+    return fleet_pages.cut(stored.view, asked, stored.orgs, own)
 
 
 @router.get("/v1/platform/fleet", auth="browser", right="platform:admin", read_resource="platform.fleet")
@@ -383,10 +374,11 @@ async def get_fleet(
     when that is more than `fleet_store.OUTDATED_SECONDS` before the request: the first read after a pause in reading
     gets the answer stored last so, and asks for a build at once. What a platform
     operator changes through the hub - the pause, the class and the retirement of a device - is read with the answer
-    and laid over it (`fleet.marked`): whoever changed it never sees the value from before. The head, repository and
-    pull request of a CI check go only to a reader who is an active member of the check's org (`fleet.ci_pulls_json`,
-    the reader's orgs read in the same statement): never to another platform admin. The process keeps the bytes of the
-    answer it read last, and the statement sends them again only for a newer answer (`fleet_store.Copies`).
+    and laid over it (`fleet_pages.View`): whoever changed it never sees the value from before. The head, repository
+    and pull request of a CI check go only to a reader who is an active member of the check's org
+    (`fleet_pages.Index.pulls`, the reader's orgs read in the same statement): never to another platform admin. The
+    process keeps the bytes of the answer it read last, and the statement sends them again only for a newer answer
+    (`fleet_store.Copies`).
 
     With `limit` or `part` a part of the same stored answer (`fleet_pages`); `part=queue` reads the device's own report
     instead, with the same right."""
@@ -419,10 +411,7 @@ async def get_fleet(
     if outdated and builds.logged != stored.built_at:
         builds.logged = stored.built_at
         LOG.warning("fleet: the stored answer is outdated, it was built for %s", format_time(stored.built_at))
-    if asked is None:
-        body = _finished(stored.answer, stored.pulls, now, stored.built_at, outdated)
-    else:
-        body = await asyncio.to_thread(_fleet_page, copies, stored, asked, now, outdated)
+    body = await asyncio.to_thread(_fleet_body, stored, asked, now, outdated)
     return Response(body, media_type="application/json")
 
 
