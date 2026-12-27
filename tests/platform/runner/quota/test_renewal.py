@@ -157,7 +157,7 @@ NEEDS = {**DESIRED, "subscriptions": {"api": need.API}}
 
 @pytest.mark.parametrize("status", [401, 403])
 def test_repeated_refusals_use_up_one_refresh_token_at_most(store_dsn: str, status: int) -> None:
-    """A `401` renews the login once, a `403` never; the record is read and its need is told in every round."""
+    """A `401` renews the login once, a `403` never and names no need; the record is read and told in every round."""
 
     async def body(env: Env, hub: SubscriptionHub, double: UsageDouble, auth: AuthPageDouble) -> None:
         grant(auth)
@@ -174,7 +174,7 @@ def test_repeated_refusals_use_up_one_refresh_token_at_most(store_dsn: str, stat
             await polls.tick(NEEDS, first + turn * POLL_S)
             await polls.tick(NEEDS, first + turn * POLL_S + 30)
         items = await quota_items(env)
-        wanted = {"cause": "renewal_failed", "blocker": "mailbox_missing"}
+        wanted = {"cause": "renewal_failed", "blocker": "mailbox_missing"} if spent else None
         assert [(item.get("unavailable"), item.get("need")) for item in items] == 4 * [(True, wanted)]
         assert auth.run.counters.get("refresh", 0) == spent
         assert hub.served[record].record["header"]["version"] == 1 + spent
@@ -203,8 +203,7 @@ def test_a_forced_renewal_that_failed_is_tried_with_the_next_refusal(store_dsn: 
         token_url = env.context.config.claude_token_url
         env.context.config.claude_token_url = "http://127.0.0.1:9" + codes.TOKEN_PATH
         await polls.tick(NEEDS, NOW)
-        [item] = await quota_items(env)
-        assert item["need"] == {"cause": "renewal_failed", "blocker": "mailbox_missing"}
+        assert await quota_items(env) == []  # nothing is known of the login yet
         env.context.config.claude_token_url = token_url
         await polls.tick(NEEDS, NOW + POLL_S)
         assert hub.opened(record)["token"] == renewed(1)[0]

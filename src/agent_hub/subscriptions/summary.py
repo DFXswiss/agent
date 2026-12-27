@@ -1171,7 +1171,8 @@ def program_rows(
     a further subscription over that reading with the limit the hub keeps under the family's own key
     (`limits.own_key(user, family)`, `own:<family>:<owner>`; `quotas.further_state`, the state the family's own step of
     the decision reads, `agent_hub.models.access.program_step`), so a block of it is the block of that key; its need is
-    `store.need_of` of that block and reading, and it asks the caller to act as an own record does. Its verdict is the
+    `store.need_of` of its stored need (the measuring device's), that block and reading, and it asks the caller to act
+    as an own record does. Its verdict is the
     one rule of the first program's own record (`verdict_rule.verdicts`, `platform` the verified platform state): the
     record is sealed under the owner's `CK` like the first program's (`agent_hub.crypto.credential.KINDS`), so its
     stored header, author key, signature and `CK` epoch are checked the same way; one that does not verify is
@@ -1184,7 +1185,6 @@ def program_rows(
     verdicts = verdict_rule.verdicts(connection, user, [item.identity for item in found], platform)
     keys = {item.family: limits.own_key(user, item.family) for item in found}
     active = limits.active(connection, list(keys.values()), now) if active is None else active
-    needs = need.of_records(connection, [item.identity.id for item in found])
     rows = []
     for item in found:
         verdict = verdicts.get(item.identity.id, UNVERIFIABLE)
@@ -1192,7 +1192,7 @@ def program_rows(
         held = active.get(keys[item.family], [])
         limit = limits.state(held)
         windows = None if item.reading is None else item.reading["windows"]
-        wanted = need_of(needs.get(item.identity.id), item.reading, blocked_since(held)) if known else None
+        wanted = need_of(item.need, item.reading, blocked_since(held)) if known else None
         state = usage_of(further_state(windows, now, limit))
         fable_state = usage_of(further_state(windows, now, limit, fable=True), fable=True)
         rows.append(

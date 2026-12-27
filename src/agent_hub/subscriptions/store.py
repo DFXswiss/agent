@@ -43,7 +43,7 @@ readings are kept with the record (`subscription_quota`), those of its primary o
   without a named one (an older runner) with the one record that runner reads -, and read back for the decision of the
   family's own step (`agent_hub.models.access.program_step`). `record_keys(...)`: the limit keys of a named record.
 - `family_records(connection, owner)`: the owner's own subscription logins of the further programs' families with
-  their newest readings in one read, the rows of "My subscriptions" of the second agent program
+  their newest readings and stored needs in one read, the rows of "My subscriptions" of the second agent program
   (`agent_hub.subscriptions.summary.program_rows`).
 """
 
@@ -428,37 +428,42 @@ def family_reading(connection: Connection, owner: UUID | str, family: str) -> di
 @dataclass(frozen=True)
 class FamilyRecord:
     """The owner's own subscription login of a further program's family (`family_records`): the family, the stored
-    record and its newest reading as `rows_for` names a reading (None before the first one)."""
+    record, its newest reading as `rows_for` names a reading (None before the first one) and the stored need of the
+    measuring device (`agent_hub.subscriptions.need`, None without one)."""
 
     family: str
     identity: Identity
     reading: dict[str, Any] | None
     failure: dict[str, Any] | None = None
     """Why its newest measurement gave no reading (`outcomes.beside`)."""
+    need: dict[str, Any] | None = None
 
 
 FAMILY_RECORDS = (
     "SELECT "
     + ", ".join(f"c.{column.strip()}" for column in IDENTITY_COLUMNS.split(","))
-    + ", q.windows, q.unreadable, q.fetched_at, q.device_id, x.cause, x.failed_at FROM hub.credential c"
+    + ", q.windows, q.unreadable, q.fetched_at, q.device_id, x.cause, x.failed_at, n.cause, n.blocker, n.since"
+    " FROM hub.credential c"
     " LEFT JOIN hub.subscription_quota q ON q.credential_id = c.id"
     " LEFT JOIN hub.subscription_failure x ON x.credential_id = c.id"
+    " LEFT JOIN hub.subscription_need n ON n.credential_id = c.id AND n.cause <> ALL(%s::text[])"
     f" WHERE c.owner_id = %s AND c.kind = ANY(%s) AND c.is_primary AND {outcomes.LISTED} ORDER BY c.kind"
 )
-"""Every own subscription login of a further program's family of the owner with its newest reading, in one read
-(`family_records`): one record per kind and owner (`credential_owner_primary`)."""
+"""Every own subscription login of a further program's family of the owner with its newest reading and its stored
+need, in one read (`family_records`): one record per kind and owner (`credential_owner_primary`). A need of a record in
+no list (`outcomes.UNSHOWN`) is none (`need.of_owner`)."""
 
 
 def family_records(connection: Connection, owner: UUID) -> list[FamilyRecord]:
     """The listed own subscription logins (`outcomes.LISTED`) of the further programs' families (`FAMILY_KINDS`), by
     kind, each with its newest reading in the form of `rows_for` (`fetched_at` as text, `device_id`, `unreadable`,
-    `windows`): the rows of "My subscriptions" of the second agent program
+    `windows`) and its stored need: the rows of "My subscriptions" of the second agent program
     (`agent_hub.subscriptions.summary.program_rows`)."""
     width = len(IDENTITY_COLUMNS.split(","))
     found = []
-    for row in connection.execute(FAMILY_RECORDS, (owner, list(KIND_FAMILIES))).fetchall():
+    for row in connection.execute(FAMILY_RECORDS, (list(outcomes.UNSHOWN), owner, list(KIND_FAMILIES))).fetchall():
         identity = identity_of(row[:width])
-        windows, unreadable, fetched, device, cause, failed_at = row[width:]
+        windows, unreadable, fetched, device, failed, failed_at, cause, blocker, since = row[width:]
         reading = (
             None
             if fetched is None
@@ -469,9 +474,11 @@ def family_records(connection: Connection, owner: UUID) -> list[FamilyRecord]:
                 "windows": [] if windows is None else list(windows),
             }
         )
-        named = None if cause is None else {"cause": str(cause), "at": format_time(failed_at)}
+        named = None if failed is None else {"cause": str(failed), "at": format_time(failed_at)}
         failure = outcomes.beside(named, reading)
-        found.append(FamilyRecord(KIND_FAMILIES[identity.kind], identity, reading, failure))
+        wanted = None if cause is None else need.body(cause, blocker, since)
+        family = KIND_FAMILIES[identity.kind]
+        found.append(FamilyRecord(family, identity, reading, failure=failure, need=wanted))
     return found
 
 

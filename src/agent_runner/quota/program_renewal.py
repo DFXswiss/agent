@@ -65,16 +65,29 @@ record's. For the further ones (`Slot.record`), only towards a hub of `program_r
   `program_records.reread_regularly`): its sessions open the cached records, and a change whose notice it missed
   reaches it no other way. It only reads.
 
-**What a record needs** (`quota.need`, design point 4 of the amendment): this device reads no quota of these records,
-but it opens them, so it reports for each record of an organization by its ID when it needs a login - the renewal was
-refused (`renewal_failed`), or a login without a refresh token ends or has ended -, with the blocker `manual`: an admin
-logs it in. The item is `quota {owner_id, subscription_id, unavailable: true, fetched_at, need}`; it is sent when the
-need changes and for each new version while there is one, and once without `need` when the record needs nothing (also
-at first sight after a start of the daemon), which clears it at the hub. A record whose token needs nothing and whose
-address nobody names is reported the same way with `address_unknown` (`need.with_address`, ADR-1892 section 6e), and one
-whose login never completed with `login_incomplete` instead of any other cause;
-so is a person's primary record, for which nothing else is reported here. A version the address round has not judged yet
-is reported after the next one (`need.waits`).
+**What a record needs** (`quota.need`; ADR-1882, section "Built: the need of every login"): for every record of
+every owner, a person's as an organization's, this device reports by its ID when it needs a login, by the one rule of
+the first program's primary records (`need.judge_primary`): the renewal was refused (`renewal_failed`), a login without
+a refresh token ends or has ended (`token_expiring`, `token_expired`), or the usage endpoint refused the login with a
+`401` (`token_refused`, `token_expired`, `renewal_failed`). The blocker is `manual`: the login is a device code its
+owner, or an admin of the organization, enters. The item is `quota {owner_id, subscription_id, unavailable: true,
+fetched_at, need}`; it is sent when the need changes and for each new version while there is one, and once without
+`need` when the record needs nothing (also at first sight after a start of the daemon), which clears it at the hub.
+
+The poller of the same logins (`program_quota`) hands over every reading that settled (`usage_settled`). After a `401`
+the login is renewed once before the refusal counts, as the first program's further subscriptions are. While that
+renewal fails and the provider did not refuse it (`_postponed`: a network error, a timeout, `429`, `5xx`, a hub that is
+not reached), nothing is known of the login: no refusal is reported, what was reported stays, and the poller reads it
+again soon. A `403` says nothing about the login either (`quota.need`): the poller's own `unavailable` item is all, no
+need is reported or withdrawn, and the record stays in service. The monitoring counts both (`unread`).
+Where this device reads the quota (`measures`), only a
+settled reading of the current version withdraws a need, as with the first program: a new login the endpoint refuses as
+well keeps its `since`, and a restart of the daemon withdraws nothing. `need.Watch` keeps since when each record cannot
+be measured, for the monitoring.
+
+A record whose token needs nothing and whose address nobody names is reported the same way with `address_unknown`
+(`need.with_address`, ADR-1892 section 6e), and one whose login never completed with `login_incomplete` instead of any
+other cause. A version the address round has not judged yet is reported after the next one (`need.waits`).
 
 Unlike the first program's further subscriptions (`central.renewals`, ADR-538 step P2) a pending row is not handed to
 the central executor yet: this login's record is an owner record of the device's cache, whose central measurement the
@@ -83,13 +96,14 @@ hub has not announced (an open point of PR-A/B).
 
 from __future__ import annotations
 
-from collections.abc import Awaitable, Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
 import httpx
 from psycopg.types.json import Jsonb
 
+from agent_runner.central import role
 from agent_runner.config import PROGRAM_OAUTH_CLIENT_ID, PROGRAM_TOKEN_URL
 from agent_runner.credentials import cache, program_records, subscriptions
 from agent_runner.login.program_login import KIND, PROGRAM_REFRESH_AGE, TOKEN_RE, claims
@@ -106,6 +120,10 @@ ATTRIBUTE = "quota_program_renewer"
 RENEWAL_API = 7
 """`subscriptions.api` from which the hub accepts the renewal write of an owner's subscription login without a request
 (`contracts/api/device-state.response.json`, `contracts/changes/second-program-direct-access.md`)."""
+READING_API = 10
+"""`subscriptions.api` from which the quota of every record is read by its ID (`program_quota.RECORDS_API`)."""
+WATCH = "program"
+"""The `need.Watch` of these records."""
 TOKEN_FIELDS = ("token", "refresh_token", "expires_at")
 REPLACED = "request_invalid"
 """The hub's refusal of a primary record's write whose ID is not the stored one (`agent_hub.credentials.records`)."""
@@ -129,8 +147,8 @@ class Slot:
 
 @dataclass(frozen=True)
 class Step:
-    """A step over all records of an organization: the walk of the further ones (`further`) or the report of the needs
-    (`need`). Its failure has a retry time of its own, so it never pauses the renewal of a record."""
+    """A step over all records of an owner: the walk of an organization's further ones (`further`) or the report of the
+    needs (`need`). Its failure has a retry time of its own, so it never pauses the renewal of a record."""
 
     owner: str
     name: str
@@ -163,11 +181,16 @@ def _line(context: Any, text: str) -> None:
     context.log.flush()
 
 
-def accepted(desired: Mapping[str, Any] | None) -> bool:
-    """The hub accepts the renewal write (`subscriptions.api >= RENEWAL_API`, module docstring)."""
+def _level(desired: Mapping[str, Any] | None) -> int:
+    """`subscriptions.api` of the desired state, 0 without one."""
     found = None if desired is None else desired.get("subscriptions")
     version = found.get("api") if isinstance(found, Mapping) else None
-    return isinstance(version, int) and not isinstance(version, bool) and version >= RENEWAL_API
+    return version if isinstance(version, int) and not isinstance(version, bool) else 0
+
+
+def accepted(desired: Mapping[str, Any] | None) -> bool:
+    """The hub accepts the renewal write (`subscriptions.api >= RENEWAL_API`, module docstring)."""
+    return _level(desired) >= RENEWAL_API
 
 
 async def pending(context: Any, owner: str) -> Pending | None:
@@ -268,13 +291,25 @@ class ProgramRenewer:
     reseal_after: dict[str, float] = field(default_factory=dict)
     """Record ID -> when a re-seal may be tried again."""
     facts: dict[str, tuple[int, need.Facts]] = field(default_factory=dict)
-    """Record ID of an organization -> (version, what its renewal and the judgement of its need read)."""
+    """Record ID -> (version, what its renewal and the judgement of its need read)."""
     primary: dict[str, str] = field(default_factory=dict)
     """Owner -> the ID of its primary record as last read."""
     further: dict[str, list[str]] = field(default_factory=dict)
     """Organization -> the IDs of its further records as last read."""
     sent: dict[str, tuple[int, need.Need | None]] = field(default_factory=dict)
     """Record ID -> (version, the need last reported for it)."""
+    readings: dict[str, tuple[int, bool]] = field(default_factory=dict)
+    """Record ID -> (version, the usage endpoint refused it) of its last settled reading (`usage_settled`)."""
+    unread: dict[str, need.Need] = field(default_factory=dict)
+    """Record ID -> what the monitoring names since readings of it tell nothing about its login (`usage_settled`)."""
+    forced: dict[str, float] = field(default_factory=dict)
+    """Record ID -> until when a `401` renews it no more, unless the endpoint takes a token of it before."""
+    denied: dict[str, float] = field(default_factory=dict)
+    """`Slot.key` -> its `retry_at` that an answer of `renewal.REFUSALS` set."""
+    central: Callable[[Any, Mapping[str, Any] | None], bool] = role.acting
+    """Whether this installation is a central executor now, the only device that reads the quota (`program_quota`)."""
+    measures: bool = False
+    """This device reads the quota of these records by their ID (as of the last tick)."""
     by_id: bool = False
     """The hub of the last tick lists the records of this kind (`program_records.API`), so its list can prove one gone
     (`_kept`)."""
@@ -283,8 +318,12 @@ class ProgramRenewer:
     async def tick(self, desired: Mapping[str, Any] | None, now: float) -> None:
         self.desired = desired
         if not accepted(desired):
+            need.watch_for(self.context, WATCH).keep(set())
             return  # no write path: never rotate at the provider (module docstring)
         by_id = self.by_id = program_records.api(desired)
+        self.measures = _level(desired) >= READING_API and self.central(self.context, desired)
+        if self.unread and not self.central(self.context, desired):
+            self.unread.clear()  # another installation reads the quota now
         if by_id:
             for waiting in await pending_further(self.context):
                 await self._guarded(waiting.slot, now, self._flush_due(waiting, now))
@@ -292,28 +331,20 @@ class ProgramRenewer:
         seen: set[str] = set()
         for owner in named:
             await self._guarded(Slot(owner), now, self.renew(owner, now))
-            if by_id:
-                seen.update(await self._by_id(owner, now))
+            if not by_id:
+                continue
+            walk, report = Step(owner, "further"), Step(owner, "need")
+            if await program_records.is_org(self.context, owner) and not self._waits(walk, now):
+                await self._guarded(walk, now, self._further(owner, now))
+            primary, further = self.primary.get(owner), self.further.get(owner, [])
+            records = further if primary is None else [primary, *further]
+            if not self._waits(report, now):
+                await self._guarded(report, now, self._report(owner, records, now))
+            seen.update(records)
         others = [org for org in await program_records.holding(self.context) if org not in named] if by_id else []
         for org in others:
             await self._guarded(Step(org, "records"), now, self._follow(org, now))
         self._forget(set(named), seen, set(others))
-
-    async def _by_id(self, owner: str, now: float) -> list[str]:
-        """The steps over the records of an owner by their ID (module docstring): an organization's further records and
-        the needs of all of its records, of a person's primary record only an unknown address or an incomplete login.
-        The records seen."""
-        org = await program_records.is_org(self.context, owner)
-        if not org and not need.takes_address(self.desired):
-            return []
-        walk, report = Step(owner, "further"), Step(owner, "need")
-        if org and not self._waits(walk, now):
-            await self._guarded(walk, now, self._further(owner, now))
-        primary, further = self.primary.get(owner), self.further.get(owner, [])
-        records = further if primary is None else [primary, *further]
-        if not self._waits(report, now):
-            await self._guarded(report, now, self._report(owner, records, now, tokens=org))
-        return records
 
     async def _follow(self, org: str, now: float) -> None:
         """The records of an organization this device does not renew, read again every `POLL_S` (module docstring)."""
@@ -338,7 +369,15 @@ class ProgramRenewer:
         for per_owner in per_owners:
             for owner in [name for name in per_owner if name not in named]:
                 del per_owner[owner]
-        kept: tuple[dict[str, Any], ...] = (self.reseal_after, self.facts, self.sent)
+        need.watch_for(self.context, WATCH).keep(seen)
+        kept: tuple[dict[str, Any], ...] = (
+            self.reseal_after,
+            self.facts,
+            self.sent,
+            self.readings,
+            self.unread,
+            self.forced,
+        )
         for per_record in kept:
             for record_id in [name for name in per_record if name not in seen]:
                 del per_record[record_id]
@@ -391,19 +430,31 @@ class ProgramRenewer:
         if found.renewable and found.expires is not None and now >= found.expires - renewal.RENEW_BEFORE_S:
             await self._renew(slot, now)
 
-    async def _report(self, owner: str, records: list[str], now: float, *, tokens: bool) -> None:
-        """Report what each record needs (module docstring); `tokens`: also what its token needs (an organization)."""
+    def _judged(self, owner: str, record_id: str, known: tuple[int, need.Facts], now: float) -> need.Need | None:
+        """What the record needs (`known`: its version and facts), marked for the monitoring (`need.Watch`): what its
+        token needs, given its last settled reading, else its address (`need.with_address`)."""
+        version, found = known
+        refused = self.readings.get(record_id) == (version, True)
+        token = need.judge_primary(found, now, refused=refused)
+        unread = self.unread.get(record_id) if found.token else None
+        measured = found.token and not refused and unread is None
+        need.watch_for(self.context, WATCH).mark(record_id, token or unread, now, measured=measured)
+        return need.with_address(self.context, self.desired, (owner, record_id, version), token, found=found)
+
+    async def _report(self, owner: str, records: list[str], now: float) -> None:
+        """Report what each record of an owner needs (module docstring)."""
         for record_id in records:
             known = self.facts.get(record_id)
             if known is None or need.waits(self.context, self.desired, (owner, record_id, known[0])):
                 continue
             version, found = known
-            token = need.judge_primary(found, now, refused=False) if tokens else None
-            record = (owner, record_id, version)
-            wanted = need.with_address(self.context, self.desired, record, token, found=found)
+            wanted = self._judged(owner, record_id, known, now)
             before = self.sent.get(record_id)
             if before is not None and before[1] == wanted and (wanted is None or before[0] == version):
                 continue
+            read = self.readings.get(record_id)
+            if wanted is None and found.token and self.measures and (read is None or read[0] != version):
+                continue  # only a settled reading of this version withdraws a need
             item: dict[str, Any] = {"owner_id": owner, "subscription_id": record_id, "unavailable": True}
             item["fetched_at"] = time_text(now)
             if wanted is not None:
@@ -412,6 +463,56 @@ class ProgramRenewer:
             self.sent[record_id] = (version, wanted)
             if wanted is not None:
                 _line(self.context, f"program_need_reported id={record_id} cause={wanted.cause}")
+
+    async def usage_settled(self, item: subscriptions.Subscription, now: float, refusal: int | None) -> renewal.Outcome:
+        """A reading of the record's quota settled (`program_quota`; module docstring): `refusal` is the status the
+        usage endpoint refused the login with, None when it did not. Only what is `SETTLED` counts and is reported, and
+        a `403` neither reports nor withdraws a need; nothing towards a hub that keeps no need of these records by
+        ID."""
+        if not self.by_id:
+            return renewal.Outcome.SETTLED
+        watch = need.watch_for(self.context, WATCH)
+        if refusal == 401 and now >= self.forced.get(item.id, float("-inf")) and self._renewable(item):
+            if await self._renew_now(item, now):
+                self.forced[item.id] = now + renewal.REFUSED_AGAIN_S
+                return renewal.Outcome.RENEWED
+            if self._postponed(item, now):
+                self.unread[item.id] = need.WAITING
+                watch.waits(item.id, now)
+                return renewal.Outcome.WAITS
+        if refusal == 403:
+            self.unread[item.id] = need.UNREADABLE
+            if self.readings.get(item.id) != (item.version, True):  # else the need of its `401` stands
+                watch.mark(item.id, need.UNREADABLE, now, measured=False)
+            return renewal.Outcome.SETTLED
+        if refusal is None:
+            self.forced.pop(item.id, None)
+        self.unread.pop(item.id, None)
+        self.readings[item.id] = (item.version, refusal is not None)
+        await self._guarded(Step(item.owner, "need"), now, self._report(item.owner, [item.id], now))
+        return renewal.Outcome.SETTLED
+
+    def _renewable(self, item: subscriptions.Subscription) -> bool:
+        """The login may have a refresh token: it has one, or this version was not opened here yet."""
+        known = self.facts.get(item.id)
+        return known is None or known[0] != item.version or known[1].renewable
+
+    def _postponed(self, item: subscriptions.Subscription, now: float) -> bool:
+        """The renewal that just failed was not refused by the provider (`renewal.Renewer.waits`): it is tried again,
+        its new login is not written to the hub yet, or a newer login won. False as well for a login that turned out to
+        have no refresh token."""
+        slot = Slot(item.owner, None if item.primary else item.id)
+        denied = self._waits(slot, now) and self.denied.get(slot.key) == self.retry_at[slot.key]
+        return not denied and self._renewable(item)
+
+    async def _renew_now(self, item: subscriptions.Subscription, now: float) -> bool:
+        """Renew the record although it is not due; True when a new version was written."""
+        if item.primary:
+            return await self.renew(item.owner, now, force=True)
+        slot = Slot(item.owner, item.id)
+        if self._waits(slot, now) or item.id in {waiting.id for waiting in await pending_further(self.context)}:
+            return False
+        return await self._renew(slot, now, force=True)
 
     async def _enqueue(self, item: dict[str, Any]) -> None:
         sync = runtime(self.context)
@@ -487,6 +588,8 @@ class ProgramRenewer:
             if found is None:
                 _line(self.context, f"program_renew_failed {slot} status={response.status_code}")
                 self.retry_at[slot.key] = now + renewal.RETRY_S
+                if response.status_code in renewal.REFUSALS:
+                    self.denied[slot.key] = self.retry_at[slot.key]
                 return False
             try:  # the epoch the body was just opened with exists: sealing cannot miss a key
                 sealed = await cache.seal(

@@ -18,12 +18,14 @@ No feature switch.
 - Contract: `api/device-core-reviews.request.json`, `api/device-core-reviews.response.json`
   - Added: the optional query `follows=1` and, only in the answer to it, the field `review2_follows`: whether Review 2 of this pull request follows the hub's merge
   - A runner sends it only to a hub whose `limits.api` is 16 or newer; the answer without it is unchanged.
+  - Added on 2026-12-27: the optional query `base` beside `follows`, the base branch the device judges; `review2_follows` is false when the hub keeps the pull request with another one.
+  - A runner sends it only to a hub whose `limits.api` is 18 or newer; without it the answer is unchanged.
 
 ## Changed
 
 - Contract: `api/device-state.response.json`
   - `limits.review2_after` keeps its form; its pairs come from the setting, only the rules for every pull request, and only to a device of the organization.
-  - `limits.api` is 16.
+  - `limits.api` is 16, and 18 with the query `base`.
   - An older runner reads the field as before; for a rule for the pull requests of admins alone it holds the merge on Review 2 as without the rule.
 
 ## Fixtures
@@ -31,5 +33,5 @@ No feature switch.
 - `api/org-merge-rules.request/`: `valid/empty.json`, `valid/preview.json`, `invalid/extra-field.json`, `invalid/limit-of-none.json`.
 - `api/org-merge-rules.response/` and `api/org-merge-rules-put.response/`: `valid/basic.json`, `valid/empty.json`, `invalid/missing-pulls.json`, `invalid/unknown-timing.json`; the first also `invalid/missing-total.json`.
 - `api/org-merge-rules-put.request/`: `valid/admins.json`, `valid/both.json`, `invalid/missing-base.json`, `invalid/extra-field.json`, `invalid/unknown-pulls.json`.
-- `api/device-core-reviews.request/`: `valid/follows.json`, `invalid/follows-zero.json`; `api/device-core-reviews.response/`: `valid/follows.json`, `invalid/follows-text.json`.
+- `api/device-core-reviews.request/`: `valid/follows.json`, `valid/base.json`, `invalid/follows-zero.json`, `invalid/empty-base.json`; `api/device-core-reviews.response/`: `valid/follows.json`, `invalid/follows-text.json`.
 - `audit/org.merge_rule/`: `valid/basic.json`, `invalid/extra-field.json`, `invalid/missing-before.json`; `audit/read.org.merge_rules/`: `valid/basic.json`, `invalid/extra-field.json`.

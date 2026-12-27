@@ -22,6 +22,7 @@ from tests.platform.hub.contract_checks import contracts_after
 from tests.platform.hub.costs.support import Costs
 from tests.platform.hub.costs.value_support import Value
 from tests.platform.hub.quiet import quiet
+from tests.platform.hub.subscriptions.outcome_support import all_measured
 
 H = timedelta(hours=1)
 BOUND_MS = 100.0
@@ -55,6 +56,7 @@ def _subscribed(owner: psycopg.Connection[Any], values: dict[str, Any]) -> None:
         " LATERAL (SELECT %(top)s - 2 * n * interval '1 day' AS at) AS t",
         values,
     )
+    all_measured(owner.execute)
     owner.execute(
         "INSERT INTO hub.subscription_use (credential_id, owner_id, pool, orgs, set_at)"
         f" SELECT {_named(6, 'n')}, %(owner)s, false, jsonb_build_array(%(org)s::text), %(top)s"

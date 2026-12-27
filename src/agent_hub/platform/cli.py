@@ -105,6 +105,7 @@ from agent_hub.crypto.encoding import format_time as entry_time
 from agent_hub.crypto.errors import CryptoError
 from agent_hub.crypto.ids import is_uuid7, uuid7
 from agent_hub.crypto.keys import ed25519_private, ed25519_public_raw, ed25519_seed, ed25519_verify
+from agent_hub.crypto.subaddress import is_address
 from agent_hub.log.entries import (
     PLATFORM_POLICIES,
     PLATFORM_ROLES,
@@ -575,9 +576,17 @@ SECRET_KINDS = {
 """The `--kind` of `secret` and the kind of the central secret (ADR-538 sections 4c and 5)."""
 NAMED_KINDS = frozenset(kind for kind, name in secretformat.KINDS.items() if name is None)
 """The kinds the operator names with `--name`: the label of a pool entry, the registry host, the App's slug."""
+def account_address(text: str) -> str:
+    """An address in the form of the subscription record; without it the record is not stored (ADR-1892 section 6e)."""
+    if not is_address(text):
+        raise argparse.ArgumentTypeError("expected the mail address of the account")
+    return text
+
+
 KIND_OPTIONS = {
     secretformat.REGISTRY_TOKEN: ("username", "token_host"),
     secretformat.GITHUB_APP: ("app_id",),
+    "operator_subscription": ("email",),
 }
 """The options of `secret` that only one kind takes, every one of them required unless `--remove` (ADR-538 section 4c
 point 1)."""
@@ -585,6 +594,7 @@ SECRET_OPTIONS: tuple[tuple[str, Callable[[str], Any], str], ...] = (
     ("--username", str, "--kind registry: the account the token belongs to"),
     ("--token-host", str, "--kind registry: the host of the registry's token service"),
     ("--app-id", int, "--kind github-app: the App's numeric ID"),
+    ("--email", account_address, "--kind pool: the address of the account the token belongs to"),
 )
 """The arguments of those options (`register`)."""
 RULE_OPTIONS: tuple[tuple[str, Callable[[str], Any], str], ...] = (
@@ -739,7 +749,7 @@ def secret_body(kind: str, args: argparse.Namespace) -> dict[str, object]:
     if kind == secretformat.REGISTRY_TOKEN:
         body.update({"username": args.username, "token_host": args.token_host})
     elif kind == "operator_subscription":
-        body["owner"] = args.owner
+        body.update({"owner": args.owner, "email": args.email})
     return body
 
 
@@ -782,11 +792,12 @@ def seal_secret(
 def put_secret(operator: Operator, args: argparse.Namespace, out: TextIO) -> None:
     """`secret`: import one of the operator's secrets sealed to every central executor (ADR-538 sections 2, 4c and 5):
     the platform key, the management key of the DFX key issuer, a token of the operator's pool (`--name` its label,
-    `--owner` the operator's account its `use: pool` record belongs to), the token of a registry (`--name` its host,
-    `--username`, `--token-host`) or the private key of a GitHub App (`--name` its slug, `--app-id`); `--remove` ends
-    it. A token or a key is read only from `--file`, `-` for standard input, never from an argument, and a body that
-    does not fit is refused before anything is sealed (`secretformat.body_refusal`). Repeating it writes a new version;
-    after a new central executor is named it seals the newest value for it as well."""
+    `--owner` the operator's account its `use: pool` record belongs to, `--email` the address of the token's account),
+    the token of a registry (`--name` its host, `--username`, `--token-host`) or the private key of a GitHub App
+    (`--name` its slug, `--app-id`); `--remove` ends it. A token or a key is read only from `--file`, `-` for standard
+    input, never from an argument, and a registry token or an App's key that does not fit is refused before anything is
+    sealed (`secretformat.body_refusal`). Repeating it writes a new version; after a new central executor is named it
+    seals the newest value for it as well."""
     kind = SECRET_KINDS[args.kind]
     if (kind == "operator_subscription") != (args.owner is not None):
         raise UsageError("--owner with --kind pool only, and then required")
@@ -801,7 +812,7 @@ def put_secret(operator: Operator, args: argparse.Namespace, out: TextIO) -> Non
     ):
         raise Refused("name_invalid")
     body = secret_body(kind, args)
-    if kind in KIND_OPTIONS:
+    if kind in (secretformat.REGISTRY_TOKEN, secretformat.GITHUB_APP):
         refusal = secretformat.body_refusal(kind, body)
         if refusal is not None:
             body.clear()

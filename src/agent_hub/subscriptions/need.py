@@ -3,9 +3,9 @@
 
 The device that measures a subscription sends its need with the readings (`quota.need`: `cause` and `blocker`,
 `agent_hub.usage.outbox`). `store(connection, ...)` keeps it in `hub.subscription_need`, one row per record (a further
-subscription by its ID, the primary record of the owner without one). An organization's subscriptions of the second
-agent program (`openai_subscription`, ADR-1882) are reported by their ID alike, by the device that renews them, which
-reads no quota of them:
+subscription by its ID, the primary record of the owner without one). The subscriptions of the second agent program
+(`openai_subscription`, ADR-1882), a person's and an organization's alike, are always reported by their ID, by the
+device that renews them, in an item of its own beside their readings:
 
 - a report with a need writes the row; `since` - since when the subscription needs something - stays while the row
   exists, `cause`, `blocker` and `fetched_at` follow the report. A report older than the row changes nothing;
@@ -28,7 +28,8 @@ reads no quota of them:
   blocker.
 
 `of_owner(connection, owner)` gives every row of an owner for `GET /v1/me/subscriptions` (`need` of each row), and
-`of_records(connection, records)` those of the records named, also of other owners (`shared` of the same answer).
+`of_records(connection, records)` those of the records named, also of other owners (`shared` of the same answer);
+`agent_hub.subscriptions.store.family_records` reads the row of an own login of the second program with its record.
 """
 
 from __future__ import annotations
@@ -207,6 +208,11 @@ def notify(connection: Connection, owner: UUID, ref: str, now: datetime) -> list
     return rules.write_account(connection, owner, KIND, now, ref=ref)
 
 
+def body(cause: str, blocker: str | None, since: datetime) -> dict[str, Any]:
+    """`subscription_need` of a stored row."""
+    return {"cause": cause, "blocker": blocker, "since": format_time(since)}
+
+
 def of_owner(connection: Connection, owner: UUID) -> dict[UUID, dict[str, Any]]:
     """Record ID -> `subscription_need` of every row of the owner but those of a record in no list (`UNSHOWN`): after
     its new login such a row stays until the next reading and says nothing of that login."""
@@ -215,7 +221,7 @@ def of_owner(connection: Connection, owner: UUID) -> dict[UUID, dict[str, Any]]:
         " WHERE owner_id = %s AND cause <> ALL(%s::text[])",
         (owner, list(UNSHOWN)),
     ).fetchall()
-    return {UUID(str(row[0])): {"cause": row[1], "blocker": row[2], "since": format_time(row[3])} for row in rows}
+    return {UUID(str(row[0])): body(row[1], row[2], row[3]) for row in rows}
 
 
 def of_records(connection: Connection, records: Sequence[UUID]) -> dict[UUID, dict[str, Any]]:
@@ -227,4 +233,4 @@ def of_records(connection: Connection, records: Sequence[UUID]) -> dict[UUID, di
         " WHERE credential_id = ANY(%s::uuid[]) AND cause <> ALL(%s::text[])",
         (list(records), list(UNSHOWN)),
     ).fetchall()
-    return {UUID(str(row[0])): {"cause": row[1], "blocker": row[2], "since": format_time(row[3])} for row in rows}
+    return {UUID(str(row[0])): body(row[1], row[2], row[3]) for row in rows}

@@ -28,7 +28,8 @@ The time a job waits for a runner counts toward none of them.
 | Push to `main` | 273 |
 
 The sum of a pull request update adds the longest measured run of each job, on cold caches where the job uses them.
-Those runs did not have the step for the two lists of the release gate yet ([ADR-2559](platform/adr/2559-releases-need-fresh-results-of-the-heavy-tests.md#amendment-of-2026-12-27-both-lists-are-judged-early)); with its about 10 seconds the sum stays below the warning of `check` as well.
+Those runs did not have the step for the two lists of the release gate yet ([ADR-2559](platform/adr/2559-releases-need-fresh-results-of-the-heavy-tests.md#amendment-of-2026-12-27-both-lists-are-judged-early)); with the estimate of that step in [Basis of the estimates](#basis-of-the-estimates) the sum stays below the warning of `check` as well.
+The figure of `web checks and release build` in it comes from a run before that job used the cached environment, and it stays because a shorter measurement lowers a figure only when the job itself changed in kind.
 The sum of a push is partly estimated, because its jobs changed after their last measured push run ([ADR-2775](platform/adr/2775-caches-of-the-light-checks-and-the-budget-of-the-event.md)).
 
 ## Seconds per job

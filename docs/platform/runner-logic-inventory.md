@@ -1099,8 +1099,8 @@ covers that.
   - Risk: high
   - Verdict: moves
   - Kind: schedule, retry-policy, choose, local-state
-  - Where: `src/agent_runner/quota/renewal.py` `Renewer.renew` (254), `Renewer._exchange` (292), `flush` (181), `_failed` (204), `_rebase` (220), `Renewer._refused` (343), `_fields` (381); `src/agent_runner/quota/further.py` `FurtherPoller.renew_due` (147); `src/agent_runner/model/gateways.py` `hand_over` (766);
-    `src/agent_runner/quota/program_renewal.py` `ProgramRenewer` (`renew`, `_exchange`, `_flush`, `_kept`, `_rebase`, `_refused`, `_follow`), `renewed`, `accepted` (the second program's login);
+  - Where: `src/agent_runner/quota/renewal.py` `Renewer.renew` (254), `Renewer._exchange` (292), `flush` (181), `_failed` (204), `_rebase` (220), `Renewer._refused` (343), `Renewer.waits`, `_fields` (381); `src/agent_runner/quota/further.py` `FurtherPoller.renew_due` (147), `FurtherPoller.renewal_waits`; `src/agent_runner/model/gateways.py` `hand_over` (766);
+    `src/agent_runner/quota/program_renewal.py` `ProgramRenewer` (`renew`, `_exchange`, `_flush`, `_kept`, `_rebase`, `_refused`, `_follow`, `_renew_now`, `_postponed`), `renewed`, `accepted` (the second program's login);
     `src/agent_runner/credentials/subscriptions.py` `held_at_hub`, `_served`; `src/agent_runner/credentials/cache.py` `unread`, `read_failed`; `src/agent_runner/credentials/reconcile.py` `step`
   - Decides: renews 1800 s before expiry or at once after a `401`, then not for another refusal until the endpoint took a token of the record; keeps the new refresh token in `runner.subscription_renewal` (second program: `runner.credential_renewal`, an organization's further login `runner.program_renewal`) until the hub confirmed it, or until the owner's list proves the record gone;
     on a conflict decides whose tokens win; marks a record "log in again"; gives its own sessions the new token before the hub has it;
@@ -2537,7 +2537,8 @@ covers that.
   - Risk: medium
   - Verdict: moves
   - Kind: policy-check, estimate
-  - Where: `src/agent_runner/quota/need.py` `cause` (102), `judge` (117), `judge_primary` (126); `src/agent_runner/quota/further.py` `FurtherPoller.need_of` (264); `src/agent_runner/quota/subscription.py` `SubscriptionPoller.with_need` (284)
+  - Where: `src/agent_runner/quota/need.py` `cause` (102), `judge` (117), `judge_primary` (126); `src/agent_runner/quota/further.py` `FurtherPoller.need_of` (264); `src/agent_runner/quota/subscription.py` `SubscriptionPoller.with_need` (284);
+    `src/agent_runner/quota/program_renewal.py` `ProgramRenewer` (`_report`, `usage_settled`) (the second program's login)
   - Decides: the cause and blocker shown to the person (expiring within 6 h, expired, refused, renewal failed; mailbox missing, human check, login failed, manual).
   - Package: WP-24
 - ID: RV-01
@@ -6382,7 +6383,7 @@ covers that.
 - Module: `src/agent_runner/quota/program_quota.py`
   - Items: MQ-47
 - Module: `src/agent_runner/quota/program_renewal.py`
-  - Items: MQ-51
+  - Items: MQ-49, MQ-51
 - Module: `src/agent_runner/quota/reader.py`
   - Items: MQ-47
 - Module: `src/agent_runner/quota/renewal.py`

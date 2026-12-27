@@ -84,11 +84,14 @@ export function entryOf(row: Row, orgs: readonly string[]): BatchEntry | null {
 
 function Started({
   device,
+  screen,
   entry,
   started,
   onDone,
 }: {
   readonly device: string;
+  /** The device can offer the login's screen (`LoginInput.screen`). */
+  readonly screen: boolean;
   readonly entry: BatchEntry;
   readonly started: BatchStarted;
   readonly onDone: (id: string) => void;
@@ -113,7 +116,7 @@ function Started({
     setError(null);
     setPrepared(null);
     try {
-      setPrepared(await startSubscriptionLogin(app.tasks, device, batchLogin(id, entry), true));
+      setPrepared(await startSubscriptionLogin(app.tasks, device, { ...batchLogin(id, entry), screen }, true));
     } catch (failure) {
       setError(failureCode(failure));
     }
@@ -164,7 +167,12 @@ export function AddSeveral({
     | { readonly kind: 'starting' }
     | { readonly kind: 'none'; readonly cause: NoDeviceCause }
     | { readonly kind: 'error'; readonly code: string }
-    | { readonly kind: 'started'; readonly device: string; readonly entries: readonly BatchEntry[] }
+    | {
+        readonly kind: 'started';
+        readonly device: string;
+        readonly screen: boolean;
+        readonly entries: readonly BatchEntry[];
+      }
   >({ kind: 'form' });
   const [startedRows, setStartedRows] = useState<readonly BatchStarted[]>([]);
   const entries = rows.map((row) => entryOf(row, orgs));
@@ -211,9 +219,10 @@ export function AddSeveral({
       if (device === null || !found.parallel)
         return setPhase({ kind: 'none', cause: await noDeviceCause(app.tasks, PARALLEL) });
       // each row shows its progress as soon as its login started (the starts are paced, `START_SPACING_MS`)
-      setPhase({ kind: 'started', device, entries: ready });
+      const { screen } = found;
+      setPhase({ kind: 'started', device, screen, entries: ready });
       const onStarted = (started: BatchStarted) => setStartedRows((rows) => [...rows, started]);
-      await addSubscriptions(app.tasks, device, ready, { onStarted, active: () => mounted.current });
+      await addSubscriptions(app.tasks, device, ready, { onStarted, active: () => mounted.current, screen });
     } catch (error) {
       setPhase({ kind: 'error', code: failureCode(error) });
     }
@@ -332,6 +341,7 @@ export function AddSeveral({
               <Started
                 key={started.subscriptionId}
                 device={phase.device}
+                screen={phase.screen}
                 entry={phase.entries[index] as BatchEntry}
                 started={started}
                 onDone={added}

@@ -30,7 +30,6 @@ the transfer kinds `keeper_export` and `keeper_import` are refused (`header_inva
   Decided on 2026-12-02 and built: the branch keeper renames a branch's own new migration to the free number when it brings the base in (or names the free number when it cannot merge), the harness tells agents how to name migrations and to leave references to merged migrations and ADRs alone,
   and agent/migrations becomes a required check of develop with "up to date before merging" (a setting of the owner); the CI checks on the merge result rest with the CI task;
   withdrawn on 2026-12-21 by the owner's order (ADR-1921 correction): no ruleset of `develop` requires `agent/migrations`.
-  Since the amendment of 2026-12-27 of ADR-1921 the ruleset of `develop` requires the light checks, and `agent/migrations` stays unrequired.
 
 Implements HOT-54.
 Builds on ADR-027 §5 (a later migration takes the next free number; duplicates are refused at the
@@ -97,7 +96,6 @@ Nobody gives numbers by hand:
 - **required check**: `agent/migrations` becomes a required status check of `develop` with "Require branches to be up
   to date before merging" (a setting of the repository, made by the owner).
   Withdrawn on 2026-12-21 by the owner's order ([ADR-1921](1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md), correction): `agent/migrations` stays unrequired there.
-  Changed by its amendment of 2026-12-27: the ruleset of `develop` requires the light checks, still not `agent/migrations`.
   Without "up to date" a status computed
   before the other merge would still be green - exactly the three minutes between #320 and #370; with it GitHub accepts
   the merge only of a head that contains the current base, and that head is checked again;
@@ -268,7 +266,6 @@ The CI controller runs `.agent/ci.json` on the head of a pull request;
 proposed for the CI task: run the checks on GitHub's merge result (`refs/pull/<n>/merge`, or the head after the keeper
 brought the base in) and make them required together with "up to date before merging".
 Withdrawn on 2026-12-21 for `develop` by the owner's order (ADR-1921 correction).
-Changed by the amendment of 2026-12-27 of ADR-1921: the ruleset of `develop` requires the light checks of the head, not of the merge result, and no head up to date with its base.
 `tests/platform/runner/
 test_store.py` and the hub's migration test would then have refused #370.
 The migration check of section 2 stays the
@@ -280,7 +277,7 @@ fast answer: it needs no VM and is red within one poll.
   as not mergeable on GitHub and on the "Pull requests" page, with the number to take.
 - It blocks the merge on GitHub only once `agent/migrations` is a required check of develop (section 1, a setting of
   the owner).
-  No ruleset of `develop` requires `agent/migrations` (the owner's order of 2026-12-21, unchanged by the amendment of 2026-12-27 of ADR-1921, which requires the light checks), so it never blocks the merge on GitHub; `github.merge` and the hub's merges still refuse a finding (amendment of ADR-855 below).
+  No ruleset of `develop` requires `agent/migrations` (the owner's order of 2026-12-21), so it never blocks the merge on GitHub; `github.merge` and the hub's merges still refuse a finding (amendment of ADR-855 below).
   Until the CI controller runs for the repository the GitHub status is missing; the page works with any
   device.
 - Nothing changes for the loaders, `schema_version`, backups or goldens.

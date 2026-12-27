@@ -15,6 +15,7 @@ import re
 from collections.abc import Callable, Mapping
 from typing import Any
 
+from agent_runner.sync.hints import at_once
 from agent_runner.workvm.placed_target import existing_placed_target
 from agent_runner.workvm.service import browsers_for
 
@@ -30,7 +31,10 @@ async def watch(context: Any, hint: Mapping[str, object]) -> None:
         await browsers.live.start(session_id)
 
 
+@at_once
 async def join_calls(context: Any, hint: Mapping[str, object]) -> None:
+    """It only starts the task that joins, so it never waits behind a hint that asks a store, the hub or a guest: the
+    source waits for this end no longer than the hub's time for the pairing."""
     placement = hint.get("placement_id")
     if not isinstance(placement, str) or _UUID_RE.fullmatch(placement) is None:
         return

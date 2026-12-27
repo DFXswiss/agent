@@ -185,6 +185,7 @@ WORDS = frozenset(
         "runs",
         "status",
         "statuses",
+        "tarball",
         "timeline",
         "trees",
         "user",

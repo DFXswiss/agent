@@ -12,6 +12,7 @@ import { parseJson } from '../../../src/core/encoding/json';
 import { openCredential } from '../../../src/core/crypto/credential';
 import { openRequest } from '../../../src/core/crypto/request';
 import type { Sealed } from '../../../src/core/crypto/signed';
+import { offerLoginScreen } from '../../../src/core/browser/takeover';
 import { sendClick, sendCode, sendRelay, startCheck } from '../../../src/core/credentials/login';
 import { adminLog, orgAuthorKey, orgDeviceKeys, orgKeys } from '../../../src/core/credentials/orgkeys';
 import { Secret } from '../../../src/core/crypto/secret';
@@ -272,7 +273,9 @@ describe("an organization's subscriptions in an admin's browser", () => {
     const { t } = await orgWorld();
     devices(t, t.device.id);
     const found = await orgLoginDevices(t.context, t.org, true);
-    expect([found.preselected, found.parallel]).toEqual([t.device.id, true]);
+    expect([found.preselected, found.parallel, found.screen]).toEqual([t.device.id, true, false]);
+    orgDevices(t, t.device.id, ['subscription_screen']);
+    expect((await orgLoginDevices(t.context, t.org, true)).screen).toBe(true);
     const prepared = await startSubscriptionLogin(
       t.context,
       t.device.id,
@@ -293,6 +296,12 @@ describe("an organization's subscriptions in an admin's browser", () => {
       { plain: { org_id: t.org }, body: { code: 'the-code', owner: t.org } },
       { plain: { org_id: t.org }, body: { relay: true, owner: t.org } },
     ]);
+    // the screen of its check for humans too, asked for by the login's request (ADR-106 section 3a)
+    await offerLoginScreen(t.context, prepared);
+    expect((await sent(t)).at(-1)).toEqual({
+      plain: { slot: prepared.id, org_id: t.org },
+      body: { kind: 'login', id: prepared.id, owner: t.org },
+    });
     // an account is never registered for the organization, and a follow-up never names another organization
     await expect(
       startSubscriptionLogin(

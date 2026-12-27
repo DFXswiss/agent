@@ -10,11 +10,15 @@
 
 from __future__ import annotations
 
+import uuid
+from datetime import UTC, datetime
 from typing import Any
 
+import psycopg
 import pytest
 
 from agent_hub.credentials import jobs, notices, records
+from agent_hub.crypto.credential import ORCHESTRATOR_KINDS
 from agent_hub.stream.publish import MemoryPublisher
 from tests.platform.hub.central.test_renewals import WINDOW, online, polls
 from tests.platform.hub.conftest import SignedClient, switched_off
@@ -447,6 +451,46 @@ def test_a_rotation_notices_every_rotated_kind(desk: Desk) -> None:
     assert writer.browser.post("/v1/me/credentials/rotate", json=body).status_code == 200
     kinds = desk.world.rows("SELECT DISTINCT kind FROM hub.credential_notice WHERE device_id = %s", device.id)
     assert kinds == [("github",)]
+
+
+class Counted:
+    """A connection that counts the statements it is given; everything else goes to the real connection."""
+
+    def __init__(self, real: Any) -> None:
+        self.real, self.statements = real, 0
+
+    def execute(self, query: Any, params: Any = None, **kwargs: Any) -> Any:
+        self.statements += 1
+        return self.real.execute(query, params, **kwargs)
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self.real, name)
+
+
+def test_the_notices_of_a_change_are_one_statement_whatever_the_holders_and_kinds(
+    hub_pool: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`notices.note_change` writes every notice of one change - each noticed device times each changed kind - with the
+    one statement `NOTE` (ADR-1191 section 4); the read of the holders is `holder_ids`' own and is stubbed here. The
+    device that made the change gets none, and a change of only the orchestrator's kinds runs no statement."""
+    owner, devices = uuid.uuid4(), sorted((uuid.uuid4() for _ in range(5)), key=str)
+    monkeypatch.setattr(notices, "holder_ids", lambda connection, owner_id, root_key: set(devices))
+    now = datetime(2026, 12, 27, 12, 0, tzinfo=UTC)
+    with hub_pool.connection() as real, real.transaction():
+        connection: Any = Counted(real)  # `note_change` is typed for a real connection
+        noticed = notices.note_change(
+            connection, owner, ["github", "mailbox"], now, root_key=b"", except_device=devices[0]
+        )
+        assert noticed == devices[1:]
+        assert connection.statements == 1
+        rows = real.execute(
+            "SELECT device_id, kind FROM hub.credential_notice WHERE owner_id = %s ORDER BY device_id, kind", (owner,)
+        ).fetchall()
+        assert rows == [(device, kind) for device in devices[1:] for kind in ("github", "mailbox")]
+        unchanged: Any = Counted(real)
+        assert notices.note_change(unchanged, owner, sorted(ORCHESTRATOR_KINDS), now, root_key=b"") == []
+        assert unchanged.statements == 0
+        raise psycopg.Rollback()  # the test's notices go with its transaction
 
 
 def test_records_larger_than_the_contract_are_refused(desk: Desk) -> None:

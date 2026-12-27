@@ -13,10 +13,10 @@ while it is open (attached for the session, detached at its end).
   for minutes, the hub's buffer for the socket overflowed and every hint in it - also seven `session.control` stops -
   was replaced by one `reconcile`). A hint whose handler only wakes a task of the daemon (`sync.hints.at_once`:
   `session.start`, `reconcile`, `log`, `wraps`, `decertified`, `events`, `session.orchestrator`, `github_events`,
-  `notice_now`, `fix_order_now`, `request`) never waits in that line: the reader runs its handler as it arrives, also
-  while the connect hooks run (2026-12-26: the starts of sessions waited behind prompts, credentials and controls whose
-  handlers ask the hub and the guests, and were dropped with them, `hints_overflow` on every device). At most
-  `HINT_BUFFER` of the others wait; beyond, they are replaced by one `reconcile` (`OVERFLOW_HINT`,
+  `notice_now`, `fix_order_now`, `request`, `work.call`) never waits in that line: the reader runs its handler as it
+  arrives, also while the connect hooks run (2026-12-26: the starts of sessions waited behind prompts, credentials and
+  controls whose handlers ask the hub and the guests, and were dropped with them, `hints_overflow` on every device). At
+  most `HINT_BUFFER` of the others wait; beyond, they are replaced by one `reconcile` (`OVERFLOW_HINT`,
   `runner.sync hints_overflow`), as the hub does. When the socket ends, the hints still waiting are dropped: the
   reconcile of the next connect brings what they would have.
 - Heartbeat every 15 s: `{"type":"heartbeat","capacity":...,"sessions":[...],"vms":[...]}` from the registered

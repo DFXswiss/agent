@@ -32,7 +32,8 @@ owner that is due:
   organization's subscription. A failed read is tried again at the next poll.
 - **need** (2026-12-01, `quota.need`): towards a hub with `subscriptions.api >= 4` every item of a primary record that
   is not measurable, or whose token without refresh token ends within `need.EXPIRING_S`, carries `need {cause,
-  blocker: "manual"}` - its owner logs it in; `need.Watch` keeps since when it cannot be measured (monitoring).
+  blocker: "manual"}` - its owner logs it in; a `403` alone names no need (`quota.need`), so the record stays in
+  service; `need.Watch` keeps since when it cannot be measured (monitoring).
   A record whose token needs nothing and whose address nobody names carries `address_unknown` (`need.with_address`);
   one without a token is reported `unavailable` with it, before its failure `no_login`. A record whose login never
   completed carries `login_incomplete` instead. A version the address round has not judged yet is measured after the
@@ -92,6 +93,8 @@ class OwnerState:
     unavailable_version: int | None = None
     """The record version whose token the usage endpoint refused with the last read (`further.FurtherPoller.attend`); it
     holds no read back."""
+    refused_version: int | None = None
+    """The record version whose token the endpoint refused with `401`, until windows of it (`quota.need`)."""
     limited_until: float = 0.0
     """The end of the wait the usage endpoint demanded after its last `429`."""
     settled_at: float = float("-inf")
@@ -281,9 +284,12 @@ class SubscriptionPoller:
         status = response.status_code
         if status in (401, 403):
             state.settled_at = now
+            if status == 401:
+                state.refused_version = version
             self.line(f"quota_unavailable owner={owner} status={status}")
             item = {"owner_id": owner, "unavailable": True, "fetched_at": time_text(now)}
-            await self.enqueue(await self.with_need(owner, version, item, now, refused=True))
+            refused = state.refused_version == version
+            await self.enqueue(await self.with_need(owner, version, item, now, refused=refused, read=False))
             return
         if status == 429:
             state.next_at = state.limited_until = now + backoff(response, now)
@@ -301,7 +307,7 @@ class SubscriptionPoller:
             self.line(f"usage_invalid owner={owner} field={detail}")
             await self.failed(owner, outcome.INVALID_ANSWER, now)
             return
-        state.settled_at = now
+        state.settled_at, state.refused_version = now, None
         if not windows:
             self.line(f"no_windows owner={owner}")
             await self.failed(owner, outcome.NO_WINDOWS, now)
@@ -325,7 +331,7 @@ class SubscriptionPoller:
         if account_ref is not None:
             item["account_ref"] = account_ref
         if version is not None:
-            item = await self.with_need(owner, version, item, now, refused=False)
+            item = await self.with_need(owner, version, item, now, refused=False, read=True)
         if await self.enqueue(item):
             self.line(f"reported owner={owner} windows={len(windows)}")
 
@@ -368,9 +374,10 @@ class SubscriptionPoller:
             self.line(f"need owner={owner} cause={wanted.cause} blocker={wanted.blocker}")
 
     async def with_need(
-        self, owner: str, version: int, item: dict[str, Any], now: float, *, refused: bool
+        self, owner: str, version: int, item: dict[str, Any], now: float, *, refused: bool, read: bool
     ) -> dict[str, Any]:
-        """The item with the primary record's need towards a hub that takes it (`quota.need`, module docstring)."""
+        """The item with the primary record's need towards a hub that takes it (`quota.need`, module docstring);
+        `refused`: the endpoint answered `401` for this version, `read`: it answered with windows."""
         if not need.api(self.desired):
             return item
         known = await self.facts_of(owner, version)
@@ -378,7 +385,7 @@ class SubscriptionPoller:
             return item
         opened, record_id, found = known
         wanted = need.judge_primary(found, now, refused=refused)
-        need.watch_for(self.context, "primary").mark(record_id, wanted, now, measured=not refused)
+        need.watch_for(self.context, "primary").mark(record_id, wanted or need.UNREADABLE, now, measured=read)
         record = (owner, record_id, opened)
         wanted = need.with_address(self.context, self.desired, record, wanted, found=found)
         if wanted is None:

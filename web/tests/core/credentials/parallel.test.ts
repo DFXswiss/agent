@@ -9,7 +9,14 @@ import { fromUtf8 } from '../../../src/core/encoding/bytes';
 import { openRequest } from '../../../src/core/crypto/request';
 import { openAddress } from '../../../src/core/crypto/subaddress';
 import { HubError } from '../../../src/core/net/signedFetch';
-import { loginProgress, sendClick, sendCode, sendRelay, startCheck } from '../../../src/core/credentials/login';
+import {
+  loginProgress,
+  screenOffered,
+  sendClick,
+  sendCode,
+  sendRelay,
+  startCheck,
+} from '../../../src/core/credentials/login';
 import {
   addSubscriptions,
   batchLogin,
@@ -214,6 +221,37 @@ describe('the parallel login', () => {
       ],
     }));
     expect(await parallelAvailable(t.context)).toBe(false);
+  });
+
+  it('names the device that offers the screen of a check for humans', async () => {
+    const { t } = await world();
+    devices(t, ['subscriptions', 'subscriptions.parallel']);
+    expect((await subscriptionDevices(t.context)).screen).toBe(false);
+    devices(t, ['subscriptions', 'subscriptions.parallel', 'vnc']);
+    expect((await subscriptionDevices(t.context)).screen).toBe(true);
+  });
+
+  it('asks for the screen with an automatic login on such a device only', async () => {
+    const { t } = await world();
+    accept(t);
+    const automatic = { mode: 'automatic' as const, email: 'x@example.com', account: { name: 'Ada' } };
+    const own = { ...automatic, name: 'Team', mailbox: MAILBOX };
+    await startSubscriptionLogin(t.context, t.device.id, { ...own, subscriptionId: A, screen: true }, true);
+    await startSubscriptionLogin(t.context, t.device.id, { ...own, subscriptionId: B, screen: false }, true);
+    await startSubscriptionLogin(t.context, t.device.id, { subscriptionId: A, mode: 'manual', screen: true }, true);
+    const bodies = (await sent(t)).map((item) => item.body);
+    expect(bodies.map((item) => [item.mode, item.vnc])).toEqual([
+      ['automatic', true],
+      ['automatic', undefined],
+      ['manual', undefined],
+    ]);
+    const entries = [{ name: 'One', automatic: true, mailbox: MAILBOX }, { name: 'Two' }];
+    await addSubscriptions(t.context, t.device.id, entries, { wait: async () => undefined, screen: true });
+    const batch = (await sent(t)).slice(3).map((item) => [item.body.mode, item.body.vnc]);
+    expect(batch).toEqual([
+      ['automatic', true],
+      ['manual', undefined],
+    ]);
   });
 
   it('sends the automatic login with extended, slot and the new account, and writes no record', async () => {
@@ -454,9 +492,35 @@ describe('the check for humans', () => {
       reason: 'human_check',
     });
   });
+
+  it('offers the screen while a check waits whose device has one', () => {
+    const waits = (available: boolean) => ok(1, { step: 'needs_human', vnc_available: available });
+    const verify = ok(2, { step: 'verify', frame: 1 });
+    // the check waits before its first picture
+    expect(loginProgress(view('delivered', [waits(true)]), null)).toEqual({ step: 'verify', frame: 0, image: null });
+    expect(screenOffered(view('delivered', [waits(true)]))).toBe(true);
+    expect(screenOffered(view('delivered', [waits(true), verify]))).toBe(true);
+    expect(screenOffered(view('delivered', [waits(false), verify]))).toBe(false);
+    expect(screenOffered(view('delivered', [verify]))).toBe(false);
+  });
 });
 
 describe('bodies', () => {
+  it('ask for the screen of a check with an automatic login and read that one waits', () => {
+    const login = (content: unknown) => validRequestBody('claude.login', content, false);
+    expect(login({ mode: 'automatic', extended: true, vnc: true })).toBe(true);
+    expect(login({ mode: 'automatic', extended: true, vnc: false })).toBe(false);
+    const response = (content: unknown) => checkResponseBody('claude.login', content);
+    expect(response({ step: 'needs_human', vnc_available: true })).not.toBeNull();
+    expect(response({ step: 'needs_human', vnc_available: false })).not.toBeNull();
+    for (const bad of [
+      { step: 'needs_human' },
+      { step: 'needs_human', vnc_available: 'yes' },
+      { step: 'needs_human', vnc_available: true, password: 'x' },
+    ])
+      expect(response(bad)).toBeNull();
+  });
+
   it('accept the new follow-ups, accounts and responses of the contracts and nothing else', () => {
     const login = (content: unknown, followUp = false) => validRequestBody('claude.login', content, followUp);
     expect(login({ click: { x: 0, y: 1 } }, true)).toBe(true);

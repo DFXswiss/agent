@@ -24,9 +24,9 @@ test hub (`scripts/hub_test_server.py` starts it on `--port` with the hub's writ
   name). The double has no outdated device: its presence rows keep `runner_reported` false, so the hub's sweep of
   outdated devices (`agent_hub.failover.outdated`) never looks at them.
 - `POST /devices/<id>/online {"online": bool}`: presence on or off; on is a connection - the device reports its
-  runner version again and gets its class if it has none (also a device `create_device` did not make, such as one
-  the suite enrolled through the web) - and also re-runs the scheduler for waiting sessions (what the hub does when a
-  device connects).
+  runner version again and gets its class and its free RAM if it has none (also a device `create_device` did not make,
+  such as one the suite enrolled through the web) - and also re-runs the scheduler for waiting sessions (what the hub
+  does when a device connects).
 - `GET /health`: `{"ok": true}` once the server listens.
 - `GET /tasks/<task id>/session`: the task's main session `{session_id, device_id, state}`.
 - `POST /sessions/<id>/transitions {"states": [...], "reason": str | null, "interval_ms": int}`: the transitions as
@@ -361,8 +361,14 @@ class Director:
             "agent_version": "0.1.0",
             "os": "darwin",
             "arch": "arm64",
-            # the signed form names the three figures alone (contracts/changes/VM-SLOTS.md)
-            "capacity": {key: self.capacity(HELD_VMS, pool_ready)[key] for key in CAPACITY_KEYS},
+            # signed as a runner signs it until step 2 of contracts/changes/VM-SLOTS.md, both counters 0: a
+            # certification with the three figures alone waits until every active device announced `log.capacity`,
+            # which a device enrolled a moment ago has not yet
+            "capacity": {
+                **{key: self.capacity(HELD_VMS, pool_ready)[key] for key in CAPACITY_KEYS},
+                "vm_slots_total": 0,
+                "vm_slots_free": 0,
+            },
         }
         signed = enroll_text.sign_enrollment(body, identity.sig, found.signing)
         raw = json.dumps(signed).encode("utf-8")
@@ -405,11 +411,19 @@ class Director:
         - its device class once, while it has none (ADR-1085 D15: a device without a class takes no work): the class
           sold (`agent_hub.vm_size.SOLD`), which a real runner gets from the chip of the first hardware name it reports
           (`agent_hub.device.name_hint.record_name`). The double reports no hardware name, so the web keeps showing its
-          devices without a proposed name."""
+          devices without a proposed name;
+        - its free RAM, for a device the suite enrolled through the web: the signed enrolment holds none, a runner's
+          first heartbeat does, and without it the hub shows the device as `unreported`."""
         with self.pool.connection() as connection, connection.transaction():
             runner_version.record(connection, UUID(device_id), runner_version.Reported(runner_version.MINIMUM))
             connection.execute(
                 "UPDATE hub.device SET vm_class = %s WHERE id = %s AND vm_class IS NULL", (vm_size.SOLD, device_id)
+            )
+            connection.execute(
+                "UPDATE hub.device SET capacity = capacity || jsonb_build_object('memory_free_mib',"
+                " (capacity->>'vm_memory_budget_mib')::int - (capacity->>'vm_memory_used_mib')::int)"
+                " WHERE id = %s AND capacity->'memory_free_mib' IS NULL",
+                (device_id,),
             )
 
     def certified_seq(self, device_id: str) -> int:

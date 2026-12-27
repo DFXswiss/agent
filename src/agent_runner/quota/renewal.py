@@ -4,9 +4,7 @@
 A further subscription logged in with the full login (`kind: "oauth_login"`, `login/full_login.py`) holds a
 short-lived access token (`token`, `expires_at`) and a refresh token. The `quota` task of the device that measures
 the owner (`further.FurtherPoller`, owners of `quota_poll_owners` - never two devices at once) calls `Renewer.renew`
-for such a record `RENEW_BEFORE_S` before `expires_at` and at once after the usage endpoint answered `401` - then once
-until the endpoint takes a token of the record again (`Renewer.forced`), so repeated refusals never use up one refresh
-token after the other:
+for such a record `RENEW_BEFORE_S` before `expires_at` and at once after the usage endpoint answered `401` (step 5a):
 
 1. **Fresh record.** The record is fetched anew (`subscriptions.fetch`); a record without both tokens (not logged
    in, logged out by its owner, refused before) or whose fresh version is not due (a newer login) is not renewed.
@@ -39,6 +37,14 @@ token after the other:
    written as its next version without `token` and `refresh_token`, with `relogin: "renewal_refused"` ("log in
    again"), but only while the current record still holds the refused refresh token. Any other answer, a malformed
    one or a network error is tried again after `RETRY_S`.
+5a. **Refused or waiting** (`Renewer.waits`, `Outcome`), for both programs: after a `401` of the usage endpoint the
+   login is renewed once. Only the provider's own refusal of that renewal (`REFUSALS`: `400`, `401`) or a `401` for the
+   renewed login settles that the login is refused. It is read on in every round, and the next refusal renews it again
+   only once the endpoint took a token of it, or `REFUSED_AGAIN_S` later: repeated refusals never use up one refresh
+   token after the other. A renewal that failed for any other reason (a network error, a timeout, `429`, `5xx`, any
+   other answer, a hub that is not reached, a newer login that won) says nothing about the login: no need is reported,
+   what was reported stays, only the monitoring counts the time (`need.Watch.waits`), and the reading is tried again
+   soon (`further.EARLY_RETRY_S`); that the reading failed is told as after any other failure (`outcome`).
 
 6. **Central measurement** (ADR-538 section 6, step P2; `central.renewals`): once the hub says the measurement runs
    centrally, a runner device no longer writes a pending row itself but hands it sealed to the central executor,
@@ -55,6 +61,7 @@ import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
+from enum import Enum
 from typing import Any
 
 import httpx
@@ -70,8 +77,25 @@ from agent_runner.sessions.records import time_text
 from agent_runner.sync.http import HubRefusal, HubTransportError
 
 KIND = "oauth_login"
+REFUSALS = (400, 401)
+"""The answers of a token endpoint that refuse the renewal itself (RFC 6749 section 5.2); any other failure passes."""
+
+
+class Outcome(Enum):
+    """What became of a login the usage endpoint refused (module docstring, step 5a)."""
+
+    RENEWED = "renewed"
+    """A new version was written: it is read next."""
+    WAITS = "waits"
+    """The renewal failed, and the provider did not refuse it: nothing is known of the login yet."""
+    SETTLED = "settled"
+    """The reading counts as it is."""
+
+
 RENEW_BEFORE_S = 1800.0
 """Renew this long before the access token expires (sessions on other devices learn of it through the hint)."""
+REFUSED_AGAIN_S = 86_400.0
+"""How long after a renewal for a refusal the next refusal renews no login, unless the endpoint took a token since."""
 RETRY_S = 60.0
 TIMEOUT_S = 30.0
 MAX_EXPIRES_IN = 366 * 86400
@@ -252,8 +276,13 @@ class Renewer:
     client: ClientFactory = default_client
     retry_at: dict[str, float] = field(default_factory=dict)
     """Record ID -> when a failed renewal may be tried again."""
-    forced: set[str] = field(default_factory=set)
-    """The records whose login was renewed for a refusal; the caller takes one out once the endpoint took its token."""
+    denied: dict[str, float] = field(default_factory=dict)
+    """Record ID -> its `retry_at` that an answer of `REFUSALS` set."""
+
+    def waits(self, record_id: str, now: float) -> bool:
+        """The record's renewal that just failed was not refused by the provider (module docstring, step 5a)."""
+        until = self.retry_at.get(record_id, float("-inf"))
+        return not (now < until and self.denied.get(record_id) == until)
 
     async def renew(self, item: Subscription, now: float, *, force: bool = False) -> bool:
         """Renew the record when its fresh version is still due (`force`: after a `401`) (module docstring); True when
@@ -263,10 +292,6 @@ class Renewer:
         waiting = await pending(self.context, item.id)
         if waiting:
             return await self._flush(waiting[0], now)
-        return not (force and item.id in self.forced) and await self._renew(item, now, force=force)
-
-    async def _renew(self, item: Subscription, now: float, *, force: bool) -> bool:
-        """`renew` of a record without a pending renewal."""
         try:
             current = await subscriptions.fetch(self.context, item.id)
             if current is None or current.primary:
@@ -280,7 +305,7 @@ class Renewer:
             expiry = expires(body)
             if expiry is None or not (force or now >= expiry - RENEW_BEFORE_S):
                 return False
-            return await self._exchange(current, body, now, force=force)
+            return await self._exchange(current, body, now)
         finally:
             body.clear()
 
@@ -297,7 +322,7 @@ class Renewer:
         self.retry_at[item.id] = now + RETRY_S
         return False
 
-    async def _exchange(self, current: Subscription, body: dict[str, Any], now: float, *, force: bool) -> bool:
+    async def _exchange(self, current: Subscription, body: dict[str, Any], now: float) -> bool:
         config = self.context.config
         request = {
             "grant_type": "refresh_token",
@@ -322,6 +347,8 @@ class Renewer:
             if fields is None:
                 _line(self.context, f"renew_failed id={current.id} status={response.status_code}")
                 self.retry_at[current.id] = now + RETRY_S
+                if response.status_code in REFUSALS:
+                    self.denied[current.id] = self.retry_at[current.id]
                 return False
             fields.setdefault("refresh_token", body["refresh_token"])
             token, expires_at = fields["token"], fields["expires_at"]
@@ -333,8 +360,6 @@ class Renewer:
                 new_body.clear()
             item = Pending(current.id, current.owner, current.version, current.record, sealed)
             await _keep(self.context, item)
-            if force:
-                self.forced.add(current.id)
             _line(self.context, f"renewal_stored id={current.id} base={current.version}")
             await self._hand_over(current, token, expires_at)
             return await self._flush(item, now)

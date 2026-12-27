@@ -121,6 +121,9 @@ def test_the_cause_follows_the_token_and_what_the_endpoint_said() -> None:
     assert need.cause(out, NOW, refused=False) is None  # logged out by its owner: the owner decides
     broken = need.facts({**login_token(end), "expires_at": "soon"})
     assert broken.expires is None
+    # both tokens, but no readable end: nothing renews it, so a refusal is one of its token and of no renewal
+    never = need.facts({**login_token(end), "kind": "oauth_login", "refresh_token": "r", "expires_at": "soon"})
+    assert (never.renewable, need.cause(never, NOW, refused=True)) == (False, "token_refused")
 
 
 def test_the_blocker_says_what_stops_the_platform() -> None:
@@ -509,7 +512,7 @@ def test_a_settled_answer_ends_the_early_tries_and_a_real_need_stays(store_dsn: 
         hub.add(login_token(NOW + 86_400), owner=ALICE, version=3, record_id=record)
         polls.listed.clear()
         double.queue(USAGE_PATH, 500, {})
-        double.queue(USAGE_PATH, 403, {})
+        double.queue(USAGE_PATH, 401, {})
         await polls.tick(DESIRED, NOW + 660)
         await polls.tick(DESIRED, NOW + 690)
         assert record not in polls.early
@@ -604,7 +607,7 @@ def test_the_primary_record_needs_its_owner_and_is_watched(store_dsn: str, monke
         monkeypatch.setattr(cache, "open_record", unopenable)
         primary.facts.clear()
         primary.desired = DESIRED
-        assert await primary.with_need(ALICE, 2, {"x": 1}, NOW, refused=True) == {"x": 1}
+        assert await primary.with_need(ALICE, 2, {"x": 1}, NOW, refused=True, read=False) == {"x": 1}
         async with env.pool.connection() as conn:
             await conn.execute("DELETE FROM runner.credential_cache WHERE owner_id = %s", (ALICE,))
         assert await primary.facts_of(ALICE, 1) is None
@@ -625,10 +628,10 @@ SHAPES: dict[str, tuple[dict[str, Any], str]] = {
 @pytest.mark.parametrize("status", [401, 403])
 @pytest.mark.parametrize("mailbox", [False, True], ids=["no_mailbox", "mailbox"])
 @pytest.mark.parametrize("shape", list(SHAPES))
-def test_every_refused_reading_of_a_further_record_carries_its_need(
+def test_every_refused_reading_of_a_further_record_is_told_in_every_round(
     store_dsn: str, shape: str, mailbox: bool, status: int
 ) -> None:
-    """No reading is reported unavailable without a need, and the need lasts since the first refusal."""
+    """A `401` carries its need; a `403` names one only when the token has ended by its own time."""
 
     async def body(env: Env, hub: SubscriptionHub, double: UsageDouble) -> None:
         fields, cause = SHAPES[shape]
@@ -639,7 +642,8 @@ def test_every_refused_reading_of_a_further_record_carries_its_need(
         for turn in range(3):
             double.queue(USAGE_PATH, status, {})
             await polls.tick(DESIRED, NOW + turn * POLL_S)
-        wanted = {"cause": cause, "blocker": None if mailbox else "mailbox_missing"}
+        proved = status == 401 or shape == "ended"
+        wanted = {"cause": cause, "blocker": None if mailbox else "mailbox_missing"} if proved else None
         assert needs(await quota_items(env)) == 3 * [("unavailable", wanted)]
         assert (usage_reads(double), logins.asked) == (3, [record] if mailbox else [])
         assert [entry[:2] for entry in need.unmeasurable(env.context)] == [(record, NOW)]
@@ -650,7 +654,9 @@ def test_every_refused_reading_of_a_further_record_carries_its_need(
 
 @pytest.mark.parametrize("status", [401, 403])
 @pytest.mark.parametrize("shape", [*SHAPES, "full_login"])
-def test_every_refused_reading_of_a_primary_record_carries_its_need(store_dsn: str, shape: str, status: int) -> None:
+def test_every_refused_reading_of_a_primary_record_is_told_in_every_round(
+    store_dsn: str, shape: str, status: int
+) -> None:
     async def body(env: Env, _hub: SubscriptionHub, double: UsageDouble) -> None:
         renewable = ({**FULL, "refresh_token": "refresh-token"}, "renewal_failed")
         fields, cause = renewable if shape == "full_login" else SHAPES[shape]
@@ -660,7 +666,8 @@ def test_every_refused_reading_of_a_primary_record_carries_its_need(store_dsn: s
         for turn in range(3):
             double.queue(USAGE_PATH, status, {})
             await primary.tick(DESIRED, NOW + turn * POLL_S)
-        assert needs(await quota_items(env)) == 3 * [("unavailable", {"cause": cause, "blocker": "manual"})]
+        wanted = {"cause": cause, "blocker": "manual"} if status == 401 or shape == "ended" else None
+        assert needs(await quota_items(env)) == 3 * [("unavailable", wanted)]
         assert usage_reads(double) == 3
         assert [entry[1] for entry in need.unmeasurable(env.context)] == [NOW]
 
@@ -699,13 +706,17 @@ def test_a_refusal_after_an_own_login_never_starts_one_login_after_the_other(sto
         logins = Logins(unattended.RENEWED, unattended.LOGIN_FAILED)
         polls = poller(env, double, logins)
 
+        def named(blocker: str | None) -> Any:
+            """What the hub is told: the need after a `401`, none after a `403`."""
+            return ("unavailable", {"cause": "token_refused", "blocker": blocker} if status == 401 else None)
+
         async def refused(at: float) -> Any:
             double.queue(USAGE_PATH, status, {})
             await polls.tick(DESIRED, at)
             await settled(polls)
             return needs(await quota_items(env))[-1]
 
-        assert await refused(NOW) == ("unavailable", {"cause": "token_refused", "blocker": None})
+        assert await refused(NOW) == named(None)
         await polls.tick(DESIRED, NOW + 30)  # the platform logs it in
         await settled(polls)
         assert logins.asked == [record]
@@ -713,7 +724,7 @@ def test_a_refusal_after_an_own_login_never_starts_one_login_after_the_other(sto
         polls.listed.clear()
         # the endpoint refuses the new login as well: read in every round, the next login waits for its time
         start = NOW + 60
-        failed = ("unavailable", {"cause": "token_refused", "blocker": "login_failed"})
+        failed = named("login_failed")
         for turn in range(4):
             assert await refused(start + turn * POLL_S) == failed
             assert logins.asked == [record]
@@ -887,7 +898,7 @@ def test_a_primary_record_names_the_version_whose_body_was_judged(store_dsn: str
 
         async def told() -> Any:
             """The need of a read that began with version 1."""
-            return (await primary.with_need(ALICE, 1, {}, at, refused=True)).get("need")
+            return (await primary.with_need(ALICE, 1, {}, at, refused=True, read=False)).get("need")
 
         assert await told() == INCOMPLETE
         # a new version stored between the judgement and the report: the need still names the judged one
@@ -1045,6 +1056,40 @@ def test_the_primary_record_with_an_unknown_address_needs_a_login(store_dsn: str
         assert need.unmeasurable(env.context) == []
         await primary.tick(DESIRED, NOW + 2 * POLL_S)  # a hub that does not take it
         assert needs(await quota_items(env))[2:] == ([("windows", None)] if token else [])
+
+    run(store_dsn, body)
+
+
+@pytest.mark.parametrize("which", ["primary", "further"])
+def test_a_403_names_no_need_and_withdraws_none_a_401_showed(store_dsn: str, which: str) -> None:
+    """A setup token never may read its quota (`403`) and works: it is not readable, but its owner is not asked and it
+    stays in service. A `401` for the same version proves the token refused, until windows of it."""
+
+    async def body(env: Env, hub: SubscriptionHub, double: UsageDouble) -> None:
+        setup = {"token": TOKEN, "email": None, "kind": "setup_token"}
+        polls: SubscriptionPoller | FurtherPoller
+        if which == "primary":
+            store_record(env, "claude_subscription", setup)
+            await cache.fetch(env.context, ALICE, "claude_subscription")
+            polls = SubscriptionPoller(context=env.context, url=double.url + USAGE_PATH)
+        else:
+            hub.add(setup, owner=ALICE)
+            polls = poller(env, double, Logins())
+        blocker = "manual" if which == "primary" else "mailbox_missing"
+        refused = {"cause": "token_refused", "blocker": blocker}
+        day = 86_400
+        double.queue(USAGE_PATH, 403, {"error": {"type": "permission_error"}})
+        await polls.tick(DESIRED, NOW)
+        assert needs(await quota_items(env)) == [("unavailable", None)]
+        [(_record, since, watched)] = need.unmeasurable(env.context)
+        assert (since, watched) == (NOW, Need("token_refused", blocker))
+        for days, status in ((1, 401), (2, 403)):
+            double.queue(USAGE_PATH, status, {})
+            await polls.tick(DESIRED, NOW + days * day)
+            assert needs(await quota_items(env))[-1] == ("unavailable", refused)
+        await polls.tick(DESIRED, NOW + 3 * day)
+        assert needs(await quota_items(env))[-1] == ("windows", None)
+        assert need.unmeasurable(env.context) == []
 
     run(store_dsn, body)
 

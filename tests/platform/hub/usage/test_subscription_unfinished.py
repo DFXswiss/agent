@@ -9,7 +9,9 @@ from uuid import UUID
 
 import psycopg
 import pytest
+from pydantic import ValidationError
 
+from agent_hub.outbox.bodies import QuotaNeed
 from agent_hub.subscriptions import need, outcomes
 from agent_hub.subscriptions.jobs import name_unaddressed
 from agent_hub.subscriptions.unfinished import LOGIN, remove
@@ -115,6 +117,15 @@ def test_the_version_belongs_to_the_removing_cause_alone(meter: Meter, wanted: d
     code, _ = meter.status("quota", {**body, "fetched_at": meter.time(), "need": wanted}, meter.low)
     assert code != "ok"
     assert _stored(meter, record)
+
+
+def test_an_explicit_null_is_no_version() -> None:
+    """The contract refuses it as well, so no request of the test client carries it."""
+    known = {"cause": outcomes.INCOMPLETE, "blocker": "manual"}
+    assert QuotaNeed.model_validate({**known, "version": 1}).version == 1
+    for wanted in ({**known, "version": None}, {**EXPIRED, "version": None}):
+        with pytest.raises(ValidationError):
+            QuotaNeed.model_validate(wanted)
 
 
 def test_a_record_from_before_without_an_address_that_needs_a_person_is_in_no_list(

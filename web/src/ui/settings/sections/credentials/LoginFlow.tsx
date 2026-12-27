@@ -6,7 +6,8 @@
 // Automatic: the device's progress is shown; if the automation fails (`login_automation_failed`) the relay
 // continues with the link it sends. The token never reaches this page. KOR-73 (ADR-100 section 4): a check for humans
 // in the device's login sandbox is shown as its picture (`HumanCheck`); the owner's click goes to the device, "sign in
-// myself" gives the automation up; the reason why the automation gave up is named with the link. Only devices that can
+// myself" gives the automation up; the reason why the automation gave up is named with the link. Where the device
+// offers the sandbox's screen, the button that takes it over stands below (ADR-106 section 3a). Only devices that can
 // run the login are offered (`loginDevices`, never one whose login program is missing; 2026-12-07), with the cause
 // when none can.
 import { type FormEvent, useEffect, useState } from 'react';
@@ -15,6 +16,7 @@ import { loginDevices } from '../../../../core/credentials/subscriptions';
 import {
   type LoginMode,
   loginProgress,
+  screenOffered,
   sendClick,
   sendCode,
   sendRelay,
@@ -24,6 +26,7 @@ import type { AutomationReason } from '../../../../core/requests/bodies';
 import { AUTOMATION_FAILED } from '../../../../core/credentials/login';
 import { CODE_RE } from '../../../../core/requests/bodies';
 import type { PreparedRequest } from '../../../../core/requests/client';
+import { LoginTakeOver } from '../../../browser/TakeOver';
 import { useI18n } from '../../../i18n';
 import { useAppEnv } from '../../../shell/context';
 import { failureCode, useRefusal } from '../../../subscriptions/refusal';
@@ -180,6 +183,7 @@ export function LoginRequest({
           onRelay={() => void relay()}
         />
       )}
+      <LoginTakeOver login={prepared} open={original.view !== null && screenOffered(original.view)} />
       {progress.step === 'done' && (
         <p role="status" data-testid="claude.done">
           {t('credentials.claude.done')}
