@@ -437,6 +437,43 @@ def measured(duration: str, day: str, until: str = "") -> str:
     return f"endpoint,duration_ms,measured_at,ignored_until\nGET /v1/a,{duration},{day}T10:00:00.000Z,{until}\n"
 
 
+def test_measurements_of_one_millisecond_are_of_one_time() -> None:
+    """As the script reads and writes them: the slower one stays, with its time cut to milliseconds."""
+    module = script("response_times")
+    old, own, new = (
+        measured(duration, "2026-12-04").replace(".000Z", fraction)
+        for duration, fraction in (("1", ".000Z"), ("150", ".001Z"), ("20", ".001999Z"))
+    )
+    for mine, theirs in ((own, new), (new, own), (old, new), (new, old)):
+        head = module.text_of(module.resolved(conflict(mine, old, theirs), ("GET /v1/a",)))
+        assert own_change.rows_kept(old, mine, theirs, head), (mine, theirs)
+        assert not own_change.rows_kept(old, mine, theirs, old)
+    assert not own_change.rows_kept(old, own, new, new)
+    zone = own.replace("T10:00:00.001Z", "T11:00:00.001+01:00")  # the same time in another form
+    assert own_change.rows_kept(old, own, old, zone)
+
+
+def test_only_a_list_the_scripts_write_may_leave_the_last_value_out_or_have_it_more() -> None:
+    """Another file with a time and a result is compared row by row in full, with or without that column."""
+    row = "a,2026-12-01T10:00:00Z,{}\n"
+    old, own, new = ("id,last_run,result\n" + row.format(result) for result in ("old", "mine", "base"))
+    assert own_change.rows_kept(old, own, new, own)
+    assert not own_change.rows_kept(old, own, new, own.replace("mine", "mine,"))
+    old, own, new = (text.replace("result\n", "result,ignored_until\n") for text in (old, own, new))
+    assert own_change.rows_kept(old, own, new, own)
+    assert not own_change.rows_kept(old, own, new, own.replace("mine", "mine,"))
+
+
+def test_a_run_one_side_renamed_and_the_other_renewed_is_never_there_twice() -> None:
+    old, own = rows(run("a", 1), run("b", 1)), rows(run("c", 1), run("b", 1))
+    new = rows(run("a", 12, "fail"), run("b", 1))
+    both = rows(run("a", 12, "fail"), run("b", 1), run("c", 1))
+    for mine, theirs in ((own, new), (new, own)):
+        assert own_change.rows_kept(old, mine, theirs, own)
+        assert not own_change.rows_kept(old, mine, theirs, both)
+        assert not own_change.rows_kept(old, mine, theirs, new)
+
+
 def test_measurements_of_a_wrong_clock_or_without_a_number() -> None:
     """Cases the platform leaves to a person: a time ahead gives way to a real one, and a duration that does not read
     clears no time until which the row is ignored."""
@@ -522,6 +559,16 @@ COUNTED = "kind,limit\na,1\na,1\nb,2\n"
         ("/b,1\n", "/a,1\n/b,2\n", "/b,3\n", "/b,3\n", False),
         ("a,1,5\na,2,5\n", "a,1,6\na,2,5\n", "a,1,7\na,2,5\n", "a,1,6\na,2,5\n", False),
         ("path,1\npath,2\n", "path,1\npath,3\n", "path,1\npath,4\n", "path,1\npath,3\npath,4\n", False),
+        # its first row is judged by its name as well, but one a side put first stays there: it may be a header
+        ("a,1\nb,1\nc,1\n", "b,1\nc,1\n", "a,1\nb,2\nc,1\n", "b,2\nc,1\n", True),
+        ("a,1\nb,1\nc,1\n", "b,1\nc,1\n", "a,1\nb,2\nc,1\n", "a,1\nb,2\nc,1\n", False),
+        ("a,1\nb,1\nc,1\n", "b,1\nc,1\n", "a,1\nb,2\nc,1\n", "b,1\nc,1\n", False),
+        ("a,1\nb,1\n", "id,v\na,1\nb,1\n", "a,2\nb,1\n", "id,v\na,2\nb,1\n", True),
+        ("a,1\nb,1\n", "id,v\na,1\nb,1\n", "a,2\nb,1\n", "a,2\nid,v\nb,1\n", False),
+        # a row one side renamed and the other one changed: never both
+        (VALUES, VALUES.replace("/a", "/c"), VALUES.replace("a,1", "a,3"), "path,limit\n/a,3\n/b,1\n/c,1\n", False),
+        (VALUES, VALUES.replace("a,1", "a,3"), VALUES.replace("/a", "/c"), "path,limit\n/a,3\n/b,1\n/c,1\n", False),
+        (VALUES, VALUES.replace("/a", "/c"), VALUES.replace("a,1", "a,3"), VALUES.replace("/a", "/c"), True),
         # both sides gave the same row another name, or one that is told apart only by its value: nobody can tell
         (VALUES, VALUES.replace("/a", "/c"), VALUES.replace("/a", "/d"), "path,limit\n/c,1\n/d,1\n/b,1\n", False),
         (VALUES, VALUES.replace("/a", "/c"), VALUES.replace("/a", "/c"), VALUES.replace("/a", "/c"), True),

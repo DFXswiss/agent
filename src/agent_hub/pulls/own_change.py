@@ -50,6 +50,8 @@ from itertools import zip_longest
 HUNK = re.compile(r"^@@ -\d+(?:,\d+)? \+\d+(?:,\d+)? @@")
 TIME_COLUMNS = ("last_run", "measured_at")
 """The column of a list that names the time of a row's run or measurement."""
+LISTS = (("last_run", "duration_seconds", "cpu_cores", "result"), ("duration_ms", "measured_at"))
+"""The columns between the name of a row and `ignored_until` in the lists of results the scripts write."""
 UNTIL = "ignored_until"
 """The last column of the lists that have one; a row may leave it out."""
 FAST = 100.0
@@ -478,16 +480,28 @@ def _good(row: Row, header: Row) -> bool:
 
 def _full(rows: Sequence[Row], header: Row) -> dict[Row, Row] | None:
     """The rows of a list of results by their name, each with a last value for `ignored_until`, which a row of a list
-    that has the column may leave out; None for a name twice and for a row of another width."""
+    that has the column may leave out, and the time of a measurement as its script writes it (`_written`); None for a
+    name twice and for a row of another width."""
     width = len(header) - 1
     widths = (width, len(header)) if _dated(header) else (width,)
-    found = {row[:1]: (*row[:width], row[width] if len(row) > width else "") for row in rows if len(row) in widths}
+    whole = [(*row[:width], row[width] if len(row) > width else "") for row in rows if len(row) in widths]
+    found = {row[:1]: _written(row) if header[1:-1] == LISTS[1] else row for row in whole}
     return found if len(found) == len(rows) else None
 
 
+def _written(row: Row) -> Row:
+    """A measurement with its time as `written` in `scripts/response_times.py` writes it: in UTC and cut to
+    milliseconds, so two of one millisecond are of one time."""
+    at = _time(row, 2)
+    if at is None or at == NEVER:
+        return row
+    return (*row[:2], f"{at:%Y-%m-%dT%H:%M:%S}.{at.microsecond // 1000:03d}Z", *row[3:])
+
+
 def _dated(header: Row) -> bool:
-    """Whether a list of results may have the column `ignored_until`: a list of runs or of measurements."""
-    return "result" in header or "duration_ms" in header
+    """Whether a list of results may have the column `ignored_until`: a list of runs or of measurements as the scripts
+    write it. In every other file a value more is another row."""
+    return header[1:-1] in LISTS
 
 
 def rows_kept(old_base: str, reviewed: str, new_base: str, head: str) -> bool:
@@ -515,7 +529,8 @@ def _holds(old: list[Row], own: list[Row], new: list[Row], now: list[Row]) -> bo
     headed = header is not None or _headed(old, own, new)
     sides = [table[1:] if headed else table for table in (old, own, new)]
     width = 1 if header is not None else _name(sides)
-    if (now[0] if now else None) not in _first(old, own, new, header) or not (headed or width == 1):
+    leads = (now[0] if now else None) in _first(old, own, new, header)
+    if not (leads or (not headed and _known(old, own, new))) or not (headed or width == 1):
         return False
     if header is None and _replaced(sides, width):
         return False
@@ -532,6 +547,13 @@ def _holds(old: list[Row], own: list[Row], new: list[Row], now: list[Row]) -> bo
     return len(full) == len(tables) and _each(full, header)
 
 
+def _known(old: list[Row], own: list[Row], new: list[Row]) -> bool:
+    """Whether the first row of both sides stood in the old file already: without a header it is a row like every other
+    one, judged by its name. One a side put first has to stay there, because it may be a header."""
+    names = {row[:1] for row in old}
+    return all(table and table[0][:1] in names for table in (own, new))
+
+
 def _replaced(sides: list[list[Row]], width: int | None) -> bool:
     """Whether both sides took the same row out and each put other ones in: nobody can tell whether these are one row
     both renamed, a conflict, or two."""
@@ -543,10 +565,13 @@ def _replaced(sides: list[list[Row]], width: int | None) -> bool:
 def _each(tables: list[dict[Row, Row]], header: Row | None) -> bool:
     """Whether each row of the last table is the one the three sides before it give."""
     old_rows, own_rows, new_rows, found = tables
+    added, added_now = own_rows.keys() - old_rows.keys(), new_rows.keys() - old_rows.keys()
     for name in old_rows.keys() | own_rows.keys() | new_rows.keys() | found.keys():
         before, mine, theirs = old_rows.get(name), own_rows.get(name), new_rows.get(name)
         rows = _merged_row(before, mine, theirs, header) if header is not None else _one_side(before, mine, theirs)
-        if found.get(name) not in (rows or (mine, theirs)):
+        # a row one side changed and the other took out while it put others in: one of those may be this row renamed
+        renamed = not rows and ((mine is None and added) or (theirs is None and added_now))
+        if found.get(name) not in ((None,) if renamed else rows or (mine, theirs)):
             return False
     return True
 
